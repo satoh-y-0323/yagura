@@ -229,10 +229,7 @@ impl WebviewStore {
 
 /// Derives the WebView store of the resolved instance and prepares what it
 /// needs on disk before any window exists.
-fn prepare_webview_store(
-    startup: &StartupContext,
-    data_base: Option<&Path>,
-) -> WebviewStore {
+fn prepare_webview_store(startup: &StartupContext, data_base: Option<&Path>) -> WebviewStore {
     let Ok(namespace) = startup.resolution() else {
         return WebviewStore::ephemeral();
     };
