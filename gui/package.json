@@ -18,14 +18,14 @@
     "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings"
   },
   "dependencies": {
-    "@tauri-apps/api": "~2.11",
+    "@tauri-apps/api": "~2.12",
     "@tauri-apps/plugin-clipboard-manager": "^2.3.2",
     "@tauri-apps/plugin-dialog": "^2.0"
   },
   "devDependencies": {
     "@eslint/js": "^9",
     "@sveltejs/vite-plugin-svelte": "^7",
-    "@tauri-apps/cli": "~2.11",
+    "@tauri-apps/cli": "~2.12",
     "eslint": "^9",
     "eslint-plugin-svelte": "^3",
     "globals": "^17",

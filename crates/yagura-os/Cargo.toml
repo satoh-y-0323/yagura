@@ -66,8 +66,8 @@ windows = { workspace = true, features = [
 ] }
 # `webview::turn_off_browser_accelerator_keys`: pinned to the versions Tauri
 # already links, so the controller the GUI hands over is the same type.
-webview2-com = "=0.38.2"
-windows-core = "=0.61.2"
+webview2-com = "=0.39.1"
+windows-core = "=0.62.2"
 
 [dev-dependencies]
 # `macros` / `rt` for the `#[tokio::test]` harness of tests/os_security.rs.

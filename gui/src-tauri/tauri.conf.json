@@ -1,5 +1,5 @@
 {
-  "$schema": "../node_modules/@tauri-apps/cli/schema.json",
+  "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "yagura",
   "version": "0.3.0",
   "identifier": "io.github.satoh-y-0323.yagura",
