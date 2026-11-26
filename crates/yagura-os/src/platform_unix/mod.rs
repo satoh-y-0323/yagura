@@ -221,19 +221,78 @@ pub fn holder_socket_path(
         return Ok(endpoint);
     }
     let dir = holder_fallback_dir(tmp_root, user_id);
-    create_private_dir(&dir)?;
-    if !is_secure_dir(&dir, current_uid()) {
-        return Err(OsError::Security(format!(
-            "{} is not a private, owned, 0700 directory",
-            dir.display()
-        )));
-    }
     let hash = crate::short_hash(&[
         namespace.name().as_bytes(),
         holders_dir.as_os_str().as_encoded_bytes(),
         window_id.as_bytes(),
     ]);
-    build_endpoint(&dir, &format!("{hash}.sock"))
+    in_private_dir(&dir, current_uid(), || {
+        build_endpoint(&dir, &format!("{hash}.sock"))
+    })
+    .map_err(|error| match error {
+        PrivateDirError::Create(error) => OsError::Io(error),
+        PrivateDirError::NotPrivate { .. } => OsError::Security(format!(
+            "{} is not a private, owned, 0700 directory",
+            dir.display()
+        )),
+        PrivateDirError::Place(error) => error,
+    })
+}
+
+/// Why [`in_private_dir`] could not place its files.
+#[derive(Debug)]
+enum PrivateDirError {
+    /// The directory could not be made.
+    Create(io::Error),
+    /// Something other than a private, owned, `0700` directory is there;
+    /// `gone` when nothing is there at all.
+    NotPrivate { gone: bool },
+    /// Placing the files failed.
+    Place(OsError),
+}
+
+impl PrivateDirError {
+    /// Whether the directory was gone when this was met: a cleanup may
+    /// remove an empty place at any moment between making it and putting the
+    /// first file in it.
+    fn dir_gone(&self) -> bool {
+        match self {
+            Self::NotPrivate { gone } => *gone,
+            Self::Place(OsError::Io(error)) => error.kind() == io::ErrorKind::NotFound,
+            Self::Create(_) | Self::Place(_) => false,
+        }
+    }
+}
+
+/// Makes `dir` owner-only if it is missing, checks it is private to
+/// `owner_uid`, then runs `place` to put files in it. When the directory turns
+/// out gone, everything is done once more: a directory made again is new, so
+/// an age-based cleanup leaves it, and nothing in yagura removes one.
+fn in_private_dir<T>(
+    dir: &Path,
+    owner_uid: u32,
+    mut place: impl FnMut() -> Result<T, OsError>,
+) -> Result<T, PrivateDirError> {
+    match place_in_private_dir(dir, owner_uid, &mut place) {
+        Err(error) if error.dir_gone() => place_in_private_dir(dir, owner_uid, &mut place),
+        other => other,
+    }
+}
+
+fn place_in_private_dir<T>(
+    dir: &Path,
+    owner_uid: u32,
+    place: &mut impl FnMut() -> Result<T, OsError>,
+) -> Result<T, PrivateDirError> {
+    create_private_dir(dir).map_err(PrivateDirError::Create)?;
+    if !is_secure_dir(dir, owner_uid) {
+        let gone = matches!(
+            std::fs::symlink_metadata(dir),
+            Err(error) if error.kind() == io::ErrorKind::NotFound
+        );
+        return Err(PrivateDirError::NotPrivate { gone });
+    }
+    place().map_err(PrivateDirError::Place)
 }
 
 /// The directory every instance's holder sockets fall back to:
@@ -630,20 +689,34 @@ impl IpcTransport for UnixIpc {
         let parent = path.parent().ok_or_else(|| {
             OsError::Security(format!("endpoint {endpoint} has no parent directory"))
         })?;
-        if !is_secure_dir(parent, security.owner_uid) {
-            return Err(OsError::Security(format!(
+        // A parent that cannot be made (`EACCES` under a root-owned
+        // `/run/user`, say) is refused like one that is not private.
+        let (lock, bound) = in_private_dir(parent, security.owner_uid, || {
+            let lock = lock_endpoint(path)?;
+            match UnixListener::bind(path) {
+                Ok(listener) => Ok((lock, Ok(listener))),
+                Err(bind_error) if bind_error.kind() == io::ErrorKind::AddrInUse => {
+                    Ok((lock, Err(bind_error)))
+                }
+                Err(other) => Err(OsError::Io(other)),
+            }
+        })
+        .map_err(|error| {
+            let refusal = format!(
                 "refusing to bind {endpoint}: its parent directory is not a private, owned, \
                  0700 directory"
-            )));
-        }
-
-        let lock = lock_endpoint(path)?;
-        let listener = match UnixListener::bind(path) {
-            Ok(listener) => listener,
-            Err(bind_error) if bind_error.kind() == std::io::ErrorKind::AddrInUse => {
-                recover_from_addr_in_use(path, bind_error).await?
+            );
+            match error {
+                PrivateDirError::Create(cause) => {
+                    OsError::Security(format!("{refusal} (making it failed: {cause})"))
+                }
+                PrivateDirError::NotPrivate { .. } => OsError::Security(refusal),
+                PrivateDirError::Place(error) => error,
             }
-            Err(other) => return Err(OsError::Io(other)),
+        })?;
+        let listener = match bound {
+            Ok(listener) => listener,
+            Err(bind_error) => recover_from_addr_in_use(path, bind_error).await?,
         };
         finalize_socket_permissions(path)?;
         Ok(SocketListener {
@@ -852,7 +925,37 @@ fn open_lock_file(lock_path: &Path) -> Result<std::fs::File, OsError> {
             lock_path.display()
         )));
     }
+    // Set after opening, so a lock file left without it gets it too. The lock
+    // works without it.
+    if let Err(error) = file.set_permissions(std::fs::Permissions::from_mode(STICKY_OWNER_ONLY)) {
+        note_sticky_refused(lock_path, &error);
+    }
     Ok(file)
+}
+
+/// Owner-only plus the sticky bit, which exempts a name from the age-based
+/// cleanup of systemd-tmpfiles and of the XDG runtime directory, so the name
+/// lives as long as its holder rather than as long as that cleanup allows.
+/// Nothing reads it back: who holds an endpoint is decided by its lock alone.
+const STICKY_OWNER_ONLY: u32 = 0o1600;
+
+/// Whether this process already said, at `info`, that it could not set the
+/// sticky bit: an OS that refuses it refuses every time.
+static STICKY_REFUSAL_NOTED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+fn note_sticky_refused(path: &Path, error: &io::Error) {
+    let errno = error.raw_os_error();
+    if STICKY_REFUSAL_NOTED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        tracing::debug!(path = %path.display(), errno, %error, "could not set the sticky bit");
+    } else {
+        tracing::info!(
+            path = %path.display(),
+            errno,
+            %error,
+            "could not set the sticky bit; age-based cleanup may remove this endpoint's names"
+        );
+    }
 }
 
 /// Locks `file`, opened from `lock_path`; `None` when the lock was taken on a
@@ -925,11 +1028,18 @@ async fn recover_from_addr_in_use(
     UnixListener::bind(path).map_err(OsError::Io)
 }
 
-/// Narrows the just-bound socket file to owner-only. The brief
+/// Narrows the just-bound socket file to owner-only, with the sticky bit when
+/// the OS takes it. The brief
 /// window between `bind` creating it (at whatever mode the umask leaves) and
 /// this call is not a real exposure: the 0700 parent directory checked just
 /// before binding already keeps every other user from reaching the path.
 fn finalize_socket_permissions(path: &Path) -> Result<(), OsError> {
+    let Err(error) =
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(STICKY_OWNER_ONLY))
+    else {
+        return Ok(());
+    };
+    note_sticky_refused(path, &error);
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).map_err(OsError::Io)
 }
 

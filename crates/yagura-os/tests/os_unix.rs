@@ -165,6 +165,40 @@ fn hold_endpoint_lock(endpoint: &std::path::Path) -> std::fs::File {
     lock
 }
 
+/// Asserts that `path` is owner-only and, on Linux, also carries the sticky
+/// bit that exempts a name from age-based cleanup. Other Unixes may refuse
+/// the sticky bit, so they are held only to the owner-only bits. The two are
+/// read through separate masks: the permission bits must stay `0o600` however
+/// the sticky bit is set.
+fn assert_owner_only_and_sticky_where_supported(path: &std::path::Path, what: &str) {
+    let mode = std::fs::symlink_metadata(path)
+        .unwrap_or_else(|error| panic!("{what} must exist: {error}"))
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o600, "{what} must stay owner-only: {mode:o}");
+    #[cfg(target_os = "linux")]
+    assert_ne!(
+        mode & 0o1000,
+        0,
+        "{what} must carry the sticky bit so age-based cleanup leaves it: {mode:o}"
+    );
+}
+
+/// Writes an owner-only lock file without the sticky bit, the shape an older
+/// version or a killed holder leaves behind.
+fn plant_lock_file_without_sticky(endpoint: &std::path::Path) -> std::path::PathBuf {
+    let lock_path = endpoint_lock_path(endpoint);
+    std::fs::write(&lock_path, b"").expect("plant the lock file");
+    std::fs::set_permissions(&lock_path, std::fs::Permissions::from_mode(0o600))
+        .expect("chmod the planted lock file to 0600");
+    let mode = std::fs::symlink_metadata(&lock_path)
+        .expect("stat the planted lock file")
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o7777, 0o600, "fixture: the planted lock is plain");
+    lock_path
+}
+
 /// This test process's own process group id, queried directly via libc.
 fn own_pgrp() -> i32 {
     // SAFETY: getpgrp takes no arguments and only reads this process's own
@@ -549,6 +583,82 @@ async fn bind_succeeds_when_the_parent_dir_is_owned_and_0700() {
         .bind(endpoint.to_str().expect("utf8 path"), security)
         .await
         .expect("bind must succeed for a fresh endpoint under an owned, 0700 parent dir");
+
+    assert_owner_only_and_sticky_where_supported(&endpoint, "the socket file");
+    assert_owner_only_and_sticky_where_supported(&endpoint_lock_path(&endpoint), "the lock file");
+}
+
+#[tokio::test]
+async fn bind_adds_the_sticky_bit_to_a_lock_file_that_already_exists() {
+    let ipc = UnixIpc;
+    let dir = secure_dir();
+    let endpoint = dir.path().join("e.sock");
+    let lock = plant_lock_file_without_sticky(&endpoint);
+    let security = ipc
+        .endpoint_security()
+        .expect("endpoint_security should succeed");
+
+    let _listener = ipc
+        .bind(endpoint.to_str().expect("utf8 path"), security)
+        .await
+        .expect("bind must succeed over a plain lock file left behind");
+
+    assert_owner_only_and_sticky_where_supported(&lock, "the lock file bind opened");
+}
+
+#[test]
+fn the_blocking_endpoint_lock_adds_the_sticky_bit_to_a_lock_file_that_already_exists() {
+    let dir = secure_dir();
+    let endpoint = dir.path().join("e.sock");
+    let lock = plant_lock_file_without_sticky(&endpoint);
+
+    let taken = yagura_os::platform_unix::lock_endpoint_blocking(&endpoint)
+        .expect("the blocking lock must be taken over a plain lock file")
+        .expect("the planted lock file is still named by its path, so the lock is current");
+
+    assert_owner_only_and_sticky_where_supported(&lock, "the lock file the blocking lock opened");
+    drop(taken);
+}
+
+// A place directory a cleanup removed while it was empty is made again, owner-only.
+#[tokio::test]
+async fn bind_makes_a_removed_place_directory_again_owner_only_and_takes_the_endpoint() {
+    use std::os::unix::fs::DirBuilderExt as _;
+
+    let ipc = UnixIpc;
+    // Short: the socket path must fit `sun_path` on macOS.
+    let root = short_tmp_dir("os-unix", "removed-place");
+    let place = root.path().join("place");
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&place)
+        .expect("create the place directory");
+    let endpoint = place.join("e.sock");
+    let security = ipc
+        .endpoint_security()
+        .expect("endpoint_security should succeed");
+    let first = ipc
+        .bind(endpoint.to_str().expect("utf8 path"), security)
+        .await
+        .expect("the first bind must succeed");
+    drop(first);
+    std::fs::remove_dir(&place).expect("the ended listener leaves the place empty, so it goes");
+
+    let security = ipc
+        .endpoint_security()
+        .expect("endpoint_security should succeed");
+    let _second = ipc
+        .bind(endpoint.to_str().expect("utf8 path"), security)
+        .await
+        .expect("bind must make the removed place directory again and take the endpoint");
+
+    let meta = std::fs::symlink_metadata(&place).expect("the place directory must exist again");
+    assert!(meta.is_dir(), "the place must be a real directory");
+    assert_eq!(
+        meta.permissions().mode() & 0o777,
+        0o700,
+        "the place made again must be owner-only"
+    );
 }
 
 // =====================================================================
@@ -1974,6 +2084,24 @@ fn the_blocking_endpoint_lock_returns_only_once_the_last_process_holding_it_has_
         Some(libc::EWOULDBLOCK),
         "the returned lock must be held by the caller"
     );
+    drop(taken);
+}
+
+#[test]
+fn the_blocking_endpoint_lock_creates_its_lock_file_owner_only_and_sticky() {
+    let dir = secure_dir();
+    let endpoint = dir.path().join("e.sock");
+    let lock_path = endpoint_lock_path(&endpoint);
+    assert!(
+        std::fs::symlink_metadata(&lock_path).is_err(),
+        "fixture: no lock file yet"
+    );
+
+    let taken = yagura_os::platform_unix::lock_endpoint_blocking(&endpoint)
+        .expect("a free lock must be taken")
+        .expect("a lock file made by this call is current");
+
+    assert_owner_only_and_sticky_where_supported(&lock_path, "the lock file the call made");
     drop(taken);
 }
 
