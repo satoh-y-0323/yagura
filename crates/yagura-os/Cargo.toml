@@ -53,6 +53,8 @@ zbus.workspace = true
 # handle, the id of the process that created it (a window's lineage).
 # `Win32_UI_Shell` / `Win32_UI_WindowsAndMessaging` subclass the GUI's main
 # window (`webview::keep_lone_alt_out_of_menu_mode`).
+# `Win32_Graphics_Gdi` for RegisterClassExW / WNDCLASSEXW (the GUI's
+# message-only presence window, `gui_presence`).
 windows = { workspace = true, features = [
     "Win32_Storage_FileSystem",
     "Win32_System_SystemServices",
@@ -63,6 +65,7 @@ windows = { workspace = true, features = [
     "Win32_System_Diagnostics_ProcessSnapshotting",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
+    "Win32_Graphics_Gdi",
 ] }
 # `webview::turn_off_browser_accelerator_keys`: pinned to the versions Tauri
 # already links, so the controller the GUI hands over is the same type.

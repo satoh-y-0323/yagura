@@ -12,6 +12,7 @@ mod enter_raw_console_input;
 mod existing_file_replace;
 #[cfg(unix)]
 mod exit_watch_unix;
+mod gui_presence;
 mod holder_endpoint;
 mod hook_path;
 mod host_os;

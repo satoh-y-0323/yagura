@@ -9,11 +9,15 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::Context;
-use tauri::{App, Manager, WebviewWindowBuilder};
+use tauri::{App, Manager, RunEvent, WebviewWindowBuilder};
+use yagura_os::gui_presence::{self, GuiPresenceOutcome};
 
 use yagura_gui::attention::{AttentionState, MAIN_WINDOW_LABEL};
 use yagura_gui::connection_pool::ConnectionPool;
+#[cfg(target_os = "macos")]
+use yagura_gui::foreground;
 use yagura_gui::instance::{self, StartupContext};
+use yagura_gui::single_gui::{self, SingleGui};
 use yagura_gui::{commands, config_paths, daemon_supervisor, window_list_poll};
 
 fn main() -> anyhow::Result<()> {
@@ -33,6 +37,23 @@ fn main() -> anyhow::Result<()> {
         // it neither connects to nor starts one.
         yagura_os::peer_capture::check_peer_capture_available(),
     );
+
+    // Decided before any window or Dock icon exists, so a later start of the
+    // same instance can end without showing anything. Unix serves later
+    // starts on Tauri's runtime, the one the application's tasks use.
+    let single_gui = match startup.resolution() {
+        Ok(namespace) => {
+            match gui_presence::claim(namespace, tauri::async_runtime::handle().inner()) {
+                GuiPresenceOutcome::Holder(presence) => SingleGui::holder(presence),
+                GuiPresenceOutcome::Delivered => return Ok(()),
+                GuiPresenceOutcome::Unavailable(error) => {
+                    eprintln!("this GUI runs without its instance's GUI presence: {error}");
+                    SingleGui::unavailable(&error)
+                }
+            }
+        }
+        Err(_) => SingleGui::without_instance(),
+    };
 
     // Skipping these (and the window-list poll) on a resolution failure is an
     // optimization against pointless writes and background work for an
@@ -58,13 +79,17 @@ fn main() -> anyhow::Result<()> {
     let poll_pool = Arc::clone(&pool);
     let supervisor_pool = Arc::clone(&pool);
 
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .manage(Arc::clone(pool.frames()))
         .manage(pool)
+        .manage(single_gui)
         .setup(move |app| {
             create_main_window(app, &webview_store)?;
+            // Requests that came before the window existed are answered now.
+            app.state::<SingleGui>()
+                .attach(single_gui::raise_on_main_thread(app.handle().clone()));
 
             if acts_as_instance {
                 tauri::async_runtime::spawn(window_list_poll::run_window_list_poll(
@@ -184,8 +209,23 @@ fn main() -> anyhow::Result<()> {
             commands::set_attention_summary,
             commands::set_main_window_min_size
         ])
-        .run(tauri::generate_context!())
-        .context("failed to run the yagura GUI")
+        .build(tauri::generate_context!())
+        .context("failed to build the yagura GUI")?;
+
+    app.run(|app, event| match event {
+        // The only event that says the event loop ends; the process exits
+        // right after, so the presence is given up without waiting.
+        RunEvent::Exit => {
+            if let Some(single_gui) = app.try_state::<SingleGui>() {
+                single_gui.end();
+            }
+        }
+        // Opening the app from Finder or the Dock starts no second process.
+        #[cfg(target_os = "macos")]
+        RunEvent::Reopen { .. } => foreground::bring_main_forward(app),
+        _ => {}
+    });
+    Ok(())
 }
 
 /// The attention state with the title stem read at run time from the main

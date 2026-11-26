@@ -511,3 +511,223 @@ mod unix_base_dir {
         );
     }
 }
+
+// ---------------------------------------------------------------------
+// Unix: the GUI socket and claim lock, resolved through the same three
+// stages as the daemon endpoint (and created on demand, since the GUI may
+// start before the daemon has made its directory).
+// ---------------------------------------------------------------------
+
+#[cfg(unix)]
+mod unix_gui {
+    use std::ffi::OsStr;
+    use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
+    use std::path::{Path, PathBuf};
+
+    use yagura_os::InstanceNamespace;
+    use yagura_os::platform_unix::{EndpointCreation, resolve_endpoint_with};
+    use yagura_test_support::paths::{TempDir, short_tmp_dir};
+
+    use super::default_namespace;
+
+    fn secure_dir(label: &str) -> TempDir {
+        let dir = short_tmp_dir("ep-gui", label);
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700))
+            .expect("chmod fixture dir to 0700");
+        dir
+    }
+
+    fn named(id: &str) -> InstanceNamespace {
+        yagura_os::resolve_instance_from(Some(OsStr::new(id))).expect("the id must resolve")
+    }
+
+    /// The GUI `(socket, claim lock)` with no runtime directory of the
+    /// session, so only stage 3 can answer.
+    fn gui_stage3(user: &str, root: &Path, namespace: &InstanceNamespace) -> (String, PathBuf) {
+        let endpoint =
+            yagura_os::platform_unix::resolve_gui_endpoint_with(user, None, root, namespace)
+                .expect("the GUI endpoint must resolve in stage 3");
+        (
+            endpoint.socket().to_owned(),
+            endpoint.claim_lock().to_owned(),
+        )
+    }
+
+    fn gui_stage1(xdg: &Path, namespace: &InstanceNamespace) -> (String, PathBuf) {
+        let endpoint = yagura_os::platform_unix::resolve_gui_endpoint_with(
+            "yagura-fake-uid",
+            Some(OsStr::new(xdg.to_str().expect("utf8 path"))),
+            xdg,
+            namespace,
+        )
+        .expect("the GUI endpoint must resolve in stage 1");
+        (
+            endpoint.socket().to_owned(),
+            endpoint.claim_lock().to_owned(),
+        )
+    }
+
+    fn daemon(
+        user: &str,
+        xdg: Option<&Path>,
+        root: &Path,
+        namespace: &InstanceNamespace,
+    ) -> String {
+        resolve_endpoint_with(
+            user,
+            xdg.map(|dir| OsStr::new(dir.to_str().expect("utf8 path"))),
+            root,
+            EndpointCreation::CreateIfMissing,
+            namespace,
+        )
+        .expect("the daemon endpoint must resolve")
+    }
+
+    #[test]
+    fn stage1_names_follow_the_namespace_then_the_gui_mark() {
+        let dir = secure_dir("s1");
+        let xdg = dir.path().to_str().expect("utf8 path");
+        let (socket, claim) = gui_stage1(dir.path(), &default_namespace());
+        assert_eq!(socket, format!("{xdg}/yagura.gui.sock"));
+        assert_eq!(claim, PathBuf::from(format!("{xdg}/yagura.gui-claim.lock")));
+        let (socket, claim) = gui_stage1(dir.path(), &named("tmp-a"));
+        assert_eq!(socket, format!("{xdg}/yagura-tmp-a.gui.sock"));
+        assert_eq!(
+            claim,
+            PathBuf::from(format!("{xdg}/yagura-tmp-a.gui-claim.lock"))
+        );
+    }
+
+    #[test]
+    fn stage3_puts_the_gui_beside_the_daemon_in_the_instance_directory() {
+        let root = secure_dir("s3");
+        let user = "yagura-fake-uid";
+        for (namespace, dir_name) in [
+            (default_namespace(), format!("yagura-{user}")),
+            (named("tmp-a"), format!("yagura-tmp-a-{user}")),
+        ] {
+            let dir = root.path().join(&dir_name);
+            let (socket, claim) = gui_stage3(user, root.path(), &namespace);
+            assert_eq!(socket, format!("{}/gui.sock", dir.display()));
+            assert_eq!(claim, dir.join("gui-claim.lock"));
+            let mode = std::fs::symlink_metadata(&dir)
+                .expect("the directory must have been created")
+                .permissions()
+                .mode();
+            assert_eq!(
+                mode & 0o077,
+                0,
+                "the directory must be owner-only: {mode:o}"
+            );
+            assert_eq!(
+                daemon(user, None, root.path(), &namespace),
+                format!("{}/ipc.sock", dir.display()),
+                "the daemon socket must sit in the same directory"
+            );
+        }
+    }
+
+    /// Every file the GUI takes (socket, its lock, the claim lock) against every
+    /// file the daemon of the neighbouring instance takes (socket, its lock).
+    fn assert_no_file_in_common(gui: &(String, PathBuf), daemon_socket: &str, what: &str) {
+        let gui_files = [
+            gui.0.clone(),
+            format!("{}.lock", gui.0),
+            gui.1.to_string_lossy().into_owned(),
+        ];
+        let daemon_files = [daemon_socket.to_owned(), format!("{daemon_socket}.lock")];
+        for file in &gui_files {
+            assert!(
+                !daemon_files.contains(file),
+                "{what}: the GUI file {file} is a file of the daemon"
+            );
+        }
+    }
+
+    #[test]
+    fn a_gui_never_takes_a_file_of_another_instance_daemon() {
+        let xdg = secure_dir("c1");
+        let root = secure_dir("c3");
+        for (gui_ns, daemon_ns) in [
+            (default_namespace(), named("gui")),
+            (named("tmp-a"), named("tmp-a-gui")),
+        ] {
+            let stage1 = gui_stage1(xdg.path(), &gui_ns);
+            let daemon1 = daemon("yagura-fake-uid", Some(xdg.path()), root.path(), &daemon_ns);
+            assert_no_file_in_common(&stage1, &daemon1, "stage 1");
+            let stage3 = gui_stage3("yagura-fake-uid", root.path(), &gui_ns);
+            let daemon3 = daemon("yagura-fake-uid", None, root.path(), &daemon_ns);
+            assert_no_file_in_common(&stage3, &daemon3, "stage 3");
+        }
+    }
+
+    #[test]
+    fn the_gui_files_differ_by_instance_and_by_user_and_repeat_for_the_same() {
+        let root = secure_dir("d3");
+        let first = gui_stage3("yagura-fake-uid-1", root.path(), &named("tmp-a"));
+        assert_eq!(
+            first,
+            gui_stage3("yagura-fake-uid-1", root.path(), &named("tmp-a"))
+        );
+        assert_ne!(
+            first,
+            gui_stage3("yagura-fake-uid-2", root.path(), &named("tmp-a"))
+        );
+        assert_ne!(
+            first,
+            gui_stage3("yagura-fake-uid-1", root.path(), &named("tmp-b"))
+        );
+        assert_ne!(
+            first,
+            gui_stage3("yagura-fake-uid-1", root.path(), &default_namespace())
+        );
+        let xdg = secure_dir("d1");
+        assert_ne!(
+            gui_stage1(xdg.path(), &named("tmp-a")),
+            gui_stage1(xdg.path(), &named("tmp-b"))
+        );
+    }
+
+    /// A directory under `base` named so that its whole path is `len` bytes.
+    fn padded_root(base: &TempDir, len: usize) -> PathBuf {
+        let base_len = base.path().to_str().expect("utf8 path").len();
+        assert!(base_len < len - 1, "fixture: the base is too long to pad");
+        let root = base.path().join("t".repeat(len - base_len - 1));
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&root)
+            .expect("create the padded root");
+        assert_eq!(root.to_str().expect("utf8 path").len(), len);
+        root
+    }
+
+    /// macOS longest stage-3 form: a 49-byte `TMPDIR`, a 16-byte id and a
+    /// 10-digit uid give a 93-byte socket path, inside both OS limits.
+    #[test]
+    fn the_longest_macos_stage3_form_fits_sun_path() {
+        let base = short_tmp_dir("ep-gui", "len");
+        let root = padded_root(&base, 49);
+        let namespace = named("abcdefghijklmnop");
+        let (socket, claim) = gui_stage3("4294967294", &root, &namespace);
+        assert_eq!(socket.len(), 93, "{socket}");
+        assert!(claim.to_str().expect("utf8 path").len() < 107);
+        std::os::unix::net::UnixListener::bind(&socket)
+            .expect("the kernel itself must accept a socket path of this length");
+    }
+
+    #[test]
+    fn a_stage3_socket_path_over_the_sun_path_limit_is_refused() {
+        let base = short_tmp_dir("ep-gui", "over");
+        let root = padded_root(&base, 80);
+        let namespace = named("abcdefghijklmnop");
+        let error = yagura_os::platform_unix::resolve_gui_endpoint_with(
+            "4294967294",
+            None,
+            &root,
+            &namespace,
+        )
+        .err()
+        .expect("a path longer than sun_path must be refused");
+        assert!(error.to_string().contains("sun_path"), "{error}");
+    }
+}

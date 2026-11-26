@@ -19,6 +19,7 @@
 #![allow(clippy::disallowed_types)]
 
 mod exit_watch;
+pub(crate) mod gui_presence;
 mod input_drain;
 mod process_group;
 pub(crate) mod pty;
@@ -130,24 +131,142 @@ pub fn resolve_endpoint_with(
     create_missing: EndpointCreation,
     namespace: &InstanceNamespace,
 ) -> Result<String, OsError> {
-    // SAFETY: getuid takes no arguments and only reads this process's real
-    // user id.
-    let owner_uid = unsafe { libc::getuid() };
+    let runtime_dir = resolve_runtime_dir(
+        user_id,
+        xdg_runtime_dir,
+        tmp_root,
+        create_missing,
+        namespace,
+    )?;
+    let endpoint = match &runtime_dir {
+        RuntimeDir::Shared { dir, .. } => build_endpoint(dir, &shared_dir_socket_name(namespace))?,
+        RuntimeDir::Instance(dir) => build_endpoint(dir, STAGE3_SOCKET_NAME)?,
+    };
+    tracing::info!(
+        stage = runtime_dir.stage(),
+        endpoint = %endpoint,
+        "resolved IPC endpoint via {}",
+        runtime_dir.source()
+    );
+    Ok(endpoint)
+}
+
+/// The GUI's socket and the lock taken while deciding which GUI binds it,
+/// resolved by [`resolve_gui_endpoint_with`].
+pub struct GuiEndpoint {
+    socket: String,
+    claim_lock: PathBuf,
+}
+
+impl GuiEndpoint {
+    /// The path the GUI's socket is bound at.
+    #[must_use]
+    pub fn socket(&self) -> &str {
+        &self.socket
+    }
+
+    /// The lock file held while a GUI decides whether it binds [`Self::socket`].
+    #[must_use]
+    pub fn claim_lock(&self) -> &Path {
+        &self.claim_lock
+    }
+}
+
+/// Resolves the GUI's socket and claim lock for `user_id` in the directory
+/// [`resolve_endpoint_with`] puts the daemon's socket in, creating the
+/// stage-3 directory if it is missing (the GUI may start before the daemon):
+/// `{dir}/{namespace}.gui.sock` and `{dir}/{namespace}.gui-claim.lock` in a
+/// directory every instance shares (stages 1 and 2), `{dir}/gui.sock` and
+/// `{dir}/gui-claim.lock` in the instance's own (stage 3). The `.` cannot
+/// appear in a namespace, so no other instance's daemon socket has these names.
+///
+/// # Errors
+///
+/// As for [`resolve_endpoint_with`] with [`EndpointCreation::CreateIfMissing`],
+/// for the GUI's socket path.
+pub fn resolve_gui_endpoint_with(
+    user_id: &str,
+    xdg_runtime_dir: Option<&OsStr>,
+    tmp_root: &Path,
+    namespace: &InstanceNamespace,
+) -> Result<GuiEndpoint, OsError> {
+    let runtime_dir = resolve_runtime_dir(
+        user_id,
+        xdg_runtime_dir,
+        tmp_root,
+        EndpointCreation::CreateIfMissing,
+        namespace,
+    )?;
+    let (dir, prefix) = match &runtime_dir {
+        RuntimeDir::Shared { dir, .. } => (dir, format!("{}.", namespace.name())),
+        RuntimeDir::Instance(dir) => (dir, String::new()),
+    };
+    let socket = build_endpoint(dir, &format!("{prefix}gui.sock"))?;
+    tracing::info!(
+        stage = runtime_dir.stage(),
+        endpoint = %socket,
+        "resolved GUI endpoint via {}",
+        runtime_dir.source()
+    );
+    Ok(GuiEndpoint {
+        socket,
+        claim_lock: dir.join(format!("{prefix}gui-claim.lock")),
+    })
+}
+
+/// The directory an instance's sockets resolve to.
+enum RuntimeDir {
+    /// A runtime directory every instance shares (stage 1 or 2), so the file
+    /// names carry the namespace.
+    Shared { dir: PathBuf, stage: u8 },
+    /// The instance's own directory (stage 3).
+    Instance(PathBuf),
+}
+
+impl RuntimeDir {
+    fn stage(&self) -> u8 {
+        match self {
+            Self::Shared { stage, .. } => *stage,
+            Self::Instance(_) => 3,
+        }
+    }
+
+    fn source(&self) -> &'static str {
+        match self {
+            Self::Shared { stage: 1, .. } => "XDG_RUNTIME_DIR",
+            Self::Shared { .. } => "/run/user/{uid}",
+            Self::Instance(_) => "the fallback runtime dir",
+        }
+    }
+}
+
+/// The 3-stage fallback of [`resolve_endpoint_with`], each stage gated by
+/// `is_secure_dir`.
+fn resolve_runtime_dir(
+    user_id: &str,
+    xdg_runtime_dir: Option<&OsStr>,
+    tmp_root: &Path,
+    create_missing: EndpointCreation,
+    namespace: &InstanceNamespace,
+) -> Result<RuntimeDir, OsError> {
+    let owner_uid = current_uid();
 
     if let Some(dir) = xdg_runtime_dir {
         let dir = Path::new(dir);
         if is_secure_dir(dir, owner_uid) {
-            let endpoint = build_endpoint(dir, &shared_dir_socket_name(namespace))?;
-            tracing::info!(stage = 1, endpoint = %endpoint, "resolved IPC endpoint via XDG_RUNTIME_DIR");
-            return Ok(endpoint);
+            return Ok(RuntimeDir::Shared {
+                dir: dir.to_path_buf(),
+                stage: 1,
+            });
         }
     }
 
     let stage2_dir = PathBuf::from(format!("/run/user/{user_id}"));
     if is_secure_dir(&stage2_dir, owner_uid) {
-        let endpoint = build_endpoint(&stage2_dir, &shared_dir_socket_name(namespace))?;
-        tracing::info!(stage = 2, endpoint = %endpoint, "resolved IPC endpoint via /run/user/{{uid}}");
-        return Ok(endpoint);
+        return Ok(RuntimeDir::Shared {
+            dir: stage2_dir,
+            stage: 2,
+        });
     }
 
     let dir = stage3_dir(tmp_root, user_id, namespace);
@@ -155,9 +274,7 @@ pub fn resolve_endpoint_with(
         create_private_dir(&dir)?;
     }
     if is_secure_dir(&dir, owner_uid) {
-        let endpoint = build_endpoint(&dir, STAGE3_SOCKET_NAME)?;
-        tracing::info!(stage = 3, endpoint = %endpoint, "resolved IPC endpoint via the fallback runtime dir");
-        return Ok(endpoint);
+        return Ok(RuntimeDir::Instance(dir));
     }
 
     Err(OsError::Security(format!(
@@ -229,14 +346,7 @@ pub fn holder_socket_path(
     in_private_dir(&dir, current_uid(), || {
         build_endpoint(&dir, &format!("{hash}.sock"))
     })
-    .map_err(|error| match error {
-        PrivateDirError::Create(error) => OsError::Io(error),
-        PrivateDirError::NotPrivate { .. } => OsError::Security(format!(
-            "{} is not a private, owned, 0700 directory",
-            dir.display()
-        )),
-        PrivateDirError::Place(error) => error,
-    })
+    .map_err(|error| error.into_os_error(&dir))
 }
 
 /// Why [`in_private_dir`] could not place its files.
@@ -252,6 +362,19 @@ enum PrivateDirError {
 }
 
 impl PrivateDirError {
+    /// The error of placing files in `dir`: [`OsError::Io`] when it could not
+    /// be made, [`OsError::Security`] when it is not private.
+    fn into_os_error(self, dir: &Path) -> OsError {
+        match self {
+            Self::Create(error) => OsError::Io(error),
+            Self::NotPrivate { .. } => OsError::Security(format!(
+                "{} is not a private, owned, 0700 directory",
+                dir.display()
+            )),
+            Self::Place(error) => error,
+        }
+    }
+
     /// Whether the directory was gone when this was met: a cleanup may
     /// remove an empty place at any moment between making it and putting the
     /// first file in it.
@@ -633,8 +756,12 @@ pub fn remove_abandoned_endpoint(endpoint: &Path) -> Result<(), OsError> {
 /// than a regular file, and [`OsError::Io`] when the lock file cannot be
 /// opened, locked or looked up.
 pub fn lock_endpoint_blocking(endpoint: &Path) -> Result<Option<EndpointLock>, OsError> {
-    let lock_path = endpoint_lock_path(endpoint);
-    let file = open_lock_file(&lock_path)?;
+    lock_file_blocking(&endpoint_lock_path(endpoint))
+}
+
+/// [`lock_endpoint_blocking`] on the lock file `lock_path` itself.
+fn lock_file_blocking(lock_path: &Path) -> Result<Option<EndpointLock>, OsError> {
+    let file = open_lock_file(lock_path)?;
     loop {
         // SAFETY: `file` owns this open file descriptor for the whole call, and
         // flock only reads the descriptor and its flags.
@@ -646,7 +773,7 @@ pub fn lock_endpoint_blocking(endpoint: &Path) -> Result<Option<EndpointLock>, O
             return Err(OsError::Io(lock_error));
         }
     }
-    lock_if_current(file, &lock_path)
+    lock_if_current(file, lock_path)
 }
 
 /// Removes an endpoint's files while the caller holds its lock: the record,
@@ -1049,15 +1176,17 @@ fn current_uid() -> u32 {
     unsafe { libc::getuid() }
 }
 
+/// The uid the kernel recorded for the peer of `conn`, a connected socket of
+/// the async or the blocking kind.
 #[cfg(target_os = "linux")]
-fn peer_credential_uid(conn: &UnixStream) -> Option<u32> {
+fn peer_credential_uid(conn: &impl AsRawFd) -> Option<u32> {
     peer_credentials(conn).map(|cred| cred.uid)
 }
 
 /// Credentials the kernel recorded for the peer when it connected, so the uid
 /// and the pid come from one call and describe the same instant.
 #[cfg(target_os = "linux")]
-fn peer_credentials(conn: &UnixStream) -> Option<libc::ucred> {
+fn peer_credentials(conn: &impl AsRawFd) -> Option<libc::ucred> {
     let fd = conn.as_raw_fd();
     let mut cred: libc::ucred = unsafe { std::mem::zeroed() };
     let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
@@ -1077,7 +1206,7 @@ fn peer_credentials(conn: &UnixStream) -> Option<libc::ucred> {
 }
 
 #[cfg(target_os = "macos")]
-fn peer_credential_uid(conn: &UnixStream) -> Option<u32> {
+fn peer_credential_uid(conn: &impl AsRawFd) -> Option<u32> {
     let fd = conn.as_raw_fd();
     let mut uid: libc::uid_t = 0;
     let mut gid: libc::gid_t = 0;
@@ -1093,7 +1222,7 @@ fn peer_credential_uid(conn: &UnixStream) -> Option<u32> {
 /// Linux-specific and `getpeereid` is macOS/BSD-specific, so every other
 /// Unix target fails closed here rather than failing to compile.
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-fn peer_credential_uid(_conn: &UnixStream) -> Option<u32> {
+fn peer_credential_uid(_conn: &impl AsRawFd) -> Option<u32> {
     None
 }
 

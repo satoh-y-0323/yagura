@@ -463,3 +463,126 @@ fn startup_env_error_display_never_contains_the_rejected_identifier() {
          {rendered:?}"
     );
 }
+
+// ---------------------------------------------------------------------
+// The GUI's presence key: the names the one running GUI of an instance and
+// user is found by. A pure value, so no test here creates an OS resource.
+// ---------------------------------------------------------------------
+
+mod gui_key {
+    use std::collections::HashSet;
+    use std::ffi::OsStr;
+
+    use yagura_os::gui_presence::GuiPresenceKey;
+
+    const SID: &str = "S-1-5-21-1111111111-2222222222-3333333333-1001";
+
+    fn named(id: &str) -> yagura_os::InstanceNamespace {
+        yagura_os::resolve_instance_from(Some(OsStr::new(id))).expect("the identifier must resolve")
+    }
+
+    fn key(user: &str, namespace: &yagura_os::InstanceNamespace) -> GuiPresenceKey {
+        GuiPresenceKey::new(user, namespace)
+    }
+
+    /// Instances whose ids are prefixes or extensions of each other, so that a
+    /// name built by appending to a namespace would run into a neighbour.
+    fn instances() -> Vec<yagura_os::InstanceNamespace> {
+        let mut all = vec![super::default_namespace()];
+        for id in ["gui", "tmp-a", "tmp-a-gui", "a", "a-gui", "dev"] {
+            all.push(named(id));
+        }
+        all
+    }
+
+    #[test]
+    fn the_same_instance_and_user_give_the_same_key() {
+        assert_eq!(key(SID, &named("tmp-a")), key(SID, &named("tmp-a")));
+        assert_eq!(
+            key(SID, &super::default_namespace()),
+            key(SID, &super::default_namespace())
+        );
+    }
+
+    #[test]
+    fn another_instance_or_another_user_gives_another_key() {
+        let default = super::default_namespace();
+        assert_ne!(key(SID, &default), key(SID, &named("tmp-a")));
+        assert_ne!(key(SID, &named("tmp-a")), key(SID, &named("tmp-b")));
+        assert_ne!(
+            key(SID, &named("tmp-a")),
+            key(
+                "S-1-5-21-1111111111-2222222222-3333333333-1002",
+                &named("tmp-a")
+            )
+        );
+    }
+
+    /// The default instance GUI must not take the names of instance `gui`, nor
+    /// `tmp-a` those of `tmp-a-gui`: every name of every key is told apart from
+    /// every other one.
+    #[test]
+    fn no_two_instances_share_any_name() {
+        let mut seen = HashSet::new();
+        let mut count = 0;
+        for namespace in instances() {
+            let key = key(SID, &namespace);
+            for name in [key.window_class().to_owned(), key.claim_mutex_name()] {
+                count += 1;
+                seen.insert(name);
+            }
+        }
+        assert_eq!(seen.len(), count, "two names coincide: {seen:?}");
+    }
+
+    #[test]
+    fn the_class_and_the_title_are_one_name() {
+        let key = key(SID, &named("tmp-a"));
+        assert_eq!(key.window_class(), key.window_title());
+        assert_ne!(key.window_class(), key.claim_mutex_name());
+    }
+
+    #[cfg(windows)]
+    mod windows_form {
+        use super::{SID, key, named};
+        use yagura_os::APP_IDENTIFIER;
+
+        #[test]
+        fn the_default_instance_is_named_after_the_app_identifier_the_gui_mark_and_the_sid() {
+            let key = key(SID, &super::super::default_namespace());
+            let dir_name = APP_IDENTIFIER;
+            assert_eq!(key.window_class(), format!("{dir_name}.gui.{SID}"));
+            assert_eq!(key.window_title(), format!("{dir_name}.gui.{SID}"));
+            assert_eq!(
+                key.claim_mutex_name(),
+                format!(r"Local\{dir_name}.gui.{SID}.claim")
+            );
+        }
+
+        #[test]
+        fn a_named_instance_is_named_after_its_directory_name() {
+            let key = key(SID, &named("tmp-a"));
+            let dir_name = format!("{APP_IDENTIFIER}-tmp-a");
+            assert_eq!(key.window_class(), format!("{dir_name}.gui.{SID}"));
+            assert_eq!(
+                key.claim_mutex_name(),
+                format!(r"Local\{dir_name}.gui.{SID}.claim")
+            );
+        }
+
+        /// The longest id (16) with a SID at its string-form maximum (15
+        /// sub-authorities, 10 digits each) stays inside the 256-character
+        /// window class limit and the 260-character (`MAX_PATH`) mutex name limit.
+        #[test]
+        fn the_longest_parts_fit_the_name_limits_of_a_window_class_and_a_mutex() {
+            let sid = format!("S-1-5{}", "-4294967295".repeat(15));
+            let key = key(&sid, &named("abcdefghijklmnop"));
+            assert!(key.window_class().len() <= 256, "{}", key.window_class());
+            assert!(
+                key.claim_mutex_name().len() <= 260,
+                "{}",
+                key.claim_mutex_name()
+            );
+        }
+    }
+}

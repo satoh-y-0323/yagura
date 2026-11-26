@@ -12,6 +12,7 @@ mod child;
 mod command_line;
 pub(crate) mod conpty;
 mod endpoint_lock;
+pub(crate) mod gui_presence;
 mod job;
 mod spawn;
 

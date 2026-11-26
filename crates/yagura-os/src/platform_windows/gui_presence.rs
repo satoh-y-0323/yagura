@@ -1,0 +1,704 @@
+//! Windows branch of [`crate::gui_presence`].
+//!
+//! The presence is a message-only window whose class and title are the key,
+//! made and pumped by a thread of its own: the system destroys it with that
+//! thread, whether the thread returns, is ended, or dies with the process. It
+//! is made only while the claim mutex is held, so a start that holds the
+//! mutex never sees another start half-way through making it.
+
+use std::cell::{Cell, RefCell};
+use std::io;
+use std::marker::PhantomData;
+use std::os::windows::io::AsRawHandle as _;
+use std::sync::mpsc;
+use std::thread::JoinHandle;
+
+use windows::Win32::Foundation::{
+    CloseHandle, ERROR_CLASS_ALREADY_EXISTS, HANDLE, HWND, LPARAM, LRESULT, WAIT_ABANDONED,
+    WAIT_FAILED, WAIT_OBJECT_0, WPARAM,
+};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Threading::{
+    CreateMutexExW, INFINITE, MUTEX_MODIFY_STATE, OpenThread, ReleaseMutex,
+    SYNCHRONIZATION_SYNCHRONIZE, THREAD_SYNCHRONIZE, WaitForSingleObject,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, FindWindowExW, GetMessageW,
+    GetWindowThreadProcessId, HWND_MESSAGE, IsWindow, MSG, MsgWaitForMultipleObjects, PM_REMOVE,
+    PeekMessageW, PostMessageW, PostQuitMessage, QS_ALLINPUT, RegisterClassExW,
+    RegisterWindowMessageW, SendMessageCallbackW, UnregisterClassW, WINDOW_EX_STYLE, WINDOW_STYLE,
+    WM_DESTROY, WNDCLASSEXW,
+};
+use windows::core::{HSTRING, PCWSTR};
+
+use super::{WindowsIpc, win32_error_to_io};
+use crate::gui_presence::{
+    GuiPresence, GuiPresenceKey, GuiPresenceOutcome, Inbox, RaiseFn, Signal,
+};
+use crate::{InstanceNamespace, OsError, PeerAuth as _};
+
+/// The holder brought its main window forward.
+const RAISED: isize = b'R' as isize;
+/// The holder could not bring its main window forward for this request; it
+/// still holds the presence.
+const UNDELIVERED: isize = b'U' as isize;
+/// No answer: the holder is going, or the system dropped the request. Only
+/// the end of the window's thread says the window is gone.
+const NO_ANSWER: isize = 0;
+
+/// Windows branch of [`crate::gui_presence::claim`].
+pub(crate) fn claim(namespace: &InstanceNamespace) -> GuiPresenceOutcome {
+    decide(namespace).unwrap_or_else(GuiPresenceOutcome::Unavailable)
+}
+
+fn decide(namespace: &InstanceNamespace) -> Result<GuiPresenceOutcome, OsError> {
+    let user = WindowsIpc.current_user_id()?;
+    let key = GuiPresenceKey::new(&user, namespace);
+    let messages = Messages::register()?;
+    let mut claim_mutex = ClaimMutex::open(&key.claim_mutex_name())?;
+    loop {
+        let holder = {
+            let claimed = claim_mutex.take()?;
+            match locate(&key, &user, &claimed)? {
+                Located::Absent => {
+                    let presence = hold(&key, messages, &claimed)?;
+                    drop(claimed);
+                    return Ok(GuiPresenceOutcome::Holder(presence));
+                }
+                Located::Gone => continue,
+                Located::Holder(holder) => holder,
+            }
+        };
+        match ask(&holder, messages)? {
+            Asked::Delivered => return Ok(GuiPresenceOutcome::Delivered),
+            Asked::Again => {}
+            Asked::Unclear(error) => {
+                let _claimed = claim_mutex.take()?;
+                if holder.window.remains() {
+                    return Err(error);
+                }
+            }
+        }
+    }
+}
+
+/// A window of the key, and the thread that owned it when it was seen.
+#[derive(Clone, Copy)]
+struct Seen {
+    window: HWND,
+    thread_id: u32,
+}
+
+impl Seen {
+    /// Whether the window is still there and owned by the same thread. While a
+    /// handle of that thread is open its id names no other thread.
+    fn remains(self) -> bool {
+        // SAFETY: the call takes a window handle by value; a destroyed window
+        // only makes it return 0.
+        let now = unsafe { GetWindowThreadProcessId(self.window, None) };
+        now != 0 && now == self.thread_id
+    }
+}
+
+/// The GUI found holding the presence.
+struct Reached {
+    window: Seen,
+    process_id: u32,
+    /// Signalled when the window's thread ends, which takes the window with it.
+    thread: OwnedHandle,
+}
+
+struct OwnedHandle(HANDLE);
+
+impl Drop for OwnedHandle {
+    fn drop(&mut self) {
+        // SAFETY: the handle is open and not used after this.
+        let _ = unsafe { CloseHandle(self.0) };
+    }
+}
+
+enum Located {
+    /// No window of this user holds the presence.
+    Absent,
+    /// The window seen ended while it was looked at: look again.
+    Gone,
+    Holder(Reached),
+}
+
+/// Looks for the window of the key that a process of `user` owns. Called
+/// with the claim mutex held, so no start makes or reaches one meanwhile.
+///
+/// A call that fails on a window is read by whether the window is still
+/// there: if it is, the presence cannot be reached; if not, it ended meanwhile.
+fn locate(key: &GuiPresenceKey, user: &str, _claimed: &ClaimGuard<'_>) -> Result<Located, OsError> {
+    let class = HSTRING::from(key.window_class());
+    let title = HSTRING::from(key.window_title());
+    let mut after = HWND(0);
+    loop {
+        // SAFETY: both names are NUL-terminated strings that outlive the call.
+        let window = unsafe { FindWindowExW(HWND_MESSAGE, after, &class, &title) };
+        if window.0 == 0 {
+            return Ok(Located::Absent);
+        }
+        after = window;
+        let mut process_id = 0u32;
+        // SAFETY: writes the owner's process id into a value this owns.
+        let thread_id = unsafe { GetWindowThreadProcessId(window, Some(&mut process_id)) };
+        if thread_id == 0 {
+            let error = io::Error::last_os_error();
+            // No thread id to compare with: only the window itself tells.
+            // SAFETY: the call takes a window handle by value.
+            return if unsafe { IsWindow(window) }.as_bool() {
+                Err(OsError::Io(error))
+            } else {
+                Ok(Located::Gone)
+            };
+        }
+        let seen = Seen { window, thread_id };
+        match super::process_user_sid(process_id) {
+            // A window of another user that names this user's key is not
+            // this user's GUI.
+            Ok(owner) if owner != user => continue,
+            Ok(_) => {}
+            Err(error) => return gone_or(seen, error),
+        }
+        // SAFETY: opens a handle owned by the value made from it.
+        let thread = match unsafe { OpenThread(THREAD_SYNCHRONIZE, false, thread_id) } {
+            Ok(handle) => OwnedHandle(handle),
+            Err(error) => return gone_or(seen, OsError::Io(win32_error_to_io(&error))),
+        };
+        // The id was read before the handle was opened: only a window still
+        // owned by it makes the handle that window's thread.
+        if !seen.remains() {
+            return Ok(Located::Gone);
+        }
+        return Ok(Located::Holder(Reached {
+            window: seen,
+            process_id,
+            thread,
+        }));
+    }
+}
+
+fn gone_or(seen: Seen, error: OsError) -> Result<Located, OsError> {
+    if seen.remains() {
+        Err(error)
+    } else {
+        Ok(Located::Gone)
+    }
+}
+
+enum Asked {
+    /// The holder answered: it brought its window forward or could not.
+    Delivered,
+    /// The holder ended first: claim again.
+    Again,
+    /// The request failed in a way only the window's fate explains: the
+    /// error stands if the window is still there.
+    Unclear(OsError),
+}
+
+/// Asks the holder to come forward and waits, with no time limit, for its
+/// answer or for its window thread to end. [`NO_ANSWER`] decides nothing: the
+/// wait goes on until the thread ends. Called without the claim mutex, so a
+/// holder that ends meanwhile can be replaced.
+fn ask(holder: &Reached, messages: Messages) -> Result<Asked, OsError> {
+    if let Err(error) = crate::foreground::allow_set_foreground(holder.process_id) {
+        // The holder can still flash its taskbar button instead.
+        tracing::debug!(%error, "could not let the running GUI come to the front");
+    }
+    let attempt = ANSWER.with(|answer| {
+        let attempt = answer.get().attempt.wrapping_add(1);
+        answer.set(Answer {
+            attempt,
+            code: None,
+        });
+        attempt
+    });
+    // SAFETY: the callback reads only the attempt number it is given, never
+    // memory of this frame, so it may run in any later message wait.
+    let sent = unsafe {
+        SendMessageCallbackW(
+            holder.window.window,
+            messages.raise,
+            WPARAM(0),
+            LPARAM(0),
+            Some(on_answer),
+            attempt,
+        )
+    };
+    if let Err(error) = sent {
+        return Ok(Asked::Unclear(OsError::Io(win32_error_to_io(&error))));
+    }
+    let handles = [holder.thread.0];
+    loop {
+        // SAFETY: waits on a thread handle `holder` keeps open, and on this
+        // thread's own queue.
+        let wait =
+            unsafe { MsgWaitForMultipleObjects(Some(&handles), false, INFINITE, QS_ALLINPUT) };
+        if wait == WAIT_OBJECT_0 {
+            return Ok(Asked::Again);
+        }
+        if wait == WAIT_FAILED {
+            return Err(OsError::Io(io::Error::last_os_error()));
+        }
+        // Emptying the queue runs the answer's callback, and leaves no old
+        // input behind that would keep the next wait from waking.
+        drain_queue();
+        let code = ANSWER.with(|answer| {
+            let answer = answer.get();
+            (answer.attempt == attempt).then_some(answer.code).flatten()
+        });
+        match code {
+            None | Some(NO_ANSWER) => {}
+            Some(RAISED) => return Ok(Asked::Delivered),
+            Some(UNDELIVERED) => {
+                tracing::info!("the running GUI could not be brought forward");
+                return Ok(Asked::Delivered);
+            }
+            Some(unknown) => {
+                return Ok(Asked::Unclear(OsError::Io(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("the running GUI answered with the unknown code {unknown:#x}"),
+                ))));
+            }
+        }
+    }
+}
+
+fn drain_queue() {
+    let mut message = MSG::default();
+    loop {
+        // SAFETY: reads this thread's own queue into a value it owns, and
+        // dispatches what it just read.
+        unsafe {
+            if !PeekMessageW(&mut message, HWND(0), 0, 0, PM_REMOVE).as_bool() {
+                return;
+            }
+            DispatchMessageW(&message);
+        }
+    }
+}
+
+/// The answer of the latest request this thread sent.
+#[derive(Clone, Copy)]
+struct Answer {
+    attempt: usize,
+    code: Option<isize>,
+}
+
+thread_local! {
+    /// Lives as long as the thread, so an answer that comes after its wait
+    /// gave up (even once this start became the holder) lands here and is
+    /// ignored by its attempt number.
+    static ANSWER: Cell<Answer> = const { Cell::new(Answer { attempt: 0, code: None }) };
+}
+
+unsafe extern "system" fn on_answer(_window: HWND, _message: u32, attempt: usize, result: LRESULT) {
+    ANSWER.with(|answer| {
+        if answer.get().attempt == attempt {
+            answer.set(Answer {
+                attempt,
+                code: Some(result.0),
+            });
+        }
+    });
+}
+
+/// The messages a holder's window understands. Registered, so a window of
+/// another class that ends up with a stale handle of this one ignores them.
+///
+/// The raise's name and answers (`R`, `U`, and 0 when going) hold across
+/// versions: a new meaning takes a new name, and the raise keeps these answers.
+#[derive(Clone, Copy)]
+pub(crate) struct Messages {
+    /// Sent by a later start: bring the main window forward, then answer.
+    pub(crate) raise: u32,
+    /// Posted by [`GuiPresence`] when it ends: read the inbox.
+    end: u32,
+}
+
+impl Messages {
+    pub(crate) fn register() -> Result<Self, OsError> {
+        Ok(Self {
+            raise: register_message("yagura.gui-presence.raise")?,
+            end: register_message("yagura.gui-presence.end")?,
+        })
+    }
+}
+
+fn register_message(name: &str) -> Result<u32, OsError> {
+    let name = HSTRING::from(name);
+    // SAFETY: `name` is a NUL-terminated string that outlives the call.
+    match unsafe { RegisterWindowMessageW(&name) } {
+        0 => Err(OsError::Io(io::Error::last_os_error())),
+        message => Ok(message),
+    }
+}
+
+/// The named mutex held while a start decides whether it makes the window.
+struct ClaimMutex(HANDLE);
+
+impl ClaimMutex {
+    /// Opens the mutex `name`, creating it if no process has it open.
+    ///
+    /// Waiting needs `SYNCHRONIZE`; `MUTEX_MODIFY_STATE` is reserved but
+    /// asked for in case a later system wants it for `ReleaseMutex`. All
+    /// access is not asked for, so a mutex an elevated holder made still opens.
+    fn open(name: &str) -> Result<Self, OsError> {
+        let name = HSTRING::from(name);
+        let access = SYNCHRONIZATION_SYNCHRONIZE | MUTEX_MODIFY_STATE;
+        // SAFETY: `name` is a NUL-terminated string that outlives the call;
+        // the handle returned is owned by the value made from it.
+        let handle = unsafe { CreateMutexExW(None, &name, 0, access.0) }
+            .map_err(|error| OsError::Io(win32_error_to_io(&error)))?;
+        Ok(Self(handle))
+    }
+
+    /// Blocks until this thread owns the mutex; one whose owner died counts
+    /// as taken. The guard borrows `self`, so one start cannot hold it twice
+    /// at once.
+    fn take(&mut self) -> Result<ClaimGuard<'_>, OsError> {
+        // SAFETY: `self.0` is the mutex opened by `open`, closed only on drop.
+        let wait = unsafe { WaitForSingleObject(self.0, INFINITE) };
+        if wait == WAIT_OBJECT_0 || wait == WAIT_ABANDONED {
+            Ok(ClaimGuard {
+                mutex: self.0,
+                _claim: PhantomData,
+            })
+        } else {
+            Err(OsError::Io(io::Error::last_os_error()))
+        }
+    }
+}
+
+impl Drop for ClaimMutex {
+    fn drop(&mut self) {
+        // SAFETY: the handle is open and not used after this.
+        let _ = unsafe { CloseHandle(self.0) };
+    }
+}
+
+/// Ownership of the claim mutex, released when dropped. Not `Send`: a mutex
+/// is owned by the thread that took it, which alone can release it.
+struct ClaimGuard<'a> {
+    mutex: HANDLE,
+    _claim: PhantomData<(&'a mut ClaimMutex, *const ())>,
+}
+
+impl Drop for ClaimGuard<'_> {
+    fn drop(&mut self) {
+        // SAFETY: this thread owns the mutex, taken by `ClaimMutex::take`.
+        let _ = unsafe { ReleaseMutex(self.mutex) };
+    }
+}
+
+/// Makes the presence: starts the window thread and waits until it has made
+/// the window. Called with the claim mutex held.
+fn hold(
+    key: &GuiPresenceKey,
+    messages: Messages,
+    _claimed: &ClaimGuard<'_>,
+) -> Result<GuiPresence, OsError> {
+    let (mut presence, inbox) = GuiPresence::new();
+    let ended = inbox.end_guard();
+    let names = WindowNames {
+        class: HSTRING::from(key.window_class()),
+        title: HSTRING::from(key.window_title()),
+    };
+    let (made_tx, made_rx) = mpsc::channel();
+    let thread = std::thread::Builder::new()
+        .name("gui-presence".to_owned())
+        .spawn(move || run_window(&names, messages, inbox, &made_tx))
+        .map_err(OsError::Io)?;
+    let window = made_rx.recv().unwrap_or_else(|_| {
+        Err(OsError::Security(
+            "the GUI's window thread ended before making its window".to_owned(),
+        ))
+    })?;
+    presence.wake_with(Box::new(move || {
+        // SAFETY: posts a registered message; a handle the system has since
+        // given to another window only reaches one that ignores it.
+        let _ = unsafe { PostMessageW(HWND(window), messages.end, WPARAM(0), LPARAM(0)) };
+    }));
+    std::thread::Builder::new()
+        .name("gui-presence-watch".to_owned())
+        .spawn(move || watch(&thread, ended))
+        .map_err(OsError::Io)?;
+    Ok(presence)
+}
+
+/// Waits for the window thread to end, however it ends, and then says the
+/// presence ended. The thread is never joined: one ended from outside leaves
+/// no result to join.
+fn watch(thread: &JoinHandle<()>, ended: crate::gui_presence::PresenceEndGuard) {
+    let handle = HANDLE(thread.as_raw_handle() as isize);
+    // SAFETY: the handle belongs to `thread`, which outlives the wait.
+    let wait = unsafe { WaitForSingleObject(handle, INFINITE) };
+    if wait != WAIT_OBJECT_0 {
+        // Whether the window is still there is unknown; the GUI is told it
+        // lost the presence rather than left believing it holds it.
+        tracing::warn!(
+            error = %io::Error::last_os_error(),
+            "could not wait for the GUI's window thread"
+        );
+    }
+    drop(ended);
+}
+
+struct WindowNames {
+    class: HSTRING,
+    title: HSTRING,
+}
+
+/// The window thread: makes the window, reports it through `made`, and pumps
+/// its messages until the window is destroyed.
+fn run_window(
+    names: &WindowNames,
+    messages: Messages,
+    inbox: Inbox,
+    made: &mpsc::Sender<Result<isize, OsError>>,
+) {
+    let instance = match make_window(names, messages, inbox) {
+        Ok((window, instance)) => {
+            let _ = made.send(Ok(window.0));
+            instance
+        }
+        Err(error) => {
+            let _ = made.send(Err(error));
+            return;
+        }
+    };
+    let mut message = MSG::default();
+    loop {
+        // SAFETY: reads this thread's own queue into a value it owns.
+        match unsafe { GetMessageW(&mut message, HWND(0), 0, 0) }.0 {
+            0 => break,
+            -1 => {
+                // Returning ends the thread, which destroys the window.
+                tracing::warn!(
+                    error = %io::Error::last_os_error(),
+                    "the GUI's window thread could not read its messages"
+                );
+                break;
+            }
+            // SAFETY: dispatches a message this thread's queue just gave.
+            _ => unsafe {
+                DispatchMessageW(&message);
+            },
+        }
+    }
+    HOLDER.with(|holder| holder.replace(None));
+    MESSAGES.with(|known| known.set(None));
+    // SAFETY: the class's only window is gone; unregistering lets a later
+    // claim in this process register it again.
+    let _ = unsafe { UnregisterClassW(&names.class, instance) };
+}
+
+type Instance = windows::Win32::Foundation::HMODULE;
+
+fn make_window(
+    names: &WindowNames,
+    messages: Messages,
+    inbox: Inbox,
+) -> Result<(HWND, Instance), OsError> {
+    // SAFETY: asks for the handle of this process's own executable.
+    let instance = unsafe { GetModuleHandleW(PCWSTR::null()) }
+        .map_err(|error| OsError::Io(win32_error_to_io(&error)))?;
+    let class = WNDCLASSEXW {
+        cbSize: u32::try_from(std::mem::size_of::<WNDCLASSEXW>())
+            .map_err(|_| OsError::Security("WNDCLASSEXW does not fit its size".to_owned()))?,
+        lpfnWndProc: Some(window_proc),
+        hInstance: instance.into(),
+        lpszClassName: PCWSTR(names.class.as_ptr()),
+        ..Default::default()
+    };
+    // SAFETY: `class` and the name it points at outlive the call.
+    if unsafe { RegisterClassExW(&class) } == 0 {
+        let error = io::Error::last_os_error();
+        // Left registered by a window thread of this process that was ended
+        // from outside; it names the same procedure.
+        let already = i32::try_from(ERROR_CLASS_ALREADY_EXISTS.0).ok();
+        if error.raw_os_error() != already {
+            return Err(OsError::Io(error));
+        }
+    }
+    MESSAGES.with(|known| known.set(Some(messages)));
+    HOLDER.with(|holder| {
+        holder.replace(Some(Holder {
+            inbox,
+            raise: None,
+            last_request: 0,
+        }))
+    });
+    // SAFETY: the class was registered above by this thread's module; the
+    // window belongs to this thread, which alone destroys it.
+    let window = unsafe {
+        CreateWindowExW(
+            WINDOW_EX_STYLE(0),
+            &names.class,
+            &names.title,
+            WINDOW_STYLE(0),
+            0,
+            0,
+            0,
+            0,
+            HWND_MESSAGE,
+            None,
+            instance,
+            None,
+        )
+    };
+    if window.0 == 0 {
+        let error = io::Error::last_os_error();
+        HOLDER.with(|holder| holder.replace(None));
+        MESSAGES.with(|known| known.set(None));
+        // SAFETY: no window of the class exists.
+        let _ = unsafe { UnregisterClassW(&names.class, instance) };
+        return Err(OsError::Io(error));
+    }
+    Ok((window, instance))
+}
+
+thread_local! {
+    /// The holder's side, owned by the window thread.
+    static HOLDER: RefCell<Option<Holder>> = const { RefCell::new(None) };
+    /// Readable while `HOLDER` is borrowed, so a raise that reaches a nested
+    /// call is still answered and never with [`NO_ANSWER`].
+    static MESSAGES: Cell<Option<Messages>> = const { Cell::new(None) };
+}
+
+unsafe extern "system" fn window_proc(
+    window: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    let reply = match MESSAGES.with(Cell::get) {
+        None => Reply::NotOurs,
+        // Borrowed only while a message is answered, so the messages that
+        // destroying the window sends find it free or fall through.
+        Some(messages) => HOLDER.with(|holder| match holder.try_borrow_mut() {
+            Ok(mut holder) => holder.as_mut().map_or(Reply::NotOurs, |holder| {
+                holder.on_message(message, messages)
+            }),
+            Err(_) if message == messages.raise => Reply::Answer(UNDELIVERED),
+            Err(_) => Reply::NotOurs,
+        }),
+    };
+    match reply {
+        Reply::Answer(code) => LRESULT(code),
+        Reply::End => {
+            // SAFETY: the window belongs to this thread.
+            if let Err(error) = unsafe { DestroyWindow(window) } {
+                // Ending the thread frees the window all the same.
+                tracing::warn!(%error, "could not destroy the GUI's presence window");
+                // SAFETY: posts a quit message to this thread's own queue.
+                unsafe { PostQuitMessage(0) };
+            }
+            LRESULT(NO_ANSWER)
+        }
+        Reply::NotOurs => {
+            if message == WM_DESTROY {
+                // SAFETY: posts a quit message to this thread's own queue.
+                unsafe { PostQuitMessage(0) };
+            }
+            // SAFETY: passes the window procedure's own arguments on unchanged.
+            unsafe { DefWindowProcW(window, message, wparam, lparam) }
+        }
+    }
+}
+
+enum Reply {
+    Answer(isize),
+    /// Destroy the window and end its thread, answering [`NO_ANSWER`].
+    End,
+    NotOurs,
+}
+
+/// The side of the holder that answers other starts.
+struct Holder {
+    inbox: Inbox,
+    /// Set once the main window exists.
+    raise: Option<RaiseFn>,
+    last_request: u64,
+}
+
+/// What one signal from the GUI means here.
+enum Taken {
+    Ended,
+    Done(u64),
+    Other,
+}
+
+impl Holder {
+    fn on_message(&mut self, message: u32, messages: Messages) -> Reply {
+        if message == messages.raise {
+            self.on_raise()
+        } else if message == messages.end {
+            // Only the inbox says the GUI ended; the message only wakes this
+            // thread to read it.
+            if self.take_pending() {
+                Reply::End
+            } else {
+                Reply::NotOurs
+            }
+        } else {
+            Reply::NotOurs
+        }
+    }
+
+    /// Brings the main window forward once and answers when it has finished,
+    /// waiting first for the window to exist. The GUI ending ends either wait.
+    fn on_raise(&mut self) -> Reply {
+        if self.take_pending() {
+            return Reply::End;
+        }
+        while self.raise.is_none() {
+            let signal = self.inbox.blocking_recv();
+            if let Taken::Ended = self.take(signal) {
+                return Reply::End;
+            }
+        }
+        self.last_request += 1;
+        let request = self.last_request;
+        let handed = self
+            .raise
+            .as_ref()
+            .is_some_and(|raise| raise(self.inbox.raise_done(request)));
+        if !handed {
+            tracing::warn!("the GUI could not hand bringing its window forward to the main thread");
+            return Reply::Answer(UNDELIVERED);
+        }
+        loop {
+            let signal = self.inbox.blocking_recv();
+            match self.take(signal) {
+                Taken::Ended => return Reply::End,
+                // A mark of an earlier request is stale.
+                Taken::Done(done) if done == request => return Reply::Answer(RAISED),
+                Taken::Done(_) | Taken::Other => {}
+            }
+        }
+    }
+
+    /// Takes in the signals already waiting; `true` if the GUI has ended.
+    fn take_pending(&mut self) -> bool {
+        while let Some(signal) = self.inbox.try_recv() {
+            if let Taken::Ended = self.take(Some(signal)) {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn take(&mut self, signal: Option<Signal>) -> Taken {
+        match signal {
+            Some(Signal::Attach(raise)) => {
+                self.raise = Some(raise);
+                Taken::Other
+            }
+            Some(Signal::RaiseDone(request)) => Taken::Done(request),
+            Some(Signal::Exit) | None => Taken::Ended,
+        }
+    }
+}

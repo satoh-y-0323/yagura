@@ -23,9 +23,12 @@ pub mod bundled_conpty;
 mod bundled_conpty_pins;
 pub mod capture;
 pub mod file_replace;
+#[cfg(windows)]
+pub mod foreground;
 // Only Unix escalates; Windows keeps the module for its tests alone.
 #[cfg(any(not(windows), test))]
 mod force_kill;
+pub mod gui_presence;
 pub mod hook_path;
 pub mod instance;
 pub mod login_shell;

@@ -14,7 +14,8 @@
 //! passed the identifier validation below. The composed name is never handed
 //! out as a string either; every path and endpoint name that contains it is
 //! assembled inside this crate ([`instance_dir`], `default_endpoint`,
-//! `default_endpoint_owning`, `seed_config_file`).
+//! `default_endpoint_owning`, `seed_config_file`, and the GUI's names in
+//! [`crate::gui_presence`]).
 //!
 //! This module reads no environment variable. Values arrive as arguments and
 //! the variable *names* stay with the caller.
@@ -82,6 +83,12 @@ impl InstanceNamespace {
     /// through this crate" a property of the type rather than a convention.
     pub(crate) fn name(&self) -> &str {
         &self.name
+    }
+
+    /// The instance's directory name ([`instance_dir`]). Crate-private for the
+    /// same reason as the composed name.
+    pub(crate) fn dir_name(&self) -> &str {
+        &self.dir_name
     }
 }
 
