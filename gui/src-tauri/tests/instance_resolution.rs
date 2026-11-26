@@ -321,3 +321,126 @@ fn write_seams_place_files_only_under_the_named_instances_directory() {
         "the default instance's directory must not be created as a side effect "
     );
 }
+
+// ---------------------------------------------------------------------
+// A named instance's WebView keeps its data apart from every other
+// instance's; the default instance leaves the location to Tauri.
+// ---------------------------------------------------------------------
+
+/// A named instance with a given id (the id is part of every expectation below).
+fn namespace_of(id: &str) -> InstanceNamespace {
+    resolve_instance_from(Some(std::ffi::OsStr::new(id)))
+        .expect("the id used by these tests is valid and must resolve")
+}
+
+#[test]
+fn the_default_instance_leaves_the_webview_location_to_tauri() {
+    let base = Path::new("fixed-data-base");
+    assert_eq!(
+        yagura_gui::instance::webview_data_directory(&default_namespace(), base),
+        None,
+        "the default instance must keep Tauri's own data directory"
+    );
+    assert_eq!(
+        yagura_gui::instance::webview_data_store_identifier(&default_namespace()),
+        None,
+        "the default instance must keep the system's default data store"
+    );
+}
+
+// On Windows WebView2 creates its `EBWebView` folder directly inside the
+// directory it is given, exactly as it does for the default instance, so the
+// named instance's data directory itself is the location.
+#[cfg(windows)]
+#[test]
+fn a_named_instances_webview_directory_is_its_data_directory_on_windows() {
+    let base = Path::new("fixed-data-base");
+    assert_eq!(
+        yagura_gui::instance::webview_data_directory(&dev_namespace(), base),
+        Some(base.join(format!("{DEFAULT_DIR}-dev")))
+    );
+}
+
+#[cfg(all(not(windows), not(target_os = "macos")))]
+#[test]
+fn a_named_instances_webview_directory_is_a_child_of_its_data_directory_on_linux() {
+    let base = Path::new("fixed-data-base");
+    assert_eq!(
+        yagura_gui::instance::webview_data_directory(&dev_namespace(), base),
+        Some(base.join("yagura-dev").join("webview"))
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_named_instance_on_macos_is_separated_by_identifier_not_by_directory() {
+    let base = Path::new("fixed-data-base");
+    assert_eq!(
+        yagura_gui::instance::webview_data_directory(&dev_namespace(), base),
+        None,
+        "WebKit takes no data directory; the data store identifier is what separates instances"
+    );
+}
+
+#[test]
+fn two_named_instances_get_different_webview_directories_where_a_directory_applies() {
+    let base = Path::new("fixed-data-base");
+    let a = yagura_gui::instance::webview_data_directory(&namespace_of("tmp-a"), base);
+    let b = yagura_gui::instance::webview_data_directory(&namespace_of("tmp-b"), base);
+    if cfg!(target_os = "macos") {
+        assert_eq!((a, b), (None, None));
+    } else {
+        assert!(a.is_some() && b.is_some());
+        assert_ne!(a, b);
+    }
+}
+
+// The identifier is the name of a store on disk: changing the derivation
+// would silently orphan every named instance's saved preferences, so the
+// value for a fixed id is pinned. The expected bytes come from an independent
+// computation of FNV-1a (128 bit) over `yagura-webview-store:<id>`, big
+// endian, with the version nibble set to 8 and the variant bits to 10.
+#[test]
+fn the_data_store_identifier_for_a_fixed_id_never_changes() {
+    assert_eq!(
+        yagura_gui::instance::webview_data_store_identifier(&namespace_of("dev")),
+        Some([
+            0x6d, 0x95, 0xe6, 0x4b, 0x52, 0x81, 0x86, 0x30, 0x8c, 0x2a, 0x31, 0xeb, 0x46, 0xf1,
+            0x89, 0x59,
+        ])
+    );
+    assert_eq!(
+        yagura_gui::instance::webview_data_store_identifier(&namespace_of("tmp-a")),
+        Some([
+            0x65, 0x05, 0x70, 0x49, 0xd5, 0xd7, 0x87, 0xcd, 0x8e, 0xae, 0x55, 0x5f, 0xe2, 0xa7,
+            0xe3, 0x75,
+        ])
+    );
+}
+
+#[test]
+fn different_ids_get_different_data_store_identifiers() {
+    assert_ne!(
+        yagura_gui::instance::webview_data_store_identifier(&namespace_of("tmp-a")),
+        yagura_gui::instance::webview_data_store_identifier(&namespace_of("tmp-b")),
+    );
+}
+
+#[test]
+fn the_derived_identifier_is_recorded_as_one_line_in_the_instances_data_directory() {
+    let dir = TempDir::new("yagura-gui-instance-resolution", "store-record");
+    let identifier = yagura_gui::instance::webview_data_store_identifier(&namespace_of("dev"))
+        .expect("a named instance has an identifier");
+
+    yagura_gui::instance::write_webview_store_record(dir.path(), identifier).unwrap();
+
+    let written = std::fs::read_to_string(
+        dir.path()
+            .join(yagura_gui::instance::WEBVIEW_STORE_RECORD_FILE),
+    )
+    .unwrap();
+    assert_eq!(
+        written, "6d95e64b-5281-8630-8c2a-31eb46f18959\n",
+        "the cleanup tool reads one hyphenated lowercase UUID per file"
+    );
+}

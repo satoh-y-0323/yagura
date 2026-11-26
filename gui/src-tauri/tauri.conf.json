@@ -14,6 +14,7 @@
       {
         "title": "yagura",
         "label": "main",
+        "create": false,
         "url": "index.html",
         "resizable": true,
         "fullscreen": false,

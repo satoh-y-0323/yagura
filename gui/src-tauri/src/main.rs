@@ -5,17 +5,53 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::Context;
-use tauri::{App, Manager};
+use tauri::{App, Manager, WebviewWindowBuilder};
 
 use yagura_gui::attention::{AttentionState, MAIN_WINDOW_LABEL};
 use yagura_gui::connection_pool::ConnectionPool;
-use yagura_gui::instance::StartupContext;
+use yagura_gui::instance::{self, StartupContext};
 use yagura_gui::{commands, config_paths, daemon_supervisor, window_list_poll};
 
 fn main() -> anyhow::Result<()> {
+    // The only place this process reads `YAGURA_INSTANCE` / `YAGURA_STORE_DB`
+    // / the configuration and data base directories: every command and
+    // background task reaches the result through the managed `StartupContext`
+    // instead of reading the environment a second time. Resolved before the
+    // Tauri application exists, because the main window's WebView data
+    // location depends on the instance.
+    let config_base = yagura_os::default_config_base_dir();
+    let data_base = yagura_os::default_data_base_dir();
+    let startup = StartupContext::resolve_from(
+        std::env::var_os("YAGURA_INSTANCE").as_deref(),
+        std::env::var_os("YAGURA_STORE_DB").as_deref(),
+        config_base.clone(),
+        // The daemon makes the same check before it serves; a GUI that fails
+        // it neither connects to nor starts one.
+        yagura_os::peer_capture::check_peer_capture_available(),
+    );
+
+    // Skipping these (and the window-list poll) on a resolution failure is an
+    // optimization against pointless writes and background work for an
+    // instance this process must not act as, not the guarantee that a failure
+    // stays inert -- that guarantee is `ensure_default_*_in` requiring an
+    // `InstanceNamespace` it cannot construct on its own. Seeded before any
+    // daemon connect/spawn, so a freshly installed config root already has a
+    // playbook when the daemon reads it.
+    let acts_as_instance = if let (Some(base), Ok(namespace)) =
+        (config_base.as_deref(), startup.resolution().as_ref())
+    {
+        config_paths::ensure_default_playbook_in(base, namespace);
+        config_paths::ensure_default_tickets_in(base, namespace);
+        true
+    } else {
+        false
+    };
+    let webview_store = prepare_webview_store(&startup, data_base.as_deref());
+
     // The pool is the only handle the commands get: a single `IpcClient` would
     // be one connection, and one connection serves at most one window.
     let pool = Arc::new(ConnectionPool::new());
@@ -28,35 +64,9 @@ fn main() -> anyhow::Result<()> {
         .manage(Arc::clone(pool.frames()))
         .manage(pool)
         .setup(move |app| {
-            // The only place this process reads `YAGURA_INSTANCE` /
-            // `YAGURA_STORE_DB` / the configuration base directory:
-            // every other command and background
-            // task reaches the result through the managed `StartupContext`
-            // below instead of reading the environment a second time.
-            let config_base = yagura_os::default_config_base_dir();
-            let startup = StartupContext::resolve_from(
-                std::env::var_os("YAGURA_INSTANCE").as_deref(),
-                std::env::var_os("YAGURA_STORE_DB").as_deref(),
-                config_base.clone(),
-                // The daemon makes the same check before it serves; a GUI
-                // that fails it neither connects to nor starts one.
-                yagura_os::peer_capture::check_peer_capture_available(),
-            );
+            create_main_window(app, &webview_store)?;
 
-            // Skipping these on a resolution failure is an optimization
-            // against pointless writes and background work for an instance
-            // this process must not act as, not the guarantee that a
-            // failure stays inert -- that guarantee is `ensure_default_*_in`
-            // requiring an `InstanceNamespace` it cannot construct on its
-            // own.
-            if let (Some(base), Ok(namespace)) =
-                (config_base.as_deref(), startup.resolution().as_ref())
-            {
-                // Seeded before any daemon connect/spawn below, so a freshly
-                // installed config root already has a playbook when the
-                // daemon reads it.
-                config_paths::ensure_default_playbook_in(base, namespace);
-                config_paths::ensure_default_tickets_in(base, namespace);
+            if acts_as_instance {
                 tauri::async_runtime::spawn(window_list_poll::run_window_list_poll(
                     poll_pool,
                     app.handle().clone(),
@@ -195,4 +205,108 @@ fn startup_attention_state(app: &App, instance_id: Option<&str>) -> AttentionSta
         })
         .unwrap_or_else(|| app.package_info().name.clone());
     AttentionState::new(&stem, instance_id)
+}
+
+/// Where the main window's WebView keeps its data. Both halves are `None`
+/// for the default instance, which leaves the location to Tauri.
+#[derive(Default)]
+struct WebviewStore {
+    directory: Option<PathBuf>,
+    identifier: Option<[u8; 16]>,
+    /// Set when this process has no store of its own: falling back to
+    /// Tauri's location would read and write the default instance's data.
+    ephemeral: bool,
+}
+
+impl WebviewStore {
+    fn ephemeral() -> Self {
+        Self {
+            ephemeral: true,
+            ..Self::default()
+        }
+    }
+}
+
+/// Derives the WebView store of the resolved instance and prepares what it
+/// needs on disk before any window exists.
+fn prepare_webview_store(
+    startup: &StartupContext,
+    data_base: Option<&Path>,
+) -> WebviewStore {
+    let Ok(namespace) = startup.resolution() else {
+        return WebviewStore::ephemeral();
+    };
+
+    #[cfg(target_os = "macos")]
+    {
+        let identifier = instance::webview_data_store_identifier(namespace);
+        if let (Some(identifier), Some(base)) = (identifier, data_base) {
+            // The record only lets a cleanup tool find the store, so failing
+            // to write it leaves the instance working.
+            let dir = yagura_os::instance_dir(base, namespace);
+            if let Err(error) = yagura_os::secure_owned_dir(base, &dir)
+                .map_err(std::io::Error::other)
+                .and_then(|()| instance::write_webview_store_record(&dir, identifier))
+            {
+                eprintln!(
+                    "failed to record the webview data store in {}: {error}",
+                    dir.display()
+                );
+            }
+        }
+        WebviewStore {
+            identifier,
+            ..WebviewStore::default()
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        let Some(base) = data_base else {
+            return if namespace.is_default() {
+                WebviewStore::default()
+            } else {
+                WebviewStore::ephemeral()
+            };
+        };
+        let directory = instance::webview_data_directory(namespace, base);
+        if let Some(dir) = &directory {
+            // Narrowed like the daemon narrows the instance's directory; a
+            // failure is reported and startup goes on, as the daemon does.
+            if let Err(reason) = yagura_os::secure_owned_dir(base, dir) {
+                eprintln!("{reason}; the webview data directory may not be owner-restricted");
+            }
+        }
+        WebviewStore {
+            directory,
+            ..WebviewStore::default()
+        }
+    }
+}
+
+/// Creates the main window from its `tauri.conf.json` entry, which is not
+/// created at startup so that the WebView store can be attached first.
+fn create_main_window(app: &App, store: &WebviewStore) -> anyhow::Result<()> {
+    let config = app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|window| window.label == MAIN_WINDOW_LABEL)
+        .context("tauri.conf.json defines no main window")?;
+    let mut builder = WebviewWindowBuilder::from_config(app, config)
+        .context("failed to configure the main window")?;
+    if let Some(directory) = &store.directory {
+        builder = builder.data_directory(directory.clone());
+    }
+    if let Some(identifier) = store.identifier {
+        builder = builder.data_store_identifier(identifier);
+    }
+    if store.ephemeral {
+        builder = builder.incognito(true);
+    }
+    builder
+        .build()
+        .context("failed to create the main window")?;
+    Ok(())
 }

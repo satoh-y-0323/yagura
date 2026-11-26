@@ -4,13 +4,14 @@
 //!
 //! [`StartupContext::resolve_from`] reads no environment variable itself
 //! (every input arrives as an argument, matching the `*_from` seam / `*_env`
-//! wrapper idiom `yagura_os` already uses); `main.rs`'s `setup` is the only
-//! place in this crate that calls it with the process environment, and the
-//! result is handed to every command and background task through Tauri's
-//! managed state instead of a second env read of their own.
+//! wrapper idiom `yagura_os` already uses); `main.rs`'s `main` is the only
+//! place in this crate that calls it with the process environment, before the
+//! Tauri application is built, and the result is handed to every command and
+//! background task through Tauri's managed state instead of a second env read
+//! of their own.
 
 use std::ffi::OsStr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
@@ -131,4 +132,91 @@ pub fn compose_window_title(stem: &str, id: Option<&str>, waiting: u32) -> Strin
     } else {
         format!("({waiting}) {base}")
     }
+}
+
+/// The name of the file in a named instance's data directory that records
+/// the instance's WebView data store identifier, so that a tool removing the
+/// instance can find the store without re-deriving the identifier.
+pub const WEBVIEW_STORE_RECORD_FILE: &str = "webview-data-store-id";
+
+/// Where the WebView of `namespace` keeps its data, given the data base
+/// directory (`yagura_os::default_data_base_dir`). `None` leaves the location
+/// to Tauri: always for the default instance, so its saved preferences stay
+/// where they are, and on macOS, where WebKit takes no data directory and
+/// [`webview_data_store_identifier`] separates instances instead.
+///
+/// Windows: the instance's data directory itself; WebView2 keeps its data in
+/// an `EBWebView` folder inside it, as it does for the default instance.
+/// Linux: a `webview` child, since WebKitGTK writes directly into the
+/// directory it is given.
+#[must_use]
+pub fn webview_data_directory(
+    namespace: &yagura_os::InstanceNamespace,
+    data_base: &Path,
+) -> Option<PathBuf> {
+    if namespace.is_default() || cfg!(target_os = "macos") {
+        return None;
+    }
+    let dir = yagura_os::instance_dir(data_base, namespace);
+    if cfg!(windows) {
+        Some(dir)
+    } else {
+        Some(dir.join("webview"))
+    }
+}
+
+/// The WebKit data store identifier of `namespace`'s WebView. `None` for the
+/// default instance, which keeps the system's default store.
+///
+/// The identifier names a store on disk, so its derivation must never
+/// change: FNV-1a (128 bit) over `yagura-webview-store:<id>`, big endian,
+/// with the UUID version nibble set to 8 and the variant bits to `10`.
+#[must_use]
+pub fn webview_data_store_identifier(namespace: &yagura_os::InstanceNamespace) -> Option<[u8; 16]> {
+    const OFFSET_BASIS: u128 = 0x6c62_272e_07bb_0142_62b8_2175_6295_c58d;
+    const PRIME: u128 = 0x0000_0000_0100_0000_0000_0000_0000_013B;
+
+    let id = namespace.id()?;
+    let hash = b"yagura-webview-store:"
+        .iter()
+        .chain(id.as_bytes())
+        .fold(OFFSET_BASIS, |hash, byte| {
+            (hash ^ u128::from(*byte)).wrapping_mul(PRIME)
+        });
+    let mut bytes = hash.to_be_bytes();
+    bytes[6] = (bytes[6] & 0x0f) | 0x80;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    Some(bytes)
+}
+
+/// Writes `identifier` as one hyphenated lowercase UUID line to
+/// [`WEBVIEW_STORE_RECORD_FILE`] in `instance_dir`, which must already exist.
+///
+/// # Errors
+///
+/// Returns the I/O error of writing the record.
+pub fn write_webview_store_record(
+    instance_dir: &Path,
+    identifier: [u8; 16],
+) -> std::io::Result<()> {
+    let path = instance_dir.join(WEBVIEW_STORE_RECORD_FILE);
+    let line = format!("{}\n", hyphenated_uuid(identifier));
+    // The value never changes for an instance, so rewriting an identical
+    // record would only open a window in which the file is truncated.
+    if std::fs::read(&path).is_ok_and(|existing| existing == line.as_bytes()) {
+        return Ok(());
+    }
+    std::fs::write(&path, line)
+}
+
+fn hyphenated_uuid(bytes: [u8; 16]) -> String {
+    let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+    format!(
+        "{}-{}-{}-{}-{}",
+        &hex[..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..]
+    )
 }
