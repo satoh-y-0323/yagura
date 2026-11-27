@@ -5,14 +5,38 @@ export const NOTIFICATION_PREFERENCES_KEY = 'yagura.notification-preferences';
 
 const FORMAT_VERSION = 1;
 
-/** Which notice kinds the user lets appear on the notification bar, one switch per settings row. */
+/** The rows of the Desktop column: the permission requests and the two window calls. */
+export const DESKTOP_CATEGORIES = ['permission-requests', 'needs-approval', 'needs-input'] as const;
+
+/** One row of the Desktop column. */
+export type DesktopCategory = (typeof DESKTOP_CATEGORIES)[number];
+
+/**
+ * Which notice kinds the user lets appear, one switch per settings row: on
+ * the notification bar (`inApp`) and as the system's notifications
+ * (`desktop`).
+ */
 export interface NotificationPreferences {
   inApp: Readonly<Record<NoticeCategory, boolean>>;
+  desktop: Readonly<Record<DesktopCategory, boolean>>;
 }
 
-function allOn(): Record<NoticeCategory, boolean> {
+/** The two columns of switches, by the key each is stored under. */
+export type PreferenceColumn = keyof NotificationPreferences;
+
+/** The rows a column has. */
+export type PreferenceRow<C extends PreferenceColumn> = keyof NotificationPreferences[C];
+
+function allOnInApp(): Record<NoticeCategory, boolean> {
   return Object.fromEntries(NOTICE_CATEGORIES.map((row) => [row, true])) as Record<
     NoticeCategory,
+    boolean
+  >;
+}
+
+function allOnDesktop(): Record<DesktopCategory, boolean> {
+  return Object.fromEntries(DESKTOP_CATEGORIES.map((row) => [row, true])) as Record<
+    DesktopCategory,
     boolean
   >;
 }
@@ -21,35 +45,47 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/** `column` with the rows `stored` holds as a boolean switched to that value. */
+function readColumn<R extends NoticeCategory | DesktopCategory>(
+  column: Record<R, boolean>,
+  stored: unknown
+): Record<R, boolean> {
+  if (!isRecord(stored)) {
+    return column;
+  }
+  for (const row of Object.keys(column) as R[]) {
+    const value = stored[row];
+    if (typeof value === 'boolean') {
+      column[row] = value;
+    }
+  }
+  return column;
+}
+
 /**
  * Reads the stored preferences. Anything that cannot be read as the current
- * format — nothing stored, broken JSON, another version, a value that is not
- * a boolean — reads as on, so a lost setting never silences a notice. Keys it
+ * format — nothing stored, broken JSON, another version, a column that is
+ * not a record, a value that is not a boolean — reads as on, so a lost
+ * setting never silences a notice. A column is read on its own, so text
+ * stored before the Desktop column existed keeps its in-app rows. Keys it
  * does not know are dropped.
  * @param raw the stored text, `null` when nothing is stored
  */
 export function readPreferences(raw: string | null): NotificationPreferences {
-  const inApp = allOn();
-  if (raw === null) {
-    return { inApp };
-  }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return { inApp };
-  }
-  if (!isRecord(parsed) || parsed.v !== FORMAT_VERSION || !isRecord(parsed.inApp)) {
-    return { inApp };
-  }
-  const stored = parsed.inApp;
-  for (const row of NOTICE_CATEGORIES) {
-    const value = stored[row];
-    if (typeof value === 'boolean') {
-      inApp[row] = value;
+  let parsed: unknown = null;
+  if (raw !== null) {
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      parsed = null;
     }
   }
-  return { inApp };
+  const stored: Record<string, unknown> =
+    isRecord(parsed) && parsed.v === FORMAT_VERSION ? parsed : {};
+  return {
+    inApp: readColumn(allOnInApp(), stored.inApp),
+    desktop: readColumn(allOnDesktop(), stored.desktop),
+  };
 }
 
 /**
@@ -59,19 +95,23 @@ export function readPreferences(raw: string | null): NotificationPreferences {
  */
 export function writePreferences(prefs: NotificationPreferences): string {
   const inApp = Object.fromEntries(NOTICE_CATEGORIES.map((row) => [row, prefs.inApp[row]]));
-  return JSON.stringify({ v: FORMAT_VERSION, inApp });
+  const desktop = Object.fromEntries(DESKTOP_CATEGORIES.map((row) => [row, prefs.desktop[row]]));
+  return JSON.stringify({ v: FORMAT_VERSION, inApp, desktop });
 }
 
 /**
- * New preferences with one row switched; the ones given are left unchanged.
+ * New preferences with one row of one column switched; the ones given, and
+ * the other column, are left unchanged.
  * @param prefs the current preferences
- * @param category the row to switch
- * @param enabled whether that kind may appear on the notification bar
+ * @param column the column the row is switched in
+ * @param row the row to switch
+ * @param enabled whether that kind may appear where the column says
  */
-export function withPreference(
+export function withPreference<C extends PreferenceColumn>(
   prefs: NotificationPreferences,
-  category: NoticeCategory,
+  column: C,
+  row: PreferenceRow<C>,
   enabled: boolean
 ): NotificationPreferences {
-  return { inApp: { ...prefs.inApp, [category]: enabled } };
+  return { ...prefs, [column]: { ...prefs[column], [row]: enabled } };
 }

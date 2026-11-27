@@ -30,6 +30,7 @@ import type { FrameAckEntry } from './frame-pull';
 import {
   asRecord,
   BoundaryError,
+  DESKTOP_NOTICE_ACTIVATED_EVENT,
   narrowApprovalRegistrationRefusedPayload,
   narrowApprovalRequestedPayload,
   narrowApprovalResetPayload,
@@ -45,6 +46,7 @@ import {
   narrowDaemonRecoveryPayload,
   narrowDaemonConnectedPayload,
   narrowDecideApprovalOutcome,
+  narrowDesktopNoticeActivatedPayload,
   narrowExitPayload,
   narrowFrame,
   narrowRecoveryStatusReport,
@@ -83,6 +85,7 @@ import {
   type DaemonRecoveryPayload,
   type DaemonConnectedPayload,
   type DecideApprovalOutcome,
+  type DesktopNoticeActivatedPayload,
   type ExitPayload,
   type Frame,
   type OnNameTaken,
@@ -98,6 +101,7 @@ import {
   type WindowScoped,
 } from './session-boundary';
 import type { KeyInput, Modifiers } from '../terminal/key-input';
+import type { DesktopNoticeRequest } from '../notices/desktop-notices';
 
 export type { ApprovalSyncOutcome, CloseOutcome, DecideApprovalOutcome, RestoreEntry, WindowInfo };
 
@@ -144,6 +148,8 @@ export interface AppEventHandlers {
   onDaemonRecovery?: (payload: DaemonRecoveryPayload) => void;
   /** The control connection opened to, or left, a daemon of another wire revision. */
   onDaemonCompatibility?: (payload: DaemonCompatibilityPayload) => void;
+  /** The user clicked a desktop notice; the core has already brought the main window forward. */
+  onDesktopNoticeActivated?: (payload: DesktopNoticeActivatedPayload) => void;
 }
 
 /**
@@ -1229,6 +1235,22 @@ export async function invokeSetAttentionSummary(
 }
 
 /**
+ * Asks the core to show a desktop notice. The core shows it only while the
+ * main window is not in front, and once per window (or per requester) until
+ * the user comes back.
+ *
+ * @throws when the core rejects the text (too long or holding a control
+ * character) or cannot prepare the notice.
+ */
+export async function invokeShowDesktopNotice(notice: DesktopNoticeRequest): Promise<void> {
+  await invokeLocalCommand('show_desktop_notice', {
+    target: notice.target,
+    title: notice.title,
+    body: notice.body,
+  });
+}
+
+/**
  * Gives the main window a minimum size, in CSS pixels.
  *
  * @throws when the core rejects a side (not a finite number in 1..=16384) or
@@ -1536,6 +1558,14 @@ export async function subscribeSession(
       },
       app.onBoundaryError
     ),
+    listenAppEvent(
+      DESKTOP_NOTICE_ACTIVATED_EVENT,
+      narrowDesktopNoticeActivatedPayload,
+      (payload) => {
+        app.onDesktopNoticeActivated?.(payload);
+      },
+      app.onBoundaryError
+    ),
   ]);
   return () => {
     for (const unlisten of unlisteners) {
@@ -1649,7 +1679,7 @@ async function listenWindowEvent<T extends WindowScoped>(
 
 /** Listens to one application-scoped event, validating its payload. */
 export async function listenAppEvent<T>(
-  name: SessionEventName | typeof WINDOW_LIST_EVENT,
+  name: SessionEventName | typeof WINDOW_LIST_EVENT | typeof DESKTOP_NOTICE_ACTIVATED_EVENT,
   narrow: (value: unknown) => T,
   handle: (payload: T) => void,
   onBoundaryError: (error: unknown) => void

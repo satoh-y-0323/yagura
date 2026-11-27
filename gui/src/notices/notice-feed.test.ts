@@ -302,7 +302,7 @@ function dismiss(s: Shell, out: FeedOutput, title: string): void {
 
 function allOff(): NotificationPreferences {
   return NOTICE_CATEGORIES.reduce(
-    (prefs, row: NoticeCategory) => withPreference(prefs, row, false),
+    (prefs, row: NoticeCategory) => withPreference(prefs, 'inApp', row, false),
     readPreferences(null)
   );
 }
@@ -682,7 +682,7 @@ describe('notice feed: one card per kind of event', () => {
 describe('notice feed: the settings rows', () => {
   it('keeps a switched-off kind off the lane and unread, but lists it and counts it unseen', () => {
     const s = shell();
-    s.prefs = withPreference(readPreferences(null), 'window-exits', false);
+    s.prefs = withPreference(readPreferences(null), 'inApp', 'window-exits', false);
     record(s, exitOf('w-a', 1));
     const out = run(s);
     expect(titles(out)).toEqual([]);
@@ -699,7 +699,7 @@ describe('notice feed: the settings rows', () => {
     const full = run(s);
     expect(titles(full)).toEqual(['s-1', 's-2', 's-3']);
     expect(full.lane.moreNotices).toBe(1);
-    s.prefs = withPreference(readPreferences(null), 'window-exits', false);
+    s.prefs = withPreference(readPreferences(null), 'inApp', 'window-exits', false);
     dismiss(s, full, 's-1');
     const freed = run(s);
     expect(titles(freed)).toEqual(['s-2', 's-3']);
@@ -708,7 +708,7 @@ describe('notice feed: the settings rows', () => {
     expect(freed.unseen).toBe(4);
 
     // Switching a kind off takes its cards that are up off the lane too; the list keeps them.
-    s.prefs = withPreference(s.prefs, 'setup-problems', false);
+    s.prefs = withPreference(s.prefs, 'inApp', 'setup-problems', false);
     const off = run(s);
     expect(titles(off)).toEqual([]);
     expect(off.lane.moreNotices).toBe(0);
@@ -729,7 +729,7 @@ describe('notice feed: the settings rows', () => {
 
   it('keeps the window calls of a switched-off row off the lane and unread', () => {
     const s = shell();
-    s.prefs = withPreference(readPreferences(null), 'needs-approval', false);
+    s.prefs = withPreference(readPreferences(null), 'inApp', 'needs-approval', false);
     observe(s, [win('w-a', 'waiting_approval'), win('w-b', 'waiting_input')], ['w-a', 'w-b']);
     const out = run(s);
     expect(callIds(out)).toEqual(['w-b']);
@@ -745,7 +745,7 @@ describe('notice feed: the settings rows', () => {
     expect(on.announce.polite).not.toContain(windowNeedsInput('bravo'));
 
     // A call read before its row went off is not read again when the row comes back.
-    s.prefs = withPreference(readPreferences(null), 'needs-input', false);
+    s.prefs = withPreference(readPreferences(null), 'inApp', 'needs-input', false);
     expect(callIds(run(s))).toEqual(['w-a']);
     s.prefs = readPreferences(null);
     const again = run(s);
@@ -753,7 +753,7 @@ describe('notice feed: the settings rows', () => {
     expect(again.announce.polite).toBeNull();
 
     // A window waiting for input with that row off comes up, and is read, once it needs approval.
-    s.prefs = withPreference(readPreferences(null), 'needs-input', false);
+    s.prefs = withPreference(readPreferences(null), 'inApp', 'needs-input', false);
     observe(
       s,
       [win('w-a', 'waiting_approval'), win('w-b', 'waiting_input'), win('w-c', 'waiting_input')],

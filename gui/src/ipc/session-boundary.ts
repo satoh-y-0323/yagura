@@ -1807,6 +1807,49 @@ export function narrowWindowListPayload(value: unknown): WindowListPayload {
   };
 }
 
+/**
+ * Event the core emits when the user clicks a desktop notice it showed (the
+ * same value as Rust's `EVENT_DESKTOP_NOTICE_ACTIVATED`, `events.rs`).
+ */
+export const DESKTOP_NOTICE_ACTIVATED_EVENT = 'desktop-notice://activated';
+
+/**
+ * Where a desktop notice leads when clicked (mirrors the Rust
+ * `DesktopNoticeTarget`, tagged on `kind`): a window, or a permission
+ * request by who asked (`window_id` of a window, otherwise `external` or
+ * `unknown`).
+ */
+export type DesktopNoticeTarget =
+  { kind: 'window'; window_id: string } | { kind: 'permission'; requester: string };
+
+/** Payload of {@link DESKTOP_NOTICE_ACTIVATED_EVENT}. */
+export interface DesktopNoticeActivatedPayload {
+  target: DesktopNoticeTarget;
+}
+
+/**
+ * Validates a {@link DESKTOP_NOTICE_ACTIVATED_EVENT} payload. A target must
+ * carry the one field its kind names; fields it does not know are dropped.
+ *
+ * @throws {BoundaryError} when the payload is not a record, its target is
+ * not one, the kind is not one it knows, or the kind's field is missing or
+ * not a string.
+ */
+export function narrowDesktopNoticeActivatedPayload(value: unknown): DesktopNoticeActivatedPayload {
+  const context = DESKTOP_NOTICE_ACTIVATED_EVENT;
+  const record = requireRecord(value, context);
+  const targetContext = `${context}.target`;
+  const target = requireRecord(readOwnField(record, 'target'), targetContext);
+  const kind = requireString(target, 'kind', targetContext);
+  if (kind === 'window') {
+    return { target: { kind, window_id: requireString(target, 'window_id', targetContext) } };
+  }
+  if (kind === 'permission') {
+    return { target: { kind, requester: requireString(target, 'requester', targetContext) } };
+  }
+  throw new BoundaryError(`${targetContext}.kind: unrecognized kind ${JSON.stringify(kind)}`);
+}
+
 /** True if `value` claims to be one of the tagged failures the command returns. */
 function namesFailureKind(value: unknown): value is UntrustedRecord {
   const record = asRecord(value);

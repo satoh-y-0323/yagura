@@ -47,6 +47,7 @@ export const dummyMessages = {
     approvalTitle: 'DUMMY_approvalTitle',
     approvalTitleCount: (count: number) => `DUMMY_approvalTitleCount(${count})`,
     approvalRequesterExternal: 'DUMMY_approvalRequesterExternal',
+    approvalDesktopNotice: 'DUMMY_approvalDesktopNotice',
     approvalRequesterClosed: 'DUMMY_approvalRequesterClosed',
     approvalFrom: 'DUMMY_approvalFrom',
     approvalTo: 'DUMMY_approvalTo',

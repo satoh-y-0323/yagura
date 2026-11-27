@@ -7,7 +7,11 @@
  * read out of the Rust sources here and used verbatim against this boundary,
  * rather than written twice.
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
+
+const { listenMock } = vi.hoisted(() => ({ listenMock: vi.fn() }));
+
+vi.mock('@tauri-apps/api/event', () => ({ listen: listenMock }));
 
 import protocolSource from '../../../crates/yagura-protocol/src/lib.rs?raw';
 import desktopEventsSource from '../../src-tauri/src/events.rs?raw';
@@ -297,5 +301,45 @@ describe('this boundary reads the generation under the key the Rust sources use'
       [`${STATUS_PUSH_TASK_REPORT_KEY}s`]: rustSpelledMark(1, 'standing'),
     });
     expect(Object.prototype.hasOwnProperty.call(misspelledMark, 'task_report')).toBe(false);
+  });
+});
+
+/** The value of a `pub const NAME: &str = "...";` in a Rust source. */
+function rustStrConst(source: string, name: string): string {
+  const found = [...source.matchAll(new RegExp(`^pub const ${name}: &str = "([^"]*)";`, 'gm'))].map(
+    (match) => match[1] ?? ''
+  );
+  if (found.length !== 1) {
+    throw new Error(`expected exactly one pub const ${name}: &str, found ${found.length}`);
+  }
+  return found[0] ?? '';
+}
+
+describe('the desktop layer event names this side listens to are the ones the Rust sources emit', () => {
+  it('hands the clicked-notice event, under the name the core emits it, to its handler', async () => {
+    const callbacks = new Map<string, (event: { payload: unknown }) => void>();
+    listenMock.mockImplementation(
+      (name: string, callback: (event: { payload: unknown }) => void) => {
+        callbacks.set(name, callback);
+        return Promise.resolve(() => undefined);
+      }
+    );
+    const { subscribeSession } = await import('./session-client');
+    const onDesktopNoticeActivated = vi.fn();
+    const onBoundaryError = vi.fn();
+    await subscribeSession(() => undefined, {
+      onDaemonConnected: vi.fn(),
+      onBoundaryError,
+      onDesktopNoticeActivated,
+    });
+
+    const name = rustStrConst(desktopEventsSource, 'EVENT_DESKTOP_NOTICE_ACTIVATED');
+    const callback = callbacks.get(name);
+    expect(callback, name).toBeDefined();
+    callback?.({ payload: { target: { kind: 'window', window_id: WINDOW_ID } } });
+    expect(onDesktopNoticeActivated).toHaveBeenCalledWith({
+      target: { kind: 'window', window_id: WINDOW_ID },
+    });
+    expect(onBoundaryError).not.toHaveBeenCalled();
   });
 });

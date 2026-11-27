@@ -18,6 +18,7 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke: invokeMock }));
 vi.mock('@tauri-apps/api/event', () => ({ listen: listenMock }));
 
 import { BoundaryError, CommandFailureError, SESSION_EVENT, type Frame } from './session-boundary';
+import { sanitizeForDisplay } from '../display/untrusted-text';
 import { invokeListMcpRegistrations } from './mcp-registration-client';
 import { invokeListModelChoices } from './model-client';
 import { invokeListPlans } from './plan-client';
@@ -53,6 +54,9 @@ import {
 } from './session-client';
 
 type ListenCallback = (event: { payload: unknown }) => void;
+
+/** The event the core emits when a desktop notice is clicked (`EVENT_DESKTOP_NOTICE_ACTIVATED`, `events.rs`). */
+const DESKTOP_NOTICE_ACTIVATED_EVENT = 'desktop-notice://activated';
 type Wire = Record<string, unknown>;
 
 const handlersByEvent = new Map<string, ListenCallback>();
@@ -762,6 +766,26 @@ describe('subscribeSession routing', () => {
     expect(app.onBoundaryError).toHaveBeenCalledTimes(3);
   });
 
+  it('hands a clicked desktop notice to its handler, and a bad payload to the boundary-error sink', async () => {
+    const onDesktopNoticeActivated = vi.fn();
+    const app = appHandlers({ onDesktopNoticeActivated });
+    await subscribeSession(() => undefined, app);
+
+    push(DESKTOP_NOTICE_ACTIVATED_EVENT, { target: { kind: 'window', window_id: 'w' } });
+    push(DESKTOP_NOTICE_ACTIVATED_EVENT, {
+      target: { kind: 'permission', requester: 'external' },
+    });
+    expect(onDesktopNoticeActivated.mock.calls).toEqual([
+      [{ target: { kind: 'window', window_id: 'w' } }],
+      [{ target: { kind: 'permission', requester: 'external' } }],
+    ]);
+    expect(app.onBoundaryError).not.toHaveBeenCalled();
+
+    push(DESKTOP_NOTICE_ACTIVATED_EVENT, { target: { kind: 'window' } });
+    expect(onDesktopNoticeActivated).toHaveBeenCalledTimes(2);
+    expect(app.onBoundaryError).toHaveBeenCalledTimes(1);
+  });
+
   it('cancels every subscription it made', async () => {
     const unlisten = await subscribeSession(() => undefined, appHandlers());
     expect(listenMock).toHaveBeenCalledTimes(handlersByEvent.size);
@@ -851,5 +875,35 @@ describe('a daemon command refusal reaches the caller as the one failure error',
 
     const malformed = await caught({ kind: 'rejected', code: 'invalid_argument' });
     expect(malformed).toBeInstanceOf(BoundaryError);
+  });
+});
+
+describe('invokeShowDesktopNotice', () => {
+  it('asks the core to show the notice by its target, title and body', async () => {
+    const { invokeShowDesktopNotice } = await import('./session-client');
+    const { desktopNoticeForPermission } = await import('../notices/desktop-notices');
+    const { readPreferences } = await import('../notices/notification-preferences');
+    const notice = desktopNoticeForPermission(
+      {
+        request_id: 'r',
+        tool: 't',
+        displayTool: sanitizeForDisplay('t'),
+        requester: { kind: 'unknown', window_id: null, name: null },
+        text: null,
+      },
+      readPreferences(null)
+    );
+    if (notice === null) {
+      throw new Error('no notice for a permission request with every row on');
+    }
+    invokeMock.mockResolvedValue(null);
+
+    await invokeShowDesktopNotice(notice);
+
+    expect(invokeMock).toHaveBeenCalledWith('show_desktop_notice', {
+      target: { kind: 'permission', requester: 'unknown' },
+      title: notice.title,
+      body: null,
+    });
   });
 });

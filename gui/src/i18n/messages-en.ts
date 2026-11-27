@@ -324,6 +324,9 @@ export const messagesEn = {
     approvalTitleCount: (count: number): string => `${APPROVAL_TITLE} (${count})`,
     approvalRequesterExternal: 'External client',
 
+    /** What a desktop notice of a permission request says it is; it names nothing of the operation. */
+    approvalDesktopNotice: 'Permission request',
+
     /** The status a requesting window shows once it is no longer in the window list. */
     approvalRequesterClosed: 'Closed',
 

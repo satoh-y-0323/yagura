@@ -726,56 +726,17 @@ describe('windowsAwaitingPermission: which windows wear the permission mark', ()
 });
 
 // ---------------------------------------------------------------------------
-// `holds` is read before `enqueue` on each pushed request: a push arrives as
-// a new request only when it adds an id the queue does not hold. `reset` and
-// `merge` never make one.
+// A request arrives when a change to the queue puts its id there for the first
+// time, whichever of the three routes made the change. `holds` only keeps
+// `enqueue` from adding an id twice.
 // ---------------------------------------------------------------------------
 
-describe('holds: whether a pushed request is new to the queue', () => {
-  /** Applies one push the way the shell does: reads `holds`, then enqueues. */
-  function push(state: ApprovalQueueState, requestId: string): [ApprovalQueueState, boolean] {
-    const arrived = !holds(state, requestId);
-    return [enqueue(state, makeRequest(requestId)), arrived];
-  }
-
+describe('holds: whether the queue already has a request', () => {
   it('is false for an id the queue does not hold and true once it is enqueued', () => {
     const state = emptyQueue();
     expect(holds(state, 'req-a')).toBe(false);
     expect(holds(enqueue(state, makeRequest('req-a')), 'req-a')).toBe(true);
     expect(holds(enqueue(state, makeRequest('req-a')), 'req-b')).toBe(false);
-  });
-
-  it('makes a push of a new id arrive, and a resend of the same id not arrive', () => {
-    let state = emptyQueue();
-    let arrived: boolean;
-
-    [state, arrived] = push(state, 'req-a');
-    expect(arrived).toBe(true);
-    [state, arrived] = push(state, 'req-a');
-    expect(arrived).toBe(false);
-    [state, arrived] = push(state, 'req-b');
-    expect(arrived).toBe(true);
-  });
-
-  it('does not make the resend that follows a registration reset arrive', () => {
-    let state = enqueue(emptyQueue(), makeRequest('req-a'));
-    state = reset(state, [makeRequest('req-a'), makeRequest('req-b')]);
-
-    const [afterA, arrivedA] = push(state, 'req-a');
-    const [, arrivedB] = push(afterA, 'req-b');
-
-    expect(arrivedA).toBe(false);
-    expect(arrivedB).toBe(false);
-  });
-
-  it('does not make a push arrive for a request a pull already merged in after a WebView reload', () => {
-    let state = merge(emptyQueue(), [makeRequest('req-a')]);
-    let arrived: boolean;
-
-    [state, arrived] = push(state, 'req-a');
-    expect(arrived).toBe(false);
-    [, arrived] = push(state, 'req-new');
-    expect(arrived).toBe(true);
   });
 
   it('holds a request whose decision is in flight, and not one that was resolved or withdrawn', () => {
@@ -785,5 +746,86 @@ describe('holds: whether a pushed request is new to the queue', () => {
     expect(holds(state, 'req-a')).toBe(true);
     expect(holds(resolve(state, 'req-a'), 'req-a')).toBe(false);
     expect(holds(withdraw(state, 'req-b'), 'req-b')).toBe(false);
+  });
+});
+
+describe('newlyHeld: the requests a change put in the queue for the first time', () => {
+  async function newlyHeldOf() {
+    const { newlyHeld } = await import('./approval-queue');
+    return (before: ApprovalQueueState, after: ApprovalQueueState): string[] =>
+      newlyHeld(before, after).map((request) => request.request_id);
+  }
+
+  it('returns a pushed request that is new, and nothing for a resend of one already queued', async () => {
+    const arrivals = await newlyHeldOf();
+    const empty = emptyQueue();
+    const withA = enqueue(empty, makeRequest('req-a'));
+
+    expect(arrivals(empty, withA)).toEqual(['req-a']);
+    expect(arrivals(withA, enqueue(withA, makeRequest('req-a')))).toEqual([]);
+    expect(arrivals(withA, enqueue(withA, makeRequest('req-b')))).toEqual(['req-b']);
+  });
+
+  it('hands back the queued request itself', async () => {
+    const { newlyHeld } = await import('./approval-queue');
+    const request = makeRequest('req-a', { tool: 'open_window' });
+    const after = enqueue(emptyQueue(), request);
+
+    expect(newlyHeld(emptyQueue(), after)).toEqual([request]);
+  });
+
+  it('returns every request of a reset that starts from an empty queue, in the order the reset gave', async () => {
+    const arrivals = await newlyHeldOf();
+    const empty = emptyQueue();
+
+    expect(
+      arrivals(
+        empty,
+        reset(empty, [makeRequest('req-c'), makeRequest('req-a'), makeRequest('req-b')])
+      )
+    ).toEqual(['req-c', 'req-a', 'req-b']);
+  });
+
+  it('returns only the requests a reset adds, in its order, and none that were queued before it', async () => {
+    const arrivals = await newlyHeldOf();
+    let before = enqueue(enqueue(emptyQueue(), makeRequest('req-a')), makeRequest('req-x'));
+    before = markInFlight(before, 'req-x');
+    const after = reset(before, [
+      makeRequest('req-b'),
+      makeRequest('req-a'),
+      makeRequest('req-x'),
+      makeRequest('req-c'),
+    ]);
+
+    expect(arrivals(before, after)).toEqual(['req-b', 'req-c']);
+  });
+
+  it('returns nothing for the resend that follows a registration reset', async () => {
+    const arrivals = await newlyHeldOf();
+    const afterReset = reset(enqueue(emptyQueue(), makeRequest('req-a')), [
+      makeRequest('req-a'),
+      makeRequest('req-b'),
+    ]);
+    const afterA = enqueue(afterReset, makeRequest('req-a'));
+
+    expect(arrivals(afterReset, afterA)).toEqual([]);
+    expect(arrivals(afterA, enqueue(afterA, makeRequest('req-b')))).toEqual([]);
+  });
+
+  it('returns only the requests a merge adds, in its order', async () => {
+    const arrivals = await newlyHeldOf();
+    const before = enqueue(emptyQueue(), makeRequest('req-a'));
+    const after = merge(before, [makeRequest('req-c'), makeRequest('req-a'), makeRequest('req-b')]);
+
+    expect(arrivals(before, after)).toEqual(['req-c', 'req-b']);
+  });
+
+  it('returns nothing for a push of a request a pull already merged in after a WebView reload', async () => {
+    const arrivals = await newlyHeldOf();
+    const merged = merge(emptyQueue(), [makeRequest('req-a')]);
+
+    expect(arrivals(emptyQueue(), merged)).toEqual(['req-a']);
+    expect(arrivals(merged, enqueue(merged, makeRequest('req-a')))).toEqual([]);
+    expect(arrivals(merged, enqueue(merged, makeRequest('req-new')))).toEqual(['req-new']);
   });
 });

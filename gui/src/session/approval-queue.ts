@@ -60,13 +60,28 @@ export function enqueue(state: ApprovalQueueState, request: ApprovalRequest): Ap
 
 /**
  * Whether the queue holds a request with `requestId`, in-flight ones included.
- * Read before {@link enqueue} on a pushed request: the push is a new arrival
- * only when this is false, so a resend of a queued id does not count again.
  * @param state the current queue
  * @param requestId the request's id
  */
 export function holds(state: ApprovalQueueState, requestId: string): boolean {
   return state.items.some((entry) => entry.request_id === requestId);
+}
+
+/**
+ * The requests a change put in the queue for the first time, in the order
+ * `after` holds them. A request arrives by this one rule whichever route
+ * changed the queue ({@link enqueue}, {@link reset} or {@link merge}), so a
+ * resend of a queued id, or a push of one a pull already merged in, is not
+ * an arrival.
+ * @param before the queue before the change
+ * @param after the queue the change returned
+ */
+export function newlyHeld(
+  before: ApprovalQueueState,
+  after: ApprovalQueueState
+): ApprovalRequest[] {
+  const known = new Set(before.items.map((entry) => entry.request_id));
+  return after.items.filter((entry) => !known.has(entry.request_id));
 }
 
 /**

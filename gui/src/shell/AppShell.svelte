@@ -102,6 +102,7 @@
     type ChatPosted,
     type ChatRoomInfo,
     type DaemonConnectedPayload,
+    type DesktopNoticeTarget,
     type RestoreEntry,
   } from '../ipc/session-boundary';
   import {
@@ -141,6 +142,7 @@
     invokeSetAutoApprove,
     invokeSetAttentionSummary,
     invokeSetPlanApprovalRequired,
+    invokeShowDesktopNotice,
     invokeSetProfileEnabled,
     invokeUpdateWindowLayout,
     type ApprovalSettingsInfo,
@@ -300,6 +302,11 @@
     withPreference,
     writePreferences,
   } from '../notices/notification-preferences';
+  import {
+    desktopNoticeForPermission,
+    desktopNoticesForArrivals,
+    type DesktopNoticeRequest,
+  } from '../notices/desktop-notices';
   import { createRoomActions } from '../session/room-actions';
   import {
     createPendingFocus,
@@ -660,7 +667,7 @@
   let notificationPreferences = readPreferences(notificationPreferencesStorage.read());
 
   function handleSetNotificationPreference(category: NoticeCategory, enabled: boolean): void {
-    notificationPreferences = withPreference(notificationPreferences, category, enabled);
+    notificationPreferences = withPreference(notificationPreferences, 'inApp', category, enabled);
     notificationPreferencesStorage.write(writePreferences(notificationPreferences));
   }
   // The profile currently being switched, `null` while none is in flight;
@@ -2166,6 +2173,24 @@
     advanceNeedsYouView(true);
   }
 
+  /** {@link goToWindowByUser} for a window chosen by id; one no longer listed has ended, so nothing happens. */
+  function goToListedWindowByUser(windowId: string): void {
+    const entry = get(registry).windows.find((candidate) => candidate.windowId === windowId);
+    if (entry !== undefined) {
+      goToWindowByUser(entry);
+    }
+  }
+
+  /**
+   * Follows a clicked desktop notice once the core has brought the main window forward. A
+   * permission request needs nothing more: the approval dialog offers the queue in order.
+   */
+  function followDesktopNotice(target: DesktopNoticeTarget): void {
+    if (target.kind === 'window') {
+      goToListedWindowByUser(target.window_id);
+    }
+  }
+
   function openChatForRoom(roomId: string): void {
     if (isChatOpen) {
       selectChatRoom(roomId);
@@ -2425,6 +2450,9 @@
     arrivalMemory = observed.memory;
     if (observed.arrived.length > 0) {
       attentionSend = noteAttentionArrival(attentionSend);
+      sendDesktopNotices(
+        desktopNoticesForArrivals(observed.arrived, state.windows, notificationPreferences)
+      );
     }
     needsYouToasts = stepCallToasts(
       needsYouToasts,
@@ -2433,6 +2461,33 @@
       observed.arrived
     );
     sendAttentionSummary(state, approvals, false);
+  }
+
+  /**
+   * Applies a change to the approval queue. The requests it put there for the first time are its
+   * arrivals, whichever route changed it, for the attention mark and the desktop notices alike.
+   */
+  function applyApprovalQueue(next: approvalQueue.ApprovalQueueState): void {
+    const arrived = approvalQueue.newlyHeld(approvals, next);
+    approvals = next;
+    if (arrived.length === 0) {
+      return;
+    }
+    attentionSend = noteAttentionArrival(attentionSend);
+    sendDesktopNotices(
+      arrived.flatMap(
+        (request) => desktopNoticeForPermission(request, notificationPreferences) ?? []
+      )
+    );
+  }
+
+  /** Hands each notice to the core; one that fails is not retried, as the next arrival sends again. */
+  function sendDesktopNotices(notices: readonly DesktopNoticeRequest[]): void {
+    for (const notice of notices) {
+      invokeShowDesktopNotice(notice).catch((error: unknown) => {
+        console.error('failed to show a desktop notice:', error);
+      });
+    }
   }
 
   /** One step of the window calls over `windows`, read through the same `needsYou` as every list. */
@@ -2571,10 +2626,7 @@
       await tick();
       await pendingFocus.settled();
       if (choice.kind === 'window') {
-        const entry = get(registry).windows.find((w) => w.windowId === choice.windowId);
-        if (entry !== undefined) {
-          goToWindowByUser(entry);
-        }
+        goToListedWindowByUser(choice.windowId);
       } else {
         // Not awaited: a dialog the action opens is marked before this returns,
         // and the permission dialog must not wait for the daemon's reply.
@@ -2773,16 +2825,13 @@
           reportBoundaryNotice('sessionEvent', error);
         },
         onApprovalRequested: (payload) => {
-          if (!approvalQueue.holds(approvals, payload.request.request_id)) {
-            attentionSend = noteAttentionArrival(attentionSend);
-          }
-          approvals = approvalQueue.enqueue(approvals, payload.request);
+          applyApprovalQueue(approvalQueue.enqueue(approvals, payload.request));
         },
         onApprovalWithdrawn: (payload) => {
           withdrawApproval(payload.request_id, payload.reason);
         },
         onApprovalReset: (payload) => {
-          approvals = approvalQueue.reset(approvals, payload.requests);
+          applyApprovalQueue(approvalQueue.reset(approvals, payload.requests));
           noticeState = { ...noticeState, approverRegistrationRefused: false };
         },
         onApprovalRegistrationRefused: () => {
@@ -2793,6 +2842,9 @@
         },
         onDaemonCompatibility: (payload) => {
           noticeState = applyCompatibilityUpdate(noticeState, payload);
+        },
+        onDesktopNoticeActivated: (payload) => {
+          followDesktopNotice(payload.target);
         },
       });
     } catch (error) {
@@ -2910,7 +2962,7 @@
     try {
       const outcome = await invokeSyncApprovals();
       if (outcome.status === 'registered') {
-        approvals = approvalQueue.merge(approvals, outcome.pending);
+        applyApprovalQueue(approvalQueue.merge(approvals, outcome.pending));
         noticeState = { ...noticeState, approverRegistrationRefused: false };
       } else {
         noticeState = { ...noticeState, approverRegistrationRefused: true };
@@ -3745,10 +3797,7 @@
    */
   function pressLaneCard(item: LaneItem): void {
     if (item.kind === 'needs-you') {
-      const entry = get(registry).windows.find((candidate) => candidate.windowId === item.windowId);
-      if (entry !== undefined) {
-        goToWindowByUser(entry);
-      }
+      goToListedWindowByUser(item.windowId);
       return;
     }
     dismissLaneCard(item);
