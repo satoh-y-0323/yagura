@@ -6,9 +6,13 @@
 //!
 //! The text of a desktop notice is checked before it reaches the system: control
 //! characters are refused and a long title is cut at a cap only the core knows.
+//!
+//! The activation token a notification server sends with a click is checked before it
+//! reaches the windowing library, which copies it into a C string.
 
 use yagura_gui::attention::{MAX_DESKTOP_NOTICE_TITLE_CHARS, check_desktop_notice_text};
 use yagura_gui::commands::validate_window_input;
+use yagura_gui::foreground::{ActivationToken, MAX_ACTIVATION_TOKEN_BYTES};
 use yagura_protocol::{
     CellPosition, ClientMessage, Key, KeyInput, MAX_TEXT_INPUT_BYTES, MAX_WHEEL_LINES, Modifiers,
     NamedKey, WheelInput, check_input_bounds,
@@ -156,4 +160,48 @@ fn a_desktop_notice_title_past_its_cap_is_cut_at_the_cap_and_marked() {
         check_desktop_notice_text(&wide_over, None).unwrap().title,
         format!("{wide_at_cap}\u{2026}")
     );
+}
+
+fn activation_token(text: &str) -> Option<String> {
+    ActivationToken::new(text.to_owned()).map(|token| token.as_str().to_owned())
+}
+
+#[test]
+fn an_activation_token_of_the_form_gnome_sends_is_taken_unchanged() {
+    let token = "gnome-shell/yagura/1234-5-host_TIME3009645";
+    assert_eq!(activation_token(token).as_deref(), Some(token));
+}
+
+#[test]
+fn an_empty_activation_token_or_one_with_a_nul_is_refused() {
+    // glib panics on an interior NUL in a debug build and cuts the token there in a release build.
+    let refused = [
+        "",
+        "\u{0}",
+        "\u{0}gnome-shell/yagura/1234-5-host_TIME3009645",
+        "gnome-shell/yagura\u{0}/1234-5-host_TIME3009645",
+        "gnome-shell/yagura/1234-5-host_TIME3009645\u{0}",
+    ];
+    for token in refused {
+        assert_eq!(activation_token(token), None, "{token:?}");
+    }
+}
+
+#[test]
+fn an_activation_token_past_its_cap_is_refused() {
+    let at_cap = "q".repeat(MAX_ACTIVATION_TOKEN_BYTES);
+    assert_eq!(activation_token(&at_cap), Some(at_cap.clone()));
+    assert_eq!(activation_token(&format!("{at_cap}q")), None);
+
+    // The cap counts bytes, not characters.
+    let wide_at_cap = format!(
+        "{}\u{3042}",
+        "q".repeat(MAX_ACTIVATION_TOKEN_BYTES - '\u{3042}'.len_utf8())
+    );
+    assert_eq!(activation_token(&wide_at_cap), Some(wide_at_cap.clone()));
+    assert_eq!(activation_token(&format!("{wide_at_cap}q")), None);
+
+    // The longest token one Wayland request can carry next to its surface is 4079 bytes: 4096
+    // less the header, the string length, the NUL and the object id.
+    assert_eq!(activation_token(&"q".repeat(4080)), None);
 }

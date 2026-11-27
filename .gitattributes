@@ -4,3 +4,8 @@
 # Bundled executables: store byte for byte.
 *.dll binary
 *.exe binary
+
+# Vendored crate and its patch and record: keep line endings as committed (no autocrlf rewrite).
+vendor/tauri-plugin-notification/** -text
+vendor/tauri-plugin-notification.patch -text
+vendor/tauri-plugin-notification.md -text

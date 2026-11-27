@@ -10,6 +10,8 @@ members = [
     "crates/yagura-test-support",
     "crates/yagura-build-support",
     "gui/src-tauri",
+    # Not picked up automatically from the [patch] below; listed so it builds and lints with -p.
+    "vendor/tauri-plugin-notification",
 ]
 resolver = "2"
 
@@ -73,3 +75,7 @@ panic = "deny"
 todo = "deny"
 unimplemented = "deny"
 dbg_macro = "deny"
+
+# Vendored copy of tauri-plugin-notification 2.8.1 with the changes in vendor/tauri-plugin-notification.patch.
+[patch.crates-io]
+tauri-plugin-notification = { path = "vendor/tauri-plugin-notification" }

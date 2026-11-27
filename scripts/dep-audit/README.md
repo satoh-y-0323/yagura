@@ -3,7 +3,9 @@
 A single-file developer command (`dep_audit.py`) that checks the Rust and npm dependencies for
 known vulnerabilities: `cargo audit` at the repository root and `npm audit` in `gui/`, each
 followed by a look at the advisory databases those tools do not read (see §3). A third check,
-`vendor`, confirms that the bundled ConPTY under `vendor/conpty/` is the build the daemon pins.
+`vendor`, confirms that the bundled ConPTY under `vendor/conpty/` is the build the daemon pins,
+and that the vendored crate under `vendor/tauri-plugin-notification/` is still its upstream
+crate with the recorded patch applied, with no advisory against it and no newer stable upstream.
 
 It exists because CI is not run on every push, so a check that only CI runs leaves a gap. Run this
 before every push; CI calls the same script, so the local check and CI fail on the same criteria.
@@ -20,7 +22,8 @@ by the arguments the script passes to each tool**; the table in §3 describes th
 - `npm` (ships with Node.js). The versions checked are the ones pinned in
   `gui/package-lock.json`.
 - Network access: both tools fetch their advisory databases, and the script queries
-  [OSV](https://osv.dev) and the GitHub REST API.
+  [OSV](https://osv.dev) and the GitHub REST API. `vendor` also downloads the upstream `.crate`
+  from `static.crates.io` and reads the crate's latest stable version from the crates.io API.
 - A GitHub credential for the API: `GITHUB_TOKEN` (or `GH_TOKEN`) in the environment, or a signed-in
   [`gh`](https://cli.github.com) (`gh auth login`), whose `gh auth token` is used. Read access to
   public repositories is all it needs. CI passes the workflow's own token.
@@ -64,9 +67,15 @@ invalid arguments.
 | `cargo`: OSV and repository advisories (in process) | an advisory for a locked crate version that is Medium or above, or has no severity | Low; RustSec notices (unmaintained / unsound) and GitHub's copies of them |
 | `npm audit --audit-level=high` (`gui/`) | High or Critical in **any** dependency | moderate and below |
 | `npm`: repository advisories (in process) | an advisory for a locked package version that is High or above, or has no severity | Medium and below |
-| `vendor` (in process) | a file under `vendor/conpty/x64` whose SHA-256 differs from the table in `vendor/conpty/README.md` or from the hash pinned in `crates/yagura-os/src/bundled_conpty_pins.rs`, or a hash missing from either | - |
+| `vendor`: ConPTY (in process) | a file under `vendor/conpty/x64` whose SHA-256 differs from the table in `vendor/conpty/README.md` or from the hash pinned in `crates/yagura-os/src/bundled_conpty_pins.rs`, or a hash missing from either | - |
+| `vendor`: the vendored notification plugin (in process) | the upstream `.crate` (downloaded from `static.crates.io`, not the cargo cache) whose SHA-256 differs from `vendor/tauri-plugin-notification.md`; the crate with `vendor/tauri-plugin-notification.patch` applied, the files under `vendor/tauri-plugin-notification/` and the table in the record not agreeing file for file; a stable version on crates.io newer than the record's seen upstream version, or no seen version; `Cargo.lock` taking the plugin from a registry | - |
+| `vendor`: OSV and repository advisories (in process) | an advisory for a crate vendored under `vendor/*/Cargo.toml` (with the `repository` its manifest names) that is Medium or above, or has no severity | Low |
 
 `cargo audit` is used with its default exit code, which already leaves warnings green.
+
+A newer stable upstream fails `vendor` until it is decided whether to reapply the patch on it or
+keep the copy; recording that version as seen in `vendor/tauri-plugin-notification.md` is the
+record of that decision. The steps are in that file.
 
 Why the extra look: `cargo audit` reads RustSec alone and `npm audit` reads GitHub's reviewed
 advisories alone. A project's own advisory, published in its repository, reaches neither until

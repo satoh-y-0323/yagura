@@ -12,12 +12,15 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import io
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import tarfile
+import tomllib
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -177,8 +180,9 @@ OSV_BATCH_MAX = 1000
 REPO_FETCH_WORKERS = 8
 
 # Severities that are printed but do not fail each check. npm keeps the threshold its
-# own `npm audit --audit-level=high` uses; a severity that is missing fails.
-PASSING_SEVERITIES = {"cargo": {"low"}, "npm": {"low", "medium"}}
+# own `npm audit --audit-level=high` uses; a severity that is missing fails. A vendored
+# crate is held to the bar of the crates cargo resolves from the registry.
+PASSING_SEVERITIES = {"cargo": {"low"}, "npm": {"low", "medium"}, "vendor": {"low"}}
 
 Fetch = Callable[[str, Optional[dict], Optional[str]], Tuple[object, Dict[str, str]]]
 
@@ -491,6 +495,12 @@ def repo_findings(
     return findings, unreadable
 
 
+def _default_download(url: str) -> bytes:
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    with urllib.request.urlopen(request, timeout=60) as response:
+        return response.read()
+
+
 @dataclass
 class AdvisorySources:
     """What the advisory part of a check reads; replaced in tests."""
@@ -499,6 +509,10 @@ class AdvisorySources:
     npm_inventory: Callable[[], Inventory]
     fetch: Fetch
     token: Callable[[], Optional[str]]
+    # The repository root whose vendored crates and Cargo.lock the vendor check reads.
+    notification_copy_root: Path = REPO_ROOT
+    # The bytes at a URL; raises OSError (urllib's errors included) when they cannot be fetched.
+    download: Callable[[str], bytes] = _default_download
 
 
 def _default_sources() -> AdvisorySources:
@@ -550,6 +564,322 @@ def _check_advisories(check_name: str, sources: AdvisorySources) -> str:
         f"{len(inventory.repos)} GitHub repositories ({len(unreadable)} not readable)"
     )
     return FAILED if failed else PASSED
+
+
+# ---------------------------------------------------------------------------
+# The vendored copy of the notification plugin
+#
+# The copy is the upstream .crate with an intended patch applied, recorded next to it.
+# While it is held, the registry checks above do not see it: cargo resolves it from a
+# path, and no upstream fix reaches it on its own. So the vendor check confirms that
+# the copy is still the upstream crate with the patch applied, reads the advisories
+# for it, fails once a newer stable upstream exists, and confirms the lock takes it
+# from the copy.
+# ---------------------------------------------------------------------------
+
+NOTIFICATION_COPY = "tauri-plugin-notification"
+CRATE_DOWNLOAD_URL = "https://static.crates.io/crates/{name}/{name}-{version}.crate"
+CRATES_IO_API = "https://crates.io/api/v1/crates/"
+
+_RECORD_FIELD = r"^- {label}: `([^`]+)`\s*$"
+_RECORD_ROW = re.compile(r"^\| `([^`]+)` \| `([0-9a-f]{64})` \|\s*$", re.MULTILINE)
+_HUNK = re.compile(rb"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+
+
+class PatchError(Exception):
+    """A patch does not apply to the files it names."""
+
+
+def _record_field(record: str, label: str) -> Optional[str]:
+    found = re.search(_RECORD_FIELD.format(label=re.escape(label)), record, re.MULTILINE)
+    return found.group(1) if found else None
+
+
+def _lines(data: bytes) -> List[bytes]:
+    """Splits at LF only, keeping each line's ending, so a CR stays part of its line."""
+    parts = data.split(b"\n")
+    lines = [part + b"\n" for part in parts[:-1]]
+    if parts[-1]:
+        lines.append(parts[-1])
+    return lines
+
+
+def _patch_path(header: bytes) -> Optional[str]:
+    path = header.rstrip(b"\r\n").split(b"\t", 1)[0]
+    if path == b"/dev/null":
+        return None
+    if path[:2] in (b"a/", b"b/"):
+        path = path[2:]
+    return path.decode("utf-8")
+
+
+def apply_patch(files: Dict[str, bytes], patch: bytes) -> Dict[str, bytes]:
+    """Applies a unified diff with paths relative to the root of `files`, exactly as written.
+
+    Context must match byte for byte; a file the patch adds starts from `--- /dev/null` and
+    a file it deletes ends in `+++ /dev/null`. Raises PatchError otherwise."""
+    result = dict(files)
+    lines = _lines(patch)
+    i = 0
+    while i < len(lines):
+        if not lines[i].startswith(b"--- "):
+            i += 1
+            continue
+        if i + 1 >= len(lines) or not lines[i + 1].startswith(b"+++ "):
+            raise PatchError(f"a '---' line without its '+++' line: {lines[i]!r}")
+        old, new = _patch_path(lines[i][4:]), _patch_path(lines[i + 1][4:])
+        i += 2
+        if old is not None and old not in result:
+            raise PatchError(f"{old}: not in the upstream crate")
+        source = _lines(result[old]) if old is not None else []
+        out: List[bytes] = []
+        pos = 0
+        while i < len(lines) and lines[i].startswith(b"@@"):
+            hunk = _HUNK.match(lines[i])
+            if hunk is None:
+                raise PatchError(f"{old or new}: malformed hunk header {lines[i]!r}")
+            old_start = int(hunk.group(1))
+            old_count = int(hunk.group(2) or 1)
+            new_count = int(hunk.group(4) or 1)
+            # A hunk that removes nothing names the line it follows.
+            start = old_start - 1 if old_count else old_start
+            if start < pos or start > len(source):
+                raise PatchError(f"{old or new}: hunk out of order at {lines[i]!r}")
+            out.extend(source[pos:start])
+            pos = start
+            i += 1
+            removed = added = 0
+            while removed < old_count or added < new_count:
+                if i >= len(lines):
+                    raise PatchError(f"{old or new}: the patch ends inside a hunk")
+                line = lines[i]
+                tag, body = line[:1], line[1:]
+                if line == b"\n":
+                    tag, body = b" ", b"\n"
+                i += 1
+                if i < len(lines) and lines[i].startswith(b"\\"):
+                    body = body[:-1] if body.endswith(b"\n") else body
+                    i += 1
+                if tag in (b" ", b"-"):
+                    if pos >= len(source) or source[pos] != body:
+                        raise PatchError(f"{old}: the patch does not match its line {pos + 1}")
+                    pos += 1
+                    removed += 1
+                    if tag == b" ":
+                        out.append(body)
+                        added += 1
+                elif tag == b"+":
+                    out.append(body)
+                    added += 1
+                else:
+                    raise PatchError(f"{old or new}: unexpected line in a hunk: {line!r}")
+        out.extend(source[pos:])
+        if old is not None and old != new:
+            del result[old]
+        if new is None:
+            if out:
+                raise PatchError(f"{old}: a deleted file keeps lines the patch does not remove")
+        else:
+            result[new] = b"".join(out)
+    return result
+
+
+def crate_files(crate: bytes, name: str, version: str) -> Dict[str, bytes]:
+    """The files of a .crate archive, by path relative to the crate root.
+
+    Raises PatchError when the archive cannot be read or holds a path outside the root."""
+    prefix = f"{name}-{version}/"
+    files = {}
+    try:
+        with tarfile.open(fileobj=io.BytesIO(crate), mode="r:gz") as archive:
+            for member in archive.getmembers():
+                if not member.isfile():
+                    continue
+                if not member.name.startswith(prefix):
+                    raise PatchError(f"{member.name}: outside {prefix} in the crate")
+                extracted = archive.extractfile(member)
+                if extracted is None:
+                    raise PatchError(f"{member.name}: cannot be read from the crate")
+                files[member.name[len(prefix) :]] = extracted.read()
+    except (tarfile.TarError, OSError, EOFError) as exc:
+        raise PatchError(f"the crate cannot be read: {exc}") from exc
+    return files
+
+
+def _copy_files(copy_dir: Path) -> Dict[str, bytes]:
+    return {
+        path.relative_to(copy_dir).as_posix(): path.read_bytes()
+        for path in sorted(copy_dir.rglob("*"))
+        if path.is_file()
+    }
+
+
+def _differences(label_a: str, a: Dict[str, str], label_b: str, b: Dict[str, str]) -> List[str]:
+    """One line per path where two maps of path to SHA-256 disagree."""
+    problems = []
+    for path in sorted(set(a) | set(b)):
+        if path not in b:
+            problems.append(f"{path}: in {label_a}, not in {label_b}")
+        elif path not in a:
+            problems.append(f"{path}: in {label_b}, not in {label_a}")
+        elif a[path] != b[path]:
+            problems.append(f"{path}: {label_a} {a[path]}, {label_b} {b[path]}")
+    return problems
+
+
+def _sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _copy_matches_upstream(
+    record: str, copy: Dict[str, bytes], patch: bytes, version: str, download: Callable[[str], bytes]
+) -> Tuple[str, List[str]]:
+    """The upstream .crate with the patch applied, the copy and the record's table agree."""
+    recorded_crate = _record_field(record, "Crate SHA-256")
+    if recorded_crate is None:
+        return FAILED, ["the record has no 'Crate SHA-256'"]
+    url = CRATE_DOWNLOAD_URL.format(name=NOTIFICATION_COPY, version=version)
+    try:
+        crate = download(url)
+    except OSError as exc:
+        return NOT_STARTED, [f"could not download {url}: {exc}"]
+    if _sha256(crate) != recorded_crate:
+        return FAILED, [f"{url}: SHA-256 {_sha256(crate)}, recorded {recorded_crate}"]
+    try:
+        patched = apply_patch(crate_files(crate, NOTIFICATION_COPY, version), patch)
+    except PatchError as exc:
+        return FAILED, [f"the patch does not apply to the upstream crate: {exc}"]
+    table = dict(_RECORD_ROW.findall(record))
+    copy_hashes = {path: _sha256(data) for path, data in copy.items()}
+    problems = _differences(
+        "upstream with the patch", {path: _sha256(data) for path, data in patched.items()},
+        "the copy", copy_hashes,
+    ) + _differences("the copy", copy_hashes, "the record", table)
+    return (FAILED if problems else PASSED), problems
+
+
+def _seen_upstream_is_latest(record: str, fetch: Fetch) -> Tuple[str, List[str]]:
+    """No stable upstream version is newer than the one the record says was seen."""
+    seen = _record_field(record, "Seen upstream version")
+    if seen is None:
+        return FAILED, ["the record has no 'Seen upstream version'"]
+    url = CRATES_IO_API + NOTIFICATION_COPY
+    try:
+        answer, _ = fetch(url, None, None)
+        latest = answer["crate"]["max_stable_version"]
+    except (OSError, urllib.error.URLError, ValueError, KeyError, TypeError) as exc:
+        return NOT_STARTED, [f"could not read the latest stable version from {url}: {exc}"]
+    if not isinstance(latest, str) or not latest:
+        return NOT_STARTED, [f"{url} names no stable version"]
+    if _version_key(latest) > _version_key(seen):
+        return FAILED, [
+            f"{NOTIFICATION_COPY} {latest} is out, newer than the seen {seen}: decide whether to "
+            f"reapply the patch on it or drop the copy, then record {latest} as seen"
+        ]
+    return PASSED, []
+
+
+def _lock_takes_the_copy(lock: dict) -> Tuple[str, List[str]]:
+    """Cargo.lock resolves the plugin from its path, not from a registry."""
+    entries = [p for p in lock.get("package", []) if p.get("name") == NOTIFICATION_COPY]
+    if not entries:
+        return FAILED, [f"Cargo.lock has no {NOTIFICATION_COPY}"]
+    from_source = [p for p in entries if p.get("source") is not None]
+    if from_source:
+        return FAILED, [
+            f"Cargo.lock takes {NOTIFICATION_COPY} {p.get('version')} from {p['source']}, "
+            "not from vendor/"
+            for p in from_source
+        ]
+    return PASSED, []
+
+
+def vendored_inventory(root: Path) -> Inventory:
+    """Every crate vendored under `root`/vendor, with the repository its Cargo.toml names."""
+    inventory = Inventory()
+    for manifest in sorted((root / "vendor").glob("*/Cargo.toml")):
+        try:
+            package = tomllib.loads(manifest.read_text(encoding="utf-8")).get("package") or {}
+        except (OSError, ValueError) as exc:
+            raise AdvisoryError(f"could not read {manifest}: {exc}") from exc
+        name, version = package.get("name"), package.get("version")
+        if isinstance(name, str) and isinstance(version, str):
+            repository = package.get("repository")
+            inventory.add(name, version, repository if isinstance(repository, str) else None)
+    return inventory
+
+
+def _vendored_advisories(root: Path, sources: AdvisorySources) -> Tuple[str, List[str]]:
+    """OSV and repository advisories for the vendored crates, as for the registry crates."""
+    token = sources.token()
+    if token is None:
+        return NOT_STARTED, ["no GitHub token: set GITHUB_TOKEN, or sign in with `gh auth login`"]
+    try:
+        inventory = vendored_inventory(root)
+        findings = osv_findings("crates.io", inventory, sources.fetch)
+        repo_found, unreadable = repo_findings("rust", inventory, sources.fetch, token)
+    except AdvisoryError as exc:
+        return NOT_STARTED, [str(exc)]
+    problems = []
+    seen = set()
+    for finding in findings + repo_found:
+        key = (finding.package, finding.version, finding.advisory)
+        if key in seen:
+            continue
+        seen.add(key)
+        line = (
+            f"{finding.advisory} ({finding.severity}) {finding.package} {finding.version}: "
+            f"{finding.summary}"
+        )
+        if finding.fails("vendor"):
+            problems.append(line)
+        else:
+            print(f"[vendor] {line}")
+    print(
+        f"[vendor] advisories: {len(inventory.versions)} vendored crates, "
+        f"{len(inventory.repos)} GitHub repositories ({len(unreadable)} not readable)"
+    )
+    return (FAILED if problems else PASSED), problems
+
+
+def _check_notification_copy(sources: AdvisorySources) -> str:
+    """Checks the vendored notification plugin against its upstream crate, patch and record."""
+    root = sources.notification_copy_root
+    vendor = root / "vendor"
+    try:
+        record = (vendor / f"{NOTIFICATION_COPY}.md").read_text(encoding="utf-8")
+        patch = (vendor / f"{NOTIFICATION_COPY}.patch").read_bytes()
+        copy = _copy_files(vendor / NOTIFICATION_COPY)
+        lock = tomllib.loads((root / "Cargo.lock").read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        print(f"[vendor] could not read the copy of {NOTIFICATION_COPY}: {exc}", file=sys.stderr)
+        return NOT_STARTED
+    version = _record_field(record, "Upstream version")
+    if version is None:
+        print("[vendor] the record has no 'Upstream version'", file=sys.stderr)
+        return FAILED
+    results = [
+        _lock_takes_the_copy(lock),
+        _copy_matches_upstream(record, copy, patch, version, sources.download),
+        _seen_upstream_is_latest(record, sources.fetch),
+        _vendored_advisories(root, sources),
+    ]
+    for _, problems in results:
+        for problem in problems:
+            print(f"[vendor] {problem}", file=sys.stderr)
+    return _worst([result for result, _ in results])
+
+
+def _worst(results: Sequence[str]) -> str:
+    """could not start > failed > passed."""
+    for worse in (NOT_STARTED, FAILED):
+        if worse in results:
+            return worse
+    return PASSED
+
+
+def _check_vendor(sources: AdvisorySources) -> str:
+    return _worst([_check_vendor_conpty(), _check_notification_copy(sources)])
 
 
 def _default_run(cmd: List[str], cwd: Path) -> int:
@@ -607,18 +937,12 @@ def main(
     results = []
     for key in selected:
         if key == "vendor":
-            result = _check_vendor_conpty()
+            result = _check_vendor(advisory_sources)
             print(f"[vendor] {result}")
             results.append(("vendor", result))
             continue
         check = checks[key]
-        result = _run_check(check, run, lookup)
-        advisory_result = _check_advisories(check.name, advisory_sources)
-        # The worse of the two: could not start > failed > passed.
-        for worse in (NOT_STARTED, FAILED):
-            if worse in (result, advisory_result):
-                result = worse
-                break
+        result = _worst([_run_check(check, run, lookup), _check_advisories(check.name, advisory_sources)])
         print(f"[{check.name}] {result}")
         results.append((check.name, result))
 

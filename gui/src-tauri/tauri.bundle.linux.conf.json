@@ -4,6 +4,11 @@
   },
   "bundle": {
     "targets": ["deb"],
+    "linux": {
+      "deb": {
+        "desktopTemplate": "linux/main.desktop"
+      }
+    },
     "externalBin": [
       "binaries/yagura-daemon",
       "binaries/yagura-holder",

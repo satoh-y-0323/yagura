@@ -102,7 +102,7 @@ pub fn raise_on_main_thread(app: AppHandle) -> RaiseFn {
     Box::new(move |done: RaiseDone| {
         let target = app.clone();
         let handed = app.run_on_main_thread(move || {
-            bring_main_forward(&target);
+            bring_main_forward(&target, None);
             drop(done);
         });
         if let Err(error) = &handed {

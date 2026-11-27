@@ -15,6 +15,14 @@ Public boundary these tests rely on:
         executable lookup with shutil.which semantics, consulted before a
         check is started. Defaults to shutil.which.
 
+  AdvisorySources.notification_copy_root: pathlib.Path
+      the repository root whose Cargo.lock, vendor/tauri-plugin-notification/,
+      vendor/tauri-plugin-notification.md and vendor/tauri-plugin-notification.patch
+      the vendor check reads for the copy of the notification plugin.
+  AdvisorySources.download: Callable[[str], bytes]
+      the bytes at a URL; raises OSError (urllib's errors included) when they
+      cannot be fetched.
+
 No test here starts a real cargo or npm process.
 """
 
@@ -75,8 +83,9 @@ def fake_which(present=ALL_TOOLS):
 
 
 def quiet_sources():
-    """Advisory sources that find nothing and touch no network."""
-    return sources_with(FakeFetch({}))
+    """Advisory sources that find nothing and touch no network, with a plugin copy that matches
+    its upstream crate."""
+    return copy_sources(_QUIET_COPY["copy"])
 
 
 def sources_with(fetch, *, cargo=None, npm=None, credential="fake-credential"):
@@ -570,3 +579,258 @@ def test_npm_inventory_needs_an_installed_tree(tmp_path):
     )
     with pytest.raises(dep_audit.AdvisoryError, match="npm ci"):
         dep_audit.npm_inventory(tmp_path)
+
+
+# ---------------------------------------------------------------------------
+# vendor: the copy of the notification plugin
+#
+# The copy is the upstream .crate with vendor/tauri-plugin-notification.patch applied,
+# recorded in vendor/tauri-plugin-notification.md. All four checks belong to `vendor`.
+# ---------------------------------------------------------------------------
+
+PLUGIN = "tauri-plugin-notification"
+UPSTREAM_VERSION = "2.8.1"
+CRATE_URL = f"https://static.crates.io/crates/{PLUGIN}/{PLUGIN}-{UPSTREAM_VERSION}.crate"
+CRATES_IO_API_URL = f"https://crates.io/api/v1/crates/{PLUGIN}"
+PLUGIN_REPOSITORY = "https://github.com/tauri-apps/plugins-workspace"
+
+UPSTREAM_FILES = {
+    "Cargo.toml": (
+        "[package]\n"
+        f'name = "{PLUGIN}"\n'
+        f'version = "{UPSTREAM_VERSION}"\n'
+        f'repository = "{PLUGIN_REPOSITORY}"\n'
+    ).encode(),
+    "Cargo.lock": b"# the lock the crate ships\n",
+    "README.md": b"# the upstream readme\n",
+    "src/desktop.rs": b"fn on_signal() {}\n",
+}
+
+PLUGIN_PATCH = b"""diff --git a/Cargo.lock b/Cargo.lock
+deleted file mode 100644
+--- a/Cargo.lock
++++ /dev/null
+@@ -1 +0,0 @@
+-# the lock the crate ships
+diff --git a/src/desktop.rs b/src/desktop.rs
+--- a/src/desktop.rs
++++ b/src/desktop.rs
+@@ -1 +1,2 @@
+ fn on_signal() {}
++fn activation_token() {}
+"""
+
+COPY_FILES = {
+    "Cargo.toml": UPSTREAM_FILES["Cargo.toml"],
+    "README.md": UPSTREAM_FILES["README.md"],
+    "src/desktop.rs": b"fn on_signal() {}\nfn activation_token() {}\n",
+}
+
+REGISTRY_SOURCE = "registry+https://github.com/rust-lang/crates.io-index"
+
+
+def sha256(data: bytes) -> str:
+    return dep_audit.hashlib.sha256(data).hexdigest()
+
+
+def crate_archive(files, mtime=0) -> bytes:
+    import io
+    import tarfile
+
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+        for relpath, data in sorted(files.items()):
+            entry = tarfile.TarInfo(f"{PLUGIN}-{UPSTREAM_VERSION}/{relpath}")
+            entry.size = len(data)
+            entry.mtime = mtime
+            archive.addfile(entry, io.BytesIO(data))
+    return buffer.getvalue()
+
+
+def plugin_record(crate_sha, table, seen=UPSTREAM_VERSION) -> str:
+    lines = [
+        f"# {PLUGIN} (vendored)",
+        "",
+        f"- Upstream version: `{UPSTREAM_VERSION}`",
+        f"- Crate SHA-256: `{crate_sha}`",
+    ]
+    if seen is not None:
+        lines.append(f"- Seen upstream version: `{seen}`")
+    lines += ["", "| File | SHA-256 |", "|---|---|"]
+    lines += [f"| `{relpath}` | `{digest}` |" for relpath, digest in sorted(table.items())]
+    return "\n".join(lines) + "\n"
+
+
+def workspace_lock(plugin_source=None) -> str:
+    plugin = [f'name = "{PLUGIN}"', f'version = "{UPSTREAM_VERSION}"']
+    if plugin_source is not None:
+        plugin += [f'source = "{plugin_source}"', 'checksum = "' + "0" * 64 + '"']
+    return "\n".join(
+        [
+            "version = 4",
+            "",
+            "[[package]]",
+            'name = "serde"',
+            'version = "1.0.228"',
+            f'source = "{REGISTRY_SOURCE}"',
+            'checksum = "' + "1" * 64 + '"',
+            "",
+            "[[package]]",
+            *plugin,
+            "dependencies = [",
+            ' "serde",',
+            "]",
+            "",
+        ]
+    )
+
+
+class PluginCopy:
+    """A repository root holding the copy, its record, its patch and the workspace lock."""
+
+    def __init__(self, root: Path):
+        self.root = root
+        self.crate = crate_archive(UPSTREAM_FILES)
+        self.copy_dir = root / "vendor" / PLUGIN
+        for relpath, data in COPY_FILES.items():
+            self.write_copy_file(relpath, data)
+        (root / "vendor" / f"{PLUGIN}.patch").write_bytes(PLUGIN_PATCH)
+        self.write_record()
+        self.write_lock()
+
+    def write_copy_file(self, relpath, data):
+        path = self.copy_dir / relpath
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+
+    def table(self):
+        return {
+            path.relative_to(self.copy_dir).as_posix(): sha256(path.read_bytes())
+            for path in sorted(self.copy_dir.rglob("*"))
+            if path.is_file()
+        }
+
+    def write_record(self, *, crate_sha=None, seen=UPSTREAM_VERSION):
+        text = plugin_record(crate_sha or sha256(self.crate), self.table(), seen)
+        (self.root / "vendor" / f"{PLUGIN}.md").write_bytes(text.encode())
+
+    def write_lock(self, plugin_source=None):
+        (self.root / "Cargo.lock").write_bytes(workspace_lock(plugin_source).encode())
+
+
+class FakeDownload:
+    """Answers the bytes of known URLs; an unknown URL raises a 404."""
+
+    def __init__(self, files):
+        self.files = files
+        self.urls = []
+
+    def __call__(self, url):
+        self.urls.append(url)
+        if url in self.files:
+            return self.files[url]
+        raise dep_audit.urllib.error.HTTPError(url, 404, "Not Found", {}, None)
+
+
+def crates_io_answer(max_stable):
+    return {"crate": {"name": PLUGIN, "max_stable_version": max_stable, "max_version": "3.0.0-alpha.3"}}
+
+
+def copy_sources(
+    copy, *, latest=UPSTREAM_VERSION, pages=None, osv=None, credential="fake-credential", download=None
+):
+    answers = {CRATES_IO_API_URL: crates_io_answer(latest)}
+    answers.update(pages or {})
+    sources = sources_with(FakeFetch(answers, osv=osv), credential=credential)
+    sources.notification_copy_root = copy.root
+    sources.download = download if download is not None else FakeDownload({CRATE_URL: copy.crate})
+    return sources
+
+
+_QUIET_COPY = {}
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _quiet_plugin_copy(tmp_path_factory):
+    _QUIET_COPY["copy"] = PluginCopy(tmp_path_factory.mktemp("quiet-plugin-copy"))
+
+
+@pytest.fixture
+def plugin_copy(tmp_path):
+    return PluginCopy(tmp_path)
+
+
+def vendor_only(copy, rec=None, **kw):
+    return run_main(["--only", "vendor"], rec or Recorder(), sources=copy_sources(copy, **kw))
+
+
+def test_the_plugin_copy_is_its_upstream_crate_with_the_patch_applied(plugin_copy):
+    rec = Recorder()
+    assert vendor_only(plugin_copy, rec) == 0
+    assert rec.calls == []
+
+    # The copy and the table changed together, the patch left alone.
+    plugin_copy.write_copy_file("README.md", b"# a readme the patch does not make\n")
+    plugin_copy.write_record()
+    assert_failed(vendor_only(plugin_copy))
+
+
+def test_a_crate_other_than_the_recorded_one_fails_the_vendor_check(plugin_copy):
+    assert vendor_only(plugin_copy) == 0
+    # The same files packed again: only the recorded SHA-256 tells it apart.
+    other = crate_archive(UPSTREAM_FILES, mtime=1)
+    assert other != plugin_copy.crate
+    assert_failed(vendor_only(plugin_copy, download=FakeDownload({CRATE_URL: other})))
+
+
+def test_the_plugin_copy_is_checked_against_osv_and_its_repository_advisories(plugin_copy):
+    assert vendor_only(plugin_copy) == 0
+
+    def osv(body):
+        return {
+            "results": [
+                {"vulns": [{"id": "GHSA-n"}]} if q["package"]["name"] == PLUGIN else {}
+                for q in body["queries"]
+            ]
+        }
+
+    osv_hit = {dep_audit.OSV_VULN_URL + "GHSA-n": {"id": "GHSA-n", "database_specific": {"severity": "HIGH"}}}
+    assert_failed(vendor_only(plugin_copy, pages=osv_hit, osv=osv))
+
+    repo_hit = {
+        repo_url("tauri-apps", "plugins-workspace"): [
+            advisory("GHSA-p", "high", ("rust", PLUGIN, f"<= {UPSTREAM_VERSION}"))
+        ]
+    }
+    assert_failed(vendor_only(plugin_copy, pages=repo_hit))
+
+
+def test_a_newer_stable_upstream_than_the_seen_version_fails_the_vendor_check(plugin_copy):
+    assert vendor_only(plugin_copy, latest=UPSTREAM_VERSION) == 0
+    assert_failed(vendor_only(plugin_copy, latest="2.8.2"))
+
+    # Recording the newer version as seen is the decision to keep the copy as it is.
+    plugin_copy.write_record(seen="2.8.2")
+    assert vendor_only(plugin_copy, latest="2.8.2") == 0
+
+    plugin_copy.write_record(seen=None)
+    assert_failed(vendor_only(plugin_copy, latest=UPSTREAM_VERSION))
+
+
+def test_the_lock_must_take_the_plugin_from_its_copy(plugin_copy):
+    assert vendor_only(plugin_copy) == 0
+    plugin_copy.write_lock(plugin_source=REGISTRY_SOURCE)
+    assert_failed(vendor_only(plugin_copy))
+
+
+def test_without_network_or_a_github_credential_the_vendor_check_cannot_pass(plugin_copy, capsys):
+    def offline(*_):
+        raise dep_audit.urllib.error.URLError("offline")
+
+    sources = copy_sources(plugin_copy, download=offline)
+    sources.fetch = offline
+    assert_failed(run_main(["--only", "vendor"], Recorder(), sources=sources))
+    assert f"vendor {dep_audit.NOT_STARTED}" in capsys.readouterr().out
+
+    assert_failed(vendor_only(plugin_copy, credential=None))
+    assert "gh auth login" in capsys.readouterr().err

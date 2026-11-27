@@ -239,7 +239,7 @@ fn main() -> anyhow::Result<()> {
         }
         // Opening the app from Finder or the Dock starts no second process.
         #[cfg(target_os = "macos")]
-        RunEvent::Reopen { .. } => foreground::bring_main_forward(app),
+        RunEvent::Reopen { .. } => foreground::bring_main_forward(app, None),
         _ => {}
     });
     Ok(())

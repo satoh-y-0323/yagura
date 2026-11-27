@@ -32,6 +32,11 @@ thiserror.workspace = true
 anyhow.workspace = true
 toml.workspace = true
 
+# Brings the main window forward with the activation token of a click, which
+# the windowing library's own focus call cannot pass.
+[target.'cfg(any(target_os = "linux", target_os = "dragonfly", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))'.dependencies]
+gtk = "0.18"
+
 [build-dependencies]
 tauri-build.workspace = true
 
