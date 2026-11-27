@@ -3,7 +3,11 @@
 //! The core refuses input the WebView sends past its bounds before it reaches the daemon,
 //! for the reason `yagura_protocol::check_input_bounds` gives -- the check the daemon
 //! applies too -- and accepts what the daemon would take. A paste may be 1 MiB.
+//!
+//! The text of a desktop notice is checked before it reaches the system: control
+//! characters are refused and a long title is cut at a cap only the core knows.
 
+use yagura_gui::attention::{MAX_DESKTOP_NOTICE_TITLE_CHARS, check_desktop_notice_text};
 use yagura_gui::commands::validate_window_input;
 use yagura_protocol::{
     CellPosition, ClientMessage, Key, KeyInput, MAX_TEXT_INPUT_BYTES, MAX_WHEEL_LINES, Modifiers,
@@ -84,4 +88,72 @@ fn the_input_messages_within_their_bounds_are_taken() {
 fn a_message_that_is_not_input_is_refused() {
     assert!(validate_window_input(&ClientMessage::Ping).is_err());
     assert!(validate_window_input(&ClientMessage::Resize { cols: 80, rows: 24 }).is_err());
+}
+
+const CONTROL_CHARACTERS: [char; 9] = [
+    '\u{0}', '\t', '\n', '\r', '\u{1B}', '\u{1F}', '\u{7F}', '\u{80}', '\u{9F}',
+];
+
+#[test]
+fn a_desktop_notice_with_a_control_character_in_its_title_or_body_is_refused() {
+    for control in CONTROL_CHARACTERS {
+        let text = format!("review{control}er");
+        assert!(
+            check_desktop_notice_text(&text, Some("Needs approval")).is_err(),
+            "title with {control:?}"
+        );
+        assert!(
+            check_desktop_notice_text("reviewer", Some(&text)).is_err(),
+            "body with {control:?}"
+        );
+    }
+}
+
+#[test]
+fn desktop_notice_names_with_markup_characters_pass_unchanged() {
+    let names = [
+        "reviewer",
+        "<b>reviewer</b>",
+        "a & b",
+        "say \"hi\"",
+        "it's",
+        "\u{A0}spaced\u{A0}",
+        "\u{30EC}\u{30D3}\u{30E5}\u{30FC}",
+    ];
+    for name in names {
+        let text = check_desktop_notice_text(name, Some("Needs approval"))
+            .unwrap_or_else(|error| panic!("`{name}` was refused: {error:?}"));
+        assert_eq!(text.title, name);
+        assert_eq!(text.body.as_deref(), Some("Needs approval"));
+    }
+    let without_body = check_desktop_notice_text("Permission request", None).unwrap();
+    assert_eq!(without_body.title, "Permission request");
+    assert_eq!(without_body.body, None);
+}
+
+#[test]
+fn a_desktop_notice_title_past_its_cap_is_cut_at_the_cap_and_marked() {
+    let at_cap = "q".repeat(MAX_DESKTOP_NOTICE_TITLE_CHARS);
+    assert_eq!(
+        check_desktop_notice_text(&at_cap, None).unwrap().title,
+        at_cap
+    );
+
+    let over = "q".repeat(MAX_DESKTOP_NOTICE_TITLE_CHARS + 1);
+    assert_eq!(
+        check_desktop_notice_text(&over, None).unwrap().title,
+        format!("{at_cap}\u{2026}")
+    );
+
+    // The cap counts characters, not bytes.
+    let wide_at_cap = "\u{3042}".repeat(MAX_DESKTOP_NOTICE_TITLE_CHARS);
+    let wide_over = "\u{3042}".repeat(MAX_DESKTOP_NOTICE_TITLE_CHARS * 2);
+    assert_eq!(
+        check_desktop_notice_text(&wide_at_cap, None).unwrap().title,
+        wide_at_cap
+    );
+    assert_eq!(
+        check_desktop_notice_text(&wide_over, None).unwrap().title,
+        format!("{wide_at_cap}\u{2026}")
+    );
 }

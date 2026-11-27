@@ -1,4 +1,5 @@
-//! Bringing a window to the front on Windows without synthesizing input.
+//! Bringing a window to the front on Windows without synthesizing input, and
+//! whether a window is in front.
 //!
 //! The windowing library's own focus call retries a refused
 //! `SetForegroundWindow` by injecting an Alt key press, which reaches whatever
@@ -11,7 +12,7 @@ use crate::platform_windows::win32_error_to_io;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, FLASHW_TIMERNOFG, FLASHW_TRAY, FLASHWINFO, FlashWindowEx,
-    SetForegroundWindow,
+    GA_ROOTOWNER, GetAncestor, GetForegroundWindow, SetForegroundWindow,
 };
 
 /// How [`bring_to_foreground`] ended.
@@ -63,4 +64,25 @@ pub fn bring_to_foreground(hwnd: isize) -> Foreground {
     // value is the window's previous flash state, not a success flag.
     let _ = unsafe { FlashWindowEx(&info) };
     Foreground::Flashed
+}
+
+/// Whether the system's foreground window is `hwnd` or a window whose root
+/// owner is `hwnd` (a dialog it opened). Keyboard focus inside the window, a
+/// WebView's for one, does not matter.
+///
+/// No foreground window (a locked session, a switch between applications)
+/// counts as not in front.
+#[must_use]
+pub fn is_in_front(hwnd: isize) -> bool {
+    // SAFETY: the call takes no arguments and touches no memory.
+    let front = unsafe { GetForegroundWindow() };
+    if front.0 == 0 || hwnd == 0 {
+        return false;
+    }
+    if front.0 == hwnd {
+        return true;
+    }
+    // SAFETY: the call takes a window handle by value; a window gone in the
+    // meantime only makes it return a null handle.
+    unsafe { GetAncestor(front, GA_ROOTOWNER) }.0 == hwnd
 }

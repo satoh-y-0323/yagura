@@ -11,6 +11,7 @@ use yagura_protocol::{
     WindowStatus, WithdrawReason,
 };
 
+use crate::attention::DesktopNoticeTarget;
 use crate::recovery_state::RecoveryStatus;
 
 /// An attach found the child process already exited
@@ -105,6 +106,11 @@ pub const EVENT_DAEMON_RECOVERY: &str = "session://daemon-recovery";
 /// The control connection came to, or left, a daemon that speaks another wire
 /// revision than this build. Payload: [`DaemonCompatibilityPayload`].
 pub const EVENT_DAEMON_COMPATIBILITY: &str = "session://daemon-compatibility";
+
+/// A desktop notice was clicked, after the main window was brought forward.
+/// Payload: [`DesktopNoticeActivatedPayload`]. A notice whose target cannot be
+/// read only brings the main window forward and sends nothing.
+pub const EVENT_DESKTOP_NOTICE_ACTIVATED: &str = "desktop-notice://activated";
 
 /// Payload of [`EVENT_EXIT`].
 #[derive(Debug, Clone, Serialize)]
@@ -350,6 +356,13 @@ pub struct DaemonCompatibilityPayload {
     /// The generation of this change, which orders it against every other
     /// delivery of the value -- including the one a fresh WebView reads.
     pub rev: u64,
+}
+
+/// Payload of [`EVENT_DESKTOP_NOTICE_ACTIVATED`].
+#[derive(Debug, Clone, Serialize)]
+pub struct DesktopNoticeActivatedPayload {
+    /// Where the clicked notice leads.
+    pub target: DesktopNoticeTarget,
 }
 
 /// What the daemon answered an attach with (`DaemonMessage::Attached`). Read

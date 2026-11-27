@@ -41,6 +41,7 @@ tauri = { version = "2.12", features = [] }
 tauri-build = { version = "2.0", features = [] }
 tauri-plugin-dialog = "2.0"
 tauri-plugin-clipboard-manager = "2.0"
+tauri-plugin-notification = "2.8.1"
 # The terminal model behind every window screen. `serde` stays off: nothing is
 # serialized through it.
 alacritty_terminal = { version = "=0.26.0", default-features = false }

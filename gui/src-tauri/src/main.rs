@@ -6,15 +6,15 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use anyhow::Context;
-use tauri::{App, Manager, RunEvent, WebviewWindowBuilder};
+use tauri::{App, Manager, RunEvent, WebviewWindowBuilder, WindowEvent};
+use tauri_plugin_notification::NotificationExt;
 use yagura_os::gui_presence::{self, GuiPresenceOutcome};
 
-use yagura_gui::attention::{AttentionState, MAIN_WINDOW_LABEL};
+use yagura_gui::attention::{AttentionState, DesktopNoticeGate, MAIN_WINDOW_LABEL};
 use yagura_gui::connection_pool::ConnectionPool;
-#[cfg(target_os = "macos")]
 use yagura_gui::foreground;
 use yagura_gui::instance::{self, StartupContext};
 use yagura_gui::single_gui::{self, SingleGui};
@@ -82,11 +82,27 @@ fn main() -> anyhow::Result<()> {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
+        .plugin(tauri_plugin_notification::init())
         .manage(Arc::clone(pool.frames()))
         .manage(pool)
         .manage(single_gui)
+        .manage(Mutex::new(DesktopNoticeGate::new()))
+        .on_window_event(|window, event| {
+            if window.label() == MAIN_WINDOW_LABEL && matches!(event, WindowEvent::Focused(true)) {
+                commands::main_window_returned_to_front(window.app_handle());
+            }
+        })
         .setup(move |app| {
             create_main_window(app, &webview_store)?;
+            // Registered once: the plugin keeps Rust handlers across page
+            // loads and calls every one registered.
+            let notices = app.handle().clone();
+            if let Err(error) = app
+                .notification()
+                .on_action(move |performed| foreground::open_desktop_notice(&notices, performed))
+            {
+                eprintln!("failed to listen for clicks on desktop notices: {error}");
+            }
             // Requests that came before the window existed are answered now.
             app.state::<SingleGui>()
                 .attach(single_gui::raise_on_main_thread(app.handle().clone()));
@@ -207,6 +223,7 @@ fn main() -> anyhow::Result<()> {
             commands::get_daemon_connection,
             commands::get_daemon_compatibility,
             commands::set_attention_summary,
+            commands::show_desktop_notice,
             commands::set_main_window_min_size
         ])
         .build(tauri::generate_context!())

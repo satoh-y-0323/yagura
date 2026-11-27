@@ -6,9 +6,10 @@
 //! names across the boundary, matching the event payloads and the daemon
 //! protocol.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use tauri::{AppHandle, LogicalSize, Manager, State, UserAttentionType};
+use tauri_plugin_notification::NotificationExt;
 use yagura_protocol::{
     CHAT_READ_LIMIT_MAX, ClientMessage, DEFAULT_PALETTES_MAX_VENDORS, DefaultPalettes, Frame,
     MAX_LAYOUT_JSON_BYTES, OnNameTaken, Palette, TerminalSize, check_input_bounds,
@@ -16,11 +17,15 @@ use yagura_protocol::{
     validate_window_vendor,
 };
 
-use crate::attention::{AttentionState, MAIN_WINDOW_LABEL};
+use crate::attention::{
+    AttentionState, DESKTOP_NOTICE_EXTRA_KEY, DesktopNoticeGate, DesktopNoticeTarget,
+    MAIN_WINDOW_LABEL, check_desktop_notice_text,
+};
 use crate::connection_pool::ConnectionPool;
 use crate::constants::{MAX_PTY_DIMENSION, MIN_PTY_COLS, MIN_PTY_ROWS};
 use crate::daemon_supervisor::RecoverySupervisorState;
 use crate::events::{DaemonCompatibilityPayload, DaemonConnectedPayload};
+use crate::foreground::main_window_in_front;
 use crate::instance::StartupContext;
 use crate::ipc_client::IpcError;
 use crate::pool_outcomes::{ApprovalSyncOutcome, CloseOutcome, DecideApprovalOutcome};
@@ -798,9 +803,7 @@ pub fn set_attention_summary(
     let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) else {
         return Ok(());
     };
-    // An unreadable focus counts as unfocused: a needless request is
-    // ignored by a focused window, while a missed one leaves the user unaware.
-    let focused = window.is_focused().unwrap_or(false);
+    let focused = main_window_in_front(&app);
     let update = attention.observe(needs_you, pending_permissions, arrived, focused);
     window
         .set_title(&update.title)
@@ -817,6 +820,61 @@ pub fn set_attention_summary(
         .set_badge_count((update.total > 0).then(|| i64::from(update.total)))
         .map_err(|error| error.to_string())?;
     Ok(())
+}
+
+/// Shows a system desktop notice for `target` while the main window is in the
+/// back, at most once per target until the main window comes back to the
+/// front. Clicking it brings the main window forward and emits
+/// `desktop-notice://activated`.
+///
+/// Runs off the main thread, since the window reads and the system call wait.
+///
+/// # Errors
+/// Returns a human-readable message when the title or the body holds a
+/// control character, or when the notice cannot be prepared. A notice the
+/// system then fails to show is not reported.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn show_desktop_notice(
+    app: AppHandle,
+    gate: State<'_, Mutex<DesktopNoticeGate>>,
+    target: DesktopNoticeTarget,
+    title: String,
+    body: Option<String>,
+) -> Result<(), String> {
+    let text = check_desktop_notice_text(&title, body.as_deref())?;
+    let in_front = main_window_in_front(&app);
+    if !lock_gate(&gate).admit(&target, in_front) {
+        return Ok(());
+    }
+    let shown = target
+        .to_extra()
+        .map_err(|error| error.to_string())
+        .and_then(|extra| {
+            let mut notice = app
+                .notification()
+                .builder()
+                .title(text.title)
+                .extra(DESKTOP_NOTICE_EXTRA_KEY, extra);
+            if let Some(body) = text.body {
+                notice = notice.body(body);
+            }
+            notice.show().map_err(|error| error.to_string())
+        });
+    lock_gate(&gate).shown(&target, shown.is_ok());
+    shown
+}
+
+/// Ends the desktop notices' background period: the main window came back to
+/// the front.
+pub fn main_window_returned_to_front(app: &AppHandle) {
+    if let Some(gate) = app.try_state::<Mutex<DesktopNoticeGate>>() {
+        lock_gate(&gate).returned_to_front();
+    }
+}
+
+fn lock_gate(gate: &Mutex<DesktopNoticeGate>) -> MutexGuard<'_, DesktopNoticeGate> {
+    // The gate stays meaningful whatever a panicking holder left behind.
+    gate.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Closes a window, terminating its process tree.
