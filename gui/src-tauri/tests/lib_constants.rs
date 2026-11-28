@@ -45,10 +45,8 @@ const NOTICE_ACTIVATOR_HOOK: &str = "windows/notice-activator.nsh";
 #[cfg(windows)]
 const HOOK_CLSID_DEFINE: &str = "NOTICE_ACTIVATOR_CLSID";
 
-// COM finds the activator under `CLSID\{…}` and the shortcut names it by the
-// same CLSID, so the hook must register the one the code serves. Registry key
-// names and `CLSIDFromString` ignore the case of the hex digits; both want
-// the braces.
+// COM and the shortcut find the activator by one CLSID. Registry key names and
+// `CLSIDFromString` ignore the case of the hex digits; both want the braces.
 #[cfg(windows)]
 #[test]
 fn the_installer_hook_registers_the_activator_clsid_the_code_serves() {

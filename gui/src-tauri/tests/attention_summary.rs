@@ -216,9 +216,8 @@ fn an_unreadable_extra_has_no_target() {
     }
 }
 
-// The launch string a Windows notice carries is handed back by COM from any
-// caller allowed to activate it, so `parse` is the gate it passes before it
-// leads anywhere.
+// COM hands a notice's launch back from any caller allowed to activate it,
+// so `parse` must gate it before it leads anywhere.
 #[cfg(windows)]
 mod desktop_notice_launch {
     use std::ffi::{OsStr, OsString};
@@ -313,10 +312,8 @@ mod desktop_notice_launch {
         }
     }
 
-    // A click reaches a GUI by three ways (handed to the holder, a child
-    // started for it, the activator of a holder); each follows the target
-    // only for a notice of its own instance and hands any other on. `None`
-    // is a process that resolved no instance.
+    // A notice of another instance must be handed on, not followed. `None` is
+    // a process that resolved no instance.
     #[test]
     fn a_launch_leads_to_its_target_only_in_a_gui_of_its_own_instance() {
         let target = window("w-1");
@@ -341,9 +338,8 @@ mod desktop_notice_launch {
         }
     }
 
-    // The child is the notice's instance whatever the process that received
-    // the click was started with: a store override it inherited would open
-    // another instance's data, and a named instance refuses one.
+    // An inherited store override would open another instance's data, and a
+    // named instance refuses one.
     #[test]
     fn a_child_started_for_a_notice_names_its_instance_and_drops_the_store_override() {
         let cases: [(Option<&str>, [EnvOp; 2]); 3] = [
@@ -380,11 +376,8 @@ mod desktop_notice_launch {
         }
     }
 
-    // COM starts the activator with `-Embedding` after the argument the
-    // installer registers; a start without it was not asked for by COM and
-    // ends without registering. A child started for a notice gets the launch
-    // after its first argument and, last, the report argument of the process
-    // that started it.
+    // Only the form COM was measured to send serves: the registered argument
+    // then exactly `-Embedding`. A launch that is not UTF-8 is not followed.
     #[test]
     fn a_start_is_read_from_its_arguments() {
         use yagura_gui::attention::DesktopNoticeStart;
@@ -396,13 +389,29 @@ mod desktop_notice_launch {
         let for_notice = |launch: Option<&str>| DesktopNoticeStart::ForNotice {
             launch: launch.map(str::to_owned),
         };
-        let cases: [(Vec<&str>, DesktopNoticeStart); 11] = [
+        let cases: [(Vec<&str>, DesktopNoticeStart); 15] = [
             (
                 vec![exe, NOTICE_ACTIVATOR_ARG, "-Embedding"],
                 DesktopNoticeStart::ServeActivator,
             ),
             (
                 vec![exe, NOTICE_ACTIVATOR_ARG],
+                DesktopNoticeStart::EndWithoutServing,
+            ),
+            (
+                vec![exe, NOTICE_ACTIVATOR_ARG, "/Embedding"],
+                DesktopNoticeStart::EndWithoutServing,
+            ),
+            (
+                vec![exe, NOTICE_ACTIVATOR_ARG, "-embedding"],
+                DesktopNoticeStart::EndWithoutServing,
+            ),
+            (
+                vec![exe, NOTICE_ACTIVATOR_ARG, "--other", "-Embedding"],
+                DesktopNoticeStart::EndWithoutServing,
+            ),
+            (
+                vec![exe, NOTICE_ACTIVATOR_ARG, "-Embedding", "--other"],
                 DesktopNoticeStart::EndWithoutServing,
             ),
             (
@@ -433,10 +442,21 @@ mod desktop_notice_launch {
             (vec![exe, &written], DesktopNoticeStart::Plain),
             (vec![exe], DesktopNoticeStart::Plain),
         ];
+        let mut cases: Vec<(Vec<OsString>, DesktopNoticeStart)> = cases
+            .into_iter()
+            .map(|(args, expected)| (args.iter().map(OsString::from).collect(), expected))
+            .collect();
+        cases.push((
+            vec![
+                OsString::from(exe),
+                OsString::from(OPEN_DESKTOP_NOTICE_ARG),
+                std::os::windows::ffi::OsStringExt::from_wide(&[0xD800]),
+            ],
+            for_notice(None),
+        ));
         for (args, expected) in cases {
-            let os_args: Vec<OsString> = args.iter().map(OsString::from).collect();
             assert_eq!(
-                DesktopNoticeStart::read(&os_args),
+                DesktopNoticeStart::read(&args),
                 expected,
                 "a start with {args:?}"
             );

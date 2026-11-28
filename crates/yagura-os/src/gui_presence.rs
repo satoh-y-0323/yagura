@@ -344,6 +344,21 @@ pub const MAX_GUI_REQUEST_BYTES: usize = 4096;
 #[cfg(windows)]
 pub const HOLD_REPORT_ARG: &str = "--hold-report=";
 
+/// Whether `arg` is the report channel [`spawn_reporting`] appends, well
+/// formed or not.
+#[cfg(windows)]
+#[must_use]
+pub fn is_hold_report_arg(arg: &std::ffi::OsStr) -> bool {
+    hold_report_values(arg).is_some()
+}
+
+/// What follows [`HOLD_REPORT_ARG`] in `arg`, `None` when `arg` does not
+/// start with it or is not UTF-8.
+#[cfg(windows)]
+pub(crate) fn hold_report_values(arg: &std::ffi::OsStr) -> Option<&str> {
+    arg.to_str()?.strip_prefix(HOLD_REPORT_ARG)
+}
+
 /// How a [`hand_over`] ended.
 #[cfg(windows)]
 #[derive(Debug)]

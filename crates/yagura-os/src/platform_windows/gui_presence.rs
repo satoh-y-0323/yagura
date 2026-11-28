@@ -1035,7 +1035,7 @@ impl HoldReporter {
     /// handles of its own.
     #[must_use]
     pub fn from_args(args: &[OsString]) -> Option<Self> {
-        let values = args.last()?.to_str()?.strip_prefix(HOLD_REPORT_ARG)?;
+        let values = crate::gui_presence::hold_report_values(args.last()?)?;
         let mut parsed = values.split(',').map(|value| value.parse::<usize>().ok());
         let handles = [parsed.next()??, parsed.next()??, parsed.next()??];
         if parsed.next().is_some()

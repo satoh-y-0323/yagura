@@ -123,11 +123,12 @@ different names keep a GUI each.
   administrator: it opens a GUI of its own.
 - **Windows**: the names are per Windows session. Windows Server and Azure Virtual Desktop
   multi-session, where one user can be signed in to two sessions at once, are not covered: each
-  session can run a GUI of the same instance. The names trust every process on the same desktop
-  of that session that Windows lets send messages to the GUI (one at its integrity level or
-  higher): such a process of another user, started with `runas` for example, can take the names
-  first so that the GUI does not start, or bring the GUI to the front at one of its windows, but
-  reaches no data and no approval.
+  session can run a GUI of the same instance. The names live in the session's `Local\`
+  namespace: a process of another user in that session, started with `runas` for example, can
+  create them first so that the GUI does not start. A request to come forward is a window message,
+  which Windows delivers to the GUI only from a process on the same desktop at its integrity level
+  or higher; such a process can bring the GUI to the front at one of its windows. Neither reaches
+  any data or approval.
 - **macOS**: opening yagura from Finder or the Dock while its GUI runs starts no second process:
   macOS brings the running app to the front, and the GUI shows its window again when it is
   minimized. A start from a terminal, or with `open -n`, comes to the GUI as above. If the GUI's

@@ -170,7 +170,7 @@ impl DesktopNoticeLaunch {
     /// Where the launch leads in a GUI of `own`: its target when it is a
     /// notice of that very instance, otherwise `None`, and always `None` in
     /// a process that resolved no instance (`own` is `None`). Every way a
-    /// click reaches a GUI decides by this alone.
+    /// launch reaches a GUI decides by this alone.
     #[must_use]
     pub fn target_for(
         &self,
@@ -205,9 +205,9 @@ pub fn notice_child_env_ops(
 #[cfg(windows)]
 #[derive(Debug, PartialEq, Eq)]
 pub enum DesktopNoticeStart {
-    /// By COM, to serve the notice activator: the first argument is
-    /// [`crate::foreground::NOTICE_ACTIVATOR_ARG`] and COM's `-Embedding`
-    /// follows.
+    /// By COM, to serve the notice activator: the arguments are
+    /// [`crate::foreground::NOTICE_ACTIVATOR_ARG`] and COM's `-Embedding`,
+    /// and nothing else.
     ServeActivator,
     /// With [`crate::foreground::NOTICE_ACTIVATOR_ARG`] but not by COM: it
     /// ends without registering anything.
@@ -234,16 +234,13 @@ impl DesktopNoticeStart {
         use crate::foreground::{NOTICE_ACTIVATOR_ARG, OPEN_DESKTOP_NOTICE_ARG};
 
         match args.get(1).and_then(|arg| arg.to_str()) {
-            Some(NOTICE_ACTIVATOR_ARG) => {
-                if args.iter().skip(2).any(|arg| is_embedding_flag(arg)) {
-                    Self::ServeActivator
-                } else {
-                    Self::EndWithoutServing
-                }
-            }
+            Some(NOTICE_ACTIVATOR_ARG) => match args {
+                [_, _, flag] if flag.as_os_str() == COM_EMBEDDING_FLAG => Self::ServeActivator,
+                _ => Self::EndWithoutServing,
+            },
             Some(OPEN_DESKTOP_NOTICE_ARG) => {
                 let args = match args.split_last() {
-                    Some((last, rest)) if is_hold_report(last) => rest,
+                    Some((last, rest)) if yagura_os::gui_presence::is_hold_report_arg(last) => rest,
                     _ => args,
                 };
                 let launch = match args {
@@ -257,21 +254,10 @@ impl DesktopNoticeStart {
     }
 }
 
-// COM appends `-Embedding` to the `LocalServer32` command; the `/` form and
-// any case are what COM servers conventionally accept as the same flag.
+// What COM appends to the `LocalServer32` command when it starts the server,
+// as measured; no other spelling or position is taken for it.
 #[cfg(windows)]
-fn is_embedding_flag(arg: &std::ffi::OsStr) -> bool {
-    arg.to_str().is_some_and(|arg| {
-        arg.strip_prefix(['-', '/'])
-            .is_some_and(|flag| flag.eq_ignore_ascii_case("Embedding"))
-    })
-}
-
-#[cfg(windows)]
-fn is_hold_report(arg: &std::ffi::OsStr) -> bool {
-    arg.to_str()
-        .is_some_and(|arg| arg.starts_with(yagura_os::gui_presence::HOLD_REPORT_ARG))
-}
+const COM_EMBEDDING_FLAG: &str = "-Embedding";
 
 /// Keeps desktop notices from piling up: while the main window stays in the
 /// back, each target is shown at most once.
@@ -337,9 +323,12 @@ pub struct DesktopNoticeText {
     pub body: Option<DesktopNoticeWord>,
 }
 
-/// The body of a desktop notice: one of the WebView's fixed words, with none
-/// of the characters (`<`, `>`, `&`) a system could read as markup. Only
+/// The body of a desktop notice: text with no hidden character and none of
+/// the characters (`<`, `>`, `&`) a system could read as markup. Only
 /// [`check_desktop_notice_text`] makes one.
+///
+/// The type does not limit which words a body holds; what a lock screen shows
+/// of it stays to fixed words because the WebView picks the body from them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DesktopNoticeWord(String);
 
