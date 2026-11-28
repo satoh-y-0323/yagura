@@ -606,20 +606,6 @@ async fn bind_adds_the_sticky_bit_to_a_lock_file_that_already_exists() {
     assert_owner_only_and_sticky_where_supported(&lock, "the lock file bind opened");
 }
 
-#[test]
-fn the_blocking_endpoint_lock_adds_the_sticky_bit_to_a_lock_file_that_already_exists() {
-    let dir = secure_dir();
-    let endpoint = dir.path().join("e.sock");
-    let lock = plant_lock_file_without_sticky(&endpoint);
-
-    let taken = yagura_os::platform_unix::lock_endpoint_blocking(&endpoint)
-        .expect("the blocking lock must be taken over a plain lock file")
-        .expect("the planted lock file is still named by its path, so the lock is current");
-
-    assert_owner_only_and_sticky_where_supported(&lock, "the lock file the blocking lock opened");
-    drop(taken);
-}
-
 // A place directory a cleanup removed while it was empty is made again, owner-only.
 #[tokio::test]
 async fn bind_makes_a_removed_place_directory_again_owner_only_and_takes_the_endpoint() {

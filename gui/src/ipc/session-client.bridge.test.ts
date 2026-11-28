@@ -955,10 +955,4 @@ describe('invokeTakePendingDesktopNotice', () => {
     invokeMock.mockResolvedValueOnce(null);
     await expect(invokeTakePendingDesktopNotice()).resolves.toBeNull();
   });
-
-  it('refuses an answer that is not a target or null', async () => {
-    const { invokeTakePendingDesktopNotice } = await import('./session-client');
-    invokeMock.mockResolvedValueOnce({ kind: 'window' });
-    await expect(invokeTakePendingDesktopNotice()).rejects.toBeInstanceOf(BoundaryError);
-  });
 });

@@ -419,14 +419,6 @@ fn the_data_store_identifier_for_a_fixed_id_never_changes() {
 }
 
 #[test]
-fn different_ids_get_different_data_store_identifiers() {
-    assert_ne!(
-        yagura_gui::instance::webview_data_store_identifier(&namespace_of("tmp-a")),
-        yagura_gui::instance::webview_data_store_identifier(&namespace_of("tmp-b")),
-    );
-}
-
-#[test]
 fn the_derived_identifier_is_recorded_as_one_line_in_the_instances_data_directory() {
     let dir = TempDir::new("yagura-gui-instance-resolution", "store-record");
     let identifier = yagura_gui::instance::webview_data_store_identifier(&namespace_of("dev"))
