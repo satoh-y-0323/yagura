@@ -536,6 +536,23 @@ export const messagesEn = {
         ? `${names[0] ?? ''} can't be used: it's installed as a Windows .cmd / .bat file.`
         : `${names.join(', ')} can't be used: they're installed as Windows .cmd / .bat files.`,
 
+    // Why the system does not show yagura's desktop notices. No button opens
+    // the system's settings: the sentence says where to look.
+    desktopNoticesBlockedForApp:
+      "Desktop notifications are turned off for yagura. To get them, turn on notifications for yagura in your system's notification settings.",
+    desktopNoticesBlockedForUser:
+      'Desktop notifications are turned off for all apps in your system settings.',
+    desktopNoticesBlockedByPolicy:
+      'Desktop notifications are turned off by a policy on this computer.',
+    desktopNoticesNoServer:
+      "Desktop notifications can't appear: no notification service is running in this desktop session.",
+
+    // This GUI does not hold its instance's presence, so a later start does not bring it forward.
+    guiPresenceUnavailable:
+      "yagura couldn't confirm this is its only window, so starting yagura again may open a second window instead of switching to this one.",
+    guiPresenceLost:
+      'yagura can no longer confirm this is its only window, so starting yagura again may open a second window instead of switching to this one.',
+
     // Start-up could not work out which instance
     // this window belongs to, so no daemon was started or connected. The
     // rejected identifier comes from the environment and is never quoted

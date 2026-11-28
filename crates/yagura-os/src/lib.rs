@@ -22,7 +22,6 @@ use tokio::io::{AsyncRead, AsyncWrite};
 pub mod bundled_conpty;
 mod bundled_conpty_pins;
 pub mod capture;
-#[cfg(windows)]
 pub mod desktop_notice;
 pub mod file_replace;
 #[cfg(windows)]

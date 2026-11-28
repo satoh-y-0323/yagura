@@ -20,6 +20,7 @@ import type {
   NoticeKey,
   NoticeSourceState,
 } from './notice-model';
+import { DESKTOP_CATEGORIES, readPreferences } from './notification-preferences';
 import { banners, describeReopenNotice, describeThemeIssues } from '../ui-messages';
 import { sanitizeForDisplay } from '../display/untrusted-text';
 import { approvalFactsOf } from '../session/approval-target';
@@ -54,6 +55,11 @@ function baseState(overrides: Partial<NoticeSourceState> = {}): NoticeSourceStat
     lastSession: null,
     isReopenOfferDismissed: false,
     hasOpenWindows: false,
+    desktopNoticeAvailability: 'unknown',
+    desktopNoticePreferences: readPreferences(null).desktop,
+    isDesktopNoticesBlockedDismissed: false,
+    guiPresence: 'holder',
+    isGuiPresenceMissingDismissed: false,
     ...overrides,
   };
 }
@@ -298,6 +304,8 @@ const CLASSES: Record<NoticeKey, readonly { facts: NoticeFacts; expected: Notice
   'themes-load-failure': [{ facts: {}, expected: NOT_BLOCKING_SETUP }],
   'themes-issues': [{ facts: {}, expected: NOT_BLOCKING_SETUP }],
   'profile-unavailable': [{ facts: {}, expected: NOT_BLOCKING_SETUP }],
+  'desktop-notices-blocked': [{ facts: {}, expected: NOT_BLOCKING_SETUP }],
+  'gui-presence-missing': [{ facts: {}, expected: NOT_BLOCKING_SETUP }],
   'boundary-error': [
     {
       facts: {},
@@ -527,6 +535,139 @@ describe('dismissNotice', () => {
     expect(reopenOffer(next)).toBeNull();
     expect(reopenOffer({ ...next, hasOpenWindows: false })).toBeNull();
   });
+});
+
+/** The reasons the system can give for not showing yagura's desktop notices. */
+const BLOCKED_REASONS = [
+  'blocked-for-app',
+  'blocked-for-user',
+  'blocked-by-policy',
+  'no-server',
+] as const;
+
+/** The Desktop column with only `on` switched on. */
+function desktopColumnWith(...on: string[]) {
+  return Object.fromEntries(DESKTOP_CATEGORIES.map((row) => [row, on.includes(row)])) as Record<
+    (typeof DESKTOP_CATEGORIES)[number],
+    boolean
+  >;
+}
+
+describe('desktop-notices-blocked', () => {
+  it.each(BLOCKED_REASONS.map((reason) => [reason] as const))(
+    'tells the user once that the system blocks desktop notices (%s), as a setup problem',
+    (reason) => {
+      const drafts = buildNotices(baseState({ desktopNoticeAvailability: reason }));
+
+      expect(drafts.map((draft) => draft.key)).toEqual(['desktop-notices-blocked']);
+      expect(drafts[0]).toMatchObject({
+        blocking: false,
+        tone: 'warning',
+        dismissible: true,
+        detail: null,
+        action: null,
+      });
+      expect(drafts[0]?.title).not.toBe('');
+    }
+  );
+
+  it('says a different sentence for each reason the system gave', () => {
+    const sentences = BLOCKED_REASONS.map((reason) => {
+      const [draft] = buildNotices(baseState({ desktopNoticeAvailability: reason }));
+      return draft === undefined ? undefined : sentenceOf(draft);
+    });
+
+    expect(sentences).not.toContain(undefined);
+    expect(new Set(sentences).size).toBe(BLOCKED_REASONS.length);
+  });
+
+  // A fact that could not be read is not reported as a block.
+  it('speaks only when the system said it blocks them, not while it is unknown or allows them', () => {
+    expect(buildNotices(baseState({ desktopNoticeAvailability: 'unknown' }))).toEqual([]);
+    expect(buildNotices(baseState({ desktopNoticeAvailability: 'available' }))).toEqual([]);
+    expect(
+      buildNotices(baseState({ desktopNoticeAvailability: 'blocked-for-app' })).map(
+        (draft) => draft.key
+      )
+    ).toEqual(['desktop-notices-blocked']);
+  });
+
+  it.each(DESKTOP_CATEGORIES.map((row) => [row] as const))(
+    'speaks with only the %s switch of the Desktop column on, and not with every switch off',
+    (row) => {
+      const blocked = { desktopNoticeAvailability: 'blocked-for-user' } as const;
+
+      expect(
+        buildNotices(
+          baseState({ ...blocked, desktopNoticePreferences: desktopColumnWith(row) })
+        ).map((draft) => draft.key)
+      ).toEqual(['desktop-notices-blocked']);
+      expect(
+        buildNotices(baseState({ ...blocked, desktopNoticePreferences: desktopColumnWith() }))
+      ).toEqual([]);
+    }
+  );
+});
+
+describe('gui-presence-missing', () => {
+  const MISSING = ['unavailable', 'lost'] as const;
+
+  it.each(MISSING.map((presence) => [presence] as const))(
+    'tells the user this GUI is without its instance presence (%s), as a setup problem',
+    (presence) => {
+      const drafts = buildNotices(baseState({ guiPresence: presence }));
+
+      expect(drafts.map((draft) => draft.key)).toEqual(['gui-presence-missing']);
+      expect(drafts[0]).toMatchObject({
+        blocking: false,
+        tone: 'warning',
+        dismissible: true,
+        detail: null,
+        action: null,
+      });
+      expect(drafts[0]?.title).not.toBe('');
+    }
+  );
+
+  it('says apart a presence that could not be made at start-up from one lost while running', () => {
+    const [unavailable] = buildNotices(baseState({ guiPresence: 'unavailable' }));
+    const [lost] = buildNotices(baseState({ guiPresence: 'lost' }));
+
+    expect(unavailable).toBeDefined();
+    expect(lost).toBeDefined();
+    expect(unavailable?.title).not.toBe(lost?.title);
+  });
+
+  // An unresolved instance is reported by startup-env-failure; no presence was ever asked for.
+  it('stays silent while this GUI holds the presence or never asked for one', () => {
+    expect(buildNotices(baseState({ guiPresence: 'holder' }))).toEqual([]);
+    expect(buildNotices(baseState({ guiPresence: null }))).toEqual([]);
+    expect(buildNotices(baseState({ guiPresence: 'lost' })).map((draft) => draft.key)).toEqual([
+      'gui-presence-missing',
+    ]);
+  });
+});
+
+describe('dismissNotice: the desktop and presence setup problems', () => {
+  const state = baseState({
+    keymapNotice: sanitizeForDisplay('probe: keymap notice'),
+    desktopNoticeAvailability: 'blocked-by-policy',
+    guiPresence: 'unavailable',
+  });
+
+  it.each([['desktop-notices-blocked'], ['gui-presence-missing']] as const)(
+    'dismissing %s drops only that notice',
+    (key) => {
+      const before = buildNotices(state).map((draft) => draft.key);
+      expect(before).toContain(key);
+
+      const next = dismissNotice(state, key);
+
+      expect(buildNotices(next).map((draft) => draft.key)).toEqual(
+        before.filter((other) => other !== key)
+      );
+    }
+  );
 });
 
 describe('recordApprovalExpiredUnseen', () => {

@@ -31,6 +31,8 @@ import {
   asRecord,
   BoundaryError,
   DESKTOP_NOTICE_ACTIVATED_EVENT,
+  DESKTOP_NOTICE_AVAILABILITY_EVENT,
+  GUI_PRESENCE_LOST_EVENT,
   narrowApprovalRegistrationRefusedPayload,
   narrowApprovalRequestedPayload,
   narrowApprovalResetPayload,
@@ -46,8 +48,10 @@ import {
   narrowDaemonRecoveryPayload,
   narrowDaemonConnectedPayload,
   narrowDecideApprovalOutcome,
+  narrowDesktopNoticeAvailabilityPayload,
   narrowExitPayload,
   narrowFrame,
+  narrowGuiPresence,
   narrowPendingDesktopNotice,
   narrowRecoveryStatusReport,
   narrowDaemonHealth,
@@ -85,6 +89,7 @@ import {
   type DaemonRecoveryPayload,
   type DaemonConnectedPayload,
   type DecideApprovalOutcome,
+  type DesktopNoticeAvailabilityPayload,
   type DesktopNoticeTarget,
   type ExitPayload,
   type Frame,
@@ -153,6 +158,10 @@ export interface AppEventHandlers {
    * forward and put where it leads in place for {@link invokeTakePendingDesktopNotice}.
    */
   onDesktopNoticeActivated?: () => void;
+  /** Whether the system shows desktop notices changed, as the core read it again. */
+  onDesktopNoticeAvailability?: (payload: DesktopNoticeAvailabilityPayload) => void;
+  /** This GUI lost its instance's GUI presence; read it now with {@link invokeGetGuiPresence}. */
+  onGuiPresenceLost?: () => void;
 }
 
 /**
@@ -1264,6 +1273,28 @@ export async function invokeTakePendingDesktopNotice(): Promise<DesktopNoticeTar
 }
 
 /**
+ * Reads whether the system shows desktop notices, and if not, why. The core
+ * reads it at each call.
+ *
+ * @throws {BoundaryError} when the reply does not match the contract.
+ */
+export async function invokeGetDesktopNoticeAvailability(): Promise<DesktopNoticeAvailabilityPayload> {
+  return narrowDesktopNoticeAvailabilityPayload(
+    await invokeLocalCommand('get_desktop_notice_availability')
+  );
+}
+
+/**
+ * Reads whether this GUI holds its instance's GUI presence, or `null` when no
+ * instance was resolved.
+ *
+ * @throws {BoundaryError} when the reply does not match the contract.
+ */
+export async function invokeGetGuiPresence(): Promise<ReturnType<typeof narrowGuiPresence>> {
+  return narrowGuiPresence(await invokeLocalCommand('get_gui_presence'));
+}
+
+/**
  * Gives the main window a minimum size, in CSS pixels.
  *
  * @throws when the core rejects a side (not a finite number in 1..=16384) or
@@ -1580,6 +1611,23 @@ export async function subscribeSession(
       },
       app.onBoundaryError
     ),
+    listenAppEvent(
+      DESKTOP_NOTICE_AVAILABILITY_EVENT,
+      narrowDesktopNoticeAvailabilityPayload,
+      (payload) => {
+        app.onDesktopNoticeAvailability?.(payload);
+      },
+      app.onBoundaryError
+    ),
+    // The event carries nothing; the presence is read through the command.
+    listenAppEvent(
+      GUI_PRESENCE_LOST_EVENT,
+      () => undefined,
+      () => {
+        app.onGuiPresenceLost?.();
+      },
+      app.onBoundaryError
+    ),
   ]);
   return () => {
     for (const unlisten of unlisteners) {
@@ -1693,7 +1741,12 @@ async function listenWindowEvent<T extends WindowScoped>(
 
 /** Listens to one application-scoped event, validating its payload. */
 export async function listenAppEvent<T>(
-  name: SessionEventName | typeof WINDOW_LIST_EVENT | typeof DESKTOP_NOTICE_ACTIVATED_EVENT,
+  name:
+    | SessionEventName
+    | typeof WINDOW_LIST_EVENT
+    | typeof DESKTOP_NOTICE_ACTIVATED_EVENT
+    | typeof DESKTOP_NOTICE_AVAILABILITY_EVENT
+    | typeof GUI_PRESENCE_LOST_EVENT,
   narrow: (value: unknown) => T,
   handle: (payload: T) => void,
   onBoundaryError: (error: unknown) => void

@@ -733,6 +733,24 @@ describe('subscribeSession routing', () => {
     expect(app.onBoundaryError).toHaveBeenCalledTimes(4);
   });
 
+  it('hands the availability the core read again, and a lost GUI presence, to their handlers', async () => {
+    const onDesktopNoticeAvailability = vi.fn();
+    const onGuiPresenceLost = vi.fn();
+    const app = appHandlers({ onDesktopNoticeAvailability, onGuiPresenceLost });
+    await subscribeSession(() => undefined, app);
+
+    push('desktop-notice://availability', { availability: 'blocked-for-user' });
+    expect(onDesktopNoticeAvailability).toHaveBeenCalledWith({ availability: 'blocked-for-user' });
+    // The lost event carries nothing; what the presence is now is read through the command.
+    push('gui-presence://lost', null);
+    expect(onGuiPresenceLost.mock.calls).toEqual([[]]);
+    expect(app.onBoundaryError).not.toHaveBeenCalled();
+
+    push('desktop-notice://availability', { availability: 'off' });
+    expect(onDesktopNoticeAvailability).toHaveBeenCalledTimes(1);
+    expect(app.onBoundaryError).toHaveBeenCalledTimes(1);
+  });
+
   it('routes a window event to the handlers of the window it names', async () => {
     const mine = windowHandlers();
     const app = appHandlers();
@@ -883,6 +901,37 @@ describe('invokeShowDesktopNotice', () => {
       title: notice.title,
       body: null,
     });
+  });
+});
+
+describe('invokeGetDesktopNoticeAvailability', () => {
+  it('reads whether the system shows desktop notices by command name and narrows the reply', async () => {
+    const { invokeGetDesktopNoticeAvailability } = await import('./session-client');
+
+    invokeMock.mockResolvedValueOnce({ availability: 'no-server' });
+    await expect(invokeGetDesktopNoticeAvailability()).resolves.toEqual({
+      availability: 'no-server',
+    });
+    expect(invokeMock).toHaveBeenLastCalledWith('get_desktop_notice_availability');
+
+    invokeMock.mockResolvedValueOnce({ availability: 5 });
+    await expect(invokeGetDesktopNoticeAvailability()).rejects.toBeInstanceOf(BoundaryError);
+  });
+});
+
+describe('invokeGetGuiPresence', () => {
+  it('reads whether this GUI holds its instance presence by command name and narrows the reply', async () => {
+    const { invokeGetGuiPresence } = await import('./session-client');
+
+    invokeMock.mockResolvedValueOnce({ status: 'unavailable', reason: 'os error 5' });
+    await expect(invokeGetGuiPresence()).resolves.toEqual({ status: 'unavailable' });
+    expect(invokeMock).toHaveBeenLastCalledWith('get_gui_presence');
+
+    invokeMock.mockResolvedValueOnce(null);
+    await expect(invokeGetGuiPresence()).resolves.toBeNull();
+
+    invokeMock.mockResolvedValueOnce({ status: 'gone' });
+    await expect(invokeGetGuiPresence()).rejects.toBeInstanceOf(BoundaryError);
   });
 });
 

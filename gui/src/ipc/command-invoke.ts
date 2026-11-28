@@ -75,6 +75,8 @@ export const DAEMON_COMMAND_NAMES = [
 export const LOCAL_COMMAND_NAMES = [
   'get_daemon_compatibility',
   'get_daemon_connection',
+  'get_desktop_notice_availability',
+  'get_gui_presence',
   'get_recovery_status',
   'keymap_file_path',
   'load_keymap',

@@ -6,15 +6,19 @@
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use tauri::AppHandle;
+use serde::Serialize;
+use tauri::{AppHandle, Emitter};
 use yagura_os::gui_presence::{GuiPresence, RaiseDone, RaiseFn};
 use yagura_os::{InstanceNamespace, OsError};
 
 use crate::attention::DesktopNoticeTarget;
+use crate::events::EVENT_GUI_PRESENCE_LOST;
 use crate::foreground::{bring_main_forward, follow_desktop_notice};
 
-/// Whether this GUI holds its instance's presence.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Whether this GUI holds its instance's presence, as `get_gui_presence`
+/// answers it: `{"status": "holder" | "unavailable" | "lost"}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
 pub enum GuiPresenceStatus {
     /// This GUI is its instance's only GUI; a later start brings it forward.
     Holder,
@@ -23,7 +27,8 @@ pub enum GuiPresenceStatus {
     // Not in the design: the reason is kept as the error's text, since an
     // `OsError` cannot be cloned into a snapshot.
     Unavailable {
-        /// Why it could not be decided.
+        /// Why it could not be decided. Kept for this side's log alone.
+        #[serde(skip)]
         reason: String,
     },
     /// The presence ended while this GUI kept running.
@@ -32,8 +37,24 @@ pub enum GuiPresenceStatus {
 
 /// The presence of this GUI and what is known about it, kept as managed state.
 pub struct SingleGui {
-    status: Arc<Mutex<Option<GuiPresenceStatus>>>,
+    known: Arc<Mutex<Known>>,
     presence: Mutex<Option<GuiPresence>>,
+}
+
+/// The status, and who is told when the presence is lost. One lock, so a loss
+/// and the arrival of the one to tell can never both miss each other.
+struct Known {
+    status: Option<GuiPresenceStatus>,
+    on_lost: Option<Arc<dyn Fn() + Send + Sync>>,
+}
+
+impl Known {
+    fn new(status: Option<GuiPresenceStatus>) -> Arc<Mutex<Self>> {
+        Arc::new(Mutex::new(Self {
+            status,
+            on_lost: None,
+        }))
+    }
 }
 
 impl SingleGui {
@@ -42,13 +63,20 @@ impl SingleGui {
     /// [`SingleGui::end`].
     #[must_use]
     pub fn holder(presence: GuiPresence) -> Self {
-        let status = Arc::new(Mutex::new(Some(GuiPresenceStatus::Holder)));
-        let lost = Arc::clone(&status);
+        let known = Known::new(Some(GuiPresenceStatus::Holder));
+        let lost = Arc::clone(&known);
         presence.on_lost(move || {
-            *lock(&lost) = Some(GuiPresenceStatus::Lost);
+            let tell = {
+                let mut known = lock(&lost);
+                known.status = Some(GuiPresenceStatus::Lost);
+                known.on_lost.clone()
+            };
+            if let Some(tell) = tell {
+                tell();
+            }
         });
         Self {
-            status,
+            known,
             presence: Mutex::new(Some(presence)),
         }
     }
@@ -70,7 +98,7 @@ impl SingleGui {
 
     fn with_status(status: Option<GuiPresenceStatus>) -> Self {
         Self {
-            status: Arc::new(Mutex::new(status)),
+            known: Known::new(status),
             presence: Mutex::new(None),
         }
     }
@@ -78,7 +106,25 @@ impl SingleGui {
     /// The status, or `None` when the instance was not resolved.
     #[must_use]
     pub fn status(&self) -> Option<GuiPresenceStatus> {
-        lock(&self.status).clone()
+        lock(&self.known).status.clone()
+    }
+
+    /// Emits `gui-presence://lost` to `app` when the presence is lost, also
+    /// at once when it was lost before this was called.
+    pub fn announce_loss_to(&self, app: AppHandle) {
+        let tell: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+            if let Err(error) = app.emit(EVENT_GUI_PRESENCE_LOST, ()) {
+                eprintln!("failed to tell the WebView the GUI presence was lost: {error}");
+            }
+        });
+        let lost_already = {
+            let mut known = lock(&self.known);
+            known.on_lost = Some(Arc::clone(&tell));
+            known.status == Some(GuiPresenceStatus::Lost)
+        };
+        if lost_already {
+            tell();
+        }
     }
 
     /// Hands over how to bring the main window forward, once it exists.

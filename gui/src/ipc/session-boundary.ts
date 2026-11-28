@@ -26,6 +26,7 @@ import type {
   DaemonRecoveryStatus,
   StartupEnvFailure,
 } from '../session/recovery-types';
+import type { DesktopNoticeAvailability, GuiPresence } from '../notices/notice-model';
 
 /** The canonical session events emitted by the Tauri core. */
 export const SESSION_EVENT = {
@@ -1846,6 +1847,93 @@ export function narrowPendingDesktopNotice(value: unknown): DesktopNoticeTarget 
     return { kind, requester: requireString(target, 'requester', context) };
   }
   throw new BoundaryError(`${context}.kind: unrecognized kind ${JSON.stringify(kind)}`);
+}
+
+/**
+ * Event the core emits when whether the system shows desktop notices changed,
+ * as read again when the main window came back to the front (the same value
+ * as Rust's `EVENT_DESKTOP_NOTICE_AVAILABILITY`, `events.rs`).
+ */
+export const DESKTOP_NOTICE_AVAILABILITY_EVENT = 'desktop-notice://availability';
+
+/**
+ * Event the core emits when this GUI lost its instance's GUI presence (the
+ * same value as Rust's `EVENT_GUI_PRESENCE_LOST`, `events.rs`). It carries
+ * nothing; the presence is read with `get_gui_presence`.
+ */
+export const GUI_PRESENCE_LOST_EVENT = 'gui-presence://lost';
+
+/** A `desktop-notice://availability` payload, and the `get_desktop_notice_availability` reply. */
+export interface DesktopNoticeAvailabilityPayload {
+  availability: DesktopNoticeAvailability;
+}
+
+const DESKTOP_NOTICE_AVAILABILITIES: Readonly<Record<DesktopNoticeAvailability, true>> = {
+  available: true,
+  'blocked-for-app': true,
+  'blocked-for-user': true,
+  'blocked-by-policy': true,
+  'no-server': true,
+  unknown: true,
+};
+
+const GUI_PRESENCES: Readonly<Record<GuiPresence, true>> = {
+  holder: true,
+  unavailable: true,
+  lost: true,
+};
+
+/** Reads `record[key]` as a key `values` owns, or throws naming `context`. */
+function requireOwnedKey(
+  record: UntrustedRecord,
+  key: string,
+  values: Readonly<Record<string, true>>,
+  context: string
+): string {
+  const value = requireString(record, key, context);
+  if (!Object.prototype.hasOwnProperty.call(values, value)) {
+    throw new BoundaryError(`${context}.${key}: unrecognized value ${JSON.stringify(value)}`);
+  }
+  return value;
+}
+
+/**
+ * Validates a `desktop-notice://availability` payload or a
+ * `get_desktop_notice_availability` reply. Fields it does not know are dropped.
+ *
+ * @throws {BoundaryError} when the value is not a record or `availability` is
+ * missing, not a string, or not one it knows.
+ */
+export function narrowDesktopNoticeAvailabilityPayload(
+  value: unknown
+): DesktopNoticeAvailabilityPayload {
+  const context = DESKTOP_NOTICE_AVAILABILITY_EVENT;
+  const record = requireRecord(value, context);
+  return {
+    availability: requireOwnedKey(
+      record,
+      'availability',
+      DESKTOP_NOTICE_AVAILABILITIES,
+      context
+    ) as DesktopNoticeAvailability,
+  };
+}
+
+/**
+ * Validates the `get_gui_presence` reply: the status, or `null` when no
+ * instance was resolved. Fields it does not know, such as the reason an OS
+ * call failed, are dropped.
+ *
+ * @throws {BoundaryError} when the reply is neither `null` nor a record, or
+ * `status` is missing, not a string, or not one it knows.
+ */
+export function narrowGuiPresence(value: unknown): { status: GuiPresence } | null {
+  if (value === null) {
+    return null;
+  }
+  const context = 'get_gui_presence';
+  const record = requireRecord(value, context);
+  return { status: requireOwnedKey(record, 'status', GUI_PRESENCES, context) as GuiPresence };
 }
 
 /** True if `value` claims to be one of the tagged failures the command returns. */

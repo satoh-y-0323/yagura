@@ -83,6 +83,7 @@
     recordApprovalExpiredUnseen,
     reopenOffer,
     type DaemonRecoveryUpdate,
+    type DesktopNoticeAvailability,
     type NoticeAction,
     type NoticeCategory,
     type NoticeSourceState,
@@ -142,6 +143,8 @@
     invokeSetAutoApprove,
     invokeSetAttentionSummary,
     invokeSetPlanApprovalRequired,
+    invokeGetDesktopNoticeAvailability,
+    invokeGetGuiPresence,
     invokeShowDesktopNotice,
     invokeTakePendingDesktopNotice,
     invokeSetProfileEnabled,
@@ -298,10 +301,12 @@
   } from '../session/shell-state';
   import { createGuardedLocalStorage } from '../storage/guarded-storage';
   import {
+    DESKTOP_CATEGORIES,
     NOTIFICATION_PREFERENCES_KEY,
     readPreferences,
     withPreference,
     writePreferences,
+    type NotificationPreferences,
   } from '../notices/notification-preferences';
   import {
     desktopNoticeForPermission,
@@ -493,6 +498,11 @@
     lastSession: null,
     isReopenOfferDismissed: false,
     hasOpenWindows: false,
+    desktopNoticeAvailability: 'unknown',
+    desktopNoticePreferences: readPreferences(null).desktop,
+    isDesktopNoticesBlockedDismissed: false,
+    guiPresence: null,
+    isGuiPresenceMissingDismissed: false,
   };
 
   // Things that happened, kept until the user dismisses them; `noticeMemory` numbers them.
@@ -670,6 +680,52 @@
   function handleSetNotificationPreference(category: NoticeCategory, enabled: boolean): void {
     notificationPreferences = withPreference(notificationPreferences, 'inApp', category, enabled);
     notificationPreferencesStorage.write(writePreferences(notificationPreferences));
+  }
+
+  // Read again whenever a switch of the Desktop column is turned on: the user
+  // has just asked for notices the system may not show.
+  let lastDesktopColumn = notificationPreferences.desktop;
+  function noteDesktopColumn(column: NotificationPreferences['desktop']): void {
+    const turnedOn = DESKTOP_CATEGORIES.some((row) => column[row] && !lastDesktopColumn[row]);
+    lastDesktopColumn = column;
+    if (turnedOn) {
+      readDesktopNoticeAvailability();
+    }
+  }
+  $: noteDesktopColumn(notificationPreferences.desktop);
+
+  function applyDesktopNoticeAvailability(availability: DesktopNoticeAvailability): void {
+    if (availability === noticeState.desktopNoticeAvailability) {
+      return;
+    }
+    // A dismissal answers the reason it was shown for, not a later one.
+    noticeState = {
+      ...noticeState,
+      desktopNoticeAvailability: availability,
+      isDesktopNoticesBlockedDismissed: false,
+    };
+  }
+
+  function readDesktopNoticeAvailability(): void {
+    invokeGetDesktopNoticeAvailability().then(
+      (payload) => {
+        applyDesktopNoticeAvailability(payload.availability);
+      },
+      (error: unknown) => {
+        console.error('failed to read whether the system shows desktop notices:', error);
+      }
+    );
+  }
+
+  function readGuiPresence(): void {
+    invokeGetGuiPresence().then(
+      (presence) => {
+        noticeState = { ...noticeState, guiPresence: presence?.status ?? null };
+      },
+      (error: unknown) => {
+        console.error("failed to read this GUI's instance presence:", error);
+      }
+    );
   }
   // The profile currently being switched, `null` while none is in flight;
   // handed to the Settings panel so it can freeze the row being saved.
@@ -873,6 +929,7 @@
     hasThemeLoadFailure: themeLoadFailure !== null,
     themeIssueCount,
     profilesNeedingNativeProgram: profilesNeedingNativeProgram(profileOptions),
+    desktopNoticePreferences: notificationPreferences.desktop,
     lastSession:
       restoreCandidates.length > 0
         ? { count: restoreCandidates.length, savedAtEpochS: restoreTakenAtEpochS }
@@ -2884,6 +2941,12 @@
         onDesktopNoticeActivated: () => {
           takePendingDesktopNotice();
         },
+        onDesktopNoticeAvailability: (payload) => {
+          applyDesktopNoticeAvailability(payload.availability);
+        },
+        onGuiPresenceLost: () => {
+          readGuiPresence();
+        },
       });
     } catch (error) {
       // A subscription that could not be opened must not take the window list
@@ -2892,6 +2955,9 @@
     }
     // A notice clicked before the subscription opened has no event left to announce it.
     takePendingDesktopNotice();
+    // Read after the subscription opens, so a change the core emits meanwhile is not lost.
+    readDesktopNoticeAvailability();
+    readGuiPresence();
 
     // One receiving loop for the frames of every window, started with the
     // subscription: a frame the core queues before the loop asks is kept.

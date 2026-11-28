@@ -1,41 +1,137 @@
-//! Desktop notices on Windows: the toast yagura shows, and the COM activator
-//! the system calls when one is clicked, also from the notification centre.
+//! Desktop notices: whether the system shows yagura's, on every system, and
+//! on Windows the toast yagura shows and the COM activator the system calls
+//! when one is clicked, also from the notification centre.
 //!
-//! A click reaches the activator only when both halves of the registration
-//! are in place: a Start menu shortcut to this exe that carries yagura's
-//! AUMID and the activator's CLSID, and `LocalServer32` of that CLSID naming
-//! this exe. [`NoticeRoute`] reads the two separately and falls back to the
-//! in-process event of the shown toast whenever either half is missing.
+//! On Windows a click reaches the activator only when both halves of the
+//! registration are in place: a Start menu shortcut to this exe that carries
+//! yagura's AUMID and the activator's CLSID, and `LocalServer32` of that CLSID
+//! naming this exe. [`NoticeRoute`] reads the two separately and falls back to
+//! the in-process event of the shown toast whenever either half is missing.
 //!
 //! The activator serves only callers that could start yagura themselves: the
 //! same user, at medium integrity or above, outside an AppContainer.
 
+#[cfg(windows)]
 use std::path::{Path, PathBuf};
 
+#[cfg(windows)]
+use windows_062::UI::Notifications::NotificationSetting;
+#[cfg(windows)]
 use windows_core::GUID;
 
+#[cfg(windows)]
 pub use crate::platform_windows::desktop_notice::{
-    NoticeActivator, NoticeHandler, notice_xml, show,
+    NoticeActivator, NoticeHandler, availability, notice_xml, show,
 };
+
+/// Whether the system shows yagura's desktop notices, and if not, why.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DesktopNoticeAvailability {
+    /// The system shows them.
+    Available,
+    /// The user turned them off for yagura alone.
+    BlockedForApp,
+    /// The user turned them off for every app.
+    BlockedForUser,
+    /// A policy on this computer turns them off.
+    BlockedByPolicy,
+    /// No notification service runs in this desktop session.
+    NoServer,
+    /// It could not be read; never reported as blocked.
+    Unknown,
+}
+
+impl DesktopNoticeAvailability {
+    /// The value's kebab-case name, as the GUI hands it to its WebView.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Available => "available",
+            Self::BlockedForApp => "blocked-for-app",
+            Self::BlockedForUser => "blocked-for-user",
+            Self::BlockedByPolicy => "blocked-by-policy",
+            Self::NoServer => "no-server",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+/// Whether a notification service can show notices in this desktop session:
+/// one owns `org.freedesktop.Notifications` on the session bus, or the bus
+/// can start one. A bus that cannot be asked gives
+/// [`DesktopNoticeAvailability::Unknown`]; whether the service hides yagura's
+/// notices is not something it tells, so a service present is
+/// [`DesktopNoticeAvailability::Available`].
+#[cfg(target_os = "linux")]
+pub async fn availability() -> DesktopNoticeAvailability {
+    match notification_service_present().await {
+        Ok(true) => DesktopNoticeAvailability::Available,
+        Ok(false) => DesktopNoticeAvailability::NoServer,
+        Err(error) => {
+            tracing::debug!(%error, "failed to ask the session bus for a notification service");
+            DesktopNoticeAvailability::Unknown
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+async fn notification_service_present() -> zbus::Result<bool> {
+    const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
+    const BUS: &str = "org.freedesktop.DBus";
+    const BUS_PATH: &str = "/org/freedesktop/DBus";
+    let conn = zbus::Connection::session().await?;
+    let owned: bool = conn
+        .call_method(
+            Some(BUS),
+            BUS_PATH,
+            Some(BUS),
+            "NameHasOwner",
+            &(NOTIFICATIONS,),
+        )
+        .await?
+        .body()
+        .deserialize()?;
+    if owned {
+        return Ok(true);
+    }
+    let activatable: Vec<String> = conn
+        .call_method(Some(BUS), BUS_PATH, Some(BUS), "ListActivatableNames", &())
+        .await?
+        .body()
+        .deserialize()?;
+    Ok(activatable.iter().any(|name| name == NOTIFICATIONS))
+}
+
+/// Always [`DesktopNoticeAvailability::Unknown`]: the notification centre
+/// gives the notices' sender no sign that the user turned them off.
+#[cfg(not(any(windows, target_os = "linux")))]
+pub async fn availability() -> DesktopNoticeAvailability {
+    DesktopNoticeAvailability::Unknown
+}
 
 /// The CLSID of yagura's notice activator. The installer writes the same
 /// value under `HKCU\Software\Classes\CLSID` and on the Start menu shortcut.
+#[cfg(windows)]
 pub const NOTICE_ACTIVATOR_CLSID: GUID = GUID::from_u128(0xff6bf341_3b86_42e7_b05e_2cf6c1538faa);
 
 /// The AUMID notices fall back to when no shortcut of yagura's names this exe,
 /// which the system shows without one.
+#[cfg(windows)]
 pub const POWERSHELL_APP_USER_MODEL_ID: &str =
     "{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe";
 
 /// The most bytes of `invokedArgs` the activator passes on; longer ones are
 /// refused before the handler. A launch yagura writes stays far below it.
+#[cfg(windows)]
 pub const MAX_NOTICE_LAUNCH_BYTES: usize = 2048;
 
 /// `SECURITY_MANDATORY_MEDIUM_RID`: the integrity level of every click
 /// measured, and so the lowest one served.
+#[cfg(windows)]
 const MEDIUM_INTEGRITY_RID: u32 = 0x2000;
 
 /// Which AUMID a notice is shown under and how its click comes back.
+#[cfg(windows)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NoticeRoute {
     /// yagura's AUMID; the click comes through the COM activator, carrying
@@ -50,6 +146,7 @@ pub enum NoticeRoute {
 }
 
 /// The two registration facts [`NoticeRoute::decide`] reads.
+#[cfg(windows)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NoticeRouteFacts {
     /// The exe of this process.
@@ -62,6 +159,7 @@ pub struct NoticeRouteFacts {
 }
 
 /// The parts of a Start menu shortcut a notice depends on.
+#[cfg(windows)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NoticeShortcut {
     /// The exe the shortcut starts.
@@ -72,6 +170,7 @@ pub struct NoticeShortcut {
     pub toast_activator_clsid: Option<GUID>,
 }
 
+#[cfg(windows)]
 impl NoticeRoute {
     /// Decides the route from the two facts.
     ///
@@ -109,9 +208,39 @@ impl NoticeRoute {
     }
 }
 
+/// The availability `ToastNotifier.Setting` gives for a notifier of the
+/// route's AUMID, or `None` when the setting could not be read.
+///
+/// Under PowerShell's AUMID the per-app switch is PowerShell's, and the
+/// system lists no row of yagura's to turn on, so that block is
+/// [`DesktopNoticeAvailability::Unknown`]; the blocks that hold for every app
+/// do not depend on the AUMID. `DisabledByManifest` and a value this build
+/// does not know are not reported as a block.
+#[cfg(windows)]
+#[must_use]
+pub fn availability_from_setting(
+    route: NoticeRoute,
+    setting: Option<NotificationSetting>,
+) -> DesktopNoticeAvailability {
+    match setting {
+        Some(NotificationSetting::Enabled) => DesktopNoticeAvailability::Available,
+        Some(NotificationSetting::DisabledForApplication)
+            if route != NoticeRoute::PowerShellInProcess =>
+        {
+            DesktopNoticeAvailability::BlockedForApp
+        }
+        Some(NotificationSetting::DisabledForUser) => DesktopNoticeAvailability::BlockedForUser,
+        Some(NotificationSetting::DisabledByGroupPolicy) => {
+            DesktopNoticeAvailability::BlockedByPolicy
+        }
+        _ => DesktopNoticeAvailability::Unknown,
+    }
+}
+
 /// The program of a command line, read as `CommandLineToArgvW` reads its
 /// first argument: up to the closing quote when it starts with one, otherwise
 /// up to the first space or tab.
+#[cfg(windows)]
 fn command_exe(command: &str) -> &str {
     let command = command.trim_start();
     match command.strip_prefix('"') {
@@ -122,6 +251,7 @@ fn command_exe(command: &str) -> &str {
 
 /// Whether two paths name the same exe as Windows compares them: case and
 /// the separator spelling do not matter.
+#[cfg(windows)]
 fn same_exe(a: &Path, b: &Path) -> bool {
     fn folded(path: &Path) -> String {
         let text = path.to_string_lossy();
@@ -132,6 +262,7 @@ fn same_exe(a: &Path, b: &Path) -> bool {
 }
 
 /// What the activator reads from a caller's token.
+#[cfg(windows)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CallerFacts {
     /// The caller's user SID in string form (`S-1-5-21-...`).
@@ -145,6 +276,7 @@ pub struct CallerFacts {
 /// Whether the activator serves `caller`: the user `own_sid`, at medium
 /// integrity or above, outside an AppContainer. A caller whose token could
 /// not be read (`None`) is refused.
+#[cfg(windows)]
 #[must_use]
 pub fn caller_allowed(caller: Option<&CallerFacts>, own_sid: &str) -> bool {
     caller.is_some_and(|caller| {
@@ -156,6 +288,7 @@ pub fn caller_allowed(caller: Option<&CallerFacts>, own_sid: &str) -> bool {
 
 /// Whether a process at `own_integrity_rid` may register the activator. One
 /// below medium integrity does not, so it can never stand in for yagura.
+#[cfg(windows)]
 #[must_use]
 pub fn may_register(own_integrity_rid: u32) -> bool {
     own_integrity_rid >= MEDIUM_INTEGRITY_RID

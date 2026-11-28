@@ -51,8 +51,9 @@ use windows_core::{BOOL, GUID, HSTRING, IUnknown, Interface, PCWSTR, PWSTR, Ref,
 
 use crate::OsError;
 use crate::desktop_notice::{
-    CallerFacts, MAX_NOTICE_LAUNCH_BYTES, NOTICE_ACTIVATOR_CLSID, NoticeRoute, NoticeRouteFacts,
-    NoticeShortcut, caller_allowed, may_register,
+    CallerFacts, DesktopNoticeAvailability, MAX_NOTICE_LAUNCH_BYTES, NOTICE_ACTIVATOR_CLSID,
+    NoticeRoute, NoticeRouteFacts, NoticeShortcut, availability_from_setting, caller_allowed,
+    may_register,
 };
 
 /// What the activator does with a click: it gets the toast's `invokedArgs`
@@ -149,6 +150,21 @@ pub fn show(
         .Show(&toast)
     };
     shown().map_err(|error| com_failure("showing the toast", &error))
+}
+
+/// Whether the system shows notices of the route's AUMID, read from its
+/// notifier's `Setting`, as [`availability_from_setting`] maps it. A notifier
+/// or setting that cannot be read is [`DesktopNoticeAvailability::Unknown`].
+#[must_use]
+pub fn availability(route: NoticeRoute) -> DesktopNoticeAvailability {
+    let setting = ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(
+        route.app_user_model_id(),
+    ))
+    .and_then(|notifier| notifier.Setting());
+    if let Err(error) = &setting {
+        tracing::debug!(%error, "failed to read whether the system shows desktop notices");
+    }
+    availability_from_setting(route, setting.ok())
 }
 
 // ---------------------------------------------------------------------

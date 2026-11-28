@@ -309,6 +309,102 @@ fn may_register_needs_medium_integrity_or_above() {
 }
 
 // ---------------------------------------------------------------------
+// Whether the system shows yagura's notices, read from ToastNotifier.Setting
+// ---------------------------------------------------------------------
+
+/// Under yagura's own AUMID each way the system blocks notices is its own
+/// availability, so the user is told the reason that holds.
+#[test]
+fn each_block_under_our_aumid_is_its_own_availability() {
+    use windows_062::UI::Notifications::NotificationSetting;
+    use yagura_os::desktop_notice::{
+        DesktopNoticeAvailability, NoticeRoute, availability_from_setting,
+    };
+
+    for route in [NoticeRoute::Com, NoticeRoute::OwnInProcess] {
+        let read = |setting| availability_from_setting(route, Some(setting));
+        assert_eq!(
+            read(NotificationSetting::Enabled),
+            DesktopNoticeAvailability::Available,
+            "{route:?}"
+        );
+        assert_eq!(
+            read(NotificationSetting::DisabledForApplication),
+            DesktopNoticeAvailability::BlockedForApp,
+            "{route:?}"
+        );
+        assert_eq!(
+            read(NotificationSetting::DisabledForUser),
+            DesktopNoticeAvailability::BlockedForUser,
+            "{route:?}"
+        );
+        assert_eq!(
+            read(NotificationSetting::DisabledByGroupPolicy),
+            DesktopNoticeAvailability::BlockedByPolicy,
+            "{route:?}"
+        );
+    }
+}
+
+/// A setting that is not one of the blocks, one this build does not know, or
+/// one that could not be read never says the notices are blocked.
+#[test]
+fn a_setting_it_cannot_name_or_read_is_unknown() {
+    use windows_062::UI::Notifications::NotificationSetting;
+    use yagura_os::desktop_notice::{
+        DesktopNoticeAvailability, NoticeRoute, availability_from_setting,
+    };
+
+    for route in [
+        NoticeRoute::Com,
+        NoticeRoute::OwnInProcess,
+        NoticeRoute::PowerShellInProcess,
+    ] {
+        for setting in [
+            Some(NotificationSetting::DisabledByManifest),
+            Some(NotificationSetting(99)),
+            Some(NotificationSetting(-1)),
+            None,
+        ] {
+            assert_eq!(
+                availability_from_setting(route, setting),
+                DesktopNoticeAvailability::Unknown,
+                "{route:?} {setting:?}"
+            );
+        }
+    }
+}
+
+/// Under PowerShell's AUMID the per-app switch is PowerShell's, and the
+/// system's list shows no row of yagura's to turn on, so that block is not
+/// reported as yagura's; the blocks that hold for every app still are.
+#[test]
+fn under_powershells_aumid_only_the_blocks_for_every_app_are_reported() {
+    use windows_062::UI::Notifications::NotificationSetting;
+    use yagura_os::desktop_notice::{
+        DesktopNoticeAvailability, NoticeRoute, availability_from_setting,
+    };
+
+    let read = |setting| availability_from_setting(NoticeRoute::PowerShellInProcess, Some(setting));
+    assert_eq!(
+        read(NotificationSetting::Enabled),
+        DesktopNoticeAvailability::Available
+    );
+    assert_eq!(
+        read(NotificationSetting::DisabledForApplication),
+        DesktopNoticeAvailability::Unknown
+    );
+    assert_eq!(
+        read(NotificationSetting::DisabledForUser),
+        DesktopNoticeAvailability::BlockedForUser
+    );
+    assert_eq!(
+        read(NotificationSetting::DisabledByGroupPolicy),
+        DesktopNoticeAvailability::BlockedByPolicy
+    );
+}
+
+// ---------------------------------------------------------------------
 // The activator: the children
 // ---------------------------------------------------------------------
 

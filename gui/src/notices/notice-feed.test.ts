@@ -200,6 +200,15 @@ function expiredDrafts(facts: ApprovalFacts): NoticeDraft[] {
     lastSession: null,
     isReopenOfferDismissed: false,
     hasOpenWindows: false,
+    desktopNoticeAvailability: 'unknown',
+    desktopNoticePreferences: {
+      'permission-requests': false,
+      'needs-approval': false,
+      'needs-input': false,
+    },
+    isDesktopNoticesBlockedDismissed: false,
+    guiPresence: 'holder',
+    isGuiPresenceMissingDismissed: false,
   };
   return buildNotices({ ...quiet, approvalExpiredUnseen: { count: 1, latest: facts } });
 }

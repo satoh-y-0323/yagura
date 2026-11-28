@@ -343,4 +343,35 @@ describe('the desktop layer event names this side listens to are the ones the Ru
     expect(onDesktopNoticeActivated.mock.calls).toEqual([[], []]);
     expect(onBoundaryError).not.toHaveBeenCalled();
   });
+
+  it('hands the availability and the lost-presence events, under the names the core emits them, to their handlers', async () => {
+    const callbacks = new Map<string, (event: { payload: unknown }) => void>();
+    listenMock.mockImplementation(
+      (name: string, callback: (event: { payload: unknown }) => void) => {
+        callbacks.set(name, callback);
+        return Promise.resolve(() => undefined);
+      }
+    );
+    const { subscribeSession } = await import('./session-client');
+    const onDesktopNoticeAvailability = vi.fn();
+    const onGuiPresenceLost = vi.fn();
+    const onBoundaryError = vi.fn();
+    await subscribeSession(() => undefined, {
+      onDaemonConnected: vi.fn(),
+      onBoundaryError,
+      onDesktopNoticeAvailability,
+      onGuiPresenceLost,
+    });
+
+    const availability = rustStrConst(desktopEventsSource, 'EVENT_DESKTOP_NOTICE_AVAILABILITY');
+    expect(callbacks.get(availability), availability).toBeDefined();
+    callbacks.get(availability)?.({ payload: { availability: 'blocked-for-app' } });
+    expect(onDesktopNoticeAvailability).toHaveBeenCalledWith({ availability: 'blocked-for-app' });
+
+    const lost = rustStrConst(desktopEventsSource, 'EVENT_GUI_PRESENCE_LOST');
+    expect(callbacks.get(lost), lost).toBeDefined();
+    callbacks.get(lost)?.({ payload: null });
+    expect(onGuiPresenceLost.mock.calls).toEqual([[]]);
+    expect(onBoundaryError).not.toHaveBeenCalled();
+  });
 });

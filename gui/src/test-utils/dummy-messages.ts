@@ -186,6 +186,12 @@ export const dummyMessages = {
     // The daemon does not speak this build's wire revision.
     daemonIncompatible: 'DUMMY_daemonIncompatible',
     profileNeedsNativeProgram: (names) => `DUMMY_profileNeedsNativeProgram(${names.join(',')})`,
+    desktopNoticesBlockedForApp: 'DUMMY_desktopNoticesBlockedForApp',
+    desktopNoticesBlockedForUser: 'DUMMY_desktopNoticesBlockedForUser',
+    desktopNoticesBlockedByPolicy: 'DUMMY_desktopNoticesBlockedByPolicy',
+    desktopNoticesNoServer: 'DUMMY_desktopNoticesNoServer',
+    guiPresenceUnavailable: 'DUMMY_guiPresenceUnavailable',
+    guiPresenceLost: 'DUMMY_guiPresenceLost',
     // The reasons start-up could not resolve this process's instance.
     invalidInstanceId: 'DUMMY_invalidInstanceId',
     storeOverrideWithNamedInstance: 'DUMMY_storeOverrideWithNamedInstance',

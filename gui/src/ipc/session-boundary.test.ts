@@ -1873,3 +1873,86 @@ describe('narrowPendingDesktopNotice (take_pending_desktop_notice)', () => {
     expect(() => narrowPending(value)).toThrow(BoundaryError);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Whether the system shows yagura's desktop notices, as the core read it: the
+// same payload on the push and on the command's reply.
+// ---------------------------------------------------------------------------
+
+describe('narrowDesktopNoticeAvailabilityPayload (desktop-notice://availability)', () => {
+  async function narrow() {
+    const { narrowDesktopNoticeAvailabilityPayload } = await import('./session-boundary');
+    return narrowDesktopNoticeAvailabilityPayload;
+  }
+
+  it.each([
+    ['available'],
+    ['blocked-for-app'],
+    ['blocked-for-user'],
+    ['blocked-by-policy'],
+    ['no-server'],
+    ['unknown'],
+  ])('reads %s', async (availability) => {
+    const narrowAvailability = await narrow();
+    expect(narrowAvailability({ availability })).toEqual({ availability });
+  });
+
+  it('drops the fields it does not know', async () => {
+    const narrowAvailability = await narrow();
+    expect(narrowAvailability({ availability: 'no-server', extra: 1 })).toEqual({
+      availability: 'no-server',
+    });
+  });
+
+  it.each<[string, unknown]>([
+    ['the payload is missing', undefined],
+    ['the payload is the bare value', 'blocked-for-app'],
+    ['availability is missing', {}],
+    ['availability is not a string', { availability: 1 }],
+    ['availability is not one it knows', { availability: 'blocked' }],
+    ['availability is spelled as the Rust variant', { availability: 'BlockedForApp' }],
+  ])('refuses a payload when %s', async (_label, value) => {
+    const narrowAvailability = await narrow();
+    expect(() => narrowAvailability(value)).toThrow(BoundaryError);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Whether this GUI holds its instance's presence, or null when no instance was
+// resolved. The reason an OS call failed stays on the Rust side.
+// ---------------------------------------------------------------------------
+
+describe('narrowGuiPresence (get_gui_presence)', () => {
+  async function narrow() {
+    const { narrowGuiPresence } = await import('./session-boundary');
+    return narrowGuiPresence;
+  }
+
+  it.each([['holder'], ['unavailable'], ['lost']])('reads %s', async (status) => {
+    const narrowPresence = await narrow();
+    expect(narrowPresence({ status })).toEqual({ status });
+  });
+
+  it('drops the reason an unavailable presence carries', async () => {
+    const narrowPresence = await narrow();
+    expect(narrowPresence({ status: 'unavailable', reason: 'access denied (os error 5)' })).toEqual(
+      { status: 'unavailable' }
+    );
+  });
+
+  it('reads no instance as null', async () => {
+    const narrowPresence = await narrow();
+    expect(narrowPresence(null)).toBeNull();
+  });
+
+  it.each<[string, unknown]>([
+    ['the answer is missing', undefined],
+    ['the answer is the bare status', 'holder'],
+    ['status is missing', { reason: 'x' }],
+    ['status is not a string', { status: true }],
+    ['status is not one it knows', { status: 'gone' }],
+  ])('refuses an answer when %s', async (_label, value) => {
+    const narrowPresence = await narrow();
+    expect(() => narrowPresence(value)).toThrow(BoundaryError);
+  });
+});

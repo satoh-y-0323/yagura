@@ -8,9 +8,10 @@
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use tauri::{AppHandle, LogicalSize, Manager, State, UserAttentionType};
+use tauri::{AppHandle, Emitter, LogicalSize, Manager, State, UserAttentionType};
 #[cfg(not(windows))]
 use tauri_plugin_notification::NotificationExt;
+use yagura_os::desktop_notice::DesktopNoticeAvailability;
 #[cfg(windows)]
 use yagura_os::desktop_notice::NoticeRoute;
 use yagura_protocol::{
@@ -31,7 +32,10 @@ use crate::attention::{
 use crate::connection_pool::ConnectionPool;
 use crate::constants::{MAX_PTY_DIMENSION, MIN_PTY_COLS, MIN_PTY_ROWS};
 use crate::daemon_supervisor::RecoverySupervisorState;
-use crate::events::{DaemonCompatibilityPayload, DaemonConnectedPayload};
+use crate::events::{
+    DaemonCompatibilityPayload, DaemonConnectedPayload, DesktopNoticeAvailabilityPayload,
+    EVENT_DESKTOP_NOTICE_AVAILABILITY,
+};
 #[cfg(windows)]
 use crate::foreground::follow_desktop_notice;
 use crate::foreground::{PendingDesktopNotice, main_window_in_front};
@@ -39,6 +43,7 @@ use crate::instance::StartupContext;
 use crate::ipc_client::IpcError;
 use crate::pool_outcomes::{ApprovalSyncOutcome, CloseOutcome, DecideApprovalOutcome};
 use crate::recovery_state::RecoveryStatusReport;
+use crate::single_gui::{GuiPresenceStatus, SingleGui};
 
 /// Connects to the daemon and attaches to a specific window, at the size the
 /// view will draw it at (`None` keeps the window's size). Where the window's
@@ -935,11 +940,82 @@ pub fn take_pending_desktop_notice(
 }
 
 /// Ends the desktop notices' background period: the main window came back to
-/// the front.
+/// the front. Whether the system shows desktop notices is read again, since
+/// the user may come back from its settings, and emitted as
+/// `desktop-notice://availability` only when it changed.
 pub fn main_window_returned_to_front(app: &AppHandle) {
     if let Some(gate) = app.try_state::<Mutex<DesktopNoticeGate>>() {
         lock_gate(&gate).returned_to_front();
     }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let availability = read_desktop_notice_availability(&app).await;
+        let changed = app
+            .try_state::<LastDesktopNoticeAvailability>()
+            .is_some_and(|last| last.replace(availability));
+        if changed
+            && let Err(error) = app.emit(
+                EVENT_DESKTOP_NOTICE_AVAILABILITY,
+                DesktopNoticeAvailabilityPayload {
+                    availability: availability.as_str(),
+                },
+            )
+        {
+            eprintln!("failed to tell the WebView whether desktop notices show: {error}");
+        }
+    });
+}
+
+/// The availability of desktop notices last read, kept as managed state so a
+/// read on coming back to the front is only emitted when it changed.
+#[derive(Default)]
+pub struct LastDesktopNoticeAvailability(Mutex<Option<DesktopNoticeAvailability>>);
+
+impl LastDesktopNoticeAvailability {
+    /// Keeps `availability` as the last one read; `true` when it differs from
+    /// the one before, or none was read before.
+    pub fn replace(&self, availability: DesktopNoticeAvailability) -> bool {
+        let mut last = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        last.replace(availability) != Some(availability)
+    }
+}
+
+/// Reads whether the system shows yagura's desktop notices, and if not, why:
+/// `{"availability": "<kebab-case>"}`. Read at each call; nothing polls.
+#[tauri::command]
+pub async fn get_desktop_notice_availability(
+    app: AppHandle,
+    last: State<'_, LastDesktopNoticeAvailability>,
+) -> Result<DesktopNoticeAvailabilityPayload, String> {
+    let availability = read_desktop_notice_availability(&app).await;
+    last.replace(availability);
+    Ok(DesktopNoticeAvailabilityPayload {
+        availability: availability.as_str(),
+    })
+}
+
+/// Windows reads the notifier of the route decided at start-up; before that
+/// route exists nothing is known.
+#[cfg(windows)]
+async fn read_desktop_notice_availability(app: &AppHandle) -> DesktopNoticeAvailability {
+    app.try_state::<NoticeRoute>()
+        .map_or(DesktopNoticeAvailability::Unknown, |route| {
+            yagura_os::desktop_notice::availability(*route)
+        })
+}
+
+#[cfg(not(windows))]
+async fn read_desktop_notice_availability(_app: &AppHandle) -> DesktopNoticeAvailability {
+    yagura_os::desktop_notice::availability().await
+}
+
+/// Whether this GUI holds its instance's GUI presence:
+/// `{"status": "holder" | "unavailable" | "lost"}`, or `null` when no
+/// instance was resolved.
+#[tauri::command]
+#[must_use]
+pub fn get_gui_presence(single_gui: State<'_, SingleGui>) -> Option<GuiPresenceStatus> {
+    single_gui.status()
 }
 
 fn lock_gate(gate: &Mutex<DesktopNoticeGate>) -> MutexGuard<'_, DesktopNoticeGate> {

@@ -8,6 +8,7 @@ import type {
   StartupEnvFailure,
 } from '../session/recovery-types';
 import type { EventKey } from './event-log';
+import type { DesktopCategory } from './notification-preferences';
 
 /** Identifies a notice that is derived from application state. */
 export type StateNoticeKey =
@@ -25,6 +26,8 @@ export type StateNoticeKey =
   | 'approver-registration-refused'
   | 'daemon-incompatible'
   | 'profile-unavailable'
+  | 'desktop-notices-blocked'
+  | 'gui-presence-missing'
   | 'reopen-offer';
 
 /** Identifies one kind of notice: a state the app is in, or something that happened. */
@@ -123,6 +126,21 @@ export interface ReopenOffer {
   savedAtEpochS: number | null;
 }
 
+/** Whether the system shows yagura's desktop notices, and if not, why. */
+export type DesktopNoticeAvailability =
+  | 'available'
+  | 'blocked-for-app'
+  | 'blocked-for-user'
+  | 'blocked-by-policy'
+  | 'no-server'
+  | 'unknown';
+
+/** The availabilities that say the system does not show the notices. */
+type DesktopNoticeBlock = Exclude<DesktopNoticeAvailability, 'available' | 'unknown'>;
+
+/** Whether this GUI holds its instance's GUI presence. */
+export type GuiPresence = 'holder' | 'unavailable' | 'lost';
+
 /**
  * The inputs that decide which state notices are active. Kept free of `ipc/`
  * dependencies (`hasThemeLoadFailure` is a plain boolean, not a store type)
@@ -188,6 +206,16 @@ export type NoticeSourceState = {
   isReopenOfferDismissed: boolean;
   /** Whether any window is open; with none, the empty work area makes the offer. */
   hasOpenWindows: boolean;
+  /** What the core last read about whether the system shows desktop notices. */
+  desktopNoticeAvailability: DesktopNoticeAvailability;
+  /** The Desktop column of the notification settings. */
+  desktopNoticePreferences: Readonly<Record<DesktopCategory, boolean>>;
+  /** Whether the user has dismissed the notice that the system blocks them. */
+  isDesktopNoticesBlockedDismissed: boolean;
+  /** This GUI's presence, `null` when no instance was resolved (start-up reports that). */
+  guiPresence: GuiPresence | null;
+  /** Whether the user has dismissed the notice that this GUI is without it. */
+  isGuiPresenceMissingDismissed: boolean;
 };
 
 const BLOCKING_ERROR: NoticeClass = {
@@ -228,6 +256,8 @@ const CLASSIFIERS: Record<NoticeKey, (facts: NoticeFacts) => NoticeClass> = {
   'themes-load-failure': () => SETUP_PROBLEM,
   'themes-issues': () => SETUP_PROBLEM,
   'profile-unavailable': () => SETUP_PROBLEM,
+  'desktop-notices-blocked': () => SETUP_PROBLEM,
+  'gui-presence-missing': () => SETUP_PROBLEM,
   'boundary-error': () => ({ ...FAILED_ACTION_WARNING, tone: 'error' }),
   // An expired permission request is a safety gate: it is not a row the user can switch off.
   'approval-expired-unseen': () => ({ ...FAILED_ACTION_WARNING, category: null }),
@@ -308,6 +338,28 @@ function startupEnvFailureSentence(failure: StartupEnvFailure): UiText {
       return banners.storeOverrideWithNamedInstance;
     case 'unsupported_kernel':
       return banners.unsupportedKernel;
+  }
+}
+
+/**
+ * Why the system does not show desktop notices, `null` when it was not said
+ * to block them: an availability that could not be read is not a block.
+ * @param availability what the core read
+ */
+function desktopNoticeBlock(availability: DesktopNoticeAvailability): DesktopNoticeBlock | null {
+  return availability === 'available' || availability === 'unknown' ? null : availability;
+}
+
+function desktopNoticesBlockedSentence(block: DesktopNoticeBlock): UiText {
+  switch (block) {
+    case 'blocked-for-app':
+      return banners.desktopNoticesBlockedForApp;
+    case 'blocked-for-user':
+      return banners.desktopNoticesBlockedForUser;
+    case 'blocked-by-policy':
+      return banners.desktopNoticesBlockedByPolicy;
+    case 'no-server':
+      return banners.desktopNoticesNoServer;
   }
 }
 
@@ -416,6 +468,30 @@ export function buildNotices(state: NoticeSourceState): NoticeDraft[] {
       )
     );
   }
+  const block = desktopNoticeBlock(state.desktopNoticeAvailability);
+  // Only someone who asked for desktop notices needs to know they cannot show.
+  const wantsDesktopNotices = Object.values(state.desktopNoticePreferences).some(Boolean);
+  if (block !== null && wantsDesktopNotices && !state.isDesktopNoticesBlockedDismissed) {
+    drafts.push(
+      draftOf('desktop-notices-blocked', {}, sentenceText(desktopNoticesBlockedSentence(block)))
+    );
+  }
+  if (
+    (state.guiPresence === 'unavailable' || state.guiPresence === 'lost') &&
+    !state.isGuiPresenceMissingDismissed
+  ) {
+    drafts.push(
+      draftOf(
+        'gui-presence-missing',
+        {},
+        sentenceText(
+          state.guiPresence === 'unavailable'
+            ? banners.guiPresenceUnavailable
+            : banners.guiPresenceLost
+        )
+      )
+    );
+  }
   const offer = reopenOffer(state);
   if (offer !== null && state.hasOpenWindows) {
     drafts.push(
@@ -459,6 +535,10 @@ export function dismissNotice(state: NoticeSourceState, key: StateNoticeKey): No
       return dismissApprovalExpiredUnseen(state);
     case 'profile-unavailable':
       return { ...state, isProfileUnavailableDismissed: true };
+    case 'desktop-notices-blocked':
+      return { ...state, isDesktopNoticesBlockedDismissed: true };
+    case 'gui-presence-missing':
+      return { ...state, isGuiPresenceMissingDismissed: true };
     case 'reopen-offer':
       return { ...state, isReopenOfferDismissed: true };
     case 'startup-env-failure':

@@ -112,6 +112,24 @@ pub const EVENT_DAEMON_COMPATIBILITY: &str = "session://daemon-compatibility";
 /// brings the main window forward and sends nothing.
 pub const EVENT_DESKTOP_NOTICE_ACTIVATED: &str = "desktop-notice://activated";
 
+/// Whether the system shows yagura's desktop notices changed, as read again
+/// when the main window came back to the front. Payload:
+/// [`DesktopNoticeAvailabilityPayload`], the shape
+/// `get_desktop_notice_availability` answers with.
+pub const EVENT_DESKTOP_NOTICE_AVAILABILITY: &str = "desktop-notice://availability";
+
+/// This GUI lost its instance's GUI presence while running. No payload: the
+/// WebView reads the presence with `get_gui_presence`.
+pub const EVENT_GUI_PRESENCE_LOST: &str = "gui-presence://lost";
+
+/// Payload of [`EVENT_DESKTOP_NOTICE_AVAILABILITY`] and the answer of
+/// `get_desktop_notice_availability`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct DesktopNoticeAvailabilityPayload {
+    /// The availability's kebab-case name.
+    pub availability: &'static str,
+}
+
 /// Payload of [`EVENT_EXIT`].
 #[derive(Debug, Clone, Serialize)]
 pub struct ExitPayload {

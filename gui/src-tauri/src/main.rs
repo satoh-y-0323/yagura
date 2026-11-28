@@ -133,6 +133,7 @@ fn main() -> anyhow::Result<()> {
         .manage(pool)
         .manage(single_gui)
         .manage(Mutex::new(DesktopNoticeGate::new()))
+        .manage(commands::LastDesktopNoticeAvailability::default())
         .manage(pending)
         .on_window_event(|window, event| {
             if window.label() == MAIN_WINDOW_LABEL && matches!(event, WindowEvent::Focused(true)) {
@@ -156,11 +157,12 @@ fn main() -> anyhow::Result<()> {
                 eprintln!("failed to listen for clicks on desktop notices: {error}");
             }
             // Requests that came before the window existed are answered now.
-            app.state::<SingleGui>()
-                .attach(single_gui::raise_on_main_thread(
-                    app.handle().clone(),
-                    own_namespace.clone(),
-                ));
+            let single = app.state::<SingleGui>();
+            single.attach(single_gui::raise_on_main_thread(
+                app.handle().clone(),
+                own_namespace.clone(),
+            ));
+            single.announce_loss_to(app.handle().clone());
             #[cfg(windows)]
             {
                 if let Some(child) = notice_child.take() {
@@ -291,6 +293,8 @@ fn main() -> anyhow::Result<()> {
             commands::set_attention_summary,
             commands::show_desktop_notice,
             commands::take_pending_desktop_notice,
+            commands::get_desktop_notice_availability,
+            commands::get_gui_presence,
             commands::set_main_window_min_size
         ])
         .build(tauri::generate_context!())
