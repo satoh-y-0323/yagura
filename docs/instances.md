@@ -56,6 +56,12 @@ instance -- except inside a leaf file name, which never changes.
 | Unix socket (primary path) | `{dir}/yagura.sock` | `{dir}/yagura-dev.sock` |
 | Unix socket (fallback directory) | `{tmp}/yagura-{user_id}/ipc.sock` | `{tmp}/yagura-dev-{user_id}/ipc.sock` |
 | Unix endpoint lock (beside the socket) | `{socket}.lock` | `{socket}.lock` |
+| Unix GUI socket (primary path) | `{dir}/yagura.gui.sock` | `{dir}/yagura-dev.gui.sock` |
+| Unix GUI socket (fallback directory) | `{tmp}/yagura-{user_id}/gui.sock` | `{tmp}/yagura-dev-{user_id}/gui.sock` |
+| Unix GUI lock (primary path) | `{dir}/yagura.gui-claim.lock` | `{dir}/yagura-dev.gui-claim.lock` |
+| Unix GUI lock (fallback directory) | `{tmp}/yagura-{user_id}/gui-claim.lock` | `{tmp}/yagura-dev-{user_id}/gui-claim.lock` |
+| Windows GUI window (class and title) | `io.github.satoh-y-0323.yagura.gui.{user_id}` | `io.github.satoh-y-0323.yagura-dev.gui.{user_id}` |
+| Windows GUI lock (mutex) | `Local\io.github.satoh-y-0323.yagura.gui.{user_id}.claim` | `Local\io.github.satoh-y-0323.yagura-dev.gui.{user_id}.claim` |
 | Config root | `<config_base>/yagura` | `<config_base>/yagura-dev` |
 | State root (logs) | `<state_base>/yagura/logs` | `<state_base>/yagura-dev/logs` |
 | Report folder (the daemon copy CLI hooks run) | `<report_base>/yagura/bin` | `<report_base>/yagura-dev/bin` |
@@ -63,7 +69,9 @@ instance -- except inside a leaf file name, which never changes.
 
 In the fallback directory the socket is always `ipc.sock`: the directory already names the
 instance, and macOS's long `TMPDIR` leaves no room to repeat the identifier within the socket
-path's 104-byte limit.
+path's 104-byte limit. The GUI's names (see [One GUI per instance](#one-gui-per-instance)) put
+`.gui` after the instance's name. An identifier cannot hold `.`, so none of them can be spelled
+from another instance's names, however one identifier extends the other.
 
 The `yagura.db` file name itself never changes -- it is a leaf file name, not a namespace
 directory -- so what changes between instances is which directory holds it, not what it is called
@@ -80,11 +88,78 @@ On Windows the three directories use the app's bundle identifier in place of `ya
 `%LOCALAPPDATA%\io.github.satoh-y-0323.yagura-dev` for `YAGURA_INSTANCE=dev`. The installer puts
 the program itself in `%LOCALAPPDATA%\yagura`, so the two never share a folder, and the
 uninstaller's option to delete the app's data removes the default instance's directory. The pipe
-names keep `yagura`.
+names keep `yagura`; the GUI's window and lock use the bundle identifier too.
+
+The GUI's WebView keeps what the GUI remembers in its local storage -- the theme, Focus or Canvas,
+the widths and sizes of the sidebar, the chat panel, its room list and the Settings and Plans
+panels, the chat panel's position, the notification settings and the last launch profile used --
+and each instance has a WebView store of its own:
+
+- The default instance keeps Tauri's default store, where its preferences have always been.
+- A named instance's store is, on Windows, its data directory (WebView2 keeps its data in an
+  `EBWebView` folder there), on Linux a `webview` directory inside its data directory, and on
+  macOS a WebKit data store whose identifier yagura derives from the instance identifier and
+  records in `webview-data-store-id` in the instance's data directory.
+- When the GUI cannot work out where its store goes, its WebView keeps nothing after the GUI ends.
 
 Two instances of the same user therefore never overlap: nothing under a named instance's config,
-state or data root, and no name it binds, is one the default instance -- or any other named
-instance -- also uses.
+state or data root, no name it binds, and none of its WebView data, is one the default instance --
+or any other named instance -- also uses.
+
+## One GUI per instance
+
+An instance has one GUI per user. The first GUI of an instance holds the instance's GUI names (see
+the table above) for as long as it runs. Starting yagura again for the same instance -- from the
+Start menu, an app launcher or a terminal, and whichever build it is -- asks that GUI to come to
+the front, and ends with exit code 0 without opening a window. Instances with
+different names keep a GUI each.
+
+- A start that meets a GUI that does not answer, for example one whose process is stopped, waits
+  with no time limit until that GUI answers or ends. When it ends, one of the waiting starts becomes
+  the instance's GUI and the others end.
+- When a GUI cannot hold its instance's GUI names, or loses them while it runs, it keeps running
+  and a setup-problems notice says that starting yagura again may open a second window. On
+  Windows this happens, for example, to a start that cannot open the lock of a GUI running as
+  administrator: it opens a GUI of its own.
+- **Windows**: the names are per Windows session. Windows Server and Azure Virtual Desktop
+  multi-session, where one user can be signed in to two sessions at once, are not covered: each
+  session can run a GUI of the same instance.
+- **macOS**: opening yagura from Finder or the Dock while its GUI runs starts no second process:
+  macOS brings the running app to the front, and the GUI shows its window again when it is
+  minimized. A start from a terminal, or with `open -n`, comes to the GUI as above. If the GUI's
+  process is stopped (`kill -STOP`, a debugger) while more than 128 starts
+  (`kern.ipc.somaxconn`'s default) wait for it, the starts beyond them, and any later start of
+  the instance, go on waiting with no window after the GUI resumes, until it ends.
+- **Linux**: a start from a terminal ends without bringing the GUI to the front. GNOME lets an app
+  take the front from another one only with the activation token a click of yours gives, and a
+  start from a terminal carries none; GNOME may say instead that the window is ready. The `.deb`'s
+  desktop entry declares `SingleMainWindow=true`, so in GNOME clicking yagura in the app grid or
+  the Dock -- also with the middle button, or with Ctrl held -- brings the open window to the front
+  without starting yagura again. Clicking one of yagura's desktop notifications brings the GUI to
+  the front, even from a minimized window, because yagura hands the window the activation token
+  GNOME sends with the click. GNOME sends one only for a window it matches to a desktop entry, so
+  clicking a notification of a GUI with no matching entry installed (`StartupWMClass=yagura-gui`),
+  such as a development build on its own, may leave another app in front.
+
+### Desktop notifications and instances
+
+On Windows a notification can be clicked while it is on screen and, in an installed yagura with
+its Start menu shortcut, later in the notification center as well (see
+[The Windows installer](building.md#building-the-installers)). Clicking one in the notification
+center reaches whichever yagura Windows asks, which hands the click to the GUI of the
+notification's instance; that GUI comes to the front and goes to the window. When the instance
+has no GUI running, a GUI of that instance is started for the click, but only while the
+instance's data directory exists: the notification of an instance you have deleted does nothing
+and does not create the instance again. A notification shown by a yagura older than this
+mechanism does nothing when clicked.
+
+A GUI started for a click runs as the notification's instance (`YAGURA_INSTANCE` is set to it,
+and `YAGURA_STORE_DB` is not passed on) in your default environment, as Windows builds it for a
+program you start, rather than in the environment of the process Windows started to take the
+click. The daemon it starts, and that daemon's windows, start from that environment. When the
+default environment cannot be built, the GUI starts from the environment of the process that took
+the click with your saved user and system variables laid over it, as a window's command starts. A
+daemon that was already running keeps its own environment.
 
 ## Relationship to the existing environment variables
 

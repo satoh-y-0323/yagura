@@ -70,9 +70,11 @@ otherwise connects to the one that is, whatever build it is. A daemon that answe
 revision than the GUI's is not used: the GUI shows no windows and asks you to restart it. Three
 things follow:
 
-1. **Run the dev build as an instance of its own** (`YAGURA_INSTANCE=dev`). In the default
-   instance, a dev run connects to the daemon of the yagura you use every day when it is running,
-   and starts no daemon of its own. A daemon accepts as its approver only the GUI it was started
+1. **Run the dev build as an instance of its own** (`YAGURA_INSTANCE=dev`). An instance has one
+   GUI (see [One GUI per instance](instances.md#one-gui-per-instance)), so in the default instance
+   a dev run whose GUI starts while the yagura you use every day has its GUI open brings that GUI to
+   the front and ends. With only that yagura's daemon running, a dev run connects to it and starts
+   no daemon of its own. A daemon accepts as its approver only the GUI it was started
    for (`--approver-exe`), so the dev GUI cannot answer that daemon's approvals either; a daemon
    started without `--approver-exe`, for example from a command line, refuses every GUI.
 2. **After changing the daemon, the holder or the MCP bridge** -- or a crate they share with the
@@ -91,6 +93,14 @@ things follow:
 3. **After changing only the GUI** (`gui/`), the daemon may keep running. `tauri dev` rebuilds and
    restarts the GUI on its own when `gui/src-tauri` changes, or restart `npm run dev`; the new GUI
    connects to the running daemon and its windows.
+
+**Desktop notifications from a dev run are not those of an installed yagura.** On Windows no Start
+menu shortcut points at a dev run's executable, so its notifications carry Windows PowerShell's
+name and icon and take a click only while they are on screen (see
+[The Windows installer](#building-the-installers)). On macOS a dev run sends them in Terminal's
+name (`com.apple.Terminal`), so they appear only when Terminal may send notifications; a bundled
+`yagura.app` sends them in its own. On Linux a click brings a dev run's GUI to the front only when
+a desktop entry matches it (see [One GUI per instance](instances.md#one-gui-per-instance)).
 
 `scripts/stash-rebuild/stash_rebuild.py` is not needed for a dev run. It renames an executable a
 running process holds out of the way so that `cargo build` can link a fresh one into the default
@@ -124,11 +134,25 @@ loaded is that one; if not, it opens no window and reports `spawn_failed` asking
 stays running, and lists the problem in its `get_daemon_health` answer, which the GUI shows in the
 strip at the top. To update the ConPTY, follow `vendor/conpty/README.md` and change the hashes in both places.
 
+**The GUI builds on a copy of the notification plugin, `vendor/tauri-plugin-notification/`.** It is
+`tauri-plugin-notification` with a patch that passes on the activation token a Linux notification
+server sends with a click; the root `Cargo.toml` takes the plugin from the copy
+(`[patch.crates-io]`) and lists it as a workspace member. The upstream version it is based on, the
+patch, how to reapply the patch on a newer version and when to drop the copy are in
+`vendor/tauri-plugin-notification.md`. Change the copy only through the patch: a `cargo fmt --all`
+or a clippy fix that rewrites a file in it makes it differ from the crate with the patch applied,
+and the check below fails.
+
 **Before pushing, check the dependencies for known vulnerabilities** with
 `python scripts/dep-audit/dep_audit.py`, which runs `cargo audit` and `npm audit` with the same
 criteria CI uses, and checks that the files in `vendor/conpty/` match the hashes recorded in its
-README and pinned in the code. See `scripts/dep-audit/README.md` for the prerequisites, what fails,
-and what to do when it does.
+README and pinned in the code. For the notification plugin's copy it checks four things: that the
+upstream `.crate` has the SHA-256 recorded in `vendor/tauri-plugin-notification.md` and, with the
+patch applied, is the copy, file for file, as the record's table lists it; that no advisory of
+Medium or above applies to the copy; that crates.io has no stable version newer than the one the
+record says was seen; and that `Cargo.lock` takes the plugin from the copy, not from a registry. `--only vendor` runs these
+and the ConPTY's. See `scripts/dep-audit/README.md` for the prerequisites, what fails, and what to
+do when it does.
 
 **To drive yagura from Claude Code while working on this repository, register the dev run's MCP
 bridge yourself after a fresh clone.** The registration points at a build you produce locally, so
@@ -173,8 +197,10 @@ only one the sidecars are staged for. The output lands under `target/release/bun
 `tauri.conf.json` holds the settings every OS shares and every cargo build reads. Each OS's
 distribution config -- `tauri.bundle.windows.conf.json`, `tauri.bundle.macos.conf.json` or
 `tauri.bundle.linux.conf.json` -- holds everything that OS's bundle adds on top of it: the bundle
-targets, `externalBin`, and on Windows `resources` and the installer settings, on macOS the icon
-and the signing identity. Only the bundle step reads them.
+targets, `externalBin`, and on Windows `resources` and the installer settings (with its hooks,
+`gui/src-tauri/windows/notice-activator.nsh`), on macOS the icon and the signing identity, on Linux
+the `.deb`'s desktop entry template (`desktopTemplate`, `gui/src-tauri/linux/main.desktop`: Tauri's
+default template with `SingleMainWindow=true` added). Only the bundle step reads them.
 
 **A plain `npx tauri build` or `npx tauri bundle` makes no distribution.** The
 `beforeBundleCommand` in `tauri.conf.json` (`gui/scripts/refuse-bundle.mjs`) stops it before
@@ -196,6 +222,17 @@ in a `detection` directory under the config root (`%LOCALAPPDATA%\io.github.sato
 override the compiled-in ones name by name. The build is unsigned, so SmartScreen warns about an
 unrecognized publisher on first run. Stop any `yagura-daemon.exe` running from `target/release/`
 first: a live daemon holds a lock on its executable there and fails the build.
+
+**The Windows installer also registers the GUI to take clicks on its notifications from the
+notification center** (`gui/src-tauri/windows/notice-activator.nsh`). Windows does that only when
+both of these are in place: the Start menu shortcut carries `ToastActivatorCLSID`, and
+`HKCU\Software\Classes\CLSID\{FF6BF341-3B86-42E7-B05E-2CF6C1538FAA}` names
+`yagura-gui.exe --notice-activator` as its local server. The installer writes the second only when
+it could write the first on a shortcut that points at the `yagura-gui.exe` it installs. With no such
+shortcut (installed with `/NS`, or the shortcut deleted before an update) it writes nothing and
+removes a registration of its own left from before, and the GUI takes a click only while the
+notification is on screen. The uninstaller removes the registration only when it points at its own
+`yagura-gui.exe`, so the registration of a yagura installed elsewhere stays.
 
 ## Regenerating the Application Icon
 
