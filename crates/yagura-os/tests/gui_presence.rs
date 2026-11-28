@@ -69,7 +69,8 @@ fn say(text: impl Display) {
 ///
 /// `answer`: finish at once. `silent`: keep the completion mark for ever.
 /// `refuse-once`: the first cannot be sent, every later one finishes at once.
-/// Each raise also says the request it came with.
+/// `wait-for-kill` (Windows): keep the mark and wait, holding no lock, for
+/// `kill-window` to end the thread. Each raise also says the request it came with.
 fn raise_fn(behavior: String, calls: Arc<AtomicUsize>) -> RaiseFn {
     Box::new(move |done: RaiseDone, request: Option<String>| {
         let n = calls.fetch_add(1, Ordering::SeqCst) + 1;
@@ -91,6 +92,8 @@ fn raise_fn(behavior: String, calls: Arc<AtomicUsize>) -> RaiseFn {
                 drop(done);
                 n > 1
             }
+            #[cfg(windows)]
+            "wait-for-kill" => window_thread::wait_to_be_killed(done),
             other => panic!("unknown raise behavior {other}"),
         }
     })
@@ -954,21 +957,61 @@ mod unix_scenes {
 
 #[cfg(windows)]
 mod window_thread {
-    use windows::Win32::Foundation::{CloseHandle, HWND};
-    use windows::Win32::System::Threading::{OpenThread, THREAD_TERMINATE, TerminateThread};
+    use std::sync::OnceLock;
+
+    use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, WAIT_OBJECT_0};
+    use windows::Win32::System::Threading::{
+        CreateEventW, INFINITE, OpenThread, SignalObjectAndWait, THREAD_TERMINATE, TerminateThread,
+        WaitForSingleObject,
+    };
     use windows::Win32::UI::WindowsAndMessaging::{
         FindWindowExW, GetWindowThreadProcessId, HWND_MESSAGE,
     };
     use windows::core::{HSTRING, PCWSTR};
     use yagura_os::PeerAuth as _;
     use yagura_os::PlatformIpc;
-    use yagura_os::gui_presence::GuiPresenceKey;
+    use yagura_os::gui_presence::{GuiPresenceKey, RaiseDone};
     use yagura_os::resolve_instance_from;
+
+    /// `waiting`: set by the window thread as it enters its wait. `never`:
+    /// what it waits on, which nothing sets.
+    struct Events {
+        waiting: HANDLE,
+        never: HANDLE,
+    }
+
+    fn events() -> &'static Events {
+        static EVENTS: OnceLock<Events> = OnceLock::new();
+        EVENTS.get_or_init(|| {
+            // SAFETY: creates two unnamed manual-reset events this process
+            // keeps for its whole life.
+            let event = || unsafe { CreateEventW(None, true, false, None) }.expect("an event");
+            Events {
+                waiting: event(),
+                never: event(),
+            }
+        })
+    }
+
+    /// Keeps `done` and waits for ever in the kernel, where `kill_own` can end
+    /// this thread without leaving a lock it holds (stdout, the heap) taken.
+    pub fn wait_to_be_killed(done: RaiseDone) -> ! {
+        let _kept = done;
+        let events = events();
+        // One call signals and waits, so a signal seen means the wait has begun.
+        // SAFETY: both handles are this process's events and stay open.
+        let woke = unsafe { SignalObjectAndWait(events.waiting, events.never, INFINITE, false) };
+        panic!("the wait for kill-window ended: {woke:?}");
+    }
 
     /// Terminates the thread that owns this process's GUI window, found the
     /// way a second start finds it (by the class of the key), without ending
-    /// the process or telling the presence anything.
+    /// the process or telling the presence anything. Waits first for that
+    /// thread to be in `wait_to_be_killed`, the one place it is ended.
     pub fn kill_own() {
+        // SAFETY: waits on this process's own event, which stays open.
+        let ready = unsafe { WaitForSingleObject(events().waiting, INFINITE) };
+        assert_eq!(ready, WAIT_OBJECT_0, "the window thread is in its wait");
         let id = std::env::var_os(super::ENV_INSTANCE).unwrap_or_default();
         let namespace = resolve_instance_from(Some(&id)).expect("the instance id is valid");
         let user = PlatformIpc::default().current_user_id().expect("the SID");
@@ -1470,7 +1513,7 @@ mod windows_scenes {
         let place = Place::new();
         // The raise never finishes, so only the window thread's end can free
         // the second.
-        let mut holder = Start::holds(&place, "H", "now", "silent");
+        let mut holder = Start::holds(&place, "H", "now", "wait-for-kill");
         holder.wait_for("attached");
         let mut second = Start::new(&place, "S", "never", "answer");
         holder.wait_for("raise-begin 1");
