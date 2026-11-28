@@ -40,16 +40,16 @@ use super::command_line::ChildEnv;
 use super::{WindowsIpc, win32_error_to_io};
 use crate::gui_presence::{
     ChildOutcome, EnvFallback, GuiPresence, GuiPresenceKey, GuiPresenceOutcome, HOLD_REPORT_ARG,
-    HandOver, HoldReport, Inbox, MAX_GUI_REQUEST_BYTES, RaiseFn, Signal, TryHold,
+    HandOver, HoldReport, Inbox, MAX_GUI_REQUEST_BYTES, RAISED_ANSWER, RaiseFn, Signal, TryHold,
+    UNDELIVERED_ANSWER,
 };
 use crate::pty::EnvOp;
 use crate::{InstanceNamespace, OsError, PeerAuth as _};
 
-/// The holder brought its main window forward.
-const RAISED: isize = b'R' as isize;
-/// The holder could not bring its main window forward for this request; it
-/// still holds the presence.
-const UNDELIVERED: isize = b'U' as isize;
+/// [`RAISED_ANSWER`] as a window's answer.
+const RAISED: isize = RAISED_ANSWER as isize;
+/// [`UNDELIVERED_ANSWER`] as a window's answer.
+const UNDELIVERED: isize = UNDELIVERED_ANSWER as isize;
 /// The holder refused a request it was handed: over the limit or not UTF-8.
 /// It did not come forward.
 const REFUSED: isize = b'X' as isize;
@@ -319,8 +319,9 @@ unsafe extern "system" fn on_answer(_window: HWND, _message: u32, attempt: usize
 /// The messages a holder's window understands. Registered, so a window of
 /// another class that ends up with a stale handle of this one ignores them.
 ///
-/// The raise's name and answers (`R`, `U`, and 0 when going) hold across
-/// versions: a new meaning takes a new name, and the raise keeps these answers.
+/// The raise's name and answers ([`RAISED`], [`UNDELIVERED`], and 0 when
+/// going) hold across versions: a new meaning takes a new name, and the raise
+/// keeps these answers.
 #[derive(Clone, Copy)]
 pub(crate) struct Messages {
     /// Sent by a later start: bring the main window forward, then answer.
@@ -918,14 +919,6 @@ const REPORTS: [HoldReport; 3] = [
     HoldReport::HeldElsewhere,
 ];
 
-fn event_of(report: HoldReport) -> usize {
-    match report {
-        HoldReport::Shown { held: true } => 0,
-        HoldReport::Shown { held: false } => 1,
-        HoldReport::HeldElsewhere => 2,
-    }
-}
-
 fn raw(handle: &StdOwnedHandle) -> HANDLE {
     HANDLE(handle.as_raw_handle() as isize)
 }
@@ -1067,8 +1060,19 @@ impl HoldReporter {
 
     /// Tells the starter `report`, ending its wait, and closes the events.
     pub fn report(self, report: HoldReport) {
+        let Some((_, event)) = REPORTS
+            .iter()
+            .zip(&self.events)
+            .find(|(each, _)| **each == report)
+        else {
+            tracing::warn!(
+                ?report,
+                "a report has no event to the process that started this GUI"
+            );
+            return;
+        };
         // SAFETY: signals an event `self` keeps open.
-        if let Err(error) = unsafe { SetEvent(raw(&self.events[event_of(report)])) } {
+        if let Err(error) = unsafe { SetEvent(raw(event)) } {
             tracing::warn!(%error, "could not report to the process that started this GUI");
         }
     }

@@ -135,6 +135,82 @@ fn desktop_notice_names_with_markup_characters_pass_unchanged() {
     assert_eq!(without_body.body, None);
 }
 
+const FORMAT_CHARACTERS: [char; 7] = [
+    '\u{AD}',
+    '\u{200B}',
+    '\u{200E}',
+    '\u{202E}',
+    '\u{2066}',
+    '\u{FEFF}',
+    '\u{E0001}',
+];
+
+#[test]
+fn a_desktop_notice_with_a_format_character_in_its_title_or_body_is_refused() {
+    for format in FORMAT_CHARACTERS {
+        let text = format!("review{format}er");
+        assert!(
+            check_desktop_notice_text(&text, Some("Needs approval")).is_err(),
+            "title with U+{:04X}",
+            u32::from(format)
+        );
+        assert!(
+            check_desktop_notice_text("reviewer", Some(&text)).is_err(),
+            "body with U+{:04X}",
+            u32::from(format)
+        );
+    }
+    // Tags outside a flag's whole sequence are hidden characters too.
+    let stray_tags = [
+        "reviewer\u{E0067}\u{E0062}",
+        "\u{1F3F4}\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}",
+        "\u{1F3F4}\u{E007F}",
+        "reviewer\u{E007F}",
+    ];
+    for title in stray_tags {
+        assert!(
+            check_desktop_notice_text(title, Some("Needs approval")).is_err(),
+            "{title:?}"
+        );
+    }
+}
+
+#[test]
+fn desktop_notice_names_shaped_by_joiners_or_a_flags_tags_pass_unchanged() {
+    let names = [
+        "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}\u{200D}\u{1F466}",
+        "\u{1F3F3}\u{FE0F}\u{200D}\u{1F308}",
+        "\u{645}\u{6CC}\u{200C}\u{62E}\u{648}\u{627}\u{647}\u{645}",
+        "\u{1F3F4}\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F}",
+        "team \u{1F3F4}\u{E0067}\u{E0062}\u{E0077}\u{E006C}\u{E0073}\u{E007F} reviewer",
+    ];
+    for name in names {
+        let text = check_desktop_notice_text(name, Some("Needs input"))
+            .unwrap_or_else(|error| panic!("`{name}` was refused: {error:?}"));
+        assert_eq!(text.title, name);
+    }
+}
+
+#[test]
+fn a_desktop_notice_body_with_a_markup_character_is_refused_and_its_words_pass() {
+    for body in [
+        "<b>Needs input</b>",
+        "Needs < input",
+        "Needs > input",
+        "Needs &amp; input",
+    ] {
+        assert!(
+            check_desktop_notice_text("reviewer", Some(body)).is_err(),
+            "{body:?}"
+        );
+    }
+    for word in ["Needs input", "Needs approval", "Permission request"] {
+        let text = check_desktop_notice_text("reviewer", Some(word))
+            .unwrap_or_else(|error| panic!("`{word}` was refused: {error:?}"));
+        assert_eq!(text.body.as_deref(), Some(word));
+    }
+}
+
 #[test]
 fn a_desktop_notice_title_past_its_cap_is_cut_at_the_cap_and_marked() {
     let at_cap = "q".repeat(MAX_DESKTOP_NOTICE_TITLE_CHARS);

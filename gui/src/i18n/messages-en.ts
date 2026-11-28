@@ -1213,9 +1213,11 @@ export const messagesEn = {
       'their rows in the sidebar stay marked.',
     notificationsDesktopNote:
       "Desktop uses your system's notifications, only while yagura is in the background or the " +
-      "screen is locked, and once per window until you come back. They show the window's name " +
-      'and what it is waiting for, nothing from the terminal. Whether they appear on the lock ' +
-      "screen is up to your system's notification settings.",
+      'screen is locked. Until you come back, each window notifies you at most once that it ' +
+      'needs you and once that it asks for permission, and permission requests from external ' +
+      "clients share one notification. They show the window's name and what it is waiting " +
+      'for, nothing from the terminal. Whether they appear on the lock screen is up to your ' +
+      "system's notification settings.",
     // The table's name for assistive technology; the tab's name is its visible heading.
     notificationsCaption: 'Notification settings',
     notificationsColumnName: 'Notification',

@@ -56,6 +56,40 @@ impl DesktopNoticeAvailability {
     }
 }
 
+/// What reading [`availability`] keeps between reads: one connection to the
+/// session bus, made at the first read and made again after one fails.
+///
+/// The connection works on the async runtime it was made on, so keep one
+/// where every read runs on the same runtime.
+#[cfg(target_os = "linux")]
+#[derive(Debug, Default)]
+pub struct SessionBus(std::sync::Mutex<Option<zbus::Connection>>);
+
+#[cfg(target_os = "linux")]
+impl SessionBus {
+    fn kept(&self) -> std::sync::MutexGuard<'_, Option<zbus::Connection>> {
+        // The value is a whole connection or none, whatever a panic left.
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    async fn notification_service_present(&self) -> zbus::Result<bool> {
+        let kept = self.kept().clone();
+        if let Some(conn) = kept {
+            match notification_service_on(&conn).await {
+                Ok(present) => return Ok(present),
+                Err(error) => {
+                    tracing::debug!(%error, "the kept session bus connection failed; connecting again");
+                }
+            }
+        }
+        let conn = zbus::Connection::session().await?;
+        *self.kept() = Some(conn.clone());
+        notification_service_on(&conn).await
+    }
+}
+
 /// Whether a notification service can show notices in this desktop session:
 /// one owns `org.freedesktop.Notifications` on the session bus, or the bus
 /// can start one. A bus that cannot be asked gives
@@ -63,8 +97,8 @@ impl DesktopNoticeAvailability {
 /// notices is not something it tells, so a service present is
 /// [`DesktopNoticeAvailability::Available`].
 #[cfg(target_os = "linux")]
-pub async fn availability() -> DesktopNoticeAvailability {
-    match notification_service_present().await {
+pub async fn availability(bus: &SessionBus) -> DesktopNoticeAvailability {
+    match bus.notification_service_present().await {
         Ok(true) => DesktopNoticeAvailability::Available,
         Ok(false) => DesktopNoticeAvailability::NoServer,
         Err(error) => {
@@ -75,11 +109,10 @@ pub async fn availability() -> DesktopNoticeAvailability {
 }
 
 #[cfg(target_os = "linux")]
-async fn notification_service_present() -> zbus::Result<bool> {
+async fn notification_service_on(conn: &zbus::Connection) -> zbus::Result<bool> {
     const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
     const BUS: &str = "org.freedesktop.DBus";
     const BUS_PATH: &str = "/org/freedesktop/DBus";
-    let conn = zbus::Connection::session().await?;
     let owned: bool = conn
         .call_method(
             Some(BUS),

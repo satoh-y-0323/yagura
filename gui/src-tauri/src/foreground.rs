@@ -58,9 +58,8 @@ pub fn main_window_in_front(app: &AppHandle) -> bool {
         .is_some_and(|window| window_in_front(&window))
 }
 
-// The windowing library's focus flag follows the top-level window's keyboard
-// focus, which the WebView takes at start-up and keeps until the next
-// activation, so Windows asks the system for its foreground window instead.
+// The windowing library's focus flag follows the keyboard focus, which the
+// WebView keeps from start-up, so Windows asks for the foreground window.
 #[cfg(windows)]
 fn window_in_front(window: &WebviewWindow) -> bool {
     window
@@ -89,14 +88,33 @@ pub fn open_desktop_notice(app: &AppHandle, performed: &ActionPerformed) {
     let activation = performed
         .activation_token()
         .and_then(|token| ActivationToken::new(token.to_owned()));
+    come_forward_on_main_thread(app, target, activation, ());
+}
+
+/// Hands bringing the main window forward to the main thread: following
+/// `target` as [`follow_desktop_notice`] does when there is one, otherwise as
+/// [`bring_main_forward`] does. `until_done` is dropped once that has
+/// finished, or with the work when it cannot run.
+///
+/// Returns `false`, logged, when the work could not be handed.
+pub fn come_forward_on_main_thread<D: Send + 'static>(
+    app: &AppHandle,
+    target: Option<DesktopNoticeTarget>,
+    activation: Option<ActivationToken>,
+    until_done: D,
+) -> bool {
     let main = app.clone();
-    let handed = app.run_on_main_thread(move || match target {
-        Some(target) => follow_desktop_notice(&main, target, activation.as_ref()),
-        None => bring_main_forward(&main, activation.as_ref()),
+    let handed = app.run_on_main_thread(move || {
+        match target {
+            Some(target) => follow_desktop_notice(&main, target, activation.as_ref()),
+            None => bring_main_forward(&main, activation.as_ref()),
+        }
+        drop(until_done);
     });
-    if let Err(error) = handed {
-        eprintln!("failed to hand a desktop notice click to the main thread: {error}");
+    if let Err(error) = &handed {
+        eprintln!("failed to hand bringing the main window forward to the main thread: {error}");
     }
+    handed.is_ok()
 }
 
 /// The one place a clicked desktop notice's target waits for the WebView,
@@ -223,9 +241,8 @@ fn bring_window_forward(window: &WebviewWindow, _activation: Option<&ActivationT
     }
 }
 
-// The windowing library's focus call cannot pass the activation token, and on
-// X11 does nothing for a minimized window, so GTK is driven directly. The
-// token reaches the compositor while the window is presented.
+// The windowing library's focus call passes no activation token and leaves a
+// minimized X11 window alone; the token reaches the compositor on `present`.
 #[cfg(any(
     target_os = "linux",
     target_os = "dragonfly",
@@ -270,11 +287,10 @@ mod notice_activation {
     use yagura_os::gui_presence::{
         self, AwaitReport, ChildOutcome, HandOver, HandOverOutcome, ReportingEnv,
     };
-    use yagura_os::pty::EnvOp;
     use yagura_os::{InstanceNamespace, OsError};
 
-    use super::{follow_desktop_notice, lock, may_start_instance};
-    use crate::attention::DesktopNoticeLaunch;
+    use super::{come_forward_on_main_thread, lock, may_start_instance};
+    use crate::attention::{DesktopNoticeLaunch, notice_child_env_ops};
     use crate::single_gui::{GuiPresenceStatus, SingleGui};
 
     /// The first argument of the process COM starts to serve the activator;
@@ -366,25 +382,16 @@ mod notice_activation {
         let holds = app
             .try_state::<SingleGui>()
             .is_some_and(|gui| gui.status() == Some(GuiPresenceStatus::Holder));
-        if !holds || launch.instance.as_deref() != own.id() {
+        let Some(target) = launch.target_for(Some(own)).filter(|_| holds) else {
             hand_to_instance(&launch);
             return;
-        }
+        };
         let Some(mark) = end.begin() else {
             return;
         };
         let id = mark.id;
-        let main = app.clone();
-        let target = launch.target;
-        let handed = app.run_on_main_thread(move || {
-            follow_desktop_notice(&main, target, None);
-            drop(mark);
-        });
-        match handed {
-            Ok(()) => end.wait(id),
-            Err(error) => {
-                eprintln!("failed to hand a desktop notice click to the main thread: {error}");
-            }
+        if come_forward_on_main_thread(app, Some(target.clone()), None, mark) {
+            end.wait(id);
         }
     }
 
@@ -408,11 +415,12 @@ mod notice_activation {
 
     fn hand_to_instance(launch: &DesktopNoticeLaunch) {
         let Ok(namespace) = launch.namespace() else {
+            eprintln!("a clicked desktop notice names an instance this GUI cannot read");
             return;
         };
         // Made once per click, so the gate below and the child read one data
         // location.
-        let env = ReportingEnv::new(&child_env_ops(&namespace));
+        let env = ReportingEnv::new(&notice_child_env_ops(&namespace));
         let data_base = yagura_os::data_base_dir_from(env.var(OsStr::new("LOCALAPPDATA")), None);
         let may_start = may_start_instance(data_base.as_deref(), &namespace);
         let request = launch.to_launch();
@@ -426,17 +434,6 @@ mod notice_activation {
             }
             outcome => eprintln!("a clicked desktop notice did not reach its GUI: {outcome:?}"),
         }
-    }
-
-    fn child_env_ops(namespace: &InstanceNamespace) -> Vec<EnvOp> {
-        let instance = match namespace.id() {
-            Some(id) => EnvOp::Set("YAGURA_INSTANCE".into(), id.into()),
-            None => EnvOp::Remove("YAGURA_INSTANCE".into()),
-        };
-        // The child is the notice's instance: the store of the process that
-        // received the click must not follow it, and a named instance
-        // refuses one.
-        vec![instance, EnvOp::Remove("YAGURA_STORE_DB".into())]
     }
 
     fn start_child(env: &ReportingEnv, launch: &str) -> Result<Box<dyn AwaitReport>, OsError> {

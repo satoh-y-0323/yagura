@@ -194,19 +194,20 @@ pub fn webview_data_store_identifier(namespace: &yagura_os::InstanceNamespace) -
 ///
 /// # Errors
 ///
-/// Returns the I/O error of writing the record.
+/// Returns the I/O error of writing the record; the record already there is
+/// then left as it was.
 pub fn write_webview_store_record(
     instance_dir: &Path,
     identifier: [u8; 16],
 ) -> std::io::Result<()> {
     let path = instance_dir.join(WEBVIEW_STORE_RECORD_FILE);
     let line = format!("{}\n", hyphenated_uuid(identifier));
-    // The value never changes for an instance, so rewriting an identical
-    // record would only open a window in which the file is truncated.
     if std::fs::read(&path).is_ok_and(|existing| existing == line.as_bytes()) {
         return Ok(());
     }
-    std::fs::write(&path, line)
+    // Written aside and renamed over the record, so a failed write never
+    // empties it; the caller has already narrowed `instance_dir`.
+    yagura_os::replace_config_file(instance_dir, instance_dir, WEBVIEW_STORE_RECORD_FILE, line)
 }
 
 fn hyphenated_uuid(bytes: [u8; 16]) -> String {

@@ -25,7 +25,7 @@ use yagura_os::gui_presence::{HoldReport, HoldReporter, TryHold};
 
 use yagura_gui::attention::{AttentionState, DesktopNoticeGate, MAIN_WINDOW_LABEL};
 #[cfg(windows)]
-use yagura_gui::attention::{DesktopNoticeLaunch, DesktopNoticeTarget};
+use yagura_gui::attention::{DesktopNoticeLaunch, DesktopNoticeStart, DesktopNoticeTarget};
 use yagura_gui::connection_pool::ConnectionPool;
 #[cfg(windows)]
 use yagura_gui::foreground::GuiEnd;
@@ -42,13 +42,23 @@ fn main() -> anyhow::Result<()> {
     // Read before anything else: COM waits for the activator to register,
     // and a reporter's handles must not reach another child.
     #[cfg(windows)]
-    let mut notice_child = match read_start() {
-        Start::NoticeActivator => {
-            run_notice_activator();
-            return Ok(());
+    let mut notice_child = {
+        let args: Vec<OsString> = std::env::args_os().collect();
+        match DesktopNoticeStart::read(&args) {
+            DesktopNoticeStart::ServeActivator => {
+                run_notice_activator();
+                return Ok(());
+            }
+            DesktopNoticeStart::EndWithoutServing => {
+                eprintln!("the desktop notice activator serves only a start by COM");
+                return Ok(());
+            }
+            DesktopNoticeStart::ForNotice { launch } => Some(NoticeChild {
+                reporter: HoldReporter::from_args(&args),
+                launch,
+            }),
+            DesktopNoticeStart::Plain => None,
         }
-        Start::ForNotice(child) => Some(child),
-        Start::Plain => None,
     };
 
     // The only place this process reads `YAGURA_INSTANCE` / `YAGURA_STORE_DB`
@@ -68,9 +78,8 @@ fn main() -> anyhow::Result<()> {
         yagura_os::peer_capture::check_peer_capture_available(),
     );
 
-    // Decided before any window or Dock icon exists, so a later start of the
-    // same instance can end without showing anything. Unix serves later
-    // starts on Tauri's runtime, the one the application's tasks use.
+    // Decided before any window or Dock icon exists, so a later start can end
+    // showing nothing. Unix serves later starts on Tauri's runtime.
     let single_gui = match startup.resolution() {
         Ok(namespace) => {
             #[cfg(windows)]
@@ -141,6 +150,9 @@ fn main() -> anyhow::Result<()> {
             }
         })
         .setup(move |app| {
+            // One session bus connection for every read of whether notices show.
+            #[cfg(target_os = "linux")]
+            app.manage(yagura_os::desktop_notice::SessionBus::default());
             // Decided once, before any notice can be shown.
             #[cfg(windows)]
             let route = notice_route(app);
@@ -301,9 +313,8 @@ fn main() -> anyhow::Result<()> {
         .context("failed to build the yagura GUI")?;
 
     app.run(move |app, event| match event {
-        // The only event that says the event loop ends; the process exits
-        // right after, so nothing here waits: not the presence, and not the
-        // activator, whose clicks may be waiting for this thread.
+        // The only sign the loop ends, right before the process exits; nothing
+        // waits here, since the activator's clicks may wait for this thread.
         RunEvent::Exit => {
             #[cfg(windows)]
             {
@@ -343,17 +354,6 @@ fn claim_presence(namespace: &yagura_os::InstanceNamespace) -> Option<SingleGui>
     }
 }
 
-/// How this process was started.
-#[cfg(windows)]
-enum Start {
-    /// By COM, to serve the desktop notice activator.
-    NoticeActivator,
-    /// By a process that received a click, to show the notice's target.
-    ForNotice(NoticeChild),
-    /// Any other way.
-    Plain,
-}
-
 /// A GUI started to show a clicked notice's target.
 #[cfg(windows)]
 struct NoticeChild {
@@ -361,26 +361,6 @@ struct NoticeChild {
     reporter: Option<HoldReporter>,
     /// The launch it was given, until it is read.
     launch: Option<String>,
-}
-
-#[cfg(windows)]
-fn read_start() -> Start {
-    let mut args: Vec<OsString> = std::env::args_os().collect();
-    match args.get(1).and_then(|arg| arg.to_str()) {
-        Some(foreground::NOTICE_ACTIVATOR_ARG) => Start::NoticeActivator,
-        Some(foreground::OPEN_DESKTOP_NOTICE_ARG) => {
-            let reporter = HoldReporter::from_args(&args);
-            if reporter.is_some() {
-                args.pop();
-            }
-            let launch = match args.as_slice() {
-                [_, _, launch] => launch.to_str().map(str::to_owned),
-                _ => None,
-            };
-            Start::ForNotice(NoticeChild { reporter, launch })
-        }
-        _ => Start::Plain,
-    }
 }
 
 /// Holds the presence of `namespace` for a GUI started for a notice, which
@@ -411,16 +391,14 @@ fn notice_target(
     launch: Option<String>,
     resolution: &InstanceResolution,
 ) -> Option<DesktopNoticeTarget> {
-    let launch = launch.as_deref().and_then(DesktopNoticeLaunch::parse);
-    match (launch, resolution) {
-        (Some(launch), Ok(namespace)) if launch.instance.as_deref() == namespace.id() => {
-            Some(launch.target)
-        }
-        _ => {
-            eprintln!("this GUI was started for a desktop notice it cannot follow; it opens as is");
-            None
-        }
+    let target = launch
+        .as_deref()
+        .and_then(DesktopNoticeLaunch::parse)
+        .and_then(|launch| launch.target_for(resolution.as_ref().ok()).cloned());
+    if target.is_none() {
+        eprintln!("this GUI was started for a desktop notice it cannot follow; it opens as is");
     }
+    target
 }
 
 /// Shows the main window of a GUI started for a notice in front, then tells

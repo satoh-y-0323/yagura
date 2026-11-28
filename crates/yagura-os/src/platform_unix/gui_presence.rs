@@ -16,14 +16,11 @@ use super::{
     EndpointLock, SocketListener, UnixIpc, current_uid, in_private_dir, lock_endpoint_blocking,
     lock_file_blocking, peer_credential_uid, resolve_gui_endpoint_with,
 };
-use crate::gui_presence::{GuiPresence, GuiPresenceOutcome, Inbox, RaiseFn, Signal};
+use crate::gui_presence::{
+    GuiPresence, GuiPresenceOutcome, Inbox, RAISED_ANSWER as RAISED, RaiseFn, Signal,
+    UNDELIVERED_ANSWER as UNDELIVERED,
+};
 use crate::{InstanceNamespace, IpcTransport as _, OsError, PeerAuth as _};
-
-/// The holder brought its main window forward.
-const RAISED: u8 = b'R';
-/// The holder could not hand the bringing forward to its main thread; it
-/// still holds the presence.
-const UNDELIVERED: u8 = b'U';
 
 /// Unix branch of [`crate::gui_presence::claim`].
 pub(crate) fn claim(

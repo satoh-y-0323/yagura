@@ -37,7 +37,7 @@ use crate::events::{
     EVENT_DESKTOP_NOTICE_AVAILABILITY,
 };
 #[cfg(windows)]
-use crate::foreground::follow_desktop_notice;
+use crate::foreground::come_forward_on_main_thread;
 use crate::foreground::{PendingDesktopNotice, main_window_in_front};
 use crate::instance::StartupContext;
 use crate::ipc_client::IpcError;
@@ -898,13 +898,7 @@ fn show_system_notice(
         text.body.as_deref(),
         &launch,
         move || {
-            let main = click.clone();
-            let target = clicked.clone();
-            if let Err(error) =
-                click.run_on_main_thread(move || follow_desktop_notice(&main, target, None))
-            {
-                eprintln!("failed to hand a desktop notice click to the main thread: {error}");
-            }
+            come_forward_on_main_thread(&click, Some(clicked.clone()), None, ());
         },
     )
     .map_err(|error| error.to_string())
@@ -923,7 +917,7 @@ fn show_system_notice(
         .title(text.title)
         .extra(DESKTOP_NOTICE_EXTRA_KEY, extra);
     if let Some(body) = text.body {
-        notice = notice.body(body);
+        notice = notice.body(body.as_str());
     }
     notice.show().map_err(|error| error.to_string())
 }
@@ -1004,7 +998,17 @@ async fn read_desktop_notice_availability(app: &AppHandle) -> DesktopNoticeAvail
         })
 }
 
-#[cfg(not(windows))]
+/// Linux asks the session bus through the connection the GUI keeps; before
+/// that is kept nothing is known.
+#[cfg(target_os = "linux")]
+async fn read_desktop_notice_availability(app: &AppHandle) -> DesktopNoticeAvailability {
+    match app.try_state::<yagura_os::desktop_notice::SessionBus>() {
+        Some(bus) => yagura_os::desktop_notice::availability(&bus).await,
+        None => DesktopNoticeAvailability::Unknown,
+    }
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 async fn read_desktop_notice_availability(_app: &AppHandle) -> DesktopNoticeAvailability {
     yagura_os::desktop_notice::availability().await
 }

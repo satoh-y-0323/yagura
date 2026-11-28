@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 //! Integration test: the attention decision behind `set_attention_summary`.
 //! The state is driven without a window: each observation takes the waiting
 //! counts, whether something newly arrived and whether the main window has
@@ -219,10 +221,28 @@ fn an_unreadable_extra_has_no_target() {
 // leads anywhere.
 #[cfg(windows)]
 mod desktop_notice_launch {
+    use std::ffi::{OsStr, OsString};
+
     use yagura_gui::attention::{DesktopNoticeLaunch, DesktopNoticeTarget};
+    use yagura_os::InstanceNamespace;
     use yagura_os::desktop_notice::MAX_NOTICE_LAUNCH_BYTES;
+    use yagura_os::pty::EnvOp;
 
     use super::{permission, window};
+
+    fn namespace(instance: Option<&str>) -> InstanceNamespace {
+        yagura_os::resolve_instance_from(instance.map(OsStr::new))
+            .unwrap_or_else(|error| panic!("{instance:?} must name an instance: {error:?}"))
+    }
+
+    fn describe(ops: &[EnvOp]) -> Vec<String> {
+        ops.iter()
+            .map(|op| match op {
+                EnvOp::Set(name, value) => format!("set {name:?}={value:?}"),
+                EnvOp::Remove(name) => format!("remove {name:?}"),
+            })
+            .collect()
+    }
 
     fn launch(instance: Option<&str>, target: DesktopNoticeTarget) -> DesktopNoticeLaunch {
         DesktopNoticeLaunch {
@@ -290,6 +310,136 @@ mod desktop_notice_launch {
         ];
         for value in refused {
             assert_eq!(DesktopNoticeLaunch::parse(value), None, "{value}");
+        }
+    }
+
+    // A click reaches a GUI by three ways (handed to the holder, a child
+    // started for it, the activator of a holder); each follows the target
+    // only for a notice of its own instance and hands any other on. `None`
+    // is a process that resolved no instance.
+    #[test]
+    fn a_launch_leads_to_its_target_only_in_a_gui_of_its_own_instance() {
+        let target = window("w-1");
+        type Case<'a> = (Option<&'a str>, Option<Option<&'a str>>, bool);
+        let cases: [Case<'_>; 7] = [
+            (None, Some(None), true),
+            (Some("dev"), Some(Some("dev")), true),
+            (None, Some(Some("dev")), false),
+            (Some("dev"), Some(None), false),
+            (Some("dev"), Some(Some("tmp-a")), false),
+            (Some("dev"), None, false),
+            (None, None, false),
+        ];
+        for (instance, own, leads) in cases {
+            let own = own.map(namespace);
+            let launch = launch(instance, target.clone());
+            assert_eq!(
+                launch.target_for(own.as_ref()),
+                leads.then_some(&target),
+                "a launch of {instance:?} in a GUI of {own:?}"
+            );
+        }
+    }
+
+    // The child is the notice's instance whatever the process that received
+    // the click was started with: a store override it inherited would open
+    // another instance's data, and a named instance refuses one.
+    #[test]
+    fn a_child_started_for_a_notice_names_its_instance_and_drops_the_store_override() {
+        let cases: [(Option<&str>, [EnvOp; 2]); 3] = [
+            (
+                Some("dev"),
+                [
+                    EnvOp::Set("YAGURA_INSTANCE".into(), "dev".into()),
+                    EnvOp::Remove("YAGURA_STORE_DB".into()),
+                ],
+            ),
+            (
+                Some("tmp-a"),
+                [
+                    EnvOp::Set("YAGURA_INSTANCE".into(), "tmp-a".into()),
+                    EnvOp::Remove("YAGURA_STORE_DB".into()),
+                ],
+            ),
+            (
+                None,
+                [
+                    EnvOp::Remove("YAGURA_INSTANCE".into()),
+                    EnvOp::Remove("YAGURA_STORE_DB".into()),
+                ],
+            ),
+        ];
+        for (instance, expected) in cases {
+            let ops = yagura_gui::attention::notice_child_env_ops(&namespace(instance));
+            assert!(
+                ops.len() == expected.len() && expected.iter().all(|op| ops.contains(op)),
+                "a child of {instance:?} gets {:?}, expected {:?}",
+                describe(&ops),
+                describe(&expected)
+            );
+        }
+    }
+
+    // COM starts the activator with `-Embedding` after the argument the
+    // installer registers; a start without it was not asked for by COM and
+    // ends without registering. A child started for a notice gets the launch
+    // after its first argument and, last, the report argument of the process
+    // that started it.
+    #[test]
+    fn a_start_is_read_from_its_arguments() {
+        use yagura_gui::attention::DesktopNoticeStart;
+        use yagura_gui::foreground::{NOTICE_ACTIVATOR_ARG, OPEN_DESKTOP_NOTICE_ARG};
+
+        let exe = "yagura.exe";
+        let written = launch(Some("dev"), window("w-1")).to_launch();
+        let report = format!("{}1,2,3", yagura_os::gui_presence::HOLD_REPORT_ARG);
+        let for_notice = |launch: Option<&str>| DesktopNoticeStart::ForNotice {
+            launch: launch.map(str::to_owned),
+        };
+        let cases: [(Vec<&str>, DesktopNoticeStart); 11] = [
+            (
+                vec![exe, NOTICE_ACTIVATOR_ARG, "-Embedding"],
+                DesktopNoticeStart::ServeActivator,
+            ),
+            (
+                vec![exe, NOTICE_ACTIVATOR_ARG],
+                DesktopNoticeStart::EndWithoutServing,
+            ),
+            (
+                vec![exe, "-Embedding", NOTICE_ACTIVATOR_ARG],
+                DesktopNoticeStart::Plain,
+            ),
+            (
+                vec![exe, "--other", NOTICE_ACTIVATOR_ARG, "-Embedding"],
+                DesktopNoticeStart::Plain,
+            ),
+            (
+                vec![exe, OPEN_DESKTOP_NOTICE_ARG, &written],
+                for_notice(Some(&written)),
+            ),
+            (
+                vec![exe, OPEN_DESKTOP_NOTICE_ARG, &written, &report],
+                for_notice(Some(&written)),
+            ),
+            (
+                vec![exe, OPEN_DESKTOP_NOTICE_ARG, &written, "--other"],
+                for_notice(None),
+            ),
+            (vec![exe, OPEN_DESKTOP_NOTICE_ARG], for_notice(None)),
+            (
+                vec![exe, "--other", OPEN_DESKTOP_NOTICE_ARG, &written],
+                DesktopNoticeStart::Plain,
+            ),
+            (vec![exe, &written], DesktopNoticeStart::Plain),
+            (vec![exe], DesktopNoticeStart::Plain),
+        ];
+        for (args, expected) in cases {
+            let os_args: Vec<OsString> = args.iter().map(OsString::from).collect();
+            assert_eq!(
+                DesktopNoticeStart::read(&os_args),
+                expected,
+                "a start with {args:?}"
+            );
         }
     }
 }

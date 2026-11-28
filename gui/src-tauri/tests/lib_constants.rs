@@ -1,8 +1,8 @@
 //! The connection budget after the GUI spawns the daemon, measured against the
 //! constants `gui/src-tauri` exposes as a public library item.
 //!
-//! Also the activator CLSID the Windows installer registers, measured against
-//! the one the code serves.
+//! Also the activator CLSID and start argument the Windows installer
+//! registers, measured against the ones the code serves and reads.
 
 // The daemon reads the login shell's environment before it binds its
 // endpoint, so the wait right after a spawn must outlast that read on top of
@@ -99,6 +99,29 @@ fn the_installer_hook_registers_the_activator_clsid_the_code_serves() {
             key.lines().next().unwrap_or_default()
         );
     }
+
+    // COM starts the activator with what `LocalServer32` names after the exe,
+    // and the code tells that start from any other by its first argument.
+    let servers: Vec<&str> = hook
+        .lines()
+        .map(str::trim_start)
+        .filter(|line| line.starts_with("WriteRegStr") && line.contains("\\LocalServer32\""))
+        .collect();
+    let &[server] = servers.as_slice() else {
+        panic!("the hook must write LocalServer32 exactly once, found {servers:?}");
+    };
+    let arguments = server
+        .split_once('\'')
+        .and_then(|(_, rest)| rest.rsplit_once('\''))
+        .and_then(|(value, _)| value.strip_prefix('"'))
+        .and_then(|value| value.split_once('"'))
+        .map(|(_, arguments)| arguments);
+    let expected = format!(" {}", yagura_gui::foreground::NOTICE_ACTIVATOR_ARG);
+    assert_eq!(
+        arguments,
+        Some(expected.as_str()),
+        "LocalServer32 must start the quoted exe with the argument the code reads: {server}"
+    );
 
     let conf_path = manifest.join("tauri.bundle.windows.conf.json");
     let conf: serde_json::Value = serde_json::from_str(

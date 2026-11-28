@@ -78,6 +78,14 @@ impl Drop for RaiseDone {
     }
 }
 
+/// The holder's answer to a later start that brought its main window
+/// forward. The answers are the same byte on every system and hold across
+/// versions: a new meaning takes a new code.
+pub(crate) const RAISED_ANSWER: u8 = b'R';
+/// The holder's answer to a later start when it could not bring its main
+/// window forward for it; it still holds the presence.
+pub(crate) const UNDELIVERED_ANSWER: u8 = b'U';
+
 /// What the GUI tells the side of the holder that answers other starts.
 pub(crate) enum Signal {
     /// The main window exists and can be brought forward by this.

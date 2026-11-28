@@ -13,7 +13,7 @@ use yagura_os::{InstanceNamespace, OsError};
 
 use crate::attention::DesktopNoticeTarget;
 use crate::events::EVENT_GUI_PRESENCE_LOST;
-use crate::foreground::{bring_main_forward, follow_desktop_notice};
+use crate::foreground::come_forward_on_main_thread;
 
 /// Whether this GUI holds its instance's presence, as `get_gui_presence`
 /// answers it: `{"status": "holder" | "unavailable" | "lost"}`.
@@ -24,8 +24,8 @@ pub enum GuiPresenceStatus {
     Holder,
     /// The presence could not be decided at start-up, so another GUI of the
     /// same instance may run beside this one.
-    // Not in the design: the reason is kept as the error's text, since an
-    // `OsError` cannot be cloned into a snapshot.
+    // Kept as the error's text, since an `OsError` cannot be cloned into a
+    // snapshot.
     Unavailable {
         /// Why it could not be decided. Kept for this side's log alone.
         #[serde(skip)]
@@ -147,8 +147,9 @@ impl SingleGui {
 /// the work has finished, or with the work if it could not be handed.
 ///
 /// A request a Windows notice's click carried is followed as
-/// [`follow_desktop_notice`] does when it is a notice of `own`, this GUI's
-/// instance; any other request only brings the main window forward.
+/// [`crate::foreground::follow_desktop_notice`] does when it is a notice of
+/// `own`, this GUI's instance; any other request only brings the main window
+/// forward.
 pub fn raise_on_main_thread(app: AppHandle, own: Option<InstanceNamespace>) -> RaiseFn {
     Box::new(move |done: RaiseDone, request: Option<String>| {
         #[cfg(windows)]
@@ -160,34 +161,19 @@ pub fn raise_on_main_thread(app: AppHandle, own: Option<InstanceNamespace>) -> R
             let _ = (&request, &own);
             None
         };
-        let main = app.clone();
-        let handed = app.run_on_main_thread(move || {
-            match target {
-                Some(target) => follow_desktop_notice(&main, target, None),
-                None => bring_main_forward(&main, None),
-            }
-            drop(done);
-        });
-        if let Err(error) = &handed {
-            eprintln!(
-                "failed to hand bringing the main window forward to the main thread: {error}"
-            );
-        }
-        handed.is_ok()
+        come_forward_on_main_thread(&app, target, None, done)
     })
 }
 
 /// The target of `request` when it is a notice launch of `own`.
 #[cfg(windows)]
 fn own_notice(request: &str, own: Option<&InstanceNamespace>) -> Option<DesktopNoticeTarget> {
-    let launch = crate::attention::DesktopNoticeLaunch::parse(request);
-    match (launch, own) {
-        (Some(launch), Some(own)) if launch.instance.as_deref() == own.id() => Some(launch.target),
-        _ => {
-            eprintln!("a request handed to this GUI is not a desktop notice of its instance");
-            None
-        }
+    let target = crate::attention::DesktopNoticeLaunch::parse(request)
+        .and_then(|launch| launch.target_for(own).cloned());
+    if target.is_none() {
+        eprintln!("a request handed to this GUI is not a desktop notice of its instance");
     }
+    target
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
