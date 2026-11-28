@@ -1,12 +1,16 @@
 //! Whether the main window is in front, and bringing it there: for a later
 //! start of the same instance, the macOS reopen and a click on a desktop
-//! notice.
+//! notice, which also leads the WebView to the notice's target.
+
+use std::path::Path;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 use tauri_plugin_notification::ActionPerformed;
+use yagura_os::InstanceNamespace;
 
 use crate::attention::{DesktopNoticeTarget, MAIN_WINDOW_LABEL};
-use crate::events::{DesktopNoticeActivatedPayload, EVENT_DESKTOP_NOTICE_ACTIVATED};
+use crate::events::EVENT_DESKTOP_NOTICE_ACTIVATED;
 
 /// The action the notification plugin reports for a click on a notice
 /// itself; no notice carries buttons, so it is the only action handled.
@@ -70,7 +74,8 @@ fn window_in_front(window: &WebviewWindow) -> bool {
 }
 
 /// Handles an action on a desktop notice: a click on the notice brings the
-/// main window forward and then tells the WebView where the notice leads.
+/// main window forward and leads to its target, as
+/// [`follow_desktop_notice`] does.
 ///
 /// The plugin calls this on a background thread, so the work is handed to the
 /// main thread, as [`bring_main_forward`] needs.
@@ -85,20 +90,67 @@ pub fn open_desktop_notice(app: &AppHandle, performed: &ActionPerformed) {
         .activation_token()
         .and_then(|token| ActivationToken::new(token.to_owned()));
     let main = app.clone();
-    let handed = app.run_on_main_thread(move || {
-        bring_main_forward(&main, activation.as_ref());
-        if let Some(target) = target
-            && let Err(error) = main.emit(
-                EVENT_DESKTOP_NOTICE_ACTIVATED,
-                DesktopNoticeActivatedPayload { target },
-            )
-        {
-            eprintln!("failed to report the clicked desktop notice: {error}");
-        }
+    let handed = app.run_on_main_thread(move || match target {
+        Some(target) => follow_desktop_notice(&main, target, activation.as_ref()),
+        None => bring_main_forward(&main, activation.as_ref()),
     });
     if let Err(error) = handed {
         eprintln!("failed to hand a desktop notice click to the main thread: {error}");
     }
+}
+
+/// The one place a clicked desktop notice's target waits for the WebView,
+/// whichever way the click came; the WebView takes it with
+/// `take_pending_desktop_notice`. Kept as managed state.
+#[derive(Debug, Default)]
+pub struct PendingDesktopNotice(Mutex<Option<DesktopNoticeTarget>>);
+
+impl PendingDesktopNotice {
+    /// A place holding `target`, if any.
+    #[must_use]
+    pub fn new(target: Option<DesktopNoticeTarget>) -> Self {
+        Self(Mutex::new(target))
+    }
+
+    /// Keeps `target`, replacing one not taken yet: the later click wins.
+    pub fn put(&self, target: DesktopNoticeTarget) {
+        *lock(&self.0) = Some(target);
+    }
+
+    /// Takes the target, leaving the place empty.
+    pub fn take(&self) -> Option<DesktopNoticeTarget> {
+        lock(&self.0).take()
+    }
+}
+
+/// Follows a clicked desktop notice: brings the main window forward, keeps
+/// `target` in the [`PendingDesktopNotice`] and tells the WebView, with
+/// `desktop-notice://activated` (no payload), that one is there.
+///
+/// Call it on the main thread, as [`bring_main_forward`] needs.
+pub fn follow_desktop_notice(
+    app: &AppHandle,
+    target: DesktopNoticeTarget,
+    activation: Option<&ActivationToken>,
+) {
+    bring_main_forward(app, activation);
+    let Some(pending) = app.try_state::<PendingDesktopNotice>() else {
+        eprintln!("no place to keep the target of a clicked desktop notice");
+        return;
+    };
+    pending.put(target);
+    if let Err(error) = app.emit(EVENT_DESKTOP_NOTICE_ACTIVATED, ()) {
+        eprintln!("failed to report the clicked desktop notice: {error}");
+    }
+}
+
+/// Whether a clicked notice may start the GUI of `namespace`: only when the
+/// instance's data directory under `data_base` already exists, so a notice
+/// never makes an instance. With no data location (`None`) nothing may be
+/// started.
+#[must_use]
+pub fn may_start_instance(data_base: Option<&Path>, namespace: &InstanceNamespace) -> bool {
+    data_base.is_some_and(|base| yagura_os::instance_dir(base, namespace).is_dir())
 }
 
 /// Restores the main window if it is minimized, shows it and brings it to the
@@ -200,4 +252,218 @@ fn bring_gtk_window_forward(window: &WebviewWindow, activation: Option<&Activati
         gtk_window.set_startup_id(activation.as_str());
     }
     gtk_window.present();
+}
+
+#[cfg(windows)]
+pub use notice_activation::{
+    GuiEnd, NOTICE_ACTIVATOR_ARG, OPEN_DESKTOP_NOTICE_ARG, hand_notice_on, on_notice_activated,
+};
+
+/// What a click on a Windows notice does once the COM activator received it.
+#[cfg(windows)]
+mod notice_activation {
+    use std::collections::HashSet;
+    use std::ffi::{OsStr, OsString};
+    use std::sync::{Arc, Condvar, Mutex, PoisonError};
+
+    use tauri::{AppHandle, Manager};
+    use yagura_os::gui_presence::{
+        self, AwaitReport, ChildOutcome, HandOver, HandOverOutcome, ReportingEnv,
+    };
+    use yagura_os::pty::EnvOp;
+    use yagura_os::{InstanceNamespace, OsError};
+
+    use super::{follow_desktop_notice, lock, may_start_instance};
+    use crate::attention::DesktopNoticeLaunch;
+    use crate::single_gui::{GuiPresenceStatus, SingleGui};
+
+    /// The first argument of the process COM starts to serve the activator;
+    /// the installer writes it into `LocalServer32`.
+    pub const NOTICE_ACTIVATOR_ARG: &str = "--notice-activator";
+
+    /// The first argument of a GUI started to show a clicked notice's
+    /// target, followed by the notice's launch.
+    pub const OPEN_DESKTOP_NOTICE_ARG: &str = "--open-desktop-notice";
+
+    /// The signal that the GUI ends, which ends every click still waiting for
+    /// work handed to the main thread: once the event loop has ended, that
+    /// work may neither run nor be dropped.
+    #[derive(Debug, Default)]
+    pub struct GuiEnd {
+        state: Mutex<EndState>,
+        changed: Condvar,
+    }
+
+    #[derive(Debug, Default)]
+    struct EndState {
+        ended: bool,
+        next: u64,
+        running: HashSet<u64>,
+    }
+
+    impl GuiEnd {
+        /// Signals that the GUI ends, without waiting for anything.
+        pub fn end(&self) {
+            lock(&self.state).ended = true;
+            self.changed.notify_all();
+        }
+
+        /// A mark for work about to be handed on, `None` once the GUI ends.
+        fn begin(self: &Arc<Self>) -> Option<WorkMark> {
+            let mut state = lock(&self.state);
+            if state.ended {
+                return None;
+            }
+            let id = state.next;
+            state.next = state.next.wrapping_add(1);
+            state.running.insert(id);
+            Some(WorkMark {
+                id,
+                end: Arc::clone(self),
+            })
+        }
+
+        /// Waits, with no time limit, until the work marked `id` has finished
+        /// or was dropped, or the GUI ends.
+        fn wait(&self, id: u64) {
+            let mut state = lock(&self.state);
+            while !state.ended && state.running.contains(&id) {
+                state = self
+                    .changed
+                    .wait(state)
+                    .unwrap_or_else(PoisonError::into_inner);
+            }
+        }
+    }
+
+    /// Dropped when the work it was handed on with has finished, or with the
+    /// work if that never runs.
+    struct WorkMark {
+        id: u64,
+        end: Arc<GuiEnd>,
+    }
+
+    impl Drop for WorkMark {
+        fn drop(&mut self) {
+            lock(&self.end.state).running.remove(&self.id);
+            self.end.changed.notify_all();
+        }
+    }
+
+    /// What the activator of the GUI of `own` does with a click. While this
+    /// GUI holds the presence, a notice of its own instance is followed on
+    /// the main thread, and the click returns once that has finished or the
+    /// GUI ends. Any other is handed on as [`hand_notice_on`] does.
+    pub fn on_notice_activated(
+        app: &AppHandle,
+        own: &InstanceNamespace,
+        end: &Arc<GuiEnd>,
+        invoked_args: &str,
+    ) {
+        let Some(launch) = read_launch(invoked_args) else {
+            return;
+        };
+        let holds = app
+            .try_state::<SingleGui>()
+            .is_some_and(|gui| gui.status() == Some(GuiPresenceStatus::Holder));
+        if !holds || launch.instance.as_deref() != own.id() {
+            hand_to_instance(&launch);
+            return;
+        }
+        let Some(mark) = end.begin() else {
+            return;
+        };
+        let id = mark.id;
+        let main = app.clone();
+        let target = launch.target;
+        let handed = app.run_on_main_thread(move || {
+            follow_desktop_notice(&main, target, None);
+            drop(mark);
+        });
+        match handed {
+            Ok(()) => end.wait(id),
+            Err(error) => {
+                eprintln!("failed to hand a desktop notice click to the main thread: {error}");
+            }
+        }
+    }
+
+    /// Hands a click to the GUI of the notice's instance, which this process
+    /// does not hold: to its holder, or, with none, to a GUI started for it
+    /// when the instance exists. Returns once that GUI has the target or
+    /// could not get it.
+    pub fn hand_notice_on(invoked_args: &str) {
+        if let Some(launch) = read_launch(invoked_args) {
+            hand_to_instance(&launch);
+        }
+    }
+
+    fn read_launch(invoked_args: &str) -> Option<DesktopNoticeLaunch> {
+        let launch = DesktopNoticeLaunch::parse(invoked_args);
+        if launch.is_none() {
+            eprintln!("a clicked desktop notice carried no target this GUI can read");
+        }
+        launch
+    }
+
+    fn hand_to_instance(launch: &DesktopNoticeLaunch) {
+        let Ok(namespace) = launch.namespace() else {
+            return;
+        };
+        // Made once per click, so the gate below and the child read one data
+        // location.
+        let env = ReportingEnv::new(&child_env_ops(&namespace));
+        let data_base = yagura_os::data_base_dir_from(env.var(OsStr::new("LOCALAPPDATA")), None);
+        let may_start = may_start_instance(data_base.as_deref(), &namespace);
+        let request = launch.to_launch();
+        match gui_presence::hand_over_or_start(&namespace, &request, may_start, || {
+            start_child(&env, &request)
+        }) {
+            HandOverOutcome::HandedOver(HandOver::Delivered)
+            | HandOverOutcome::Started(ChildOutcome::Shown { .. }) => {}
+            HandOverOutcome::NotStarted => {
+                eprintln!("a clicked desktop notice belongs to an instance that does not exist");
+            }
+            outcome => eprintln!("a clicked desktop notice did not reach its GUI: {outcome:?}"),
+        }
+    }
+
+    fn child_env_ops(namespace: &InstanceNamespace) -> Vec<EnvOp> {
+        let instance = match namespace.id() {
+            Some(id) => EnvOp::Set("YAGURA_INSTANCE".into(), id.into()),
+            None => EnvOp::Remove("YAGURA_INSTANCE".into()),
+        };
+        // The child is the notice's instance: the store of the process that
+        // received the click must not follow it, and a named instance
+        // refuses one.
+        vec![instance, EnvOp::Remove("YAGURA_STORE_DB".into())]
+    }
+
+    fn start_child(env: &ReportingEnv, launch: &str) -> Result<Box<dyn AwaitReport>, OsError> {
+        let exe = std::env::current_exe()?;
+        // COM starts the activator in the system directory, which the child
+        // and its daemon would otherwise inherit.
+        let cwd = exe
+            .parent()
+            .ok_or_else(|| OsError::Io(std::io::Error::other("the GUI's exe has no directory")))?;
+        if let Some(fallback) = env.fallback() {
+            eprintln!(
+                "the GUI started for a desktop notice gets this process's environment: {} failed \
+                 (os error {:?})",
+                fallback.call(),
+                fallback.os_error()
+            );
+        }
+        let args = [
+            OsString::from(OPEN_DESKTOP_NOTICE_ARG),
+            OsString::from(launch),
+        ];
+        let child = gui_presence::spawn_reporting(&exe, &args, env, cwd)?;
+        Ok(Box::new(child))
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    // The values stay meaningful whatever a panicking holder left behind.
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }

@@ -9,7 +9,10 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use tauri::{AppHandle, LogicalSize, Manager, State, UserAttentionType};
+#[cfg(not(windows))]
 use tauri_plugin_notification::NotificationExt;
+#[cfg(windows)]
+use yagura_os::desktop_notice::NoticeRoute;
 use yagura_protocol::{
     CHAT_READ_LIMIT_MAX, ClientMessage, DEFAULT_PALETTES_MAX_VENDORS, DefaultPalettes, Frame,
     MAX_LAYOUT_JSON_BYTES, OnNameTaken, Palette, TerminalSize, check_input_bounds,
@@ -17,15 +20,21 @@ use yagura_protocol::{
     validate_window_vendor,
 };
 
+#[cfg(not(windows))]
+use crate::attention::DESKTOP_NOTICE_EXTRA_KEY;
+#[cfg(windows)]
+use crate::attention::DesktopNoticeLaunch;
 use crate::attention::{
-    AttentionState, DESKTOP_NOTICE_EXTRA_KEY, DesktopNoticeGate, DesktopNoticeTarget,
-    MAIN_WINDOW_LABEL, check_desktop_notice_text,
+    AttentionState, DesktopNoticeGate, DesktopNoticeTarget, DesktopNoticeText, MAIN_WINDOW_LABEL,
+    check_desktop_notice_text,
 };
 use crate::connection_pool::ConnectionPool;
 use crate::constants::{MAX_PTY_DIMENSION, MIN_PTY_COLS, MIN_PTY_ROWS};
 use crate::daemon_supervisor::RecoverySupervisorState;
 use crate::events::{DaemonCompatibilityPayload, DaemonConnectedPayload};
-use crate::foreground::main_window_in_front;
+#[cfg(windows)]
+use crate::foreground::follow_desktop_notice;
+use crate::foreground::{PendingDesktopNotice, main_window_in_front};
 use crate::instance::StartupContext;
 use crate::ipc_client::IpcError;
 use crate::pool_outcomes::{ApprovalSyncOutcome, CloseOutcome, DecideApprovalOutcome};
@@ -824,15 +833,19 @@ pub fn set_attention_summary(
 
 /// Shows a system desktop notice for `target` while the main window is in the
 /// back, at most once per target until the main window comes back to the
-/// front. Clicking it brings the main window forward and emits
-/// `desktop-notice://activated`.
+/// front. Clicking it brings the main window forward, keeps `target` for
+/// [`take_pending_desktop_notice`] and emits `desktop-notice://activated`.
+///
+/// Windows shows it through `yagura_os::desktop_notice` under the route
+/// decided at start-up; the other systems through the notification plugin.
 ///
 /// Runs off the main thread, since the window reads and the system call wait.
 ///
 /// # Errors
 /// Returns a human-readable message when the title or the body holds a
-/// control character, or when the notice cannot be prepared. A notice the
-/// system then fails to show is not reported.
+/// control character, or when the notice cannot be prepared; on Windows also
+/// when this GUI acts as no instance or the system refuses the notice. A
+/// notice the plugin then fails to show is not reported.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn show_desktop_notice(
     app: AppHandle,
@@ -846,22 +859,79 @@ pub async fn show_desktop_notice(
     if !lock_gate(&gate).admit(&target, in_front) {
         return Ok(());
     }
-    let shown = target
-        .to_extra()
-        .map_err(|error| error.to_string())
-        .and_then(|extra| {
-            let mut notice = app
-                .notification()
-                .builder()
-                .title(text.title)
-                .extra(DESKTOP_NOTICE_EXTRA_KEY, extra);
-            if let Some(body) = text.body {
-                notice = notice.body(body);
-            }
-            notice.show().map_err(|error| error.to_string())
-        });
+    let shown = show_system_notice(&app, &target, text);
     lock_gate(&gate).shown(&target, shown.is_ok());
     shown
+}
+
+#[cfg(windows)]
+fn show_system_notice(
+    app: &AppHandle,
+    target: &DesktopNoticeTarget,
+    text: DesktopNoticeText,
+) -> Result<(), String> {
+    let route = *app
+        .try_state::<NoticeRoute>()
+        .ok_or("the desktop notice route is not decided yet")?;
+    let startup = app
+        .try_state::<StartupContext>()
+        .ok_or("the GUI's instance is not known yet")?;
+    let namespace = startup
+        .resolution()
+        .as_ref()
+        .map_err(|_| "a GUI that acts as no instance shows no desktop notice")?;
+    let launch = DesktopNoticeLaunch {
+        instance: namespace.id().map(str::to_owned),
+        target: target.clone(),
+    }
+    .to_launch();
+    let click = app.clone();
+    let clicked = target.clone();
+    yagura_os::desktop_notice::show(
+        route,
+        &text.title,
+        text.body.as_deref(),
+        &launch,
+        move || {
+            let main = click.clone();
+            let target = clicked.clone();
+            if let Err(error) =
+                click.run_on_main_thread(move || follow_desktop_notice(&main, target, None))
+            {
+                eprintln!("failed to hand a desktop notice click to the main thread: {error}");
+            }
+        },
+    )
+    .map_err(|error| error.to_string())
+}
+
+#[cfg(not(windows))]
+fn show_system_notice(
+    app: &AppHandle,
+    target: &DesktopNoticeTarget,
+    text: DesktopNoticeText,
+) -> Result<(), String> {
+    let extra = target.to_extra().map_err(|error| error.to_string())?;
+    let mut notice = app
+        .notification()
+        .builder()
+        .title(text.title)
+        .extra(DESKTOP_NOTICE_EXTRA_KEY, extra);
+    if let Some(body) = text.body {
+        notice = notice.body(body);
+    }
+    notice.show().map_err(|error| error.to_string())
+}
+
+/// Takes the target of the clicked desktop notice the WebView has not
+/// followed yet, leaving none: `null`, or the target in the shape
+/// `show_desktop_notice` takes it.
+#[tauri::command]
+#[must_use]
+pub fn take_pending_desktop_notice(
+    pending: State<'_, PendingDesktopNotice>,
+) -> Option<DesktopNoticeTarget> {
+    pending.take()
 }
 
 /// Ends the desktop notices' background period: the main window came back to

@@ -1,5 +1,8 @@
 //! The connection budget after the GUI spawns the daemon, measured against the
 //! constants `gui/src-tauri` exposes as a public library item.
+//!
+//! Also the activator CLSID the Windows installer registers, measured against
+//! the one the code serves.
 
 // The daemon reads the login shell's environment before it binds its
 // endpoint, so the wait right after a spawn must outlast that read on top of
@@ -30,5 +33,85 @@ fn post_spawn_connect_budget_is_the_fewest_attempts_that_cover_the_wait() {
     assert!(
         one_fewer < required,
         "one attempt fewer still covers {one_fewer:?}, at least the {required:?} required"
+    );
+}
+
+/// The installer hook that registers the notice activator, beside the manifest.
+#[cfg(windows)]
+const NOTICE_ACTIVATOR_HOOK: &str = "windows/notice-activator.nsh";
+
+/// The name the hook defines the activator CLSID under and builds every
+/// `CLSID\` registry path from.
+#[cfg(windows)]
+const HOOK_CLSID_DEFINE: &str = "NOTICE_ACTIVATOR_CLSID";
+
+// COM finds the activator under `CLSID\{…}` and the shortcut names it by the
+// same CLSID, so the hook must register the one the code serves. Registry key
+// names and `CLSIDFromString` ignore the case of the hex digits; both want
+// the braces.
+#[cfg(windows)]
+#[test]
+fn the_installer_hook_registers_the_activator_clsid_the_code_serves() {
+    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let hook_path = manifest.join(NOTICE_ACTIVATOR_HOOK);
+    let hook = std::fs::read_to_string(&hook_path)
+        .unwrap_or_else(|error| panic!("{} must be readable: {error}", hook_path.display()));
+
+    let defined: Vec<&str> = hook
+        .lines()
+        .filter_map(|line| {
+            let rest = line.trim_start().strip_prefix("!define")?;
+            let value = rest.trim_start().strip_prefix(HOOK_CLSID_DEFINE)?;
+            value
+                .starts_with(char::is_whitespace)
+                .then(|| value.trim().trim_matches('"'))
+        })
+        .collect();
+    let &[defined] = defined.as_slice() else {
+        panic!("the hook must define {HOOK_CLSID_DEFINE} exactly once, found {defined:?}");
+    };
+
+    let v = yagura_os::desktop_notice::NOTICE_ACTIVATOR_CLSID.to_u128();
+    let served = format!(
+        "{{{:08X}-{:04X}-{:04X}-{:04X}-{:012X}}}",
+        v >> 96,
+        (v >> 80) & 0xFFFF,
+        (v >> 64) & 0xFFFF,
+        (v >> 48) & 0xFFFF,
+        v & 0xFFFF_FFFF_FFFF
+    );
+    assert!(
+        defined.starts_with('{') && defined.ends_with('}') && defined.eq_ignore_ascii_case(&served),
+        "the hook defines {defined}, the code serves {served}"
+    );
+
+    let reference = format!("${{{HOOK_CLSID_DEFINE}}}");
+    let lowered = hook.to_ascii_lowercase();
+    let keys: Vec<&str> = lowered
+        .match_indices("\\clsid\\")
+        .map(|(at, found)| &hook[at + found.len()..])
+        .collect();
+    assert!(!keys.is_empty(), "the hook must write a key under CLSID");
+    for key in keys {
+        assert!(
+            key.starts_with(&reference),
+            "every CLSID key the hook names must be {reference}: {}",
+            key.lines().next().unwrap_or_default()
+        );
+    }
+
+    let conf_path = manifest.join("tauri.bundle.windows.conf.json");
+    let conf: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(&conf_path)
+            .unwrap_or_else(|error| panic!("{} must be readable: {error}", conf_path.display())),
+    )
+    .unwrap_or_else(|error| panic!("{} must be JSON: {error}", conf_path.display()));
+    let hooks = conf["bundle"]["windows"]["nsis"]["installerHooks"]
+        .as_str()
+        .unwrap_or_else(|| panic!("the Windows bundle must name its installer hooks"));
+    assert_eq!(
+        std::fs::canonicalize(manifest.join(hooks)).ok(),
+        std::fs::canonicalize(&hook_path).ok(),
+        "the installer must run the hook that registers the activator"
     );
 }

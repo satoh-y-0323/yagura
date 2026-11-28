@@ -316,7 +316,7 @@ function rustStrConst(source: string, name: string): string {
 }
 
 describe('the desktop layer event names this side listens to are the ones the Rust sources emit', () => {
-  it('hands the clicked-notice event, under the name the core emits it, to its handler', async () => {
+  it('hands the clicked-notice event, under the name the core emits it, to its handler with nothing in it', async () => {
     const callbacks = new Map<string, (event: { payload: unknown }) => void>();
     listenMock.mockImplementation(
       (name: string, callback: (event: { payload: unknown }) => void) => {
@@ -336,10 +336,11 @@ describe('the desktop layer event names this side listens to are the ones the Ru
     const name = rustStrConst(desktopEventsSource, 'EVENT_DESKTOP_NOTICE_ACTIVATED');
     const callback = callbacks.get(name);
     expect(callback, name).toBeDefined();
+    // The core emits the event with no payload; where the notice leads is taken
+    // through the command, so even a target-shaped payload is not handed on.
+    callback?.({ payload: null });
     callback?.({ payload: { target: { kind: 'window', window_id: WINDOW_ID } } });
-    expect(onDesktopNoticeActivated).toHaveBeenCalledWith({
-      target: { kind: 'window', window_id: WINDOW_ID },
-    });
+    expect(onDesktopNoticeActivated.mock.calls).toEqual([[], []]);
     expect(onBoundaryError).not.toHaveBeenCalled();
   });
 });

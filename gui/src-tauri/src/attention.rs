@@ -82,10 +82,11 @@ pub const DESKTOP_NOTICE_EXTRA_KEY: &str = "yagura_target";
 /// Where a desktop notice leads when it is clicked.
 ///
 /// Serialized as `{"kind": "window", "window_id": …}` or
-/// `{"kind": "permission", "requester": …}`, both in the command's argument
-/// and in the activation event's payload.
+/// `{"kind": "permission", "requester": …}`, in the command's argument, the
+/// answer of `take_pending_desktop_notice` and a Windows notice's launch. A
+/// field it does not know is refused.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum DesktopNoticeTarget {
     /// A window waiting for the user.
     Window {
@@ -114,6 +115,56 @@ impl DesktopNoticeTarget {
     #[must_use]
     pub fn from_extra(extra: &HashMap<String, Value>) -> Option<Self> {
         Self::deserialize(extra.get(DESKTOP_NOTICE_EXTRA_KEY)?).ok()
+    }
+}
+
+/// Where a Windows desktop notice leads, carried as the toast's `launch`: the
+/// instance whose notice it is and its target.
+///
+/// The system hands the launch back to the activator of whoever clicked it,
+/// and any process allowed to activate it can write one, so it is read only
+/// through [`DesktopNoticeLaunch::parse`].
+#[cfg(windows)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DesktopNoticeLaunch {
+    /// The instance identifier, `None` for the default instance.
+    pub instance: Option<String>,
+    /// Where the notice leads.
+    pub target: DesktopNoticeTarget,
+}
+
+#[cfg(windows)]
+impl DesktopNoticeLaunch {
+    /// The launch string: `{"instance": null | "<id>", "target": {…}}`.
+    #[must_use]
+    pub fn to_launch(&self) -> String {
+        // A value made of strings and options always serializes.
+        serde_json::to_string(self).unwrap_or_default()
+    }
+
+    /// Reads a launch back; `None` when it is longer than
+    /// [`yagura_os::desktop_notice::MAX_NOTICE_LAUNCH_BYTES`], is not in the
+    /// shape [`Self::to_launch`] writes (a field it does not know at any
+    /// level included), or names an instance identifier
+    /// [`yagura_os::resolve_instance_from`] refuses.
+    #[must_use]
+    pub fn parse(launch: &str) -> Option<Self> {
+        if launch.len() > yagura_os::desktop_notice::MAX_NOTICE_LAUNCH_BYTES {
+            return None;
+        }
+        let parsed: Self = serde_json::from_str(launch).ok()?;
+        parsed.namespace().ok()?;
+        Some(parsed)
+    }
+
+    /// The namespace of the instance the notice belongs to.
+    ///
+    /// # Errors
+    /// Returns the identifier's error, which a launch [`Self::parse`] read
+    /// does not produce.
+    pub fn namespace(&self) -> Result<yagura_os::InstanceNamespace, yagura_os::InstanceIdError> {
+        yagura_os::resolve_instance_from(self.instance.as_deref().map(std::ffi::OsStr::new))
     }
 }
 

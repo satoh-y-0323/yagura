@@ -444,3 +444,42 @@ fn the_derived_identifier_is_recorded_as_one_line_in_the_instances_data_director
         "the cleanup tool reads one hyphenated lowercase UUID per file"
     );
 }
+
+// ---------------------------------------------------------------------
+// A clicked notice starts yagura only for an instance that already has
+// its directory, so a notice cannot create an instance nobody made.
+// ---------------------------------------------------------------------
+
+#[test]
+fn a_notice_may_start_only_an_instance_whose_data_directory_exists() {
+    use yagura_gui::foreground::may_start_instance;
+
+    let base = TempDir::new("yagura-gui-instance-resolution", "may-start");
+    let default = default_namespace();
+    let dev = dev_namespace();
+
+    assert!(!may_start_instance(Some(base.path()), &default));
+    assert!(!may_start_instance(Some(base.path()), &dev));
+
+    std::fs::create_dir_all(yagura_os::instance_dir(base.path(), &dev)).unwrap();
+    assert!(may_start_instance(Some(base.path()), &dev));
+    assert!(
+        !may_start_instance(Some(base.path()), &default),
+        "a named instance's directory must not stand for the default one"
+    );
+
+    std::fs::create_dir_all(yagura_os::instance_dir(base.path(), &default)).unwrap();
+    assert!(may_start_instance(Some(base.path()), &default));
+
+    let file_only = namespace_of("tmp-file");
+    std::fs::write(yagura_os::instance_dir(base.path(), &file_only), b"").unwrap();
+    assert!(
+        !may_start_instance(Some(base.path()), &file_only),
+        "only a directory is an instance's data"
+    );
+
+    assert!(
+        !may_start_instance(None, &dev),
+        "with no data location nothing may be started"
+    );
+}

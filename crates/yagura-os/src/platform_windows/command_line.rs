@@ -7,15 +7,21 @@ use std::io;
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
-use windows::Win32::Foundation::ERROR_MORE_DATA;
-use windows::Win32::System::Environment::ExpandEnvironmentStringsW;
+use windows::Win32::Foundation::{CloseHandle, ERROR_MORE_DATA, FALSE, HANDLE};
+use windows::Win32::Security::{TOKEN_DUPLICATE, TOKEN_IMPERSONATE, TOKEN_QUERY};
+use windows::Win32::System::Environment::{
+    CreateEnvironmentBlock, DestroyEnvironmentBlock, ExpandEnvironmentStringsW,
+};
 use windows::Win32::System::Registry::{
     HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, REG_EXPAND_SZ, REG_SZ, RegCloseKey,
     RegEnumValueW, RegOpenKeyExW, RegQueryInfoKeyW,
 };
+use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 use windows::core::{PCWSTR, PWSTR};
 
+use crate::gui_presence::EnvFallback;
 use crate::program::{self, Platform, ProgramLookup, Resolution};
+use crate::pty::EnvOp;
 
 /// Facility code of an `HRESULT` that wraps a Win32 error code.
 const FACILITY_WIN32_HRESULT: u32 = 0x8007_0000;
@@ -37,6 +43,10 @@ pub(crate) fn win32_error_to_io(error: &windows::core::Error) -> io::Error {
 
 fn invalid_input(message: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, message)
+}
+
+fn invalid_data(message: &'static str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, message)
 }
 
 /// `value` as a NUL-terminated wide string.
@@ -157,6 +167,109 @@ impl ChildEnv {
         env
     }
 
+    /// The user's default environment, as the operating system builds it from
+    /// the user's profile for a program the user starts, whatever environment
+    /// the calling process itself was started with.
+    ///
+    /// # Errors
+    ///
+    /// An [`EnvFallback`] naming the call that failed (`OpenProcessToken`,
+    /// `CreateEnvironmentBlock` or `from_block`) and the operating system's
+    /// error number.
+    pub(crate) fn user_default() -> Result<Self, EnvFallback> {
+        let mut token = HANDLE::default();
+        // SAFETY: the pseudo handle of the current process needs no closing;
+        // `token` is a live out-parameter, closed below once it was opened.
+        unsafe {
+            OpenProcessToken(
+                GetCurrentProcess(),
+                TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_IMPERSONATE,
+                &mut token,
+            )
+        }
+        .map_err(|error| fallback("OpenProcessToken", &error))?;
+        let made = Self::from_token(token);
+        // SAFETY: `token` was opened above and is closed exactly once here.
+        let _ = unsafe { CloseHandle(token) };
+        made
+    }
+
+    /// The environment `CreateEnvironmentBlock` builds for `token`, with
+    /// nothing inherited from the calling process.
+    fn from_token(token: HANDLE) -> Result<Self, EnvFallback> {
+        let mut block: *mut std::ffi::c_void = std::ptr::null_mut();
+        // SAFETY: `block` is a live out-parameter, destroyed below once it was
+        // created; `token` is open for the call.
+        unsafe { CreateEnvironmentBlock(&mut block, token, FALSE) }
+            .map_err(|error| fallback("CreateEnvironmentBlock", &error))?;
+        // SAFETY: a block created above is a run of NUL-terminated entries
+        // ended by an empty one, live until it is destroyed below.
+        let units = unsafe { block_units(block.cast::<u16>()) };
+        let read = Self::from_block(units).map_err(|_| EnvFallback::new("from_block", None));
+        // SAFETY: `block` was created above and is destroyed exactly once
+        // here; `units` is not used past this point.
+        let _ = unsafe { DestroyEnvironmentBlock(block) };
+        read
+    }
+
+    /// The environment an environment block holds: the reverse of
+    /// [`Self::to_block`], each entry split after its first character at the
+    /// first `=`, up to the empty entry that ends the block.
+    ///
+    /// # Errors
+    ///
+    /// [`io::ErrorKind::InvalidData`] when the block ends before its empty
+    /// entry, or an entry holds no `=` past its first character.
+    pub(crate) fn from_block(block: &[u16]) -> io::Result<Self> {
+        let mut env = Self::default();
+        let mut rest = block;
+        loop {
+            let Some(end) = rest.iter().position(|&unit| unit == 0) else {
+                return Err(invalid_data(
+                    "an environment block does not end with an empty entry",
+                ));
+            };
+            let entry = &rest[..end];
+            if entry.is_empty() {
+                return Ok(env);
+            }
+            let (name, value) = entry.split_at(name_length(entry));
+            let Some((_, value)) = value.split_first() else {
+                return Err(invalid_data(
+                    "an environment block entry holds no '=' after its name",
+                ));
+            };
+            env.set(OsString::from_wide(name), OsString::from_wide(value));
+            rest = &rest[end + 1..];
+        }
+    }
+
+    /// The environment a child starts with: `made` when it was made, else
+    /// `fallback_base()`, then `ops` applied once to whichever base it is.
+    /// The second value is why `made` was not, when it was not.
+    pub(crate) fn compose(
+        made: Result<Self, EnvFallback>,
+        fallback_base: impl FnOnce() -> Self,
+        ops: &[EnvOp],
+    ) -> (Self, Option<EnvFallback>) {
+        let (mut env, fell_back) = match made {
+            Ok(env) => (env, None),
+            Err(why) => (fallback_base(), Some(why)),
+        };
+        env.apply(ops);
+        (env, fell_back)
+    }
+
+    /// Applies `ops` in order.
+    pub(crate) fn apply(&mut self, ops: &[EnvOp]) {
+        for op in ops {
+            match op {
+                EnvOp::Set(name, value) => self.set(name.clone(), value.clone()),
+                EnvOp::Remove(name) => self.remove(name),
+            }
+        }
+    }
+
     /// Sets `name` to `value`, replacing an entry whose name differs only in case.
     pub(crate) fn set(&mut self, name: OsString, value: OsString) {
         self.vars.insert(fold_case(&name), (name, value));
@@ -187,8 +300,7 @@ impl ChildEnv {
         for (name, value) in self.vars.values() {
             let name: Vec<u16> = name.encode_wide().collect();
             let value: Vec<u16> = value.encode_wide().collect();
-            // A leading `=` is how Windows names its per-drive directories (`=C:`).
-            if name.is_empty() || name.iter().skip(1).any(|&unit| unit == equals) {
+            if name.is_empty() || name_length(&name) != name.len() {
                 return Err(invalid_input(
                     "an environment variable name is empty or contains '='",
                 ));
@@ -209,6 +321,61 @@ impl ChildEnv {
         block.push(0);
         Ok(block)
     }
+}
+
+impl Extend<(OsString, OsString)> for ChildEnv {
+    /// Sets each `(name, value)` in order, as [`ChildEnv::set`] does.
+    fn extend<I: IntoIterator<Item = (OsString, OsString)>>(&mut self, vars: I) {
+        for (name, value) in vars {
+            self.set(name, value);
+        }
+    }
+}
+
+/// How long the name at the start of an environment entry is: its first
+/// unit, which may be `=` (how Windows names its per-drive directories,
+/// `=C:`), and every unit before the next `=`.
+fn name_length(entry: &[u16]) -> usize {
+    let equals = u16::from(b'=');
+    entry
+        .iter()
+        .skip(1)
+        .position(|&unit| unit == equals)
+        .map_or(entry.len(), |index| index + 1)
+}
+
+/// The units of the environment block at `start`, up to and including the
+/// NUL of the empty entry that ends it.
+///
+/// # Safety
+///
+/// `start` points at a block of NUL-terminated entries ended by an empty
+/// one, live and unchanged for as long as the returned slice is used.
+unsafe fn block_units<'a>(start: *const u16) -> &'a [u16] {
+    let mut length = 0usize;
+    // SAFETY: the caller guarantees an empty entry ends the block, so every
+    // unit read up to its NUL is inside it.
+    unsafe {
+        loop {
+            let entry_starts = length;
+            while *start.add(length) != 0 {
+                length += 1;
+            }
+            length += 1;
+            if length - entry_starts == 1 {
+                return std::slice::from_raw_parts(start, length);
+            }
+        }
+    }
+}
+
+/// The fallback for `call`, failed with `error`: the Win32 error code it
+/// wraps, else the `HRESULT` itself.
+fn fallback(call: &'static str, error: &windows::core::Error) -> EnvFallback {
+    let number = win32_error_to_io(error)
+        .raw_os_error()
+        .unwrap_or(error.code().0);
+    EnvFallback::new(call, Some(number))
 }
 
 /// The registry key holding the machine's persistent environment variables.
@@ -519,6 +686,62 @@ mod tests {
         let block = env.to_block().expect("both entries are valid");
         let text = String::from_utf16(&block).expect("the block is UTF-16");
         assert_eq!(text, "=C:=C:\\work\0Name=a=b\0\0");
+
+        // Read back, a name is split after its first character at the first `=`.
+        let read = ChildEnv::from_block(&block).expect("the block reads back");
+        assert_eq!(read.get(OsStr::new("=C:")), Some(OsStr::new(r"C:\work")));
+        assert_eq!(read.get(OsStr::new("Name")), Some(OsStr::new("a=b")));
+        assert_eq!(
+            read.to_block().expect("both entries are still valid"),
+            block,
+            "exactly the two entries are read back"
+        );
+    }
+
+    // The base a notice's child falls back to still gets the operations: a
+    // named instance must not start as the default one, nor with another
+    // instance's store.
+    #[test]
+    fn composing_applies_the_operations_on_either_base_and_returns_why_it_fell_back() {
+        use crate::gui_presence::EnvFallback;
+        use crate::pty::EnvOp;
+
+        let ops = [
+            EnvOp::Set("YAGURA_INSTANCE".into(), "tmp-named".into()),
+            EnvOp::Remove("YAGURA_STORE_DB".into()),
+        ];
+        let base = |only: &str| {
+            let mut env = env_with(only, "1");
+            env.set("yagura_instance".into(), "other".into());
+            env.set("YAGURA_STORE_DB".into(), r"C:\other\yagura.db".into());
+            env
+        };
+
+        let (env, fell_back) = ChildEnv::compose(
+            Err(EnvFallback::new("CreateEnvironmentBlock", Some(1312))),
+            || base("FALLBACK_ONLY"),
+            &ops,
+        );
+        assert_eq!(env.get(OsStr::new("FALLBACK_ONLY")), Some(OsStr::new("1")));
+        assert_eq!(
+            env.get(OsStr::new("YAGURA_INSTANCE")),
+            Some(OsStr::new("tmp-named"))
+        );
+        assert_eq!(env.get(OsStr::new("YAGURA_STORE_DB")), None);
+        let fell_back = fell_back.expect("the fallback is returned with why");
+        assert_eq!(fell_back.call(), "CreateEnvironmentBlock");
+        assert_eq!(fell_back.os_error(), Some(1312));
+
+        let (env, fell_back) =
+            ChildEnv::compose(Ok(base("MADE_ONLY")), || base("FALLBACK_ONLY"), &ops);
+        assert_eq!(env.get(OsStr::new("MADE_ONLY")), Some(OsStr::new("1")));
+        assert_eq!(env.get(OsStr::new("FALLBACK_ONLY")), None);
+        assert_eq!(
+            env.get(OsStr::new("YAGURA_INSTANCE")),
+            Some(OsStr::new("tmp-named"))
+        );
+        assert_eq!(env.get(OsStr::new("YAGURA_STORE_DB")), None);
+        assert!(fell_back.is_none(), "a made environment did not fall back");
     }
 
     // `CreateProcessW` drops trailing dots, so `x.cmd.` would start `x.cmd`

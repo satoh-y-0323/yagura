@@ -20,7 +20,7 @@ use super::command_line::{self, ChildEnv, win32_error_to_io};
 use super::spawn::{Io, SpawnSpec, anonymous_pipe, spawn_in_job};
 use crate::ReapGate;
 use crate::bundled_conpty;
-use crate::pty::{EnvOp, PtyCommand, PtySize, PtySpawn, PtySpawnError};
+use crate::pty::{PtyCommand, PtySize, PtySpawn, PtySpawnError};
 
 /// File name of the bundled pseudoconsole library.
 const CONPTY_DLL: &str = "conpty.dll";
@@ -281,12 +281,7 @@ pub(crate) fn spawn(command: &PtyCommand, size: PtySize) -> Result<PtySpawn, Pty
     let spawn_error = PtySpawnError::Spawn;
 
     let mut env = ChildEnv::window_base();
-    for op in &command.env {
-        match op {
-            EnvOp::Set(name, value) => env.set(name.clone(), value.clone()),
-            EnvOp::Remove(name) => env.remove(name),
-        }
-    }
+    env.apply(&command.env);
     let cwd = command_line::window_cwd(command.cwd.as_deref(), &env);
     let size = coord(size).map_err(spawn_error)?;
 

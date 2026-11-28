@@ -213,3 +213,83 @@ fn an_unreadable_extra_has_no_target() {
         assert_eq!(DesktopNoticeTarget::from_extra(&extra), None, "{extra:?}");
     }
 }
+
+// The launch string a Windows notice carries is handed back by COM from any
+// caller allowed to activate it, so `parse` is the gate it passes before it
+// leads anywhere.
+#[cfg(windows)]
+mod desktop_notice_launch {
+    use yagura_gui::attention::{DesktopNoticeLaunch, DesktopNoticeTarget};
+    use yagura_os::desktop_notice::MAX_NOTICE_LAUNCH_BYTES;
+
+    use super::{permission, window};
+
+    fn launch(instance: Option<&str>, target: DesktopNoticeTarget) -> DesktopNoticeLaunch {
+        DesktopNoticeLaunch {
+            instance: instance.map(str::to_owned),
+            target,
+        }
+    }
+
+    /// A launch whose written form is exactly `bytes` long, padded in the window id.
+    fn launch_of_length(bytes: usize) -> String {
+        let written_without_id = launch(Some("dev"), window("")).to_launch().len();
+        let padded = launch(Some("dev"), window(&"w".repeat(bytes - written_without_id)));
+        let written = padded.to_launch();
+        assert_eq!(
+            written.len(),
+            bytes,
+            "the padding must reach the length exactly"
+        );
+        written
+    }
+
+    #[test]
+    fn a_launch_reads_back_as_the_value_it_was_written_from() {
+        let launches = [
+            launch(None, window("w-1")),
+            launch(Some("dev"), window("w-1")),
+            launch(None, permission("external")),
+            launch(Some("tmp-a"), permission("w-2")),
+        ];
+        for written in launches {
+            assert_eq!(
+                DesktopNoticeLaunch::parse(&written.to_launch()),
+                Some(written.clone()),
+                "{written:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_launch_at_the_limit_is_read_and_one_byte_past_it_is_refused() {
+        let at_limit = launch_of_length(MAX_NOTICE_LAUNCH_BYTES);
+        assert!(DesktopNoticeLaunch::parse(&at_limit).is_some());
+
+        let past_limit = launch_of_length(MAX_NOTICE_LAUNCH_BYTES + 1);
+        assert_eq!(DesktopNoticeLaunch::parse(&past_limit), None);
+    }
+
+    #[test]
+    fn a_launch_in_any_other_shape_is_refused() {
+        let accepted = r#"{"instance":"dev","target":{"kind":"window","window_id":"w-1"}}"#;
+        assert_eq!(
+            DesktopNoticeLaunch::parse(accepted),
+            Some(launch(Some("dev"), window("w-1"))),
+            "the shape every refusal below changes one thing of"
+        );
+
+        let refused = [
+            "",
+            "w-1",
+            r#"{"instance":"dev","target":{"kind":"window","window_id":"w-1"},"extra":1}"#,
+            r#"{"instance":"dev","target":{"kind":"window","window_id":"w-1","extra":1}}"#,
+            r#"{"instance":"dev","target":{"kind":"permission","requester":"w-1","window_id":"w-1"}}"#,
+            r#"{"instance":"Not Valid!","target":{"kind":"window","window_id":"w-1"}}"#,
+            r#"{"instance":"dev","target":{"kind":"room","window_id":"w-1"}}"#,
+        ];
+        for value in refused {
+            assert_eq!(DesktopNoticeLaunch::parse(value), None, "{value}");
+        }
+    }
+}

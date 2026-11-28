@@ -69,10 +69,15 @@ fn say(text: impl Display) {
 ///
 /// `answer`: finish at once. `silent`: keep the completion mark for ever.
 /// `refuse-once`: the first cannot be sent, every later one finishes at once.
+/// Each raise also says the request it came with.
 fn raise_fn(behavior: String, calls: Arc<AtomicUsize>) -> RaiseFn {
-    Box::new(move |done: RaiseDone| {
+    Box::new(move |done: RaiseDone, request: Option<String>| {
         let n = calls.fetch_add(1, Ordering::SeqCst) + 1;
         say(format!("raise-begin {n}"));
+        match request {
+            None => say("raise-request none"),
+            Some(request) => say(format!("raise-request some {request}")),
+        }
         match behavior.as_str() {
             "answer" => {
                 drop(done);
@@ -261,18 +266,31 @@ impl Start {
     /// Starts the GUI of `place`. `attach` is `now`, `never` or `line` (when
     /// the parent sends `attach`); `raise` is one of the behaviors of `raise_fn`.
     fn new(place: &Place, name: &str, attach: &str, raise: &str) -> Self {
+        Self::spawn(
+            place,
+            name,
+            &libtest_name(module_path!(), CHILD),
+            &[
+                (ENV_INSTANCE, place.id.as_str()),
+                (ENV_ATTACH, attach),
+                (ENV_RAISE, raise),
+            ],
+        )
+    }
+
+    /// Runs the fixture `test` (its libtest name) as a child of `place`,
+    /// named `name`, with `vars` added to its environment.
+    fn spawn(place: &Place, name: &str, test: &str, vars: &[(&str, &str)]) -> Self {
         let mut command = Command::new(std::env::current_exe().expect("the test binary's path"));
         command
             .args([
-                libtest_name(module_path!(), CHILD).as_str(),
+                test,
                 "--exact",
                 "--ignored",
                 "--nocapture",
                 "--test-threads=1",
             ])
-            .env(ENV_INSTANCE, &place.id)
-            .env(ENV_ATTACH, attach)
-            .env(ENV_RAISE, raise)
+            .envs(vars.iter().copied())
             .env(ENV_NAME, name)
             .env(ENV_LOG, place.log())
             .stdin(Stdio::piped())
@@ -440,7 +458,10 @@ fn said_before(log: &str, first: &str, second: &str) -> bool {
 // The scenarios that do not depend on the operating system
 // ---------------------------------------------------------------------
 
-/// A holder that attached is delivered the second start, and raises once.
+/// A holder that attached is delivered the second start, and raises once with
+/// no request. On Windows a request handed over reaches the holder's raise as
+/// it was written, one over the limit is refused before it is sent, and with
+/// no holder nothing is held for the next start.
 #[test]
 fn a_second_start_is_delivered_and_the_holder_raises_exactly_once() {
     let place = Place::new();
@@ -449,9 +470,42 @@ fn a_second_start_is_delivered_and_the_holder_raises_exactly_once() {
     let mut second = Start::new(&place, "S", "never", "answer");
     assert_eq!(second.outcome(), "delivered", "{:?}", second.seen);
     assert!(second.finish().success(), "a delivered start exits with 0");
+    assert_eq!(holder.wait_for("raise-request"), "raise-request none");
     holder.say("count");
     assert_eq!(holder.wait_for("count"), "count 1");
     assert!(holder.alive(), "the holder keeps running");
+
+    #[cfg(windows)]
+    {
+        use yagura_os::gui_presence::{HandOver, MAX_GUI_REQUEST_BYTES, hand_over};
+
+        for request in [
+            windows_scenes::REQUEST.to_owned(),
+            "x".repeat(MAX_GUI_REQUEST_BYTES),
+        ] {
+            let handed = hand_over(&place.namespace(), &request);
+            assert!(matches!(handed, HandOver::Delivered), "{handed:?}");
+            assert_eq!(
+                holder.wait_for("raise-request"),
+                format!("raise-request some {request}")
+            );
+        }
+        let over = "x".repeat(MAX_GUI_REQUEST_BYTES + 1);
+        let handed = hand_over(&place.namespace(), &over);
+        assert!(matches!(handed, HandOver::Refused), "{handed:?}");
+        holder.say("count");
+        assert_eq!(
+            holder.wait_for("count"),
+            "count 3",
+            "a refused request never reaches the raise"
+        );
+
+        let empty = place.sibling();
+        let handed = hand_over(&empty.namespace(), windows_scenes::REQUEST);
+        assert!(matches!(handed, HandOver::Absent), "{handed:?}");
+        let mut next = Start::new(&empty, "N", "never", "answer");
+        assert_eq!(next.outcome(), "holder", "{:?}", next.seen);
+    }
 }
 
 /// Until the holder attaches there is nothing to raise, so the second start
@@ -937,7 +991,476 @@ mod window_thread {
 
 #[cfg(windows)]
 mod windows_scenes {
-    use super::{Place, Start};
+    use std::collections::BTreeSet;
+    use std::ffi::{OsStr, OsString};
+    use std::os::windows::ffi::OsStringExt as _;
+
+    use windows::Win32::Foundation::{CloseHandle, FALSE, HANDLE};
+    use windows::Win32::Security::{TOKEN_DUPLICATE, TOKEN_IMPERSONATE, TOKEN_QUERY};
+    use windows::Win32::System::Environment::{CreateEnvironmentBlock, DestroyEnvironmentBlock};
+    use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+    use yagura_os::gui_presence::{
+        AwaitReport, ChildOutcome, HandOver, HandOverOutcome, HoldReport, HoldReporter,
+        ReportingEnv, TryHold, hand_over_or_start, spawn_reporting, try_hold,
+    };
+    use yagura_os::pty::EnvOp;
+    use yagura_os::{OsError, resolve_instance_from};
+    use yagura_test_support::process::libtest_name;
+
+    use super::{ENV_INSTANCE, ENV_LOG, ENV_NAME, Place, Start, say};
+
+    /// A request as the receiver of a notice click hands it over: JSON with
+    /// spaces, quotes and text outside ASCII.
+    pub(super) const REQUEST: &str =
+        r#"{"instance":"tmp-x","target":{"kind":"window","window_id":"w 1"}} 窓"#;
+
+    // ---------------------------------------------------------------------
+    // Handing a request over, or starting a child that holds
+    // ---------------------------------------------------------------------
+
+    /// A child that reports `outcome` as soon as it is waited for.
+    struct Reported(ChildOutcome);
+
+    impl AwaitReport for Reported {
+        fn wait(self: Box<Self>) -> ChildOutcome {
+            self.0
+        }
+    }
+
+    fn reported(outcome: ChildOutcome) -> Result<Box<dyn AwaitReport>, OsError> {
+        Ok(Box::new(Reported(outcome)))
+    }
+
+    /// A start of a child beside a running holder neither holds nor asks it;
+    /// a request is handed straight to the holder and no child is started.
+    #[test]
+    fn beside_a_holder_the_child_asks_nothing_and_the_request_goes_to_the_holder() {
+        let place = Place::new();
+        let mut holder = Start::holds(&place, "H", "now", "answer");
+        holder.wait_for("attached");
+
+        match try_hold(&place.namespace()) {
+            TryHold::HeldElsewhere => {}
+            TryHold::Held(_) => panic!("held the presence beside a running holder"),
+            TryHold::Unavailable(error) => panic!("try_hold was unavailable: {error}"),
+        }
+        holder.say("count");
+        assert_eq!(
+            holder.wait_for("count"),
+            "count 0",
+            "try_hold asked the holder"
+        );
+
+        let mut starts = 0;
+        let outcome = hand_over_or_start(&place.namespace(), REQUEST, true, || {
+            starts += 1;
+            reported(ChildOutcome::Shown { held: true })
+        });
+        assert!(
+            matches!(outcome, HandOverOutcome::HandedOver(HandOver::Delivered)),
+            "{outcome:?}"
+        );
+        assert_eq!(starts, 0, "a child was started beside a holder");
+        assert_eq!(
+            holder.wait_for("raise-request"),
+            format!("raise-request some {REQUEST}")
+        );
+    }
+
+    /// With no holder a child is started once, and only where it may be.
+    #[test]
+    fn without_a_holder_a_child_is_started_once_and_only_when_it_may_be() {
+        let place = Place::new();
+        let mut starts = 0;
+        let outcome = hand_over_or_start(&place.namespace(), REQUEST, false, || {
+            starts += 1;
+            reported(ChildOutcome::Shown { held: true })
+        });
+        assert!(
+            matches!(outcome, HandOverOutcome::NotStarted),
+            "{outcome:?}"
+        );
+        assert_eq!(starts, 0, "a child was started where none may be");
+
+        let mut starts = 0;
+        let outcome = hand_over_or_start(&place.namespace(), REQUEST, true, || {
+            starts += 1;
+            reported(ChildOutcome::Shown { held: true })
+        });
+        assert!(
+            matches!(
+                outcome,
+                HandOverOutcome::Started(ChildOutcome::Shown { held: true })
+            ),
+            "{outcome:?}"
+        );
+        assert_eq!(starts, 1);
+    }
+
+    /// A holder that appears while the child starts makes the child report
+    /// it; the request is then handed to that holder as it was written.
+    #[test]
+    fn a_holder_that_appears_while_the_child_starts_is_handed_the_request() {
+        let place = Place::new();
+        let mut appeared = None;
+        let mut starts = 0;
+        let outcome = hand_over_or_start(&place.namespace(), REQUEST, true, || {
+            starts += 1;
+            let mut holder = Start::holds(&place, "H", "now", "answer");
+            holder.wait_for("attached");
+            appeared = Some(holder);
+            reported(ChildOutcome::HeldElsewhere)
+        });
+        assert!(
+            matches!(outcome, HandOverOutcome::HandedOver(HandOver::Delivered)),
+            "{outcome:?}"
+        );
+        assert_eq!(starts, 1);
+        let mut holder = appeared.expect("the holder was started");
+        assert_eq!(
+            holder.wait_for("raise-request"),
+            format!("raise-request some {REQUEST}")
+        );
+    }
+
+    /// A child that ends without reporting, or that cannot be made, is not
+    /// started again: a program that cannot come up is not started for ever.
+    #[test]
+    fn a_child_that_ends_unreported_or_cannot_be_made_is_not_started_again() {
+        let place = Place::new();
+        let mut starts = 0;
+        let outcome = hand_over_or_start(&place.namespace(), REQUEST, true, || {
+            starts += 1;
+            reported(if starts == 1 {
+                ChildOutcome::EndedWithoutReport
+            } else {
+                ChildOutcome::Shown { held: true }
+            })
+        });
+        assert!(
+            matches!(
+                outcome,
+                HandOverOutcome::Started(ChildOutcome::EndedWithoutReport)
+            ),
+            "{outcome:?}"
+        );
+        assert_eq!(starts, 1);
+
+        let mut starts = 0;
+        let outcome = hand_over_or_start(&place.namespace(), REQUEST, true, || {
+            starts += 1;
+            if starts == 1 {
+                Err(OsError::Io(std::io::Error::other(
+                    "the child cannot be made",
+                )))
+            } else {
+                reported(ChildOutcome::Shown { held: true })
+            }
+        });
+        assert!(
+            matches!(outcome, HandOverOutcome::StartFailed(_)),
+            "{outcome:?}"
+        );
+        assert_eq!(starts, 1);
+    }
+
+    // ---------------------------------------------------------------------
+    // The reporting child, started for real: A starts B as a notice click does
+    // ---------------------------------------------------------------------
+
+    const SPAWNER: &str = "reporting_spawner";
+    const REPORTING_CHILD: &str = "reporting_child";
+    /// What A has B do: `shown` (hold, then report shown) or `quiet` (end
+    /// without reporting).
+    const ENV_SPAWN_ROLE: &str = "YAGURA_GUI_PRESENCE_SPAWN_ROLE";
+    const ENV_REPORT_ROLE: &str = "YAGURA_GUI_PRESENCE_REPORT_ROLE";
+    /// Given to A alone, never through A's operations.
+    const ENV_SPAWNER_ONLY: &str = "YAGURA_GUI_PRESENCE_SPAWNER_ONLY";
+    const ENV_SET_PROBE: &str = "YAGURA_GUI_PRESENCE_SET_PROBE";
+    const SET_PROBE_VALUE: &str = "set by the spawner";
+    /// The names A's operations touch, joined by `;`.
+    const ENV_EXCLUDE: &str = "YAGURA_GUI_PRESENCE_EXCLUDE";
+    /// Removed as the notice child's start removes it.
+    const STORE_DB: &str = "YAGURA_STORE_DB";
+
+    /// A: builds B's environment as a notice click does and starts B with
+    /// `spawn_reporting`, then says how B's report ended. Does nothing unless
+    /// a parent test set its environment.
+    #[test]
+    #[ignore = "the process that starts a reporting child"]
+    fn reporting_spawner() {
+        let Some(role) = std::env::var_os(ENV_SPAWN_ROLE) else {
+            return;
+        };
+        let instance = std::env::var_os(ENV_INSTANCE).expect("the instance id");
+        let log = std::env::var_os(ENV_LOG).expect("the log");
+        let touched = [
+            ENV_REPORT_ROLE,
+            ENV_INSTANCE,
+            ENV_LOG,
+            ENV_NAME,
+            ENV_SET_PROBE,
+            ENV_EXCLUDE,
+            "TEMP",
+            "TMP",
+            STORE_DB,
+        ];
+        let set = |name: &str, value: &OsStr| EnvOp::Set(name.into(), value.to_os_string());
+        let mut ops = vec![
+            set(ENV_REPORT_ROLE, &role),
+            set(ENV_INSTANCE, &instance),
+            set(ENV_LOG, &log),
+            set(ENV_NAME, OsStr::new("B")),
+            set(ENV_SET_PROBE, OsStr::new(SET_PROBE_VALUE)),
+            set(ENV_EXCLUDE, OsStr::new(&touched.join(";"))),
+        ];
+        for name in ["TEMP", "TMP"] {
+            if let Some(value) = std::env::var_os(name) {
+                ops.push(set(name, &value));
+            }
+        }
+        ops.push(EnvOp::Remove(STORE_DB.into()));
+
+        let env = ReportingEnv::new(&ops);
+        match env.fallback() {
+            None => say("base made"),
+            Some(fallback) => say(format!(
+                "base fell-back {} {:?}",
+                fallback.call(),
+                fallback.os_error()
+            )),
+        }
+        say(format!(
+            "var set={} removed={}",
+            if env.var(OsStr::new(ENV_SET_PROBE)) == Some(OsStr::new(SET_PROBE_VALUE)) {
+                "same"
+            } else {
+                "differ"
+            },
+            if env.var(OsStr::new(STORE_DB)).is_none() {
+                "absent"
+            } else {
+                "present"
+            }
+        ));
+
+        let program = std::env::current_exe().expect("the test binary's path");
+        let cwd = program
+            .parent()
+            .expect("the test binary's directory")
+            .to_path_buf();
+        // B's arguments end with `--`, so the argument spawn_reporting appends
+        // is read by libtest as one more filter.
+        let args: Vec<OsString> = [
+            libtest_name(module_path!(), REPORTING_CHILD).as_str(),
+            "--exact",
+            "--ignored",
+            "--nocapture",
+            "--test-threads=1",
+            "--",
+        ]
+        .map(OsString::from)
+        .into();
+        match spawn_reporting(&program, &args, &env, &cwd) {
+            Err(error) => say(format!("outcome spawn-failed {error}")),
+            Ok(child) => say(match child.wait() {
+                ChildOutcome::Shown { held } => format!("outcome shown held={held}"),
+                ChildOutcome::HeldElsewhere => "outcome held-elsewhere".to_owned(),
+                ChildOutcome::EndedWithoutReport => "outcome ended-without-report".to_owned(),
+            }),
+        }
+    }
+
+    /// B: the child `spawn_reporting` started. Writes how its environment
+    /// compares (names only, never values) to the log, then does its role.
+    #[test]
+    #[ignore = "the reporting child"]
+    fn reporting_child() {
+        let Some(role) = std::env::var_os(ENV_REPORT_ROLE) else {
+            return;
+        };
+        let args: Vec<OsString> = std::env::args_os().collect();
+        match role.to_str() {
+            Some("shown") => {
+                say(environment_line());
+                let id = std::env::var_os(ENV_INSTANCE).expect("the instance id");
+                let namespace = resolve_instance_from(Some(&id)).expect("the instance id is valid");
+                let reporter = HoldReporter::from_args(&args).expect("the hold report argument");
+                let presence = try_hold(&namespace);
+                let held = matches!(presence, TryHold::Held(_));
+                reporter.report(HoldReport::Shown { held });
+                drop(presence);
+            }
+            Some("quiet") => {
+                let reporter = HoldReporter::from_args(&args);
+                say(format!("quiet reporter={}", reporter.is_some()));
+            }
+            other => panic!("unknown report role {other:?}"),
+        }
+    }
+
+    /// `env marker=… set=… default=…`: whether the name only A had reached
+    /// B, whether the name A set did, and whether B's environment, without
+    /// the names A's operations touch, is the user's default environment the
+    /// operating system makes for B's own token.
+    fn environment_line() -> String {
+        let exclude: Vec<String> = std::env::var(ENV_EXCLUDE)
+            .unwrap_or_default()
+            .split(';')
+            .map(str::to_owned)
+            .collect();
+        let kept = |entry: &OsString| {
+            let name = entry_name(entry);
+            !exclude
+                .iter()
+                .any(|excluded| excluded.eq_ignore_ascii_case(&name))
+        };
+        let own: BTreeSet<OsString> = std::env::vars_os()
+            .map(|(name, value)| {
+                let mut entry = name;
+                entry.push("=");
+                entry.push(value);
+                entry
+            })
+            .filter(kept)
+            .collect();
+        let default: BTreeSet<OsString> = user_default_entries().into_iter().filter(kept).collect();
+        let mut differ: Vec<String> = own.symmetric_difference(&default).map(entry_name).collect();
+        differ.sort();
+        differ.dedup();
+        let marker = if std::env::var_os(ENV_SPAWNER_ONLY).is_none() {
+            "absent"
+        } else {
+            "present"
+        };
+        let set = if std::env::var_os(ENV_SET_PROBE).as_deref() == Some(OsStr::new(SET_PROBE_VALUE))
+        {
+            "same"
+        } else {
+            "differ"
+        };
+        let default = if differ.is_empty() {
+            "same".to_owned()
+        } else {
+            format!("differ {}", differ.join(","))
+        };
+        format!("env marker={marker} set={set} default={default}")
+    }
+
+    /// The name of a `name=value` entry: up to the first `=` after its first
+    /// character.
+    fn entry_name(entry: &OsString) -> String {
+        let text = entry.to_string_lossy();
+        match text.char_indices().skip(1).find(|&(_, c)| c == '=') {
+            Some((at, _)) => text[..at].to_owned(),
+            None => text.into_owned(),
+        }
+    }
+
+    /// The entries of `CreateEnvironmentBlock(this process's token, FALSE)`,
+    /// read straight from the block the system made.
+    fn user_default_entries() -> Vec<OsString> {
+        let mut token = HANDLE::default();
+        // SAFETY: opens this process's own token into a value this owns; it is
+        // closed below.
+        unsafe {
+            OpenProcessToken(
+                GetCurrentProcess(),
+                TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_IMPERSONATE,
+                &mut token,
+            )
+        }
+        .expect("open this process's token");
+        let mut block: *mut std::ffi::c_void = std::ptr::null_mut();
+        // SAFETY: `block` is a live out-parameter; the block is destroyed below.
+        unsafe { CreateEnvironmentBlock(&mut block, token, FALSE) }
+            .expect("make the user's default environment");
+        let mut entries = Vec::new();
+        // SAFETY: the block is NUL-terminated UTF-16 entries ended by an empty
+        // one, read only up to that end; it is destroyed and the token closed
+        // exactly once afterwards.
+        unsafe {
+            let mut at = block.cast::<u16>().cast_const();
+            loop {
+                let mut len = 0;
+                while *at.add(len) != 0 {
+                    len += 1;
+                }
+                if len == 0 {
+                    break;
+                }
+                entries.push(OsString::from_wide(std::slice::from_raw_parts(at, len)));
+                at = at.add(len + 1);
+            }
+            DestroyEnvironmentBlock(block).expect("destroy the environment block");
+            CloseHandle(token).expect("close the token");
+        }
+        entries
+    }
+
+    /// A child that holds and reports it is shown is waited for to the end,
+    /// and starts in the user's default environment with A's operations on
+    /// it: a name only A had does not reach it, the names A set do.
+    #[test]
+    fn a_reporting_child_that_shows_is_shown_and_starts_in_the_users_default_environment() {
+        let place = Place::new();
+        let mut spawner = Start::spawn(
+            &place,
+            "A",
+            &libtest_name(module_path!(), SPAWNER),
+            &[
+                (ENV_SPAWN_ROLE, "shown"),
+                (ENV_SPAWNER_ONLY, "1"),
+                (ENV_INSTANCE, place.id.as_str()),
+            ],
+        );
+        assert_eq!(
+            spawner.wait_for("var "),
+            "var set=same removed=absent",
+            "{:?}",
+            spawner.seen
+        );
+        assert_eq!(
+            spawner.wait_for("outcome "),
+            "outcome shown held=true",
+            "{:?}",
+            spawner.seen
+        );
+        assert!(spawner.finish().success(), "{:?}", spawner.seen);
+        let log = place.read_log();
+        let environment = log
+            .lines()
+            .find(|line| line.starts_with("B env "))
+            .unwrap_or_else(|| panic!("B said nothing of its environment: {log}"));
+        assert_eq!(
+            environment, "B env marker=absent set=same default=same",
+            "{log}"
+        );
+    }
+
+    /// A child that ends without reporting ends the wait all the same.
+    #[test]
+    fn a_reporting_child_that_ends_without_reporting_ends_the_wait() {
+        let place = Place::new();
+        let mut spawner = Start::spawn(
+            &place,
+            "A",
+            &libtest_name(module_path!(), SPAWNER),
+            &[(ENV_SPAWN_ROLE, "quiet"), (ENV_INSTANCE, place.id.as_str())],
+        );
+        assert_eq!(
+            spawner.wait_for("outcome "),
+            "outcome ended-without-report",
+            "{:?}",
+            spawner.seen
+        );
+        assert!(spawner.finish().success(), "{:?}", spawner.seen);
+        let log = place.read_log();
+        assert!(
+            log.lines().any(|line| line == "B quiet reporter=true"),
+            "B did not run as the fixture with its report argument: {log}"
+        );
+    }
 
     /// A holder whose window thread alone has ended, with the holder's
     /// process still running, frees the start that waits on its raise: the

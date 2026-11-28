@@ -5,22 +5,52 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg(windows)]
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use anyhow::Context;
 use tauri::{App, Manager, RunEvent, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_notification::NotificationExt;
+#[cfg(windows)]
+use yagura_os::InstanceNamespace;
+#[cfg(windows)]
+use yagura_os::desktop_notice::{
+    NOTICE_ACTIVATOR_CLSID, NoticeActivator, NoticeHandler, NoticeRoute, NoticeRouteFacts,
+};
 use yagura_os::gui_presence::{self, GuiPresenceOutcome};
+#[cfg(windows)]
+use yagura_os::gui_presence::{HoldReport, HoldReporter, TryHold};
 
 use yagura_gui::attention::{AttentionState, DesktopNoticeGate, MAIN_WINDOW_LABEL};
+#[cfg(windows)]
+use yagura_gui::attention::{DesktopNoticeLaunch, DesktopNoticeTarget};
 use yagura_gui::connection_pool::ConnectionPool;
-use yagura_gui::foreground;
+#[cfg(windows)]
+use yagura_gui::foreground::GuiEnd;
+use yagura_gui::foreground::{self, PendingDesktopNotice};
+#[cfg(windows)]
+use yagura_gui::instance::InstanceResolution;
 use yagura_gui::instance::{self, StartupContext};
+#[cfg(windows)]
+use yagura_gui::single_gui::GuiPresenceStatus;
 use yagura_gui::single_gui::{self, SingleGui};
 use yagura_gui::{commands, config_paths, daemon_supervisor, window_list_poll};
 
 fn main() -> anyhow::Result<()> {
+    // Read before anything else: COM waits for the activator to register,
+    // and a reporter's handles must not reach another child.
+    #[cfg(windows)]
+    let mut notice_child = match read_start() {
+        Start::NoticeActivator => {
+            run_notice_activator();
+            return Ok(());
+        }
+        Start::ForNotice(child) => Some(child),
+        Start::Plain => None,
+    };
+
     // The only place this process reads `YAGURA_INSTANCE` / `YAGURA_STORE_DB`
     // / the configuration and data base directories: every command and
     // background task reaches the result through the managed `StartupContext`
@@ -43,17 +73,33 @@ fn main() -> anyhow::Result<()> {
     // starts on Tauri's runtime, the one the application's tasks use.
     let single_gui = match startup.resolution() {
         Ok(namespace) => {
-            match gui_presence::claim(namespace, tauri::async_runtime::handle().inner()) {
-                GuiPresenceOutcome::Holder(presence) => SingleGui::holder(presence),
-                GuiPresenceOutcome::Delivered => return Ok(()),
-                GuiPresenceOutcome::Unavailable(error) => {
-                    eprintln!("this GUI runs without its instance's GUI presence: {error}");
-                    SingleGui::unavailable(&error)
-                }
+            #[cfg(windows)]
+            let decided = match notice_child.as_mut() {
+                Some(child) => hold_for_notice(namespace, child),
+                None => claim_presence(namespace),
+            };
+            #[cfg(not(windows))]
+            let decided = claim_presence(namespace);
+            match decided {
+                Some(single_gui) => single_gui,
+                None => return Ok(()),
             }
         }
         Err(_) => SingleGui::without_instance(),
     };
+    #[cfg(windows)]
+    let pending = PendingDesktopNotice::new(
+        notice_child
+            .as_mut()
+            .and_then(|child| notice_target(child.launch.take(), startup.resolution())),
+    );
+    #[cfg(not(windows))]
+    let pending = PendingDesktopNotice::default();
+    #[cfg(windows)]
+    let gui_end = Arc::new(GuiEnd::default());
+    #[cfg(windows)]
+    let exit_end = Arc::clone(&gui_end);
+    let own_namespace = startup.resolution().as_ref().ok().cloned();
 
     // Skipping these (and the window-list poll) on a resolution failure is an
     // optimization against pointless writes and background work for an
@@ -87,12 +133,18 @@ fn main() -> anyhow::Result<()> {
         .manage(pool)
         .manage(single_gui)
         .manage(Mutex::new(DesktopNoticeGate::new()))
+        .manage(pending)
         .on_window_event(|window, event| {
             if window.label() == MAIN_WINDOW_LABEL && matches!(event, WindowEvent::Focused(true)) {
                 commands::main_window_returned_to_front(window.app_handle());
             }
         })
         .setup(move |app| {
+            // Decided once, before any notice can be shown.
+            #[cfg(windows)]
+            let route = notice_route(app);
+            #[cfg(windows)]
+            app.manage(route);
             create_main_window(app, &webview_store)?;
             // Registered once: the plugin keeps Rust handlers across page
             // loads and calls every one registered.
@@ -105,7 +157,21 @@ fn main() -> anyhow::Result<()> {
             }
             // Requests that came before the window existed are answered now.
             app.state::<SingleGui>()
-                .attach(single_gui::raise_on_main_thread(app.handle().clone()));
+                .attach(single_gui::raise_on_main_thread(
+                    app.handle().clone(),
+                    own_namespace.clone(),
+                ));
+            #[cfg(windows)]
+            {
+                if let Some(child) = notice_child.take() {
+                    report_shown(app, child);
+                }
+                let activator = own_namespace
+                    .as_ref()
+                    .filter(|_| route == NoticeRoute::Com)
+                    .and_then(|own| register_activator(app, own, &gui_end));
+                app.manage(Mutex::new(activator));
+            }
 
             if acts_as_instance {
                 tauri::async_runtime::spawn(window_list_poll::run_window_list_poll(
@@ -224,15 +290,29 @@ fn main() -> anyhow::Result<()> {
             commands::get_daemon_compatibility,
             commands::set_attention_summary,
             commands::show_desktop_notice,
+            commands::take_pending_desktop_notice,
             commands::set_main_window_min_size
         ])
         .build(tauri::generate_context!())
         .context("failed to build the yagura GUI")?;
 
-    app.run(|app, event| match event {
+    app.run(move |app, event| match event {
         // The only event that says the event loop ends; the process exits
-        // right after, so the presence is given up without waiting.
+        // right after, so nothing here waits: not the presence, and not the
+        // activator, whose clicks may be waiting for this thread.
         RunEvent::Exit => {
+            #[cfg(windows)]
+            {
+                exit_end.end();
+                if let Some(activator) = app.try_state::<Mutex<Option<NoticeActivator>>>()
+                    && let Some(activator) = activator
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .take()
+                {
+                    activator.end();
+                }
+            }
             if let Some(single_gui) = app.try_state::<SingleGui>() {
                 single_gui.end();
             }
@@ -243,6 +323,175 @@ fn main() -> anyhow::Result<()> {
         _ => {}
     });
     Ok(())
+}
+
+/// Claims the GUI presence of `namespace`: the state of the GUI that goes on,
+/// or `None` when another GUI of the instance was asked to come forward and
+/// this start ends.
+fn claim_presence(namespace: &yagura_os::InstanceNamespace) -> Option<SingleGui> {
+    match gui_presence::claim(namespace, tauri::async_runtime::handle().inner()) {
+        GuiPresenceOutcome::Holder(presence) => Some(SingleGui::holder(presence)),
+        GuiPresenceOutcome::Delivered => None,
+        GuiPresenceOutcome::Unavailable(error) => {
+            eprintln!("this GUI runs without its instance's GUI presence: {error}");
+            Some(SingleGui::unavailable(&error))
+        }
+    }
+}
+
+/// How this process was started.
+#[cfg(windows)]
+enum Start {
+    /// By COM, to serve the desktop notice activator.
+    NoticeActivator,
+    /// By a process that received a click, to show the notice's target.
+    ForNotice(NoticeChild),
+    /// Any other way.
+    Plain,
+}
+
+/// A GUI started to show a clicked notice's target.
+#[cfg(windows)]
+struct NoticeChild {
+    /// How it reports to the process that started it, if that passed one.
+    reporter: Option<HoldReporter>,
+    /// The launch it was given, until it is read.
+    launch: Option<String>,
+}
+
+#[cfg(windows)]
+fn read_start() -> Start {
+    let mut args: Vec<OsString> = std::env::args_os().collect();
+    match args.get(1).and_then(|arg| arg.to_str()) {
+        Some(foreground::NOTICE_ACTIVATOR_ARG) => Start::NoticeActivator,
+        Some(foreground::OPEN_DESKTOP_NOTICE_ARG) => {
+            let reporter = HoldReporter::from_args(&args);
+            if reporter.is_some() {
+                args.pop();
+            }
+            let launch = match args.as_slice() {
+                [_, _, launch] => launch.to_str().map(str::to_owned),
+                _ => None,
+            };
+            Start::ForNotice(NoticeChild { reporter, launch })
+        }
+        _ => Start::Plain,
+    }
+}
+
+/// Holds the presence of `namespace` for a GUI started for a notice, which
+/// never asks a holder to come forward: the process that started it hands
+/// the target to that holder itself. `None` when another GUI holds it and
+/// this start ends.
+#[cfg(windows)]
+fn hold_for_notice(namespace: &InstanceNamespace, child: &mut NoticeChild) -> Option<SingleGui> {
+    match gui_presence::try_hold(namespace) {
+        TryHold::Held(presence) => Some(SingleGui::holder(presence)),
+        TryHold::HeldElsewhere => {
+            if let Some(reporter) = child.reporter.take() {
+                reporter.report(HoldReport::HeldElsewhere);
+            }
+            None
+        }
+        TryHold::Unavailable(error) => {
+            eprintln!("this GUI runs without its instance's GUI presence: {error}");
+            Some(SingleGui::unavailable(&error))
+        }
+    }
+}
+
+/// The target of the launch a GUI was started with, when it is a notice of
+/// the instance this process resolved from its environment.
+#[cfg(windows)]
+fn notice_target(
+    launch: Option<String>,
+    resolution: &InstanceResolution,
+) -> Option<DesktopNoticeTarget> {
+    let launch = launch.as_deref().and_then(DesktopNoticeLaunch::parse);
+    match (launch, resolution) {
+        (Some(launch), Ok(namespace)) if launch.instance.as_deref() == namespace.id() => {
+            Some(launch.target)
+        }
+        _ => {
+            eprintln!("this GUI was started for a desktop notice it cannot follow; it opens as is");
+            None
+        }
+    }
+}
+
+/// Shows the main window of a GUI started for a notice in front, then tells
+/// the process that started it, whose click waits for that.
+#[cfg(windows)]
+fn report_shown(app: &App, child: NoticeChild) {
+    foreground::bring_main_forward(app.handle(), None);
+    let held = app.state::<SingleGui>().status() == Some(GuiPresenceStatus::Holder);
+    let in_front = foreground::main_window_in_front(app.handle());
+    eprintln!(
+        "this GUI started for a desktop notice is shown (held: {held}, in front: {in_front})"
+    );
+    if let Some(reporter) = child.reporter {
+        reporter.report(HoldReport::Shown { held });
+    }
+}
+
+/// The route of this GUI's notices, from the registration the installer
+/// made for the Start menu shortcut named after the product.
+#[cfg(windows)]
+fn notice_route(app: &App) -> NoticeRoute {
+    let product = app
+        .config()
+        .product_name
+        .clone()
+        .unwrap_or_else(|| app.package_info().name.clone());
+    let route = match NoticeRouteFacts::read(&product) {
+        Ok(facts) => NoticeRoute::decide(&facts),
+        Err(error) => {
+            eprintln!("failed to read how desktop notices are registered: {error}");
+            NoticeRoute::PowerShellInProcess
+        }
+    };
+    eprintln!("desktop notices take the {route:?} route");
+    route
+}
+
+/// Registers the activator that receives clicks on this GUI's notices, for a
+/// GUI that holds the presence of `own`.
+#[cfg(windows)]
+fn register_activator(
+    app: &App,
+    own: &InstanceNamespace,
+    end: &Arc<GuiEnd>,
+) -> Option<NoticeActivator> {
+    if app.state::<SingleGui>().status() != Some(GuiPresenceStatus::Holder) {
+        return None;
+    }
+    let handle = app.handle().clone();
+    let own = own.clone();
+    let end = Arc::clone(end);
+    let handler: NoticeHandler = Arc::new(move |invoked_args: &str| {
+        foreground::on_notice_activated(&handle, &own, &end, invoked_args);
+    });
+    match NoticeActivator::register(&NOTICE_ACTIVATOR_CLSID, handler) {
+        Ok(activator) => Some(activator),
+        Err(error) => {
+            eprintln!("failed to register the desktop notice activator: {error}");
+            None
+        }
+    }
+}
+
+/// Serves the activator in a process COM started for a click, handing each
+/// click to its instance's GUI, until COM releases it. Never becomes a GUI.
+#[cfg(windows)]
+fn run_notice_activator() {
+    let handler: NoticeHandler = Arc::new(|invoked_args: &str| {
+        foreground::hand_notice_on(invoked_args);
+    });
+    if let Err(error) =
+        NoticeActivator::serve_until_released(&NOTICE_ACTIVATOR_CLSID, handler, || {})
+    {
+        eprintln!("the desktop notice activator did not serve: {error}");
+    }
 }
 
 /// The attention state with the title stem read at run time from the main

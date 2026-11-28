@@ -254,7 +254,7 @@ impl Requests {
         }
         self.last_request += 1;
         let starts = std::mem::take(&mut self.waiting);
-        if raise(inbox.raise_done(self.last_request)) {
+        if raise(inbox.raise_done(self.last_request), None) {
             self.in_flight = Some((self.last_request, starts));
         } else {
             // Only these starts are told; one accepted later is answered by

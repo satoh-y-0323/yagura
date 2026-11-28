@@ -11,6 +11,7 @@
 mod child;
 mod command_line;
 pub(crate) mod conpty;
+pub(crate) mod desktop_notice;
 mod endpoint_lock;
 pub(crate) mod gui_presence;
 mod job;
@@ -619,10 +620,8 @@ fn sid_to_string(sid: PSID) -> Result<String, OsError> {
 /// (`peer_id`) go through it, which is why it takes the process handle as an
 /// argument instead of assuming the current one.
 fn token_user_buffer(process: HANDLE, token_error: &'static str) -> Result<Vec<u64>, OsError> {
-    // SAFETY: `process` is a valid process handle owned by the caller. The
-    // token handle opened here is closed before returning on every path, and
-    // the two GetTokenInformation calls follow the documented
-    // probe-size-then-fill protocol with a buffer of the reported size.
+    // SAFETY: `process` is a valid process handle owned by the caller, and
+    // the token handle opened here is closed before returning on every path.
     unsafe {
         let mut token_handle = HANDLE::default();
         OpenProcessToken(
@@ -631,24 +630,36 @@ fn token_user_buffer(process: HANDLE, token_error: &'static str) -> Result<Vec<u
             &mut token_handle,
         )
         .map_err(|_| security_failure(token_error))?;
+        let buffer = token_information(token_handle, TokenUser)
+            .map_err(|_| security_failure("failed to get token SID"));
+        let _ = CloseHandle(token_handle);
+        buffer
+    }
+}
 
-        let mut size = 0u32;
-        let _ = GetTokenInformation(token_handle, TokenUser, None, 0, &mut size);
-
-        let mut buffer = vec![0u64; (size as usize).div_ceil(mem::size_of::<u64>()).max(1)];
-        let result = GetTokenInformation(
-            token_handle,
-            TokenUser,
+/// Reads one class of information of the open `token` into a `u64`-aligned
+/// buffer, for the same alignment reason as [`token_user_buffer`].
+fn token_information(
+    token: HANDLE,
+    class: windows::Win32::Security::TOKEN_INFORMATION_CLASS,
+) -> Result<Vec<u64>, OsError> {
+    let mut size = 0u32;
+    // SAFETY: `token` is an open token handle the caller keeps; probing with
+    // no buffer only writes the required size.
+    let _ = unsafe { GetTokenInformation(token, class, None, 0, &mut size) };
+    let mut buffer = vec![0u64; (size as usize).div_ceil(mem::size_of::<u64>()).max(1)];
+    // SAFETY: the buffer holds at least `size` bytes, the size just reported.
+    unsafe {
+        GetTokenInformation(
+            token,
+            class,
             Some(buffer.as_mut_ptr().cast()),
             size,
             &mut size,
-        );
-
-        let _ = CloseHandle(token_handle);
-        result.map_err(|_| security_failure("failed to get token SID"))?;
-
-        Ok(buffer)
+        )
     }
+    .map_err(|_| security_failure("failed to read token information"))?;
+    Ok(buffer)
 }
 
 /// Returns the SID embedded in a buffer filled by [`token_user_buffer`].

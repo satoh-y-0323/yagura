@@ -2,7 +2,7 @@
 //! it is given, and, except for the detached daemon, inside a job object from
 //! before its first instruction.
 
-use std::ffi::{OsStr, c_void};
+use std::ffi::{OsStr, OsString, c_void};
 use std::fs::File;
 use std::io;
 use std::mem;
@@ -90,6 +90,7 @@ pub(crate) fn spawn_in_job(spec: SpawnSpec<'_>) -> io::Result<Spawned> {
         cwd: spec.cwd,
         io: &spec.io,
         flags: CREATE_SUSPENDED,
+        inherit: &[],
     })?;
     // SAFETY: CreateProcessW succeeded, so both handles are fresh and owned
     // here alone.
@@ -132,6 +133,7 @@ pub(super) fn spawn_detached(
         cwd: None,
         io: &io,
         flags,
+        inherit: &[],
     })?;
     // SAFETY: CreateProcessW succeeded, so both handles are fresh and owned
     // here alone; each is closed once as its owner drops.
@@ -188,6 +190,7 @@ pub(super) fn spawn_detached_piped(
         cwd,
         io: &io,
         flags,
+        inherit: &[],
     })?;
     // The child's ends are closed here, so the caller sees the end of the
     // output once the child lets go of it.
@@ -206,6 +209,60 @@ pub(super) fn spawn_detached_piped(
         stdin: File::from(stdin_parent),
         stdout: File::from(stdout_parent),
     })
+}
+
+/// Starts `program` with `args` outside any job, in `env` and `cwd`, with the
+/// `NUL` device as its three standard handles and, besides them, exactly the
+/// inheritable handles `inherit`, which are closed here once the child holds
+/// its own copies. Returns the child's process handle.
+///
+/// # Errors
+///
+/// As for resolving the program and building the command line and
+/// environment block, plus the operating system's error when `NUL` cannot be
+/// opened or the process cannot be created.
+pub(super) fn spawn_with_handles(
+    program: &OsStr,
+    args: &[OsString],
+    env: &ChildEnv,
+    cwd: &Path,
+    inherit: Vec<OwnedHandle>,
+) -> io::Result<OwnedHandle> {
+    let block = env.to_block()?;
+    let io = Io::Pipes(StdHandles {
+        stdin: inheritable_null(false)?,
+        stdout: inheritable_null(true)?,
+        stderr: inheritable_null(true)?,
+    });
+    let listed: Vec<HANDLE> = inherit.iter().map(raw).collect();
+    let info = create_process(Creation {
+        program,
+        args,
+        child_path: env.get(OsStr::new("PATH")),
+        env_block: Some(&block),
+        cwd: Some(cwd),
+        io: &io,
+        flags: PROCESS_CREATION_FLAGS(0),
+        inherit: &listed,
+    })?;
+    drop(inherit);
+    // SAFETY: CreateProcessW succeeded, so both handles are fresh and owned
+    // here alone; each gets exactly one owner.
+    let (process, thread) = unsafe {
+        (
+            OwnedHandle::from_raw_handle(info.hProcess.0 as *mut c_void),
+            OwnedHandle::from_raw_handle(info.hThread.0 as *mut c_void),
+        )
+    };
+    drop(thread);
+    Ok(process)
+}
+
+/// An inheritable duplicate of `handle`, which itself stays uninheritable.
+pub(super) fn inheritable_duplicate(handle: &OwnedHandle) -> io::Result<OwnedHandle> {
+    let duplicate = handle.try_clone()?;
+    make_inheritable(&duplicate)?;
+    Ok(duplicate)
 }
 
 /// An inheritable handle for a detached process's standard error: a
@@ -241,10 +298,13 @@ struct Creation<'a, A> {
     io: &'a Io,
     /// Added to the flags `io` itself needs.
     flags: PROCESS_CREATION_FLAGS,
+    /// Inheritable handles the child inherits besides the standard ones of
+    /// [`Io::Pipes`]; a pseudoconsole child inherits none.
+    inherit: &'a [HANDLE],
 }
 
 /// The one `CreateProcessW` of this crate: the child inherits exactly the
-/// handles `io` names, through `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`.
+/// handles `io` and `inherit` name, through `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`.
 // The OS boundary owns this `CreateProcessW`; `clippy.toml` bans it everywhere else.
 #[allow(clippy::disallowed_methods)]
 fn create_process<A: AsRef<OsStr>>(creation: Creation<'_, A>) -> io::Result<PROCESS_INFORMATION> {
@@ -265,8 +325,13 @@ fn create_process<A: AsRef<OsStr>>(creation: Creation<'_, A>) -> io::Result<PROC
                 raw(&handles.stdout),
                 raw(&handles.stderr),
             ];
+            let listed: Vec<HANDLE> = std_handles
+                .iter()
+                .chain(creation.inherit)
+                .copied()
+                .collect();
             (
-                ProcThreadAttributes::handle_list(&std_handles)?,
+                ProcThreadAttributes::handle_list(&listed)?,
                 std_handles,
                 true,
                 CREATE_NO_WINDOW,
@@ -551,9 +616,7 @@ pub(crate) fn spawn_captured(
         CaptureEnv::Inherit(vars) => (ChildEnv::inherited(), vars),
         CaptureEnv::Replace(vars) => (ChildEnv::default(), vars),
     };
-    for (name, value) in vars {
-        child_env.set(name.clone(), value.clone());
-    }
+    child_env.extend(vars.iter().cloned());
 
     let (stdout_parent, stdout_child) = pipe_for_child(true)?;
     let (stderr_parent, stderr_child) = pipe_for_child(true)?;

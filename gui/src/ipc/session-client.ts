@@ -46,9 +46,9 @@ import {
   narrowDaemonRecoveryPayload,
   narrowDaemonConnectedPayload,
   narrowDecideApprovalOutcome,
-  narrowDesktopNoticeActivatedPayload,
   narrowExitPayload,
   narrowFrame,
+  narrowPendingDesktopNotice,
   narrowRecoveryStatusReport,
   narrowDaemonHealth,
   narrowRestoreCandidateList,
@@ -85,7 +85,7 @@ import {
   type DaemonRecoveryPayload,
   type DaemonConnectedPayload,
   type DecideApprovalOutcome,
-  type DesktopNoticeActivatedPayload,
+  type DesktopNoticeTarget,
   type ExitPayload,
   type Frame,
   type OnNameTaken,
@@ -148,8 +148,11 @@ export interface AppEventHandlers {
   onDaemonRecovery?: (payload: DaemonRecoveryPayload) => void;
   /** The control connection opened to, or left, a daemon of another wire revision. */
   onDaemonCompatibility?: (payload: DaemonCompatibilityPayload) => void;
-  /** The user clicked a desktop notice; the core has already brought the main window forward. */
-  onDesktopNoticeActivated?: (payload: DesktopNoticeActivatedPayload) => void;
+  /**
+   * The user clicked a desktop notice: the core has brought the main window
+   * forward and put where it leads in place for {@link invokeTakePendingDesktopNotice}.
+   */
+  onDesktopNoticeActivated?: () => void;
 }
 
 /**
@@ -1251,6 +1254,16 @@ export async function invokeShowDesktopNotice(notice: DesktopNoticeRequest): Pro
 }
 
 /**
+ * Takes where the last clicked desktop notice leads, or `null` when nothing
+ * waits. Taking empties the place, so one click is followed once.
+ *
+ * @throws {BoundaryError} when the answer is neither a target nor `null`.
+ */
+export async function invokeTakePendingDesktopNotice(): Promise<DesktopNoticeTarget | null> {
+  return narrowPendingDesktopNotice(await invokeLocalCommand('take_pending_desktop_notice'));
+}
+
+/**
  * Gives the main window a minimum size, in CSS pixels.
  *
  * @throws when the core rejects a side (not a finite number in 1..=16384) or
@@ -1558,11 +1571,12 @@ export async function subscribeSession(
       },
       app.onBoundaryError
     ),
+    // The event carries nothing; where the notice leads is taken through the command.
     listenAppEvent(
       DESKTOP_NOTICE_ACTIVATED_EVENT,
-      narrowDesktopNoticeActivatedPayload,
-      (payload) => {
-        app.onDesktopNoticeActivated?.(payload);
+      () => undefined,
+      () => {
+        app.onDesktopNoticeActivated?.();
       },
       app.onBoundaryError
     ),

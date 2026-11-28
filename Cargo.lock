@@ -6129,6 +6129,7 @@ dependencies = [
  "tracing",
  "webview2-com",
  "windows 0.52.0",
+ "windows 0.62.2",
  "windows-core 0.62.2",
  "yagura-test-support",
  "zbus 6.2.1",

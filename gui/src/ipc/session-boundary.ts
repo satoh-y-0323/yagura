@@ -1808,8 +1808,10 @@ export function narrowWindowListPayload(value: unknown): WindowListPayload {
 }
 
 /**
- * Event the core emits when the user clicks a desktop notice it showed (the
- * same value as Rust's `EVENT_DESKTOP_NOTICE_ACTIVATED`, `events.rs`).
+ * Event the core emits once it has put where a clicked desktop notice leads
+ * into the one place `take_pending_desktop_notice` takes it from (the same
+ * value as Rust's `EVENT_DESKTOP_NOTICE_ACTIVATED`, `events.rs`). It carries
+ * nothing.
  */
 export const DESKTOP_NOTICE_ACTIVATED_EVENT = 'desktop-notice://activated';
 
@@ -1822,32 +1824,28 @@ export const DESKTOP_NOTICE_ACTIVATED_EVENT = 'desktop-notice://activated';
 export type DesktopNoticeTarget =
   { kind: 'window'; window_id: string } | { kind: 'permission'; requester: string };
 
-/** Payload of {@link DESKTOP_NOTICE_ACTIVATED_EVENT}. */
-export interface DesktopNoticeActivatedPayload {
-  target: DesktopNoticeTarget;
-}
-
 /**
- * Validates a {@link DESKTOP_NOTICE_ACTIVATED_EVENT} payload. A target must
- * carry the one field its kind names; fields it does not know are dropped.
+ * Validates the answer of `take_pending_desktop_notice`: the target itself,
+ * or `null` when nothing waits. A target must carry the one field its kind
+ * names; fields it does not know are dropped.
  *
- * @throws {BoundaryError} when the payload is not a record, its target is
- * not one, the kind is not one it knows, or the kind's field is missing or
- * not a string.
+ * @throws {BoundaryError} when the answer is neither `null` nor a record, the
+ * kind is not one it knows, or the kind's field is missing or not a string.
  */
-export function narrowDesktopNoticeActivatedPayload(value: unknown): DesktopNoticeActivatedPayload {
-  const context = DESKTOP_NOTICE_ACTIVATED_EVENT;
-  const record = requireRecord(value, context);
-  const targetContext = `${context}.target`;
-  const target = requireRecord(readOwnField(record, 'target'), targetContext);
-  const kind = requireString(target, 'kind', targetContext);
+export function narrowPendingDesktopNotice(value: unknown): DesktopNoticeTarget | null {
+  if (value === null) {
+    return null;
+  }
+  const context = 'take_pending_desktop_notice';
+  const target = requireRecord(value, context);
+  const kind = requireString(target, 'kind', context);
   if (kind === 'window') {
-    return { target: { kind, window_id: requireString(target, 'window_id', targetContext) } };
+    return { kind, window_id: requireString(target, 'window_id', context) };
   }
   if (kind === 'permission') {
-    return { target: { kind, requester: requireString(target, 'requester', targetContext) } };
+    return { kind, requester: requireString(target, 'requester', context) };
   }
-  throw new BoundaryError(`${targetContext}.kind: unrecognized kind ${JSON.stringify(kind)}`);
+  throw new BoundaryError(`${context}.kind: unrecognized kind ${JSON.stringify(kind)}`);
 }
 
 /** True if `value` claims to be one of the tagged failures the command returns. */

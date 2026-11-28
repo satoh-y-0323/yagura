@@ -143,6 +143,7 @@
     invokeSetAttentionSummary,
     invokeSetPlanApprovalRequired,
     invokeShowDesktopNotice,
+    invokeTakePendingDesktopNotice,
     invokeSetProfileEnabled,
     invokeUpdateWindowLayout,
     type ApprovalSettingsInfo,
@@ -2191,6 +2192,43 @@
     }
   }
 
+  // A notice taken before the first window list arrived waits for it: until then no window is
+  // listed, so following it would drop it.
+  let isWindowListHeard = false;
+  let heldDesktopNotice: DesktopNoticeTarget | null = null;
+
+  /** Takes where a clicked notice leads from the core; taking empties it, so it is followed once. */
+  function takePendingDesktopNotice(): void {
+    invokeTakePendingDesktopNotice().then(
+      (target) => {
+        if (target === null) {
+          return;
+        }
+        if (isWindowListHeard) {
+          followDesktopNotice(target);
+        } else {
+          heldDesktopNotice = target;
+        }
+      },
+      (error: unknown) => {
+        console.error('failed to take the clicked desktop notice:', error);
+      }
+    );
+  }
+
+  /** Marks the first window list as arrived and follows the notice that waited for it. */
+  function hearWindowList(): void {
+    if (isWindowListHeard) {
+      return;
+    }
+    isWindowListHeard = true;
+    const held = heldDesktopNotice;
+    heldDesktopNotice = null;
+    if (held !== null) {
+      followDesktopNotice(held);
+    }
+  }
+
   function openChatForRoom(roomId: string): void {
     if (isChatOpen) {
       selectChatRoom(roomId);
@@ -2843,8 +2881,8 @@
         onDaemonCompatibility: (payload) => {
           noticeState = applyCompatibilityUpdate(noticeState, payload);
         },
-        onDesktopNoticeActivated: (payload) => {
-          followDesktopNotice(payload.target);
+        onDesktopNoticeActivated: () => {
+          takePendingDesktopNotice();
         },
       });
     } catch (error) {
@@ -2852,6 +2890,8 @@
       // down with it: the poll still refreshes the list without events.
       reportBoundaryNotice('sessionEvents', error);
     }
+    // A notice clicked before the subscription opened has no event left to announce it.
+    takePendingDesktopNotice();
 
     // One receiving loop for the frames of every window, started with the
     // subscription: a frame the core queues before the loop asks is kept.
@@ -2887,7 +2927,7 @@
       console.error('failed to pull the daemon compatibility:', error);
     }
 
-    await refreshWindowList();
+    const isListed = await refreshWindowList();
     if (isFocusMode()) {
       // Not the user's choice, so the keyboard stays where it is.
       const first = firstWindowAtStartup(
@@ -2898,10 +2938,14 @@
         selectWindow(first.windowId);
       }
     }
+    // After the start-up choice, so a clicked notice's window is the one left in front.
+    if (isListed) {
+      hearWindowList();
+    }
 
     unsubscribeWindowList = await subscribeWindowList(
       (payload) => {
-        void applyWindowList(payload.windows);
+        void applyWindowList(payload.windows).then(hearWindowList);
       },
       (error) => {
         reportBoundaryNotice('windowList', error);
@@ -3187,11 +3231,14 @@
     );
   }
 
-  async function refreshWindowList(): Promise<void> {
+  /** @returns whether the list arrived and was applied. */
+  async function refreshWindowList(): Promise<boolean> {
     try {
       await applyWindowList(await invokeListWindows());
+      return true;
     } catch (error) {
       console.error('failed to list windows:', error);
+      return false;
     }
   }
 

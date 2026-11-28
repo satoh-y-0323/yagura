@@ -1821,14 +1821,14 @@ describe('narrowWindowListPayload (session://window-list)', () => {
 });
 
 // ---------------------------------------------------------------------------
-// The core names where a clicked desktop notice leads in the same tagged shape
-// the command was given it in.
+// The core hands where a clicked desktop notice leads to whoever takes it, in
+// the same tagged shape the command was given it in, or null when nothing waits.
 // ---------------------------------------------------------------------------
 
-describe('narrowDesktopNoticeActivatedPayload (desktop-notice://activated)', () => {
+describe('narrowPendingDesktopNotice (take_pending_desktop_notice)', () => {
   async function narrow() {
-    const { narrowDesktopNoticeActivatedPayload } = await import('./session-boundary');
-    return narrowDesktopNoticeActivatedPayload;
+    const { narrowPendingDesktopNotice } = await import('./session-boundary');
+    return narrowPendingDesktopNotice;
   }
 
   it.each<[string, unknown]>([
@@ -1836,41 +1836,40 @@ describe('narrowDesktopNoticeActivatedPayload (desktop-notice://activated)', () 
     ['a permission request from a window', { kind: 'permission', requester: WINDOW_ID }],
     ['a permission request from an external client', { kind: 'permission', requester: 'external' }],
   ])('reads a target that is %s', async (_label, target) => {
-    const narrowPayload = await narrow();
-    expect(narrowPayload({ target })).toEqual({ target });
+    const narrowPending = await narrow();
+    expect(narrowPending(target)).toEqual(target);
   });
 
-  it('drops the fields it does not know, at both levels', async () => {
-    const narrowPayload = await narrow();
-    expect(
-      narrowPayload({ target: { kind: 'window', window_id: WINDOW_ID, extra: 1 }, extra: 2 })
-    ).toEqual({ target: { kind: 'window', window_id: WINDOW_ID } });
+  it('reads nothing waiting as null', async () => {
+    const narrowPending = await narrow();
+    expect(narrowPending(null)).toBeNull();
+  });
+
+  it('drops the fields a target does not know', async () => {
+    const narrowPending = await narrow();
+    expect(narrowPending({ kind: 'window', window_id: WINDOW_ID, extra: 1 })).toEqual({
+      kind: 'window',
+      window_id: WINDOW_ID,
+    });
   });
 
   it.each<[string, unknown]>([
-    ['the payload is not a record', 'window'],
-    ['the payload is null', null],
-    ['target is missing', {}],
-    ['target is not a record', { target: 'window' }],
-    ['kind is missing', { target: { window_id: WINDOW_ID } }],
-    ['kind is not one it knows', { target: { kind: 'room', window_id: WINDOW_ID } }],
-    ['kind is not a string', { target: { kind: 1, window_id: WINDOW_ID } }],
-    ['a window target has no window_id', { target: { kind: 'window' } }],
-    [
-      'a window target has a window_id that is not a string',
-      { target: { kind: 'window', window_id: 7 } },
-    ],
-    [
-      'a window target names a requester instead',
-      { target: { kind: 'window', requester: WINDOW_ID } },
-    ],
-    ['a permission target has no requester', { target: { kind: 'permission' } }],
+    ['the answer is missing', undefined],
+    ['the answer is not a record', 'window'],
+    ['the answer wraps the target', { target: { kind: 'window', window_id: WINDOW_ID } }],
+    ['kind is missing', { window_id: WINDOW_ID }],
+    ['kind is not one it knows', { kind: 'room', window_id: WINDOW_ID }],
+    ['kind is not a string', { kind: 1, window_id: WINDOW_ID }],
+    ['a window target has no window_id', { kind: 'window' }],
+    ['a window target has a window_id that is not a string', { kind: 'window', window_id: 7 }],
+    ['a window target names a requester instead', { kind: 'window', requester: WINDOW_ID }],
+    ['a permission target has no requester', { kind: 'permission' }],
     [
       'a permission target has a requester that is not a string',
-      { target: { kind: 'permission', requester: null } },
+      { kind: 'permission', requester: null },
     ],
-  ])('refuses a payload whose %s', async (_label, value) => {
-    const narrowPayload = await narrow();
-    expect(() => narrowPayload(value)).toThrow(BoundaryError);
+  ])('refuses an answer when %s', async (_label, value) => {
+    const narrowPending = await narrow();
+    expect(() => narrowPending(value)).toThrow(BoundaryError);
   });
 });

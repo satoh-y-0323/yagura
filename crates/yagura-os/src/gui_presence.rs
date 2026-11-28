@@ -58,8 +58,10 @@ pub enum GuiPresenceOutcome {
 ///
 /// It must hand the work on (to the main thread) and return without waiting
 /// for it: `true` when it was handed on, `false` when it could not be. The
-/// [`RaiseDone`] it is given is dropped once the work has finished.
-pub type RaiseFn = Box<dyn Fn(RaiseDone) -> bool + Send + Sync + 'static>;
+/// [`RaiseDone`] it is given is dropped once the work has finished. The
+/// second argument is the request a `hand_over` carried, `None` for a later
+/// start of the GUI (and always on Unix).
+pub type RaiseFn = Box<dyn Fn(RaiseDone, Option<String>) -> bool + Send + Sync + 'static>;
 
 /// The mark that one bringing forward has finished: dropping it says so.
 ///
@@ -317,5 +319,197 @@ impl GuiPresenceKey {
     #[must_use]
     pub fn claim_mutex_name(&self) -> String {
         format!(r"Local\{}.claim", self.window_name)
+    }
+}
+
+#[cfg(windows)]
+pub use crate::platform_windows::gui_presence::{
+    HoldReporter, ReportedChild, ReportingEnv, spawn_reporting,
+};
+
+/// The largest request, in bytes, [`hand_over`] sends and a holder accepts.
+#[cfg(windows)]
+pub const MAX_GUI_REQUEST_BYTES: usize = 4096;
+
+/// The start of the argument [`spawn_reporting`] appends to a child's
+/// arguments, read back by [`HoldReporter::from_args`].
+#[cfg(windows)]
+pub const HOLD_REPORT_ARG: &str = "--hold-report=";
+
+/// How a [`hand_over`] ended.
+#[cfg(windows)]
+#[derive(Debug)]
+pub enum HandOver {
+    /// The holder took the request and finished what it does with it.
+    Delivered,
+    /// The holder did nothing with the request: its main thread could not be
+    /// handed the work, or its window thread was busy with another request.
+    Undelivered,
+    /// The request was over [`MAX_GUI_REQUEST_BYTES`] or not UTF-8; it was
+    /// not sent, or the holder refused it without coming forward.
+    Refused,
+    /// No GUI holds the instance's presence.
+    Absent,
+    /// The holder cannot be reached, as when it runs at a higher integrity
+    /// level.
+    Unavailable(OsError),
+}
+
+/// Hands `request` to the GUI holding the presence of `namespace`, allowing
+/// it to come to the front first, and waits, with no time limit, until it
+/// has finished with it. A holder going away meanwhile is waited out and
+/// looked for again.
+///
+/// Never makes the presence: with no holder it returns [`HandOver::Absent`].
+/// The failures are [`HandOver::Refused`] for a request over
+/// [`MAX_GUI_REQUEST_BYTES`] and [`HandOver::Unavailable`] when the user,
+/// the claim mutex or the holder's window cannot be reached.
+#[cfg(windows)]
+#[must_use]
+pub fn hand_over(namespace: &InstanceNamespace, request: &str) -> HandOver {
+    crate::platform_windows::gui_presence::hand_over(namespace, request)
+}
+
+/// How a [`try_hold`] ended.
+#[cfg(windows)]
+pub enum TryHold {
+    /// This process now holds the presence.
+    Held(GuiPresence),
+    /// Another GUI holds it; it was not asked anything.
+    HeldElsewhere,
+    /// The presence cannot be decided.
+    Unavailable(OsError),
+}
+
+/// Holds the presence of `namespace` unless another GUI holds it, which,
+/// unlike [`claim`], is never asked to come forward.
+///
+/// Waits, with no time limit, while another start of the same instance is
+/// deciding. The failure is [`TryHold::Unavailable`] when the user, the claim
+/// mutex or a window found cannot be read, or the presence cannot be made.
+#[cfg(windows)]
+#[must_use]
+pub fn try_hold(namespace: &InstanceNamespace) -> TryHold {
+    crate::platform_windows::gui_presence::try_hold(namespace)
+}
+
+/// How a child started to show the GUI ended, as it reported it.
+#[cfg(windows)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChildOutcome {
+    /// It showed its main window and brought it forward; `held` says whether
+    /// it holds the presence.
+    Shown {
+        /// Whether the child holds the presence.
+        held: bool,
+    },
+    /// Another GUI held the presence, so the child ended without showing.
+    HeldElsewhere,
+    /// It ended without reporting anything.
+    EndedWithoutReport,
+}
+
+/// What a child reports through its [`HoldReporter`].
+#[cfg(windows)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HoldReport {
+    /// See [`ChildOutcome::Shown`].
+    Shown {
+        /// Whether the child holds the presence.
+        held: bool,
+    },
+    /// See [`ChildOutcome::HeldElsewhere`].
+    HeldElsewhere,
+}
+
+/// A started child whose report can be waited for.
+#[cfg(windows)]
+pub trait AwaitReport {
+    /// Waits, with no time limit, for the child's report or its end.
+    fn wait(self: Box<Self>) -> ChildOutcome;
+}
+
+/// How a [`hand_over_or_start`] ended.
+#[cfg(windows)]
+#[derive(Debug)]
+pub enum HandOverOutcome {
+    /// A holder was found; this is how its [`hand_over`] ended (never
+    /// [`HandOver::Absent`]).
+    HandedOver(HandOver),
+    /// No GUI held the presence and no child may be started.
+    NotStarted,
+    /// A child was started and ended so ([`ChildOutcome::Shown`] or
+    /// [`ChildOutcome::EndedWithoutReport`]).
+    Started(ChildOutcome),
+    /// The child could not be started; it is not started again.
+    StartFailed(OsError),
+}
+
+/// Hands `request` to the holder of `namespace`; with none, and only when
+/// `may_start`, has `start` start a child that shows the GUI itself and waits
+/// for its report. A child that reports another holder makes this look for
+/// that holder again, which then gets `request` from this process.
+///
+/// No wait has a time limit: each turn ends with a GUI starting or ending.
+/// A child that cannot be started or ends without a report is not started
+/// again, so a program that cannot come up is not started for ever. The
+/// failures are in the outcome: [`HandOverOutcome::HandedOver`] with
+/// [`HandOver::Unavailable`] or [`HandOver::Refused`], and
+/// [`HandOverOutcome::StartFailed`].
+#[cfg(windows)]
+pub fn hand_over_or_start(
+    namespace: &InstanceNamespace,
+    request: &str,
+    may_start: bool,
+    mut start: impl FnMut() -> Result<Box<dyn AwaitReport>, OsError>,
+) -> HandOverOutcome {
+    loop {
+        match hand_over(namespace, request) {
+            HandOver::Absent => {}
+            handed => return HandOverOutcome::HandedOver(handed),
+        }
+        if !may_start {
+            return HandOverOutcome::NotStarted;
+        }
+        let child = match start() {
+            Ok(child) => child,
+            Err(error) => return HandOverOutcome::StartFailed(error),
+        };
+        match child.wait() {
+            ChildOutcome::HeldElsewhere => {}
+            ended => return HandOverOutcome::Started(ended),
+        }
+    }
+}
+
+/// Why a child's environment fell back from the user's default one: the
+/// call that failed and the operating system's error number.
+///
+/// It carries neither a name nor a value of any variable, so whatever
+/// records it cannot leak the environment.
+#[cfg(windows)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EnvFallback {
+    call: &'static str,
+    os_error: Option<i32>,
+}
+
+#[cfg(windows)]
+impl EnvFallback {
+    pub(crate) fn new(call: &'static str, os_error: Option<i32>) -> Self {
+        Self { call, os_error }
+    }
+
+    /// The name of the call that failed, such as `CreateEnvironmentBlock`.
+    #[must_use]
+    pub fn call(&self) -> &'static str {
+        self.call
+    }
+
+    /// The operating system's error number of the failure, `None` when the
+    /// block it returned could not be read.
+    #[must_use]
+    pub fn os_error(&self) -> Option<i32> {
+        self.os_error
     }
 }

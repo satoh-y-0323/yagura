@@ -7,10 +7,11 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use tauri::AppHandle;
-use yagura_os::OsError;
 use yagura_os::gui_presence::{GuiPresence, RaiseDone, RaiseFn};
+use yagura_os::{InstanceNamespace, OsError};
 
-use crate::foreground::bring_main_forward;
+use crate::attention::DesktopNoticeTarget;
+use crate::foreground::{bring_main_forward, follow_desktop_notice};
 
 /// Whether this GUI holds its instance's presence.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -98,11 +99,27 @@ impl SingleGui {
 /// How the presence brings the main window forward: the work is handed to
 /// the main thread, and `true` says it was handed. The mark is dropped once
 /// the work has finished, or with the work if it could not be handed.
-pub fn raise_on_main_thread(app: AppHandle) -> RaiseFn {
-    Box::new(move |done: RaiseDone| {
-        let target = app.clone();
+///
+/// A request a Windows notice's click carried is followed as
+/// [`follow_desktop_notice`] does when it is a notice of `own`, this GUI's
+/// instance; any other request only brings the main window forward.
+pub fn raise_on_main_thread(app: AppHandle, own: Option<InstanceNamespace>) -> RaiseFn {
+    Box::new(move |done: RaiseDone, request: Option<String>| {
+        #[cfg(windows)]
+        let target = request
+            .as_deref()
+            .and_then(|request| own_notice(request, own.as_ref()));
+        #[cfg(not(windows))]
+        let target: Option<DesktopNoticeTarget> = {
+            let _ = (&request, &own);
+            None
+        };
+        let main = app.clone();
         let handed = app.run_on_main_thread(move || {
-            bring_main_forward(&target, None);
+            match target {
+                Some(target) => follow_desktop_notice(&main, target, None),
+                None => bring_main_forward(&main, None),
+            }
             drop(done);
         });
         if let Err(error) = &handed {
@@ -112,6 +129,19 @@ pub fn raise_on_main_thread(app: AppHandle) -> RaiseFn {
         }
         handed.is_ok()
     })
+}
+
+/// The target of `request` when it is a notice launch of `own`.
+#[cfg(windows)]
+fn own_notice(request: &str, own: Option<&InstanceNamespace>) -> Option<DesktopNoticeTarget> {
+    let launch = crate::attention::DesktopNoticeLaunch::parse(request);
+    match (launch, own) {
+        (Some(launch), Some(own)) if launch.instance.as_deref() == own.id() => Some(launch.target),
+        _ => {
+            eprintln!("a request handed to this GUI is not a desktop notice of its instance");
+            None
+        }
+    }
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {

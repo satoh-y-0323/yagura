@@ -55,8 +55,6 @@ import {
 
 type ListenCallback = (event: { payload: unknown }) => void;
 
-/** The event the core emits when a desktop notice is clicked (`EVENT_DESKTOP_NOTICE_ACTIVATED`, `events.rs`). */
-const DESKTOP_NOTICE_ACTIVATED_EVENT = 'desktop-notice://activated';
 type Wire = Record<string, unknown>;
 
 const handlersByEvent = new Map<string, ListenCallback>();
@@ -766,26 +764,6 @@ describe('subscribeSession routing', () => {
     expect(app.onBoundaryError).toHaveBeenCalledTimes(3);
   });
 
-  it('hands a clicked desktop notice to its handler, and a bad payload to the boundary-error sink', async () => {
-    const onDesktopNoticeActivated = vi.fn();
-    const app = appHandlers({ onDesktopNoticeActivated });
-    await subscribeSession(() => undefined, app);
-
-    push(DESKTOP_NOTICE_ACTIVATED_EVENT, { target: { kind: 'window', window_id: 'w' } });
-    push(DESKTOP_NOTICE_ACTIVATED_EVENT, {
-      target: { kind: 'permission', requester: 'external' },
-    });
-    expect(onDesktopNoticeActivated.mock.calls).toEqual([
-      [{ target: { kind: 'window', window_id: 'w' } }],
-      [{ target: { kind: 'permission', requester: 'external' } }],
-    ]);
-    expect(app.onBoundaryError).not.toHaveBeenCalled();
-
-    push(DESKTOP_NOTICE_ACTIVATED_EVENT, { target: { kind: 'window' } });
-    expect(onDesktopNoticeActivated).toHaveBeenCalledTimes(2);
-    expect(app.onBoundaryError).toHaveBeenCalledTimes(1);
-  });
-
   it('cancels every subscription it made', async () => {
     const unlisten = await subscribeSession(() => undefined, appHandlers());
     expect(listenMock).toHaveBeenCalledTimes(handlersByEvent.size);
@@ -905,5 +883,33 @@ describe('invokeShowDesktopNotice', () => {
       title: notice.title,
       body: null,
     });
+  });
+});
+
+describe('invokeTakePendingDesktopNotice', () => {
+  it('takes where the last clicked notice leads with no argument, or null when nothing waits', async () => {
+    const { invokeTakePendingDesktopNotice } = await import('./session-client');
+
+    invokeMock.mockResolvedValueOnce({ kind: 'window', window_id: 'w' });
+    await expect(invokeTakePendingDesktopNotice()).resolves.toEqual({
+      kind: 'window',
+      window_id: 'w',
+    });
+    expect(invokeMock).toHaveBeenLastCalledWith('take_pending_desktop_notice');
+
+    invokeMock.mockResolvedValueOnce({ kind: 'permission', requester: 'external' });
+    await expect(invokeTakePendingDesktopNotice()).resolves.toEqual({
+      kind: 'permission',
+      requester: 'external',
+    });
+
+    invokeMock.mockResolvedValueOnce(null);
+    await expect(invokeTakePendingDesktopNotice()).resolves.toBeNull();
+  });
+
+  it('refuses an answer that is not a target or null', async () => {
+    const { invokeTakePendingDesktopNotice } = await import('./session-client');
+    invokeMock.mockResolvedValueOnce({ kind: 'window' });
+    await expect(invokeTakePendingDesktopNotice()).rejects.toBeInstanceOf(BoundaryError);
   });
 });

@@ -7,34 +7,42 @@
 //! mutex never sees another start half-way through making it.
 
 use std::cell::{Cell, RefCell};
+use std::ffi::{OsStr, OsString, c_void};
 use std::io;
 use std::marker::PhantomData;
-use std::os::windows::io::AsRawHandle as _;
+use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle as StdOwnedHandle};
+use std::path::Path;
 use std::sync::mpsc;
 use std::thread::JoinHandle;
 
 use windows::Win32::Foundation::{
-    CloseHandle, ERROR_CLASS_ALREADY_EXISTS, HANDLE, HWND, LPARAM, LRESULT, WAIT_ABANDONED,
-    WAIT_FAILED, WAIT_OBJECT_0, WPARAM,
+    CloseHandle, ERROR_ACCESS_DENIED, ERROR_CLASS_ALREADY_EXISTS, GetHandleInformation, HANDLE,
+    HANDLE_FLAG_INHERIT, HANDLE_FLAGS, HWND, LPARAM, LRESULT, SetHandleInformation, SetLastError,
+    WAIT_ABANDONED, WAIT_FAILED, WAIT_OBJECT_0, WIN32_ERROR, WPARAM,
 };
+use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{
-    CreateMutexExW, INFINITE, MUTEX_MODIFY_STATE, OpenThread, ReleaseMutex,
-    SYNCHRONIZATION_SYNCHRONIZE, THREAD_SYNCHRONIZE, WaitForSingleObject,
+    CreateEventW, CreateMutexExW, INFINITE, MUTEX_MODIFY_STATE, OpenThread, ReleaseMutex,
+    SYNCHRONIZATION_SYNCHRONIZE, SetEvent, THREAD_SYNCHRONIZE, WaitForMultipleObjects,
+    WaitForSingleObject,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, FindWindowExW, GetMessageW,
     GetWindowThreadProcessId, HWND_MESSAGE, IsWindow, MSG, MsgWaitForMultipleObjects, PM_REMOVE,
     PeekMessageW, PostMessageW, PostQuitMessage, QS_ALLINPUT, RegisterClassExW,
-    RegisterWindowMessageW, SendMessageCallbackW, UnregisterClassW, WINDOW_EX_STYLE, WINDOW_STYLE,
-    WM_DESTROY, WNDCLASSEXW,
+    RegisterWindowMessageW, SendMessageCallbackW, SendMessageW, UnregisterClassW, WINDOW_EX_STYLE,
+    WINDOW_STYLE, WM_COPYDATA, WM_DESTROY, WNDCLASSEXW,
 };
 use windows::core::{HSTRING, PCWSTR};
 
+use super::command_line::ChildEnv;
 use super::{WindowsIpc, win32_error_to_io};
 use crate::gui_presence::{
-    GuiPresence, GuiPresenceKey, GuiPresenceOutcome, Inbox, RaiseFn, Signal,
+    ChildOutcome, EnvFallback, GuiPresence, GuiPresenceKey, GuiPresenceOutcome, HOLD_REPORT_ARG,
+    HandOver, HoldReport, Inbox, MAX_GUI_REQUEST_BYTES, RaiseFn, Signal, TryHold,
 };
+use crate::pty::EnvOp;
 use crate::{InstanceNamespace, OsError, PeerAuth as _};
 
 /// The holder brought its main window forward.
@@ -42,6 +50,9 @@ const RAISED: isize = b'R' as isize;
 /// The holder could not bring its main window forward for this request; it
 /// still holds the presence.
 const UNDELIVERED: isize = b'U' as isize;
+/// The holder refused a request it was handed: over the limit or not UTF-8.
+/// It did not come forward.
+const REFUSED: isize = b'X' as isize;
 /// No answer: the holder is going, or the system dropped the request. Only
 /// the end of the window's thread says the window is gone.
 const NO_ANSWER: isize = 0;
@@ -314,6 +325,9 @@ unsafe extern "system" fn on_answer(_window: HWND, _message: u32, attempt: usize
 pub(crate) struct Messages {
     /// Sent by a later start: bring the main window forward, then answer.
     pub(crate) raise: u32,
+    /// The `dwData` of a `WM_COPYDATA` that hands a request over: bring the
+    /// main window forward with it, then answer as the raise does, or `X`.
+    open: u32,
     /// Posted by [`GuiPresence`] when it ends: read the inbox.
     end: u32,
 }
@@ -322,6 +336,7 @@ impl Messages {
     pub(crate) fn register() -> Result<Self, OsError> {
         Ok(Self {
             raise: register_message("yagura.gui-presence.raise")?,
+            open: register_message("yagura.gui-presence.open")?,
             end: register_message("yagura.gui-presence.end")?,
         })
     }
@@ -580,9 +595,11 @@ unsafe extern "system" fn window_proc(
         // destroying the window sends find it free or fall through.
         Some(messages) => HOLDER.with(|holder| match holder.try_borrow_mut() {
             Ok(mut holder) => holder.as_mut().map_or(Reply::NotOurs, |holder| {
-                holder.on_message(message, messages)
+                holder.on_message(message, lparam, messages)
             }),
-            Err(_) if message == messages.raise => Reply::Answer(UNDELIVERED),
+            Err(_) if message == messages.raise || opened(message, lparam, messages).is_some() => {
+                Reply::Answer(UNDELIVERED)
+            }
             Err(_) => Reply::NotOurs,
         }),
     };
@@ -632,9 +649,14 @@ enum Taken {
 }
 
 impl Holder {
-    fn on_message(&mut self, message: u32, messages: Messages) -> Reply {
+    fn on_message(&mut self, message: u32, lparam: LPARAM, messages: Messages) -> Reply {
         if message == messages.raise {
-            self.on_raise()
+            self.on_raise(None)
+        } else if let Some(data) = opened(message, lparam, messages) {
+            match request_of(data) {
+                Some(request) => self.on_raise(Some(request)),
+                None => Reply::Answer(REFUSED),
+            }
         } else if message == messages.end {
             // Only the inbox says the GUI ended; the message only wakes this
             // thread to read it.
@@ -648,9 +670,10 @@ impl Holder {
         }
     }
 
-    /// Brings the main window forward once and answers when it has finished,
-    /// waiting first for the window to exist. The GUI ending ends either wait.
-    fn on_raise(&mut self) -> Reply {
+    /// Brings the main window forward once, with `request` if one was handed
+    /// over, and answers when it has finished, waiting first for the window to
+    /// exist. The GUI ending ends either wait.
+    fn on_raise(&mut self, handed_over: Option<String>) -> Reply {
         if self.take_pending() {
             return Reply::End;
         }
@@ -665,7 +688,7 @@ impl Holder {
         let handed = self
             .raise
             .as_ref()
-            .is_some_and(|raise| raise(self.inbox.raise_done(request)));
+            .is_some_and(|raise| raise(self.inbox.raise_done(request), handed_over));
         if !handed {
             tracing::warn!("the GUI could not hand bringing its window forward to the main thread");
             return Reply::Answer(UNDELIVERED);
@@ -701,4 +724,362 @@ impl Holder {
             Some(Signal::Exit) | None => Taken::Ended,
         }
     }
+}
+
+/// The `WM_COPYDATA` of a handed-over request, if `message` is one.
+fn opened(message: u32, lparam: LPARAM, messages: Messages) -> Option<COPYDATASTRUCT> {
+    if message != WM_COPYDATA || lparam.0 == 0 {
+        return None;
+    }
+    // SAFETY: for `WM_COPYDATA` the system passes a `COPYDATASTRUCT` it keeps
+    // valid until the window procedure returns; it is copied out here.
+    let data = unsafe { *(lparam.0 as *const COPYDATASTRUCT) };
+    (data.dwData == messages.open as usize).then_some(data)
+}
+
+/// The request `data` carries, or `None` when it is over
+/// [`MAX_GUI_REQUEST_BYTES`] or not UTF-8.
+fn request_of(data: COPYDATASTRUCT) -> Option<String> {
+    let length = usize::try_from(data.cbData).ok()?;
+    if length > MAX_GUI_REQUEST_BYTES {
+        return None;
+    }
+    if length == 0 {
+        return Some(String::new());
+    }
+    if data.lpData.is_null() {
+        return None;
+    }
+    // SAFETY: the system copied `cbData` bytes to `lpData` for this window
+    // procedure call, valid until it returns; they are copied out here.
+    let bytes = unsafe { std::slice::from_raw_parts(data.lpData.cast::<u8>(), length) };
+    String::from_utf8(bytes.to_vec()).ok()
+}
+
+/// Windows branch of [`crate::gui_presence::hand_over`].
+pub(crate) fn hand_over(namespace: &InstanceNamespace, request: &str) -> HandOver {
+    if request.len() > MAX_GUI_REQUEST_BYTES {
+        return HandOver::Refused;
+    }
+    send_request(namespace, request).unwrap_or_else(HandOver::Unavailable)
+}
+
+fn send_request(namespace: &InstanceNamespace, request: &str) -> Result<HandOver, OsError> {
+    let user = WindowsIpc.current_user_id()?;
+    let key = GuiPresenceKey::new(&user, namespace);
+    let messages = Messages::register()?;
+    let mut claim_mutex = ClaimMutex::open(&key.claim_mutex_name())?;
+    let data = COPYDATASTRUCT {
+        dwData: messages.open as usize,
+        cbData: u32::try_from(request.len())
+            .map_err(|_| OsError::Security("a request does not fit WM_COPYDATA".to_owned()))?,
+        lpData: request.as_ptr().cast_mut().cast::<c_void>(),
+    };
+    let denied = i32::try_from(ERROR_ACCESS_DENIED.0).ok();
+    loop {
+        let holder = {
+            let claimed = claim_mutex.take()?;
+            match locate(&key, &user, &claimed)? {
+                Located::Absent => return Ok(HandOver::Absent),
+                Located::Gone => continue,
+                Located::Holder(holder) => holder,
+            }
+        };
+        if let Err(error) = crate::foreground::allow_set_foreground(holder.process_id) {
+            // The holder can still flash its taskbar button instead.
+            tracing::debug!(%error, "could not let the running GUI come to the front");
+        }
+        // SAFETY: `data` points at `request`, which outlives the call; the
+        // system copies both into the holder before its procedure runs.
+        let answer = unsafe {
+            SetLastError(WIN32_ERROR(0));
+            SendMessageW(
+                holder.window.window,
+                WM_COPYDATA,
+                WPARAM(0),
+                LPARAM(std::ptr::from_ref(&data) as isize),
+            )
+        };
+        let error = io::Error::last_os_error();
+        match answer.0 {
+            RAISED => return Ok(HandOver::Delivered),
+            UNDELIVERED => {
+                tracing::info!("the running GUI did nothing with the request handed over");
+                return Ok(HandOver::Undelivered);
+            }
+            REFUSED => {
+                tracing::info!("the running GUI refused the request handed over");
+                return Ok(HandOver::Refused);
+            }
+            // User Interface Privilege Isolation dropped the request.
+            NO_ANSWER if error.raw_os_error() == denied => return Err(OsError::Io(error)),
+            // Going, or gone while answering: look again once its thread ended.
+            NO_ANSWER => wait_for_thread_end(&holder)?,
+            unknown => {
+                return Err(OsError::Io(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("the running GUI answered with the unknown code {unknown:#x}"),
+                )));
+            }
+        }
+    }
+}
+
+fn wait_for_thread_end(holder: &Reached) -> Result<(), OsError> {
+    // SAFETY: waits on a thread handle `holder` keeps open.
+    if unsafe { WaitForSingleObject(holder.thread.0, INFINITE) } == WAIT_OBJECT_0 {
+        Ok(())
+    } else {
+        Err(OsError::Io(io::Error::last_os_error()))
+    }
+}
+
+/// Windows branch of [`crate::gui_presence::try_hold`].
+pub(crate) fn try_hold(namespace: &InstanceNamespace) -> TryHold {
+    hold_unless_held(namespace).unwrap_or_else(TryHold::Unavailable)
+}
+
+fn hold_unless_held(namespace: &InstanceNamespace) -> Result<TryHold, OsError> {
+    let user = WindowsIpc.current_user_id()?;
+    let key = GuiPresenceKey::new(&user, namespace);
+    let messages = Messages::register()?;
+    let mut claim_mutex = ClaimMutex::open(&key.claim_mutex_name())?;
+    loop {
+        let claimed = claim_mutex.take()?;
+        match locate(&key, &user, &claimed)? {
+            Located::Absent => {
+                let presence = hold(&key, messages, &claimed)?;
+                drop(claimed);
+                return Ok(TryHold::Held(presence));
+            }
+            Located::Gone => {}
+            Located::Holder(_) => return Ok(TryHold::HeldElsewhere),
+        }
+    }
+}
+
+/// The environment of a child [`spawn_reporting`] starts: the user's default
+/// environment, as the operating system builds it from the user's profile,
+/// with the caller's operations applied.
+///
+/// When that environment cannot be made, it falls back to the base of a
+/// window's child (this process's own environment overlaid with the
+/// persistent variables), with the same operations applied, and keeps why.
+pub struct ReportingEnv {
+    env: ChildEnv,
+    fallback: Option<EnvFallback>,
+}
+
+impl ReportingEnv {
+    /// The user's default environment with `ops` applied in order, or the
+    /// fallback base with them when it cannot be made. Never fails: see
+    /// [`ReportingEnv::fallback`].
+    #[must_use]
+    pub fn new(ops: &[EnvOp]) -> Self {
+        let (env, fallback) =
+            ChildEnv::compose(ChildEnv::user_default(), ChildEnv::window_base, ops);
+        Self { env, fallback }
+    }
+
+    /// Why the user's default environment could not be made, when it was
+    /// not and the fallback base was used.
+    #[must_use]
+    pub fn fallback(&self) -> Option<&EnvFallback> {
+        self.fallback.as_ref()
+    }
+
+    /// The value of `name`, compared without regard to case.
+    #[must_use]
+    pub fn var(&self, name: &OsStr) -> Option<&OsStr> {
+        self.env.get(name)
+    }
+}
+
+impl std::fmt::Debug for ReportingEnv {
+    /// Shows how many variables there are, never a name or a value.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let vars = self.env.to_block().ok().map(|block| {
+            block
+                .split(|&unit| unit == 0)
+                .take_while(|entry| !entry.is_empty())
+                .count()
+        });
+        f.debug_struct("ReportingEnv")
+            .field("vars", &vars)
+            .field("fallback", &self.fallback)
+            .finish()
+    }
+}
+
+/// The reports a child can make, in the order of its events.
+const REPORTS: [HoldReport; 3] = [
+    HoldReport::Shown { held: true },
+    HoldReport::Shown { held: false },
+    HoldReport::HeldElsewhere,
+];
+
+fn event_of(report: HoldReport) -> usize {
+    match report {
+        HoldReport::Shown { held: true } => 0,
+        HoldReport::Shown { held: false } => 1,
+        HoldReport::HeldElsewhere => 2,
+    }
+}
+
+fn raw(handle: &StdOwnedHandle) -> HANDLE {
+    HANDLE(handle.as_raw_handle() as isize)
+}
+
+/// A child [`spawn_reporting`] started, and the events it reports through.
+pub struct ReportedChild {
+    process: StdOwnedHandle,
+    events: [StdOwnedHandle; 3],
+}
+
+impl ReportedChild {
+    /// Waits, with no time limit, until the child reports or ends; a child
+    /// that ends first ended without reporting. A wait the system cannot do
+    /// is taken as that end too, so the child is not started again.
+    #[must_use]
+    pub fn wait(self) -> ChildOutcome {
+        let handles = [
+            raw(&self.events[0]),
+            raw(&self.events[1]),
+            raw(&self.events[2]),
+            raw(&self.process),
+        ];
+        // SAFETY: waits on handles `self` keeps open for the call.
+        let wait = unsafe { WaitForMultipleObjects(&handles, false, INFINITE) };
+        let signalled = wait.0.wrapping_sub(WAIT_OBJECT_0.0);
+        match usize::try_from(signalled)
+            .ok()
+            .and_then(|at| REPORTS.get(at))
+        {
+            Some(HoldReport::Shown { held }) => ChildOutcome::Shown { held: *held },
+            Some(HoldReport::HeldElsewhere) => ChildOutcome::HeldElsewhere,
+            None => {
+                if wait == WAIT_FAILED {
+                    tracing::warn!(
+                        error = %io::Error::last_os_error(),
+                        "could not wait for the started GUI's report"
+                    );
+                }
+                ChildOutcome::EndedWithoutReport
+            }
+        }
+    }
+}
+
+impl crate::gui_presence::AwaitReport for ReportedChild {
+    fn wait(self: Box<Self>) -> ChildOutcome {
+        ReportedChild::wait(*self)
+    }
+}
+
+/// Starts `program` with `args` in `env` and `cwd`, with [`HOLD_REPORT_ARG`]
+/// appended as its last argument, through which it reports with a
+/// [`HoldReporter`]. It inherits only those events and the `NUL` device as
+/// its standard handles, and runs outside any job, so it outlives this
+/// process.
+///
+/// # Errors
+///
+/// [`OsError::Io`] when the events cannot be made or the process cannot be
+/// created: the program cannot be resolved, the command line or environment
+/// block cannot be built, `NUL` cannot be opened, or `CreateProcessW` fails.
+pub fn spawn_reporting(
+    program: &Path,
+    args: &[OsString],
+    env: &ReportingEnv,
+    cwd: &Path,
+) -> Result<ReportedChild, OsError> {
+    let events = [new_event()?, new_event()?, new_event()?];
+    // Only these copies are inheritable, and they are closed once the child
+    // has its own, so a process started meanwhile cannot take the events.
+    let inherit = events
+        .iter()
+        .map(super::spawn::inheritable_duplicate)
+        .collect::<io::Result<Vec<_>>>()
+        .map_err(OsError::Io)?;
+    let values: Vec<String> = inherit
+        .iter()
+        .map(|handle| (handle.as_raw_handle() as usize).to_string())
+        .collect();
+    let mut report_arg = OsString::from(HOLD_REPORT_ARG);
+    report_arg.push(values.join(","));
+    let mut argv = args.to_vec();
+    argv.push(report_arg);
+    let process =
+        super::spawn::spawn_with_handles(program.as_os_str(), &argv, &env.env, cwd, inherit)
+            .map_err(OsError::Io)?;
+    Ok(ReportedChild { process, events })
+}
+
+/// A manual-reset event, unsignalled and uninheritable.
+fn new_event() -> Result<StdOwnedHandle, OsError> {
+    // SAFETY: makes an unnamed event whose handle is given exactly one owner.
+    unsafe {
+        let event = CreateEventW(None, true, false, PCWSTR::null())
+            .map_err(|error| OsError::Io(win32_error_to_io(&error)))?;
+        Ok(StdOwnedHandle::from_raw_handle(event.0 as *mut c_void))
+    }
+}
+
+/// The side of a child [`spawn_reporting`] started that reports to its
+/// starter.
+pub struct HoldReporter {
+    events: [StdOwnedHandle; 3],
+}
+
+impl HoldReporter {
+    /// The reporter `args` (the whole of this process's arguments) carries in
+    /// its last element, which must start with [`HOLD_REPORT_ARG`]; no other
+    /// element is read. `None` when it does not, or its handles are not three
+    /// distinct inherited ones.
+    ///
+    /// Takes the handles as this process's own and stops them being
+    /// inherited further. Call it before this process opens inheritable
+    /// handles of its own.
+    #[must_use]
+    pub fn from_args(args: &[OsString]) -> Option<Self> {
+        let values = args.last()?.to_str()?.strip_prefix(HOLD_REPORT_ARG)?;
+        let mut parsed = values.split(',').map(|value| value.parse::<usize>().ok());
+        let handles = [parsed.next()??, parsed.next()??, parsed.next()??];
+        if parsed.next().is_some()
+            || handles[0] == handles[1]
+            || handles[0] == handles[2]
+            || handles[1] == handles[2]
+            || !handles.iter().all(|&value| is_inherited(value))
+        {
+            return None;
+        }
+        // SAFETY: each value is a distinct open handle this process inherited
+        // from its starter, which passed it to be owned here alone.
+        let events =
+            handles.map(|value| unsafe { StdOwnedHandle::from_raw_handle(value as *mut c_void) });
+        for event in &events {
+            // SAFETY: changes only the inherit flag of a handle owned here.
+            let _ =
+                unsafe { SetHandleInformation(raw(event), HANDLE_FLAG_INHERIT.0, HANDLE_FLAGS(0)) };
+        }
+        Some(Self { events })
+    }
+
+    /// Tells the starter `report`, ending its wait, and closes the events.
+    pub fn report(self, report: HoldReport) {
+        // SAFETY: signals an event `self` keeps open.
+        if let Err(error) = unsafe { SetEvent(raw(&self.events[event_of(report)])) } {
+            tracing::warn!(%error, "could not report to the process that started this GUI");
+        }
+    }
+}
+
+/// Whether `value` is an open handle of this process marked inheritable, as
+/// the handles a starter lets its child inherit are.
+fn is_inherited(value: usize) -> bool {
+    let mut flags = 0u32;
+    // SAFETY: only reads the flags of the handle value into a value this owns;
+    // a value that names no handle makes the call fail.
+    unsafe { GetHandleInformation(HANDLE(value as isize), &mut flags) }.is_ok()
+        && flags & HANDLE_FLAG_INHERIT.0 != 0
 }
