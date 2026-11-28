@@ -78,6 +78,7 @@
     applyCompatibilityUpdate,
     applyRecoveryUpdate,
     buildNotices,
+    desktopNoticesBlockedSentence,
     dismissNotice,
     profilesNeedingNativeProgram,
     recordApprovalExpiredUnseen,
@@ -85,7 +86,6 @@
     type DaemonRecoveryUpdate,
     type DesktopNoticeAvailability,
     type NoticeAction,
-    type NoticeCategory,
     type NoticeSourceState,
     type NoticeText,
   } from '../notices/notice-model';
@@ -307,6 +307,8 @@
     withPreference,
     writePreferences,
     type NotificationPreferences,
+    type PreferenceColumn,
+    type PreferenceRow,
   } from '../notices/notification-preferences';
   import {
     desktopNoticeForPermission,
@@ -677,8 +679,12 @@
   const notificationPreferencesStorage = createGuardedLocalStorage(NOTIFICATION_PREFERENCES_KEY);
   let notificationPreferences = readPreferences(notificationPreferencesStorage.read());
 
-  function handleSetNotificationPreference(category: NoticeCategory, enabled: boolean): void {
-    notificationPreferences = withPreference(notificationPreferences, 'inApp', category, enabled);
+  function handleSetNotificationPreference<C extends PreferenceColumn>(
+    column: C,
+    row: PreferenceRow<C>,
+    enabled: boolean
+  ): void {
+    notificationPreferences = withPreference(notificationPreferences, column, row, enabled);
     notificationPreferencesStorage.write(writePreferences(notificationPreferences));
   }
 
@@ -937,6 +943,11 @@
     hasOpenWindows: $registry.windows.length > 0,
   } satisfies NoticeSourceState;
   $: noticeDrafts = buildNotices(sourceState);
+  // The Desktop column says why its switches have no effect even after the bell's copy is dismissed.
+  $: desktopNoticesBlockedReason = desktopNoticesBlockedSentence(
+    noticeState.desktopNoticeAvailability,
+    notificationPreferences.desktop
+  );
   // With no window open the work area makes the offer, so the two never make it together.
   $: restoreOffer = reopenOffer(sourceState);
   let windowNames: ReadonlyMap<string, DisplayLine>;
@@ -4299,6 +4310,7 @@
     onCancelRecording={shortcutDispatcher.cancelRecording}
     onCommit={keymapStore.commit}
     {notificationPreferences}
+    {desktopNoticesBlockedReason}
     onSetNotificationPreference={handleSetNotificationPreference}
     size={settingsPanelSize}
     maxSize={panelMax}

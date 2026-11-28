@@ -490,13 +490,18 @@ export const dummyMessages = {
     integrationRunFailure: (name) => `DUMMY_settings_integrationRunFailure(${name})`,
 
     notificationsTab: 'DUMMY_settings_notificationsTab',
-    notificationsDescription: 'DUMMY_settings_notificationsDescription',
+    notificationsIntro: 'DUMMY_settings_notificationsIntro',
+    notificationsInAppNote: 'DUMMY_settings_notificationsInAppNote',
+    notificationsDesktopNote: 'DUMMY_settings_notificationsDesktopNote',
+    notificationsCaption: 'DUMMY_settings_notificationsCaption',
     notificationsColumnName: 'DUMMY_settings_notificationsColumnName',
     notificationsColumnInApp: 'DUMMY_settings_notificationsColumnInApp',
+    notificationsColumnDesktop: 'DUMMY_settings_notificationsColumnDesktop',
     notificationsRowName: (row: string) => `DUMMY_settings_notificationsRowName(${row})`,
     notificationsRowDescription: (row: string) =>
       `DUMMY_settings_notificationsRowDescription(${row})`,
-    notificationsSwitchLabel: (rowName) => `DUMMY_settings_notificationsSwitchLabel(${rowName})`,
+    notificationsInAppAlways: 'DUMMY_settings_notificationsInAppAlways',
+    notificationsNotSentToDesktop: 'DUMMY_settings_notificationsNotSentToDesktop',
     notificationsAlwaysShown: 'DUMMY_settings_notificationsAlwaysShown',
 
     keyboardTab: 'DUMMY_settings_keyboardTab',

@@ -15,6 +15,7 @@
   import NotificationSettings from './NotificationSettings.svelte';
   import { closeOnEscape } from './panel-focus';
   import type { UiText } from '../display/ui-text';
+  import type { DisplayLine } from '../display/untrusted-text';
   import type { RoleInfo } from '../ipc/plan-boundary';
   import type { ApprovalSettingsInfo } from '../ipc/session-client';
   import type {
@@ -27,8 +28,11 @@
   import type { Keys } from '../keymap/keymap-model';
   import type { KeymapSaveFailureKind } from '../keymap/keymap-store';
   import type { KeymapLoadStatus } from '../settings/keyboard-settings-model';
-  import type { NoticeCategory } from '../notices/notice-model';
-  import type { NotificationPreferences } from '../notices/notification-preferences';
+  import type {
+    NotificationPreferences,
+    PreferenceColumn,
+    PreferenceRow,
+  } from '../notices/notification-preferences';
   import type { ProfileDetailActions, ProfileDetailsState } from '../settings/profile-detail-model';
   import type { ProfileSwitchTarget } from '../settings/profile-settings-model';
   import { SETTINGS_TABS, type SettingsTab } from '../settings/settings-tabs';
@@ -69,7 +73,12 @@
   export let onCancelRecording: () => void;
   export let onCommit: (edit: (keys: Keys) => Keys) => Promise<boolean>;
   export let notificationPreferences: NotificationPreferences;
-  export let onSetNotificationPreference: (category: NoticeCategory, enabled: boolean) => void;
+  export let desktopNoticesBlockedReason: UiText | DisplayLine | null;
+  export let onSetNotificationPreference: <C extends PreferenceColumn>(
+    column: C,
+    row: PreferenceRow<C>,
+    enabled: boolean
+  ) => void;
   export let size: PanelSize;
   export let maxSize: PanelSize;
   export let onResize: (size: PanelSize) => void;
@@ -159,6 +168,7 @@
     {#if activeTab === 'notifications'}
       <NotificationSettings
         preferences={notificationPreferences}
+        desktopBlockedReason={desktopNoticesBlockedReason}
         onSetPreference={onSetNotificationPreference}
       />
     {/if}
@@ -175,9 +185,9 @@
     flex-direction: column;
     overflow: hidden;
     resize: both;
-    border: 1px solid var(--color-border);
+    border: 1px solid var(--line);
     border-radius: var(--radius-sm);
-    background-color: var(--color-surface);
+    background-color: var(--bg-raised);
     box-shadow: var(--shadow-md);
   }
 
@@ -187,7 +197,7 @@
     align-items: center;
     justify-content: space-between;
     padding: var(--space-xs) var(--space-sm);
-    border-bottom: 1px solid var(--color-border);
+    border-bottom: 1px solid var(--line);
   }
 
   .settings-panel__tabs {
@@ -200,14 +210,14 @@
     border: none;
     border-bottom: 2px solid transparent;
     background: none;
-    color: var(--color-text-secondary);
+    color: var(--fg-muted);
     font-size: var(--font-size-sm);
     cursor: pointer;
   }
 
   .settings-panel__tab[aria-pressed='true'] {
-    border-bottom-color: var(--color-primary);
-    color: var(--color-text-primary);
+    border-bottom-color: var(--accent);
+    color: var(--fg-default);
   }
 
   :global(.settings-panel__close) {
@@ -216,7 +226,7 @@
     justify-content: center;
     border: none;
     background: none;
-    color: var(--color-text-secondary);
+    color: var(--fg-muted);
     cursor: pointer;
   }
 

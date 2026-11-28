@@ -101,7 +101,7 @@
 
   .approval-settings__description {
     margin: 0;
-    color: var(--color-text-secondary);
+    color: var(--fg-muted);
     font-size: var(--font-size-sm);
   }
 
@@ -110,15 +110,15 @@
     margin: 0;
     padding: var(--space-xs) var(--space-sm);
     border-radius: var(--radius-sm);
-    background-color: var(--color-background);
-    border: 1px solid var(--color-warning);
-    color: var(--color-warning);
+    background-color: var(--bg-canvas);
+    border: 1px solid var(--st-approval);
+    color: var(--st-approval);
     font-size: var(--font-size-sm);
   }
 
   .approval-settings__group-head {
     font-size: var(--font-size-xs);
-    color: var(--color-text-secondary);
+    color: var(--fg-muted);
     text-transform: uppercase;
     letter-spacing: 0.05em;
   }
@@ -126,7 +126,7 @@
   .approval-settings__list {
     display: flex;
     flex-direction: column;
-    border: 1px solid var(--color-border);
+    border: 1px solid var(--line);
     border-radius: var(--radius-sm);
   }
 
@@ -135,7 +135,7 @@
     grid-template-columns: minmax(0, 1fr) auto;
     gap: var(--space-xs) var(--space-sm);
     padding: var(--space-sm);
-    border-bottom: 1px solid var(--color-border);
+    border-bottom: 1px solid var(--line);
     align-items: center;
   }
 
@@ -154,7 +154,7 @@
   .approval-settings__id {
     font-family: var(--font-mono);
     font-size: var(--font-size-xs);
-    color: var(--color-text-secondary);
+    color: var(--fg-muted);
   }
 
   .approval-settings__switch-slot {
@@ -167,16 +167,16 @@
   .approval-settings__what {
     grid-column: 1;
     font-size: var(--font-size-sm);
-    color: var(--color-text-secondary);
+    color: var(--fg-muted);
   }
 
   .approval-settings__risk {
     grid-column: 1;
     font-size: var(--font-size-sm);
-    color: var(--color-text-secondary);
+    color: var(--fg-muted);
   }
 
   .approval-settings__risk--emphasized {
-    color: var(--color-warning);
+    color: var(--st-approval);
   }
 </style>

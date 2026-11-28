@@ -157,7 +157,7 @@
 
   .profile-settings__description {
     margin: 0;
-    color: var(--color-text-secondary);
+    color: var(--fg-muted);
     font-size: var(--font-size-sm);
   }
 
@@ -165,16 +165,16 @@
     margin: 0;
     padding: var(--space-xs) var(--space-sm);
     border-radius: var(--radius-sm);
-    background-color: var(--color-background);
-    border: 1px solid var(--color-warning);
-    color: var(--color-warning);
+    background-color: var(--bg-canvas);
+    border: 1px solid var(--st-approval);
+    color: var(--st-approval);
     font-size: var(--font-size-sm);
   }
 
   .profile-settings__list {
     display: flex;
     flex-direction: column;
-    border: 1px solid var(--color-border);
+    border: 1px solid var(--line);
     border-radius: var(--radius-sm);
   }
 
@@ -183,13 +183,13 @@
     grid-template-columns: minmax(0, 1fr) auto;
     gap: var(--space-xs) var(--space-sm);
     padding: var(--space-sm);
-    border-bottom: 1px solid var(--color-border);
+    border-bottom: 1px solid var(--line);
     align-items: center;
   }
 
   .profile-settings__row--off .profile-settings__name b,
   .profile-settings__row--off .profile-settings__command {
-    color: var(--color-text-secondary);
+    color: var(--fg-muted);
     opacity: 0.6;
   }
 
@@ -208,7 +208,7 @@
   .profile-settings__id {
     font-family: var(--font-mono);
     font-size: var(--font-size-xs);
-    color: var(--color-text-secondary);
+    color: var(--fg-muted);
   }
 
   .profile-settings__badge {
@@ -216,8 +216,8 @@
     font-weight: 600;
     padding: 0 var(--space-xs);
     border-radius: var(--radius-sm);
-    background-color: var(--color-border);
-    color: var(--color-text-secondary);
+    background-color: var(--line);
+    color: var(--fg-muted);
   }
 
   .profile-settings__switch-slot {
@@ -234,7 +234,7 @@
     background: none;
     border: none;
     padding: 0;
-    color: var(--color-primary);
+    color: var(--accent);
     cursor: pointer;
   }
 
@@ -242,7 +242,7 @@
     grid-column: 1;
     font-family: var(--font-mono);
     font-size: var(--font-size-sm);
-    color: var(--color-text-secondary);
+    color: var(--fg-muted);
     overflow-wrap: anywhere;
   }
 
@@ -252,11 +252,11 @@
   }
 
   .profile-settings__status-ok {
-    color: var(--color-success);
+    color: var(--st-running);
   }
 
   .profile-settings__status-missing {
-    color: var(--color-warning);
+    color: var(--st-approval);
   }
 
   .profile-settings__guidance {
@@ -266,8 +266,8 @@
     gap: var(--space-xs);
     padding: var(--space-sm);
     border-radius: var(--radius-sm);
-    background-color: var(--color-background);
-    border: 1px solid var(--color-warning);
+    background-color: var(--bg-canvas);
+    border: 1px solid var(--st-approval);
     font-size: var(--font-size-sm);
   }
 
@@ -278,8 +278,8 @@
     gap: var(--space-xs);
     padding: var(--space-sm);
     border-radius: var(--radius-sm);
-    background-color: var(--color-background);
-    border: 1px solid var(--color-border);
+    background-color: var(--bg-canvas);
+    border: 1px solid var(--line);
     font-size: var(--font-size-sm);
   }
 
@@ -289,7 +289,7 @@
   }
 
   .profile-settings__limits-sub {
-    color: var(--color-text-secondary);
+    color: var(--fg-muted);
     font-size: var(--font-size-xs);
   }
 
@@ -309,9 +309,9 @@
     margin: 0;
     padding: var(--space-xs) var(--space-sm);
     border-radius: var(--radius-sm);
-    background-color: var(--color-background);
-    border: 1px solid var(--color-warning);
-    color: var(--color-warning);
+    background-color: var(--bg-canvas);
+    border: 1px solid var(--st-approval);
+    color: var(--st-approval);
     font-size: var(--font-size-sm);
   }
 </style>

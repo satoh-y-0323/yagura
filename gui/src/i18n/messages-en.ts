@@ -1,4 +1,4 @@
-import type { NoticeCategory } from '../notices/notice-model';
+import type { NotificationTableRow } from '../settings/notification-settings-model';
 import type { DisplayLine } from '../display/untrusted-text';
 import type { UiText } from '../display/ui-text';
 
@@ -86,8 +86,6 @@ function recordedTimeOrNull(epochS: number | null): string | null {
   return epochS === null ? null : recordedTime(epochS);
 }
 
-const NOTIFICATIONS_IN_APP_COLUMN = 'In app';
-
 const APPROVAL_TITLE = 'Approval required';
 
 /** One row per gated tool (protocol `DestructiveTool::ALL`), keyed by its wire name. */
@@ -141,12 +139,18 @@ const APPROVAL_HEADLINE_WORDS = {
   close_window: { verb: ' wants to close ', toolLink: '' },
 } satisfies Record<keyof typeof APPROVAL_TOOL_INFO, HeadlineWords>;
 
-/** One settings row per notice kind; a kind added to `NoticeCategory` fails to compile until it is named here. */
-const NOTIFICATION_ROWS: Readonly<Record<NoticeCategory, { name: string; description: string }>> = {
+/** One settings row per table row; a row added to `NotificationTableRow` fails to compile until it is named here. */
+const NOTIFICATION_ROWS: Readonly<
+  Record<NotificationTableRow, { name: string; description: string }>
+> = {
+  'permission-requests': {
+    name: 'Permission requests',
+    description: 'An agent asks to open, message, interrupt or close a window, or to post in chat.',
+  },
   'needs-approval': {
     name: 'Needs approval',
     description:
-      'A window is waiting for you to allow something. Its row in the sidebar stays marked.',
+      "A window's CLI is waiting for you to allow one of its steps. Its row in the sidebar stays marked.",
   },
   'needs-input': {
     name: 'Needs input',
@@ -1199,20 +1203,31 @@ export const messagesEn = {
       location: DisplayLine
     ): string => KEYBOARD_EDIT_BLOCKS[block](location),
 
-    // The Notifications tab: which notice kinds may appear on the notification bar.
+    // The Notifications tab: where each kind of notification may appear, in the app and on the desktop.
     notificationsTab: 'Notifications',
-    notificationsDescription:
-      'Choose which notifications appear on the notification bar. One you turn off is not read ' +
-      'aloud either, and stays in the Notifications list. A window that ends while Focus shows ' +
-      'it is still read aloud, since its card says so. Windows that need you are not listed ' +
-      'there; their rows in the sidebar stay marked.',
+    notificationsIntro: 'Choose where each notification appears.',
+    notificationsInAppNote:
+      'In app shows a pop-up on the notification bar. One you turn off is not read aloud ' +
+      'either, and stays in the Notifications list. A window that ends while Focus shows it is ' +
+      'still read aloud, since its card says so. Windows that need you are not listed there; ' +
+      'their rows in the sidebar stay marked.',
+    notificationsDesktopNote:
+      "Desktop uses your system's notifications, only while yagura is in the background or the " +
+      "screen is locked, and once per window until you come back. They show the window's name " +
+      'and what it is waiting for, nothing from the terminal. Whether they appear on the lock ' +
+      "screen is up to your system's notification settings.",
+    // The table's name for assistive technology; the tab's name is its visible heading.
+    notificationsCaption: 'Notification settings',
     notificationsColumnName: 'Notification',
-    notificationsColumnInApp: NOTIFICATIONS_IN_APP_COLUMN,
-    notificationsRowName: (row: NoticeCategory): string => NOTIFICATION_ROWS[row].name,
-    notificationsRowDescription: (row: NoticeCategory): string =>
+    notificationsColumnInApp: 'In app',
+    notificationsColumnDesktop: 'Desktop',
+    notificationsRowName: (row: NotificationTableRow): string => NOTIFICATION_ROWS[row].name,
+    notificationsRowDescription: (row: NotificationTableRow): string =>
       NOTIFICATION_ROWS[row].description,
-    notificationsSwitchLabel: (rowName: UiText): string =>
-      `${rowName}, ${NOTIFICATIONS_IN_APP_COLUMN}`,
+    // The permission requests' In app cell: the dialog always appears, so there is no switch.
+    notificationsInAppAlways: 'Always',
+    // Read in place of the dash a row shows when its kind never reaches the desktop.
+    notificationsNotSentToDesktop: 'Not sent to the desktop',
     notificationsAlwaysShown:
       'Always shown: alerts that keep yagura from working, the approval dialog, and approval ' +
       'requests that expired before you answered.',

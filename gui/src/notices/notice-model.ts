@@ -350,7 +350,24 @@ function desktopNoticeBlock(availability: DesktopNoticeAvailability): DesktopNot
   return availability === 'available' || availability === 'unknown' ? null : availability;
 }
 
-function desktopNoticesBlockedSentence(block: DesktopNoticeBlock): UiText {
+/**
+ * Why the desktop notices the user asked for cannot appear, `null` when the
+ * system is not known to block them or no row of the Desktop column is on.
+ * The bell's notice and the Settings table both say this sentence.
+ * @param availability what the core read
+ * @param desktopPreferences the Desktop column's switches
+ */
+export function desktopNoticesBlockedSentence(
+  availability: DesktopNoticeAvailability,
+  desktopPreferences: Readonly<Record<DesktopCategory, boolean>>
+): UiText | null {
+  const block = desktopNoticeBlock(availability);
+  // Only someone who asked for desktop notices needs to know they cannot show.
+  const wantsDesktopNotices = Object.values(desktopPreferences).some(Boolean);
+  return block !== null && wantsDesktopNotices ? blockSentence(block) : null;
+}
+
+function blockSentence(block: DesktopNoticeBlock): UiText {
   switch (block) {
     case 'blocked-for-app':
       return banners.desktopNoticesBlockedForApp;
@@ -468,13 +485,12 @@ export function buildNotices(state: NoticeSourceState): NoticeDraft[] {
       )
     );
   }
-  const block = desktopNoticeBlock(state.desktopNoticeAvailability);
-  // Only someone who asked for desktop notices needs to know they cannot show.
-  const wantsDesktopNotices = Object.values(state.desktopNoticePreferences).some(Boolean);
-  if (block !== null && wantsDesktopNotices && !state.isDesktopNoticesBlockedDismissed) {
-    drafts.push(
-      draftOf('desktop-notices-blocked', {}, sentenceText(desktopNoticesBlockedSentence(block)))
-    );
+  const desktopBlocked = desktopNoticesBlockedSentence(
+    state.desktopNoticeAvailability,
+    state.desktopNoticePreferences
+  );
+  if (desktopBlocked !== null && !state.isDesktopNoticesBlockedDismissed) {
+    drafts.push(draftOf('desktop-notices-blocked', {}, sentenceText(desktopBlocked)));
   }
   if (
     (state.guiPresence === 'unavailable' || state.guiPresence === 'lost') &&
