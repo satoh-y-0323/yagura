@@ -8,6 +8,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { get } from 'svelte/store';
 
 import { createWindowRegistry } from './window-registry';
+import { currentWindowFor } from '../session/current-window';
 import type { WindowDisplay, WindowRegistry } from './window-registry';
 import type { WindowInfo } from '../ipc/session-client';
 
@@ -66,7 +67,10 @@ async function importRegistryWithStubbedLayout(): Promise<{
 }> {
   const bringToFront = vi.fn(stubbedStackingOrder);
   vi.resetModules();
-  vi.doMock(LAYOUT_MODULE, () => ({ bringToFront }));
+  vi.doMock(LAYOUT_MODULE, async () => ({
+    ...(await vi.importActual<typeof import('../layout/float-layout')>(LAYOUT_MODULE)),
+    bringToFront,
+  }));
   const module = await import('./window-registry');
   return { create: module.createWindowRegistry, bringToFront };
 }
@@ -159,6 +163,40 @@ describe('window registry layout state: stacking order', () => {
 
     expect(() => registry.bringWindowToFront('w-missing')).not.toThrow();
     expect(get(registry).windows.map((entry) => entry.windowId)).toEqual(['w-a']);
+  });
+
+  it('adds a new window behind the open ones, so the canvas keeps the window the user put in front', () => {
+    const registry = openRegistry('w-a', 'w-b');
+    registry.bringWindowToFront('w-a');
+
+    registry.openWindow(makeWindowInfo('w-c'));
+
+    const zOrders = zOrdersOf(registry);
+    expect(zOrders.get('w-c')).toBeLessThan(
+      Math.min(zOrders.get('w-a') ?? 0, zOrders.get('w-b') ?? 0)
+    );
+    expect(Math.min(...zOrders.values())).toBeGreaterThanOrEqual(0);
+    expect(currentWindowFor({ mode: 'canvas' }, get(registry).windows)?.windowId).toBe('w-a');
+  });
+
+  it('makes a new window current when every on-screen window is minimized', () => {
+    const registry = openRegistry('w-a', 'w-b');
+    registry.setWindowMinimized('w-a', true);
+    registry.setWindowMinimized('w-b', true);
+
+    registry.openWindow(makeWindowInfo('w-c'));
+
+    expect(currentWindowFor({ mode: 'canvas' }, get(registry).windows)?.windowId).toBe('w-c');
+  });
+
+  it('leaves every zOrder unchanged when an already-open window is refreshed', () => {
+    const registry = openRegistry('w-a', 'w-b', 'w-c');
+    registry.bringWindowToFront('w-a');
+    const before = zOrdersOf(registry);
+
+    registry.openWindow(makeWindowInfo('w-b'));
+
+    expect(zOrdersOf(registry)).toEqual(before);
   });
 });
 

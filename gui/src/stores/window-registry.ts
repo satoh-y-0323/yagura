@@ -10,7 +10,13 @@
 
 import { get, writable, type Readable } from 'svelte/store';
 
-import { bringToFront, MIN_WINDOW_SIZE, type Rect, type Size } from '../layout/float-layout';
+import {
+  bringToFront,
+  MIN_WINDOW_SIZE,
+  sendToBack,
+  type Rect,
+  type Size,
+} from '../layout/float-layout';
 import { tileRects } from '../layout/tile-layout';
 import {
   formatPathForDisplay,
@@ -314,9 +320,22 @@ export function createWindowRegistry(): WindowRegistry {
           // event.
           return withSnapshot(state, info);
         }
+        // A window that is added without the user's action goes behind the open
+        // ones, so the front window (the canvas's current window) does not change.
+        const added = toEntry(info, 0);
+        const zOrders = new Map(
+          [...state.windows, added].map((entry) => [entry.windowId, entry.display.zOrder])
+        );
+        const behind = sendToBack(zOrders, info.window_id);
         return {
           ...state,
-          windows: [...state.windows, toEntry(info, state.windows.length)],
+          windows: [...state.windows, added].map((entry) => ({
+            ...entry,
+            display: {
+              ...entry.display,
+              zOrder: behind.get(entry.windowId) ?? entry.display.zOrder,
+            },
+          })),
           tabOrder: [...state.tabOrder, info.window_id],
         };
       });

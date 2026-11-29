@@ -8,6 +8,7 @@ import {
   moveRect,
   reclampRect,
   resizeRect,
+  sendToBack,
   type Rect,
   type ResizeHandle,
   type Size,
@@ -247,6 +248,56 @@ describe('bringToFront', () => {
     expect([...zOrders.entries()]).toEqual([
       ['a', 0],
       ['b', 0],
+    ]);
+  });
+});
+
+describe('sendToBack', () => {
+  it('puts the target window at zOrder 0 and stacks the others above it in their order', () => {
+    const next = sendToBack(
+      new Map([
+        ['a', 0],
+        ['b', 1],
+        ['c', 2],
+      ]),
+      'c'
+    );
+    expect(next).toEqual(
+      new Map([
+        ['c', 0],
+        ['a', 1],
+        ['b', 2],
+      ])
+    );
+  });
+
+  it('renumbers the other windows from 1 without gaps, keeping their relative order', () => {
+    const next = sendToBack(
+      new Map([
+        ['a', 5],
+        ['b', 9],
+        ['c', 2],
+      ]),
+      'a'
+    );
+    expect(next).toEqual(
+      new Map([
+        ['a', 0],
+        ['c', 1],
+        ['b', 2],
+      ])
+    );
+  });
+
+  it('does not mutate the map it is given', () => {
+    const zOrders = new Map([
+      ['a', 0],
+      ['b', 1],
+    ]);
+    sendToBack(zOrders, 'b');
+    expect([...zOrders.entries()]).toEqual([
+      ['a', 0],
+      ['b', 1],
     ]);
   });
 });

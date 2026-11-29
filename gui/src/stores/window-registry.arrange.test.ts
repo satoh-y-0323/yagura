@@ -216,19 +216,27 @@ describe('arrangeWindows: is not an automatic re-layout', () => {
   it('leaves the already-arranged windows geometry unchanged when a new window opens afterwards', () => {
     const registry = mixedFixture();
     registry.arrangeWindows(AREA);
-    const before = {
-      'w-a': displayOf(registry, 'w-a'),
-      'w-b': displayOf(registry, 'w-b'),
-      'w-c': displayOf(registry, 'w-c'),
-      'w-d': displayOf(registry, 'w-d'),
-    };
+    const arranged = ['w-a', 'w-b', 'w-c', 'w-d'];
+    const withoutZOrder = (windowId: string): WindowDisplay => ({
+      ...displayOf(registry, windowId),
+      zOrder: 0,
+    });
+    const stackedBackToFront = (): string[] =>
+      [...zOrdersOf(registry).entries()]
+        .filter(([windowId]) => arranged.includes(windowId))
+        .sort((a, b) => a[1] - b[1])
+        .map(([windowId]) => windowId);
+    const before = Object.fromEntries(
+      arranged.map((windowId) => [windowId, withoutZOrder(windowId)])
+    );
+    const orderBefore = stackedBackToFront();
 
     registry.openWindow(makeWindowInfo('w-e'));
 
-    expect(displayOf(registry, 'w-a')).toEqual(before['w-a']);
-    expect(displayOf(registry, 'w-b')).toEqual(before['w-b']);
-    expect(displayOf(registry, 'w-c')).toEqual(before['w-c']);
-    expect(displayOf(registry, 'w-d')).toEqual(before['w-d']);
+    for (const windowId of arranged) {
+      expect(withoutZOrder(windowId)).toEqual(before[windowId]);
+    }
+    expect(stackedBackToFront()).toEqual(orderBefore);
   });
 });
 

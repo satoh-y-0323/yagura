@@ -176,6 +176,22 @@ export function bringToFront(zOrders: Map<string, number>, windowId: string): Ma
 }
 
 /**
+ * Send a window to the back by assigning it z-order 0.
+ * The other windows keep their relative order and are renumbered from 1, so no
+ * z-order is ever negative.
+ * @param zOrders Map of window IDs to z-order values
+ * @param windowId Window to send to the back
+ * @returns New map with updated z-orders (input is not mutated)
+ */
+export function sendToBack(zOrders: Map<string, number>, windowId: string): Map<string, number> {
+  const others = Array.from(zOrders.entries())
+    .filter(([id]) => id !== windowId)
+    .sort((a, b) => a[1] - b[1])
+    .map(([id]) => id);
+  return new Map([windowId, ...others].map((id, order) => [id, order]));
+}
+
+/**
  * Get the maximized rectangle that fills the entire area.
  * Falls back to minimum size at origin if area is too small.
  * @param area Available area
