@@ -589,10 +589,10 @@
   let unsubscribeWindowList: (() => void) | null = null;
 
   // Confirmation dialog state
-  // `windowId` is the window the operation is about, null for a room or a broadcast.
+  // `windowId` is the window the operation is about, null for a room, a broadcast or a plan.
   let confirmDialog: { isOpen: boolean; subject: ConfirmSubject; windowId: string | null } = {
     isOpen: false,
-    subject: { operation: 'close' },
+    subject: { operation: 'broadcast' },
     windowId: null,
   };
   let pendingConfirm: ((approved: boolean) => void) | null = null;
@@ -1071,7 +1071,7 @@
    * dialog and answers the operation with what the user chose.
    */
   const confirmPort: ConfirmPort = (operation, entry) =>
-    requestConfirmation({ operation }, entry.windowId);
+    requestConfirmation({ operation, windowName: entry.displayName }, entry.windowId);
 
   function requestConfirmation(
     subject: ConfirmSubject,
@@ -2030,6 +2030,16 @@
   }
 
   async function deletePlan(planId: string): Promise<void> {
+    const planTitle = planList.find((entry) => entry.plan_id === planId)?.title;
+    // A plan that is no longer listed cannot be named in the question, so it
+    // is not deleted unasked; the refreshed list drops it from the board.
+    if (planTitle === undefined) {
+      await readPlanList();
+      return;
+    }
+    if (!(await requestConfirmation({ operation: 'delete_plan', planTitle }))) {
+      return;
+    }
     try {
       await invokeDeletePlan(planId);
     } catch (error) {

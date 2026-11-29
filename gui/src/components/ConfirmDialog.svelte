@@ -10,7 +10,7 @@
   export let operation: ConfirmOperation;
   export let confirmLabel: UiText | DisplayLine;
   export let isOpen: boolean = false;
-  /** The window the operation is about, or null for a room or a broadcast. */
+  /** The window the operation is about, or null for a room, a broadcast or a plan. */
   export let subject: string | null = null;
   export let onConfirm: () => void;
   export let onCancel: () => void;

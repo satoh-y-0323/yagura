@@ -9,7 +9,7 @@
 import type { UiText } from '../display/ui-text';
 import type { DisplayLine } from '../display/untrusted-text';
 import type { WindowStatus } from '../ipc/session-boundary';
-import { buttons, chat, dialogs } from '../ui-messages';
+import { buttons, chat, dialogs, plans } from '../ui-messages';
 
 /** A destructive operation on a window. */
 export type WindowOperation = 'close' | 'interrupt';
@@ -18,12 +18,14 @@ export type WindowOperation = 'close' | 'interrupt';
 export type RoomOperation = 'clear_room' | 'delete_room';
 
 /** An operation the confirmation dialog can be raised for. */
-export type ConfirmOperation = WindowOperation | 'broadcast' | RoomOperation;
+export type ConfirmOperation = WindowOperation | 'broadcast' | RoomOperation | 'delete_plan';
 
-/** An operation to confirm, with the room it acts on when it is a room operation. */
+/** An operation to confirm, with the name of what it acts on. */
 export type ConfirmSubject =
-  | { operation: Exclude<ConfirmOperation, RoomOperation> }
-  | { operation: RoomOperation; roomName: DisplayLine };
+  | { operation: WindowOperation; windowName: DisplayLine }
+  | { operation: 'broadcast' }
+  | { operation: RoomOperation; roomName: DisplayLine }
+  | { operation: 'delete_plan'; planTitle: DisplayLine };
 
 /** What the confirmation dialog shows for one operation. */
 export interface ConfirmCopy {
@@ -41,20 +43,20 @@ export interface ConfirmCopy {
  * One source for every operation, so the dialog itself carries no
  * per-operation branch.
  *
- * @param subject the operation being confirmed, and the room a room operation acts on
+ * @param subject the operation being confirmed, and the name of what it acts on
  */
 export function confirmCopy(subject: ConfirmSubject): ConfirmCopy {
-  if (subject.operation === 'clear_room' || subject.operation === 'delete_room') {
-    return roomConfirmCopy(subject.operation, subject.roomName);
-  }
-  const operation = subject.operation;
-  switch (operation) {
+  switch (subject.operation) {
     case 'close':
-      return { title: buttons.close, message: dialogs.closeConfirm, confirmLabel: buttons.close };
+      return {
+        title: dialogs.closeWindowConfirmTitle(subject.windowName),
+        message: dialogs.closeWindowConfirmMessage,
+        confirmLabel: dialogs.closeWindowConfirmLabel,
+      };
     case 'interrupt':
       return {
-        title: buttons.interrupt,
-        message: dialogs.interruptConfirm,
+        title: dialogs.interruptWindowConfirmTitle(subject.windowName),
+        message: dialogs.interruptWindowConfirmMessage,
         confirmLabel: buttons.interrupt,
       };
     case 'broadcast':
@@ -63,25 +65,29 @@ export function confirmCopy(subject: ConfirmSubject): ConfirmCopy {
         message: chat.broadcastConfirmMessage,
         confirmLabel: chat.broadcastConfirmLabel,
       };
-    default: {
-      const unreachable: never = operation;
-      return unreachable;
-    }
-  }
-}
-
-function roomConfirmCopy(operation: RoomOperation, roomName: DisplayLine): ConfirmCopy {
-  return operation === 'clear_room'
-    ? {
-        title: chat.clearHistoryConfirmTitle(roomName),
+    case 'clear_room':
+      return {
+        title: chat.clearHistoryConfirmTitle(subject.roomName),
         message: chat.clearHistoryConfirmMessage,
         confirmLabel: chat.clearHistoryConfirmLabel,
-      }
-    : {
-        title: chat.deleteRoomConfirmTitle(roomName),
+      };
+    case 'delete_room':
+      return {
+        title: chat.deleteRoomConfirmTitle(subject.roomName),
         message: chat.deleteRoomConfirmMessage,
         confirmLabel: chat.deleteRoomConfirmLabel,
       };
+    case 'delete_plan':
+      return {
+        title: plans.deletePlanConfirmTitle(subject.planTitle),
+        message: plans.deletePlanConfirmMessage,
+        confirmLabel: plans.deletePlanButton,
+      };
+    default: {
+      const unreachable: never = subject;
+      return unreachable;
+    }
+  }
 }
 
 /** Why `interrupt` may not be offered for a window. */

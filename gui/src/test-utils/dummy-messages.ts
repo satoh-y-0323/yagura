@@ -39,8 +39,11 @@ export const dummyMessages = {
     howToInstall: 'DUMMY_howToInstall',
   },
   dialogs: {
-    closeConfirm: 'DUMMY_closeConfirm',
-    interruptConfirm: 'DUMMY_interruptConfirm',
+    closeWindowConfirmTitle: (name) => `DUMMY_closeWindowConfirmTitle(${name})`,
+    closeWindowConfirmMessage: 'DUMMY_closeWindowConfirmMessage',
+    closeWindowConfirmLabel: 'DUMMY_closeWindowConfirmLabel',
+    interruptWindowConfirmTitle: (name) => `DUMMY_interruptWindowConfirmTitle(${name})`,
+    interruptWindowConfirmMessage: 'DUMMY_interruptWindowConfirmMessage',
     renameTitle: 'DUMMY_renameTitle',
     // The approval dialog's title and the two requester-display states
     // that are not the requester's own window.
@@ -679,6 +682,8 @@ export const dummyMessages = {
     applyAssignmentButton: 'DUMMY_plans_applyAssignmentButton',
     clearAssignmentButton: 'DUMMY_plans_clearAssignmentButton',
     deletePlanButton: 'DUMMY_plans_deletePlanButton',
+    deletePlanConfirmTitle: (title) => `DUMMY_plans_deletePlanConfirmTitle(${title})`,
+    deletePlanConfirmMessage: 'DUMMY_plans_deletePlanConfirmMessage',
     addRoleButton: 'DUMMY_plans_addRoleButton',
     removeRoleButton: 'DUMMY_plans_removeRoleButton',
     saveRolesButton: 'DUMMY_plans_saveRolesButton',

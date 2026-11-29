@@ -320,8 +320,11 @@ export const messagesEn = {
   },
 
   dialogs: {
-    closeConfirm: 'This window will be closed. Continue?',
-    interruptConfirm: 'This process will be interrupted. Continue?',
+    closeWindowConfirmTitle: (name: DisplayLine): string => `Close “${name}”?`,
+    closeWindowConfirmMessage: 'This ends the window and every process it started.',
+    closeWindowConfirmLabel: 'Close window',
+    interruptWindowConfirmTitle: (name: DisplayLine): string => `Interrupt “${name}”?`,
+    interruptWindowConfirmMessage: 'This sends an interrupt to what is running in the window.',
     renameTitle: 'Rename window',
     approvalTitle: APPROVAL_TITLE,
     /** The approval dialog's title while more than one request waits. */
@@ -848,6 +851,9 @@ export const messagesEn = {
     applyAssignmentButton: 'Apply',
     clearAssignmentButton: 'Reset to default',
     deletePlanButton: 'Delete plan',
+    deletePlanConfirmTitle: (title: DisplayLine): string => `Delete the plan “${title}”?`,
+    deletePlanConfirmMessage:
+      'Its tasks and their assignments are removed. Windows it opened stay open.',
     addRoleButton: 'Add role',
     removeRoleButton: 'Remove role',
     saveRolesButton: 'Save roles',
