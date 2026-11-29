@@ -193,6 +193,8 @@ and versioning follows [Semantic Versioning](https://semver.org/).
 
 - `cookie` is updated to 0.18.3 for [RUSTSEC-2026-0594](https://rustsec.org/advisories/RUSTSEC-2026-0594). The advisory is in private (encrypted) cookies sealed after a `fork()`; Tauri builds `cookie` without its `private` feature, so yagura was not exposed. `cookie` is built only into the GUI.
 
+- The Svelte runtime the GUI bundles is updated to 5.59.2 for [GHSA-p965-6jxv-r66x](https://github.com/sveltejs/svelte/security/advisories/GHSA-p965-6jxv-r66x) and [GHSA-6mgr-mcq2-29qx](https://github.com/sveltejs/svelte/security/advisories/GHSA-6mgr-mcq2-29qx), and `cross-spawn`, which only the build tools use, to 7.1.2 for [GHSA-w3gc-668g-rf8f](https://github.com/moxystudio/node-cross-spawn/security/advisories/GHSA-w3gc-668g-rf8f), [GHSA-ghv9-86vm-4v8m](https://github.com/moxystudio/node-cross-spawn/security/advisories/GHSA-ghv9-86vm-4v8m) and [GHSA-m6qr-m48x-3xhh](https://github.com/moxystudio/node-cross-spawn/security/advisories/GHSA-m6qr-m48x-3xhh).
+
 ### Upgrade notes
 
 - **A `keymap.toml` that gives another operation one of the new default keys leaves the new operation without a key.** `Ctrl+Shift+O`, `Ctrl+Shift+P` and `Ctrl+Shift+T` (macOS `Cmd+P`, `Shift+Cmd+P` and `Shift+Cmd+T`) are default keys of Go to window, Commands and Board, and a line in the file takes a chord before a default does. If a line you wrote already uses one (for example `toggle-plans = "Ctrl+Shift+p"`, the Board's earlier default), the operation whose default it is has no key until you set one in Settings > Keyboard.
