@@ -186,6 +186,16 @@ export function size(state: ApprovalQueueState): number {
 }
 
 /**
+ * How many requests still need the user's answer: in-flight ones are left out, since the user
+ * has already answered them, and one whose decision failed counts again. {@link head} is always
+ * the oldest of these.
+ * @param state the current queue
+ */
+export function awaitingAnswerCount(state: ApprovalQueueState): number {
+  return state.items.filter((entry) => !state.inFlightIds.has(entry.request_id)).length;
+}
+
+/**
  * The windows that have a request pending, in-flight ones included: the user
  * has not seen the outcome yet. A request that did not come from a window
  * names none.

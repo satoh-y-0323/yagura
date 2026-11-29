@@ -14,8 +14,8 @@
   export let request: ApprovalRequest;
   /** Whether the requesting window is still in the window list App polls for. */
   export let isRequesterOpen: boolean = false;
-  /** How many requests are queued, this one included. */
-  export let pendingCount: number = 1;
+  /** How many requests await the user's answer, this one included. */
+  export let awaitingCount: number = 1;
   /** When the dialog was opened, for the click guard. */
   export let openedAt: number;
   export let onDecide: (requestId: string, approved: boolean) => void;
@@ -42,7 +42,7 @@
     ...(decisionFailure !== null ? [failureNoteId] : []),
     ...(hasBody ? [bodyId] : []),
   ].join(' ');
-  $: eyebrow = pendingCount > 1 ? dialogs.approvalTitleCount(pendingCount) : dialogs.approvalTitle;
+  $: queuePosition = awaitingCount > 1 ? dialogs.approvalQueuePosition(awaitingCount) : null;
 
   function handleDeny(): void {
     if (isWithinGuard(openedAt, Date.now())) {
@@ -82,7 +82,12 @@
         <Icon name="shield-exclamation-point" size="md" />
       </span>
       <div class="approval-head__text">
-        <span class="approval-head__eyebrow">{eyebrow}</span>
+        <span class="approval-head__eyebrow">
+          {dialogs.approvalTitle}
+          {#if queuePosition !== null}
+            <span class="approval-head__position">{queuePosition}</span>
+          {/if}
+        </span>
         <h2 class="dialog-title approval-head__headline" id={headlineId}>
           <ApprovalHeadline {headline} />
         </h2>
@@ -169,11 +174,22 @@
   }
 
   .approval-head__eyebrow {
+    display: flex;
+    gap: var(--space-2);
+    align-items: baseline;
     color: var(--st-approval);
     font-size: var(--text-xs);
     font-weight: var(--weight-semibold);
     letter-spacing: 0.04em;
     text-transform: uppercase;
+  }
+
+  .approval-head__position {
+    margin-left: auto;
+    color: var(--fg-muted);
+    font-weight: var(--weight-medium);
+    letter-spacing: normal;
+    text-transform: none;
   }
 
   .approval-head__headline {

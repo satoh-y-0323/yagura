@@ -86,7 +86,8 @@ function recordedTimeOrNull(epochS: number | null): string | null {
   return epochS === null ? null : recordedTime(epochS);
 }
 
-const APPROVAL_TITLE = 'Approval required';
+// The approval dialog and its desktop notice name the same thing.
+const PERMISSION_REQUEST = 'Permission request';
 
 /** One row per gated tool (protocol `DestructiveTool::ALL`), keyed by its wire name. */
 const APPROVAL_TOOL_INFO = {
@@ -313,7 +314,7 @@ export const messagesEn = {
     chooseWindows: 'Choose windows…',
     selectAll: 'Select all',
     clearAll: 'Clear',
-    approve: 'Approve',
+    approve: 'Allow',
     deny: 'Deny',
     reconnect: 'Reconnect',
     /** Opens a profile's row in Settings, where its install guidance is shown. */
@@ -327,13 +328,16 @@ export const messagesEn = {
     interruptWindowConfirmTitle: (name: DisplayLine): string => `Interrupt “${name}”?`,
     interruptWindowConfirmMessage: 'This sends an interrupt to what is running in the window.',
     renameTitle: 'Rename window',
-    approvalTitle: APPROVAL_TITLE,
-    /** The approval dialog's title while more than one request waits. */
-    approvalTitleCount: (count: number): string => `${APPROVAL_TITLE} (${count})`,
+    approvalTitle: PERMISSION_REQUEST,
+    /**
+     * Shown beside the approval dialog's title while more than one request awaits an answer. The
+     * shown request is always the oldest of them, so its position is always 1.
+     */
+    approvalQueuePosition: (count: number): string => `1 of ${count}`,
     approvalRequesterExternal: 'External client',
 
     /** What a desktop notice of a permission request says it is; it names nothing of the operation. */
-    approvalDesktopNotice: 'Permission request',
+    approvalDesktopNotice: PERMISSION_REQUEST,
 
     /** The status a requesting window shows once it is no longer in the window list. */
     approvalRequesterClosed: 'Closed',
@@ -519,7 +523,7 @@ export const messagesEn = {
 
     /** Plural form policy lives with the resource, not the machinery. */
     approvalExpiredUnseen: (count: number): string =>
-      `${count === 1 ? '1 approval request expired' : `${count} approval requests expired`} before you could answer.`,
+      `${count === 1 ? '1 permission request expired' : `${count} permission requests expired`} before you could answer.`,
 
     approvalDecisionFailed: 'Could not send your decision to the daemon. Please try again.',
     approverRegistrationRefused: `Approvals are unavailable: restart the daemon (yagura-daemon --shutdown). ${RESTART_CLOSES_ALL_WINDOWS}`,
@@ -1247,8 +1251,8 @@ export const messagesEn = {
     // Read in place of the dash a row shows when its kind never reaches the desktop.
     notificationsNotSentToDesktop: 'Not sent to the desktop',
     notificationsAlwaysShown:
-      'Always shown: alerts that keep yagura from working, the approval dialog, and approval ' +
-      'requests that expired before you answered.',
+      'Always shown: alerts that keep yagura from working, permission requests, and the ones ' +
+      'that expired before you answered.',
   },
 
   nav: {

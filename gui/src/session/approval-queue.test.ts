@@ -23,6 +23,7 @@ import {
   head,
   holds,
   size,
+  awaitingAnswerCount,
   isWithinGuard,
   markInFlight,
   failDecision,
@@ -350,22 +351,54 @@ describe('markInFlight / failDecision: head() and size()', () => {
     expect(head(state)).toBeNull();
   });
 
-  it('size() counts an in-flight request (it is still pending, just not offered)', () => {
+  it('size() counts an in-flight request (it is still pending, just not offered), awaitingAnswerCount() does not', () => {
     let state = emptyQueue();
     state = enqueue(state, makeRequest('req-a'));
     state = enqueue(state, makeRequest('req-b'));
+    expect(awaitingAnswerCount(state)).toBe(2);
     state = markInFlight(state, 'req-a');
 
     expect(size(state)).toBe(2);
+    expect(awaitingAnswerCount(state)).toBe(1);
   });
 
-  it('failDecision makes head() offer the request again', () => {
+  it('failDecision makes head() offer the request again, and awaitingAnswerCount() count it again', () => {
     let state = emptyQueue();
     state = enqueue(state, makeRequest('req-a'));
     state = markInFlight(state, 'req-a');
+    expect(awaitingAnswerCount(state)).toBe(0);
     state = failDecision(state, 'req-a', LINE);
 
     expect(head(state)?.request_id).toBe('req-a');
+    expect(awaitingAnswerCount(state)).toBe(1);
+  });
+
+  it('awaitingAnswerCount() falls by one per answer, and a reply that removes an answered request does not move it', () => {
+    let state = emptyQueue();
+    state = enqueue(state, makeRequest('req-a'));
+    state = enqueue(state, makeRequest('req-b'));
+    state = enqueue(state, makeRequest('req-c'));
+    const answerHead = (queue: ApprovalQueueState): ApprovalQueueState => {
+      const shown = head(queue);
+      expect(shown).not.toBeNull();
+      return markInFlight(queue, shown?.request_id ?? '');
+    };
+    expect(awaitingAnswerCount(state)).toBe(3);
+
+    state = answerHead(state);
+    expect(awaitingAnswerCount(state)).toBe(2);
+    state = answerHead(state);
+    expect(awaitingAnswerCount(state)).toBe(1);
+    state = settleDecision(state, 'req-a', 'decided');
+    expect(awaitingAnswerCount(state)).toBe(1);
+    state = settleDecision(state, 'req-b', 'unconfirmed');
+    expect(awaitingAnswerCount(state)).toBe(1);
+
+    state = answerHead(state);
+    expect(awaitingAnswerCount(state)).toBe(0);
+    state = resolve(state, 'req-c');
+    expect(awaitingAnswerCount(state)).toBe(0);
+    expect(size(state)).toBe(1);
   });
 
   it('marking one request in-flight does not affect another', () => {

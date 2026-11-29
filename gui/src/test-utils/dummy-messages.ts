@@ -48,7 +48,7 @@ export const dummyMessages = {
     // The approval dialog's title and the two requester-display states
     // that are not the requester's own window.
     approvalTitle: 'DUMMY_approvalTitle',
-    approvalTitleCount: (count: number) => `DUMMY_approvalTitleCount(${count})`,
+    approvalQueuePosition: (count: number) => `DUMMY_approvalQueuePosition(${count})`,
     approvalRequesterExternal: 'DUMMY_approvalRequesterExternal',
     approvalDesktopNotice: 'DUMMY_approvalDesktopNotice',
     approvalRequesterClosed: 'DUMMY_approvalRequesterClosed',

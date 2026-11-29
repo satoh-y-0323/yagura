@@ -4456,7 +4456,7 @@
     isOpen={isApprovalDialogOpen}
     request={approvalRequest}
     isRequesterOpen={isApprovalRequesterOpen}
-    pendingCount={approvalQueue.size(approvals)}
+    awaitingCount={approvalQueue.awaitingAnswerCount(approvals)}
     openedAt={approvalOpenedAt}
     decisionFailure={approvalQueue.decisionFailure(approvals, approvalRequest.request_id)}
     onDecide={decideApproval}

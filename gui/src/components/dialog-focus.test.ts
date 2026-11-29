@@ -84,13 +84,13 @@ function headingTextOf(html: string, id: string): string | null {
   return (match[2] ?? '').replace(/<[^>]*>/g, '').trim();
 }
 
-function renderApproval(request: ApprovalRequest, pendingCount: number): RenderedElement[] {
+function renderApproval(request: ApprovalRequest, awaitingCount: number): RenderedElement[] {
   const { body } = render(ApprovalDialog, {
     props: {
       isOpen: true,
       request,
       isRequesterOpen: true,
-      pendingCount,
+      awaitingCount,
       openedAt: 0,
       onDecide: () => {},
     },
