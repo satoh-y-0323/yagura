@@ -2591,16 +2591,58 @@ mod tests {
         drop(current);
     }
 
-    // A killed listener leaves its socket and lock behind; they are another
-    // process's to remove only once no live listener holds the lock.
+    const LISTENER_FIXTURE: &str = "abandoned_endpoint_listener_fixture";
+    const LISTENER_ENDPOINT_ENV: &str = "YAGURA_OS_ABANDONED_ENDPOINT";
+
+    /// The live listener: holds the endpoint lock until its stdin closes.
     #[test]
+    #[ignore = "the listener process of the abandoned-endpoint test"]
+    fn abandoned_endpoint_listener_fixture() {
+        use std::io::{Read as _, Write as _};
+        let Some(endpoint) = std::env::var_os(LISTENER_ENDPOINT_ENV) else {
+            return;
+        };
+        let lock = lock_endpoint(Path::new(&endpoint)).unwrap();
+        let mut out = io::stdout();
+        writeln!(out, "@held").unwrap();
+        out.flush().unwrap();
+        let _ = io::stdin().read_to_end(&mut Vec::new());
+        drop(lock);
+    }
+
+    // A killed listener leaves its socket and lock behind; they are another
+    // process's to remove only once no live listener holds the lock. The lock
+    // is held in another process: a sibling test forked while this process
+    // held it would keep it until that fork execs.
+    #[test]
+    #[allow(clippy::disallowed_methods)]
     fn an_abandoned_endpoint_is_removed_only_once_its_lock_is_free() {
+        use std::io::BufRead as _;
         let dir = yagura_test_support::paths::short_tmp_dir("os-unix", "abandoned");
         std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
         let endpoint = dir.path().join("e.sock");
         let lock_path = endpoint_lock_path(&endpoint);
         drop(std::os::unix::net::UnixListener::bind(&endpoint).unwrap());
-        let live = lock_endpoint(&endpoint).unwrap();
+        let mut listener = Command::new(std::env::current_exe().unwrap())
+            .args([
+                yagura_test_support::process::libtest_name(module_path!(), LISTENER_FIXTURE)
+                    .as_str(),
+                "--exact",
+                "--ignored",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(LISTENER_ENDPOINT_ENV, &endpoint)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut said = io::BufReader::new(listener.stdout.take().unwrap()).lines();
+        let held = said
+            .by_ref()
+            .map_while(Result::ok)
+            .any(|line| line.contains("@held"));
+        assert!(held, "the listener fixture did not take the lock");
 
         assert!(matches!(
             remove_abandoned_endpoint(&endpoint),
@@ -2611,7 +2653,9 @@ mod tests {
             "a live listener's files are kept"
         );
 
-        drop(live);
+        drop(listener.stdin.take());
+        said.for_each(drop);
+        assert!(listener.wait().unwrap().success());
         remove_abandoned_endpoint(&endpoint).unwrap();
         assert!(
             !endpoint.exists() && !lock_path.exists(),
