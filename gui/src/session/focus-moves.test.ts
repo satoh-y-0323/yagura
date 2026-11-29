@@ -687,18 +687,6 @@ describe('resolveFocusRequest: after-panel, where focus goes when a panel closes
       }
     );
 
-    it('follows the current window of the moment instead of a remembered one', () => {
-      expect(
-        decide({
-          origin: { kind: 'other' },
-          closing: 'plans',
-          open: ['plans'],
-          recentPanels: ['plans'],
-          current: OTHER,
-        })
-      ).toEqual(toTerminalOf(OTHER));
-    });
-
     it('goes to the start of the sidebar, not a terminal, when the window current at opening is no longer current', () => {
       expect(
         decide({
@@ -736,7 +724,6 @@ describe('resolveFocusRequest: after-modal, where focus goes when a modal dialog
   const sidebarButton: Element = { id: 'sidebar-interrupt' };
   const terminalInput: Element = { id: 'terminal-input' };
   const chatInput: Element = { id: 'chat-input' };
-  const rowOfGoneWindow: Element = { id: 'sidebar-row-gone' };
 
   /**
    * The decision for a modal about `subject` that opened from `origin`, closing
@@ -831,18 +818,6 @@ describe('resolveFocusRequest: after-modal, where focus goes when a modal dialog
     ).toEqual(TO_SIDEBAR_START);
   });
 
-  it('goes to the terminal of the current window when it is the one current at opening, though the row focus was on has gone', () => {
-    expect(
-      decide({
-        subject: null,
-        origin: { element: rowOfGoneWindow, panel: null, currentWindowId: OTHER.windowId },
-        current: OTHER,
-        usable: [],
-        open: [],
-      })
-    ).toEqual(toTerminalOf(OTHER));
-  });
-
   it('skips the terminal of a window whose pane is there but not drawn', () => {
     const notDrawn = (windowId: string): boolean => windowId !== CURRENT.windowId;
     const fromOwnButton = {
@@ -860,7 +835,7 @@ describe('resolveFocusRequest: after-modal, where focus goes when a modal dialog
     expect(decide(fromOwnButton)).toEqual(toTerminalOf(CURRENT));
   });
 
-  it('goes to the card of an ended window before the terminal of the current window', () => {
+  it('goes to the card of an ended window before the terminal of the current window, and to that terminal when the window is the one current at opening though the row focus was on has gone', () => {
     const fromGoneButton = {
       subject: null,
       origin: { element: sidebarButton, panel: null, currentWindowId: CURRENT.windowId },

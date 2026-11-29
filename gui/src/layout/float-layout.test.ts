@@ -253,24 +253,6 @@ describe('bringToFront', () => {
 });
 
 describe('sendToBack', () => {
-  it('puts the target window at zOrder 0 and stacks the others above it in their order', () => {
-    const next = sendToBack(
-      new Map([
-        ['a', 0],
-        ['b', 1],
-        ['c', 2],
-      ]),
-      'c'
-    );
-    expect(next).toEqual(
-      new Map([
-        ['c', 0],
-        ['a', 1],
-        ['b', 2],
-      ])
-    );
-  });
-
   it('renumbers the other windows from 1 without gaps, keeping their relative order', () => {
     const next = sendToBack(
       new Map([

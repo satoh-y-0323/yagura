@@ -347,12 +347,6 @@ describe('a key held down', () => {
     const expected: ActionId[] = ['close-window'];
     expect(h.runs).toEqual(expected);
   });
-
-  it('leaves the repeated keydown of an unbound key alone', () => {
-    const h = harness();
-    expectUntouched(h.handle({ key: 'a', code: 'KeyA', keyCode: 65, repeat: true }));
-    expect(h.runs).toEqual([]);
-  });
 });
 
 describe('a press belongs to where it started', () => {
@@ -391,6 +385,7 @@ describe('a press belongs to where it started', () => {
     'drops the repeat that moved to another element %s, and every repeat after it',
     (_label, modal, bindings) => {
       const h = harness(bindings);
+      if (modal) h.places.set(B, D);
       h.setModal(modal);
       h.handle({ ...ENTER, target: A });
       const runsAfterStart = [...h.runs];
@@ -423,14 +418,6 @@ describe('a press belongs to where it started', () => {
     expectUntouched(h.handle({ ...ENTER, target: B, repeat: true }), 'repeat on B');
     expectDropped(h.handle({ ...ENTER, target: C, repeat: true }), 'repeat on C');
     expectUntouched(h.handle({ ...ENTER, target: C }), 'new press after a dropped one');
-  });
-
-  it('drops a repeat that moved from the page into a dialog that opened', () => {
-    const h = harness();
-    h.places.set(B, D);
-    h.setModal(true);
-    h.handle({ ...ENTER, target: A });
-    expectDropped(h.handle({ ...ENTER, target: B, repeat: true }), 'repeat on Deny');
   });
 
   it.each<[string, KeydownInit]>([

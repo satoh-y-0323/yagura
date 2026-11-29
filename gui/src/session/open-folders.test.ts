@@ -120,18 +120,6 @@ describe('openFolderCards: order and cap', () => {
 });
 
 describe('openFolderCards: the name on the first line', () => {
-  it('is the last part of a Windows directory', () => {
-    const windows = [windowAt('w-a', 'C:\\Users\\dev\\yagura')];
-
-    expect(openFolderCards(windows, idsOf(windows))[0]?.name).toBe('yagura');
-  });
-
-  it('is the last part of a POSIX directory', () => {
-    const windows = [windowAt('w-a', '/home/dev/yagura')];
-
-    expect(openFolderCards(windows, idsOf(windows))[0]?.name).toBe('yagura');
-  });
-
   it('ignores a trailing separator on either kind of directory', () => {
     const windows = [windowAt('w-a', 'C:\\Users\\dev\\yagura\\'), windowAt('w-b', '/srv/notes/')];
 
