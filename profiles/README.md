@@ -1261,7 +1261,7 @@ What the daemon provides around the table:
 
 The injection applies to every launch from a profile -- `open_window` with
 `profile`, a `send_handoff` that opens a new window from a `profile`,
-`open_task_window`, and the GUI's add-window form with a profile selected --
+`open_task_window`, and the GUI's New window dialog with a profile chosen --
 and to none from a raw argv. It is built again for each launch and is not
 recorded with the window, so a saved session never carries it.
 

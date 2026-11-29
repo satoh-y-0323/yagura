@@ -50,6 +50,12 @@ wraps around.
 A shortcut does nothing while a modal dialog is open or while an input method is composing text.
 Holding a shortcut down runs it once.
 
+A key you hold down acts only where you pressed it. If focus moves while you hold it, for example
+because a dialog or panel closed or a dialog opened, or the dialog moves on to the next request, the
+key does nothing more until you release it or press it again. The arrow keys, `Tab`, `Home`, `End`,
+`PageUp` and `PageDown` keep moving focus while you hold them, but stop when a dialog opens, closes
+or moves on to the next request, and never carry on into a window's program.
+
 ### Moving Between the Sidebar and a Window
 
 `toggle-sidebar-focus` moves keyboard focus into the sidebar, onto the row of the current window
@@ -124,7 +130,8 @@ list in Chat), and an `Esc` typed inside a window still goes to the program runn
 - When a panel closes while it held focus, focus goes back to where you opened it from: another
   panel that is still open, or the window or sidebar row. A panel opened from the rail returns
   focus to the open panel you used most recently, so closing the upper of two stacked panels lands
-  in the lower one; with no other panel open, focus goes to the current window.
+  in the lower one; with no other panel open, focus goes to the current window if it is still the
+  one you opened the panel from, else to the start of the sidebar.
 
 ### Where Typing Goes After You Pick a Window or Close a Dialog
 
@@ -137,16 +144,19 @@ list in Chat), and an `Esc` typed inside a window still goes to the program runn
   moves to the current window (or the start of the sidebar when none is left) only if it has
   nowhere to type into: it was on the window that went away, on a window's own buttons, or on nothing. A button in
   the sidebar that is still there keeps focus.
-- When a dialog about a window closes (interrupt, close or rename), whether you confirmed or
-  cancelled it, focus goes to that window if it is the current window. Otherwise, and for any other
-  dialog such as an approval, focus returns to where you were when it opened; if that is gone, to
-  the panel you were in, and then to the current window.
-- A window that comes to the front without you choosing it, such as one an AI opened, or a window
-  whose program exits by itself, does not take focus: keys you are typing keep going where they
-  were going. A window that ends on its own, or that an agent closes, does not move you to another
-  window either: in Focus a card says which window ended and with what exit code, and offers
-  **Go to** the next window or a new window; focus stays where it was, so what you type does not
-  reach another CLI. Only a window you close yourself moves you to the next one.
+- When a dialog closes, whether you confirmed or cancelled it, focus goes back to where you were if
+  you can still type there. Otherwise, for a dialog about the current window (interrupt, close or
+  rename), focus goes to that window; for any other dialog, to the panel you were in, then to the
+  current window if it is still the one you were on, else to the start of the sidebar.
+- A window an AI or another client opens joins the canvas behind your windows and does not become
+  the current window, so keys you type, and shortcuts such as closing the current window, keep going
+  to the window you were on. A window whose program exits by itself does not take focus either. A
+  window that ends on its own, or that an agent closes, does not move you to another window: in
+  Focus a card says which window ended and with what exit code, and offers **Go to** the next window
+  or a new window. If focus was on that window, including on the menu of its frame or the **⋯** of
+  its sidebar row, it goes to the card in Focus and to the start of the sidebar in Canvas, never
+  into another window's program, so what you type does not reach another CLI; if it was anywhere
+  else, it does not move. Only a window you close yourself moves you to the next one.
 - Pressing a card on the notification bar, at the foot of the work area, is your own choice of what it
   offers. The whole card is one button, with no separate **Go to window** button: for a window that
   needs you, the window comes on screen and what you type next goes to its terminal; for a notice,

@@ -15,12 +15,13 @@ verification of that path actually observed.
 
 ## Opening a WSL Window
 
-The command field is part of the form only while `Launch profile` is set to `Custom…`, the last
-entry in that select; picking a profile replaces the field with a read-only summary of what that
-profile launches. The dialog opens on the profile launched last, or on the first profile offered,
-so `Custom…` has to be selected first unless no profile is offered at all.
+The command field is part of the New window dialog only while the **Profile** list has
+`Custom command`, its last row, chosen; picking a profile instead leaves the field out and puts a
+read-only summary of what that profile launches in the dialog's **Advanced** section, which is
+folded by default. The dialog opens on the profile launched last, or on the first profile offered,
+so `Custom command` has to be chosen first unless no profile is offered at all.
 
-The command field of the "add window" form (`Command (one token per line)`) takes **one argv token
+The command field of the New window dialog (`Command (one token per line)`) takes **one argv token
 per line**. It is not a shell command line: yagura never splits on spaces and never interprets
 quotes, so `wsl -- bash` is three lines:
 
@@ -218,14 +219,14 @@ the distribution receives the text unchanged. The program the daemon starts is `
 
 ## The Working Directory
 
-The working directory field (`Working directory`, marked `optional`) is resolved as a **Windows**
+The folder field (`Folder`, which may be left blank) is resolved as a **Windows**
 path before the process starts, and that directory is handed to `wsl.exe`. yagura performs no path
 translation of its own — the `/mnt/c/...` form below is what the shell inside the distribution
 reports for that same directory.
 
 This was measured with `pwd` in the pane:
 
-| Working directory field        | `pwd` inside the distribution       |
+| Folder field                   | `pwd` inside the distribution       |
 | ------------------------------ | ----------------------------------- |
 | `C:\Users\you\projects\yagura` | `/mnt/c/Users/you/projects/yagura/` |
 

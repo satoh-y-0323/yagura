@@ -101,8 +101,8 @@ through, and lists the Codex CLI profile as unavailable until the standalone bui
 ## Quick Start
 
 1. Start yagura. The daemon starts with it.
-2. Click **+** (Add a window) at the top of the sidebar, pick a launch profile -- for example
-   **Claude Code** -- and a working directory.
+2. Click **+** (New window) at the top of the sidebar, choose a profile -- for example
+   **Claude Code** -- and a folder, then click **Open**.
 3. Open a second window with another CLI, such as **Codex CLI**, in the same directory.
 4. Ask the agent in the first window to work with the second one, for example:
 
