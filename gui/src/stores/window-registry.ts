@@ -74,7 +74,11 @@ export interface WindowEntry {
   vendor: string | null;
   /** `vendor` prepared for display, `null` when `vendor` is. */
   displayVendor: DisplayLine | null;
-  /** Absolute working directory of the child process, as sent; never drawn. */
+  /**
+   * Absolute working directory of the child process, as sent. Never drawn in
+   * the sidebar, the cards or any other display; used raw only as the value put
+   * into the New window dialog's Folder field.
+   */
   cwd: string;
   /** `cwd` prepared for display. */
   displayCwd: DisplayLine;

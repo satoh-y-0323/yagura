@@ -284,6 +284,7 @@
   import { startLayoutSync } from '../session/layout-sync';
   import { confirmCopy, type ConfirmSubject } from '../session/confirm-target';
   import { pairPanes, type Pane } from '../session/pane-plan';
+  import { openFolderCards } from '../session/open-folders';
   import { createAttentionNavigation } from '../session/attention-navigation';
   import { currentWindowFor, type WorkMode } from '../session/current-window';
   import {
@@ -935,6 +936,7 @@
   // is switched back on -- so it alone is handed the unfiltered profileOptions.
   $: offeredProfileOptions = offeredProfiles(profileOptions);
   $: detectionOptions = detectionChoices(detectionNames, detectionInput);
+  $: openFolders = openFolderCards($registry.windows, $registry.tabOrder);
   $: sourceState = {
     ...noticeState,
     hasThemeLoadFailure: themeLoadFailure !== null,
@@ -4406,6 +4408,7 @@
   onCwdChange={handleCwdChange}
   onBrowse={handleBrowse}
   {isDropTarget}
+  {openFolders}
   detectionValue={detectionInput}
   onDetectionChange={handleDetectionChange}
   {detectionOptions}

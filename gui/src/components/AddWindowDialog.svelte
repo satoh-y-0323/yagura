@@ -1,17 +1,25 @@
+<script context="module" lang="ts">
+  let instanceCount = 0;
+</script>
+
 <script lang="ts">
   import { commandFailureOf } from '../command-failure-model';
   import type { UiText } from '../display/ui-text';
   import type { DisplayLine } from '../display/untrusted-text';
-  import { mappedLaunchOptionValues } from '../profile/launch-profile-choices';
+  import { launchOptionAxes, mappedLaunchOptionValues } from '../profile/launch-profile-choices';
   import { buttons, errors, forms } from '../ui-messages';
-  import { describeWindowOpenFailure } from '../window-open-failure-model';
+  import { describeWindowOpenFailure, openFailureField } from '../window-open-failure-model';
   import type {
     DetectionChoice,
+    OpenFolderCard,
     OpenWindowSubmission,
     ProfileOption,
   } from './add-window-dialog-types';
-  import LaunchProfileFields from './LaunchProfileFields.svelte';
+  import Icon from './Icon.svelte';
+  import LaunchOptionFields from './LaunchOptionFields.svelte';
   import ModalDialog from './ModalDialog.svelte';
+  import ProfileChoiceList from './ProfileChoiceList.svelte';
+  import { tooltip } from './tooltip';
 
   /** Whether the dialog is on screen. */
   export let isOpen: boolean = false;
@@ -32,6 +40,8 @@
   export let onBrowse: () => void;
   /** Whether a folder is being dragged over the window right now. */
   export let isDropTarget: boolean = false;
+  /** The folders of the open windows, offered as the new window's folder. */
+  export let openFolders: OpenFolderCard[] = [];
   /** The detection definition currently picked, held by the caller. */
   export let detectionValue: string = '';
   /** Reports a new detection definition selection back to the caller. */
@@ -66,13 +76,35 @@
   /** Opens the window. Rejects with the reason the attempt was refused. */
   export let onSubmit: (input: OpenWindowSubmission) => Promise<void>;
 
+  instanceCount += 1;
+  const idPrefix = `add-window-${String(instanceCount)}-`;
+  const cwdId = `${idPrefix}cwd`;
+  const nameId = `${idPrefix}name`;
+  const cwdErrorId = `${idPrefix}cwd-error`;
+  const nameErrorId = `${idPrefix}name-error`;
+  const foldersLabelId = `${idPrefix}folders`;
+
   let commandInput = '';
   let nameInput = '';
   let isSubmitting = false;
-  let formError: UiText | DisplayLine | null = null;
+  let advancedOpen = false;
+  /** Why the last submission failed, and the field it belongs to; `null` names no field. */
+  let failure: { field: 'cwd' | 'name' | null; line: UiText | DisplayLine } | null = null;
+  let profileList: { focusSelected: () => void } | undefined;
+  let commandField: HTMLTextAreaElement | null = null;
 
   /** The profile the selection names, `null` while Custom is selected. */
   $: selectedProfile = profileOptions.find((entry) => entry.id === profileValue) ?? null;
+  $: cwdFailure = failure?.field === 'cwd' ? failure.line : null;
+  $: nameFailure = failure?.field === 'name' ? failure.line : null;
+  $: formFailure = failure !== null && failure.field === null ? failure.line : null;
+  // What the daemon names an unnamed window: the profile's own name, else nothing it can be told.
+  $: namePlaceholder = selectedProfile?.displayName ?? forms.namePlaceholder;
+
+  // Every opening starts with the folded section closed.
+  $: if (isOpen) {
+    advancedOpen = false;
+  }
 
   /**
    * Self-close, matching ConfirmDialog and RenameDialog: so
@@ -83,7 +115,7 @@
    * control: `onSubmit` already reached the daemon by the time
    * this could run, so closing early would abandon the window it opens
    * without telling the user, or a failure with nowhere left to show
-   * `formError`. Guarding here keeps the dialog open until that settles.
+   * it. Guarding here keeps the dialog open until that settles.
    * Dismissing discards what was typed, so the next open starts
    * from a blank form; a failed submission keeps the dialog open instead,
    * leaving the input to be corrected.
@@ -92,7 +124,7 @@
     if (isSubmitting) {
       return;
     }
-    formError = null;
+    failure = null;
     commandInput = '';
     nameInput = '';
     onCancel();
@@ -131,10 +163,10 @@
   }
 
   async function handleSubmit(): Promise<void> {
-    formError = null;
+    failure = null;
     const submission = buildSubmission();
     if (submission === null) {
-      formError = errors.missingCommand;
+      failure = { field: null, line: errors.missingCommand };
       return;
     }
 
@@ -145,9 +177,23 @@
       nameInput = '';
       isOpen = false;
     } catch (error) {
-      formError = describeWindowOpenFailure(errors.openWindowFailed, commandFailureOf(error));
+      const refused = commandFailureOf(error);
+      failure = {
+        field: openFailureField(refused),
+        line: describeWindowOpenFailure(errors.openWindowFailed, refused),
+      };
     } finally {
       isSubmitting = false;
+    }
+  }
+
+  // A radio group is entered at its chosen row, which a static autofocus cannot
+  // name, so the first field takes focus once the dialog shows its values.
+  function focusFirstField(): void {
+    if (profileValue === '') {
+      commandField?.focus();
+    } else {
+      profileList?.focusSelected();
     }
   }
 
@@ -164,160 +210,245 @@
   }
 </script>
 
-<ModalDialog {isOpen} title={forms.addWindowTitle} onCancel={handleCancel}>
-  <div class="dialog-content">
+<ModalDialog
+  {isOpen}
+  title={forms.addWindowTitle}
+  maxWidth="560px"
+  onCancel={handleCancel}
+  onOpened={focusFirstField}
+>
+  <form class="dialog-content" on:submit|preventDefault={handleSubmit}>
     {#if warning}
-      <div class="dialog-warning" role="alert">{warning}</div>
+      <div class="dialog-notice" role="alert">
+        <Icon name="triangle-exclamation-point" size="sm" />
+        <span>{warning}</span>
+      </div>
     {/if}
 
     {#if profileWarning}
-      <div class="dialog-warning" role="alert">{profileWarning}</div>
+      <div class="dialog-notice" role="alert">
+        <Icon name="triangle-exclamation-point" size="sm" />
+        <span>{profileWarning}</span>
+      </div>
     {/if}
 
-    <form class="open-window-form" on:submit|preventDefault={handleSubmit}>
-      <LaunchProfileFields
-        {profileOptions}
-        {profileValue}
-        {onProfileChange}
-        {modelValue}
-        {onModelChange}
-        {effortValue}
-        {onEffortChange}
-        {onLoadProfiles}
-        customOptionLabel={forms.customOption}
-        disabled={isSubmitting}
-      />
-      {#if profileValue !== ''}
-        <div class="profile-summary">
-          <span>
-            {forms.profileSummaryCommandLabel}
-            {selectedProfile !== null && selectedProfile.displayCommand !== ''
-              ? selectedProfile.displayCommand
-              : forms.profileSummaryCommandUnavailable}
-          </span>
-          <span>
-            {forms.profileSummaryDetectionLabel}
-            {selectedProfile?.displayDetection ?? forms.detectionDefaultOption}
-          </span>
-          {#if selectedProfile?.displayDetectionWarning}
-            <span class="profile-summary-warning">{selectedProfile.displayDetectionWarning}</span>
-          {/if}
-        </div>
-      {/if}
-      {#if profileValue === ''}
-        <label class="dialog-field">
-          <span class="dialog-label">{forms.commandLabel}</span>
-          <textarea
-            class="dialog-input form-textarea"
-            placeholder={forms.commandPlaceholder}
-            bind:value={commandInput}
+    <ProfileChoiceList
+      bind:this={profileList}
+      {profileOptions}
+      {profileValue}
+      {onProfileChange}
+      {onLoadProfiles}
+      customLabel={forms.customCommand}
+      disabled={isSubmitting}
+    />
+
+    {#if profileValue !== ''}
+      <!-- A profile without model or effort leaves no empty row in the form's gap. -->
+      {#if launchOptionAxes(profileOptions, profileValue).length > 0}
+        <div class="launch-options">
+          <LaunchOptionFields
+            {profileOptions}
+            {profileValue}
+            {modelValue}
+            {onModelChange}
+            {effortValue}
+            {onEffortChange}
             disabled={isSubmitting}
-            spellcheck="false"
-            rows="3"></textarea>
-          <span class="form-help">{forms.commandHelp}</span>
-        </label>
-      {/if}
-      <label class="dialog-field">
-        <span class="dialog-label">
-          {forms.cwdLabel}
-          <span class="form-optional">{forms.optionalSuffix}</span>
-        </span>
-        <div class="cwd-row">
-          <input
-            type="text"
-            class="dialog-input"
-            placeholder={forms.cwdPlaceholder}
-            value={cwdValue}
-            on:input={(event) => onCwdChange(enteredText(event))}
-            disabled={isSubmitting}
-            spellcheck="false"
           />
-          <button
-            type="button"
-            class="btn btn-secondary"
-            on:click={() => onBrowse()}
-            disabled={isSubmitting}
-          >
-            {forms.browseButton}
-          </button>
         </div>
-        {#if isDropTarget}
-          <div class="folder-drop-hint">{forms.folderDropHint}</div>
-        {/if}
-      </label>
+      {/if}
+    {:else}
       <label class="dialog-field">
-        <span class="dialog-label">
-          {forms.nameLabel}
-          <span class="form-optional">{forms.optionalSuffix}</span>
-        </span>
+        <span class="dialog-label">{forms.commandLabel}</span>
+        <textarea
+          class="dialog-input form-textarea"
+          placeholder={forms.commandPlaceholder}
+          bind:this={commandField}
+          bind:value={commandInput}
+          disabled={isSubmitting}
+          spellcheck="false"
+          rows="3"></textarea>
+        <span class="form-help">{forms.commandHelp}</span>
+      </label>
+    {/if}
+
+    <div class="dialog-field">
+      <label class="dialog-label" for={cwdId}>{forms.cwdLabel}</label>
+      <div class="cwd-row">
         <input
+          id={cwdId}
           type="text"
-          class="dialog-input"
-          placeholder={forms.namePlaceholder}
-          bind:value={nameInput}
+          class="dialog-input form-mono"
+          placeholder={forms.cwdPlaceholder}
+          value={cwdValue}
+          on:input={(event) => onCwdChange(enteredText(event))}
+          aria-invalid={cwdFailure !== null ? 'true' : undefined}
+          aria-describedby={cwdFailure !== null ? cwdErrorId : undefined}
           disabled={isSubmitting}
           spellcheck="false"
         />
-      </label>
-      {#if profileValue === ''}
-        <label class="dialog-field">
-          <span class="dialog-label">
-            {forms.detectionLabel}
-            <span class="form-optional">{forms.optionalSuffix}</span>
-          </span>
-          <select
-            class="detection-select"
-            value={detectionValue}
-            on:change={(event) => onDetectionChange(selectedValue(event))}
-            on:focus={onLoadDetections}
-            disabled={isSubmitting}
-          >
-            <option value="">{forms.detectionDefaultOption}</option>
-            {#each detectionOptions as option (option.name)}
-              <option value={option.name}>{option.displayName}</option>
-            {/each}
-          </select>
-        </label>
-      {/if}
-      {#if formError}
-        <div class="form-error">{formError}</div>
-      {/if}
-      <div class="dialog-actions">
-        <button type="button" class="btn btn-secondary" on:click={handleCancel}>
-          {buttons.cancel}
-        </button>
-        <button type="submit" class="btn btn-primary" disabled={isSubmitting}>
-          {buttons.submit}
+        <button
+          type="button"
+          class="btn btn-secondary"
+          on:click={() => onBrowse()}
+          disabled={isSubmitting}
+        >
+          {forms.browseButton}
         </button>
       </div>
-    </form>
-  </div>
+      {#if cwdFailure !== null}
+        <span class="field-error" id={cwdErrorId}>
+          <Icon name="circle-exclamation-point" size="sm" />
+          <span>{cwdFailure}</span>
+        </span>
+      {/if}
+      <span class="form-help">{forms.folderDropAlternative}</span>
+      {#if isDropTarget}
+        <div class="folder-drop-hint">{forms.folderDropHint}</div>
+      {/if}
+    </div>
+
+    {#if openFolders.length > 0}
+      <div class="dialog-field" role="group" aria-labelledby={foldersLabelId}>
+        <span class="dialog-label" id={foldersLabelId}>{forms.openFoldersLabel}</span>
+        <div class="open-folders">
+          {#each openFolders as card (card.cwd)}
+            <button
+              type="button"
+              class="open-folder"
+              disabled={isSubmitting}
+              use:tooltip={{ text: card.path, announcedElsewhere: true }}
+              on:click={() => onCwdChange(card.cwd)}
+            >
+              <span class="open-folder__name">
+                <Icon name="folder" size="sm" />
+                <span>{card.name}</span>
+              </span>
+              <span class="open-folder__path">{card.path}</span>
+            </button>
+          {/each}
+        </div>
+      </div>
+    {/if}
+
+    <div class="dialog-field">
+      <label class="dialog-label" for={nameId}>
+        {forms.nameLabel}
+        <span class="form-optional">{forms.optionalSuffix}</span>
+      </label>
+      <input
+        id={nameId}
+        type="text"
+        class="dialog-input"
+        placeholder={namePlaceholder}
+        bind:value={nameInput}
+        aria-invalid={nameFailure !== null ? 'true' : undefined}
+        aria-describedby={nameFailure !== null ? nameErrorId : undefined}
+        disabled={isSubmitting}
+        spellcheck="false"
+      />
+      {#if nameFailure !== null}
+        <span class="field-error" id={nameErrorId}>
+          <Icon name="circle-exclamation-point" size="sm" />
+          <span>{nameFailure}</span>
+        </span>
+      {/if}
+    </div>
+
+    <details class="advanced" bind:open={advancedOpen}>
+      <summary class="advanced__summary">
+        <Icon name="chevron-right" size="sm" />
+        {forms.advancedLabel}
+      </summary>
+      <div class="advanced__body">
+        {#if profileValue !== ''}
+          <div class="profile-summary">
+            <span>
+              {forms.profileSummaryCommandLabel}
+              {selectedProfile !== null && selectedProfile.displayCommand !== ''
+                ? selectedProfile.displayCommand
+                : forms.profileSummaryCommandUnavailable}
+            </span>
+            <span>
+              {forms.profileSummaryDetectionLabel}
+              {selectedProfile?.displayDetection ?? forms.detectionDefaultOption}
+            </span>
+            {#if selectedProfile?.displayDetectionWarning}
+              <span class="profile-summary-warning">{selectedProfile.displayDetectionWarning}</span>
+            {/if}
+          </div>
+        {:else}
+          <label class="dialog-field">
+            <span class="dialog-label">
+              {forms.detectionLabel}
+              <span class="form-optional">{forms.optionalSuffix}</span>
+            </span>
+            <select
+              class="detection-select"
+              value={detectionValue}
+              on:change={(event) => onDetectionChange(selectedValue(event))}
+              on:focus={onLoadDetections}
+              disabled={isSubmitting}
+            >
+              <option value="">{forms.detectionDefaultOption}</option>
+              {#each detectionOptions as option (option.name)}
+                <option value={option.name}>{option.displayName}</option>
+              {/each}
+            </select>
+          </label>
+        {/if}
+      </div>
+    </details>
+
+    {#if formFailure !== null}
+      <div class="form-error">{formFailure}</div>
+    {/if}
+    <div class="dialog-actions">
+      <button type="button" class="btn btn-secondary" on:click={handleCancel}>
+        {buttons.cancel}
+      </button>
+      <button type="submit" class="btn btn-primary" disabled={isSubmitting}>
+        {buttons.openWindow}
+      </button>
+    </div>
+  </form>
 </ModalDialog>
 
 <style>
-  .dialog-warning {
-    padding: var(--space-xs) var(--space-sm);
-    border-radius: var(--radius-sm);
+  .dialog-notice {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-2);
+    padding: var(--space-2) var(--space-3);
+    border-radius: var(--radius-md);
     background-color: var(--st-approval-tint);
     color: var(--fg-default);
-    font-size: var(--font-size-sm);
+    font-size: var(--text-sm);
+    line-height: var(--leading-sm);
+    overflow-wrap: anywhere;
   }
 
-  .open-window-form {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-sm);
+  .dialog-notice :global(.icon) {
+    margin-top: var(--space-0_5);
+    color: var(--st-approval);
+  }
+
+  /* Model and effort side by side; one column when the dialog is narrow. */
+  .launch-options {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    gap: var(--space-3);
   }
 
   .form-optional {
-    font-size: var(--font-size-xs);
-    font-weight: 400;
-    color: var(--color-text-secondary);
+    font-size: var(--text-xs);
+    font-weight: var(--weight-regular);
+    color: var(--fg-muted);
   }
 
   .cwd-row {
     display: flex;
-    gap: var(--space-sm);
+    gap: var(--space-2);
   }
 
   .cwd-row .dialog-input {
@@ -325,14 +456,90 @@
     min-width: 0;
   }
 
+  .form-mono {
+    font-family: var(--font-mono);
+  }
+
+  .field-error {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-1_5);
+    color: var(--danger);
+    font-size: var(--text-xs);
+    line-height: var(--leading-xs);
+    overflow-wrap: anywhere;
+  }
+
+  .field-error :global(.icon) {
+    margin-top: var(--space-0_5);
+  }
+
   /* No tinted fill: a tint needs color-mix() or a new token, and color-mix()
      is avoided for webview support. The dashed border marks the drop target. */
   .folder-drop-hint {
-    padding: var(--space-xs) var(--space-sm);
-    border: 1px dashed var(--color-primary);
+    padding: var(--space-1) var(--space-2);
+    border: var(--line-width) dashed var(--accent);
     border-radius: var(--radius-sm);
-    color: var(--color-primary);
-    font-size: var(--font-size-xs);
+    color: var(--accent);
+    font-size: var(--text-xs);
+  }
+
+  .open-folders {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1_5);
+  }
+
+  .open-folder {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-0_5);
+    min-width: 0;
+    max-width: 100%;
+    padding: var(--space-1_5) var(--space-2);
+    border: var(--line-width) solid var(--line);
+    border-radius: var(--radius-md);
+    background-color: var(--bg-raised);
+    color: var(--fg-default);
+    font-family: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .open-folder:hover:not(:disabled) {
+    background-color: var(--bg-hover);
+  }
+
+  .open-folder:focus-visible {
+    outline: var(--line-width-strong) solid var(--ring);
+    outline-offset: 2px;
+  }
+
+  .open-folder:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+  }
+
+  .open-folder__name {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1_5);
+    font-size: var(--text-sm);
+    font-weight: var(--weight-semibold);
+  }
+
+  .open-folder__name :global(.icon) {
+    color: var(--fg-muted);
+  }
+
+  .open-folder__path {
+    max-width: 220px;
+    overflow: hidden;
+    color: var(--fg-muted);
+    font-family: var(--font-mono);
+    font-size: var(--text-2xs);
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .form-textarea {
@@ -343,14 +550,49 @@
 
   .form-help {
     display: block;
-    font-size: var(--font-size-xs);
-    color: var(--color-text-secondary);
+    font-size: var(--text-xs);
+    color: var(--fg-muted);
+  }
+
+  .advanced {
+    border-top: var(--line-width) solid var(--line);
+    padding-top: var(--space-3);
+  }
+
+  .advanced__summary {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1_5);
+    width: fit-content;
+    color: var(--fg-muted);
+    font-size: var(--text-sm);
+    font-weight: var(--weight-semibold);
+    list-style: none;
+    cursor: pointer;
+  }
+
+  .advanced__summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .advanced__summary:focus-visible {
+    outline: var(--line-width-strong) solid var(--ring);
+    outline-offset: 2px;
+    border-radius: var(--radius-sm);
+  }
+
+  .advanced[open] .advanced__summary :global(.icon) {
+    rotate: 90deg;
+  }
+
+  .advanced__body {
+    margin-top: var(--space-3);
   }
 
   /* Left otherwise unstyled: a native select draws itself from the
      `color-scheme` the tokens set, which is what keeps it legible. */
   .detection-select {
-    font-size: var(--font-size-sm);
+    font-size: var(--text-sm);
   }
 
   /* Read-only recap of what the selected profile launches: the fields it
@@ -358,16 +600,17 @@
   .profile-summary {
     display: flex;
     flex-direction: column;
-    gap: var(--space-xs);
-    padding: var(--space-xs) var(--space-sm);
-    border: 1px solid var(--color-border);
+    gap: var(--space-1);
+    padding: var(--space-2) var(--space-3);
+    border: var(--line-width) solid var(--line);
     border-radius: var(--radius-sm);
-    color: var(--color-text-secondary);
-    font-size: var(--font-size-xs);
+    color: var(--fg-muted);
+    font-size: var(--text-xs);
+    overflow-wrap: anywhere;
   }
 
   .profile-summary-warning {
-    color: var(--color-warning);
+    color: var(--st-approval);
   }
 
   /* components.css gives .dialog-input no disabled state, and every field is

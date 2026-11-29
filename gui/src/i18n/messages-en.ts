@@ -304,7 +304,8 @@ export const messagesEn = {
     close: 'Close',
     interrupt: 'Interrupt',
     rename: 'Rename',
-    submit: 'Add',
+    /** Opens the window the New window dialog describes. */
+    openWindow: 'Open',
     cancel: 'Cancel',
     minimize: 'Minimize',
     maximize: 'Maximize',
@@ -381,7 +382,7 @@ export const messagesEn = {
 
   forms: {
     commandLabel: 'Command (one token per line)',
-    cwdLabel: 'Working directory',
+    cwdLabel: 'Folder',
     windowNameLabel: 'Enter a window name',
     commandPlaceholder: 'line 1: python\nline 2: script.py\nline 3: --option',
     cwdPlaceholder: 'e.g. /home/user/project',
@@ -402,14 +403,23 @@ export const messagesEn = {
     /** A profile option that cannot be chosen: its name, then why. */
     profileChoiceUnavailable: (name: DisplayLine, why: UiText | DisplayLine): string =>
       `${name} — ${why}`,
-    customOption: 'Custom…',
+    /** The New window dialog's last profile row, for a command typed by hand. */
+    customCommand: 'Custom command',
+    /** Heads the New window dialog's profile rows. */
+    profileLegend: 'Profile',
+    /** Heads the folders of the open windows, offered as the next one's folder. */
+    openFoldersLabel: 'Open folders',
+    /** The New window dialog's folded section of what a launch runs and how it is watched. */
+    advancedLabel: 'Advanced',
     profileSummaryCommandLabel: 'Command:',
     profileSummaryCommandUnavailable: 'Provided by the daemon at launch',
     profileSummaryDetectionLabel: 'Detection definition:',
-    addWindowTitle: 'Add a window',
+    addWindowTitle: 'New window',
     reopenTitle: 'Reopen windows',
     browseButton: 'Browse…',
     folderDropHint: 'Drop a folder here',
+    /** Always under the Folder field, so dropping is found before a drag starts. */
+    folderDropAlternative: 'You can also drop a folder onto this window.',
     closeDialog: 'Close dialog',
     terminalInput: 'Terminal input',
     optionalSuffix: 'optional',

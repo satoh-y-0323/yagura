@@ -1,8 +1,9 @@
 /**
  * The payload `AddWindowDialog`'s `onSubmit` prop hands to its caller, and
  * the parameter type `App.svelte`'s `handleOpenWindow` accepts, plus the
- * launch-profile option shape its `profileOptions` prop takes and the
- * detection choices its `detectionOptions` prop takes.
+ * launch-profile option shape its `profileOptions` prop takes, the
+ * detection choices its `detectionOptions` prop takes and the cards its
+ * `openFolders` prop takes.
  *
  * Svelte's `<script lang="ts">` cannot export a type for another `.svelte`
  * file to import, so the shapes live here instead of being spelled out on
@@ -11,6 +12,8 @@
 
 import { sanitizeForDisplay, type DisplayLine } from '../display/untrusted-text';
 import type { ProfileEntry } from '../ipc/session-client';
+
+export type { OpenFolderCard } from '../session/open-folders';
 
 /**
  * One launch profile the dialog offers, already narrowed to the WebView's
