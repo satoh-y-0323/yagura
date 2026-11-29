@@ -92,10 +92,29 @@ fn toast_document(
     visual.AppendChild(&binding)?;
     for line in std::iter::once(title).chain(body) {
         let text = document.CreateElement(&HSTRING::from("text"))?;
-        text.SetInnerText(&HSTRING::from(line))?;
+        text.SetInnerText(&HSTRING::from(xml_text(line)))?;
         binding.AppendChild(&text)?;
     }
     Ok(document)
+}
+
+/// `text` with every character outside XML 1.0's `Char` written out as the
+/// WebView writes a hidden character (`\u{FFFF}`).
+// `SetInnerText` fails on such a character, which would drop the whole notice.
+fn xml_text(text: &str) -> String {
+    let mut written = String::with_capacity(text.len());
+    for ch in text.chars() {
+        if is_xml_char(ch) {
+            written.push(ch);
+        } else {
+            written.push_str(&format!("\\u{{{:04X}}}", u32::from(ch)));
+        }
+    }
+    written
+}
+
+fn is_xml_char(ch: char) -> bool {
+    matches!(ch, '\t' | '\n' | '\r' | '\u{20}'..='\u{FFFD}' | '\u{10000}'..)
 }
 
 /// The XML of the toast [`show`] would show with this title and body.

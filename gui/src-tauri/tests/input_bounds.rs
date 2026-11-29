@@ -4,8 +4,8 @@
 //! for the reason `yagura_protocol::check_input_bounds` gives -- the check the daemon
 //! applies too -- and accepts what the daemon would take. A paste may be 1 MiB.
 //!
-//! The text of a desktop notice is checked before it reaches the system: control
-//! characters are refused and a long title is cut at a cap only the core knows.
+//! The text of a desktop notice is checked before it reaches the system: the characters
+//! a window's name refuses are refused, and a long title is cut at a cap only the core knows.
 //!
 //! The activation token a notification server sends with a click is checked before it
 //! reaches the windowing library, which copies it into a C string.
@@ -94,22 +94,40 @@ fn a_message_that_is_not_input_is_refused() {
     assert!(validate_window_input(&ClientMessage::Resize { cols: 80, rows: 24 }).is_err());
 }
 
-const CONTROL_CHARACTERS: [char; 9] = [
-    '\u{0}', '\t', '\n', '\r', '\u{1B}', '\u{1F}', '\u{7F}', '\u{80}', '\u{9F}',
-];
-
+/// The notice holds a window's name, so it refuses the characters a window's name refuses and
+/// no others; the body also refuses `<`, `>` and `&`, which a Linux service may read as markup.
 #[test]
-fn a_desktop_notice_with_a_control_character_in_its_title_or_body_is_refused() {
-    for control in CONTROL_CHARACTERS {
-        let text = format!("review{control}er");
-        assert!(
-            check_desktop_notice_text(&text, Some("Needs approval")).is_err(),
-            "title with {control:?}"
+fn a_desktop_notice_refuses_the_characters_a_window_name_refuses_and_its_body_markup() {
+    for ch in (0..=u32::from(char::MAX)).filter_map(char::from_u32) {
+        let forbidden = yagura_protocol::is_forbidden_label_char(ch);
+        let text = format!("review{ch}er");
+
+        let title = check_desktop_notice_text(&text, Some("Needs approval"));
+        assert_eq!(
+            title.is_err(),
+            forbidden,
+            "title with U+{:04X}: {title:?}",
+            u32::from(ch)
         );
-        assert!(
-            check_desktop_notice_text("reviewer", Some(&text)).is_err(),
-            "body with {control:?}"
+        if let Ok(passed) = title {
+            assert_eq!(passed.title, text, "title with U+{:04X}", u32::from(ch));
+        }
+
+        let body = check_desktop_notice_text("reviewer", Some(&text));
+        assert_eq!(
+            body.is_err(),
+            forbidden || matches!(ch, '<' | '>' | '&'),
+            "body with U+{:04X}: {body:?}",
+            u32::from(ch)
         );
+        if let Ok(passed) = body {
+            assert_eq!(
+                passed.body.as_deref(),
+                Some(text.as_str()),
+                "body with U+{:04X}",
+                u32::from(ch)
+            );
+        }
     }
 }
 
@@ -133,62 +151,6 @@ fn desktop_notice_names_with_markup_characters_pass_unchanged() {
     let without_body = check_desktop_notice_text("Permission request", None).unwrap();
     assert_eq!(without_body.title, "Permission request");
     assert_eq!(without_body.body, None);
-}
-
-const FORMAT_CHARACTERS: [char; 7] = [
-    '\u{AD}',
-    '\u{200B}',
-    '\u{200E}',
-    '\u{202E}',
-    '\u{2066}',
-    '\u{FEFF}',
-    '\u{E0001}',
-];
-
-#[test]
-fn a_desktop_notice_with_a_format_character_in_its_title_or_body_is_refused() {
-    for format in FORMAT_CHARACTERS {
-        let text = format!("review{format}er");
-        assert!(
-            check_desktop_notice_text(&text, Some("Needs approval")).is_err(),
-            "title with U+{:04X}",
-            u32::from(format)
-        );
-        assert!(
-            check_desktop_notice_text("reviewer", Some(&text)).is_err(),
-            "body with U+{:04X}",
-            u32::from(format)
-        );
-    }
-    // Tags outside a flag's whole sequence are hidden characters too.
-    let stray_tags = [
-        "reviewer\u{E0067}\u{E0062}",
-        "\u{1F3F4}\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}",
-        "\u{1F3F4}\u{E007F}",
-        "reviewer\u{E007F}",
-    ];
-    for title in stray_tags {
-        assert!(
-            check_desktop_notice_text(title, Some("Needs approval")).is_err(),
-            "{title:?}"
-        );
-    }
-}
-
-#[test]
-fn desktop_notice_names_shaped_by_joiners_or_a_flags_tags_pass_unchanged() {
-    let names = [
-        "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}\u{200D}\u{1F466}",
-        "\u{1F3F3}\u{FE0F}\u{200D}\u{1F308}",
-        "\u{645}\u{6CC}\u{200C}\u{62E}\u{648}\u{627}\u{647}\u{645}",
-        "\u{1F3F4}\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F}",
-        "team \u{1F3F4}\u{E0067}\u{E0062}\u{E0077}\u{E006C}\u{E0073}\u{E007F} reviewer",
-    ];
-    for name in names {
-        let text = check_desktop_notice_text(name, Some("Needs input"))
-            .unwrap_or_else(|error| panic!("`{name}` was refused: {error:?}"));
-        assert_eq!(text.title, name);
-    }
 }
 
 #[test]

@@ -848,9 +848,10 @@ pub fn set_attention_summary(
 ///
 /// # Errors
 /// Returns a human-readable message when the title or the body holds a
-/// control character, or when the notice cannot be prepared; on Windows also
-/// when this GUI acts as no instance or the system refuses the notice. A
-/// notice the plugin then fails to show is not reported.
+/// character [`yagura_protocol::is_forbidden_label_char`] refuses, or the
+/// body holds `<`, `>` or `&`, or when the notice cannot be prepared; on
+/// Windows also when this GUI acts as no instance or the system refuses the
+/// notice. A notice the plugin then fails to show is not reported.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn show_desktop_notice(
     app: AppHandle,

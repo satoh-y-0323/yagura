@@ -116,6 +116,27 @@ fn the_in_process_routes_xml_has_no_launch() {
     }
 }
 
+/// A window's name may hold U+FFFE or U+FFFF, which XML cannot hold; the toast
+/// writes them out the way the WebView draws them, and its notice is still built.
+#[test]
+fn a_character_xml_cannot_hold_is_written_out_as_the_webview_writes_it() {
+    use yagura_os::desktop_notice::{NoticeRoute, notice_xml};
+
+    for (title, written) in [("a\u{FFFF}b", r"a\u{FFFF}b"), ("a\u{FFFE}b", r"a\u{FFFE}b")] {
+        let xml = notice_xml(NoticeRoute::Com, title, "Needs approval", LAUNCH)
+            .unwrap_or_else(|error| panic!("build the toast XML for {title:?}: {error}"));
+        assert!(
+            !xml.contains(['\u{FFFE}', '\u{FFFF}']),
+            "the raw character is in the XML: {xml}"
+        );
+        assert_eq!(
+            texts(&read_back(&xml)),
+            [written, "Needs approval"],
+            "{xml}"
+        );
+    }
+}
+
 // ---------------------------------------------------------------------
 // The route: which AUMID a notice is shown under and how its click comes back
 // ---------------------------------------------------------------------

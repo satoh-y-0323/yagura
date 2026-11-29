@@ -323,8 +323,9 @@ pub struct DesktopNoticeText {
     pub body: Option<DesktopNoticeWord>,
 }
 
-/// The body of a desktop notice: text with no hidden character and none of
-/// the characters (`<`, `>`, `&`) a system could read as markup. Only
+/// The body of a desktop notice: text with none of the characters
+/// [`yagura_protocol::is_forbidden_label_char`] refuses and none of the
+/// characters (`<`, `>`, `&`) a system could read as markup. Only
 /// [`check_desktop_notice_text`] makes one.
 ///
 /// The type does not limit which words a body holds; what a lock screen shows
@@ -355,14 +356,13 @@ impl std::ops::Deref for DesktopNoticeWord {
 /// [`DesktopNoticeWord`], since a Linux notification service may read a body
 /// as markup.
 ///
-/// The hidden characters refused are the controls (Cc) and the format
-/// characters (Cf), apart from the joiners U+200C and U+200D and a flag's tag
-/// sequence (U+1F3F4, tags, U+E007F), which shape what the WebView draws of a
-/// name.
+/// The hidden characters refused are those
+/// [`yagura_protocol::is_forbidden_label_char`] refuses in a window's name.
 ///
 /// # Errors
 /// Returns a human-readable message when the title or the body holds a
-/// hidden character, or the body holds `<`, `>` or `&`.
+/// character [`yagura_protocol::is_forbidden_label_char`] refuses, or the
+/// body holds `<`, `>` or `&`.
 pub fn check_desktop_notice_text(
     title: &str,
     body: Option<&str>,
@@ -370,7 +370,8 @@ pub fn check_desktop_notice_text(
     if let Some(hidden) = [Some(title), body]
         .into_iter()
         .flatten()
-        .find_map(first_hidden_char)
+        .flat_map(str::chars)
+        .find(|&ch| yagura_protocol::is_forbidden_label_char(ch))
     {
         return Err(format!(
             "a desktop notice must not hold the hidden character U+{:04X}",
@@ -392,55 +393,4 @@ pub fn check_desktop_notice_text(
         title,
         body: body.map(|body| DesktopNoticeWord(body.to_owned())),
     })
-}
-
-const BLACK_FLAG: char = '\u{1F3F4}';
-const CANCEL_TAG: char = '\u{E007F}';
-
-fn first_hidden_char(text: &str) -> Option<char> {
-    let mut chars = text.chars();
-    while let Some(ch) = chars.next() {
-        if ch == BLACK_FLAG {
-            let rest = chars.as_str();
-            let spec: usize = rest
-                .chars()
-                .take_while(|ch| ('\u{E0020}'..='\u{E007E}').contains(ch))
-                .map(char::len_utf8)
-                .sum();
-            if spec > 0 && rest[spec..].starts_with(CANCEL_TAG) {
-                chars = rest[spec + CANCEL_TAG.len_utf8()..].chars();
-            }
-        } else if ch.is_control() || (is_format_char(ch) && !matches!(ch, '\u{200C}' | '\u{200D}'))
-        {
-            return Some(ch);
-        }
-    }
-    None
-}
-
-// Unicode 16.0's General_Category=Cf; `std` cannot look the category up.
-fn is_format_char(ch: char) -> bool {
-    matches!(ch,
-        '\u{00AD}'
-        | '\u{0600}'..='\u{0605}'
-        | '\u{061C}'
-        | '\u{06DD}'
-        | '\u{070F}'
-        | '\u{0890}'..='\u{0891}'
-        | '\u{08E2}'
-        | '\u{180E}'
-        | '\u{200B}'..='\u{200F}'
-        | '\u{202A}'..='\u{202E}'
-        | '\u{2060}'..='\u{2064}'
-        | '\u{2066}'..='\u{206F}'
-        | '\u{FEFF}'
-        | '\u{FFF9}'..='\u{FFFB}'
-        | '\u{110BD}'
-        | '\u{110CD}'
-        | '\u{13430}'..='\u{1343F}'
-        | '\u{1BCA0}'..='\u{1BCA3}'
-        | '\u{1D173}'..='\u{1D17A}'
-        | '\u{E0001}'
-        | '\u{E0020}'..='\u{E007F}'
-    )
 }

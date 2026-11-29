@@ -759,7 +759,8 @@ fn has_visible_char(text: &str) -> bool {
 
 /// Characters that may not appear in a window display label, nor (apart from
 /// the line breaks and tabs each check allows) in the text checks built on
-/// this set: handoff, message, chat and multi-line text.
+/// this set: handoff, message, chat and multi-line text, and a desktop
+/// notice's title and body.
 ///
 /// These either break single-line rendering (controls, newlines, line and
 /// paragraph separators), let a label reorder the text around it and
@@ -774,7 +775,7 @@ fn has_visible_char(text: &str) -> bool {
 /// without them. The other invisible characters only steer line breaking or
 /// byte-order signalling, neither of which a single-line label needs, so
 /// rejecting those costs no legitimate label.
-fn is_forbidden_label_char(ch: char) -> bool {
+pub fn is_forbidden_label_char(ch: char) -> bool {
     matches!(ch,
         // C0 controls (includes LF and CR) and DEL.
         '\u{0000}'..='\u{001F}' | '\u{007F}'

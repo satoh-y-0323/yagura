@@ -1251,8 +1251,9 @@ export async function invokeSetAttentionSummary(
  * main window is not in front, and once per window (or per requester) until
  * the user comes back.
  *
- * @throws when the core rejects the text (too long or holding a control
- * character) or cannot prepare the notice.
+ * @throws when the core rejects the text (a title or body holding a
+ * character a window's name refuses, or a body holding `<`, `>` or `&`) or
+ * cannot prepare the notice. A title past its cap is cut, not rejected.
  */
 export async function invokeShowDesktopNotice(notice: DesktopNoticeRequest): Promise<void> {
   await invokeLocalCommand('show_desktop_notice', {
