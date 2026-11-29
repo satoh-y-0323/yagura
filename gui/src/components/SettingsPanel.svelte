@@ -202,6 +202,7 @@
 
   .settings-panel__tabs {
     display: flex;
+    flex-wrap: wrap;
     gap: var(--space-xs);
   }
 
@@ -218,6 +219,17 @@
   .settings-panel__tab[aria-pressed='true'] {
     border-bottom-color: var(--accent);
     color: var(--fg-default);
+  }
+
+  /* Forced colors paint every tab's underline alike, so the open tab needs a system color of its own. */
+  @media (forced-colors: active) {
+    .settings-panel__tab {
+      border-bottom-color: Canvas;
+    }
+
+    .settings-panel__tab[aria-pressed='true'] {
+      border-bottom-color: Highlight;
+    }
   }
 
   :global(.settings-panel__close) {
