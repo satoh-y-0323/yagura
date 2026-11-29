@@ -12,7 +12,11 @@ import { describe, it, expect } from 'vitest';
 
 import { sanitizeForDisplay } from './display/untrusted-text';
 import type { CommandFailure } from './ipc/session-boundary';
-import { describeWindowOpenFailure, shouldDropRememberedCwd } from './window-open-failure-model';
+import {
+  describeWindowOpenFailure,
+  openFailureField,
+  shouldDropRememberedCwd,
+} from './window-open-failure-model';
 import { banners } from './ui-messages';
 
 /** What the caller names the launch by, as a restore names a window; never read from `i18n/`. */
@@ -254,5 +258,49 @@ describe('shouldDropRememberedCwd: the directory is dropped only when the reject
 
   it('keeps it for a failure that carries text alone, whatever its text says', () => {
     expect(shouldDropRememberedCwd({ kind: 'bare', text: 'cwd is not a directory' })).toBe(false);
+  });
+});
+
+describe('openFailureField: a refusal is tied to the field the daemon named', () => {
+  it('ties a refused working directory to the Folder field', () => {
+    expect(openFailureField(rejection(CWD_ARGUMENT, 'no such directory'))).toBe('cwd');
+  });
+
+  it('ties a refused name to the Name field', () => {
+    const failure: CommandFailure = {
+      kind: 'rejected',
+      code: 'name_taken',
+      message: 'a window named “builder” is already open',
+      rejectedArgument: 'name',
+      text: rejectedText('name_taken', 'a window named “builder” is already open'),
+    };
+
+    expect(openFailureField(failure)).toBe('name');
+  });
+
+  it.each([['command'], ['detection'], ['profile'], ['vendor']])(
+    'ties a refusal of %s to no field',
+    (argument) => {
+      expect(openFailureField(rejection(argument))).toBeNull();
+    }
+  );
+
+  it('ties a refusal that names no argument to no field, whatever its text says', () => {
+    expect(openFailureField(rejection(null, 'cwd "C:\\gone" does not exist'))).toBeNull();
+  });
+
+  it.each<[string, CommandFailure]>([
+    ['local', { kind: 'local', text: 'cwd is not a directory' }],
+    ['bare', { kind: 'bare', text: 'name is taken' }],
+    [
+      'unsupported',
+      {
+        kind: 'unsupported',
+        requestType: 'open_window_from_profile',
+        text: 'not sent, as the connected daemon speaks another wire revision: open_window_from_profile',
+      },
+    ],
+  ])('ties a %s failure to no field', (_kind, failure) => {
+    expect(openFailureField(failure)).toBeNull();
   });
 });

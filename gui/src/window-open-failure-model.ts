@@ -20,6 +20,9 @@ import { describeOperationFailure, errors } from './ui-messages';
 /** The argument name the core reports for a refused working directory. */
 const WORKING_DIRECTORY_ARGUMENT = 'cwd';
 
+/** The argument name the core reports for a refused window name. */
+const NAME_ARGUMENT = 'name';
+
 /**
  * Builds the line shown when a window could not be opened.
  *
@@ -68,4 +71,25 @@ function describeLaunchFailure(
  */
 export function shouldDropRememberedCwd(failure: CommandFailure): boolean {
   return failure.kind === 'rejected' && failure.rejectedArgument === WORKING_DIRECTORY_ARGUMENT;
+}
+
+/**
+ * The dialog field a failed launch is told under: the one whose argument the
+ * daemon named, or `null` when it named none of them. As with
+ * {@link shouldDropRememberedCwd}, the reason text is not consulted.
+ *
+ * @param failure why the attempt failed
+ */
+export function openFailureField(failure: CommandFailure): 'cwd' | 'name' | null {
+  if (failure.kind !== 'rejected') {
+    return null;
+  }
+  switch (failure.rejectedArgument) {
+    case WORKING_DIRECTORY_ARGUMENT:
+      return 'cwd';
+    case NAME_ARGUMENT:
+      return 'name';
+    default:
+      return null;
+  }
 }

@@ -12,6 +12,7 @@
  */
 import {
   formatPathForDisplay,
+  formatPathLeafForDisplay,
   formatTicketText,
   sanitizeForDisplay,
   type DisplayBlock,
@@ -181,7 +182,7 @@ export function narrowTicketWorkspaceList(value: unknown): TicketWorkspace[] {
     return {
       workspace_id: requireInteger(row, 'workspace_id', rowsContext),
       kind: requireString(row, 'kind', rowsContext),
-      name: workspaceName(path),
+      name: formatPathLeafForDisplay(path),
       path: formatPathForDisplay(path),
     };
   });
@@ -258,16 +259,6 @@ export function narrowTicketChanged(value: unknown): TicketChanged {
   const context = SESSION_EVENT.ticketChanged;
   const record = requireRecord(value, context);
   return { workspace_id: requireInteger(record, 'workspace_id', context) };
-}
-
-/**
- * The name shown for a workspace: the last segment of its raw path, written
- * out as a path is. The segment is taken first, since a written-out character
- * starts with a backslash.
- */
-function workspaceName(path: string): DisplayLine {
-  const segments = path.split(/[\\/]/).filter((segment) => segment !== '');
-  return formatPathForDisplay(segments[segments.length - 1] ?? path);
 }
 
 function fieldName(name: string): TicketFieldName {

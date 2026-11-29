@@ -349,6 +349,34 @@ export function formatPathForDisplay(value: string): DisplayLine {
   return formatPlace(value, MAX_DISPLAY_FIELD_CHARS) as DisplayLine;
 }
 
+/** Sets a folder's name apart from the parent added to tell it from another of the same name. */
+const PATH_LEAF_PARENT_SEPARATOR = ' · ';
+
+/**
+ * Prepares the name a folder is shown by: the last part of its raw path, with
+ * either separator (`\` or `/`) and a trailing one ignored, written out as
+ * {@link formatPathForDisplay} writes a path. The raw path is split first,
+ * since a written-out character starts with a backslash. A path with no part
+ * is written out whole.
+ *
+ * With `withParent`, the part before it follows (`yagura · work`), written
+ * out the same way, when the path has one.
+ * @param path the raw path
+ * @param withParent whether to add the parent's name
+ */
+export function formatPathLeafForDisplay(path: string, withParent = false): DisplayLine {
+  const parts = path.split(/[\\/]/).filter((part) => part !== '');
+  const leaf = parts[parts.length - 1];
+  if (leaf === undefined) {
+    return formatPathForDisplay(path);
+  }
+  const name = formatPathForDisplay(leaf);
+  const parent = withParent ? parts[parts.length - 2] : undefined;
+  return parent === undefined
+    ? name
+    : (`${name}${PATH_LEAF_PARENT_SEPARATOR}${formatPathForDisplay(parent)}` as DisplayLine);
+}
+
 function formatPlace(value: string, maxChars: number, cutShort = false): string {
   return formatMultilineText(
     value,
