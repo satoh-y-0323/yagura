@@ -26,16 +26,14 @@
   }
 </script>
 
-<ModalDialog {isOpen} {subject} onCancel={handleCancel}>
+<ModalDialog {isOpen} {subject} {title} onCancel={handleCancel}>
   <div class="dialog-content">
-    <h2 class="dialog-title">{title}</h2>
     <p class="dialog-message">{message}</p>
     <div class="dialog-actions">
-      <!-- Cancel comes first because the browser puts the modal's initial
-           focus on the first focusable descendant: every operation behind
-           this dialog is destructive, so a reflexive Enter must not carry
-           one out. -->
-      <button type="button" class="btn btn-secondary" on:click={handleCancel}>
+      <!-- Every operation behind this dialog is destructive, so the opening
+           focus is on Cancel and a reflexive Enter does not carry one out. -->
+      <!-- svelte-ignore a11y_autofocus -->
+      <button type="button" class="btn btn-secondary" autofocus on:click={handleCancel}>
         {buttons.cancel}
       </button>
       <button

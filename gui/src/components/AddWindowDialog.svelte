@@ -10,8 +10,6 @@
     OpenWindowSubmission,
     ProfileOption,
   } from './add-window-dialog-types';
-  import Icon from './Icon.svelte';
-  import IconButton from './IconButton.svelte';
   import LaunchProfileFields from './LaunchProfileFields.svelte';
   import ModalDialog from './ModalDialog.svelte';
 
@@ -166,15 +164,8 @@
   }
 </script>
 
-<ModalDialog {isOpen} onCancel={handleCancel}>
+<ModalDialog {isOpen} title={forms.addWindowTitle} onCancel={handleCancel}>
   <div class="dialog-content">
-    <div class="dialog-header">
-      <h2 class="dialog-title">{forms.addWindowTitle}</h2>
-      <IconButton class="dialog-close" label={forms.closeDialog} on:click={handleCancel}>
-        <Icon name="x" />
-      </IconButton>
-    </div>
-
     {#if warning}
       <div class="dialog-warning" role="alert">{warning}</div>
     {/if}
@@ -304,7 +295,6 @@
 </ModalDialog>
 
 <style>
-  /* .dialog-header's layout lives in components.css. */
   .dialog-warning {
     padding: var(--space-xs) var(--space-sm);
     border-radius: var(--radius-sm);

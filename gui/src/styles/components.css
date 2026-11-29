@@ -76,8 +76,7 @@
 
 .btn:focus-visible,
 .window-controls__button:focus-visible,
-.banner-close:focus-visible,
-.dialog-close:focus-visible {
+.banner-close:focus-visible {
   outline: var(--line-width-strong) solid var(--ring);
   outline-offset: 2px;
 }
@@ -85,13 +84,13 @@
 .dialog-content {
   display: flex;
   flex-direction: column;
-  gap: var(--space-md);
+  gap: var(--space-4);
 }
 
 .dialog-title {
   margin: 0;
-  font-size: var(--font-size-md);
-  font-weight: 600;
+  font-size: var(--text-lg);
+  font-weight: var(--weight-semibold);
 }
 
 .dialog-message {
@@ -100,20 +99,26 @@
   color: var(--fg-muted);
 }
 
+/* A dialog's bottom row: the buttons sit right, and a note given flex: 1 sits
+   left of them. Inside the dialog frame the divider runs edge to edge. */
 .dialog-actions {
   display: flex;
-  gap: var(--space-sm);
+  align-items: center;
   justify-content: flex-end;
+  gap: var(--space-2);
+  margin-inline: calc(-1 * var(--modal-pad, 0px));
+  padding: var(--space-3) var(--modal-pad, 0px) 0;
+  border-top: var(--line-width) solid var(--line);
 }
 
 .dialog-field {
   display: flex;
   flex-direction: column;
-  gap: var(--space-xs);
+  gap: var(--space-1);
 }
 
 .dialog-label {
-  font-size: var(--font-size-sm);
+  font-size: var(--text-md);
   color: var(--fg-muted);
 }
 
@@ -139,27 +144,20 @@
 
 /* The line a dialog shows when the daemon refused what was submitted. */
 .form-error {
-  padding: var(--space-xs) var(--space-sm);
+  padding: var(--space-1) var(--space-2);
   border-radius: var(--radius-sm);
   background-color: var(--bg-canvas);
   color: var(--danger);
-  border: 1px solid var(--danger);
-  font-size: var(--font-size-sm);
+  border: var(--line-width) solid var(--danger);
+  font-size: var(--text-md);
 }
 
 /* A horizontal strip whose children sit on one baseline with the standard
-   gap. The shared declarations live here; each component <style> keeps
-   only its genuinely local declarations. */
-.dialog-header,
+   gap. */
 .window-menu__theme-item {
   display: flex;
   align-items: center;
   gap: var(--space-sm);
-}
-
-/* The one of the above that also spaces its children apart. */
-.dialog-header {
-  justify-content: space-between;
 }
 
 /* A ghost icon button of a window header (WindowControls.svelte): no frame
@@ -184,10 +182,8 @@
   color: var(--fg-default);
 }
 
-/* A dismiss glyph that borrows the colour of whatever surface it sits on:
-   a banner's ✕ and the add-window dialog's ✕. */
-.banner-close,
-.dialog-close {
+/* A dismiss glyph that borrows the colour of whatever surface it sits on. */
+.banner-close {
   flex: 0 0 auto;
   padding: 0;
   border: none;
@@ -197,8 +193,7 @@
   color: currentColor;
 }
 
-.banner-close:hover,
-.dialog-close:hover {
+.banner-close:hover {
   opacity: 0.7;
 }
 

@@ -74,14 +74,6 @@ describe('ApprovalDialog.svelte: non-dismissable', () => {
 });
 
 describe('ApprovalDialog.svelte: Deny and Approve buttons', () => {
-  it('places Deny before Approve in markup order (the default first-focusable, matching ConfirmDialog)', () => {
-    const denyIndex = source.indexOf('buttons.deny');
-    const approveIndex = source.indexOf('buttons.approve');
-    expect(denyIndex).toBeGreaterThanOrEqual(0);
-    expect(approveIndex).toBeGreaterThanOrEqual(0);
-    expect(denyIndex).toBeLessThan(approveIndex);
-  });
-
   it('each button calls isWithinGuard as the first statement of its click handler body', () => {
     for (const marker of ['buttons.deny', 'buttons.approve']) {
       const tag = buttonTagContaining(source, marker);

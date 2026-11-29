@@ -115,7 +115,7 @@
         <code class="approval-tool-name">{facts.tool}</code>
       </span>
       <!-- The dialog focusing steps pick the autofocus element, so initial focus is always the
-           safe choice; markup order stays Deny first for when autofocus is not honored. -->
+           safe choice. -->
       <!-- svelte-ignore a11y_autofocus -->
       <button
         type="button"

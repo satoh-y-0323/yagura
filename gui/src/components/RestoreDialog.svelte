@@ -10,8 +10,6 @@
   import type { RestoreEntry } from '../ipc/session-boundary';
   import { splitPreparedForMiddleEllipsis } from '../chat/middle-ellipsis';
   import { matchesOpenWindow } from '../session/restore-model';
-  import Icon from './Icon.svelte';
-  import IconButton from './IconButton.svelte';
   import ModalDialog from './ModalDialog.svelte';
 
   /** Whether the dialog is on screen. */
@@ -34,15 +32,8 @@
   export let onRestore: () => void;
 </script>
 
-<ModalDialog {isOpen} {onCancel} maxWidth="560px">
+<ModalDialog {isOpen} {onCancel} title={forms.reopenTitle} maxWidth="560px">
   <div class="restore-dialog-content">
-    <div class="dialog-header">
-      <h2 class="dialog-title">{forms.reopenTitle}</h2>
-      <IconButton class="dialog-close" label={forms.closeDialog} on:click={onCancel}
-        ><Icon name="x" /></IconButton
-      >
-    </div>
-
     <div class="restore-bulk-actions">
       <button type="button" class="btn btn-secondary" on:click={onSelectAll}>
         {buttons.selectAll}
@@ -56,13 +47,16 @@
     </div>
 
     <ul class="restore-candidate-list">
-      {#each candidates as candidate (candidate.position)}
+      {#each candidates as candidate, index (candidate.position)}
         {@const origin = describeRestoreOrigin(candidate.displayProfile, candidate.displayVendor)}
         {@const cwd = splitPreparedForMiddleEllipsis(candidate.displayCwd)}
         <li class="restore-row">
           <label class="restore-row__label">
+            <!-- The first row is where the choice starts, ahead of the bulk buttons. -->
+            <!-- svelte-ignore a11y_autofocus -->
             <input
               type="checkbox"
+              autofocus={index === 0}
               checked={selected.has(candidate.position)}
               on:change={() => onToggle(candidate.position)}
             />

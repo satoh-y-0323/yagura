@@ -1,0 +1,303 @@
+/**
+ * Where the browser puts focus when a dialog opens, and what names the dialog.
+ * The rendered HTML is read with the HTML focus delegate steps: a focusable
+ * descendant carrying `autofocus` wins over the first focusable element in
+ * tree order.
+ */
+import { render } from 'svelte/server';
+import { describe, it, expect } from 'vitest';
+
+import { formatApprovalBody, sanitizeForDisplay } from '../display/untrusted-text';
+import type { ApprovalRequest, RestoreEntry } from '../ipc/session-boundary';
+import { buttons, chat, dialogs, forms } from '../ui-messages';
+
+import AddWindowDialog from './AddWindowDialog.svelte';
+import ApprovalDialog from './ApprovalDialog.svelte';
+import ConfirmDialog from './ConfirmDialog.svelte';
+import RenameDialog from './RenameDialog.svelte';
+import RestoreDialog from './RestoreDialog.svelte';
+
+interface RenderedElement {
+  tag: string;
+  attributes: string;
+  text: string;
+}
+
+const START_TAG = /<([a-zA-Z][\w-]*)((?:\s+[^\s=>/]+(?:="[^"]*")?)*)\s*\/?>/g;
+
+function hasAttribute(attributes: string, name: string): boolean {
+  return new RegExp(`(?:^|\\s)${name}(?=[\\s=]|$)`).test(attributes);
+}
+
+function isFocusable({ tag, attributes }: RenderedElement): boolean {
+  if (hasAttribute(attributes, 'disabled') || hasAttribute(attributes, 'inert')) {
+    return false;
+  }
+  if (hasAttribute(attributes, 'tabindex') || hasAttribute(attributes, 'contenteditable')) {
+    return true;
+  }
+  if (tag === 'a') {
+    return hasAttribute(attributes, 'href');
+  }
+  return ['button', 'input', 'select', 'textarea'].includes(tag);
+}
+
+/** Every start tag of `html` in tree order, with the text that follows it up to the next tag. */
+function elementsOf(html: string): RenderedElement[] {
+  return [...html.matchAll(START_TAG)].map((match) => {
+    const after = html.slice((match.index ?? 0) + match[0].length);
+    const next = after.indexOf('<');
+    return {
+      tag: (match[1] ?? '').toLowerCase(),
+      attributes: match[2] ?? '',
+      text: (next === -1 ? after : after.slice(0, next)).trim(),
+    };
+  });
+}
+
+function attributeOf(attributes: string, name: string): string | null {
+  const match = new RegExp(`(?:^|\\s)${name}="([^"]*)"`).exec(attributes);
+  return match?.[1] ?? null;
+}
+
+function autofocusOf(elements: RenderedElement[]): RenderedElement[] {
+  return elements.filter((element) => hasAttribute(element.attributes, 'autofocus'));
+}
+
+function closeButtonsOf(elements: RenderedElement[]): RenderedElement[] {
+  return elements.filter(
+    (element) =>
+      element.tag === 'button' &&
+      attributeOf(element.attributes, 'aria-label') === forms.closeDialog
+  );
+}
+
+/** The text inside the heading element `id` names in `html`, or `null` when no heading has it. */
+function headingTextOf(html: string, id: string): string | null {
+  const escaped = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const match = new RegExp(`<(h[1-6])\\b[^>]*\\sid="${escaped}"[^>]*>([\\s\\S]*?)</\\1>`).exec(
+    html
+  );
+  if (match === null) {
+    return null;
+  }
+  return (match[2] ?? '').replace(/<[^>]*>/g, '').trim();
+}
+
+function renderApproval(request: ApprovalRequest, pendingCount: number): RenderedElement[] {
+  const { body } = render(ApprovalDialog, {
+    props: {
+      isOpen: true,
+      request,
+      isRequesterOpen: true,
+      pendingCount,
+      openedAt: 0,
+      onDecide: () => {},
+    },
+  });
+  return elementsOf(body);
+}
+
+const WINDOW_REQUEST: ApprovalRequest = {
+  request_id: 'r1',
+  tool: 'send_message',
+  displayTool: sanitizeForDisplay('send_message'),
+  requester: {
+    kind: 'window',
+    window_id: 'w-a',
+    displayWindowId: sanitizeForDisplay('w-a'),
+    name: sanitizeForDisplay('alpha'),
+    profile: null,
+    status: 'running',
+    mark: { cells: 0b010_111_001_100_011, hue: 4 },
+  },
+  target: {
+    window_id: 'w-b',
+    displayWindowId: sanitizeForDisplay('w-b'),
+    name: sanitizeForDisplay('beta'),
+    status: 'idle',
+    profile: null,
+    mark: { cells: 0b101_000_110_011_100, hue: 9 },
+  },
+  text: formatApprovalBody('hello'),
+};
+
+const EXTERNAL_NO_BODY: ApprovalRequest = {
+  request_id: 'r2',
+  tool: 'open_window',
+  displayTool: sanitizeForDisplay('open_window'),
+  requester: { kind: 'external', window_id: null, name: null },
+  text: null,
+};
+
+const HTML_LOOKING_BODY: ApprovalRequest = {
+  ...WINDOW_REQUEST,
+  request_id: 'r3',
+  text: formatApprovalBody('<button>Approve now</button> <a href="#">x</a>'),
+};
+
+describe('ApprovalDialog: where the dialog puts focus on opening', () => {
+  it.each([
+    ['a window request with a body', WINDOW_REQUEST, 1],
+    ['an external request without a body', EXTERNAL_NO_BODY, 3],
+    ['a body that looks like markup', HTML_LOOKING_BODY, 2],
+  ])('%s: the single autofocus element is the Deny button', (_name, request, pending) => {
+    const elements = renderApproval(request, pending);
+
+    const delegates = elements.filter(
+      (element) => isFocusable(element) && hasAttribute(element.attributes, 'autofocus')
+    );
+
+    expect(
+      elements.filter((element) => hasAttribute(element.attributes, 'autofocus'))
+    ).toHaveLength(1);
+    expect(delegates).toHaveLength(1);
+    expect(delegates[0]?.tag).toBe('button');
+    expect(delegates[0]?.text).toBe(buttons.deny);
+    // The request has no way to be dismissed, so the frame draws no close button.
+    expect(closeButtonsOf(elements)).toHaveLength(0);
+  });
+});
+
+const noop = (): void => {};
+
+function renderConfirm(): string {
+  return render(ConfirmDialog, {
+    props: {
+      isOpen: true,
+      title: chat.broadcastConfirmTitle,
+      message: chat.broadcastConfirmMessage,
+      confirmLabel: chat.broadcastConfirmLabel,
+      operation: 'broadcast',
+      onConfirm: noop,
+      onCancel: noop,
+    },
+  }).body;
+}
+
+function renderRename(): string {
+  return render(RenameDialog, {
+    props: {
+      isOpen: true,
+      title: dialogs.renameTitle,
+      label: forms.windowNameLabel,
+      initialValue: 'alpha',
+      onConfirm: () => Promise.resolve(),
+      onCancel: noop,
+    },
+  }).body;
+}
+
+function restoreEntry(position: number, name: string): RestoreEntry {
+  return {
+    position,
+    command: ['sh'],
+    cwd: '/work',
+    name,
+    vendor: null,
+    detection: null,
+    layout: null,
+    displayCommand: sanitizeForDisplay('sh'),
+    displayCwd: sanitizeForDisplay('/work'),
+    displayName: sanitizeForDisplay(name),
+    displayVendor: null,
+    displayDetection: null,
+    profile: null,
+    displayProfile: null,
+    model: null,
+    effort: null,
+  };
+}
+
+function renderRestore(): string {
+  return render(RestoreDialog, {
+    props: {
+      isOpen: true,
+      onCancel: noop,
+      candidates: [restoreEntry(0, 'alpha'), restoreEntry(1, 'beta')],
+      selected: new Set([0]),
+      onToggle: noop,
+      onSelectAll: noop,
+      onClearAll: noop,
+      onRestore: noop,
+    },
+  }).body;
+}
+
+function renderAddWindow(): string {
+  return render(AddWindowDialog, {
+    props: {
+      isOpen: true,
+      onCancel: noop,
+      onCwdChange: noop,
+      onBrowse: noop,
+      onDetectionChange: noop,
+      onLoadDetections: noop,
+      onProfileChange: noop,
+      onLoadProfiles: noop,
+      onModelChange: noop,
+      onEffortChange: noop,
+      onSubmit: () => Promise.resolve(),
+    },
+  }).body;
+}
+
+describe('dialogs the user may dismiss: where focus goes on opening', () => {
+  it('Confirm: the single autofocus element is the Cancel button', () => {
+    const elements = elementsOf(renderConfirm());
+
+    const autofocus = autofocusOf(elements);
+    expect(autofocus).toHaveLength(1);
+    expect(isFocusable(autofocus[0] ?? { tag: '', attributes: '', text: '' })).toBe(true);
+    expect(autofocus[0]?.tag).toBe('button');
+    expect(autofocus[0]?.text).toBe(buttons.cancel);
+  });
+
+  it('Rename: the single autofocus element is the name field', () => {
+    const elements = elementsOf(renderRename());
+
+    const autofocus = autofocusOf(elements);
+    expect(autofocus).toHaveLength(1);
+    expect(isFocusable(autofocus[0] ?? { tag: '', attributes: '', text: '' })).toBe(true);
+    expect(autofocus[0]?.tag).toBe('input');
+    expect(attributeOf(autofocus[0]?.attributes ?? '', 'type')).toBe('text');
+  });
+
+  it('Restore: the single autofocus element is the first candidate checkbox, and the close button follows the body', () => {
+    const elements = elementsOf(renderRestore());
+    const checkboxes = elements.filter(
+      (element) => element.tag === 'input' && attributeOf(element.attributes, 'type') === 'checkbox'
+    );
+
+    const autofocus = autofocusOf(elements);
+    expect(autofocus).toHaveLength(1);
+    expect(checkboxes.length).toBeGreaterThan(1);
+    expect(autofocus[0]).toBe(checkboxes[0]);
+
+    // Without an autofocus the first focusable element in tree order wins, so a
+    // close button ahead of the body would take the opening focus.
+    const close = closeButtonsOf(elements);
+    expect(close).toHaveLength(1);
+    const focusable = elements.filter(isFocusable);
+    expect(focusable[focusable.length - 1]).toBe(close[0]);
+  });
+});
+
+describe('dialogs the user may dismiss: what names the dialog', () => {
+  it.each([
+    ['Confirm', renderConfirm],
+    ['Rename', renderRename],
+    ['AddWindow', renderAddWindow],
+    ['Restore', renderRestore],
+  ])('%s: aria-labelledby names a non-empty heading inside the dialog', (_name, draw) => {
+    const html = draw();
+    const dialog = elementsOf(html).find((element) => element.tag === 'dialog');
+
+    const labelledBy = attributeOf(dialog?.attributes ?? '', 'aria-labelledby');
+    expect(labelledBy).not.toBeNull();
+    expect(labelledBy).not.toBe('');
+    const heading = headingTextOf(html, labelledBy ?? '');
+    expect(heading).not.toBeNull();
+    expect(heading).not.toBe('');
+  });
+});

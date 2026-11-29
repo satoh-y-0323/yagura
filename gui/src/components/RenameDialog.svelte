@@ -1,3 +1,7 @@
+<script context="module" lang="ts">
+  let instanceCount = 0;
+</script>
+
 <script lang="ts">
   import { commandFailureLine } from '../command-failure-model';
   import type { UiText } from '../display/ui-text';
@@ -14,6 +18,8 @@
   export let onConfirm: (value: string) => Promise<void>;
   export let onCancel: () => void;
 
+  const errorId = `rename-dialog-error-${instanceCount++}`;
+  let field: HTMLInputElement | null = null;
   let value = initialValue;
   let formError: UiText | null = null;
   let isSubmitting = false;
@@ -52,6 +58,11 @@
     }
   }
 
+  // The whole name is selected, so typing replaces it.
+  function selectName(): void {
+    field?.select();
+  }
+
   function handleCancel(): void {
     attempt += 1;
     isSubmitting = false;
@@ -60,17 +71,25 @@
   }
 </script>
 
-<ModalDialog {isOpen} {subject} onCancel={handleCancel}>
+<ModalDialog {isOpen} {subject} {title} onCancel={handleCancel} onOpened={selectName}>
   <form class="dialog-content" on:submit|preventDefault={handleConfirm}>
-    <h2 class="dialog-title">{title}</h2>
-    <!-- The field precedes the buttons, so the modal's initial focus lands
-         on it and the label can be typed over straight away. -->
     <label class="dialog-field">
       <span class="dialog-label">{label}</span>
-      <input type="text" class="dialog-input" spellcheck="false" bind:value />
+      <!-- The name is what the dialog is for, so it takes the opening focus. -->
+      <!-- svelte-ignore a11y_autofocus -->
+      <input
+        type="text"
+        class="dialog-input"
+        spellcheck="false"
+        autofocus
+        aria-invalid={formError ? 'true' : undefined}
+        aria-describedby={formError ? errorId : undefined}
+        bind:this={field}
+        bind:value
+      />
     </label>
     {#if formError}
-      <div class="form-error">{formError}</div>
+      <div class="form-error" id={errorId}>{formError}</div>
     {/if}
     <div class="dialog-actions">
       <button type="button" class="btn btn-secondary" on:click={handleCancel}>

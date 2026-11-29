@@ -1,10 +1,17 @@
-<script lang="ts">
-  import { onDestroy } from 'svelte';
+<script context="module" lang="ts">
+  let instanceCount = 0;
+</script>
 
+<script lang="ts">
+  import { onDestroy, tick } from 'svelte';
+
+  import { forms } from '../ui-messages';
   import { isImeKey } from '../keymap/key-chord';
   import type { UiText } from '../display/ui-text';
   import type { DisplayLine } from '../display/untrusted-text';
   import { modalFocusPort, type ModalFocusToken } from '../session/modal-focus-port';
+  import Icon from './Icon.svelte';
+  import IconButton from './IconButton.svelte';
   import { renewModalPlace } from './modal-place';
   import { focusAutofocusDelegate, shouldRefocus } from './modal-refocus';
 
@@ -12,14 +19,24 @@
   export let onCancel: () => void;
   /**
    * Overrides the dialog's max-width; `null`/unset keeps the
-   * 400px default set in `.modal-dialog` below. It is inline, so it wins over
+   * 440px default set in `.modal-dialog` below. It is inline, so it wins over
    * the width a `variant` sets.
    */
   export let maxWidth: string | null = null;
+  /**
+   * The heading the frame draws and names the dialog by. A dialog with a title
+   * is one the user may dismiss, so the frame also draws its close button.
+   */
+  export let title: UiText | DisplayLine | null = null;
   /** The dialog's accessible name; `null` leaves the dialog without one. */
   export let label: UiText | DisplayLine | null = null;
   /** The id of the element inside that names the dialog, in place of `label`. */
   export let labelledBy: string | null = null;
+  /**
+   * Called once per opening, after the slot shows the values it was opened
+   * with; for what autofocus cannot do, such as selecting a field's text.
+   */
+  export let onOpened: (() => void) | null = null;
   /** `picker` is the command picker's frame: wider, near the top, and edge to edge inside. */
   export let variant: 'form' | 'picker' = 'form';
   /** The window the dialog is about, or null; decides where focus goes once it closes. */
@@ -31,6 +48,9 @@
   export let refocusKey: string | null = null;
 
   let dialogElement: HTMLDialogElement | null = null;
+
+  const titleId = `modal-dialog-title-${instanceCount++}`;
+  $: nameId = title !== null ? titleId : labelledBy;
 
   const focusPort = modalFocusPort();
   let focusToken: ModalFocusToken | null = null;
@@ -58,9 +78,23 @@
       focusToken = focusPort?.opened(subject) ?? null;
       renewModalPlace(dialogElement);
       dialogElement.showModal();
+      void announceOpened(dialogElement);
     } else if (!isOpen && dialogElement.open) {
       dialogElement.close();
       reportClosed();
+    }
+  }
+
+  let opening = 0;
+
+  // The slot's bindings are written after showModal() in the same flush, so the
+  // callback waits for them; a close or a reopening in between drops this call.
+  async function announceOpened(element: HTMLDialogElement): Promise<void> {
+    opening += 1;
+    const current = opening;
+    await tick();
+    if (element.open && current === opening) {
+      onOpened?.();
     }
   }
 
@@ -100,17 +134,44 @@
   }
 
   /**
-   * A modal dialog is itself the target of clicks on its backdrop, because the
-   * backdrop is painted by the dialog and has no node of its own; a click on
-   * any content reports that descendant instead. The dialog element must
-   * therefore stay padding-free (padding lives on .modal-body): padding on the
-   * dialog draws a ring inside the frame that still reports the dialog as the
-   * target, so clicking it would cancel even though the click was inside.
+   * The backdrop has no node of its own, so it reports the dialog as the target,
+   * as do the dialog's own padding and gaps; a portalled tooltip or menu drawn
+   * outside the frame is a descendant. Only a point that targets the dialog and
+   * lies outside its box is the backdrop.
    */
-  function handleBackdropClick(event: MouseEvent): void {
-    if (event.target === event.currentTarget) {
+  function isOnBackdrop(event: PointerEvent): boolean {
+    const element = event.currentTarget;
+    if (!(element instanceof HTMLDialogElement) || event.target !== element) {
+      return false;
+    }
+    const box = element.getBoundingClientRect();
+    return (
+      event.clientX < box.left ||
+      event.clientX > box.right ||
+      event.clientY < box.top ||
+      event.clientY > box.bottom
+    );
+  }
+
+  // Both the press and the release must be on the backdrop, so a text-selection
+  // drag that ends there does not dismiss. `click` is not used: a button pressed
+  // from the keyboard clicks at (0, 0), which the box test reads as outside.
+  let pressedOnBackdrop = false;
+
+  function handlePointerdown(event: PointerEvent): void {
+    pressedOnBackdrop = isOnBackdrop(event);
+  }
+
+  function handlePointerup(event: PointerEvent): void {
+    const pressed = pressedOnBackdrop;
+    pressedOnBackdrop = false;
+    if (pressed && isOnBackdrop(event)) {
       onCancel();
     }
+  }
+
+  function handlePointercancel(): void {
+    pressedOnBackdrop = false;
   }
 </script>
 
@@ -118,15 +179,29 @@
   class="modal-dialog"
   data-variant={variant}
   aria-label={label ?? undefined}
-  aria-labelledby={labelledBy ?? undefined}
+  aria-labelledby={nameId ?? undefined}
   bind:this={dialogElement}
   style:max-width={maxWidth}
   on:keydown={handleKeydown}
   on:cancel|preventDefault={handleCancel}
-  on:click={handleBackdropClick}
+  on:pointerdown={handlePointerdown}
+  on:pointerup={handlePointerup}
+  on:pointercancel={handlePointercancel}
 >
   <div class="modal-body" data-variant={variant}>
-    <slot />
+    {#if title !== null}
+      <h2 class="modal-dialog__title" id={titleId}>{title}</h2>
+    {/if}
+    <div class="modal-dialog__content">
+      <slot />
+    </div>
+    {#if title !== null}
+      <!-- After the body in the DOM, so it is last in Tab order and never the
+           first focusable element; the grid draws it in the top corner. -->
+      <IconButton class="modal-dialog__close" label={forms.closeDialog} on:click={onCancel}>
+        <Icon name="x" />
+      </IconButton>
+    {/if}
   </div>
   <!-- Where tooltips and menus opened from inside this dialog are drawn: the dialog
        makes everything outside it inert, so they cannot live anywhere else. -->
@@ -134,23 +209,82 @@
 </dialog>
 
 <style>
+  /* No transform, filter, backdrop-filter, contain or will-change: transform on
+     the dialog: each makes it the containing block of the position: fixed
+     tooltips and menus in .modal-overlay-host, which are placed in viewport
+     coordinates. */
   .modal-dialog {
-    border: 1px solid var(--color-border);
-    border-radius: var(--radius-md);
-    background-color: var(--color-surface);
-    color: var(--color-text-primary);
+    border: var(--line-width) solid var(--line);
+    border-radius: var(--radius-lg);
+    background-color: var(--bg-raised);
+    color: var(--fg-default);
     padding: 0;
     box-shadow: var(--shadow-modal);
-    max-width: 400px;
+    max-width: 440px;
     width: 90%;
   }
 
+  .modal-dialog:modal {
+    overscroll-behavior: contain;
+  }
+
   .modal-dialog::backdrop {
+    overflow: hidden;
+    overscroll-behavior: contain;
     background-color: var(--backdrop);
   }
 
-  .modal-body {
-    padding: var(--space-md);
+  /* --modal-pad lets the shared .dialog-actions rule run its divider edge to edge. */
+  .modal-body[data-variant='form'] {
+    --modal-pad: var(--space-5);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      'title close'
+      'content content';
+    padding: var(--space-5) var(--modal-pad) var(--space-4);
+  }
+
+  .modal-dialog__title {
+    grid-area: title;
+    margin: 0 0 var(--space-3);
+    font-size: var(--text-lg);
+    font-weight: var(--weight-semibold);
+    line-height: var(--leading-md);
+    overflow-wrap: anywhere;
+    text-wrap: balance;
+  }
+
+  .modal-dialog__content {
+    grid-area: content;
+    min-width: 0;
+  }
+
+  .modal-body :global(.modal-dialog__close) {
+    grid-area: close;
+    align-self: start;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--button-height);
+    height: var(--button-height);
+    margin: calc(-1 * var(--space-1)) calc(-1 * var(--space-2)) 0 var(--space-2);
+    padding: 0;
+    border: none;
+    border-radius: var(--radius-sm);
+    background-color: transparent;
+    color: var(--fg-muted);
+    cursor: pointer;
+  }
+
+  .modal-body :global(.modal-dialog__close:hover) {
+    background-color: var(--bg-hover);
+    color: var(--fg-default);
+  }
+
+  .modal-body :global(.modal-dialog__close:focus-visible) {
+    outline: var(--line-width-strong) solid var(--ring);
+    outline-offset: 2px;
   }
 
   /* The top margin is fixed and the bottom one is not, so the frame stays put
