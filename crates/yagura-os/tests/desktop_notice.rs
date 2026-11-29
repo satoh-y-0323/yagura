@@ -117,12 +117,17 @@ fn the_in_process_routes_xml_has_no_launch() {
 }
 
 /// A window's name may hold U+FFFE or U+FFFF, which XML cannot hold; the toast
-/// writes them out the way the WebView draws them, and its notice is still built.
+/// writes them out as `\u{XXXX}` and its notice is still built, while every
+/// character XML can hold, up to U+FFFD and past U+FFFF, stays as given.
 #[test]
-fn a_character_xml_cannot_hold_is_written_out_as_the_webview_writes_it() {
+fn a_character_xml_cannot_hold_is_written_out_and_the_rest_stay() {
     use yagura_os::desktop_notice::{NoticeRoute, notice_xml};
 
-    for (title, written) in [("a\u{FFFF}b", r"a\u{FFFF}b"), ("a\u{FFFE}b", r"a\u{FFFE}b")] {
+    for (title, written) in [
+        ("a\u{FFFF}b", r"a\u{FFFF}b"),
+        ("a\u{FFFE}b", r"a\u{FFFE}b"),
+        ("a\u{FFFD}\u{1F600}b", "a\u{FFFD}\u{1F600}b"),
+    ] {
         let xml = notice_xml(NoticeRoute::Com, title, "Needs approval", LAUNCH)
             .unwrap_or_else(|error| panic!("build the toast XML for {title:?}: {error}"));
         assert!(

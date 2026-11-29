@@ -98,9 +98,8 @@ fn toast_document(
     Ok(document)
 }
 
-/// `text` with every character outside XML 1.0's `Char` written out as the
-/// WebView writes a hidden character (`\u{FFFF}`).
-// `SetInnerText` fails on such a character, which would drop the whole notice.
+/// `text` with every character outside XML 1.0's `Char` written out as
+/// `\u{XXXX}`, since `SetInnerText` fails on one and the notice would be lost.
 fn xml_text(text: &str) -> String {
     let mut written = String::with_capacity(text.len());
     for ch in text.chars() {
