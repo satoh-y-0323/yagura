@@ -8,16 +8,24 @@ import { defaultKeysFor } from './default-keymap';
 import type { ActionId, KeyMap } from './key-binding';
 import type { KeyboardPlatform } from './keyboard-platform';
 import { bindingsOf, effectiveKeys } from './keymap-model';
-import { createShortcutDispatcher, type KeydownLike } from './shortcut-dispatcher';
+import { createShortcutDispatcher, type KeydownLike, type KeyupLike } from './shortcut-dispatcher';
 
-/** A keydown whose preventDefault / stopPropagation calls are counted. */
-interface CountedKeydown {
-  event: KeydownLike;
+/** A key event whose preventDefault / stopPropagation calls are counted. */
+interface Counted {
   prevented: () => number;
   stopped: () => number;
 }
 
+/** A keydown whose preventDefault / stopPropagation calls are counted. */
+interface CountedKeydown extends Counted {
+  event: KeydownLike;
+}
+
+/** The element every keydown targets unless a test names another. */
+const DEFAULT_TARGET = { name: 'default target' };
+
 interface KeydownInit {
+  target?: object;
   key: string;
   code: string;
   ctrlKey?: boolean;
@@ -33,6 +41,7 @@ function keydown(init: KeydownInit): CountedKeydown {
   let prevented = 0;
   let stopped = 0;
   const event: KeydownLike = {
+    target: init.target ?? DEFAULT_TARGET,
     key: init.key,
     code: init.code,
     ctrlKey: init.ctrlKey ?? false,
@@ -65,12 +74,40 @@ const CTRL_SHIFT_W: KeydownInit = {
   keyCode: 87,
 };
 
+interface KeyupInit {
+  key: string;
+  code: string;
+  target?: object;
+}
+
+function keyup(init: KeyupInit): { event: KeyupLike; counted: Counted } {
+  let prevented = 0;
+  let stopped = 0;
+  const event: KeyupLike = {
+    key: init.key,
+    code: init.code,
+    target: init.target ?? DEFAULT_TARGET,
+    preventDefault: (): void => {
+      prevented += 1;
+    },
+    stopPropagation: (): void => {
+      stopped += 1;
+    },
+  };
+  return { event, counted: { prevented: () => prevented, stopped: () => stopped } };
+}
+
 interface Harness {
   handle: (init: KeydownInit) => CountedKeydown;
+  release: (init: KeyupInit) => Counted;
+  blur: () => void;
   runs: ActionId[];
   dispatcher: ReturnType<typeof createShortcutDispatcher>;
   setBindings: (next: KeyMap) => void;
   setModal: (open: boolean) => void;
+  /** Where each target sits; a target missing here is on the page (null). */
+  places: Map<object, object>;
+  terminalInputs: Set<object>;
 }
 
 function harness(
@@ -80,6 +117,8 @@ function harness(
   let bindings = initial;
   let modal = false;
   const runs: ActionId[] = [];
+  const places = new Map<object, object>();
+  const terminalInputs = new Set<object>();
   const dispatcher = createShortcutDispatcher({
     bindings: (): KeyMap => bindings,
     isModalOpen: (): boolean => modal,
@@ -87,12 +126,24 @@ function harness(
       runs.push(action);
     },
     platform,
+    isTerminalInput: (target: unknown): boolean =>
+      typeof target === 'object' && target !== null && terminalInputs.has(target),
+    placeOf: (target: unknown): unknown =>
+      typeof target === 'object' && target !== null ? (places.get(target) ?? null) : null,
   });
   return {
     handle: (init: KeydownInit): CountedKeydown => {
       const counted = keydown(init);
       dispatcher.handleKeydown(counted.event);
       return counted;
+    },
+    release: (init: KeyupInit): Counted => {
+      const { event, counted } = keyup(init);
+      dispatcher.handleKeyup(event);
+      return counted;
+    },
+    blur: (): void => {
+      dispatcher.handleBlur();
     },
     runs,
     dispatcher,
@@ -102,12 +153,19 @@ function harness(
     setModal: (open: boolean): void => {
       modal = open;
     },
+    places,
+    terminalInputs,
   };
 }
 
-function expectUntouched(counted: CountedKeydown): void {
-  expect(counted.prevented()).toBe(0);
-  expect(counted.stopped()).toBe(0);
+function expectUntouched(counted: Counted, label?: string): void {
+  expect(counted.prevented(), label).toBe(0);
+  expect(counted.stopped(), label).toBe(0);
+}
+
+function expectDropped(counted: Counted, label?: string): void {
+  expect(counted.prevented(), label).toBe(1);
+  expect(counted.stopped(), label).toBe(1);
 }
 
 describe('a matching keydown', () => {
@@ -294,6 +352,226 @@ describe('a key held down', () => {
     const h = harness();
     expectUntouched(h.handle({ key: 'a', code: 'KeyA', keyCode: 65, repeat: true }));
     expect(h.runs).toEqual([]);
+  });
+});
+
+describe('a press belongs to where it started', () => {
+  const A = { name: 'A' };
+  const B = { name: 'B' };
+  const C = { name: 'C' };
+  const TERMINAL = { name: 'terminal input' };
+  const D = { name: 'place D' };
+  const D1 = { name: 'place D1' };
+  const D2 = { name: 'place D2' };
+  const P1 = { name: 'place P1' };
+  const P2 = { name: 'place P2' };
+
+  const ENTER: KeydownInit = { key: 'Enter', code: 'Enter', keyCode: 13 };
+  const ENTER_UP: KeyupInit = { key: 'Enter', code: 'Enter' };
+  const TAB: KeydownInit = { key: 'Tab', code: 'Tab', keyCode: 9 };
+  const ARROW_DOWN: KeydownInit = { key: 'ArrowDown', code: 'ArrowDown', keyCode: 40 };
+
+  it('reaches the element it started on, and so does its keyup', () => {
+    const h = harness();
+    expectUntouched(h.handle({ ...ENTER, target: A }), 'start');
+    expectUntouched(h.handle({ ...ENTER, target: A, repeat: true }), 'repeat on A');
+    expectUntouched(h.release({ ...ENTER_UP, target: A }), 'keyup on A');
+    expect(h.runs).toEqual([]);
+  });
+
+  it.each<[string, boolean, KeyMap]>([
+    ['with no dialog and Enter unbound', false, WINDOWS_BINDINGS],
+    ['with a modal dialog open', true, WINDOWS_BINDINGS],
+    [
+      'with Enter bound to an action',
+      false,
+      new Map<string, ActionId>([['Enter', 'toggle-settings']]),
+    ],
+  ])(
+    'drops the repeat that moved to another element %s, and every repeat after it',
+    (_label, modal, bindings) => {
+      const h = harness(bindings);
+      h.setModal(modal);
+      h.handle({ ...ENTER, target: A });
+      const runsAfterStart = [...h.runs];
+      expectDropped(h.handle({ ...ENTER, target: B, repeat: true }), 'repeat on B');
+      expectDropped(h.handle({ ...ENTER, target: B, repeat: true }), 'next repeat on B');
+      expect(h.runs).toEqual(runsAfterStart);
+    }
+  );
+
+  it('keeps dropping when the repeat comes back, drops its keyup, and then takes a repeat as a new press', () => {
+    const h = harness();
+    h.handle({ ...ENTER, target: A });
+    expectDropped(h.handle({ ...ENTER, target: B, repeat: true }), 'repeat on B');
+    expectDropped(h.handle({ ...ENTER, target: A, repeat: true }), 'repeat back on A');
+    // Only the key's own keyup, a blur, or a new press of it ends the press.
+    expectUntouched(h.release({ key: 'Meta', code: 'MetaLeft', target: A }), 'Meta keyup');
+    expectDropped(h.handle({ ...ENTER, target: A, repeat: true }), 'repeat after a Meta keyup');
+    expectDropped(h.release({ ...ENTER_UP, target: A }), 'keyup of the dropped press');
+    expectUntouched(
+      h.handle({ ...ENTER, target: B, repeat: true }),
+      'repeat with no press recorded'
+    );
+    expect(h.runs).toEqual([]);
+  });
+
+  it('starts a new press on a keydown that is not a repeat, even without a keyup in between', () => {
+    const h = harness();
+    h.handle({ ...ENTER, target: A });
+    expectUntouched(h.handle({ ...ENTER, target: B }), 'new press on B');
+    expectUntouched(h.handle({ ...ENTER, target: B, repeat: true }), 'repeat on B');
+    expectDropped(h.handle({ ...ENTER, target: C, repeat: true }), 'repeat on C');
+    expectUntouched(h.handle({ ...ENTER, target: C }), 'new press after a dropped one');
+  });
+
+  it('drops a repeat that moved from the page into a dialog that opened', () => {
+    const h = harness();
+    h.places.set(B, D);
+    h.setModal(true);
+    h.handle({ ...ENTER, target: A });
+    expectDropped(h.handle({ ...ENTER, target: B, repeat: true }), 'repeat on Deny');
+  });
+
+  it.each<[string, KeydownInit]>([
+    ['Tab', TAB],
+    ['ArrowDown', ARROW_DOWN],
+  ])('drops a held %s whose repeat crossed into another place', (_label, init) => {
+    const intoDialog = harness();
+    intoDialog.places.set(B, D);
+    intoDialog.places.set(C, D);
+    intoDialog.handle({ ...init, target: A });
+    expectDropped(intoDialog.handle({ ...init, target: B, repeat: true }), 'page to dialog');
+    expectDropped(
+      intoDialog.handle({ ...init, target: C, repeat: true }),
+      'within the dialog after'
+    );
+
+    const outOfDialog = harness();
+    outOfDialog.places.set(B, D);
+    outOfDialog.handle({ ...init, target: B });
+    expectDropped(outOfDialog.handle({ ...init, target: A, repeat: true }), 'dialog to page');
+
+    const betweenDialogs = harness();
+    betweenDialogs.places.set(B, D1);
+    betweenDialogs.places.set(C, D2);
+    betweenDialogs.handle({ ...init, target: B });
+    expectDropped(betweenDialogs.handle({ ...init, target: C, repeat: true }), 'dialog to dialog');
+  });
+
+  it.each<[string, KeydownInit]>([
+    ['ArrowDown', ARROW_DOWN],
+    ['Tab', TAB],
+    [
+      'Shift+Tab with no key name',
+      { key: 'Unidentified', code: 'Tab', shiftKey: true, keyCode: 9 },
+    ],
+  ])('follows a held %s within the same place, but not into the terminal input', (_label, init) => {
+    const h = harness();
+    h.terminalInputs.add(TERMINAL);
+    h.handle({ ...init, target: A });
+    expectUntouched(h.handle({ ...init, target: B, repeat: true }), 'moved to B');
+    expectUntouched(h.handle({ ...init, target: C, repeat: true }), 'moved on to C');
+    expectDropped(h.handle({ ...init, target: TERMINAL, repeat: true }), 'moved to the terminal');
+  });
+
+  it('does not count modifier keys, input method keys, or keyups it has no press for', () => {
+    const h = harness();
+    h.handle({ key: 'Shift', code: 'ShiftLeft', shiftKey: true, keyCode: 16, target: A });
+    expectUntouched(
+      h.handle({
+        key: 'Shift',
+        code: 'ShiftLeft',
+        shiftKey: true,
+        keyCode: 16,
+        target: B,
+        repeat: true,
+      }),
+      'Shift repeat on B'
+    );
+    expectUntouched(h.release({ key: 'Shift', code: 'ShiftLeft', target: B }), 'Shift keyup');
+
+    h.handle({ key: 'Process', code: 'KeyA', keyCode: 229, target: A });
+    expectUntouched(
+      h.handle({ key: 'Process', code: 'KeyA', keyCode: 229, target: B, repeat: true }),
+      'input method repeat on B'
+    );
+    expectUntouched(h.release({ key: 'a', code: 'KeyA', target: B }), 'input method keyup');
+
+    expectUntouched(h.release({ key: 'x', code: 'KeyX', target: A }), 'keyup never pressed');
+    expectUntouched(h.release({ key: 'Meta', code: 'MetaLeft', target: A }), 'Meta keyup');
+    expect(h.runs).toEqual([]);
+  });
+
+  it('forgets every press on blur, so a repeat after it starts a new press', () => {
+    const h = harness();
+    h.handle({ ...ENTER, target: A });
+    h.blur();
+    expectUntouched(h.handle({ ...ENTER, target: B, repeat: true }), 'repeat after blur');
+    expectDropped(h.handle({ ...ENTER, target: C, repeat: true }), 'repeat moved on to C');
+    expectUntouched(
+      h.handle({ key: 'Escape', code: 'Escape', keyCode: 27, target: B, repeat: true }),
+      'repeat of a key never seen'
+    );
+  });
+
+  it('drops the repeat of a bound chord that moved, without running it again', () => {
+    const h = harness();
+    h.handle({ ...CTRL_SHIFT_W, target: A });
+    expectDropped(h.handle({ ...CTRL_SHIFT_W, target: B, repeat: true }), 'repeat on B');
+    const expected: ActionId[] = ['close-window'];
+    expect(h.runs).toEqual(expected);
+  });
+
+  it('on macOS, lets a new press through after a Meta keyup that lost the letter keyup', () => {
+    const picker = harness(MAC_BINDINGS, 'mac');
+    picker.handle({ key: 'p', code: 'KeyP', metaKey: true, keyCode: 80, target: A });
+    picker.release({ key: 'Meta', code: 'MetaLeft', target: A });
+    expectUntouched(picker.handle({ key: 'p', code: 'KeyP', keyCode: 80, target: B }), 'p on B');
+
+    const next = harness(MAC_BINDINGS, 'mac');
+    const chord: KeydownInit = {
+      key: ']',
+      code: 'BracketRight',
+      shiftKey: true,
+      metaKey: true,
+      keyCode: 221,
+    };
+    next.handle({ ...chord, target: A });
+    next.handle({ ...chord, target: B });
+    const expected: ActionId[] = ['focus-next-window', 'focus-next-window'];
+    expect(next.runs).toEqual(expected);
+  });
+
+  it('leaves a key with no physical code alone, keydown and keyup', () => {
+    const h = harness();
+    h.handle({ key: 'a', code: '', keyCode: 65, target: A });
+    expectUntouched(
+      h.handle({ key: 'a', code: '', keyCode: 65, target: B, repeat: true }),
+      'repeat'
+    );
+    expectUntouched(h.release({ key: 'a', code: '', target: B }), 'keyup');
+  });
+
+  it('drops a repeat on the same element once the dialog shows something else', () => {
+    const h = harness();
+    h.setModal(true);
+    h.places.set(A, P1);
+    expectUntouched(h.handle({ ...ENTER, target: A }), 'start on P1');
+    h.places.set(A, P2);
+    expectDropped(h.handle({ ...ENTER, target: A, repeat: true }), 'repeat on P2');
+    expectDropped(h.handle({ ...ENTER, target: A, repeat: true }), 'next repeat on P2');
+    expectDropped(h.release({ ...ENTER_UP, target: A }), 'keyup');
+    expectUntouched(h.handle({ ...ENTER, target: A }), 'new press on P2');
+
+    const tab = harness();
+    tab.setModal(true);
+    tab.places.set(A, P1);
+    tab.places.set(B, P1);
+    tab.handle({ ...TAB, target: A });
+    tab.places.set(A, P2);
+    tab.places.set(B, P2);
+    expectDropped(tab.handle({ ...TAB, target: B, repeat: true }), 'Tab repeat into P2');
   });
 });
 

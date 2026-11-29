@@ -1,20 +1,33 @@
 /**
  * The single keydown entry point for shortcuts. It decides, for every key the
- * app sees, whether the key is a shortcut (stopped and run) or input for the
- * terminal and the text fields (left untouched), and records a new chord for
- * the Keyboard settings.
+ * app sees, whether the key is a shortcut (stopped and run), input for the
+ * terminal and the text fields (left untouched), or the rest of a press that
+ * moved away from where it started (dropped), and records a new chord for the
+ * Keyboard settings.
  */
 
 import type { ActionId, KeyMap } from './key-binding';
-import { chordOfEvent, isImeKey, type KeyEventLike } from './key-chord';
+import { chordOfEvent, isImeKey, keyNameOf, type KeyEventLike } from './key-chord';
 import type { KeyboardPlatform } from './keyboard-platform';
 import { isReloadKey } from './reload-keys';
 
 /** The parts of a `KeyboardEvent` the dispatcher reads and acts on. */
 export interface KeydownLike extends KeyEventLike {
+  /** The element the key goes to; only compared with `===`. */
+  target: unknown;
   isComposing: boolean;
   keyCode: number;
   repeat: boolean;
+  preventDefault: () => void;
+  stopPropagation: () => void;
+}
+
+/** The parts of a keyup the dispatcher reads and acts on. */
+export interface KeyupLike {
+  key: string;
+  code: string;
+  /** The element the key goes to; only compared with `===`. */
+  target: unknown;
   preventDefault: () => void;
   stopPropagation: () => void;
 }
@@ -29,12 +42,23 @@ export interface ShortcutDispatcherDeps {
   run: (action: ActionId) => void;
   /** The platform whose reload keys are cancelled. */
   platform: KeyboardPlatform;
+  /** Whether `target` is the terminal's input, which a held focus key must not reach. */
+  isTerminalInput: (target: unknown) => boolean;
+  /**
+   * Where `target` stands: an opaque value, null for the page. Two targets are
+   * in the same place only when the values are `===`; the value is never read.
+   */
+  placeOf: (target: unknown) => unknown;
 }
 
 /** The dispatcher, bound to its dependencies. */
 export interface ShortcutDispatcher {
   /** Handles one keydown; meant for a window-level listener in the capture phase. */
   handleKeydown: (event: KeydownLike) => void;
+  /** Handles one keyup; meant for a window-level listener in the capture phase. */
+  handleKeyup: (event: KeyupLike) => void;
+  /** Forgets every key held down; for the window losing focus, which sends no keyup. */
+  handleBlur: () => void;
   /**
    * Makes the next complete chord a recording instead of a shortcut.
    * `onResult` is called once: with the chord, or with null when a plain
@@ -47,9 +71,35 @@ export interface ShortcutDispatcher {
   isRecording: () => boolean;
 }
 
-function stop(event: KeydownLike): void {
+/** One physical key held down, tied to where its first keydown went. */
+interface Press {
+  origin: unknown;
+  place: unknown;
+  dropping: boolean;
+}
+
+// Keys whose own job is to move focus, so a held one may follow the focus it moved.
+const FOCUS_MOVING_KEYS: ReadonlySet<string> = new Set([
+  'ArrowUp',
+  'ArrowDown',
+  'ArrowLeft',
+  'ArrowRight',
+  'Home',
+  'End',
+  'PageUp',
+  'PageDown',
+  'Tab',
+]);
+
+function stop(event: { preventDefault: () => void; stopPropagation: () => void }): void {
   event.preventDefault();
   event.stopPropagation();
+}
+
+// Only the physical key stays the same for the whole press: `key` changes when
+// Shift is pressed or released midway. A key without a code is not tracked.
+function pressKeyOf(event: { code: string }): string | null {
+  return event.code === '' ? null : event.code;
 }
 
 /**
@@ -58,9 +108,55 @@ function stop(event: KeydownLike): void {
  * else, a composing key, or any key while a modal dialog is open is left for
  * the terminal and the inputs. A reload key only has its default cancelled,
  * whatever the state, and still reaches the terminal.
+ *
+ * A press belongs to the element and the place its first keydown went to. Once
+ * a repeat of it goes anywhere else, the press is dropped (the keydown and its
+ * default are stopped, nothing runs) until its keyup, a window blur, or a new
+ * keydown of the same key that is not a repeat. A held focus-moving key may
+ * follow the focus within the same place, but never into the terminal's input.
  */
 export function createShortcutDispatcher(deps: ShortcutDispatcherDeps): ShortcutDispatcher {
   let recording: ((chord: string | null) => void) | null = null;
+  const presses = new Map<string, Press>();
+
+  function followsFocus(event: KeydownLike, place: unknown, press: Press): boolean {
+    return (
+      FOCUS_MOVING_KEYS.has(keyNameOf(event)) &&
+      !deps.isTerminalInput(event.target) &&
+      place === press.place
+    );
+  }
+
+  /** Counts `event` into its press; true when the press moved away and the key must be dropped. */
+  function isMovedPress(event: KeydownLike): boolean {
+    const pressKey = pressKeyOf(event);
+    // Modifiers alone run nothing, and stopping an input method key breaks the conversion.
+    if (pressKey === null || chordOfEvent(event) === null || isImeKey(event)) {
+      return false;
+    }
+    const press = presses.get(pressKey);
+    if (press === undefined || !event.repeat) {
+      presses.set(pressKey, {
+        origin: event.target,
+        place: deps.placeOf(event.target),
+        dropping: false,
+      });
+      return false;
+    }
+    if (press.dropping) {
+      return true;
+    }
+    const place = deps.placeOf(event.target);
+    if (event.target === press.origin && place === press.place) {
+      return false;
+    }
+    if (followsFocus(event, place, press)) {
+      press.origin = event.target;
+      return false;
+    }
+    press.dropping = true;
+    return true;
+  }
 
   function record(event: KeydownLike, report: (chord: string | null) => void): void {
     const finish = (chord: string | null): void => {
@@ -101,6 +197,10 @@ export function createShortcutDispatcher(deps: ShortcutDispatcherDeps): Shortcut
 
   return {
     handleKeydown: (event) => {
+      if (isMovedPress(event)) {
+        stop(event);
+        return;
+      }
       const reload = isReloadKey(event, deps.platform);
       // Not stopped: the terminal ignores defaultPrevented, so Ctrl+R still reaches the CLI.
       if (reload) {
@@ -111,6 +211,22 @@ export function createShortcutDispatcher(deps: ShortcutDispatcherDeps): Shortcut
       } else if (!reload) {
         dispatch(event);
       }
+    },
+    handleKeyup: (event) => {
+      const pressKey = pressKeyOf(event);
+      const press = pressKey === null ? undefined : presses.get(pressKey);
+      if (pressKey === null || press === undefined) {
+        // Modifier keyups and presses the page never saw start are not ours to touch.
+        return;
+      }
+      presses.delete(pressKey);
+      // A delivered press keeps its keyup: a button's Space and the Chat input's keyup act on it.
+      if (press.dropping) {
+        stop(event);
+      }
+    },
+    handleBlur: () => {
+      presses.clear();
     },
     beginRecording: (onResult) => {
       recording = onResult;

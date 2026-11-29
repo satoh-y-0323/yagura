@@ -55,7 +55,12 @@ function isAsciiLetter(key: string): boolean {
   return /^[A-Za-z]$/.test(key);
 }
 
-function keyNameOf(event: KeyEventLike): string {
+/**
+ * The name a chord gives the key of `event`, modifiers aside: a letter in lower
+ * case, a key the engine left unnamed by its physical key, otherwise the key as
+ * reported (`Space` and `Plus` for those two characters).
+ */
+export function keyNameOf(event: KeyEventLike): string {
   const { key, code } = event;
   if (isAsciiLetter(key)) return key.toLowerCase();
   const physicalLetter = /^Key([A-Z])$/.exec(code);

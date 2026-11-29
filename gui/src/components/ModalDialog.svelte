@@ -5,6 +5,7 @@
   import type { UiText } from '../display/ui-text';
   import type { DisplayLine } from '../display/untrusted-text';
   import { modalFocusPort, type ModalFocusToken } from '../session/modal-focus-port';
+  import { renewModalPlace } from './modal-place';
   import { focusAutofocusDelegate, shouldRefocus } from './modal-refocus';
 
   export let isOpen: boolean = false;
@@ -55,6 +56,7 @@
     if (isOpen && !dialogElement.open) {
       // Before showModal(), which moves focus into the dialog.
       focusToken = focusPort?.opened(subject) ?? null;
+      renewModalPlace(dialogElement);
       dialogElement.showModal();
     } else if (!isOpen && dialogElement.open) {
       dialogElement.close();
@@ -70,6 +72,8 @@
     const refocus = shouldRefocus(lastRefocusKey, key, open && element.open);
     lastRefocusKey = key;
     if (refocus) {
+      // A key held over the old subject must not answer the new one.
+      renewModalPlace(element);
       focusAutofocusDelegate(element);
     }
   }

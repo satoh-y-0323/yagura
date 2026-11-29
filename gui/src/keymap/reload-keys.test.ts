@@ -113,6 +113,9 @@ interface Harness {
   setModal: (open: boolean) => void;
 }
 
+/** Every keydown targets one element, so a held key always stays where it started. */
+const TARGET = { name: 'target' };
+
 function harness(platform: KeyboardPlatform, bindings: KeyMap = new Map()): Harness {
   let modal = false;
   const runs: ActionId[] = [];
@@ -123,6 +126,8 @@ function harness(platform: KeyboardPlatform, bindings: KeyMap = new Map()): Harn
       runs.push(action);
     },
     platform,
+    isTerminalInput: (): boolean => false,
+    placeOf: (): unknown => null,
   });
   return {
     handle: (init: KeydownInit): CountedKeydown => {
@@ -130,6 +135,7 @@ function harness(platform: KeyboardPlatform, bindings: KeyMap = new Map()): Harn
       let stopped = 0;
       const event: KeydownLike = {
         ...press(init),
+        target: TARGET,
         isComposing: init.isComposing ?? false,
         keyCode: init.keyCode ?? 0,
         repeat: init.repeat ?? false,

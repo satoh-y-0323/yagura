@@ -27,6 +27,7 @@
   import type { OutsideDismissReason } from '../components/dismiss-on-outside';
   import type { Rect } from '../components/menu-position';
   import { focusAsLastInput } from '../components/input-modality';
+  import { modalPlaceOf } from '../components/modal-place';
   import { bodyEscapePanel } from '../components/panel-focus';
   import { pointerDrag, type PointerDragOptions } from '../components/pointer-drag';
   import {
@@ -2331,9 +2332,24 @@
     return firstFocusable(sidebarElement, `[data-window-id="${CSS.escape(windowId)}"]`);
   }
 
+  // A dialog shown without showModal() (the notice center) is part of the page.
+  const MODAL_DIALOG_SELECTOR = 'dialog:modal';
+
   /** Whether any modal dialog is open; the DOM is the only record of it. */
   function hasOpenModal(): boolean {
-    return document.querySelector('dialog:modal') !== null;
+    return document.querySelector(MODAL_DIALOG_SELECTOR) !== null;
+  }
+
+  /** Where a key's target stands: what the modal dialog holding it shows now, or null for the page. */
+  function placeOf(target: unknown): unknown {
+    const dialog = target instanceof Element ? target.closest(MODAL_DIALOG_SELECTOR) : null;
+    return dialog === null ? null : modalPlaceOf(dialog);
+  }
+
+  const TERMINAL_INPUT_SELECTOR = '.terminal-pane__input';
+
+  function isTerminalInput(target: unknown): boolean {
+    return target instanceof Element && target.matches(TERMINAL_INPUT_SELECTOR);
   }
 
   function runFocusMove(move: ResolvedFocusMove): void {
@@ -2371,7 +2387,7 @@
   function hasTerminal(windowId: string): boolean {
     const input = document
       .querySelector(`[data-window-frame="${CSS.escape(windowId)}"]`)
-      ?.querySelector('.terminal-pane__input');
+      ?.querySelector(TERMINAL_INPUT_SELECTOR);
     return input !== null && input !== undefined && isInputTarget(focusFacts(input));
   }
 
@@ -2757,6 +2773,8 @@
       void runAction(action);
     },
     platform: keyboardPlatform,
+    isTerminalInput,
+    placeOf,
   });
 
   $: pickerWindows = windowsInDisplayOrder(sidebarGroupsNow);
@@ -4131,9 +4149,13 @@
 
 <svelte:window
   on:keydown|capture={handleWindowKeydown}
+  on:keyup|capture={shortcutDispatcher.handleKeyup}
   on:resize={handleWindowResize}
   on:focus={() => (appFocused = true)}
-  on:blur={() => (appFocused = false)}
+  on:blur={() => {
+    appFocused = false;
+    shortcutDispatcher.handleBlur();
+  }}
 />
 <svelte:document on:focusin={notePanelFocus} />
 
