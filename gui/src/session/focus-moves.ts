@@ -1,8 +1,9 @@
 /**
  * Where keyboard focus goes when it crosses the sidebar boundary, when a panel
- * or a modal dialog closes and when a window comes to the front, and how a
- * requested move waits for the open modal dialogs to finish. Decisions only:
- * the caller reads the DOM and performs the moves.
+ * or a modal dialog closes, when a window comes to the front or goes away, and
+ * how a request waits for the open modal dialogs to finish. A held request says
+ * what happened; where focus goes is decided only when it runs, from the facts
+ * of that moment. Decisions only: the caller reads the DOM and performs the moves.
  */
 
 /** A place keyboard focus can be sent to. */
@@ -10,9 +11,14 @@ export type FocusMove =
   | { kind: 'terminal'; windowId: string }
   | { kind: 'sidebar-row'; windowId: string }
   | { kind: 'sidebar-start' }
-  /** {@link restoreFocusMove} if, when the move runs, focus has no input target ({@link lostFocusMove}). */
+  /** The card Focus shows in place of a window that ended. */
+  | { kind: 'exited-card' }
+  /** Back to the current window only if focus has no input target; the shell turns it into a `return-if-lost` request. */
   | { kind: 'current-if-lost' }
   | { kind: 'none' };
+
+/** A move that runs as it is, needing no facts of the moment it runs. */
+export type ResolvedFocusMove = Exclude<FocusMove, { kind: 'current-if-lost' }>;
 
 /**
  * The move for the sidebar round trip. It keeps no state: the answer depends
@@ -25,7 +31,7 @@ export function sidebarToggleMove(
   focusInSidebar: boolean,
   current: { windowId: string } | null,
   isRowShown: (windowId: string) => boolean
-): FocusMove {
+): ResolvedFocusMove {
   if (focusInSidebar) {
     return current === null ? { kind: 'none' } : { kind: 'terminal', windowId: current.windowId };
   }
@@ -33,13 +39,6 @@ export function sidebarToggleMove(
     return { kind: 'sidebar-row', windowId: current.windowId };
   }
   return { kind: 'sidebar-start' };
-}
-
-/** Where focus returns to after a panel or window operation: the current window, else the sidebar. */
-export function restoreFocusMove(current: { windowId: string } | null): FocusMove {
-  return current === null
-    ? { kind: 'sidebar-start' }
-    : { kind: 'terminal', windowId: current.windowId };
 }
 
 /** Where focus was when a panel opened. */
@@ -51,43 +50,11 @@ export type PanelOrigin<P, E> =
   /** Anywhere else, such as a rail button or the body. */
   | { kind: 'other' };
 
-/** Where focus goes when a panel closes. */
+/** Where focus goes once a held request is resolved. */
 export type PanelReturn<P, E> =
-  { kind: 'element'; element: E } | { kind: 'panel'; panel: P } | { kind: 'move'; move: FocusMove };
-
-/**
- * Where focus goes when `closing` closes. The origin wins while it is still
- * reachable; otherwise the open panel that most recently held focus, so closing
- * the upper of two stacked panels lands in the lower one.
- *
- * @param input.recentPanels the open panels, most recently focused first
- * @param input.current the current window at the moment of closing
- */
-export function panelReturnTarget<P, E>(input: {
-  origin: PanelOrigin<P, E>;
-  closing: P;
-  isOpen: (panel: P) => boolean;
-  isConnected: (element: E) => boolean;
-  recentPanels: readonly P[];
-  current: { windowId: string } | null;
-}): PanelReturn<P, E> {
-  const { origin, closing, isOpen } = input;
-  if (
-    origin.kind === 'panel' &&
-    origin.panel !== closing &&
-    isOpen(origin.panel) &&
-    input.isConnected(origin.element)
-  ) {
-    return { kind: 'element', element: origin.element };
-  }
-  if (origin.kind !== 'carried') {
-    const lower = input.recentPanels.find((panel) => panel !== closing && isOpen(panel));
-    if (lower !== undefined) {
-      return { kind: 'panel', panel: lower };
-    }
-  }
-  return { kind: 'move', move: restoreFocusMove(input.current) };
-}
+  | { kind: 'element'; element: E }
+  | { kind: 'panel'; panel: P }
+  | { kind: 'move'; move: ResolvedFocusMove };
 
 /** Where focus was when a modal dialog opened. */
 export interface ModalOrigin<P, E> {
@@ -95,36 +62,190 @@ export interface ModalOrigin<P, E> {
   element: E | null;
   /** The panel holding focus then; the last focused one when focus was on the body. */
   panel: P | null;
+  /** The current window when the dialog opened, or null. */
+  currentWindowId: string | null;
 }
 
 /**
- * Where focus goes when a modal dialog closes: to the next thing the user types
- * into, whether the dialog was confirmed or cancelled. A dialog about the front
- * window goes to its terminal; otherwise back to where the user was, then to the
- * panel that held focus, then through {@link restoreFocusMove}.
- *
- * @param input.subject the window the dialog was about, or null
- * @param input.current the current window at the moment of closing
- * @param input.isUsable whether an element is still an input target ({@link isInputTarget})
+ * What happened, held until no modal is open and resolved only then. Every
+ * request that can send focus to the current window's terminal holds the
+ * window that was current when it was made, so a window that came to the front
+ * meanwhile never receives the keys.
  */
-export function modalReturnTarget<P, E>(input: {
-  subject: string | null;
-  origin: ModalOrigin<P, E>;
+export type FocusRequest<P, E> =
+  | { kind: 'move'; move: ResolvedFocusMove }
+  | { kind: 'panel'; panel: P }
+  /** A modal dialog about `subject` closed. */
+  | { kind: 'after-modal'; subject: string | null; origin: ModalOrigin<P, E> }
+  /** The panel `closing` closed; `currentWindowId` was current when it opened. */
+  | {
+      kind: 'after-panel';
+      closing: P;
+      origin: PanelOrigin<P, E>;
+      currentWindowId: string | null;
+    }
+  /** The user changed the windows; `currentWindowId` was current right after. */
+  | { kind: 'return-if-lost'; currentWindowId: string | null }
+  /** A window vanished without this GUI closing it. */
+  | { kind: 'after-window-gone' };
+
+/** The facts read when a held request runs. */
+export interface FocusNow<P, E> {
+  focus: FocusFacts;
   current: { windowId: string } | null;
+  /** Whether the window's terminal is drawn and can take focus now. */
+  hasTerminal: (windowId: string) => boolean;
+  /** Whether an element is still an input target ({@link isInputTarget}). */
   isUsable: (element: E) => boolean;
   isOpen: (panel: P) => boolean;
-}): PanelReturn<P, E> {
-  const { subject, origin, current } = input;
-  if (subject !== null && current !== null && current.windowId === subject) {
-    return { kind: 'move', move: { kind: 'terminal', windowId: subject } };
+  /** The open panels, most recently focused first. */
+  recentPanels: readonly P[];
+  exitedCardShown: boolean;
+}
+
+/**
+ * The terminal of `windowId`, only while it is still the current window and
+ * its terminal is there; the one way any request reaches a terminal it did not name.
+ */
+export function terminalIfStillCurrent(
+  windowId: string | null,
+  now: Pick<FocusNow<unknown, unknown>, 'current' | 'hasTerminal'>
+): { kind: 'terminal'; windowId: string } | null {
+  if (windowId === null || now.current?.windowId !== windowId || !now.hasTerminal(windowId)) {
+    return null;
   }
-  if (origin.element !== null && input.isUsable(origin.element)) {
+  return { kind: 'terminal', windowId };
+}
+
+/**
+ * Whether focus was dropped by the view: on the body, detached or not drawn.
+ * Unlike {@link isInputTarget}, a window control or a disabled element still
+ * holds it, so a window vanishing never takes focus from a button of another.
+ */
+export function hasFallen(focus: FocusFacts): boolean {
+  return focus.onBody || !focus.connected || !focus.rendered;
+}
+
+/** Where a held request sends focus, decided from the facts of the moment it runs. */
+export function resolveFocusRequest<P, E>(
+  request: FocusRequest<P, E>,
+  now: FocusNow<P, E>
+): PanelReturn<P, E> {
+  switch (request.kind) {
+    case 'move':
+      return { kind: 'move', move: request.move };
+    case 'panel':
+      return { kind: 'panel', panel: request.panel };
+    case 'after-modal':
+      return afterModal(request.subject, request.origin, now);
+    case 'after-panel':
+      return afterPanel(request.closing, request.origin, request.currentWindowId, now);
+    case 'return-if-lost':
+      return isInputTarget(now.focus)
+        ? moveTo({ kind: 'none' })
+        : terminalOrSidebarStart(terminalIfStillCurrent(request.currentWindowId, now));
+    case 'after-window-gone':
+      if (!hasFallen(now.focus)) {
+        return moveTo({ kind: 'none' });
+      }
+      return moveTo(now.exitedCardShown ? { kind: 'exited-card' } : { kind: 'sidebar-start' });
+  }
+}
+
+/**
+ * After a modal dialog: back to where the user was, then the terminal of the
+ * window the dialog was about, the panel that held focus, the card of an ended
+ * window, the current window's terminal, and last the start of the sidebar.
+ */
+function afterModal<P, E>(
+  subject: string | null,
+  origin: ModalOrigin<P, E>,
+  now: FocusNow<P, E>
+): PanelReturn<P, E> {
+  if (origin.element !== null && now.isUsable(origin.element)) {
     return { kind: 'element', element: origin.element };
   }
-  if (origin.panel !== null && input.isOpen(origin.panel)) {
+  const subjectTerminal =
+    subject !== null && subject === origin.currentWindowId
+      ? terminalIfStillCurrent(subject, now)
+      : null;
+  if (subjectTerminal !== null) {
+    return moveTo(subjectTerminal);
+  }
+  if (origin.panel !== null && now.isOpen(origin.panel)) {
     return { kind: 'panel', panel: origin.panel };
   }
-  return { kind: 'move', move: restoreFocusMove(current) };
+  if (now.exitedCardShown) {
+    return moveTo({ kind: 'exited-card' });
+  }
+  return terminalOrSidebarStart(terminalIfStillCurrent(origin.currentWindowId, now));
+}
+
+/**
+ * After a panel: the origin wins while it is still usable; otherwise the open
+ * panel that most recently held focus, so closing the upper of two stacked
+ * panels lands in the lower one.
+ */
+function afterPanel<P, E>(
+  closing: P,
+  origin: PanelOrigin<P, E>,
+  openedWith: string | null,
+  now: FocusNow<P, E>
+): PanelReturn<P, E> {
+  if (
+    origin.kind === 'panel' &&
+    origin.panel !== closing &&
+    now.isOpen(origin.panel) &&
+    now.isUsable(origin.element)
+  ) {
+    return { kind: 'element', element: origin.element };
+  }
+  if (origin.kind !== 'carried') {
+    const lower = now.recentPanels.find((panel) => panel !== closing && now.isOpen(panel));
+    if (lower !== undefined) {
+      return { kind: 'panel', panel: lower };
+    }
+  }
+  return terminalOrSidebarStart(terminalIfStillCurrent(openedWith, now));
+}
+
+type MoveReturn = Extract<PanelReturn<never, never>, { kind: 'move' }>;
+
+function moveTo(move: ResolvedFocusMove): MoveReturn {
+  return { kind: 'move', move };
+}
+
+function terminalOrSidebarStart(
+  terminal: { kind: 'terminal'; windowId: string } | null
+): MoveReturn {
+  return moveTo(terminal ?? { kind: 'sidebar-start' });
+}
+
+/** What a vanished window asks of the focus, and whether it replaces what is held. */
+export type WindowGoneFocus =
+  | { via: 'request'; request: { kind: 'return-if-lost'; currentWindowId: string | null } }
+  | { via: 'offer'; request: { kind: 'after-window-gone' } };
+
+/**
+ * What a vanished window asks of the focus. A window this GUI closed continues
+ * the user's close, so it wins over a modal's return. One that vanished on its
+ * own only offers, and asks nothing while a modal is open: that modal's return
+ * resolves against the facts after it closes.
+ *
+ * @param input.currentWindowId the current window once the shell has taken the window out
+ */
+export function windowGoneFocusRequest(input: {
+  goneByUser: boolean;
+  currentWindowId: string | null;
+  modalOpen: boolean;
+}): WindowGoneFocus | null {
+  if (input.goneByUser) {
+    return {
+      via: 'request',
+      request: { kind: 'return-if-lost', currentWindowId: input.currentWindowId },
+    };
+  }
+  return input.modalOpen ? null : { via: 'offer', request: { kind: 'after-window-gone' } };
 }
 
 /**
@@ -172,27 +293,27 @@ export function isInputTarget(focus: FocusFacts): boolean {
   );
 }
 
-/** The move for `current-if-lost`: back through {@link restoreFocusMove} only when focus has no input target. */
-export function lostFocusMove(focus: FocusFacts, current: { windowId: string } | null): FocusMove {
-  return isInputTarget(focus) ? { kind: 'none' } : restoreFocusMove(current);
-}
-
 /** What {@link createPendingFocus} needs from its host. */
-export interface PendingFocusDeps<M> {
+export interface PendingFocusDeps<M, R> {
   /** Whether any modal dialog is open right now. */
   isModalOpen: () => boolean;
   /** Resolves once the view has rendered what the move targets. */
   settle: () => Promise<void>;
+  /** Decides the move for what is held, from the facts of the moment it runs. */
+  resolve: (held: M) => R;
   /** Performs the move; a returned promise must settle, since {@link createPendingFocus} waits for it. */
-  run: (move: M) => void | Promise<void>;
+  run: (move: R) => void | Promise<void>;
 }
 
 /**
- * Holds one requested focus move and runs it once no modal dialog is open.
- * Modals open in a chain, and the browser restores focus each time one closes,
- * so a move run at the first close would be undone by the next restore.
+ * Holds one request and runs it once no modal dialog is open. Modals open in a
+ * chain, and the browser restores focus each time one closes, so a move run at
+ * the first close would be undone by the next restore. What is held is resolved
+ * only right before it runs, so a target that went away meanwhile is not used.
  */
-export function createPendingFocus<M>(deps: PendingFocusDeps<M>): {
+export function createPendingFocus<M, R>(
+  deps: PendingFocusDeps<M, R>
+): {
   request: (move: M) => void;
   offer: (move: M) => void;
   settled: () => Promise<void>;
@@ -207,9 +328,9 @@ export function createPendingFocus<M>(deps: PendingFocusDeps<M>): {
     if (held === null || deps.isModalOpen()) {
       return;
     }
-    const move = held;
+    const taken = held;
     held = null;
-    await deps.run(move);
+    await deps.run(deps.resolve(taken));
   };
 
   const start = (): void => {
@@ -221,15 +342,15 @@ export function createPendingFocus<M>(deps: PendingFocusDeps<M>): {
   };
 
   return {
-    /** Replaces the held move with `move` and tries to run it. */
+    /** Replaces what is held with `move` and tries to run it. */
     request(move: M): void {
       held = move;
       start();
     },
     /**
      * Holds `move` only when nothing is held, then tries to run what is held. A
-     * closing modal offers its own return target, which loses to a move asked
-     * for while it was open and to the offer of a modal that closed before it.
+     * closing modal offers its own return, which loses to a request made while
+     * it was open and to the offer of a modal that closed before it.
      */
     offer(move: M): void {
       held ??= move;

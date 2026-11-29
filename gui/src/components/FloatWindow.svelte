@@ -192,6 +192,7 @@
 
 <article
   class="float-window"
+  data-window-frame={entry.windowId}
   class:float-window--card={!fillsArea}
   class:float-window--current={!fillsArea && isCurrent}
   class:float-window--hidden={!isVisible}

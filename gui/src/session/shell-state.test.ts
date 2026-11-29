@@ -384,7 +384,7 @@ describe('diffGoneWindows: the windows that left the list since the last one', (
 });
 
 describe('reduceShell: a window vanished while Focus shows it', () => {
-  it('after this GUI closed it, shows the window after it and moves the keyboard to its terminal', () => {
+  it('after this GUI closed it, shows the window after it and leaves the keyboard to the one focus return', () => {
     const { reduceShell } = shellStateModule();
     const before = focusShowingWhileClosing('b', ['b']);
 
@@ -393,7 +393,7 @@ describe('reduceShell: a window vanished while Focus shows it', () => {
     expect(step.state.focusedWindowId).toBe('c');
     expect(step.state.exitedCard).toBeNull();
     expect(step.state.closingHere.has('b')).toBe(false);
-    expect(step.effects).toEqual([{ type: 'focusTerminal', windowId: 'c' }]);
+    expect(step.effects).toEqual([]);
     expect(step.goneByUser).toBe(true);
   });
 
@@ -403,7 +403,7 @@ describe('reduceShell: a window vanished while Focus shows it', () => {
     const step = reduceShell(focusShowingWhileClosing('c', ['c']), gone('c', ORDER_ABC));
 
     expect(step.state.focusedWindowId).toBe('b');
-    expect(step.effects).toEqual([{ type: 'focusTerminal', windowId: 'b' }]);
+    expect(step.effects).toEqual([]);
   });
 
   it('after this GUI closed the only window, shows no window and moves nothing', () => {
@@ -591,10 +591,10 @@ describe('diffGoneWindows: several windows leaving in the same observation', () 
     ]);
 
     expect(showingB.state.focusedWindowId).toBe('d');
-    expect(showingB.effects).toEqual([{ type: 'focusTerminal', windowId: 'd' }]);
+    expect(showingB.effects).toEqual([]);
     expect(showingC.state.focusedWindowId).toBe('d');
     expect(tail.state.focusedWindowId).toBe('a');
-    expect(tail.effects).toEqual([{ type: 'focusTerminal', windowId: 'a' }]);
+    expect(tail.effects).toEqual([]);
   });
 });
 

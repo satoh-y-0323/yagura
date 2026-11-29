@@ -319,16 +319,17 @@
   import {
     createPendingFocus,
     isInputTarget,
-    lostFocusMove,
-    modalReturnTarget,
-    panelReturnTarget,
+    resolveFocusRequest,
     sidebarToggleMove,
     windowActivationMove,
+    windowGoneFocusRequest,
     type FocusFacts,
-    type FocusMove,
+    type FocusNow,
+    type FocusRequest,
     type ModalOrigin,
     type PanelOrigin,
     type PanelReturn,
+    type ResolvedFocusMove,
   } from '../session/focus-moves';
   import { provideModalFocusPort, type ModalFocusToken } from '../session/modal-focus-port';
   import { revealWindow, type RevealDeps } from '../session/room-navigation';
@@ -616,9 +617,12 @@
   // The open panels, most recently focused first. Focus leaving the panels
   // keeps the order, so closing the upper of two stacked panels finds the lower.
   let recentPanels: PanelId[] = [];
-  // Where focus was when each open panel opened.
+  // Where focus was, and which window was current, when each open panel opened.
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- read only when a panel closes, never rendered, so runes-based SvelteMap reactivity does not apply
-  const panelOrigins = new Map<PanelId, PanelOrigin<PanelId, HTMLElement>>();
+  const panelOrigins = new Map<
+    PanelId,
+    { origin: PanelOrigin<PanelId, HTMLElement>; currentWindowId: string | null }
+  >();
 
   let isChatOpen = false;
   let currentRoomId = '';
@@ -822,8 +826,8 @@
 
   /**
    * Runs one event through the shell reducer and carries out what it asks for.
-   * The keyboard moves only when the reducer says so: the window list changing
-   * on its own never moves it. The work mode is saved only when a step changes it.
+   * Its effects move the keyboard only to a window the user chose; a vanished
+   * window's return is `returnFocusAfterGone`. The work mode is saved only when a step changes it.
    */
   function dispatchShell(event: ShellEvent): ShellStep {
     const modeBefore = get(shell).workMode;
@@ -1102,7 +1106,7 @@
     // Nothing to select from yet on the very first open before startup's
     // room list has come back; the rail simply shows no rows.
     if (isChatOpen) {
-      panelOrigins.set('chat', focusOrigin());
+      panelOrigins.set('chat', panelOpening());
       pendingFocus.request({ kind: 'panel', panel: 'chat' });
       // The list itself may be stale too: participant counts follow the window
       // registry, which moves without any chat push. Awaited so
@@ -1326,7 +1330,7 @@
     // Pushes are not read while the panel is closed, so opening it reads
     // everything it shows.
     if (isPlansOpen) {
-      panelOrigins.set('plans', focusOrigin());
+      panelOrigins.set('plans', panelOpening());
       pendingFocus.request({ kind: 'panel', panel: 'plans' });
       void readTicketWorkspaces();
       await applyPlanReload({ list: true, roles: true, planId: selectedPlanId });
@@ -1392,7 +1396,7 @@
       closeSettings();
       return;
     }
-    panelOrigins.set('settings', focusOrigin());
+    panelOrigins.set('settings', panelOpening());
     pendingFocus.request({ kind: 'panel', panel: 'settings' });
     // Neither list is pushed while the panel is closed, so opening it reads
     // both again.
@@ -2159,7 +2163,7 @@
     registry,
     ipc: { invokeCloseWindow, invokeInterruptWindow, invokeRenameWindow },
     confirmPort,
-    removeWindow: removeClosedWindow,
+    removeWindow: closePane,
     closeRequested: (windowId) => {
       dispatchShell({ type: 'closeRequested', windowId });
     },
@@ -2332,7 +2336,7 @@
     return document.querySelector('dialog:modal') !== null;
   }
 
-  function runFocusMove(move: FocusMove): void {
+  function runFocusMove(move: ResolvedFocusMove): void {
     switch (move.kind) {
       case 'terminal':
         get(panes).get(move.windowId)?.controller.focusTerminal();
@@ -2351,15 +2355,41 @@
         }
         return;
       }
-      case 'current-if-lost':
-        runFocusMove(lostFocusMove(focusFacts(document.activeElement), currentWindowNow()));
+      case 'exited-card':
+        exitedCardElement()?.focus({ preventScroll: true });
         return;
       case 'none':
         return;
     }
   }
 
-  /** The one place the DOM is read for `isInputTarget` and `lostFocusMove`. */
+  function exitedCardElement(): HTMLElement | null {
+    return document.querySelector<HTMLElement>('.exited-card');
+  }
+
+  /** Whether the terminal inside the window's frame is drawn and can take focus now. */
+  function hasTerminal(windowId: string): boolean {
+    const input = document
+      .querySelector(`[data-window-frame="${CSS.escape(windowId)}"]`)
+      ?.querySelector('.terminal-pane__input');
+    return input !== null && input !== undefined && isInputTarget(focusFacts(input));
+  }
+
+  /** The one place the DOM is read for a held focus request, when it runs. */
+  function focusNow(): FocusNow<PanelId, HTMLElement> {
+    const card = exitedCardElement();
+    return {
+      focus: focusFacts(document.activeElement),
+      current: currentWindowNow(),
+      hasTerminal,
+      isUsable: (element: HTMLElement) => isInputTarget(focusFacts(element)),
+      isOpen: isPanelOpen,
+      recentPanels,
+      exitedCardShown: card !== null && isInputTarget(focusFacts(card)),
+    };
+  }
+
+  /** What the DOM says about one element, for `isInputTarget` and `hasFallen`. */
   function focusFacts(element: Element | null): FocusFacts {
     if (element === null || element === document.body) {
       return {
@@ -2399,23 +2429,33 @@
   }
 
   // Every focus move goes through one held request that runs once no modal
-  // dialog is open, after the view has rendered (a hidden window cannot take focus).
-  const pendingFocus = createPendingFocus<FocusReturn>({
+  // dialog is open, after the view has rendered (a hidden window cannot take
+  // focus), and is resolved only then.
+  const pendingFocus = createPendingFocus<FocusRequest<PanelId, HTMLElement>, FocusReturn>({
     isModalOpen: hasOpenModal,
     settle: tick,
+    resolve: (request) => resolveFocusRequest(request, focusNow()),
     run: runFocusReturn,
   });
 
-  function moveFocus(move: FocusMove): void {
+  function moveFocus(move: ResolvedFocusMove): void {
     pendingFocus.request({ kind: 'move', move });
   }
 
   /** Points the keyboard at a window brought to the front; see `windowActivationMove`. */
   function activateWindow(input: Parameters<typeof windowActivationMove>[0]): void {
     const move = windowActivationMove(input);
-    if (move.kind !== 'none') {
-      moveFocus(move);
+    if (move.kind === 'none') {
+      return;
     }
+    if (move.kind === 'current-if-lost') {
+      pendingFocus.request({
+        kind: 'return-if-lost',
+        currentWindowId: currentWindowNow()?.windowId ?? null,
+      });
+      return;
+    }
+    moveFocus(move);
   }
 
   /** Asks for keyboard focus to move into the terminal of a window the user chose. */
@@ -2436,19 +2476,14 @@
     activateWindow({ byUser: true, target: null, pressOnControl: false });
   }
 
-  /** Drops a window whose close the user confirmed, then returns focus if it went with it. */
-  function removeClosedWindow(windowId: string): void {
-    closePane(windowId);
-    returnFocusIfLost();
-  }
-
-  /** Where focus is now, remembered by a modal dialog that is opening. */
+  /** Where focus is now, and the current window, remembered by a modal dialog that is opening. */
   function modalOrigin(): ModalOrigin<PanelId, HTMLElement> {
     const element = document.activeElement;
+    const currentWindowId = currentWindowNow()?.windowId ?? null;
     if (!(element instanceof HTMLElement) || element === document.body) {
-      return { element: null, panel: lastFocusedPanel };
+      return { element: null, panel: lastFocusedPanel, currentWindowId };
     }
-    return { element, panel: panelContaining(element) };
+    return { element, panel: panelContaining(element), currentWindowId };
   }
 
   // The dialogs that have opened and not yet reported closing, by token.
@@ -2476,15 +2511,7 @@
       openModalCount -= 1;
       // An offer: a move asked for while the dialog was open, or the return of
       // a dialog that closed before it, wins.
-      pendingFocus.offer(
-        modalReturnTarget<PanelId, HTMLElement>({
-          subject: opened.subject,
-          origin: opened.origin,
-          current: currentWindowNow(),
-          isUsable: (element: HTMLElement) => isInputTarget(focusFacts(element)),
-          isOpen: isPanelOpen,
-        })
-      );
+      pendingFocus.offer({ kind: 'after-modal', subject: opened.subject, origin: opened.origin });
     },
   });
 
@@ -2538,7 +2565,22 @@
         if (exit !== null) {
           recordEvent(exit);
         }
+        returnFocusAfterGone(step.goneByUser === true);
       }
+    }
+  }
+
+  /** The one focus return for a vanished window, whoever closed it; see `windowGoneFocusRequest`. */
+  function returnFocusAfterGone(goneByUser: boolean): void {
+    const asked = windowGoneFocusRequest({
+      goneByUser,
+      currentWindowId: currentWindowNow()?.windowId ?? null,
+      modalOpen: hasOpenModal(),
+    });
+    if (asked?.via === 'request') {
+      pendingFocus.request(asked.request);
+    } else if (asked?.via === 'offer') {
+      pendingFocus.offer(asked.request);
     }
   }
 
@@ -2818,6 +2860,14 @@
       : { kind: 'other' };
   }
 
+  /** What a panel that is opening remembers: where focus is and the window it would return to. */
+  function panelOpening(): {
+    origin: PanelOrigin<PanelId, HTMLElement>;
+    currentWindowId: string | null;
+  } {
+    return { origin: focusOrigin(), currentWindowId: currentWindowNow()?.windowId ?? null };
+  }
+
   function notePanelFocus(event: FocusEvent): void {
     const panel = panelContaining(event.target);
     if (panel !== null) {
@@ -2833,21 +2883,19 @@
    * focus back to where the panel was opened from.
    */
   function restoreFocusFrom(panel: PanelId, shouldReturnFocus: boolean): void {
-    const target = panelReturnTarget<PanelId, HTMLElement>({
-      origin: panelOrigins.get(panel) ?? { kind: 'other' },
-      closing: panel,
-      isOpen: isPanelOpen,
-      isConnected: (element: HTMLElement) => element.isConnected,
-      recentPanels,
-      current: currentWindowNow(),
-    });
+    const opened = panelOrigins.get(panel);
     panelOrigins.delete(panel);
     recentPanels = recentPanels.filter((open) => open !== panel);
     if (lastFocusedPanel === panel) {
       lastFocusedPanel = null;
     }
     if (shouldReturnFocus) {
-      pendingFocus.request(target);
+      pendingFocus.request({
+        kind: 'after-panel',
+        closing: panel,
+        origin: opened?.origin ?? { kind: 'other' },
+        currentWindowId: opened?.currentWindowId ?? null,
+      });
     }
   }
 

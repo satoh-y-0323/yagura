@@ -1,7 +1,7 @@
 /**
  * The port a modal dialog reports its opening and closing through, so the
- * application can decide where focus goes once it has closed
- * (`modalReturnTarget` in `focus-moves.ts`). Kept apart from `focus-moves.ts`,
+ * application can decide where focus goes once it has closed (the
+ * `after-modal` request of `resolveFocusRequest` in `focus-moves.ts`). Kept apart from `focus-moves.ts`,
  * which stays free of Svelte.
  */
 import { getContext, setContext } from 'svelte';

@@ -193,8 +193,8 @@ export function exitedCardNeighbor(card: ExitedCard, step: 1 | -1): string | nul
 /**
  * The one place that decides who closed a window: this GUI did when it asked
  * to before the window left the list, whichever news removed it first. Only a
- * window this GUI closed moves Focus and the keyboard on; one that ended
- * otherwise leaves a card, so keys being typed never reach another window.
+ * window this GUI closed moves Focus on; one that ended otherwise leaves a card.
+ * Neither moves the keyboard: the shell returns focus once, from `goneByUser`.
  */
 function reduceWindowGone(state: ShellState, event: WindowGoneEvent): ShellStep {
   const goneByUser = state.closingHere.has(event.windowId);
@@ -210,7 +210,7 @@ function reduceWindowGone(state: ShellState, event: WindowGoneEvent): ShellStep 
   if (goneByUser) {
     return {
       state: { ...base, focusedWindowId: next?.windowId ?? null, exitedCard: null },
-      effects: next === null ? [] : [{ type: 'focusTerminal', windowId: next.windowId }],
+      effects: [],
       goneByUser,
     };
   }
