@@ -145,7 +145,7 @@ describe('openFolderCards: the name on the first line', () => {
 });
 
 describe('openFolderCards: telling apart cards with the same name', () => {
-  it('adds the parent name only to the cards whose names collide', () => {
+  it('adds the parent name only to the cards whose names collide, and only when there is a parent', () => {
     const windows = [
       windowAt('w-a', 'C:\\work\\yagura'),
       windowAt('w-b', 'D:\\home\\yagura'),
@@ -155,6 +155,12 @@ describe('openFolderCards: telling apart cards with the same name', () => {
     const cards = openFolderCards(windows, idsOf(windows));
 
     expect(cards.map((card) => card.name)).toEqual(['yagura · work', 'yagura · home', 'notes']);
+
+    const atRoot = [windowAt('w-a', '/yagura'), windowAt('w-b', '/work/yagura')];
+    expect(openFolderCards(atRoot, idsOf(atRoot)).map((card) => card.name)).toEqual([
+      'yagura',
+      'yagura · work',
+    ]);
   });
 
   it('adds one parent at most, even when the parents also collide', () => {

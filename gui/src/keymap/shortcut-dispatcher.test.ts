@@ -447,7 +447,14 @@ describe('a press belongs to where it started', () => {
   });
 
   it.each<[string, KeydownInit]>([
+    ['ArrowUp', { key: 'ArrowUp', code: 'ArrowUp', keyCode: 38 }],
     ['ArrowDown', ARROW_DOWN],
+    ['ArrowLeft', { key: 'ArrowLeft', code: 'ArrowLeft', keyCode: 37 }],
+    ['ArrowRight', { key: 'ArrowRight', code: 'ArrowRight', keyCode: 39 }],
+    ['Home', { key: 'Home', code: 'Home', keyCode: 36 }],
+    ['End', { key: 'End', code: 'End', keyCode: 35 }],
+    ['PageUp', { key: 'PageUp', code: 'PageUp', keyCode: 33 }],
+    ['PageDown', { key: 'PageDown', code: 'PageDown', keyCode: 34 }],
     ['Tab', TAB],
     [
       'Shift+Tab with no key name',
@@ -460,6 +467,15 @@ describe('a press belongs to where it started', () => {
     expectUntouched(h.handle({ ...init, target: B, repeat: true }), 'moved to B');
     expectUntouched(h.handle({ ...init, target: C, repeat: true }), 'moved on to C');
     expectDropped(h.handle({ ...init, target: TERMINAL, repeat: true }), 'moved to the terminal');
+
+    const fromTerminal = harness();
+    fromTerminal.terminalInputs.add(TERMINAL);
+    fromTerminal.handle({ ...init, target: TERMINAL });
+    expectUntouched(fromTerminal.handle({ ...init, target: A, repeat: true }), 'moved out to A');
+    expectDropped(
+      fromTerminal.handle({ ...init, target: TERMINAL, repeat: true }),
+      'moved back to the terminal it started on'
+    );
   });
 
   it('does not count modifier keys, input method keys, or keyups it has no press for', () => {

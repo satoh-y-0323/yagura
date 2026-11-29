@@ -71,7 +71,7 @@ export interface ShortcutDispatcher {
   isRecording: () => boolean;
 }
 
-/** One physical key held down, tied to where its first keydown went. */
+/** One physical key held down: the element it last reached, and the place its first keydown went to. */
 interface Press {
   origin: unknown;
   place: unknown;
@@ -151,6 +151,7 @@ export function createShortcutDispatcher(deps: ShortcutDispatcherDeps): Shortcut
       return false;
     }
     if (followsFocus(event, place, press)) {
+      // A press that began in the terminal input must not be let back into it.
       press.origin = event.target;
       return false;
     }

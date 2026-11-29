@@ -146,8 +146,9 @@ list in Chat), and an `Esc` typed inside a window still goes to the program runn
   the sidebar that is still there keeps focus.
 - When a dialog closes, whether you confirmed or cancelled it, focus goes back to where you were if
   you can still type there. Otherwise, for a dialog about the current window (interrupt, close or
-  rename), focus goes to that window; for any other dialog, to the panel you were in, then to the
-  current window if it is still the one you were on, else to the start of the sidebar.
+  rename), focus goes to that window while it is still the current one. Failing that, focus goes to
+  the panel you were in, then in Focus to the card of a window that ended if one is shown, then to
+  the current window if it is still the one you were on, else to the start of the sidebar.
 - A window an AI or another client opens joins the canvas behind your windows and does not become
   the current window, so keys you type, and shortcuts such as closing the current window, keep going
   to the window you were on. A window whose program exits by itself does not take focus either. A

@@ -88,12 +88,6 @@
     display: contents;
   }
 
-  .form-optional {
-    font-size: var(--font-size-xs);
-    font-weight: 400;
-    color: var(--color-text-secondary);
-  }
-
   .launch-option-limit {
     font-size: var(--font-size-xs);
     color: var(--color-text-secondary);

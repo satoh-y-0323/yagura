@@ -163,6 +163,10 @@
   }
 
   async function handleSubmit(): Promise<void> {
+    // One submission at a time, without relying on the disabled fields.
+    if (isSubmitting) {
+      return;
+    }
     failure = null;
     const submission = buildSubmission();
     if (submission === null) {
@@ -438,12 +442,6 @@
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
     gap: var(--space-3);
-  }
-
-  .form-optional {
-    font-size: var(--text-xs);
-    font-weight: var(--weight-regular);
-    color: var(--fg-muted);
   }
 
   .cwd-row {

@@ -805,12 +805,21 @@ describe('resolveFocusRequest: after-modal, where focus goes when a modal dialog
     }
   );
 
-  it('goes to the start of the sidebar, not the terminal of the window that came to the front, when the window current at opening is gone', () => {
+  it('goes to the start of the sidebar, not the terminal of the window that came to the front, when the window current at opening is gone, even if the dialog was about that window', () => {
     // An approval opened while the user typed in A; A ended meanwhile and B came to the front.
     expect(
       decide({
         subject: null,
         origin: { element: terminalInput, panel: null, currentWindowId: CURRENT.windowId },
+        current: OTHER,
+        usable: [],
+        open: [],
+      })
+    ).toEqual(TO_SIDEBAR_START);
+    expect(
+      decide({
+        subject: OTHER.windowId,
+        origin: { element: windowButton, panel: null, currentWindowId: CURRENT.windowId },
         current: OTHER,
         usable: [],
         open: [],
@@ -860,7 +869,7 @@ describe('resolveFocusRequest: after-modal, where focus goes when a modal dialog
     ).toEqual({ kind: 'element', element: terminalInput });
   });
 
-  it('goes to the panel that held focus when the dialog opened, once the element there is no longer usable', () => {
+  it('goes to the panel that held focus when the dialog opened, once the element there is no longer usable, even before the card of an ended window', () => {
     expect(
       decide({
         subject: null,
@@ -877,6 +886,16 @@ describe('resolveFocusRequest: after-modal, where focus goes when a modal dialog
         current: CURRENT,
         usable: [],
         open: ['chat'],
+      })
+    ).toEqual({ kind: 'panel', panel: 'chat' });
+    expect(
+      decide({
+        subject: null,
+        origin: { element: sidebarButton, panel: 'chat', currentWindowId: CURRENT.windowId },
+        current: CURRENT,
+        usable: [],
+        open: ['chat'],
+        exitedCardShown: true,
       })
     ).toEqual({ kind: 'panel', panel: 'chat' });
   });
