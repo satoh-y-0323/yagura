@@ -81,6 +81,50 @@ export function profileChoices(
 }
 
 /**
+ * The selection a launch dialog opens on: the remembered profile when the list
+ * holds it and it can be launched, else the first launchable profile in list
+ * order, else `''` for the Custom form.
+ */
+export function initialLaunchChoice(
+  offered: readonly Pick<LaunchProfile, 'id' | 'available'>[],
+  rememberedId: string | null
+): string {
+  const remembered = offered.find((entry) => entry.id === rememberedId && entry.available);
+  return (remembered ?? offered.find((entry) => entry.available))?.id ?? '';
+}
+
+/** What decides whether a reloaded profile list re-picks the selection of an open dialog. */
+export interface ProfileReload {
+  /** The reloaded list, in the order it is offered. */
+  profiles: readonly Pick<LaunchProfile, 'id' | 'available'>[];
+  /** The profile remembered from the last launch, `null` for none. */
+  rememberedId: string | null;
+  /** The current selection; `''` is Custom. */
+  selected: string;
+  /** The opening of the dialog the reload was started from. */
+  requestedIn: number;
+  /** The opening the dialog shows now, `null` while it is closed. */
+  openNow: number | null;
+  /** Whether the user changed any value the dialog sends in this opening. */
+  touched: boolean;
+  /** Whether a submission started in this opening, refused or not. */
+  submitted: boolean;
+}
+
+/**
+ * The selection to switch to once the reloaded list arrives, `''` for Custom,
+ * or `null` to change nothing. Only an opening the user has neither edited
+ * nor submitted is re-picked, so a late answer never overwrites their input.
+ */
+export function profileChoiceAfterReload(reload: ProfileReload): string | null {
+  if (reload.openNow !== reload.requestedIn || reload.touched || reload.submitted) {
+    return null;
+  }
+  const choice = initialLaunchChoice(reload.profiles, reload.rememberedId);
+  return choice === reload.selected ? null : choice;
+}
+
+/**
  * The wording for why a profile is unavailable, from `wording` for a kind
  * this build knows. A daemon that names no kind, or one this build does not
  * know, is answered with its own reason text.

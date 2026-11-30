@@ -229,6 +229,7 @@
   } from '../keymap/shortcut-runner';
   import { cascadeRect, type Size } from '../layout/float-layout';
   import { clampSidebarWidth, createSidebarWidthStorage } from '../layout/sidebar-width';
+  import { initialLaunchChoice, profileChoiceAfterReload } from '../profile/launch-profile-choices';
   import { offeredProfiles } from '../profile/offered-profiles';
   import {
     createBrowserProfileMemoryDeps,
@@ -427,6 +428,14 @@
   // than owning the value itself.
   let modelInput = '';
   let effortInput = '';
+  // Each opening of the dialog gets its own number, so a profile reload
+  // started from one opening is never applied to a later one.
+  let addDialogOpening = 0;
+  // Whether the user changed a value the dialog sends, or started a
+  // submission, in this opening: a late profile reload must not overwrite either.
+  let addDialogTouched = false;
+  let addDialogSubmitted = false;
+  let addWindowDialog: { followReplacedChoice: (previous: string) => Promise<void> } | undefined;
 
   // Folder drag-drop. The subscription only exists while the dialog is open;
   // the pending flag keeps a second one from being opened while the
@@ -1065,6 +1074,7 @@
     isDropTarget = signal?.kind === 'over';
     if (signal?.kind === 'drop') {
       cwdInput = signal.path;
+      addDialogTouched = true;
     }
   }
 
@@ -3289,8 +3299,10 @@
    * the dialog is what shows them as disabled with their reason. It is
    * ordered by display name here, because that is the order the field offers
    * them in, and the dialog renders the list it is handed.
+   *
+   * Resolves to the list it loaded, or `null` when the enumeration failed.
    */
-  async function loadProfiles(): Promise<void> {
+  async function loadProfiles(): Promise<ProfileOption[] | null> {
     try {
       const result = await invokeListProfiles();
       if (result.warnings.length > 0) {
@@ -3301,14 +3313,17 @@
       } else {
         profileListWarning = null;
       }
-      profileOptions = result.profiles
+      const loaded = result.profiles
         .slice()
         .sort((left, right) => left.displayName.localeCompare(right.displayName));
+      profileOptions = loaded;
+      return loaded;
     } catch (error) {
       logBoundaryFailure('profilesList', error);
       profileListWarning = commandFailureLine(error, () =>
         describeBoundaryNotice({ operation: 'profilesList', detail: error })
       );
+      return null;
     }
   }
 
@@ -3770,6 +3785,7 @@
    * shown, and the dialog stays open on it.
    */
   async function handleOpenWindow(input: OpenWindowSubmission): Promise<void> {
+    addDialogSubmitted = true;
     noticeState = { ...noticeState, detectionWarning: null };
     // A blank detection definition is left out of the call: the core tells
     // "not provided" apart from an empty value, and validates both. One call
@@ -3843,24 +3859,60 @@
   }
 
   /**
-   * Opens the dialog on what was launched last, with the working directory
-   * that profile declares, else the one used last, else empty. A remembered
-   * profile the list no longer offers falls back to the first entry, and an
-   * empty list to the Custom form.
+   * Opens the dialog at once on the list at hand, then reloads the profiles
+   * once; the answer re-picks the selection only while the user has neither
+   * edited nor submitted this opening, so opening never waits on the daemon.
    */
   function openAddDialog(): void {
+    addDialogOpening += 1;
+    addDialogTouched = false;
+    addDialogSubmitted = false;
+    applyLaunchChoice(
+      offeredProfileOptions,
+      initialLaunchChoice(offeredProfileOptions, profileMemory.read().profileId)
+    );
+    isAddDialogOpen = true;
+    void reloadAddDialogProfiles(addDialogOpening);
+  }
+
+  /**
+   * Selects `profileId` (`''` for Custom) with the working directory that
+   * profile declares, else the one used last, else empty, and the model and
+   * effort last launched with it.
+   */
+  function applyLaunchChoice(offered: readonly ProfileOption[], profileId: string): void {
     const remembered = profileMemory.read();
-    const offered =
-      offeredProfileOptions.find((entry) => entry.id === remembered.profileId) ??
-      offeredProfileOptions[0];
-    profileInput = offered?.id ?? '';
-    cwdInput = offered?.cwd ?? remembered.cwd ?? '';
-    // No offered profile means nothing is loaded into the launch-option
-    // fields either -- there is no id to look their memory up by.
-    const record = offered !== undefined ? remembered.options[offered.id] : undefined;
+    const profile = offered.find((entry) => entry.id === profileId);
+    profileInput = profileId;
+    cwdInput = profile?.cwd ?? remembered.cwd ?? '';
+    // Custom has no id to look launch-option memory up by.
+    const record = profile !== undefined ? remembered.options[profile.id] : undefined;
     modelInput = record?.model ?? '';
     effortInput = record?.effort ?? '';
-    isAddDialogOpen = true;
+  }
+
+  async function reloadAddDialogProfiles(opening: number): Promise<void> {
+    const loaded = await loadProfiles();
+    if (loaded === null) {
+      return;
+    }
+    // Read from the answer, not the derived list, which updates a flush later.
+    const offered = offeredProfiles(loaded);
+    const next = profileChoiceAfterReload({
+      profiles: offered,
+      rememberedId: profileMemory.read().profileId,
+      selected: profileInput,
+      requestedIn: opening,
+      openNow: isAddDialogOpen ? addDialogOpening : null,
+      touched: addDialogTouched,
+      submitted: addDialogSubmitted,
+    });
+    if (next === null) {
+      return;
+    }
+    const previous = profileInput;
+    applyLaunchChoice(offered, next);
+    await addWindowDialog?.followReplacedChoice(previous);
   }
 
   /**
@@ -3880,9 +3932,11 @@
 
   function handleDetectionChange(value: string): void {
     detectionInput = value;
+    addDialogTouched = true;
   }
 
   function handleProfileChange(value: string): void {
+    addDialogTouched = true;
     profileInput = value;
     // Switching to a different profile (or to Custom) loads that profile's
     // own remembered launch options, never the previous selection's.
@@ -3893,14 +3947,17 @@
 
   function handleModelChange(value: string): void {
     modelInput = value;
+    addDialogTouched = true;
   }
 
   function handleEffortChange(value: string): void {
     effortInput = value;
+    addDialogTouched = true;
   }
 
   function handleCwdChange(value: string): void {
     cwdInput = value;
+    addDialogTouched = true;
   }
 
   async function handleBrowse(): Promise<void> {
@@ -3908,6 +3965,7 @@
       const path = await pickFolder();
       if (path !== null) {
         cwdInput = path;
+        addDialogTouched = true;
       }
     } catch (error) {
       // The native picker could not be opened. A refusal and a cancel look
@@ -4401,6 +4459,7 @@
 {/if}
 
 <AddWindowDialog
+  bind:this={addWindowDialog}
   bind:isOpen={isAddDialogOpen}
   onCancel={closeAddDialog}
   warning={detectionListWarning}
@@ -4416,7 +4475,7 @@
   profileOptions={offeredProfileOptions}
   profileValue={profileInput}
   onProfileChange={handleProfileChange}
-  onLoadProfiles={() => void loadProfiles()}
+  onFieldEdit={() => (addDialogTouched = true)}
   profileWarning={profileListWarning}
   modelValue={modelInput}
   onModelChange={handleModelChange}

@@ -20,9 +20,11 @@ import type {
   ProfileLimit,
 } from '../ipc/session-client';
 import {
+  initialLaunchChoice,
   launchOptionAxes,
   launchOptionLimit,
   mappedLaunchOptionValues,
+  profileChoiceAfterReload,
   profileChoiceLabel,
   profileChoices,
 } from './launch-profile-choices';
@@ -290,5 +292,94 @@ describe('launchOptionLimit', () => {
     expect(
       mappedLaunchOptionValues(choices, 'model-limited', { model: 'strong', effort: 'high' })
     ).toEqual({ model: '', effort: 'high' });
+  });
+});
+
+describe('initialLaunchChoice', () => {
+  const shell = profile('plain-shell', 'Shell', null, null, 'not installed');
+  const codex = profile('codex-cli', 'Codex CLI', CODEX_MODEL, null);
+  const claude = profile('claude-code', 'Claude Code', CLAUDE_MODEL, CLAUDE_EFFORT);
+  const offered = [shell, codex, claude];
+
+  it('opens on the remembered profile when the list holds it and it is available', () => {
+    expect(initialLaunchChoice(offered, 'claude-code')).toBe('claude-code');
+  });
+
+  it('opens on the first available profile, in list order, when the remembered one is unavailable', () => {
+    expect(initialLaunchChoice(offered, 'plain-shell')).toBe('codex-cli');
+  });
+
+  it('opens on the first available profile when the remembered one is not listed or nothing is remembered', () => {
+    expect(initialLaunchChoice(offered, 'removed-profile')).toBe('codex-cli');
+    expect(initialLaunchChoice(offered, null)).toBe('codex-cli');
+  });
+
+  it('opens on Custom when no listed profile is available or the list is empty', () => {
+    expect(initialLaunchChoice([shell], 'plain-shell')).toBe('');
+    expect(initialLaunchChoice([shell], null)).toBe('');
+    expect(initialLaunchChoice([], 'codex-cli')).toBe('');
+    expect(initialLaunchChoice([], null)).toBe('');
+  });
+});
+
+describe('profileChoiceAfterReload', () => {
+  const codex = profile('codex-cli', 'Codex CLI', CODEX_MODEL, null);
+  const codexGone = profile('codex-cli', 'Codex CLI', CODEX_MODEL, null, 'not found');
+  const claude = profile('claude-code', 'Claude Code', CLAUDE_MODEL, CLAUDE_EFFORT);
+
+  // The dialog opened on the stale list's default, which the reloaded list
+  // no longer offers as available.
+  const untouched = {
+    profiles: [codexGone, claude],
+    rememberedId: 'codex-cli',
+    selected: 'codex-cli',
+    requestedIn: 3,
+    openNow: 3,
+    touched: false,
+    submitted: false,
+  };
+
+  it('re-decides the default from the reloaded list when nothing was touched or sent in the same opening', () => {
+    expect(profileChoiceAfterReload(untouched)).toBe('claude-code');
+  });
+
+  it('picks the remembered profile once the reloaded list holds it', () => {
+    expect(
+      profileChoiceAfterReload({
+        ...untouched,
+        profiles: [codex, claude],
+        rememberedId: 'claude-code',
+      })
+    ).toBe('claude-code');
+  });
+
+  it('falls to Custom when the reloaded list offers nothing available', () => {
+    expect(profileChoiceAfterReload({ ...untouched, profiles: [codexGone] })).toBe('');
+  });
+
+  it('changes nothing when the re-decided default is the current selection', () => {
+    expect(profileChoiceAfterReload({ ...untouched, profiles: [codex, claude] })).toBeNull();
+    expect(
+      profileChoiceAfterReload({ ...untouched, profiles: [codexGone], selected: '' })
+    ).toBeNull();
+  });
+
+  it('changes nothing once the user picked a profile radio', () => {
+    expect(profileChoiceAfterReload({ ...untouched, selected: '', touched: true })).toBeNull();
+  });
+
+  it('changes nothing once the user changed any other field, with the stale default still chosen', () => {
+    expect(
+      profileChoiceAfterReload({ ...untouched, selected: 'codex-cli', touched: true })
+    ).toBeNull();
+  });
+
+  it('changes nothing once a submission started, even if it was refused and the dialog is still open', () => {
+    expect(profileChoiceAfterReload({ ...untouched, submitted: true })).toBeNull();
+  });
+
+  it('applies no answer that arrives after the dialog closed or reopened', () => {
+    expect(profileChoiceAfterReload({ ...untouched, openNow: null })).toBeNull();
+    expect(profileChoiceAfterReload({ ...untouched, openNow: 4 })).toBeNull();
   });
 });

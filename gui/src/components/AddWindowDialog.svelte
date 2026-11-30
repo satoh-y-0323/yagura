@@ -3,6 +3,8 @@
 </script>
 
 <script lang="ts">
+  import { tick } from 'svelte';
+
   import { commandFailureOf } from '../command-failure-model';
   import type { UiText } from '../display/ui-text';
   import type { DisplayLine } from '../display/untrusted-text';
@@ -56,8 +58,12 @@
   export let profileValue: string = '';
   /** Reports a new launch profile selection back to the caller. */
   export let onProfileChange: (value: string) => void;
-  /** Asks the caller to refresh `profileOptions`. */
-  export let onLoadProfiles: () => void;
+  /**
+   * Reports that the user edited a value only this dialog holds: the Custom
+   * command or the window name. The caller counts it as the opening's input,
+   * which a reloaded profile list must not overwrite.
+   */
+  export let onFieldEdit: () => void;
   /**
    * Why the launch profiles could not be enumerated, `null` when nothing is
    * wrong. A channel of its own, separate from `warning`: a profile list that
@@ -92,6 +98,7 @@
   let failure: { field: 'cwd' | 'name' | null; line: UiText | DisplayLine } | null = null;
   let profileList: { focusSelected: () => void } | undefined;
   let commandField: HTMLTextAreaElement | null = null;
+  let form: HTMLFormElement | null = null;
 
   /** The profile the selection names, `null` while Custom is selected. */
   $: selectedProfile = profileOptions.find((entry) => entry.id === profileValue) ?? null;
@@ -201,6 +208,27 @@
     }
   }
 
+  /**
+   * Follows a selection the caller replaced from `previous` without the user
+   * choosing it. Call it in the same turn the caller changes `profileValue`,
+   * before the form re-renders. Focus moves to the field the new selection
+   * opens on only when it sat on the `previous` row or fell to the body;
+   * focus anywhere else is the user's and stays.
+   */
+  export async function followReplacedChoice(previous: string): Promise<void> {
+    const active = document.activeElement;
+    const onPrevious =
+      active instanceof HTMLInputElement &&
+      active.type === 'radio' &&
+      active.value === previous &&
+      form?.contains(active) === true;
+    if (!onPrevious && active !== null && active !== document.body) {
+      return;
+    }
+    await tick();
+    focusFirstField();
+  }
+
   /** The text the input now holds, `''` when the event has no input behind it. */
   function enteredText(event: Event): string {
     const target = event.currentTarget;
@@ -221,7 +249,7 @@
   onCancel={handleCancel}
   onOpened={focusFirstField}
 >
-  <form class="dialog-content" on:submit|preventDefault={handleSubmit}>
+  <form class="dialog-content" bind:this={form} on:submit|preventDefault={handleSubmit}>
     {#if warning}
       <div class="dialog-notice" role="alert">
         <Icon name="triangle-exclamation-point" size="sm" />
@@ -241,7 +269,6 @@
       {profileOptions}
       {profileValue}
       {onProfileChange}
-      {onLoadProfiles}
       customLabel={forms.customCommand}
       disabled={isSubmitting}
     />
@@ -269,6 +296,7 @@
           placeholder={forms.commandPlaceholder}
           bind:this={commandField}
           bind:value={commandInput}
+          on:input={onFieldEdit}
           disabled={isSubmitting}
           spellcheck="false"
           rows="3"></textarea>
@@ -346,6 +374,7 @@
         class="dialog-input"
         placeholder={namePlaceholder}
         bind:value={nameInput}
+        on:input={onFieldEdit}
         aria-invalid={nameFailure !== null ? 'true' : undefined}
         aria-describedby={nameFailure !== null ? nameErrorId : undefined}
         disabled={isSubmitting}

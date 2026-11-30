@@ -20,8 +20,6 @@
   export let profileValue: string = '';
   /** Reports a new choice back to the caller. */
   export let onProfileChange: (value: string) => void;
-  /** Asks the caller to refresh `profileOptions`. */
-  export let onLoadProfiles: () => void = () => undefined;
   /** The label of the trailing Custom row. */
   export let customLabel: UiText;
   /** Whether every row is disabled. */
@@ -32,29 +30,13 @@
 
   let fieldset: HTMLFieldSetElement | null = null;
 
-  /**
-   * Moves focus to the chosen row, the entry point of a radio group; the first
-   * row that can be chosen when the chosen one cannot take focus.
-   */
+  /** Moves focus to the chosen row, the entry point of a radio group. */
   export function focusSelected(): void {
-    const radios = [
-      ...(fieldset?.querySelectorAll<HTMLInputElement>('input[type="radio"]') ?? []),
-    ].filter((radio) => !radio.disabled);
-    (radios.find((radio) => radio.checked) ?? radios[0])?.focus();
-  }
-
-  // Refreshed once when focus enters the list from outside; moving between rows
-  // inside it does not ask the daemon again.
-  function handleFocusin(event: FocusEvent): void {
-    const from = event.relatedTarget;
-    if (from instanceof Node && fieldset?.contains(from) === true) {
-      return;
-    }
-    onLoadProfiles();
+    fieldset?.querySelector<HTMLInputElement>('input[type="radio"]:checked')?.focus();
   }
 </script>
 
-<fieldset class="profile-choice-list" bind:this={fieldset} {disabled} on:focusin={handleFocusin}>
+<fieldset class="profile-choice-list" bind:this={fieldset} {disabled}>
   <legend class="dialog-label profile-choice-list__legend">{forms.profileLegend}</legend>
   <div class="profile-choice-list__rows">
     {#each profileChoices(profileOptions, profileValue) as choice (choice.id)}
