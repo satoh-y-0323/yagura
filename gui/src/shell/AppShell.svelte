@@ -221,6 +221,7 @@
   import {
     createShortcutDispatcher,
     ENTER_ACTS_ATTRIBUTE,
+    INERT_TARGET_FACTS,
     type TargetFacts,
   } from '../keymap/shortcut-dispatcher';
   import { actionAvailability, type ActionVerdict } from '../keymap/action-availability';
@@ -2378,17 +2379,6 @@
     return target instanceof Element && target.matches(TERMINAL_INPUT_SELECTOR);
   }
 
-  const INERT_TARGET_FACTS: TargetFacts = {
-    tagName: '',
-    role: null,
-    type: null,
-    inForm: false,
-    hasHref: false,
-    enterActs: false,
-    isTerminalInput: false,
-    isContentEditable: false,
-  };
-
   /** What a key's target is, for judging whether Enter or Space acts on it. */
   function targetFactsOf(target: unknown): TargetFacts {
     if (!(target instanceof Element)) {
@@ -3820,7 +3810,6 @@
    * shown, and the dialog stays open on it.
    */
   async function handleOpenWindow(input: OpenWindowSubmission): Promise<void> {
-    addDialogSubmitted = true;
     noticeState = { ...noticeState, detectionWarning: null };
     // A blank detection definition is left out of the call: the core tells
     // "not provided" apart from an empty value, and validates both. One call
@@ -4511,6 +4500,7 @@
   profileValue={profileInput}
   onProfileChange={handleProfileChange}
   onFieldEdit={() => (addDialogTouched = true)}
+  onSubmitAttempt={() => (addDialogSubmitted = true)}
   profileWarning={profileListWarning}
   modelValue={modelInput}
   onModelChange={handleModelChange}

@@ -18,6 +18,7 @@
   import { pointerDrag, type PointerDragOptions } from './pointer-drag';
   import { tooltip } from './tooltip';
   import { isImeKey } from '../keymap/key-chord';
+  import { ENTER_ACTS_ATTRIBUTE } from '../keymap/shortcut-dispatcher';
   import {
     namedRooms,
     resolveDisplayName,
@@ -667,7 +668,7 @@
 
       <textarea
         class="chat-input"
-        data-enter-acts
+        {...{ [ENTER_ACTS_ATTRIBUTE]: '' }}
         rows="2"
         bind:this={inputElement}
         bind:value={draft}

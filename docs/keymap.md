@@ -167,9 +167,11 @@ list in Chat), and an `Esc` typed inside a window still goes to the program runn
   **Open** or **Rename** shows that it cannot be pressed.
 - New window opens on the launch profile of the last window you opened from it if that profile can
   be used, else on the first profile in the list that can be used, else on **Custom command**. Right after
-  it opens, yagura reads the profiles again; if you have not changed anything in the dialog or sent
-  it yet, it picks again by the same rule from the list it read, and focus follows the new choice
-  when it was on the previous one.
+  it opens, yagura reads the profiles again; if you have not changed anything in the dialog or
+  pressed **Open** yet, even when it was refused, it picks again by the same rule from the list it
+  read, and focus follows the new choice when it was on the previous one. Focus that was in a field
+  the new choice no longer shows, such as **Custom command**, or that had fallen to the page, goes
+  to the new choice too; focus on a field that is still shown stays there.
 - A window an AI or another client opens joins the canvas behind your windows and does not become
   the current window, so keys you type, and shortcuts such as closing the current window, keep going
   to the window you were on. A window whose program exits by itself does not take focus either. A

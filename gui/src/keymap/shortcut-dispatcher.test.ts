@@ -816,7 +816,7 @@ describe('isActionPress: which Enter and Space act on the element they go to', (
     expect(isActionPress(facts, SPACE_KEY), 'Space').toBe(true);
   });
 
-  it.each(['button', 'submit', 'checkbox', 'radio'])(
+  it.each(['button', 'submit', 'reset', 'image', 'checkbox', 'radio'])(
     'input %s: Space acts in or out of a form, and Enter acts in a form',
     (type) => {
       for (const inForm of [true, false]) {
@@ -828,7 +828,7 @@ describe('isActionPress: which Enter and Space act on the element they go to', (
     }
   );
 
-  it.each(['button', 'submit'])('input %s outside a form: Enter acts', (type) => {
+  it.each(['button', 'submit', 'reset', 'image'])('input %s outside a form: Enter acts', (type) => {
     expect(isActionPress(factsOf({ tagName: 'input', type }), ENTER_KEY)).toBe(true);
   });
 
@@ -836,17 +836,27 @@ describe('isActionPress: which Enter and Space act on the element they go to', (
     expect(isActionPress(factsOf({ tagName: 'input', type }), ENTER_KEY)).toBe(false);
   });
 
-  it.each(['text', 'search', 'url', 'tel', 'email', 'password'])(
-    'input %s: Enter acts only in a form, and Space never acts',
-    (type) => {
-      const inForm = factsOf({ tagName: 'input', type, inForm: true });
-      const outside = factsOf({ tagName: 'input', type });
-      expect(isActionPress(inForm, ENTER_KEY), 'Enter in a form').toBe(true);
-      expect(isActionPress(outside, ENTER_KEY), 'Enter outside a form').toBe(false);
-      expect(isActionPress(inForm, SPACE_KEY), 'Space in a form').toBe(false);
-      expect(isActionPress(outside, SPACE_KEY), 'Space outside a form').toBe(false);
-    }
-  );
+  it.each([
+    'text',
+    'search',
+    'url',
+    'tel',
+    'email',
+    'password',
+    'number',
+    'date',
+    'month',
+    'week',
+    'time',
+    'datetime-local',
+  ])('input %s: Enter acts only in a form, and Space never acts', (type) => {
+    const inForm = factsOf({ tagName: 'input', type, inForm: true });
+    const outside = factsOf({ tagName: 'input', type });
+    expect(isActionPress(inForm, ENTER_KEY), 'Enter in a form').toBe(true);
+    expect(isActionPress(outside, ENTER_KEY), 'Enter outside a form').toBe(false);
+    expect(isActionPress(inForm, SPACE_KEY), 'Space in a form').toBe(false);
+    expect(isActionPress(outside, SPACE_KEY), 'Space outside a form').toBe(false);
+  });
 
   it('a link with an href: Enter acts, Space does not', () => {
     const link = factsOf({ tagName: 'a', hasHref: true });
@@ -879,6 +889,11 @@ describe('isActionPress: which Enter and Space act on the element they go to', (
       'a combobox input outside a form',
       factsOf({ tagName: 'input', type: 'text', role: 'combobox' }),
     ],
+    [
+      'a combobox input in a form',
+      factsOf({ tagName: 'input', type: 'text', role: 'combobox', inForm: true }),
+    ],
+    ['a link without an href', factsOf({ tagName: 'a' })],
   ])('%s: neither Enter nor Space acts', (_label, facts) => {
     expect(isActionPress(facts, ENTER_KEY), 'Enter').toBe(false);
     expect(isActionPress(facts, SPACE_KEY), 'Space').toBe(false);

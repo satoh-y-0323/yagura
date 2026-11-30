@@ -82,6 +82,12 @@
   export let effortValue: string = '';
   /** Reports a new `effort` value back to the caller. */
   export let onEffortChange: (value: string) => void;
+  /**
+   * Reports that the user submitted in this opening, before this dialog's own
+   * check or the daemon's answer, so a refusal counts as sent too: a reloaded
+   * profile list must not replace what was sent, or the field a refusal names.
+   */
+  export let onSubmitAttempt: () => void;
   /** Opens the window. Rejects with the reason the attempt was refused. */
   export let onSubmit: (input: OpenWindowSubmission) => Promise<void>;
 
@@ -184,6 +190,7 @@
     if (isSubmitting) {
       return;
     }
+    onSubmitAttempt();
     failure = null;
     const submission = buildSubmission();
     if (submission === null) {
@@ -234,23 +241,28 @@
 
   /**
    * Follows a selection the caller replaced from `previous` without the user
-   * choosing it. Call it in the same turn the caller changes `profileValue`,
-   * before the form re-renders. Focus moves to the field the new selection
-   * opens on only when it sat on the `previous` row or fell to the body;
-   * focus anywhere else is the user's and stays.
+   * choosing it, judged once the form shows the new selection. Focus moves to
+   * the field the new selection opens on when it sits on the `previous` row or
+   * was lost with a field the new selection removed (to the body, the dialog
+   * itself or outside it); focus on a field still shown is the user's and stays.
    */
   export async function followReplacedChoice(previous: string): Promise<void> {
+    await tick();
+    const dialog = form?.closest('dialog') ?? null;
+    if (dialog === null || !dialog.open) {
+      return;
+    }
     const active = document.activeElement;
+    const lost =
+      active === null || active === document.body || active === dialog || !dialog.contains(active);
     const onPrevious =
       active instanceof HTMLInputElement &&
       active.type === 'radio' &&
       active.value === previous &&
       form?.contains(active) === true;
-    if (!onPrevious && active !== null && active !== document.body) {
-      return;
+    if (lost || onPrevious) {
+      focusFirstField();
     }
-    await tick();
-    focusFirstField();
   }
 
   /** The text the input now holds, `''` when the event has no input behind it. */

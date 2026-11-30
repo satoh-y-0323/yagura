@@ -107,7 +107,7 @@ export interface ProfileReload {
   openNow: number | null;
   /** Whether the user changed any value the dialog sends in this opening. */
   touched: boolean;
-  /** Whether a submission started in this opening, refused or not. */
+  /** Whether the user submitted in this opening, even one the dialog or the daemon refused. */
   submitted: boolean;
 }
 

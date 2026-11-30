@@ -76,6 +76,18 @@ export interface TargetFacts {
 /** The attribute that marks a textarea whose Enter without Shift sends instead of breaking the line. */
 export const ENTER_ACTS_ATTRIBUTE = 'data-enter-acts';
 
+/** The facts of a target that is not an element: neither Enter nor Space acts on it. */
+export const INERT_TARGET_FACTS: Readonly<TargetFacts> = Object.freeze({
+  tagName: '',
+  role: null,
+  type: null,
+  inForm: false,
+  hasHref: false,
+  enterActs: false,
+  isTerminalInput: false,
+  isContentEditable: false,
+});
+
 // Roles whose Enter and Space both activate the element, as a button does.
 const ACTIVATING_ROLES: ReadonlySet<string> = new Set([
   'button',

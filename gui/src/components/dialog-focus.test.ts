@@ -235,6 +235,7 @@ function renderAddWindow(): string {
       onLoadDetections: noop,
       onProfileChange: noop,
       onFieldEdit: noop,
+      onSubmitAttempt: noop,
       onModelChange: noop,
       onEffortChange: noop,
       onSubmit: () => Promise.resolve(),

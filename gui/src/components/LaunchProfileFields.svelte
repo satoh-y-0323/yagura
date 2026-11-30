@@ -26,8 +26,6 @@
   export let onEffortChange: (value: string) => void;
   /** The label of a trailing `value=""` option; `null` offers none. */
   export let customOptionLabel: UiText | null = null;
-  /** Asks the caller to refresh `profileOptions`. */
-  export let onLoadProfiles: () => void = () => undefined;
 
   function selectedValue(event: Event): string {
     const target = event.currentTarget;
@@ -42,7 +40,6 @@
       class="profile-select"
       value={profileValue}
       on:change={(event) => onProfileChange(selectedValue(event))}
-      on:focus={onLoadProfiles}
     >
       {#each profileChoices(profileOptions, profileValue) as choice (choice.id)}
         <option value={choice.id} disabled={!choice.available}>
