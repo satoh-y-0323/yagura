@@ -24,8 +24,6 @@
   export let effortValue: string = '';
   /** Reports new `effort` text back to the caller. */
   export let onEffortChange: (value: string) => void;
-  /** Whether the fields are disabled. */
-  export let disabled: boolean = false;
 
   // Fields repeat per row and per card, so each datalist id must be unique on the page.
   instanceCount += 1;
@@ -64,7 +62,7 @@
         list={listPrefix + axis.key}
         value={limit === null ? valueOf(axis.key, modelValue, effortValue) : ''}
         on:input={(event) => reportText(axis.key, event)}
-        disabled={disabled || limit !== null}
+        disabled={limit !== null}
         spellcheck="false"
       />
       <datalist id={listPrefix + axis.key}>

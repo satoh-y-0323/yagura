@@ -28,8 +28,6 @@
   export let customOptionLabel: UiText | null = null;
   /** Asks the caller to refresh `profileOptions`. */
   export let onLoadProfiles: () => void = () => undefined;
-  /** Whether the fields are disabled. */
-  export let disabled: boolean = false;
 
   function selectedValue(event: Event): string {
     const target = event.currentTarget;
@@ -45,7 +43,6 @@
       value={profileValue}
       on:change={(event) => onProfileChange(selectedValue(event))}
       on:focus={onLoadProfiles}
-      {disabled}
     >
       {#each profileChoices(profileOptions, profileValue) as choice (choice.id)}
         <option value={choice.id} disabled={!choice.available}>
@@ -64,7 +61,6 @@
     {onModelChange}
     {effortValue}
     {onEffortChange}
-    {disabled}
   />
 </div>
 
@@ -78,10 +74,5 @@
      `color-scheme` the tokens set, which is what keeps it legible. */
   .profile-select {
     font-size: var(--font-size-sm);
-  }
-
-  .profile-select:disabled {
-    opacity: 0.6;
-    cursor: not-allowed;
   }
 </style>

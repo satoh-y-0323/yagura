@@ -1,5 +1,8 @@
 <script context="module" lang="ts">
   let instanceCount = 0;
+
+  /** The field a refused submission is tied to; `null` ties it to none. */
+  type FailedField = 'cwd' | 'name' | 'command' | null;
 </script>
 
 <script lang="ts">
@@ -88,6 +91,9 @@
   const nameId = `${idPrefix}name`;
   const cwdErrorId = `${idPrefix}cwd-error`;
   const nameErrorId = `${idPrefix}name-error`;
+  const commandId = `${idPrefix}command`;
+  const commandErrorId = `${idPrefix}command-error`;
+  const commandHelpId = `${idPrefix}command-help`;
   const foldersLabelId = `${idPrefix}folders`;
 
   let commandInput = '';
@@ -95,15 +101,18 @@
   let isSubmitting = false;
   let advancedOpen = false;
   /** Why the last submission failed, and the field it belongs to; `null` names no field. */
-  let failure: { field: 'cwd' | 'name' | null; line: UiText | DisplayLine } | null = null;
+  let failure: { field: FailedField; line: UiText | DisplayLine } | null = null;
   let profileList: { focusSelected: () => void } | undefined;
   let commandField: HTMLTextAreaElement | null = null;
+  let cwdField: HTMLInputElement | null = null;
+  let nameField: HTMLInputElement | null = null;
   let form: HTMLFormElement | null = null;
 
   /** The profile the selection names, `null` while Custom is selected. */
   $: selectedProfile = profileOptions.find((entry) => entry.id === profileValue) ?? null;
   $: cwdFailure = failure?.field === 'cwd' ? failure.line : null;
   $: nameFailure = failure?.field === 'name' ? failure.line : null;
+  $: commandFailure = failure?.field === 'command' ? failure.line : null;
   $: formFailure = failure !== null && failure.field === null ? failure.line : null;
   // What the daemon names an unnamed window: the profile's own name, else nothing it can be told.
   $: namePlaceholder = selectedProfile?.displayName ?? forms.namePlaceholder;
@@ -169,15 +178,17 @@
     return tokens.length === 0 ? null : { kind: 'custom', tokens, cwd, name };
   }
 
+  // The only guard against a second submission: every control stays usable
+  // while one is in flight, and an implicit submit from a field lands here too.
   async function handleSubmit(): Promise<void> {
-    // One submission at a time, without relying on the disabled fields.
     if (isSubmitting) {
       return;
     }
     failure = null;
     const submission = buildSubmission();
     if (submission === null) {
-      failure = { field: null, line: errors.missingCommand };
+      failure = { field: 'command', line: errors.missingCommand };
+      await focusFailedField('command');
       return;
     }
 
@@ -196,6 +207,19 @@
     } finally {
       isSubmitting = false;
     }
+    if (failure !== null) {
+      await focusFailedField(failure.field);
+    }
+  }
+
+  /** Moves focus to the field a refusal names; with no field, focus stays where the user submitted from. */
+  async function focusFailedField(field: FailedField): Promise<void> {
+    if (field === null) {
+      return;
+    }
+    await tick();
+    const target = field === 'cwd' ? cwdField : field === 'name' ? nameField : commandField;
+    target?.focus();
   }
 
   // A radio group is entered at its chosen row, which a static autofocus cannot
@@ -270,7 +294,6 @@
       {profileValue}
       {onProfileChange}
       customLabel={forms.customCommand}
-      disabled={isSubmitting}
     />
 
     {#if profileValue !== ''}
@@ -284,24 +307,34 @@
             {onModelChange}
             {effortValue}
             {onEffortChange}
-            disabled={isSubmitting}
           />
         </div>
       {/if}
     {:else}
-      <label class="dialog-field">
-        <span class="dialog-label">{forms.commandLabel}</span>
+      <!-- A wrapping label would fold the error into the field's name as well as its description. -->
+      <div class="dialog-field">
+        <label class="dialog-label" for={commandId}>{forms.commandLabel}</label>
         <textarea
+          id={commandId}
           class="dialog-input form-textarea"
           placeholder={forms.commandPlaceholder}
           bind:this={commandField}
           bind:value={commandInput}
           on:input={onFieldEdit}
-          disabled={isSubmitting}
+          aria-invalid={commandFailure !== null ? 'true' : undefined}
+          aria-describedby={commandFailure !== null
+            ? `${commandErrorId} ${commandHelpId}`
+            : commandHelpId}
           spellcheck="false"
           rows="3"></textarea>
-        <span class="form-help">{forms.commandHelp}</span>
-      </label>
+        {#if commandFailure !== null}
+          <span class="field-error" id={commandErrorId} role="alert">
+            <Icon name="circle-exclamation-point" size="sm" />
+            <span>{commandFailure}</span>
+          </span>
+        {/if}
+        <span class="form-help" id={commandHelpId}>{forms.commandHelp}</span>
+      </div>
     {/if}
 
     <div class="dialog-field">
@@ -312,24 +345,19 @@
           type="text"
           class="dialog-input form-mono"
           placeholder={forms.cwdPlaceholder}
+          bind:this={cwdField}
           value={cwdValue}
           on:input={(event) => onCwdChange(enteredText(event))}
           aria-invalid={cwdFailure !== null ? 'true' : undefined}
           aria-describedby={cwdFailure !== null ? cwdErrorId : undefined}
-          disabled={isSubmitting}
           spellcheck="false"
         />
-        <button
-          type="button"
-          class="btn btn-secondary"
-          on:click={() => onBrowse()}
-          disabled={isSubmitting}
-        >
+        <button type="button" class="btn btn-secondary" on:click={() => onBrowse()}>
           {forms.browseButton}
         </button>
       </div>
       {#if cwdFailure !== null}
-        <span class="field-error" id={cwdErrorId}>
+        <span class="field-error" id={cwdErrorId} role="alert">
           <Icon name="circle-exclamation-point" size="sm" />
           <span>{cwdFailure}</span>
         </span>
@@ -348,7 +376,6 @@
             <button
               type="button"
               class="open-folder"
-              disabled={isSubmitting}
               use:tooltip={{ text: card.path, announcedElsewhere: true }}
               on:click={() => onCwdChange(card.cwd)}
             >
@@ -373,15 +400,15 @@
         type="text"
         class="dialog-input"
         placeholder={namePlaceholder}
+        bind:this={nameField}
         bind:value={nameInput}
         on:input={onFieldEdit}
         aria-invalid={nameFailure !== null ? 'true' : undefined}
         aria-describedby={nameFailure !== null ? nameErrorId : undefined}
-        disabled={isSubmitting}
         spellcheck="false"
       />
       {#if nameFailure !== null}
-        <span class="field-error" id={nameErrorId}>
+        <span class="field-error" id={nameErrorId} role="alert">
           <Icon name="circle-exclamation-point" size="sm" />
           <span>{nameFailure}</span>
         </span>
@@ -421,7 +448,6 @@
               value={detectionValue}
               on:change={(event) => onDetectionChange(selectedValue(event))}
               on:focus={onLoadDetections}
-              disabled={isSubmitting}
             >
               <option value="">{forms.detectionDefaultOption}</option>
               {#each detectionOptions as option (option.name)}
@@ -434,13 +460,18 @@
     </details>
 
     {#if formFailure !== null}
-      <div class="form-error">{formFailure}</div>
+      <div class="form-error" role="alert">{formFailure}</div>
     {/if}
     <div class="dialog-actions">
       <button type="button" class="btn btn-secondary" on:click={handleCancel}>
         {buttons.cancel}
       </button>
-      <button type="submit" class="btn btn-primary" disabled={isSubmitting}>
+      <!-- Not disabled: the button keeps the focus that pressed it, and handleSubmit refuses a second press. -->
+      <button
+        type="submit"
+        class="btn btn-primary"
+        aria-disabled={isSubmitting ? 'true' : undefined}
+      >
         {buttons.openWindow}
       </button>
     </div>
@@ -533,18 +564,13 @@
     cursor: pointer;
   }
 
-  .open-folder:hover:not(:disabled) {
+  .open-folder:hover {
     background-color: var(--bg-hover);
   }
 
   .open-folder:focus-visible {
     outline: var(--line-width-strong) solid var(--ring);
     outline-offset: 2px;
-  }
-
-  .open-folder:disabled {
-    opacity: 0.6;
-    cursor: not-allowed;
   }
 
   .open-folder__name {
@@ -638,13 +664,5 @@
 
   .profile-summary-warning {
     color: var(--st-approval);
-  }
-
-  /* components.css gives .dialog-input no disabled state, and every field is
-     disabled while a submission is in flight. */
-  .dialog-input:disabled,
-  .detection-select:disabled {
-    opacity: 0.6;
-    cursor: not-allowed;
   }
 </style>

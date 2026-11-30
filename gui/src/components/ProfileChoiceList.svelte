@@ -22,8 +22,6 @@
   export let onProfileChange: (value: string) => void;
   /** The label of the trailing Custom row. */
   export let customLabel: UiText;
-  /** Whether every row is disabled. */
-  export let disabled: boolean = false;
 
   instanceCount += 1;
   const groupName = `profile-choice-${String(instanceCount)}`;
@@ -36,7 +34,7 @@
   }
 </script>
 
-<fieldset class="profile-choice-list" bind:this={fieldset} {disabled}>
+<fieldset class="profile-choice-list" bind:this={fieldset}>
   <legend class="dialog-label profile-choice-list__legend">{forms.profileLegend}</legend>
   <div class="profile-choice-list__rows">
     {#each profileChoices(profileOptions, profileValue) as choice (choice.id)}
@@ -172,10 +170,5 @@
 
   .profile-choice__why :global(.icon) {
     color: var(--st-approval);
-  }
-
-  .profile-choice-list:disabled .profile-choice {
-    opacity: 0.6;
-    cursor: not-allowed;
   }
 </style>

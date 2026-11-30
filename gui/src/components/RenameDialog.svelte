@@ -3,6 +3,8 @@
 </script>
 
 <script lang="ts">
+  import { tick } from 'svelte';
+
   import { commandFailureLine } from '../command-failure-model';
   import type { UiText } from '../display/ui-text';
   import { buttons, describeOperationFailure, errors } from '../ui-messages';
@@ -35,7 +37,12 @@
   }
 
   // The dialog stays open on a refusal, so the name can be corrected in place.
+  // The guard is the only stop on a second submission: no control is disabled
+  // while one is in flight, so focus stays where the user pressed.
   async function handleConfirm(): Promise<void> {
+    if (isSubmitting) {
+      return;
+    }
     const current = attempt;
     formError = null;
     isSubmitting = true;
@@ -55,6 +62,10 @@
       if (current === attempt) {
         isSubmitting = false;
       }
+    }
+    if (current === attempt && formError !== null) {
+      await tick();
+      field?.focus();
     }
   }
 
@@ -89,13 +100,17 @@
       />
     </label>
     {#if formError}
-      <div class="form-error" id={errorId}>{formError}</div>
+      <div class="form-error" id={errorId} role="alert">{formError}</div>
     {/if}
     <div class="dialog-actions">
       <button type="button" class="btn btn-secondary" on:click={handleCancel}>
         {buttons.cancel}
       </button>
-      <button type="submit" class="btn btn-primary" disabled={isSubmitting}>
+      <button
+        type="submit"
+        class="btn btn-primary"
+        aria-disabled={isSubmitting ? 'true' : undefined}
+      >
         {buttons.rename}
       </button>
     </div>
