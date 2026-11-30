@@ -1,6 +1,6 @@
 <script lang="ts">
   import Icon from './Icon.svelte';
-  import PopupMenu from './PopupMenu.svelte';
+  import PopupMenu, { type CloseReason } from './PopupMenu.svelte';
   import type { Rect } from './menu-position';
   import { menus } from '../ui-messages';
   import type { UiText } from '../display/ui-text';
@@ -14,7 +14,7 @@
   export let pasteKeys: UiText;
   export let onCopy: () => void;
   export let onPaste: () => void;
-  export let onClose: () => void;
+  export let onClose: (reason: CloseReason) => void;
 
   $: anchor = at === null ? null : ({ left: at.x, top: at.y, width: 0, height: 0 } satisfies Rect);
 </script>

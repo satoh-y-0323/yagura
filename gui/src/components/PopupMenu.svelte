@@ -1,3 +1,10 @@
+<script context="module" lang="ts">
+  import type { OutsideDismissReason } from './dismiss-on-outside';
+
+  /** Why the menu asks to be closed; `choose` follows a usable item's own click handler. */
+  export type CloseReason = 'escape' | 'tab' | 'choose' | OutsideDismissReason;
+</script>
+
 <script lang="ts">
   /**
    * A menu drawn in the overlay host (the open modal, else the app's overlay
@@ -5,17 +12,19 @@
    * window or a dialog is neither clipped nor inert. Items are `role="menuitem"` (or `menuitemradio`)
    * children, optionally laid out as `popup-menu__icon`, `popup-menu__label`
    * and `popup-menu__badge`; a `<select>` is reachable like an item.
+   *
+   * Choosing a usable item gives focus back to `keepOpenWithin`, runs the item's
+   * handler, then calls `onClose('choose')`, so callers neither close nor return
+   * focus themselves. That order relies on items using an element listener
+   * (`on:click`) that lets the click bubble.
    */
   import { afterUpdate, tick } from 'svelte';
 
   import { isImeKey } from '../keymap/key-chord';
-  import { dismissOnOutside, type OutsideDismissReason } from './dismiss-on-outside';
+  import { dismissOnOutside } from './dismiss-on-outside';
   import { handleMenuKey, type MenuEntry } from './menu-navigation';
   import { placeMenu, type Rect } from './menu-position';
   import { overlayPortal } from './overlay-host';
-
-  /** Why the menu asks to be closed. */
-  type CloseReason = 'escape' | 'tab' | OutsideDismissReason;
 
   const ITEM = '[role="menuitem"], [role="menuitemradio"]';
   const NAVIGABLE = `${ITEM}, [role="separator"], hr, select`;
@@ -110,6 +119,7 @@
     }
     if (outcome.restoreFocus) {
       event.preventDefault();
+      keepOpenWithin?.focus();
       onClose('escape');
       return;
     }
@@ -117,6 +127,33 @@
     // start from there; starting from the button that opened it keeps the order.
     keepOpenWithin?.focus();
     onClose('tab');
+  }
+
+  function chosenItem(event: MouseEvent): HTMLElement | null {
+    const item = event.target instanceof Element ? event.target.closest(ITEM) : null;
+    return item instanceof HTMLElement && !describeEntry(item).disabled ? item : null;
+  }
+
+  // Capture runs before the item's handler, so an action that opens a dialog
+  // records the opener as where focus returns, not the closing menu.
+  function handleItemClickCapture(event: MouseEvent): void {
+    if (chosenItem(event) !== null) {
+      keepOpenWithin?.focus();
+    }
+  }
+
+  function handleItemClick(event: MouseEvent): void {
+    if (chosenItem(event) !== null) {
+      onClose('choose');
+    }
+  }
+
+  function handleDismiss(reason: OutsideDismissReason): void {
+    // An outside press already moves focus where the user pressed.
+    if (reason === 'resize') {
+      keepOpenWithin?.focus();
+    }
+    onClose(reason);
   }
 
   // Hover and keyboard focus are one highlight: pointing at an item focuses it.
@@ -141,8 +178,10 @@
       ? 'visible'
       : 'hidden'};"
     use:overlayPortal={originMarker ?? null}
-    use:dismissOnOutside={{ keepOpenWithin, onDismiss: onClose }}
+    use:dismissOnOutside={{ keepOpenWithin, onDismiss: handleDismiss }}
     on:keydown={handleKeyDown}
+    on:click|capture={handleItemClickCapture}
+    on:click={handleItemClick}
     on:pointerover={handlePointerOver}
   >
     <slot />

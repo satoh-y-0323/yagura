@@ -1,14 +1,14 @@
 <script lang="ts">
   import type { ThemeOption } from '../theme/window-theme-options';
   import { menus, themes } from '../ui-messages';
-  import PopupMenu from './PopupMenu.svelte';
+  import PopupMenu, { type CloseReason } from './PopupMenu.svelte';
   import type { Rect } from './menu-position';
 
   export let isOpen = false;
   export let anchor: HTMLButtonElement | undefined;
   /** Where the menu opens instead of beside `anchor`, such as a right-click's point. */
   export let at: Rect | null = null;
-  export let onClose: () => void;
+  export let onClose: (reason: CloseReason) => void;
   export let themeValue: string;
   export let themeOptions: readonly ThemeOption[];
   export let onThemeChange: (event: Event & { currentTarget: HTMLSelectElement }) => void;
@@ -19,18 +19,9 @@
   export let canMoveDown = false;
 
   $: anchorRect = isOpen && anchor ? (at ?? anchor.getBoundingClientRect()) : null;
-
-  function handleClose(reason: 'escape' | 'tab' | 'outside' | 'resize'): void {
-    // Read before `onClose`: a parent that clears the menu also clears `anchor`.
-    const opener = anchor;
-    onClose();
-    if (reason === 'escape') {
-      opener?.focus();
-    }
-  }
 </script>
 
-<PopupMenu {isOpen} anchor={anchorRect} keepOpenWithin={anchor} onClose={handleClose}>
+<PopupMenu {isOpen} anchor={anchorRect} keepOpenWithin={anchor} {onClose}>
   <div class="window-menu__label">{menus.sectionLabel}</div>
   <div class="window-menu__theme-item">
     <span class="window-menu__theme-label">{menus.theme}</span>

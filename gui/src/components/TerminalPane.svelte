@@ -14,6 +14,7 @@
   import { TerminalView } from '../terminal/terminal-view';
   import { bindTerminalTheme } from '../theme/theme-apply';
   import type { ThemeStore } from '../theme/theme-store';
+  import type { CloseReason } from './PopupMenu.svelte';
   import TerminalContextMenu from './TerminalContextMenu.svelte';
   import { decideRightClick } from './terminal-right-click';
   import type { TerminalTheme } from './terminal-theme';
@@ -82,9 +83,12 @@
     }
   }
 
-  function closeMenu(): void {
+  function closeMenu(reason: CloseReason): void {
     menuAt = null;
-    view?.focus();
+    // A press elsewhere has already put focus where the user wanted it.
+    if (reason !== 'outside') {
+      view?.focus();
+    }
   }
 
   /**
@@ -170,14 +174,8 @@
   {canCopy}
   copyKeys={clipboardKeys.copy}
   pasteKeys={clipboardKeys.paste}
-  onCopy={() => {
-    runClipboardAction('copy');
-    closeMenu();
-  }}
-  onPaste={() => {
-    closeMenu();
-    runClipboardAction('paste');
-  }}
+  onCopy={() => runClipboardAction('copy')}
+  onPaste={() => runClipboardAction('paste')}
   onClose={closeMenu}
 />
 

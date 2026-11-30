@@ -80,8 +80,6 @@
   /** Moves a window to `targetIndex` of {@link order}. */
   export let onMoveWindow: (windowId: string, targetIndex: number) => void;
 
-  type MenuReason = 'escape' | 'tab' | 'outside' | 'resize';
-
   /** A row menu: the row it belongs to, the button it returns to, and a pointer's point. */
   interface RowMenu {
     windowId: string;
@@ -202,18 +200,8 @@
     return groups.find((group) => group.roomId === roomId);
   }
 
-  function closeViewMenu(reason: MenuReason): void {
+  function closeViewMenu(): void {
     isViewMenuOpen = false;
-    if (reason === 'escape') {
-      viewButton?.focus();
-    }
-  }
-
-  /** Closes the view menu, gives focus back to its button, then carries out the choice. */
-  function chooseFromViewMenu(action: () => void): void {
-    isViewMenuOpen = false;
-    viewButton?.focus();
-    action();
   }
 
   function openRoomMenu(roomId: string, event: MouseEvent): void {
@@ -234,14 +222,6 @@
     menuRoomId = null;
     menuAnchor = null;
     menuTrigger = undefined;
-  }
-
-  function handleRoomMenuClose(reason: MenuReason): void {
-    const trigger = menuTrigger;
-    closeRoomMenu();
-    if (reason === 'escape') {
-      trigger?.focus();
-    }
   }
 
   function rowButton(windowId: string): HTMLButtonElement | null {
@@ -331,15 +311,13 @@
     rowMenu = null;
   }
 
-  /** Closes the row menu, gives focus back to where it opened from, then acts. */
+  /** Acts on the row the menu is open on; the menu itself closes and returns focus. */
   function chooseFromRowMenu(action: (entry: WindowEntry) => void): void {
     const menu = rowMenu;
     const entry = menuEntry;
-    closeRowMenu();
     if (menu === null || entry === undefined) {
       return;
     }
-    menu.anchor.focus();
     action(entry);
     // A reordered list may move the focused row's node, which drops its focus.
     void tick().then(() => {
@@ -497,14 +475,9 @@
     };
   }
 
-  /** Closes the room menu, gives focus back to its button, then acts on the room. */
   function chooseFromRoomMenu(action: (roomId: string) => void): void {
-    const roomId = menuRoomId;
-    const trigger = menuTrigger;
-    closeRoomMenu();
-    trigger?.focus();
-    if (roomId !== null) {
-      action(roomId);
+    if (menuRoomId !== null) {
+      action(menuRoomId);
     }
   }
 </script>
@@ -701,7 +674,7 @@
     class="popup-menu__item"
     role="menuitemradio"
     aria-checked={!isCanvas}
-    on:click={() => chooseFromViewMenu(() => onChooseWorkMode('focus'))}
+    on:click={() => onChooseWorkMode('focus')}
   >
     <span class="popup-menu__icon">
       {#if !isCanvas}<Icon name="check" size="md" />{/if}
@@ -713,7 +686,7 @@
     class="popup-menu__item"
     role="menuitemradio"
     aria-checked={isCanvas}
-    on:click={() => chooseFromViewMenu(() => onChooseWorkMode('canvas'))}
+    on:click={() => onChooseWorkMode('canvas')}
   >
     <span class="popup-menu__icon">
       {#if isCanvas}<Icon name="check" size="md" />{/if}
@@ -726,7 +699,7 @@
     class="popup-menu__item"
     role="menuitem"
     disabled={!tileAvailability.ok}
-    on:click={() => chooseFromViewMenu(onTileWindows)}
+    on:click={onTileWindows}
   >
     <span class="popup-menu__label">{hints.tileWindows}</span>
     {#if !tileAvailability.ok}<span class="popup-menu__badge"
@@ -739,7 +712,7 @@
   isOpen={menuGroup !== undefined}
   anchor={menuAnchor}
   keepOpenWithin={menuTrigger}
-  onClose={handleRoomMenuClose}
+  onClose={closeRoomMenu}
 >
   {#if menuGroup !== undefined}
     <button

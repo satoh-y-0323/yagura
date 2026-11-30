@@ -120,7 +120,7 @@
   /** The room the room menu is open on, `null` while it is closed. */
   let menuRoomId: string | null = null;
   let menuAnchor: Rect | null = null;
-  /** The button that opened the menu, absent when a right-click did. */
+  /** The row's menu button, where focus returns, whether it or a right-click opened the menu. */
   let menuTrigger: HTMLElement | undefined;
 
   $: halt = room.halted;
@@ -269,10 +269,6 @@
     anchor: Rect,
     trigger: HTMLElement | undefined
   ): Promise<void> {
-    if (menuRoomId === roomId && trigger !== undefined && trigger === menuTrigger) {
-      closeRoomMenu();
-      return;
-    }
     // Opening a window does not always push a chat change, so whether the
     // room may be deleted is read again before the menu shows it.
     await onRefreshRooms();
@@ -290,16 +286,12 @@
   /** Ties the explanatory sentence to the item it explains. */
   const ROOM_MENU_NOTE_ID = 'room-menu-note';
 
-  function handleRoomMenuClose(reason: 'escape' | 'tab' | 'outside' | 'resize'): void {
-    const trigger = menuTrigger;
-    closeRoomMenu();
-    if (reason === 'escape') {
-      trigger?.focus();
-    }
-  }
-
   function openRoomMenuFromButton(roomId: string, event: MouseEvent): void {
     const trigger = event.currentTarget instanceof HTMLElement ? event.currentTarget : undefined;
+    if (menuRoomId === roomId && trigger !== undefined && trigger === menuTrigger) {
+      closeRoomMenu();
+      return;
+    }
     const rect = trigger?.getBoundingClientRect();
     const anchor: Rect =
       rect === undefined
@@ -311,14 +303,14 @@
   function openRoomMenuAtPointer(roomId: string, event: MouseEvent): void {
     event.preventDefault();
     const anchor: Rect = { left: event.clientX, top: event.clientY, width: 0, height: 0 };
-    void openRoomMenu(roomId, anchor, undefined);
+    const row = event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
+    const trigger = row?.querySelector<HTMLElement>('.room-row__more') ?? undefined;
+    void openRoomMenu(roomId, anchor, trigger);
   }
 
   function chooseRoomAction(action: (room: NamedChatRoom) => void): void {
-    const target = menuRoom;
-    closeRoomMenu();
-    if (target !== undefined) {
-      action(target);
+    if (menuRoom !== undefined) {
+      action(menuRoom);
     }
   }
 
@@ -516,7 +508,7 @@
     isOpen={menuRoom !== undefined}
     anchor={menuAnchor}
     keepOpenWithin={menuTrigger}
-    onClose={handleRoomMenuClose}
+    onClose={closeRoomMenu}
   >
     <button
       type="button"
@@ -883,12 +875,13 @@
     color: inherit;
     font-family: inherit;
     cursor: pointer;
-    visibility: hidden;
+    opacity: 0;
   }
 
+  /* Hidden by opacity, not visibility, so the button stays focusable and reveals itself on focus. */
   .room-row:is([data-selected='true'], [data-menu-open='true'], :hover, :focus-within)
     :global(.room-row__more) {
-    visibility: visible;
+    opacity: 1;
   }
 
   /* A tint of the row's own text colour, so it reads on the selected row too. */

@@ -2473,7 +2473,9 @@
     return {
       onBody: false,
       connected: element.isConnected,
-      rendered: element.getClientRects().length > 0,
+      // A control hidden by `visibility` still has boxes but cannot take focus.
+      rendered:
+        element.getClientRects().length > 0 && getComputedStyle(element).visibility !== 'hidden',
       disabled: element.matches(':disabled'),
       onWindowControl: element.closest('[data-window-control]') !== null,
     };
