@@ -8,7 +8,11 @@ import type { ActionId, KeyMap } from './key-binding';
 import type { KeyEventLike } from './key-chord';
 import type { KeyboardPlatform } from './keyboard-platform';
 import { isReloadKey } from './reload-keys';
-import { createShortcutDispatcher, type KeydownLike } from './shortcut-dispatcher';
+import {
+  createShortcutDispatcher,
+  type KeydownLike,
+  type TargetFacts,
+} from './shortcut-dispatcher';
 
 interface PressInit {
   key: string;
@@ -128,6 +132,16 @@ function harness(platform: KeyboardPlatform, bindings: KeyMap = new Map()): Harn
     platform,
     isTerminalInput: (): boolean => false,
     placeOf: (): unknown => null,
+    targetFactsOf: (): TargetFacts => ({
+      tagName: 'div',
+      role: null,
+      type: null,
+      inForm: false,
+      hasHref: false,
+      enterActs: false,
+      isTerminalInput: false,
+      isContentEditable: false,
+    }),
   });
   return {
     handle: (init: KeydownInit): CountedKeydown => {

@@ -675,6 +675,7 @@
 
       <textarea
         class="chat-input"
+        data-enter-acts
         rows="2"
         bind:this={inputElement}
         bind:value={draft}

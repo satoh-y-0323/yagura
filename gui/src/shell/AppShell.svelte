@@ -218,7 +218,11 @@
   import { hostKeyboardPlatform } from '../keymap/keyboard-platform';
   import { createKeymapStore } from '../keymap/keymap-store';
   import type { KeymapLoadStatus } from '../settings/keyboard-settings-model';
-  import { createShortcutDispatcher } from '../keymap/shortcut-dispatcher';
+  import {
+    createShortcutDispatcher,
+    ENTER_ACTS_ATTRIBUTE,
+    type TargetFacts,
+  } from '../keymap/shortcut-dispatcher';
   import { actionAvailability, type ActionVerdict } from '../keymap/action-availability';
   import type { ActionId } from '../keymap/key-binding';
   import {
@@ -2374,6 +2378,34 @@
     return target instanceof Element && target.matches(TERMINAL_INPUT_SELECTOR);
   }
 
+  const INERT_TARGET_FACTS: TargetFacts = {
+    tagName: '',
+    role: null,
+    type: null,
+    inForm: false,
+    hasHref: false,
+    enterActs: false,
+    isTerminalInput: false,
+    isContentEditable: false,
+  };
+
+  /** What a key's target is, for judging whether Enter or Space acts on it. */
+  function targetFactsOf(target: unknown): TargetFacts {
+    if (!(target instanceof Element)) {
+      return INERT_TARGET_FACTS;
+    }
+    return {
+      tagName: target.tagName.toLowerCase(),
+      role: target.getAttribute('role'),
+      type: target instanceof HTMLInputElement ? target.type : null,
+      inForm: target.closest('form') !== null,
+      hasHref: target.hasAttribute('href'),
+      enterActs: target.hasAttribute(ENTER_ACTS_ATTRIBUTE),
+      isTerminalInput: isTerminalInput(target),
+      isContentEditable: target instanceof HTMLElement && target.isContentEditable,
+    };
+  }
+
   function runFocusMove(move: ResolvedFocusMove): void {
     switch (move.kind) {
       case 'terminal':
@@ -2797,6 +2829,7 @@
     platform: keyboardPlatform,
     isTerminalInput,
     placeOf,
+    targetFactsOf,
   });
 
   $: pickerWindows = windowsInDisplayOrder(sidebarGroupsNow);

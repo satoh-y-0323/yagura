@@ -3,7 +3,8 @@
  * app sees, whether the key is a shortcut (stopped and run), input for the
  * terminal and the text fields (left untouched), or the rest of a press that
  * moved away from where it started (dropped), and records a new chord for the
- * Keyboard settings.
+ * Keyboard settings. One press of Enter or Space acts once: its held-down
+ * repeats are stopped when they go to an element the key acts on.
  */
 
 import type { ActionId, KeyMap } from './key-binding';
@@ -49,6 +50,103 @@ export interface ShortcutDispatcherDeps {
    * in the same place only when the values are `===`; the value is never read.
    */
   placeOf: (target: unknown) => unknown;
+  /** The facts of `target`; a target that is not an element gets facts no key acts on. */
+  targetFactsOf: (target: unknown) => TargetFacts;
+}
+
+/** What the shell reads from the element a key goes to. */
+export interface TargetFacts {
+  /** The lower-case tag name. */
+  tagName: string;
+  /** The `role` attribute, or null when there is none. */
+  role: string | null;
+  /** An input's lower-case `type`, or null for any other element. */
+  type: string | null;
+  /** Whether the element is inside a form. */
+  inForm: boolean;
+  /** Whether the element has an `href`. */
+  hasHref: boolean;
+  /** Whether the element carries {@link ENTER_ACTS_ATTRIBUTE}: a textarea that sends on Enter. */
+  enterActs: boolean;
+  /** Whether the element is the terminal's input. */
+  isTerminalInput: boolean;
+  isContentEditable: boolean;
+}
+
+/** The attribute that marks a textarea whose Enter without Shift sends instead of breaking the line. */
+export const ENTER_ACTS_ATTRIBUTE = 'data-enter-acts';
+
+// Roles whose Enter and Space both activate the element, as a button does.
+const ACTIVATING_ROLES: ReadonlySet<string> = new Set([
+  'button',
+  'switch',
+  'menuitem',
+  'menuitemradio',
+]);
+
+// Input types the browser clicks on Space; the button-like ones are clicked on Enter too.
+const BUTTON_INPUT_TYPES: ReadonlySet<string> = new Set(['button', 'submit', 'reset', 'image']);
+const TOGGLE_INPUT_TYPES: ReadonlySet<string> = new Set(['checkbox', 'radio']);
+
+// Fields whose Enter submits the form they are in (the HTML implicit submission).
+const IMPLICIT_SUBMIT_INPUT_TYPES: ReadonlySet<string> = new Set([
+  'text',
+  'search',
+  'url',
+  'tel',
+  'email',
+  'password',
+  'number',
+  'date',
+  'month',
+  'week',
+  'time',
+  'datetime-local',
+]);
+
+/**
+ * Whether `event` (Enter or Space with its modifiers) acts on an element with
+ * `facts`: clicks it, submits its form, follows its link, or sends its text.
+ * Any other key, and Enter or Space where it types or breaks a line, does not.
+ */
+export function isActionPress(facts: TargetFacts, event: KeyEventLike): boolean {
+  const key = keyNameOf(event);
+  const enter = key === 'Enter';
+  if ((!enter && key !== 'Space') || facts.isTerminalInput || facts.isContentEditable) {
+    return false;
+  }
+  if (facts.role !== null && ACTIVATING_ROLES.has(facts.role)) {
+    return true;
+  }
+  // A combobox's Enter picks an option, whatever element carries the role.
+  if (facts.role === 'combobox') {
+    return false;
+  }
+  switch (facts.tagName) {
+    case 'button':
+    case 'summary':
+      return true;
+    case 'a':
+      return enter && facts.hasHref;
+    case 'textarea':
+      // Shift+Enter is the marked textarea's line break; other modifiers still send.
+      return enter && facts.enterActs && !event.shiftKey;
+    case 'input':
+      return inputActs(facts, enter);
+    default:
+      return false;
+  }
+}
+
+function inputActs(facts: TargetFacts, enter: boolean): boolean {
+  const type = facts.type ?? '';
+  if (BUTTON_INPUT_TYPES.has(type)) {
+    return true;
+  }
+  if (TOGGLE_INPUT_TYPES.has(type)) {
+    return !enter || facts.inForm;
+  }
+  return enter && facts.inForm && IMPLICIT_SUBMIT_INPUT_TYPES.has(type);
 }
 
 /** The dispatcher, bound to its dependencies. */
@@ -114,6 +212,10 @@ function pressKeyOf(event: { code: string }): string | null {
  * default are stopped, nothing runs) until its keyup, a window blur, or a new
  * keydown of the same key that is not a repeat. A held focus-moving key may
  * follow the focus within the same place, but never into the terminal's input.
+ *
+ * A repeat of Enter or Space that {@link isActionPress} says acts on its target
+ * is stopped, even while a modal dialog is open; its keyup still goes through,
+ * so a button clicked on Space acts once when the key is released.
  */
 export function createShortcutDispatcher(deps: ShortcutDispatcherDeps): ShortcutDispatcher {
   let recording: ((chord: string | null) => void) | null = null;
@@ -199,6 +301,15 @@ export function createShortcutDispatcher(deps: ShortcutDispatcherDeps): Shortcut
   return {
     handleKeydown: (event) => {
       if (isMovedPress(event)) {
+        stop(event);
+        return;
+      }
+      // Stopping an input method key would break the conversion it is part of.
+      if (
+        event.repeat &&
+        !isImeKey(event) &&
+        isActionPress(deps.targetFactsOf(event.target), event)
+      ) {
         stop(event);
         return;
       }

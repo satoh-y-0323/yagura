@@ -6,9 +6,16 @@ import { describe, expect, it } from 'vitest';
 
 import { defaultKeysFor } from './default-keymap';
 import type { ActionId, KeyMap } from './key-binding';
+import type { KeyEventLike } from './key-chord';
 import type { KeyboardPlatform } from './keyboard-platform';
 import { bindingsOf, effectiveKeys } from './keymap-model';
-import { createShortcutDispatcher, type KeydownLike, type KeyupLike } from './shortcut-dispatcher';
+import {
+  createShortcutDispatcher,
+  isActionPress,
+  type KeydownLike,
+  type KeyupLike,
+  type TargetFacts,
+} from './shortcut-dispatcher';
 
 /** A key event whose preventDefault / stopPropagation calls are counted. */
 interface Counted {
@@ -108,7 +115,21 @@ interface Harness {
   /** Where each target sits; a target missing here is on the page (null). */
   places: Map<object, object>;
   terminalInputs: Set<object>;
+  /** What each target is; a target missing here is an element no key acts on. */
+  facts: Map<object, TargetFacts>;
 }
+
+/** The facts of an element on which neither Enter nor Space acts. */
+const INERT_FACTS: TargetFacts = {
+  tagName: 'div',
+  role: null,
+  type: null,
+  inForm: false,
+  hasHref: false,
+  enterActs: false,
+  isTerminalInput: false,
+  isContentEditable: false,
+};
 
 function harness(
   initial: KeyMap = WINDOWS_BINDINGS,
@@ -119,6 +140,7 @@ function harness(
   const runs: ActionId[] = [];
   const places = new Map<object, object>();
   const terminalInputs = new Set<object>();
+  const facts = new Map<object, TargetFacts>();
   const dispatcher = createShortcutDispatcher({
     bindings: (): KeyMap => bindings,
     isModalOpen: (): boolean => modal,
@@ -130,6 +152,10 @@ function harness(
       typeof target === 'object' && target !== null && terminalInputs.has(target),
     placeOf: (target: unknown): unknown =>
       typeof target === 'object' && target !== null ? (places.get(target) ?? null) : null,
+    targetFactsOf: (target: unknown): TargetFacts =>
+      typeof target === 'object' && target !== null
+        ? (facts.get(target) ?? INERT_FACTS)
+        : INERT_FACTS,
   });
   return {
     handle: (init: KeydownInit): CountedKeydown => {
@@ -155,6 +181,7 @@ function harness(
     },
     places,
     terminalInputs,
+    facts,
   };
 }
 
@@ -752,5 +779,257 @@ describe('recording while a dialog opens', () => {
     h.handle(CTRL_SHIFT_W);
 
     expect(h.runs).toHaveLength(1);
+  });
+});
+
+/** Facts for an element, from the inert defaults. */
+function factsOf(over: Partial<TargetFacts>): TargetFacts {
+  return { ...INERT_FACTS, ...over };
+}
+
+const ENTER_KEY: KeyEventLike = {
+  key: 'Enter',
+  code: 'Enter',
+  ctrlKey: false,
+  altKey: false,
+  shiftKey: false,
+  metaKey: false,
+};
+const SPACE_KEY: KeyEventLike = { ...ENTER_KEY, key: ' ', code: 'Space' };
+
+const BUTTON = factsOf({ tagName: 'button' });
+const MARKED_TEXTAREA = factsOf({ tagName: 'textarea', enterActs: true });
+const PLAIN_TEXTAREA = factsOf({ tagName: 'textarea' });
+const TEXT_INPUT_IN_FORM = factsOf({ tagName: 'input', type: 'text', inForm: true });
+const TERMINAL_FACTS = factsOf({ tagName: 'textarea', isTerminalInput: true });
+
+describe('isActionPress: which Enter and Space act on the element they go to', () => {
+  it.each<[string, TargetFacts]>([
+    ['button', BUTTON],
+    ['role button', factsOf({ role: 'button' })],
+    ['role switch', factsOf({ role: 'switch' })],
+    ['role menuitem', factsOf({ role: 'menuitem' })],
+    ['role menuitemradio', factsOf({ role: 'menuitemradio' })],
+    ['summary', factsOf({ tagName: 'summary' })],
+  ])('%s: Enter and Space both act', (_label, facts) => {
+    expect(isActionPress(facts, ENTER_KEY), 'Enter').toBe(true);
+    expect(isActionPress(facts, SPACE_KEY), 'Space').toBe(true);
+  });
+
+  it.each(['button', 'submit', 'checkbox', 'radio'])(
+    'input %s: Space acts in or out of a form, and Enter acts in a form',
+    (type) => {
+      for (const inForm of [true, false]) {
+        const facts = factsOf({ tagName: 'input', type, inForm });
+        expect(isActionPress(facts, SPACE_KEY), `Space, inForm ${String(inForm)}`).toBe(true);
+      }
+      const inForm = factsOf({ tagName: 'input', type, inForm: true });
+      expect(isActionPress(inForm, ENTER_KEY), 'Enter in a form').toBe(true);
+    }
+  );
+
+  it.each(['button', 'submit'])('input %s outside a form: Enter acts', (type) => {
+    expect(isActionPress(factsOf({ tagName: 'input', type }), ENTER_KEY)).toBe(true);
+  });
+
+  it.each(['checkbox', 'radio'])('input %s outside a form: Enter does not act', (type) => {
+    expect(isActionPress(factsOf({ tagName: 'input', type }), ENTER_KEY)).toBe(false);
+  });
+
+  it.each(['text', 'search', 'url', 'tel', 'email', 'password'])(
+    'input %s: Enter acts only in a form, and Space never acts',
+    (type) => {
+      const inForm = factsOf({ tagName: 'input', type, inForm: true });
+      const outside = factsOf({ tagName: 'input', type });
+      expect(isActionPress(inForm, ENTER_KEY), 'Enter in a form').toBe(true);
+      expect(isActionPress(outside, ENTER_KEY), 'Enter outside a form').toBe(false);
+      expect(isActionPress(inForm, SPACE_KEY), 'Space in a form').toBe(false);
+      expect(isActionPress(outside, SPACE_KEY), 'Space outside a form').toBe(false);
+    }
+  );
+
+  it('a link with an href: Enter acts, Space does not', () => {
+    const link = factsOf({ tagName: 'a', hasHref: true });
+    expect(isActionPress(link, ENTER_KEY)).toBe(true);
+    expect(isActionPress(link, SPACE_KEY)).toBe(false);
+  });
+
+  it('a textarea marked as sending on Enter: Enter and Ctrl/Alt/Meta+Enter act, Shift+Enter and Space do not', () => {
+    expect(isActionPress(MARKED_TEXTAREA, ENTER_KEY), 'Enter').toBe(true);
+    expect(isActionPress(MARKED_TEXTAREA, { ...ENTER_KEY, shiftKey: true }), 'Shift+Enter').toBe(
+      false
+    );
+    expect(isActionPress(MARKED_TEXTAREA, { ...ENTER_KEY, ctrlKey: true }), 'Ctrl+Enter').toBe(
+      true
+    );
+    expect(isActionPress(MARKED_TEXTAREA, { ...ENTER_KEY, altKey: true }), 'Alt+Enter').toBe(true);
+    expect(isActionPress(MARKED_TEXTAREA, { ...ENTER_KEY, metaKey: true }), 'Meta+Enter').toBe(
+      true
+    );
+    expect(isActionPress(MARKED_TEXTAREA, SPACE_KEY), 'Space').toBe(false);
+  });
+
+  it.each<[string, TargetFacts]>([
+    ['a textarea without the mark', PLAIN_TEXTAREA],
+    ['a textarea without the mark, in a form', factsOf({ tagName: 'textarea', inForm: true })],
+    ['select', factsOf({ tagName: 'select', inForm: true })],
+    ['the terminal input', TERMINAL_FACTS],
+    ['contenteditable', factsOf({ isContentEditable: true })],
+    [
+      'a combobox input outside a form',
+      factsOf({ tagName: 'input', type: 'text', role: 'combobox' }),
+    ],
+  ])('%s: neither Enter nor Space acts', (_label, facts) => {
+    expect(isActionPress(facts, ENTER_KEY), 'Enter').toBe(false);
+    expect(isActionPress(facts, SPACE_KEY), 'Space').toBe(false);
+  });
+
+  it('a button still acts on Enter with Shift or Ctrl, since only the marked textarea treats Shift+Enter as text', () => {
+    expect(isActionPress(BUTTON, { ...ENTER_KEY, shiftKey: true }), 'Shift+Enter').toBe(true);
+    expect(isActionPress(BUTTON, { ...ENTER_KEY, ctrlKey: true }), 'Ctrl+Enter').toBe(true);
+  });
+
+  it.each<[string, KeyEventLike]>([
+    ['a letter', { ...ENTER_KEY, key: 'a', code: 'KeyA' }],
+    ['Backspace', { ...ENTER_KEY, key: 'Backspace', code: 'Backspace' }],
+    ['Delete', { ...ENTER_KEY, key: 'Delete', code: 'Delete' }],
+    ['ArrowDown', { ...ENTER_KEY, key: 'ArrowDown', code: 'ArrowDown' }],
+    ['Tab', { ...ENTER_KEY, key: 'Tab', code: 'Tab' }],
+    ['Escape', { ...ENTER_KEY, key: 'Escape', code: 'Escape' }],
+  ])('%s acts on no element', (_label, key) => {
+    for (const facts of [
+      BUTTON,
+      factsOf({ role: 'switch' }),
+      factsOf({ tagName: 'input', type: 'checkbox', inForm: true }),
+      TEXT_INPUT_IN_FORM,
+      factsOf({ tagName: 'summary' }),
+      factsOf({ tagName: 'a', hasHref: true }),
+      MARKED_TEXTAREA,
+    ]) {
+      expect(isActionPress(facts, key), JSON.stringify(facts)).toBe(false);
+    }
+  });
+});
+
+describe.each<[string, boolean]>([
+  ['with no dialog open', false],
+  ['with a modal dialog open', true],
+])('a held Enter or Space on an element it acts on, %s', (_label, modal) => {
+  const ACTING = { name: 'acting element' };
+  const OTHER_ACTING = { name: 'another acting element' };
+  const INERT = { name: 'inert element' };
+
+  const ENTER: KeydownInit = { key: 'Enter', code: 'Enter', keyCode: 13 };
+  const ENTER_UP: KeyupInit = { key: 'Enter', code: 'Enter' };
+  const SPACE: KeydownInit = { key: ' ', code: 'Space', keyCode: 32 };
+  const SPACE_UP: KeyupInit = { key: ' ', code: 'Space' };
+
+  function setUp(bindings: KeyMap = WINDOWS_BINDINGS): Harness {
+    const h = harness(bindings);
+    h.setModal(modal);
+    h.facts.set(ACTING, BUTTON);
+    h.facts.set(OTHER_ACTING, BUTTON);
+    return h;
+  }
+
+  it('lets the first Enter through and stops every repeat of it', () => {
+    const h = setUp();
+    expectUntouched(h.handle({ ...ENTER, target: ACTING }), 'first keydown');
+    expectDropped(h.handle({ ...ENTER, target: ACTING, repeat: true }), 'repeat');
+    expectDropped(h.handle({ ...ENTER, target: ACTING, repeat: true }), 'next repeat');
+    expect(h.runs).toEqual([]);
+  });
+
+  it('runs an Enter bound to a shortcut once however long it is held', () => {
+    const h = setUp(new Map<string, ActionId>([['Enter', 'toggle-settings']]));
+    h.handle({ ...ENTER, target: ACTING });
+    expectDropped(h.handle({ ...ENTER, target: ACTING, repeat: true }), 'repeat');
+    expectDropped(h.handle({ ...ENTER, target: ACTING, repeat: true }), 'next repeat');
+    const expected: ActionId[] = modal ? [] : ['toggle-settings'];
+    expect(h.runs).toEqual(expected);
+  });
+
+  it('stops the repeats of Space but lets its keyup through, so the button acts once on release', () => {
+    const h = setUp();
+    expectUntouched(h.handle({ ...SPACE, target: ACTING }), 'first keydown');
+    expectDropped(h.handle({ ...SPACE, target: ACTING, repeat: true }), 'repeat');
+    expectDropped(h.handle({ ...SPACE, target: ACTING, repeat: true }), 'next repeat');
+    expectUntouched(h.release({ ...SPACE_UP, target: ACTING }), 'keyup');
+  });
+
+  it('stops a repeat with no press recorded, as when the press began in an input method commit', () => {
+    const h = setUp();
+    expectDropped(h.handle({ ...ENTER, target: ACTING, repeat: true }), 'repeat');
+    expectDropped(h.handle({ ...ENTER, target: ACTING, repeat: true }), 'next repeat');
+  });
+
+  it('leaves a repeat of an input method key alone, and stops one with Ctrl', () => {
+    const h = setUp();
+    expectUntouched(
+      h.handle({ ...ENTER, target: ACTING, repeat: true, isComposing: true }),
+      'composing'
+    );
+    expectUntouched(
+      h.handle({ ...ENTER, target: ACTING, repeat: true, keyCode: 229 }),
+      'keyCode 229'
+    );
+    expectUntouched(
+      h.handle({
+        ...ENTER,
+        target: ACTING,
+        repeat: true,
+        keyCode: 229,
+        metaKey: true,
+        isComposing: true,
+      }),
+      'composing with Meta'
+    );
+    expectDropped(
+      h.handle({ ...ENTER, target: ACTING, repeat: true, keyCode: 229, ctrlKey: true }),
+      'keyCode 229 with Ctrl'
+    );
+  });
+
+  it.each<[string, TargetFacts, KeydownInit]>([
+    [
+      'Enter in a textarea without the mark',
+      PLAIN_TEXTAREA,
+      { key: 'Enter', code: 'Enter', keyCode: 13 },
+    ],
+    ['Space in a one-line field', TEXT_INPUT_IN_FORM, { key: ' ', code: 'Space', keyCode: 32 }],
+    ['Enter in the terminal input', TERMINAL_FACTS, { key: 'Enter', code: 'Enter', keyCode: 13 }],
+    [
+      'Shift+Enter in the marked textarea',
+      MARKED_TEXTAREA,
+      { key: 'Enter', code: 'Enter', keyCode: 13, shiftKey: true },
+    ],
+  ])('lets every repeat of %s through', (_name, facts, init) => {
+    const h = setUp();
+    h.facts.set(INERT, facts);
+    expectUntouched(h.handle({ ...init, target: INERT }), 'first keydown');
+    expectUntouched(h.handle({ ...init, target: INERT, repeat: true }), 'repeat');
+    expectUntouched(h.handle({ ...init, target: INERT, repeat: true }), 'next repeat');
+  });
+
+  it('stops a repeat of the marked textarea with Ctrl+Enter', () => {
+    const h = setUp();
+    h.facts.set(INERT, MARKED_TEXTAREA);
+    const ctrlEnter: KeydownInit = { ...ENTER, ctrlKey: true, target: INERT };
+    expectUntouched(h.handle(ctrlEnter), 'first keydown');
+    expectDropped(h.handle({ ...ctrlEnter, repeat: true }), 'repeat');
+  });
+
+  it('judges a moved press first: a repeat that moved to another acting element drops the press and its keyup', () => {
+    const h = setUp();
+    h.handle({ ...ENTER, target: ACTING });
+    expectDropped(h.handle({ ...ENTER, target: OTHER_ACTING, repeat: true }), 'repeat moved');
+    expectDropped(h.release({ ...ENTER_UP, target: OTHER_ACTING }), 'keyup of the dropped press');
+  });
+
+  it('does not make a stopped repeat a dropped press, so its keyup goes through', () => {
+    const h = setUp();
+    h.handle({ ...ENTER, target: ACTING });
+    expectDropped(h.handle({ ...ENTER, target: ACTING, repeat: true }), 'repeat');
+    expectUntouched(h.release({ ...ENTER_UP, target: ACTING }), 'keyup');
   });
 });
