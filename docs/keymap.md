@@ -56,6 +56,11 @@ key does nothing more until you release it or press it again. The arrow keys, `T
 `PageUp` and `PageDown` keep moving focus while you hold them, but stop when a dialog opens, closes
 or moves on to the next request, and never carry on into a window's program.
 
+A held `Enter` or `Space` acts only once per press where it starts something: on a button, a
+switch, a menu item, a row in the sidebar or in Chat's room list, and in a field whose `Enter` sends
+(the one-line fields of New window and Rename, and `Enter` in Chat's input). Letters, `Backspace`, the arrow
+keys, a line break (`Shift+Enter`) and the keys you type into a window's program repeat as before.
+
 ### Moving Between the Sidebar and a Window
 
 `toggle-sidebar-focus` moves keyboard focus into the sidebar, onto the row of the current window
@@ -149,6 +154,22 @@ list in Chat), and an `Esc` typed inside a window still goes to the program runn
   rename), focus goes to that window while it is still the current one. Failing that, focus goes to
   the panel you were in, then in Focus to the card of a window that ended if one is shown, then to
   the current window if it is still the one you were on, else to the start of the sidebar.
+- When you choose an item in a menu, the menu closes and focus goes back to the button that opened
+  it before the item acts: the **⋯** of a Chat room when you opened the room's menu with a
+  right-click, and the sidebar row when you opened its menu with a right-click, `Shift+F10` or the
+  context menu key. An item that opens a dialog then follows the previous point once the dialog
+  closes. The menu you open by right-clicking in a window's terminal gives focus back to the
+  terminal.
+- When the daemon refuses what you sent from New window or Rename, or **Custom command** is left
+  empty, the dialog stays open, focus moves to the field the reason is about, and the reason is
+  read out. A reason that belongs to no
+  field leaves focus where it was. While the dialog is sending, its fields stay usable and only
+  **Open** or **Rename** shows that it cannot be pressed.
+- New window opens on the launch profile of the last window you opened from it if that profile can
+  be used, else on the first profile in the list that can be used, else on **Custom command**. Right after
+  it opens, yagura reads the profiles again; if you have not changed anything in the dialog or sent
+  it yet, it picks again by the same rule from the list it read, and focus follows the new choice
+  when it was on the previous one.
 - A window an AI or another client opens joins the canvas behind your windows and does not become
   the current window, so keys you type, and shortcuts such as closing the current window, keep going
   to the window you were on. A window whose program exits by itself does not take focus either. A
