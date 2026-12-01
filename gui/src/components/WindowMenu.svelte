@@ -1,3 +1,7 @@
+<script context="module" lang="ts">
+  let instanceCount = 0;
+</script>
+
 <script lang="ts">
   import type { ThemeOption } from '../theme/window-theme-options';
   import { menus, themes } from '../ui-messages';
@@ -17,6 +21,10 @@
   export let onMove: ((direction: 'up' | 'down') => void) | undefined = undefined;
   export let canMoveUp = false;
   export let canMoveDown = false;
+
+  const instance = ++instanceCount;
+  const firstId = `window-menu-${instance}-first`;
+  const lastId = `window-menu-${instance}-last`;
 
   $: anchorRect = isOpen && anchor ? (at ?? anchor.getBoundingClientRect()) : null;
 </script>
@@ -56,19 +64,27 @@
       type="button"
       class="popup-menu__item"
       role="menuitem"
-      disabled={!canMoveUp}
+      aria-disabled={canMoveUp ? undefined : 'true'}
+      aria-describedby={canMoveUp ? undefined : firstId}
       on:click={() => move('up')}
     >
       <span class="popup-menu__label">{menus.moveUp}</span>
+      {#if !canMoveUp}<span id={firstId} class="popup-menu__badge" aria-hidden="true"
+          >{menus.alreadyFirst}</span
+        >{/if}
     </button>
     <button
       type="button"
       class="popup-menu__item"
       role="menuitem"
-      disabled={!canMoveDown}
+      aria-disabled={canMoveDown ? undefined : 'true'}
+      aria-describedby={canMoveDown ? undefined : lastId}
       on:click={() => move('down')}
     >
       <span class="popup-menu__label">{menus.moveDown}</span>
+      {#if !canMoveDown}<span id={lastId} class="popup-menu__badge" aria-hidden="true"
+          >{menus.alreadyLast}</span
+        >{/if}
     </button>
   {/if}
 </PopupMenu>

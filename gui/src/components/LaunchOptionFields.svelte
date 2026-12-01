@@ -62,7 +62,8 @@
         list={listPrefix + axis.key}
         value={limit === null ? valueOf(axis.key, modelValue, effortValue) : ''}
         on:input={(event) => reportText(axis.key, event)}
-        disabled={limit !== null}
+        readonly={limit !== null}
+        aria-describedby={limit === null ? undefined : `${listPrefix}${axis.key}-limit`}
         spellcheck="false"
       />
       <datalist id={listPrefix + axis.key}>
@@ -71,7 +72,7 @@
         {/each}
       </datalist>
       {#if limit !== null}
-        <span class="launch-option-limit">
+        <span id="{listPrefix}{axis.key}-limit" class="launch-option-limit">
           {limit.reason}
           {#if limit.guidance !== null}{limit.guidance.text}{/if}
         </span>
@@ -90,10 +91,5 @@
     font-size: var(--font-size-xs);
     color: var(--color-text-secondary);
     overflow-wrap: anywhere;
-  }
-
-  .dialog-input:disabled {
-    opacity: 0.6;
-    cursor: not-allowed;
   }
 </style>

@@ -13,7 +13,8 @@
    *
    * With `disabledReason` the button cannot act now but stays focusable
    * (`aria-disabled`, not `disabled`): the reason is tied to it by
-   * `aria-describedby`, and a press never reaches the caller's `click` handler.
+   * `aria-describedby`, and the document's guard (`unavailable-guard`) keeps a
+   * press from reaching the caller's `click` handler.
    *
    * With `toggletip` a press opens (and the next press closes) a chip with that
    * text, drawn as visible text rather than a hover tooltip.
@@ -37,7 +38,6 @@
   interface $$Props extends ButtonStateAttributes {
     label: UiText | DisplayLine;
     hint?: UiText | DisplayLine | undefined;
-    disabled?: boolean;
     disabledReason?: UiText | DisplayLine | undefined;
     toggletip?: UiText | DisplayLine | undefined;
     element?: HTMLButtonElement | undefined;
@@ -46,8 +46,7 @@
 
   export let label: UiText | DisplayLine;
   export let hint: UiText | DisplayLine | undefined = undefined;
-  export let disabled = false;
-  /** Why the button cannot act now; set it instead of `disabled` to keep focus and say why. */
+  /** Why the button cannot act now; the button keeps its focus and says why. */
   export let disabledReason: UiText | DisplayLine | undefined = undefined;
   /** Text of a press-to-open chip; replaces the hover tooltip. */
   export let toggletip: UiText | DisplayLine | undefined = undefined;
@@ -70,15 +69,6 @@
     toggletip !== undefined
       ? { text: toggletip, mode: 'toggle' as const }
       : { text: disabledReason ?? hint ?? label, announcedElsewhere: true };
-
-  // Runs in the capture phase, before the forwarded `click` and before any
-  // ancestor listener, so a press on an unavailable button reaches no caller.
-  function swallowWhenUnavailable(event: MouseEvent): void {
-    if (disabledReason !== undefined) {
-      event.stopImmediatePropagation();
-      event.preventDefault();
-    }
-  }
 </script>
 
 <!-- eslint-disable-next-line no-restricted-syntax -- the one place a button carries aria-label itself -->
@@ -90,9 +80,7 @@
   aria-label={label}
   aria-disabled={disabledReason === undefined ? undefined : 'true'}
   aria-describedby={describedBy}
-  {disabled}
   use:tooltip={tooltipOptions}
-  on:click|capture={swallowWhenUnavailable}
   on:click
 >
   <slot />

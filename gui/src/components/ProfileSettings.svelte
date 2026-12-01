@@ -71,7 +71,7 @@
             checked={row.enabled}
             label={settings.profileSwitchLabel(row.displayName)}
             text={row.enabled ? settings.profileEnabled : settings.profileDisabled}
-            disabled={savingProfileId === row.id}
+            unavailableReason={savingProfileId === row.id ? settings.saving : null}
             onToggle={() => onSetEnabled(row, !row.enabled)}
           />
         </div>

@@ -644,6 +644,7 @@ export const messagesEn = {
     restoreNoteExecution: 'Running state and unsaved output are not restored.',
     restoreNoteUnselected:
       "Windows you don't restore now won't be offered again after the daemon's next restart.",
+    restoreChooseFirst: 'Choose at least one window',
 
     // Why the interrupt button is disabled. The two reasons are
     // separate facts -- nothing is left to interrupt, versus nothing is known
@@ -767,6 +768,10 @@ export const messagesEn = {
     sectionLabel: 'This window',
     copy: 'Copy',
     paste: 'Paste',
+    // Why a menu item cannot act now.
+    alreadyFirst: 'Already first in its room',
+    alreadyLast: 'Already last in its room',
+    copyNeedsSelection: 'Select text to copy',
   },
 
   /**
@@ -783,6 +788,9 @@ export const messagesEn = {
     inputPlaceholder: 'Write to the room. Type @ to pick a participant.',
     sendButton: 'Send',
     broadcastButton: 'To everyone',
+    /** Why Send and To everyone cannot act: the box is empty, or a post is on its way. */
+    writeFirst: 'Write a message first',
+    sending: 'Sending…',
     sendHint: 'Enter sends, Shift+Enter adds a line',
     haltedHint: 'Your message clears the halt',
     broadcastMarker: 'To everyone',
@@ -864,6 +872,11 @@ export const messagesEn = {
     assignOwnerFailed: 'Could not assign that window as the owner. It may have closed.',
     applyAssignmentButton: 'Apply',
     clearAssignmentButton: 'Reset to default',
+    // Why a Board button cannot act now.
+    applyNeedsProfile: 'Choose a profile first',
+    nothingToReset: 'This task already uses its default',
+    nothingToDiscard: 'No assignment changes to discard',
+    noPlanChosen: 'Choose a plan first',
     deletePlanButton: 'Delete plan',
     deletePlanConfirmTitle: (title: DisplayLine): string => `Delete the plan “${title}”?`,
     deletePlanConfirmMessage:
@@ -950,6 +963,7 @@ export const messagesEn = {
     discardModelAliasesButton: 'Discard',
     refreshModelChoicesLabel: 'Refresh the model list',
     resetToShippedLabel: 'Reset to the shipped value',
+    alreadyShippedValue: 'Already the shipped value',
     modelForAliasLabel: (alias: DisplayLine): string => `Model for ${alias}`,
   },
 
@@ -1061,6 +1075,11 @@ export const messagesEn = {
     profileAddArgument: 'Add argument',
     profileSaveCommand: 'Save',
     profileDiscardCommand: 'Discard',
+    // Why a Settings control cannot act now. `saving` stands for every wait on a save.
+    saving: 'Saving…',
+    noChangesToSave: 'No changes to save',
+    noChangesToDiscard: 'No changes to discard',
+    argumentEmpty: 'Fill in or remove the empty argument',
     profileResetCommand: (shipped: DisplayLine): string => `Reset to shipped (${shipped})`,
     profileCommandFailed: (reason: DisplayLine): string => `Could not save the command: ${reason}`,
     profileAliasesHeading: 'Model aliases',
@@ -1157,6 +1176,7 @@ export const messagesEn = {
     integrationRegisterButton: 'Register',
     integrationUpdateButton: 'Update',
     integrationRemoveButton: 'Remove',
+    integrationBusy: 'Wait until the current change finishes',
     integrationTomlSetNote: (
       file: DisplayLine,
       table: readonly DisplayLine[],
@@ -1199,6 +1219,8 @@ export const messagesEn = {
     keyboardChange: 'Change',
     keyboardReset: 'Reset',
     keyboardRemove: 'Remove',
+    keyboardAlreadyDefault: 'Already the default key',
+    keyboardNoKey: 'No key to remove',
     keyboardNotAssigned: 'Not assigned',
     keyboardChangedMark: 'Changed',
     keyboardRecording: 'Press the keys…  Esc to cancel',
@@ -1273,6 +1295,8 @@ export const messagesEn = {
     focusMode: 'Focus',
     canvasMode: 'Canvas',
     canvasOnly: 'Canvas only',
+    allMinimized: 'All minimized',
+    noneMinimized: 'None minimized',
     newWindow: 'New window',
     goToWindow: 'Go to window…',
     roomActions: 'Room actions',

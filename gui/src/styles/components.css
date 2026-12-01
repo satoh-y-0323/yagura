@@ -13,9 +13,7 @@
 
 /* Buttons come in four kinds: primary, secondary, ghost and danger. Hover and
    press layer a tint over whatever fill the kind has, so each state looks
-   different from the others. A button that cannot act is either `:disabled` or
-   `aria-disabled="true"` (focusable, with its reason tied by aria-describedby);
-   both look the same. */
+   different from the others. */
 .btn {
   min-height: var(--button-height);
   padding: 0 var(--space-3);
@@ -31,12 +29,42 @@
     scale var(--dur-fast) var(--ease-out);
 }
 
-.btn:disabled,
-.btn[aria-disabled='true'],
-.window-controls__button:disabled,
-.window-controls__button[aria-disabled='true'] {
-  opacity: 0.5;
+/* A control that cannot act right now keeps its focus and its reason
+   (`aria-disabled`, not `disabled`); these rules draw every such button,
+   switch and menu item. A framed button also turns its frame dashed, so the
+   state is told by shape and not by faintness alone. A menu item fades only
+   its label and icon: the reason beside them stays readable. */
+button[aria-disabled='true'],
+[role^='menuitem'][aria-disabled='true'] {
   cursor: not-allowed;
+}
+
+button[aria-disabled='true']:not([role^='menuitem']),
+[role^='menuitem'][aria-disabled='true'] > :not(.popup-menu__badge) {
+  opacity: 0.48;
+}
+
+.btn-primary[aria-disabled='true'],
+.btn-secondary[aria-disabled='true'] {
+  border-style: dashed;
+}
+
+/* The primary fill hides a transparent frame; its own text colour draws the dashes. */
+.btn-primary[aria-disabled='true'] {
+  border-color: currentColor;
+}
+
+/* Important: each component sets its own colours with a more specific selector. */
+@media (forced-colors: active) {
+  button[aria-disabled='true'],
+  [role^='menuitem'][aria-disabled='true'] {
+    color: GrayText !important;
+  }
+
+  .btn-primary[aria-disabled='true'],
+  .btn-secondary[aria-disabled='true'] {
+    border-color: GrayText !important;
+  }
 }
 
 .btn-primary {
@@ -58,18 +86,18 @@
   color: var(--on-danger);
 }
 
-.btn:hover:not(:disabled):not([aria-disabled='true']),
-.window-controls__button:hover:not(:disabled):not([aria-disabled='true']) {
+.btn:hover:not([aria-disabled='true']),
+.window-controls__button:hover:not([aria-disabled='true']) {
   background-image: linear-gradient(var(--bg-hover), var(--bg-hover));
 }
 
-.btn:active:not(:disabled):not([aria-disabled='true']),
-.window-controls__button:active:not(:disabled):not([aria-disabled='true']) {
+.btn:active:not([aria-disabled='true']),
+.window-controls__button:active:not([aria-disabled='true']) {
   background-image: linear-gradient(var(--bg-pressed), var(--bg-pressed));
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .btn:active:not(:disabled):not([aria-disabled='true']) {
+  .btn:active:not([aria-disabled='true']) {
     scale: 0.97;
   }
 }
@@ -144,6 +172,12 @@
   outline-offset: 1px;
 }
 
+/* A field that cannot be edited now keeps its focus; its reason is tied by aria-describedby. */
+.dialog-input[readonly] {
+  background-color: var(--bg-raised);
+  color: var(--fg-muted);
+}
+
 .dialog-input[aria-invalid='true'] {
   border-color: var(--danger);
 }
@@ -184,7 +218,7 @@
   transition: background-color var(--dur-fast) var(--ease-out);
 }
 
-.window-controls__button:hover:not(:disabled):not([aria-disabled='true']) {
+.window-controls__button:hover:not([aria-disabled='true']) {
   color: var(--fg-default);
 }
 

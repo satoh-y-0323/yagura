@@ -24,8 +24,9 @@
     type ChoicesFailure,
     type ModelChoicesEntry,
   } from '../profile/model-aliases-model';
-  import { plans } from '../ui-messages';
+  import { plans, settings } from '../ui-messages';
   import IconButton from './IconButton.svelte';
+  import { tooltip } from './tooltip';
 
   /** The launch profiles the daemon offers, as the shell last read them. */
   export let profileOptions: ProfileOption[];
@@ -42,6 +43,9 @@
    * when the id is the same as last time.
    */
   export let requestedProfile: { id: string; seq: number } | null = null;
+
+  const SAVE_BLOCK_ID = 'model-aliases-save-block';
+  const DISCARD_BLOCK_ID = 'model-aliases-discard-block';
 
   let selectedId = '';
   let shownRequestSeq = 0;
@@ -242,7 +246,7 @@
               <IconButton
                 class="model-aliases__icon"
                 label={plans.resetToShippedLabel}
-                disabled={!row.edited}
+                disabledReason={row.edited ? undefined : plans.alreadyShippedValue}
                 on:click={() => resetRow(row.alias)}
               >
                 <svg viewBox="0 0 24 24" aria-hidden="true"
@@ -258,12 +262,28 @@
   </div>
 
   <div class="model-aliases__actions">
-    <button type="button" class="btn btn-secondary" disabled={!dirty} on:click={discard}
-      >{plans.discardModelAliasesButton}</button
+    <button
+      type="button"
+      class="btn btn-secondary"
+      aria-disabled={dirty ? undefined : 'true'}
+      aria-describedby={dirty ? undefined : DISCARD_BLOCK_ID}
+      use:tooltip={dirty
+        ? undefined
+        : { text: settings.noChangesToDiscard, announcedElsewhere: true }}
+      on:click={discard}>{plans.discardModelAliasesButton}</button
     >
-    <button type="button" class="btn btn-primary" disabled={!dirty} on:click={save}
-      >{plans.saveModelAliasesButton}</button
+    <button
+      type="button"
+      class="btn btn-primary"
+      aria-disabled={dirty ? undefined : 'true'}
+      aria-describedby={dirty ? undefined : SAVE_BLOCK_ID}
+      use:tooltip={dirty ? undefined : { text: settings.noChangesToSave, announcedElsewhere: true }}
+      on:click={save}>{plans.saveModelAliasesButton}</button
     >
+    {#if !dirty}
+      <span id={DISCARD_BLOCK_ID} hidden>{settings.noChangesToDiscard}</span>
+      <span id={SAVE_BLOCK_ID} hidden>{settings.noChangesToSave}</span>
+    {/if}
   </div>
 </div>
 
@@ -328,11 +348,6 @@
     background: none;
     color: var(--color-text-primary);
     cursor: pointer;
-  }
-
-  :global(.model-aliases__icon:disabled) {
-    opacity: 0.4;
-    cursor: not-allowed;
   }
 
   :global(.model-aliases__icon) svg {

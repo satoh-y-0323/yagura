@@ -5,8 +5,9 @@
 <script lang="ts">
   /**
    * The launch profiles as one radio per row, then the Custom command row. A
-   * profile that cannot be chosen is disabled and says why in visible text. It
-   * holds no state of its own; a choice is reported through the callback.
+   * profile that cannot be chosen says why in visible text and is disabled,
+   * unless it is the chosen one: that one keeps its focus (`aria-disabled`).
+   * It holds no state of its own; a choice is reported through the callback.
    */
   import type { UiText } from '../display/ui-text';
   import { profileChoices, unavailableText } from '../profile/launch-profile-choices';
@@ -37,12 +38,14 @@
 <fieldset class="profile-choice-list" bind:this={fieldset}>
   <legend class="dialog-label profile-choice-list__legend">{forms.profileLegend}</legend>
   <div class="profile-choice-list__rows">
-    {#each profileChoices(profileOptions, profileValue) as choice (choice.id)}
+    {#each profileChoices(profileOptions, profileValue) as choice, index (choice.id)}
       {@const why = unavailableText(
         choice.unavailableKind,
         choice.reason,
         forms.profileUnavailableShort
       )}
+      {@const isChosen = choice.id === profileValue}
+      {@const whyId = `${groupName}-why-${index}`}
       <label
         class="profile-choice"
         class:is-selected={choice.id === profileValue}
@@ -52,13 +55,15 @@
           type="radio"
           name={groupName}
           value={choice.id}
-          checked={choice.id === profileValue}
-          disabled={!choice.available}
+          checked={isChosen}
+          disabled={!choice.available && !isChosen}
+          aria-disabled={!choice.available && isChosen ? 'true' : undefined}
+          aria-describedby={why === null ? undefined : whyId}
           on:change={() => onProfileChange(choice.id)}
         />
         <span class="profile-choice__name">{choice.displayName}</span>
         {#if why !== null}
-          <span class="profile-choice__why">
+          <span id={whyId} class="profile-choice__why">
             <Icon name="triangle-exclamation-point" size="sm" />
             {why}
           </span>

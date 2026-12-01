@@ -1,3 +1,7 @@
+<script context="module" lang="ts">
+  let instanceCount = 0;
+</script>
+
 <script lang="ts">
   /**
    * One profile's details inside its Profiles-tab row: every value in use
@@ -10,6 +14,7 @@
   import { settings } from '../ui-messages';
   import Icon from './Icon.svelte';
   import IconButton from './IconButton.svelte';
+  import { tooltip } from './tooltip';
 
   export let detail: ProfileDetail | null;
   export let failure: UiText | null;
@@ -24,6 +29,11 @@
   let savedKey = '';
   let showEnvironment = false;
 
+  const idPrefix = `profile-detail-${++instanceCount}`;
+  const savingId = `${idPrefix}-saving`;
+  const saveBlockId = `${idPrefix}-save-block`;
+  const discardBlockId = `${idPrefix}-discard-block`;
+
   // A new saved argv (a save, a reset, a fresh read) replaces the edits.
   $: if (detail !== null && detail.command.argv.join('\u0000') !== savedKey) {
     savedKey = detail.command.argv.join('\u0000');
@@ -32,6 +42,18 @@
   $: sections = detail === null ? null : detailSections(detail);
   $: saved = detail?.command.argv ?? [];
   $: shippedCommand = detail?.command.displayShipped ?? null;
+  $: saveBlock = isSavingCommand
+    ? settings.saving
+    : !isCommandDirty(edited, saved)
+      ? settings.noChangesToSave
+      : !canSaveCommand(edited, saved)
+        ? settings.argumentEmpty
+        : null;
+  $: discardBlock = isSavingCommand
+    ? settings.saving
+    : !isCommandDirty(edited, saved)
+      ? settings.noChangesToDiscard
+      : null;
 
   function updateArgument(index: number, value: string): void {
     edited = edited.map((item, at) => (at === index ? value : item));
@@ -67,7 +89,8 @@
               class="profile-detail__input"
               value={argument}
               aria-label={settings.profileArgumentLabel(index)}
-              disabled={isSavingCommand}
+              aria-describedby={isSavingCommand ? savingId : undefined}
+              readonly={isSavingCommand}
               spellcheck="false"
               on:input={(event) => updateArgument(index, event.currentTarget.value)}
             />
@@ -75,7 +98,7 @@
               <IconButton
                 class="profile-detail__remove"
                 label={settings.profileRemoveArgument(index)}
-                disabled={isSavingCommand}
+                disabledReason={isSavingCommand ? settings.saving : undefined}
                 on:click={() => removeArgument(index)}><Icon name="x" /></IconButton
               >
             {/if}
@@ -86,28 +109,53 @@
         <button
           type="button"
           class="btn btn-secondary"
-          disabled={isSavingCommand}
+          aria-disabled={isSavingCommand ? 'true' : undefined}
+          aria-describedby={isSavingCommand ? savingId : undefined}
+          use:tooltip={isSavingCommand
+            ? { text: settings.saving, announcedElsewhere: true }
+            : undefined}
           on:click={() => (edited = [...edited, ''])}>{settings.profileAddArgument}</button
         >
         <button
           type="button"
           class="btn btn-primary"
-          disabled={isSavingCommand || !canSaveCommand(edited, saved)}
+          aria-disabled={saveBlock === null ? undefined : 'true'}
+          aria-describedby={saveBlock === null ? undefined : saveBlockId}
+          use:tooltip={saveBlock === null
+            ? undefined
+            : { text: saveBlock, announcedElsewhere: true }}
           on:click={() => onSaveCommand([...edited])}>{settings.profileSaveCommand}</button
         >
         <button
           type="button"
           class="btn btn-secondary"
-          disabled={isSavingCommand || !isCommandDirty(edited, saved)}
+          aria-disabled={discardBlock === null ? undefined : 'true'}
+          aria-describedby={discardBlock === null ? undefined : discardBlockId}
+          use:tooltip={discardBlock === null
+            ? undefined
+            : { text: discardBlock, announcedElsewhere: true }}
           on:click={() => (edited = [...saved])}>{settings.profileDiscardCommand}</button
         >
         {#if detail.command.changed && shippedCommand !== null}
           <button
             type="button"
             class="profile-detail__link"
-            disabled={isSavingCommand}
+            aria-disabled={isSavingCommand ? 'true' : undefined}
+            aria-describedby={isSavingCommand ? savingId : undefined}
+            use:tooltip={isSavingCommand
+              ? { text: settings.saving, announcedElsewhere: true }
+              : undefined}
             on:click={onResetCommand}>{settings.profileResetCommand(shippedCommand)}</button
           >
+        {/if}
+        {#if isSavingCommand}
+          <span id={savingId} hidden>{settings.saving}</span>
+        {/if}
+        {#if saveBlock !== null}
+          <span id={saveBlockId} hidden>{saveBlock}</span>
+        {/if}
+        {#if discardBlock !== null}
+          <span id={discardBlockId} hidden>{discardBlock}</span>
         {/if}
       </div>
       {#if commandFailure !== null}
@@ -259,11 +307,6 @@
     padding: 0;
     color: var(--color-primary);
     cursor: pointer;
-  }
-
-  .profile-detail__link:disabled {
-    opacity: 0.6;
-    cursor: not-allowed;
   }
 
   .profile-detail__args {

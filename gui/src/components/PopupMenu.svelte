@@ -13,6 +13,10 @@
    * children, optionally laid out as `popup-menu__icon`, `popup-menu__label`
    * and `popup-menu__badge`; a `<select>` is reachable like an item.
    *
+   * An item that cannot act carries `aria-disabled="true"` and stays a stop for
+   * the arrows and the pointer, so its reason can be read; the document's guard
+   * (`unavailable-guard`) stops a press on it, and the menu stays open.
+   *
    * Choosing a usable item gives focus back to `keepOpenWithin`, runs the item's
    * handler, then calls `onClose('choose')`, so callers neither close nor return
    * focus themselves. That order relies on items using an element listener
@@ -25,6 +29,7 @@
   import { handleMenuKey, type MenuEntry } from './menu-navigation';
   import { placeMenu, type Rect } from './menu-position';
   import { overlayPortal } from './overlay-host';
+  import { isUnavailableTarget } from './unavailable-guard';
 
   const ITEM = '[role="menuitem"], [role="menuitemradio"]';
   const NAVIGABLE = `${ITEM}, [role="separator"], hr, select`;
@@ -84,15 +89,11 @@
   }
 
   function describeEntry(element: HTMLElement): MenuEntry {
-    const isDisabled =
-      element.getAttribute('aria-disabled') === 'true' ||
-      (element instanceof HTMLButtonElement && element.disabled);
     if (element instanceof HTMLSelectElement) {
-      return { role: 'menuitem', disabled: element.disabled };
+      return { role: 'menuitem' };
     }
     return {
       role: element instanceof HTMLHRElement ? 'separator' : element.getAttribute('role'),
-      disabled: isDisabled,
     };
   }
 
@@ -131,7 +132,7 @@
 
   function chosenItem(event: MouseEvent): HTMLElement | null {
     const item = event.target instanceof Element ? event.target.closest(ITEM) : null;
-    return item instanceof HTMLElement && !describeEntry(item).disabled ? item : null;
+    return item instanceof HTMLElement && !isUnavailableTarget(item) ? item : null;
   }
 
   // Capture runs before the item's handler, so an action that opens a dialog
@@ -159,7 +160,7 @@
   // Hover and keyboard focus are one highlight: pointing at an item focuses it.
   function handlePointerOver(event: PointerEvent): void {
     const item = event.target instanceof Element ? event.target.closest(ITEM) : null;
-    if (item instanceof HTMLElement && !describeEntry(item).disabled) {
+    if (item instanceof HTMLElement) {
       item.focus({ preventScroll: true });
     }
   }
@@ -250,11 +251,6 @@
   .popup-menu :global(.popup-menu__item:focus-visible) {
     outline: var(--line-width-strong) solid var(--ring);
     outline-offset: -2px;
-  }
-
-  .popup-menu :global(.popup-menu__item:disabled) {
-    opacity: 0.5;
-    cursor: not-allowed;
   }
 
   .popup-menu :global(.popup-menu__divider) {

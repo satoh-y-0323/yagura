@@ -30,6 +30,7 @@
   import { modalPlaceOf } from '../components/modal-place';
   import { bodyEscapePanel } from '../components/panel-focus';
   import { pointerDrag, type PointerDragOptions } from '../components/pointer-drag';
+  import { installUnavailableGuard } from '../components/unavailable-guard';
   import {
     anyNeedsUser,
     applyChatChangedToRooms,
@@ -915,6 +916,9 @@
   // Reports live layout changes back to the daemon: one
   // subscription for the whole application, mirroring `layout`
   // just below in wiring straight to the registry.
+  // The one stop for presses on controls that cannot act; each keeps its focus and its reason.
+  const removeUnavailableGuard = installUnavailableGuard(document);
+
   const stopLayoutSync = startLayoutSync(registry, (windowId, layoutJson) => {
     void invokeUpdateWindowLayout(windowId, layoutJson).catch((error) => {
       console.error('failed to report window layout:', error);
@@ -3001,6 +3005,7 @@
   }
 
   onDestroy(() => {
+    removeUnavailableGuard();
     unsubscribeListObservation();
     unsubscribeArrivals();
     unbindAppPalette();

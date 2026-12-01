@@ -118,6 +118,24 @@ const NO_TITLE_ATTRIBUTE = [
   },
 ];
 
+// `disabled` drops the focus of a control the moment it cannot act, and its reason with it.
+// Only an `option` and a radio keep it: the browser skips those within their group.
+const NO_DISABLED_CONTROL_MESSAGE =
+  'A control that cannot act keeps its focus: use aria-disabled and tie its reason with aria-describedby, not disabled.';
+const DISABLED_ATTRIBUTE =
+  ":matches(SvelteAttribute, SvelteShorthandAttribute)[key.name='disabled']";
+const RADIO_TYPE = "SvelteAttribute[key.name='type'][value.0.value='radio']";
+const NO_DISABLED_CONTROL = [
+  {
+    selector: `SvelteStartTag[parent.kind='html'][parent.name.name=/^(button|fieldset|textarea)$/] > ${DISABLED_ATTRIBUTE}`,
+    message: NO_DISABLED_CONTROL_MESSAGE,
+  },
+  {
+    selector: `SvelteStartTag[parent.kind='html'][parent.name.name='input']:not(:has(> ${RADIO_TYPE})) > ${DISABLED_ATTRIBUTE}`,
+    message: NO_DISABLED_CONTROL_MESSAGE,
+  },
+];
+
 // What is typed here is read by a machine (mentions, commands, paths, names), and macOS WebKit
 // rewrites quotes, dashes and words as they are typed unless spellcheck is off for the field.
 const NO_TEXT_SUBSTITUTION_MESSAGE =
@@ -284,7 +302,12 @@ export default [
     files: ['src/**/*.svelte'],
     ignores: ['src/shell/AppShell.svelte'],
     rules: {
-      'no-restricted-syntax': ['error', ...SOURCE_SYNTAX, ...NO_LITERAL_MARKUP_TEXT],
+      'no-restricted-syntax': [
+        'error',
+        ...SOURCE_SYNTAX,
+        ...NO_LITERAL_MARKUP_TEXT,
+        ...NO_DISABLED_CONTROL,
+      ],
     },
   },
   {
@@ -298,6 +321,7 @@ export default [
         ...NO_TITLE_ATTRIBUTE,
         ...NO_DYNAMIC_INVOKE,
         ...NO_LITERAL_MARKUP_TEXT,
+        ...NO_DISABLED_CONTROL,
       ],
     },
   },

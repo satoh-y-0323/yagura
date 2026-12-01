@@ -1,19 +1,19 @@
 /**
- * Keyboard movement inside an open menu. Only enabled `menuitem*` entries can
- * take focus; separators, disabled items and plain text (a note) are skipped.
+ * Keyboard movement inside an open menu. Every `menuitem*` entry takes focus,
+ * one that cannot act right now included, so its reason can be read;
+ * separators and plain text (a note) are skipped.
  */
 
 export interface MenuEntry {
   /** The entry's ARIA role, or null for an element that has none (an explanatory sentence). */
   role: string | null;
-  disabled: boolean;
 }
 
 export type MenuKeyResult =
   { type: 'focus'; index: number } | { type: 'close'; restoreFocus: boolean };
 
 function canTakeFocus(entry: MenuEntry): boolean {
-  return entry.role !== null && entry.role.startsWith('menuitem') && !entry.disabled;
+  return entry.role !== null && entry.role.startsWith('menuitem');
 }
 
 /** The nearest focusable entry from `from` in `step` direction, wrapping at the ends. */

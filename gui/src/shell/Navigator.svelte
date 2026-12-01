@@ -129,6 +129,23 @@
     closeRoomMenu();
   }
   $: viewAnchor = isViewMenuOpen && viewButton ? rectOf(viewButton) : null;
+  // Why a view or room menu item cannot act now; its badge shows it and describes the item.
+  $: tileBlock = tileAvailability.ok ? null : describeActionBlock(tileAvailability.reason);
+  $: minimizeAllBlock = !isCanvas
+    ? sidebar.canvasOnly
+    : menuGroup !== undefined && menuGroup.minimized === menuGroup.entries.length
+      ? sidebar.allMinimized
+      : null;
+  $: showAllBlock = !isCanvas
+    ? sidebar.canvasOnly
+    : menuGroup !== undefined && menuGroup.minimized === 0
+      ? sidebar.noneMinimized
+      : null;
+
+  const TILE_BLOCK_ID = 'navigator-tile-block';
+  const ROOM_TILE_BLOCK_ID = 'navigator-room-tile-block';
+  const MINIMIZE_ALL_BLOCK_ID = 'navigator-minimize-all-block';
+  const SHOW_ALL_BLOCK_ID = 'navigator-show-all-block';
   // The filter keeps its rows where it put them, so it offers no reordering.
   $: isReorderable = needsYouView === null;
   // The rows the list draws: a collapsed room's rows only when the filter lists them.
@@ -698,12 +715,13 @@
     type="button"
     class="popup-menu__item"
     role="menuitem"
-    disabled={!tileAvailability.ok}
+    aria-disabled={tileBlock === null ? undefined : 'true'}
+    aria-describedby={tileBlock === null ? undefined : TILE_BLOCK_ID}
     on:click={onTileWindows}
   >
     <span class="popup-menu__label">{hints.tileWindows}</span>
-    {#if !tileAvailability.ok}<span class="popup-menu__badge"
-        >{describeActionBlock(tileAvailability.reason)}</span
+    {#if tileBlock !== null}<span id={TILE_BLOCK_ID} class="popup-menu__badge" aria-hidden="true"
+        >{tileBlock}</span
       >{/if}
   </button>
 </PopupMenu>
@@ -719,31 +737,44 @@
       type="button"
       class="popup-menu__item"
       role="menuitem"
-      disabled={!isCanvas}
+      aria-disabled={isCanvas ? undefined : 'true'}
+      aria-describedby={isCanvas ? undefined : ROOM_TILE_BLOCK_ID}
       on:click={() => chooseFromRoomMenu(roomActions.tile)}
     >
       <span class="popup-menu__label">{sidebar.tileRoom}</span>
-      {#if !isCanvas}<span class="popup-menu__badge">{sidebar.canvasOnly}</span>{/if}
+      {#if !isCanvas}<span id={ROOM_TILE_BLOCK_ID} class="popup-menu__badge" aria-hidden="true"
+          >{sidebar.canvasOnly}</span
+        >{/if}
     </button>
     <button
       type="button"
       class="popup-menu__item"
       role="menuitem"
-      disabled={!isCanvas || menuGroup.minimized === menuGroup.entries.length}
+      aria-disabled={minimizeAllBlock === null ? undefined : 'true'}
+      aria-describedby={minimizeAllBlock === null ? undefined : MINIMIZE_ALL_BLOCK_ID}
       on:click={() => chooseFromRoomMenu(roomActions.minimizeAll)}
     >
       <span class="popup-menu__label">{sidebar.minimizeAll}</span>
-      {#if !isCanvas}<span class="popup-menu__badge">{sidebar.canvasOnly}</span>{/if}
+      {#if minimizeAllBlock !== null}<span
+          id={MINIMIZE_ALL_BLOCK_ID}
+          class="popup-menu__badge"
+          aria-hidden="true">{minimizeAllBlock}</span
+        >{/if}
     </button>
     <button
       type="button"
       class="popup-menu__item"
       role="menuitem"
-      disabled={!isCanvas || menuGroup.minimized === 0}
+      aria-disabled={showAllBlock === null ? undefined : 'true'}
+      aria-describedby={showAllBlock === null ? undefined : SHOW_ALL_BLOCK_ID}
       on:click={() => chooseFromRoomMenu(roomActions.restoreAll)}
     >
       <span class="popup-menu__label">{sidebar.showAll}</span>
-      {#if !isCanvas}<span class="popup-menu__badge">{sidebar.canvasOnly}</span>{/if}
+      {#if showAllBlock !== null}<span
+          id={SHOW_ALL_BLOCK_ID}
+          class="popup-menu__badge"
+          aria-hidden="true">{showAllBlock}</span
+        >{/if}
     </button>
     {#if menuGroup.kind === 'room'}
       <button

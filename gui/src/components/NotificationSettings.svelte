@@ -93,7 +93,6 @@
                 checked={preferences.inApp[row]}
                 labelledBy="{nameId} {inAppHeadingId}"
                 text={null}
-                disabled={false}
                 onToggle={() => onSetPreference('inApp', row, !preferences.inApp[row])}
               />
             {:else}
@@ -110,7 +109,6 @@
                 checked={preferences.desktop[row]}
                 labelledBy="{nameId} {desktopHeadingId}"
                 text={null}
-                disabled={false}
                 onToggle={() => onSetPreference('desktop', row, !preferences.desktop[row])}
               />
             </td>

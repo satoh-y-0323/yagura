@@ -23,13 +23,21 @@
   export let onSetAutoApprove: (tool: string, autoApprove: boolean) => void;
   export let onSetPlanApprovalRequired: (required: boolean) => void;
 
-  $: frozen = isReadOnly || isSaving;
+  const NOTICE_ID = 'approval-settings-notice';
+
+  // A read-only switch is described by the notice above; the fallback covers a read-only tab without one.
+  $: switchReason = isSaving
+    ? settings.saving
+    : isReadOnly && !notice
+      ? settings.approvalPlaybookUnknown
+      : null;
+  $: switchReasonId = !isSaving && isReadOnly && notice ? NOTICE_ID : null;
 </script>
 
 <div class="approval-settings">
   <p class="approval-settings__description">{settings.approvalsDescription}</p>
   {#if notice}
-    <p class="approval-settings__notice">{notice}</p>
+    <p id={NOTICE_ID} class="approval-settings__notice">{notice}</p>
   {/if}
   {#if updateFailure}
     <p class="approval-settings__failure">{updateFailure}</p>
@@ -50,7 +58,8 @@
               checked={row.autoApprove}
               label={settings.approvalToolSwitchLabel(row.name)}
               text={row.stateLabel}
-              disabled={frozen}
+              unavailableReason={switchReason}
+              unavailableReasonId={switchReasonId}
               onToggle={() => onSetAutoApprove(row.id, !row.autoApprove)}
             />
           </div>
@@ -78,7 +87,8 @@
             checked={plan.required}
             label={settings.planReviewSwitchLabel}
             text={plan.stateLabel}
-            disabled={frozen}
+            unavailableReason={switchReason}
+            unavailableReasonId={switchReasonId}
             onToggle={() => onSetPlanApprovalRequired(!plan.required)}
           />
         </div>

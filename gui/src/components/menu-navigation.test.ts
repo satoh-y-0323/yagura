@@ -1,9 +1,8 @@
 /**
- * Keyboard movement inside an open menu. Wrap-around at the ends and skipping
- * disabled entries follow the Modern Web Guidance `menu` guide ("Within a
- * menu": ArrowUp/ArrowDown move between enabled items, Home/End go to the
- * first/last enabled item, Escape closes and restores focus to the trigger,
- * Tab leaves the menu system).
+ * Keyboard movement inside an open menu. Every menu item is a stop, including
+ * one that cannot act right now, so its reason can be read; separators and plain
+ * text are skipped. Arrows wrap at the ends, Home/End go to the first/last item,
+ * Escape closes and restores focus to the trigger, Tab leaves the menu system.
  */
 import { describe, expect, it } from 'vitest';
 
@@ -30,17 +29,17 @@ const MIDDLE_OBSTACLES: MenuEntry[] = [item(), separator, item(true), note, item
 // 0 note, 1 item, 2 separator, 3 item, 4 disabled item
 const OBSTACLES_AT_BOTH_ENDS: MenuEntry[] = [note, item(), separator, item(), item(true)];
 
-describe('menu keyboard: arrow keys move between enabled menu items only', () => {
+describe('menu keyboard: arrow keys move between menu items, including unavailable ones', () => {
   it.each([
-    ['ArrowDown', 0, 4],
+    ['ArrowDown', 0, 2],
     ['ArrowDown', 4, 5],
     ['ArrowUp', 5, 4],
-    ['ArrowUp', 4, 0],
+    ['ArrowUp', 4, 2],
     // -1: focus is on the menu itself, before any item has been focused.
     ['ArrowDown', -1, 0],
     ['ArrowUp', -1, 5],
   ])(
-    '%s from entry %i lands on entry %i, skipping separators, disabled items and the note',
+    '%s from entry %i lands on entry %i, skipping separators and the note',
     async (key, from, to) => {
       const handle = await loadHandleMenuKey();
 
@@ -48,7 +47,7 @@ describe('menu keyboard: arrow keys move between enabled menu items only', () =>
     }
   );
 
-  it('wraps from the last enabled item to the first, and from the first to the last', async () => {
+  it('wraps from the last item to the first, and from the first to the last', async () => {
     const handle = await loadHandleMenuKey();
 
     expect(handle('ArrowDown', MIDDLE_OBSTACLES, 5)).toEqual({ type: 'focus', index: 0 });
@@ -56,10 +55,10 @@ describe('menu keyboard: arrow keys move between enabled menu items only', () =>
   });
 });
 
-describe('menu keyboard: Home and End go to the first and last enabled item', () => {
+describe('menu keyboard: Home and End go to the first and last item, even an unavailable one', () => {
   it.each([
     ['Home', 3, 1],
-    ['End', 1, 3],
+    ['End', 1, 4],
   ])(
     '%s from entry %i lands on entry %i even when the ends are not items',
     async (key, from, to) => {

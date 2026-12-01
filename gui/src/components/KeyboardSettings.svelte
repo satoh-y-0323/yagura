@@ -21,6 +21,7 @@
   } from '../settings/keyboard-settings-model';
   import type { UiText } from '../display/ui-text';
   import { settings } from '../ui-messages';
+  import { tooltip } from './tooltip';
 
   export let keys: Keys;
   export let platform: KeyboardPlatform;
@@ -47,6 +48,14 @@
   $: rows = keyboardRows(keys, defaults);
   $: block = keymapEditBlock(loadStatus);
 
+  const BLOCKED_ID = 'keyboard-settings-blocked';
+  const ROW_ID_PREFIX = 'keyboard-settings-row-';
+
+  /** The id of what says why a row button cannot act: the tab's block first, then the row's own. */
+  function reasonIdOf(tabBlock: typeof block, rowReasonId: string | null): string | undefined {
+    return tabBlock !== null ? BLOCKED_ID : (rowReasonId ?? undefined);
+  }
+
   /** A chord as the sentences of the notices quote it. */
   function chordText(chord: string): UiText {
     return chordTextOf(chord, platform);
@@ -56,7 +65,7 @@
 <div class="keyboard-settings">
   <p class="keyboard-settings__description">{settings.keyboardDescription}</p>
   {#if block !== null}
-    <p class="keyboard-settings__blocked">
+    <p id={BLOCKED_ID} class="keyboard-settings__blocked">
       {settings.keyboardEditBlocked(block, keymapFileLocation(platform, keyFilePath))}
     </p>
   {/if}
@@ -99,21 +108,42 @@
           <button
             type="button"
             class="btn btn-secondary keyboard-settings__button"
-            disabled={block !== null}
+            aria-disabled={block !== null ? 'true' : undefined}
+            aria-describedby={reasonIdOf(block, null)}
             on:click={() => controller.change(row.action)}>{settings.keyboardChange}</button
           >
           <button
             type="button"
             class="btn btn-secondary keyboard-settings__button"
-            disabled={block !== null || !row.canReset}
+            aria-disabled={block !== null || !row.canReset ? 'true' : undefined}
+            aria-describedby={reasonIdOf(
+              block,
+              row.canReset ? null : `${ROW_ID_PREFIX}${index}-reset`
+            )}
+            use:tooltip={block === null && !row.canReset
+              ? { text: settings.keyboardAlreadyDefault, announcedElsewhere: true }
+              : undefined}
             on:click={() => void controller.reset(row.action)}>{settings.keyboardReset}</button
           >
           <button
             type="button"
             class="btn btn-secondary keyboard-settings__button"
-            disabled={block !== null || !row.canRemove}
+            aria-disabled={block !== null || !row.canRemove ? 'true' : undefined}
+            aria-describedby={reasonIdOf(
+              block,
+              row.canRemove ? null : `${ROW_ID_PREFIX}${index}-remove`
+            )}
+            use:tooltip={block === null && !row.canRemove
+              ? { text: settings.keyboardNoKey, announcedElsewhere: true }
+              : undefined}
             on:click={() => void controller.remove(row.action)}>{settings.keyboardRemove}</button
           >
+          {#if !row.canReset}
+            <span id="{ROW_ID_PREFIX}{index}-reset" hidden>{settings.keyboardAlreadyDefault}</span>
+          {/if}
+          {#if !row.canRemove}
+            <span id="{ROW_ID_PREFIX}{index}-remove" hidden>{settings.keyboardNoKey}</span>
+          {/if}
         </div>
         {#if notice !== undefined}
           {#if notice.kind === 'rejected'}

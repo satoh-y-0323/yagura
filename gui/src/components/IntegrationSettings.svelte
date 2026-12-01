@@ -14,6 +14,7 @@
   } from '../ipc/mcp-registration-boundary';
   import { integrationGroups, resultLines } from '../settings/integration-settings-model';
   import { settings } from '../ui-messages';
+  import { tooltip } from './tooltip';
 
   export let listed: McpRegistrationsListed | null;
   export let statuses: ReadonlyMap<string, McpRegistrationStatusInfo>;
@@ -28,6 +29,18 @@
     register: settings.integrationRegisterButton,
     update: settings.integrationUpdateButton,
   };
+
+  const BUSY_ID = 'integration-settings-busy';
+
+  /**
+   * What a row button that cannot act is described by: every visible fact that
+   * can hold it back (the row's state, its refusal, another change running).
+   */
+  function blockIds(rowId: string, hasRefusal: boolean, isBusy: boolean): string {
+    return [`${rowId}-state`, hasRefusal ? `${rowId}-refusal` : null, isBusy ? BUSY_ID : null]
+      .filter((id) => id !== null)
+      .join(' ');
+  }
 </script>
 
 <div class="integration-settings">
@@ -38,16 +51,21 @@
   {#if failure}
     <p class="integration-settings__failure">{failure}</p>
   {/if}
+  {#if running !== null}
+    <span id={BUSY_ID} hidden>{settings.integrationBusy}</span>
+  {/if}
   {#if listed}
-    {#each integrationGroups(listed, statuses, running) as group (group.key)}
+    {#each integrationGroups(listed, statuses, running) as group, groupIndex (group.key)}
       <div class="integration-settings__group-head">{group.heading}</div>
       <div class="integration-settings__list">
-        {#each group.rows as row (row.profile)}
+        {#each group.rows as row, rowIndex (row.profile)}
           {@const result = results.get(row.profile)}
+          {@const rowId = `integration-${groupIndex}-${rowIndex}`}
           <div class="integration-settings__row">
             <div class="integration-settings__name">
               <span>{row.name}</span>
               <span
+                id="{rowId}-state"
                 class="integration-settings__state integration-settings__state--{row.stateTone}"
               >
                 <span class="integration-settings__dot" aria-hidden="true"></span>
@@ -91,7 +109,13 @@
                 <button
                   type="button"
                   class="btn btn-primary integration-settings__button"
-                  disabled={row.isPrimaryDisabled}
+                  aria-disabled={row.isPrimaryDisabled ? 'true' : undefined}
+                  aria-describedby={row.isPrimaryDisabled
+                    ? blockIds(rowId, row.refusal !== null, running !== null)
+                    : undefined}
+                  use:tooltip={row.isPrimaryDisabled && running !== null
+                    ? { text: settings.integrationBusy, announcedElsewhere: true }
+                    : undefined}
                   on:click={() => {
                     // A closure loses the narrowing the enclosing if block gave this property.
                     if (row.primaryAction !== null) onRun(row.profile, row.primaryAction);
@@ -102,14 +126,18 @@
                 <button
                   type="button"
                   class="btn btn-secondary integration-settings__button"
-                  disabled={row.isRemoveDisabled}
+                  aria-disabled={row.isRemoveDisabled ? 'true' : undefined}
+                  aria-describedby={row.isRemoveDisabled ? BUSY_ID : undefined}
+                  use:tooltip={row.isRemoveDisabled
+                    ? { text: settings.integrationBusy, announcedElsewhere: true }
+                    : undefined}
                   on:click={() => onRun(row.profile, 'remove')}
                   >{settings.integrationRemoveButton}</button
                 >
               {/if}
             </div>
             {#if row.refusal}
-              <p class="integration-settings__refusal">{row.refusal}</p>
+              <p id="{rowId}-refusal" class="integration-settings__refusal">{row.refusal}</p>
             {/if}
             {#if result !== undefined}
               {@const outcome = resultLines(result)}

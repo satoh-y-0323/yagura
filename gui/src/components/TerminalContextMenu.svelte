@@ -1,3 +1,7 @@
+<script context="module" lang="ts">
+  let instanceCount = 0;
+</script>
+
 <script lang="ts">
   import Icon from './Icon.svelte';
   import PopupMenu, { type CloseReason } from './PopupMenu.svelte';
@@ -16,6 +20,8 @@
   export let onPaste: () => void;
   export let onClose: (reason: CloseReason) => void;
 
+  const copyBlockId = `terminal-menu-${++instanceCount}-copy-block`;
+
   $: anchor = at === null ? null : ({ left: at.x, top: at.y, width: 0, height: 0 } satisfies Rect);
 </script>
 
@@ -24,12 +30,20 @@
     type="button"
     class="popup-menu__item"
     role="menuitem"
-    disabled={!canCopy}
+    aria-disabled={canCopy ? undefined : 'true'}
+    aria-describedby={canCopy ? undefined : copyBlockId}
     on:click={onCopy}
   >
     <span class="popup-menu__icon" aria-hidden="true"><Icon name="copy" /></span>
     <span class="popup-menu__label">{menus.copy}</span>
-    <span class="popup-menu__badge">{copyKeys}</span>
+    <!-- The row has one badge column: an unavailable Copy shows its reason there instead of its keys. -->
+    {#if canCopy}
+      <span class="popup-menu__badge">{copyKeys}</span>
+    {:else}
+      <span id={copyBlockId} class="popup-menu__badge" aria-hidden="true"
+        >{menus.copyNeedsSelection}</span
+      >
+    {/if}
   </button>
   <button type="button" class="popup-menu__item" role="menuitem" on:click={onPaste}>
     <span class="popup-menu__label">{menus.paste}</span>

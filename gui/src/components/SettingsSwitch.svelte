@@ -9,10 +9,13 @@
    * a press is reported through `onToggle`. It is named either by `label` or
    * by the ids in `labelledBy` (a table's row and column headings). The side
    * text sits inside the press target and describes the switch; it is not its
-   * name. No IPC, no decision and no text of its own.
+   * name. With `unavailableReason`, or `unavailableReasonId` naming a sentence
+   * already shown nearby, it cannot be pressed now but keeps its focus and says
+   * why. No IPC, no decision and no text of its own.
    */
   import type { UiText } from '../display/ui-text';
   import type { DisplayLine } from '../display/untrusted-text';
+  import { tooltip } from './tooltip';
 
   type Naming =
     | { label: UiText | DisplayLine; labelledBy?: undefined }
@@ -23,7 +26,10 @@
     checked: boolean;
     /** Side text; `null` when the row around the switch already says what it does. */
     text: UiText | DisplayLine | null;
-    disabled: boolean;
+    /** Why it cannot be pressed now; `null` while it can. */
+    unavailableReason?: UiText | DisplayLine | null;
+    /** The id of a shown sentence that says why it cannot be pressed now; `null` while it can. */
+    unavailableReasonId?: string | null;
     onToggle: () => void;
   };
 
@@ -32,10 +38,23 @@
   /** Space-separated ids of the elements whose text names the switch. */
   export let labelledBy: string | undefined = undefined;
   export let text: UiText | DisplayLine | null;
-  export let disabled: boolean;
+  export let unavailableReason: UiText | DisplayLine | null = null;
+  export let unavailableReasonId: string | null = null;
   export let onToggle: () => void;
 
-  const textId = `settings-switch-text-${++instanceCount}`;
+  const instance = ++instanceCount;
+  const textId = `settings-switch-text-${instance}`;
+  const reasonId = `settings-switch-reason-${instance}`;
+
+  $: isUnavailable = unavailableReason !== null || unavailableReasonId !== null;
+  $: describedBy =
+    [
+      text === null ? null : textId,
+      unavailableReason === null ? null : reasonId,
+      unavailableReasonId,
+    ]
+      .filter((id) => id !== null)
+      .join(' ') || undefined;
 </script>
 
 <!-- eslint-disable-next-line no-restricted-syntax -- named by `label` or `labelledBy`, which differ from its side text, so it is not an IconButton -->
@@ -46,12 +65,18 @@
   aria-checked={checked}
   aria-label={label}
   aria-labelledby={labelledBy}
-  aria-describedby={text === null ? undefined : textId}
-  {disabled}
+  aria-describedby={describedBy}
+  aria-disabled={isUnavailable ? 'true' : undefined}
+  use:tooltip={unavailableReason === null
+    ? undefined
+    : { text: unavailableReason, announcedElsewhere: true }}
   on:click={onToggle}
 >
   {#if text !== null}
     <span class="settings-switch__text" id={textId}>{text}</span>
+  {/if}
+  {#if unavailableReason !== null}
+    <span id={reasonId} hidden>{unavailableReason}</span>
   {/if}
   <span class="settings-switch__track" aria-hidden="true">
     <span class="settings-switch__thumb"></span>
@@ -79,11 +104,6 @@
   .settings-switch:focus-visible {
     outline: var(--line-width-strong) solid var(--ring);
     outline-offset: 2px;
-  }
-
-  .settings-switch:disabled {
-    opacity: 0.45;
-    cursor: not-allowed;
   }
 
   .settings-switch__track {
@@ -125,7 +145,7 @@
   }
 
   @media (forced-colors: none) {
-    .settings-switch:hover:not(:disabled) .settings-switch__track {
+    .settings-switch:hover:not([aria-disabled='true']) .settings-switch__track {
       box-shadow: 0 0 0 4px var(--bg-hover);
     }
   }
@@ -172,11 +192,11 @@
       background-color: Highlight;
     }
 
-    .settings-switch:disabled .settings-switch__track {
+    .settings-switch[aria-disabled='true'] .settings-switch__track {
       box-shadow: inset 0 0 0 1px GrayText;
     }
 
-    .settings-switch:disabled .settings-switch__thumb {
+    .settings-switch[aria-disabled='true'] .settings-switch__thumb {
       background-color: GrayText;
     }
   }

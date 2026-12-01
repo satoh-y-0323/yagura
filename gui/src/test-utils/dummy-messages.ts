@@ -248,6 +248,7 @@ export const dummyMessages = {
     restoreAlreadyOpen: 'DUMMY_restoreAlreadyOpen',
     restoreNoteExecution: 'DUMMY_restoreNoteExecution',
     restoreNoteUnselected: 'DUMMY_restoreNoteUnselected',
+    restoreChooseFirst: 'DUMMY_restoreChooseFirst',
     // Why the ⏹ button is disabled, one hint per blocked reason.
     // `renameWindow` is retired alongside it: the sidebar row drops the ✏️
     // button, and the window `⋯` menu already has its own label
@@ -324,6 +325,9 @@ export const dummyMessages = {
     sectionLabel: 'DUMMY_menu_sectionLabel',
     copy: 'DUMMY_menu_copy',
     paste: 'DUMMY_menu_paste',
+    alreadyFirst: 'DUMMY_menu_alreadyFirst',
+    alreadyLast: 'DUMMY_menu_alreadyLast',
+    copyNeedsSelection: 'DUMMY_menu_copyNeedsSelection',
   },
 
   keyNames: {
@@ -387,6 +391,10 @@ export const dummyMessages = {
     profileAddArgument: 'DUMMY_settings_profileAddArgument',
     profileSaveCommand: 'DUMMY_settings_profileSaveCommand',
     profileDiscardCommand: 'DUMMY_settings_profileDiscardCommand',
+    saving: 'DUMMY_settings_saving',
+    noChangesToSave: 'DUMMY_settings_noChangesToSave',
+    noChangesToDiscard: 'DUMMY_settings_noChangesToDiscard',
+    argumentEmpty: 'DUMMY_settings_argumentEmpty',
     profileResetCommand: (shipped) => `DUMMY_settings_profileResetCommand(${shipped})`,
     profileCommandFailed: (reason) => `DUMMY_settings_profileCommandFailed(${reason})`,
     profileAliasesHeading: 'DUMMY_settings_profileAliasesHeading',
@@ -476,6 +484,7 @@ export const dummyMessages = {
     integrationRegisterButton: 'DUMMY_settings_integrationRegisterButton',
     integrationUpdateButton: 'DUMMY_settings_integrationUpdateButton',
     integrationRemoveButton: 'DUMMY_settings_integrationRemoveButton',
+    integrationBusy: 'DUMMY_settings_integrationBusy',
     integrationTomlSetNote: (file, table, values) =>
       `DUMMY_settings_integrationTomlSetNote(${file},${table.join('.')},${values
         .map((entry) => `${entry.key}=${entry.value}`)
@@ -516,6 +525,8 @@ export const dummyMessages = {
     keyboardChange: 'DUMMY_settings_keyboardChange',
     keyboardReset: 'DUMMY_settings_keyboardReset',
     keyboardRemove: 'DUMMY_settings_keyboardRemove',
+    keyboardAlreadyDefault: 'DUMMY_settings_keyboardAlreadyDefault',
+    keyboardNoKey: 'DUMMY_settings_keyboardNoKey',
     keyboardNotAssigned: 'DUMMY_settings_keyboardNotAssigned',
     keyboardChangedMark: 'DUMMY_settings_keyboardChangedMark',
     keyboardRecording: 'DUMMY_settings_keyboardRecording',
@@ -547,6 +558,8 @@ export const dummyMessages = {
     focusMode: 'DUMMY_sidebar_focusMode',
     canvasMode: 'DUMMY_sidebar_canvasMode',
     canvasOnly: 'DUMMY_sidebar_canvasOnly',
+    allMinimized: 'DUMMY_sidebar_allMinimized',
+    noneMinimized: 'DUMMY_sidebar_noneMinimized',
     newWindow: 'DUMMY_sidebar_newWindow',
     goToWindow: 'DUMMY_sidebar_goToWindow',
     roomActions: 'DUMMY_sidebar_roomActions',
@@ -619,6 +632,8 @@ export const dummyMessages = {
     inputPlaceholder: 'DUMMY_chat_inputPlaceholder',
     sendButton: 'DUMMY_chat_sendButton',
     broadcastButton: 'DUMMY_chat_broadcastButton',
+    writeFirst: 'DUMMY_chat_writeFirst',
+    sending: 'DUMMY_chat_sending',
     sendHint: 'DUMMY_chat_sendHint',
     haltedHint: 'DUMMY_chat_haltedHint',
     broadcastMarker: 'DUMMY_chat_broadcastMarker',
@@ -684,6 +699,10 @@ export const dummyMessages = {
     assignOwnerButton: 'DUMMY_plans_assignOwnerButton',
     assignOwnerFailed: 'DUMMY_plans_assignOwnerFailed',
     applyAssignmentButton: 'DUMMY_plans_applyAssignmentButton',
+    applyNeedsProfile: 'DUMMY_plans_applyNeedsProfile',
+    nothingToReset: 'DUMMY_plans_nothingToReset',
+    nothingToDiscard: 'DUMMY_plans_nothingToDiscard',
+    noPlanChosen: 'DUMMY_plans_noPlanChosen',
     clearAssignmentButton: 'DUMMY_plans_clearAssignmentButton',
     deletePlanButton: 'DUMMY_plans_deletePlanButton',
     deletePlanConfirmTitle: (title) => `DUMMY_plans_deletePlanConfirmTitle(${title})`,
@@ -740,6 +759,7 @@ export const dummyMessages = {
     discardModelAliasesButton: 'DUMMY_plans_discardModelAliasesButton',
     refreshModelChoicesLabel: 'DUMMY_plans_refreshModelChoicesLabel',
     resetToShippedLabel: 'DUMMY_plans_resetToShippedLabel',
+    alreadyShippedValue: 'DUMMY_plans_alreadyShippedValue',
     modelForAliasLabel: (alias) => `DUMMY_plans_modelForAliasLabel(${alias})`,
   },
   tickets: {

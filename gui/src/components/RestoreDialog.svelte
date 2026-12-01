@@ -11,6 +11,7 @@
   import { splitPreparedForMiddleEllipsis } from '../chat/middle-ellipsis';
   import { matchesOpenWindow } from '../session/restore-model';
   import ModalDialog from './ModalDialog.svelte';
+  import { tooltip } from './tooltip';
 
   /** Whether the dialog is on screen. */
   export let isOpen: boolean = false;
@@ -30,6 +31,8 @@
   export let onClearAll: () => void;
   /** Restores the checked candidates. */
   export let onRestore: () => void;
+
+  const CHOOSE_FIRST_ID = 'restore-choose-first';
 </script>
 
 <ModalDialog {isOpen} {onCancel} title={forms.reopenTitle} maxWidth="560px">
@@ -89,11 +92,18 @@
       <button
         type="button"
         class="btn btn-primary"
+        aria-disabled={selected.size === 0 ? 'true' : undefined}
+        aria-describedby={selected.size === 0 ? CHOOSE_FIRST_ID : undefined}
+        use:tooltip={selected.size === 0
+          ? { text: hints.restoreChooseFirst, announcedElsewhere: true }
+          : undefined}
         on:click={onRestore}
-        disabled={selected.size === 0}
       >
         {describeRestoreConfirm(selected.size)}
       </button>
+      {#if selected.size === 0}
+        <span id={CHOOSE_FIRST_ID} hidden>{hints.restoreChooseFirst}</span>
+      {/if}
     </div>
   </div>
 </ModalDialog>

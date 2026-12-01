@@ -31,6 +31,7 @@
   import type { ProfileOption } from './add-window-dialog-types';
   import IconButton from './IconButton.svelte';
   import LaunchProfileFields from './LaunchProfileFields.svelte';
+  import { tooltip } from './tooltip';
 
   type PlanView = Parameters<typeof buildWaveColumns>[0];
   type TaskView = TaskCard['task'];
@@ -62,6 +63,9 @@
   let drafts: Record<string, EditorFields> = {};
   let draftsPlanId: string | null = null;
   let ownerAssignmentFailure: UiText | null = null;
+
+  const DELETE_BLOCK_ID = 'plan-board-delete-block';
+  const APPROVE_BLOCK_ID = 'plan-board-approve-block';
 
   $: forgetDraftsOnPlanSwitch(plan === null ? null : plan.plan_id);
   $: owner = plan === null ? null : planOwner(plan, windows);
@@ -134,9 +138,16 @@
     <button
       type="button"
       class="btn btn-danger"
-      disabled={selectedPlanId === null}
+      aria-disabled={selectedPlanId === null ? 'true' : undefined}
+      aria-describedby={selectedPlanId === null ? DELETE_BLOCK_ID : undefined}
+      use:tooltip={selectedPlanId === null
+        ? { text: plans.noPlanChosen, announcedElsewhere: true }
+        : undefined}
       on:click={deleteSelectedPlan}>{plans.deletePlanButton}</button
     >
+    {#if selectedPlanId === null}
+      <span id={DELETE_BLOCK_ID} hidden>{plans.noPlanChosen}</span>
+    {/if}
   </div>
 
   {#if plan !== null}
@@ -147,11 +158,16 @@
         <button
           type="button"
           class="btn btn-primary"
-          disabled={unappliedTaskIds(plan, drafts).length > 0}
+          aria-disabled={unappliedTaskIds(plan, drafts).length > 0 ? 'true' : undefined}
+          aria-describedby={unappliedTaskIds(plan, drafts).length > 0
+            ? APPROVE_BLOCK_ID
+            : undefined}
           on:click={() => onApprovePlan()}>{plans.approvePlanButton}</button
         >
         {#if unappliedTaskIds(plan, drafts).length > 0}
-          <p class="plan-board__review-hint">{plans.approvePlanBlockedHint}</p>
+          <p id={APPROVE_BLOCK_ID} class="plan-board__review-hint">
+            {plans.approvePlanBlockedHint}
+          </p>
         {/if}
       </div>
     {/if}
@@ -270,7 +286,7 @@
                     <IconButton
                       class="btn btn-primary plan-card__icon-button"
                       label={plans.applyAssignmentButton}
-                      disabled={fields.profile === ''}
+                      disabledReason={fields.profile === '' ? plans.applyNeedsProfile : undefined}
                       on:click={() => {
                         onSetTaskAssignment(card.task.task_id, assignmentOf(fields));
                         forgetDraft(card.task.task_id);
@@ -283,7 +299,7 @@
                     <IconButton
                       class="btn btn-secondary plan-card__icon-button"
                       label={plans.clearAssignmentButton}
-                      disabled={card.task.user === null}
+                      disabledReason={card.task.user === null ? plans.nothingToReset : undefined}
                       on:click={() => {
                         onClearTaskAssignment(card.task.task_id);
                         forgetDraft(card.task.task_id);
@@ -297,7 +313,9 @@
                     <IconButton
                       class="btn btn-secondary plan-card__icon-button"
                       label={plans.discardAssignmentButton}
-                      disabled={!unappliedTaskIds(plan, drafts).includes(card.task.task_id)}
+                      disabledReason={unappliedTaskIds(plan, drafts).includes(card.task.task_id)
+                        ? undefined
+                        : plans.nothingToDiscard}
                       on:click={() => forgetDraft(card.task.task_id)}
                     >
                       <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">

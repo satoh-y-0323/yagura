@@ -131,7 +131,8 @@
       : null;
   $: refreshOpenMention(room.roster);
   $: isMentionOpen = mention !== null && candidates.length > 0;
-  $: canPost = draft.trim() !== '' && !isPosting;
+  /** Why Send and To everyone cannot act now, or null while they can. */
+  $: postBlock = isPosting ? chat.sending : draft.trim() === '' ? chat.writeFirst : null;
   /** The current room's display name, from the room list rather than its raw id. */
   $: currentRoomName = roomDisplayName(
     rooms.find((entry) => entry.room_id === currentRoomId),
@@ -286,6 +287,7 @@
 
   /** Ties the explanatory sentence to the item it explains. */
   const ROOM_MENU_NOTE_ID = 'room-menu-note';
+  const POST_BLOCK_ID = 'chat-post-block';
 
   function openRoomMenuFromButton(roomId: string, event: MouseEvent): void {
     const trigger = event.currentTarget instanceof HTMLElement ? event.currentTarget : undefined;
@@ -524,7 +526,7 @@
       type="button"
       class="popup-menu__item"
       role="menuitem"
-      disabled={deleteNote !== null}
+      aria-disabled={deleteNote === null ? undefined : 'true'}
       aria-describedby={deleteNote === null ? undefined : ROOM_MENU_NOTE_ID}
       on:click={() => chooseRoomAction(onDeleteRoom)}
     >
@@ -684,7 +686,11 @@
         <button
           type="button"
           class="btn btn-secondary btn-small"
-          disabled={!canPost}
+          aria-disabled={postBlock === null ? undefined : 'true'}
+          aria-describedby={postBlock === null ? undefined : POST_BLOCK_ID}
+          use:tooltip={postBlock === null
+            ? undefined
+            : { text: postBlock, announcedElsewhere: true }}
           on:click={() => void post(true)}
         >
           {chat.broadcastButton}
@@ -692,11 +698,18 @@
         <button
           type="button"
           class="btn btn-primary btn-small"
-          disabled={!canPost}
+          aria-disabled={postBlock === null ? undefined : 'true'}
+          aria-describedby={postBlock === null ? undefined : POST_BLOCK_ID}
+          use:tooltip={postBlock === null
+            ? undefined
+            : { text: postBlock, announcedElsewhere: true }}
           on:click={() => void post(false)}
         >
           {chat.sendButton}
         </button>
+        {#if postBlock !== null}
+          <span id={POST_BLOCK_ID} hidden>{postBlock}</span>
+        {/if}
       </div>
     </div>
   </div>
