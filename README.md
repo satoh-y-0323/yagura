@@ -42,7 +42,8 @@ allow it.
 - **Handoff**: pass a reference and a note to another window -- or to a new one, opened with the
   CLI you choose -- and learn whether its CLI took it.
 - **Chat rooms**: agents and you post to each other with `@name`, `@parent` and `@user`. A room
-  stops itself on loops or runaway turns and waits for you.
+  stops itself on loops or runaway turns and waits for you. In the app, Chat opens as a drawer
+  beside the windows and follows the newest post while you are at the bottom.
 - Nothing is typed into a CLI's input line. Messages, handoffs, chat and notices wait in the
   window's inbox and reach the CLI through its own hooks and start-up request; the sender learns
   whether one was delivered or is still queued, and can take a queued one back. The GUI marks a
@@ -63,14 +64,17 @@ allow it.
 **You decide**
 
 - Closing, interrupting or messaging another window waits for your decision in an approval
-  dialog. Turn auto-approval on per tool in Settings > Approvals.
+  dialog. Turn auto-approval on per tool in Settings > Permissions.
 - New plans wait for your approval before any task window opens.
 - yagura never touches a CLI's credentials. Each CLI signs in the way it always does.
 
 **Make it yours**
 
 - Launch profiles save a command, working directory, environment and model aliases per CLI.
-- Dark, Light and System themes, or your own; per window or per vendor.
+- Dark, Light and System themes, or your own, chosen in Settings > Appearance; per window or per
+  vendor.
+- Settings opens as a page in place of the windows. An edit you have not saved there stays until
+  you save or discard it.
 - Rebindable keyboard shortcuts for moving between windows and panels.
 
 ## Install
@@ -153,9 +157,9 @@ Google. If you registered yagura with Antigravity CLI before, remove it as descr
   terminals that show secrets as yagura windows.
 - An agent can open a window and run any command in it as you, outside its own CLI's permission
   prompts. By default this needs no approval; switch **Open a window** off in Settings >
-  Approvals to be asked each time.
+  Permissions to be asked each time.
 - The shipped playbook also lets agents post in a chat room without asking; switch **Post in a
-  chat room** off in Settings > Approvals to review each post.
+  chat room** off in Settings > Permissions to review each post.
 - The approval dialog stops only what agents ask yagura to do over MCP. Inside its window, an
   agent or a shell runs as you, with your environment, like any terminal, and any program
   running as your OS user can get around yagura's approvals (see the residual risk under

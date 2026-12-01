@@ -29,9 +29,9 @@ after a shipped profile (`codex-cli.toml`) is laid over that profile: it
 carries the keys you changed and nothing else, and everything it does not
 mention keeps the shipped value -- including whatever a later version of
 yagura changes. A file whose id yagura does not ship is a profile of your
-own and is read alone. The directory does not have to exist: the GUI's
-**Save** in the Models tab and the switch in the Profiles tab create it, and
-the file, the first time you change something.
+own and is read alone. The directory does not have to exist: in the GUI's
+Settings > Profiles, a profile's switch and the **Save** of its details
+create it, and the file, the first time you change something.
 
 How a file is laid over the shipped profile:
 
@@ -81,8 +81,12 @@ field, so a space or a quote inside an argument needs no escaping. **Save**
 writes it into your file for that profile under this system's own
 `[command]` key (`windows`, `macos` or `linux`), so it applies here whatever
 `default` the shipped profile has. **Reset to shipped** removes your file's
-whole `[command]` table. Model aliases are edited in Plans > Models (see
-[Editing aliases in the GUI](#editing-aliases-in-the-gui)).
+whole `[command]` table. Model aliases are edited in the same details,
+under **Model aliases** (see
+[Editing aliases in the GUI](#editing-aliases-in-the-gui)). An edit you have
+not saved there stays until you save or discard it, even when Settings is
+closed (see
+[Unsaved Changes in Settings](../docs/keymap.md#unsaved-changes-in-settings)).
 
 ## Upgrading
 
@@ -502,15 +506,15 @@ profile's `limits` (see [Shim guidance](#shim-guidance)).
 ## Disabling a profile
 
 A profile's top-level `enabled` key (see [Schema](#schema)) switches it off
-without deleting it. Turn it off from the GUI's Settings panel -- the
-Profiles tab has a switch for every profile -- or by hand, by writing
+without deleting it. Turn it off from the GUI's Settings -- the
+Profiles section has a switch for every profile -- or by hand, by writing
 `enabled = false` into your file for that profile before its first
 `[table]` heading. Switching it back on from the GUI removes the key again.
 Omitting the key, or writing `enabled = true`, means enabled; a profile
 written before this key existed is unaffected.
 
 A disabled profile stays exactly where it is: no file is moved or
-deleted, and the profile keeps its place in the GUI's Settings panel, in
+deleted, and the profile keeps its place in the GUI's Settings > Profiles, in
 `roles.toml` and in a plan that already names it. What it loses is being
 offered: it drops out of every other profile list, including the MCP tool
 [`list_profiles`](../docs/mcp-setup.md#list_profiles), and naming it to open
@@ -814,7 +818,7 @@ default level without a word and starts as usual (Grok Build 1.0.70).
 
 A `[model]` table may carry a `[model.choices]` table saying where the
 models offered for its aliases come from. It only shapes what the GUI's
-Models tab offers (see [Editing aliases in the GUI](#editing-aliases-in-the-gui));
+**Model aliases** offers (see [Editing aliases in the GUI](#editing-aliases-in-the-gui));
 a launch never reads it, so a value that is not in the list is still passed
 on exactly as before. It takes one of two forms:
 
@@ -873,8 +877,9 @@ CLI's `debug` command may change its output; if it does, edit the pointers
 to follow it.
 
 **How the list is taken.** The daemon runs the listing command only when
-the GUI asks for it -- when a profile is shown in the Models tab, or its
-refresh button is pressed; no MCP tool lists models or edits aliases. The
+the GUI asks for it -- when a profile's details are opened in
+Settings > Profiles and show **Model aliases**, or its **Refresh** button is
+pressed; no MCP tool lists models or edits aliases. The
 command is the profile's own launch argv for this operating system, found
 exactly as a window's is (including `.cmd` / `.bat` shims and the
 characters they refuse), followed by `args`. No launch option and no MCP
@@ -906,7 +911,7 @@ as a window name is dropped and the id kept. A repeated id keeps its first
 occurrence. More than 256 models refuses the whole list rather than showing
 part of it.
 
-**When no list can be taken**, the Models tab shows one line, `Could not
+**When no list can be taken**, **Model aliases** shows one line, `Could not
 read the model list: <reason>. You can still type model names.`, and every
 alias gets a text field instead. The reason is a fixed phrase that never
 quotes the command's output:
@@ -930,16 +935,16 @@ the reason.
 
 ### Editing aliases in the GUI
 
-The Plans panel's **Models** tab, beside Roles, shows every listed profile
-whose `[model]` table declares at least one alias. For the chosen profile it
-shows one row per alias, in the file's order: the alias, its current value,
+In Settings > Profiles, the details of a profile whose `[model]` table
+declares at least one alias have a **Model aliases** part. It shows one row
+per alias, in the file's order: the alias, its current value,
 and the value the same-id profile shipped with yagura gives it (blank when
 yagura ships no such profile). A value that differs from the shipped one is
 marked `edited`, and its reset button puts the shipped value back. A value
 is picked from the model list, or typed after choosing `Other…`; with no
 list, it is typed.
 
-Only the values change. The tab never adds, removes or renames an alias,
+Only the values change. The GUI never adds, removes or renames an alias,
 and the daemon refuses a save whose aliases are not exactly the profile's.
 **Save** writes to your file for that profile in the daemon's profiles
 directory (see [Where profiles live](#where-profiles-live)), creating it when
@@ -951,7 +956,9 @@ order, other tables and the file's line endings stay as they were. Every
 value is checked against the launch option value rule, and the result is
 read back, laid over the shipped profile, before it replaces the old file;
 nothing is written when no value changed. **Discard** drops the unsaved
-edits.
+edits. Until then the edits are kept as a draft, like the other unsaved
+edits in Settings (see
+[Unsaved Changes in Settings](../docs/keymap.md#unsaved-changes-in-settings)).
 
 A saved value applies from the next window opened from that profile; a
 window already open keeps what it was started with.

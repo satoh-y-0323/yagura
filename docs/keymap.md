@@ -27,9 +27,9 @@ and Linux share a table; macOS has its own. On macOS `Cmd` is the `Meta` modifie
 | `tile-windows`           | Tile the windows (Canvas only)          | —                   | —             |
 | `toggle-sidebar-focus`   | Move to the sidebar / back to a window  | `Ctrl+Shift+e`      | `Shift+Meta+e` |
 | `toggle-needs-you-filter` | Turn the Needs you filter on or off    | —                   | —             |
-| `toggle-chat`            | Chat panel                              | `Ctrl+Shift+l`      | `Shift+Meta+l` |
+| `toggle-chat`            | Chat                                    | `Ctrl+Shift+l`      | `Shift+Meta+l` |
 | `toggle-plans`           | Board panel                             | `Ctrl+Shift+t`      | `Shift+Meta+t` |
-| `toggle-settings`        | Settings panel                          | `Ctrl+Shift+s`      | `Meta+,`      |
+| `toggle-settings`        | Settings                                | `Ctrl+Shift+s`      | `Meta+,`      |
 | `toggle-notifications`   | Notifications list                      | —                   | —             |
 
 yagura has two work views. In **Focus** (the default) the current window fills the work area and
@@ -57,7 +57,7 @@ key does nothing more until you release it or press it again. The arrow keys, `T
 or moves on to the next request, and never carry on into a window's program.
 
 A held `Enter` or `Space` acts only once per press where it starts something: on a button, a
-switch, a menu item, a row in the sidebar or in Chat's room list, and in a field whose `Enter` sends
+switch, a menu item, a row in the sidebar, and in a field whose `Enter` sends
 (the one-line fields of New window and Rename, and `Enter` in Chat's input). Letters, `Backspace`, the arrow
 keys, a line break (`Shift+Enter`) and the keys you type into a window's program repeat as before.
 
@@ -65,14 +65,16 @@ keys, a line break (`Shift+Enter`) and the keys you type into a window's program
 
 `toggle-sidebar-focus` moves keyboard focus into the sidebar, onto the row of the current window
 (or to the start of the sidebar when that window has no row), and moves it back to the current
-window when pressed again from inside the sidebar.
+window when pressed again from inside the sidebar. While the Settings page is shown, it moves back
+into the page instead, and the page stays open.
 
 The window list in the sidebar is a single `Tab` stop: `Tab` lands on the current window's row (or
 the first row shown), the arrow keys, `Home` and `End` move between the rows and stop at the ends,
 `Enter` or `Space` goes to the window, and the next `Tab` leaves the list. `Shift+F10` or the
 context menu key opens the row's menu, whose **Move up** and **Move down** reorder a window within
 its room. Reordering is not offered while the **Needs you** filter is on. The **Windows** button in
-the rail sends the keyboard to the current window's terminal.
+the rail closes the Settings page if it is shown and sends the keyboard to the current window's
+terminal.
 
 ### Go to Window and Commands
 
@@ -98,17 +100,18 @@ the sidebar words it; case and character width are ignored.
 
 **Commands.** A leading `>` turns the list into the operations, so the same box serves both modes:
 type `>` in the windows mode to switch, delete it to switch back. The list holds every operation
-except Commands itself, under the headings of the Keyboard tab, with the key of each at its right
-end. Typing narrows it by name, by words the name does not show (`stop` finds Interrupt window) and
+except Commands itself, under the headings of the Keyboard section of Settings, with the key of
+each at its right end. Typing narrows it by name, by words the name does not show (`stop` finds Interrupt window) and
 by heading. The matches are grouped as the windows are (whole name, start, word start, inside,
 another field). Within a group, the operations with fewer words found only outside the name come
 first, then those that can run before those that cannot.
 
 - An operation that would do nothing right now stays in the list, dimmed, with the reason beside it:
-  **No window on screen**, **Canvas only**, **No windows open**, **No window to go to**,
-  **Nothing needs you**, or why a window cannot be interrupted. `Enter` does nothing on it. The key
-  of such an operation does nothing either, and **Tile windows** in the sidebar's view menu shows
-  the same reason.
+  **No window on screen**, **Close Settings to arrange windows**, **Canvas only**,
+  **No windows open**, **No window to go to**, **Nothing needs you**, or why a window cannot be
+  interrupted. `Enter` does nothing on it. The key of such an operation does nothing either, and
+  **Tile windows** in the sidebar's view menu, and **Tile**, **Minimize all** and **Show all** in a
+  room's menu, show the same reason.
 - **Go to window…** in the list switches the box to the windows mode and keeps it open.
 
 **Choosing.** `↑` and `↓` move, `PageUp` and `PageDown` move by a page, `Enter` or a click chooses,
@@ -121,22 +124,81 @@ you are in does nothing. The other shortcuts do nothing, as they do in any dialo
 the windows as they change without moving the rows under you: a window that is gone loses its row,
 and a new window is added at the end of its list.
 
-### Escape Closes a Panel
+### Escape Closes Chat, the Board or Settings
 
-Pressing a plain `Esc` closes the Chat, Board or Settings panel. This is fixed and not part of the
-keymap. It does not apply while the panel has already used the key (for example, an open mention
-list in Chat), and an `Esc` typed inside a window still goes to the program running there.
+Pressing a plain `Esc` closes the Chat drawer, the Board panel or the Settings page, whichever the
+key was pressed in. This is fixed and not part of the keymap. It does not apply while that place
+has already used the key (for example, an open mention list in Chat), and an `Esc` typed inside a
+window still goes to the program running there.
 
-- In Chat, the first `Esc` closes an open mention list and the next one closes the panel. The list
+- In Chat, the first `Esc` closes an open mention list and the next one closes the drawer. The list
   stays closed until you edit the text or move the caret out of that mention.
-- If focus has left every panel without landing anywhere (for example, after **Reset** or
-  **Remove** in the Keyboard tab turns the button you pressed off), `Esc` closes the panel you were
-  last in.
-- When a panel closes while it held focus, focus goes back to where you opened it from: another
-  panel that is still open, or the window or sidebar row. A panel opened from the rail returns
-  focus to the open panel you used most recently, so closing the upper of two stacked panels lands
-  in the lower one; with no other panel open, focus goes to the current window if it is still the
-  one you opened the panel from, else to the start of the sidebar.
+- If focus has left all of them without landing anywhere (for example, after you press an empty
+  part of one), `Esc` closes the one you were last in.
+- When one of them closes while it held focus, focus goes back to where you opened it from:
+  another of them that is still open, or the window or sidebar row. One opened from the rail
+  returns focus to the open one you used most recently, so closing the Board panel over the
+  Settings page lands in the page; with no other one open, focus goes to the current window if it
+  is still the one you opened from, else to the start of the sidebar.
+
+### While the Settings Page Is Shown
+
+Settings is a page that takes the place of the windows in the work area. The sidebar, the
+notification bar and the Chat drawer stay; the windows keep running but are not shown, so there is
+no current window on screen.
+
+- The operations on the current window do nothing, and say **No window on screen**. Those that
+  arrange the canvas (minimize, maximize, **Tile windows**, and a room's **Tile**, **Minimize all**
+  and **Show all**) say **Close Settings to arrange windows**.
+- Choosing a window closes the page and goes to that window: a row in the sidebar, a window in Go
+  to window, next or previous window, next window needing you, the body of a notification bar
+  card, a desktop notification, switching between Focus and Canvas, opening a new window, and the
+  **Windows** button in the rail. Next and previous start from the window you were looking at
+  before you opened the page.
+- `Esc` in the page, its **✕**, the **Settings** button in the rail and `toggle-settings` close it.
+- Closing a notification bar card (as described under the notification bar below) and
+  `toggle-sidebar-focus` leave the page open and bring focus back into it, to the place in the page you were last in, else to the selected section in its nav.
+- A window that an AI opens, or that ends, does not close the page.
+
+### Unsaved Changes in Settings
+
+An edit you have not saved in Settings -- the role table under **Roles**, and a profile's arguments
+or **Model aliases** in its details under **Profiles** -- is kept as a draft until you choose
+**Save** or **Discard**. Closing the page in any of the ways above keeps it, and opening the page
+again shows it as you left it. While a draft is kept, the **Settings** button in the rail shows a
+dot, the section's item in the nav and the profile's row show **Unsaved**, and the place you edited
+says so above its **Save** and **Discard**. A change that arrives from elsewhere, such as an AI
+saving the role table, does not replace your draft. A draft ends when it is saved or discarded,
+when it reads the same as the saved value again, or when its profile is removed. Drafts live only
+while the app runs: quitting yagura loses them without asking.
+
+### Where Focus Goes Inside Settings, Chat and the Board
+
+- A button, switch or menu item that cannot act right now stays in place, dimmed, and still takes
+  focus: `Tab`, and the arrow keys in a menu, stop on it, and a screen reader reads why it cannot
+  act (for example **Saving…**, **No changes to save** or **Already the shipped command**). Pressing
+  it, with the pointer, `Enter` or `Space`, does nothing, and a menu stays open. A field that cannot
+  be changed while it is being saved stays focusable and read only.
+- When the row you are in goes away, whether you removed it or an AI or another client changed
+  what it shows, focus moves to the next row, else to the row before it, else to the heading of the
+  section. In a row, focus goes to its main control, such as a role's name field or a card's
+  title.
+- When rows change order because of a change made elsewhere (a card moves to another column, the
+  role table is read again), focus stays on the same control of the same thing.
+- Opening Settings from the rail or `toggle-settings` puts focus on the selected section in its
+  nav (**Appearance** the first time; after that, the section last shown while the app runs).
+  Choosing a section in the nav leaves focus on it. Opening Chat puts focus in its input.
+- **Notification settings** in the Notifications list opens Settings at the heading of the
+  **Notifications** section. **How to install** on a notice opens the **Profiles** section at its
+  heading, and then the row of that profile with its details open.
+- Opening a ticket on the Board puts focus on the ticket's heading. **Back** returns to the card you
+  opened it from. A plan shown on a ticket opens the Board tab at that plan's heading.
+- When the place focus is going to is drawn only after yagura has read it (the profile row, the
+  card you go back to, the plan), focus lands on the heading first and moves on once the place is
+  drawn. If you have moved focus in the meantime, it stays where you put it. Nothing happens if you
+  press a key while focus is on a heading.
+- Focus never moves out of these into a window's terminal or the sidebar on its own, so what you
+  type does not reach a CLI.
 
 ### Where Typing Goes After You Pick a Window or Close a Dialog
 
@@ -155,9 +217,8 @@ list in Chat), and an `Esc` typed inside a window still goes to the program runn
   the panel you were in, then in Focus to the card of a window that ended if one is shown, then to
   the current window if it is still the one you were on, else to the start of the sidebar.
 - When you choose an item in a menu, the menu closes and focus goes back to the button that opened
-  it before the item acts: the **⋯** of a Chat room when you opened the room's menu with a
-  right-click, and the sidebar row when you opened its menu with a right-click, `Shift+F10` or the
-  context menu key. An item that opens a dialog then follows the previous point once the dialog
+  it before the item acts, or to the sidebar row when you opened its menu with a right-click,
+  `Shift+F10` or the context menu key. An item that opens a dialog then follows the previous point once the dialog
   closes. The menu you open by right-clicking in a window's terminal gives focus back to the
   terminal.
 - When the daemon refuses what you sent from New window or Rename, or **Custom command** is left
@@ -187,10 +248,12 @@ list in Chat), and an `Esc` typed inside a window still goes to the program runn
   its action runs or the Notifications list opens on it. A card that arrives, is replaced or times
   out does not move focus, and a card's time stands still while the keyboard is in it.
 - When a card that holds the keyboard leaves the bar, focus moves off it. After you close it with
-  the pointer, focus goes to the current window's terminal. After you close it from the keyboard,
-  or when it leaves for any other reason (its window no longer needs you, or it no longer fits),
-  focus goes to the **✕** of the next card, else of the card before it, and to the current window's
-  terminal when no card is left. Focus never lands on a card's body, where the next key would act.
+  the pointer, focus goes back to the work area: the current window's terminal, or, while the
+  Settings page is shown, the place in the page you were last in. After you close it from the
+  keyboard, or when it leaves for any other reason (its window no longer needs you, or it no longer
+  fits), focus goes to the **✕** of the next card, else of the card before it, and back to the work
+  area in the same way when no card is left. Focus never lands on a card's body, where the next key
+  would act.
 - What the cards do can also be reached without them: `focus-next-attention` goes to the next
   window needing you, and `toggle-notifications` opens the Notifications list, whose rows carry
   each notice's action and, when it can be closed, its **✕**.
@@ -221,20 +284,21 @@ which cannot tell `Ctrl+Tab` from `Tab` or `Ctrl+Shift+a` from `Ctrl+a`.
 
 ## Changing a Key from Settings
 
-Open Settings and choose the **Keyboard** tab. Each operation has a row with **Change**,
-**Reset** (back to the default) and **Remove** (no key).
+Open Settings and choose the **Keyboard** section. Each operation has a row with **Change**,
+**Reset** (back to the default) and **Remove** (no key). A button that would change nothing (for
+example **Reset** on a key that is already the default) stays in the row, dimmed, and says why.
 
 - **Change** listens for the next key combination. Press it to assign it; `Esc` cancels.
 - A combination that another operation already uses is moved to the operation you are editing, and
-  the other operation is left without a key. The tab tells you when this happens.
+  the other operation is left without a key. The section tells you when this happens.
 - A combination yagura refuses (see [Keys yagura Refuses](#keys-yagura-refuses)) is not saved, and
-  the tab says why.
+  the section says why.
 - A change is saved to `keymap.toml` first and takes effect only once the save has succeeded. If
-  saving fails, the tab says so and the key stays as it was.
+  saving fails, the section says so and the key stays as it was.
 - Changes apply at once; no restart is needed.
 
 If `keymap.toml` could not be read when yagura started (it cannot be read as text, is not valid
-TOML, or is too large), the tab turns editing off rather than overwrite the file, and names
+TOML, or is too large), the section turns editing off rather than overwrite the file, and names
 the file's path. Fix or delete the file and restart yagura.
 
 ## File Location
@@ -264,7 +328,7 @@ This is the same directory yagura uses for the rest of its user-owned configurat
 keymap.
 
 The file is optional. Most installs never create it and run on the built-in defaults. The Keyboard
-tab creates it the first time you change a key.
+section of Settings creates it the first time you change a key.
 
 ## File Format
 
@@ -281,7 +345,7 @@ toggle-chat = ""
 
 Only the operations you want to change need a line. The file is merged **on top of** the defaults:
 an operation without a line keeps its default key (none, for the operations marked "—"), unless a
-line took that key for another operation, in which case it has no key. The Keyboard tab writes only the operations that differ
+line took that key for another operation, in which case it has no key. The Keyboard section writes only the operations that differ
 from the defaults.
 
 Anything outside `[keys]` is ignored. A file whose `[keys]` table is missing or empty simply
@@ -313,7 +377,7 @@ Modifier+[Modifier...]+Key
 
 Keys are shared with the programs running in your windows, so yagura refuses combinations that
 would take a key away from them or that the system already owns. The same rules apply to the
-Keyboard tab, the default table and the file.
+Keyboard section, the default table and the file.
 
 | Rule                                      | Refused because                                                                 |
 | ----------------------------------------- | ------------------------------------------------------------------------------- |
@@ -338,7 +402,7 @@ When yagura reads the file, an entry is discarded, and the rest of the file stay
 A discarded entry leaves that operation on its default key. yagura shows a notice at startup with
 the number of discarded entries.
 
-Saving from the Keyboard tab writes only the entries yagura kept, so the discarded ones (unknown
+Saving from the Keyboard section writes only the entries yagura kept, so the discarded ones (unknown
 operation names and refused keys) are removed from the file.
 
 ## When the Whole File Is Ignored
@@ -368,7 +432,7 @@ written.
 
 ## Applying Changes
 
-- The Keyboard tab applies a change immediately, once it has been saved.
+- The Keyboard section applies a change immediately, once it has been saved.
 - Editing `keymap.toml` by hand takes effect the next time yagura starts; there is no reload
   command and no file watcher.
 
@@ -395,7 +459,7 @@ working, and so do yagura's own shortcuts.
 
 - **A key I typed in a window does not reach the program.** Another operation owns that
   combination. Open Settings > Keyboard, find the operation and change or remove its key.
-- **The Keyboard tab says changes are turned off.** `keymap.toml` could not be read. Fix the file
+- **The Keyboard section says changes are turned off.** `keymap.toml` could not be read. Fix the file
   (valid TOML, `[keys]` values are quoted strings, within the size limits) or delete it, then
   restart yagura.
 - **A startup notice says entries were discarded.** Re-check the spelling (modifier order

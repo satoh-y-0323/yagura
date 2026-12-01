@@ -65,7 +65,7 @@ the rest.
   version cannot use, has ended. This governs only the supervisor's own backoff loop.
   Setting it to `false` does not prevent yagura from starting the daemon when something
   needs one: reading the window list when the GUI starts, or an action you take (for
-  example opening a window or the Settings panel). The periodic window-list poll, closing
+  example opening a window or the Settings page). The periodic window-list poll, closing
   a window and saving a window's layout never start it.
   The **Reconnect** button appears only once the supervisor has used up its attempts, so
   never when this is `false`.

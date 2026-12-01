@@ -146,9 +146,9 @@ against using either as a way around a pending plan (see the notice text above a
 [docs/mcp-setup.md](mcp-setup.md#error-handling)'s `plan_not_approved`) but does not prevent it. Nor
 does the gate defend against a parent window that deliberately works around it, or against the same
 operator rewriting the playbook or the session database directly: both already run with the
-operator's own privilege, which the gate was never meant to constrain. The Roles tab's own unsaved
-edits are unrelated too -- it has its own Save action, and a plan's confirmation only ever looks at
-the cards on the Board tab.
+operator's own privilege, which the gate was never meant to constrain. Unsaved edits to the role
+table in Settings are unrelated too -- they have their own Save action, and a plan's confirmation
+only ever looks at the cards on the Board tab.
 
 ## Who can read what
 
@@ -292,7 +292,8 @@ profile = "codex-cli"
 - `model` and `effort` follow the launch option value rule (see
   [docs/mcp-setup.md](mcp-setup.md#error-handling)). When `model` names one of the profile's
   aliases (such as `strong` above), the model it stands for is the alias's value in that profile,
-  which the Models tab of the GUI's Plans panel changes without touching this table (see
+  which **Model aliases** in the profile's details under Settings > Profiles changes without
+  touching this table (see
   [profiles/README.md](../profiles/README.md#editing-aliases-in-the-gui)).
 - `default_role` (optional) names the row a task falls back to when it names no role at all, or
   names one this table has no row for -- see [Assignments](#assignments) for where it sits in the
@@ -317,8 +318,10 @@ The daemon finds the file in this order:
 3. `roles.toml` in the config root (see [docs/instances.md](instances.md)).
 
 yagura does **not** create `roles.toml` on first run and ships no default roles. A missing file
-reads as an empty table. The operator creates the first roles from the Roles tab of the GUI's Plans
-panel; saving writes the file at the resolved location, and is refused (`unsupported`) when no
+reads as an empty table. The operator creates the first roles from Settings > Roles in the GUI;
+an edit there is kept until it is saved or discarded, even when Settings is closed (see
+[Unsaved Changes in Settings](keymap.md#unsaved-changes-in-settings)). Saving writes the file at the
+resolved location, and is refused (`unsupported`) when no
 location could be resolved at all. Saving checks that every row's profile exists; reading does not,
 so a table keeps working after one of the profiles it names is removed (a task resolving to that
 profile is then refused when its window is opened).

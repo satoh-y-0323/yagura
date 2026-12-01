@@ -117,7 +117,8 @@ window without a folder, or in a project folder, rather than in your Windows hom
 
 ## Model Lists from the WSL Profiles
 
-When the GUI's Models tab asks for the model list of `wsl-codex-cli`, the daemon runs the same
+When **Model aliases** in the details of `wsl-codex-cli` (Settings > Profiles) asks for the
+model list of `wsl-codex-cli`, the daemon runs the same
 launch form, prefix included, with the profile's listing arguments after the CLI -- for example
 `wsl -e bash -lic 'exec "$0" "$@"' codex debug models`. The list therefore comes from the Linux
 build inside the distribution, found through the same `PATH` after the same
@@ -129,8 +130,8 @@ and `wsl-grok-build` carry a fixed list and start nothing, and `wsl-copilot-cli`
 A distribution that is not running yet -- or a WSL that has not started since the host booted --
 can make the first listing noticeably slower than later ones, because it waits for the distribution
 to start and for the login and interactive shell files to run. The listing gets 20 seconds; past
-that it is ended and the tab shows `did not finish within 20 seconds`. Once the distribution is up,
-the tab's refresh button asks again.
+that it is ended and **Model aliases** shows `did not finish within 20 seconds`. Once the
+distribution is up, its **Refresh** button asks again.
 
 ## Environment Variables
 

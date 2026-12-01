@@ -181,7 +181,7 @@ sequence number and the daemon's own time, and none can be edited or removed.
 
 ## In the app
 
-The Plans panel opens on its **Tickets** tab, the first of Tickets, Board, Roles and Models.
+The Plans panel opens on its **Tickets** tab, the first of its two tabs, Tickets and Board.
 Choose a workspace (by name and path) and, optionally, a milestone. The board has one column per
 state of `tickets.toml`, in its order, 200 px wide and scrolling sideways when they do not fit. A
 ticket whose state the settings do not define is shown in an extra column after them, so nothing
