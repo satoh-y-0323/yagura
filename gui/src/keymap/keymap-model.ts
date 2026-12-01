@@ -1,7 +1,7 @@
 /**
  * The keymap as the user sees it: which chord each action has. A keymap file
  * holds overrides per action; this module is the one place they are combined
- * with the defaults, edited by the Keyboard tab and turned back into overrides.
+ * with the defaults, edited by the Keyboard section and turned back into overrides.
  */
 
 import { validateBinding } from './binding-rules';

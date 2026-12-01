@@ -13,7 +13,7 @@ export const PANEL_MIN_SIZE: PanelSize = { width: 360, height: 280 };
 export const PANEL_DEFAULT_SIZE: PanelSize = { width: 640, height: 520 };
 
 /** A floating panel whose size this module persists. Each keeps its own key. */
-export type PanelKind = 'settings' | 'plans';
+export type PanelKind = 'plans';
 
 /** Persistence key for one panel kind, apart from the others and from the sidebar's own storage. */
 function storageKey(panel: PanelKind): string {
@@ -133,7 +133,7 @@ export interface PanelSizeStorage {
 
 /**
  * Builds a {@link PanelSizeStorage} over `localStorage`, keyed by `panel` so
- * the Settings panel and the Plans panel each remember a size of their own.
+ * the Plans panel remembers a size of its own.
  *
  * @param override storage to use instead of `globalThis.localStorage`, for tests and embedders.
  */

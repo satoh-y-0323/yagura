@@ -17,7 +17,7 @@
   import { keepFocus, provideFocusRoot } from './focus-keeper';
   import { closeOnEscape } from './panel-focus';
   import { observeSize } from './observe-size';
-  import { PANEL_MIN_SIZE, type PanelSize } from '../settings/panel-size';
+  import { PANEL_MIN_SIZE, type PanelSize } from '../plans/panel-size';
   import type { UiText } from '../display/ui-text';
   import type { PlansAttention } from '../plans/plan-board-model';
   import type { PlansTab } from '../tickets/ticket-board-model';

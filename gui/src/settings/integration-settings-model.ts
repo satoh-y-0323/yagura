@@ -1,5 +1,5 @@
 /**
- * The pure model behind the Settings panel's Integrations tab: how the rows
+ * The pure model behind the Settings page's Integrations section: how the rows
  * the daemon listed are grouped, which buttons each registration state
  * offers, the command each row shows, the one line explaining why the tab
  * cannot act, and the text an operation's result leaves behind. No IPC, no
@@ -32,7 +32,7 @@ export interface IntegrationFileWrite {
   names: readonly DisplayLine[];
 }
 
-/** What one row of the Integrations tab shows. */
+/** What one row of the Integrations section shows. */
 export interface IntegrationRowView {
   /** The profile's wire id. */
   profile: string;
@@ -89,7 +89,7 @@ const HOST_GROUP_KEY = 'host';
 const NAMED_GROUP_KEY_PREFIX = 'group:';
 
 /**
- * The one line explaining why the Integrations tab cannot act right now,
+ * The one line explaining why the Integrations section cannot act right now,
  * `null` when there is nothing to say.
  */
 export function integrationsNotice(listed: McpRegistrationsListed | null): UiText | null {

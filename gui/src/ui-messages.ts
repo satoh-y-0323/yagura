@@ -109,7 +109,7 @@ export const nav = messages.nav;
 /** The sidebar's window list: its header, its room headings and its rows. */
 export const sidebar = messages.sidebar;
 
-/** The chat panel's text: its chrome, its chips, its banner and its badge. */
+/** The Chat drawer's text: its chrome, its chips, its banner and its badge. */
 export const chat = messages.chat;
 
 /** The plans panel's text: its tabs, board, owner banner and role editor. */
@@ -118,7 +118,7 @@ export const plans = messages.plans;
 /** The plans panel's Tickets tab: the ticket board and one ticket's details. */
 export const tickets = messages.tickets;
 
-/** The settings panel's text: its tabs and the Profiles tab's rows. */
+/** The Settings page's text: its sections and the Profiles section's rows. */
 export const settings = messages.settings;
 
 /** The work area's text while it shows no window. */

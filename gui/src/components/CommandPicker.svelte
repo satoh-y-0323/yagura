@@ -133,8 +133,8 @@
     };
   }
 
-  // The Keyboard tab's rows name each action's section, so the palette's
-  // sections are the tab's own; the defaults only feed what the tab marks changed.
+  // The Keyboard section's rows name each action's section, so the palette's
+  // sections are the section's own; the defaults only feed what it marks changed.
   function actionsNow(): PickerEntryAction[] {
     return keyboardRows(keys, defaultKeysFor(platform)).map((row) => ({
       id: row.action,

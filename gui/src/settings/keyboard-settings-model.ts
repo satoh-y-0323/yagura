@@ -1,5 +1,5 @@
 /**
- * The pure model behind the Settings panel's Keyboard tab: the rows, what a
+ * The pure model behind the Settings page's Keyboard section: the rows, what a
  * recorded chord does, when editing is refused, the notices a row shows, and
  * the controller that turns a press on Change / Reset / Remove into a save.
  * The component only renders these values.
@@ -183,7 +183,7 @@ export interface KeyboardTabDeps {
   commit: (edit: (keys: Keys) => Keys) => Promise<boolean>;
 }
 
-/** The tab's state plus the three presses a row has and the tab's teardown. */
+/** The section's state plus the three presses a row has and its teardown. */
 export interface KeyboardTabController extends Readable<KeyboardTabState> {
   /** Starts recording a chord for `action`; the row pressed last wins. */
   change: (action: ActionId) => void;
@@ -196,7 +196,7 @@ export interface KeyboardTabController extends Readable<KeyboardTabState> {
 }
 
 /**
- * Creates the controller of the Keyboard tab. Every press is ignored while
+ * Creates the controller of the Keyboard section. Every press is ignored while
  * `editBlock` names a reason. A recording ends the moment it reports, before
  * its save finishes, and a move is shown only once the save was kept.
  */

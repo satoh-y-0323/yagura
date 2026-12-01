@@ -27,7 +27,7 @@ export type ActionId =
 export type KeyMap = Map<string, ActionId>;
 
 /**
- * Every action, in the order of the Keyboard tab rows. Combining a keymap walks
+ * Every action, in the order of the Keyboard section rows. Combining a keymap walks
  * this order, so it also decides which of two overrides on one chord wins.
  */
 export const ACTION_IDS: readonly ActionId[] = [

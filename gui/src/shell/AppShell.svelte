@@ -305,7 +305,7 @@
     createPanelSizeStorage,
     isResizedByUser,
     type PanelSize,
-  } from '../settings/panel-size';
+  } from '../plans/panel-size';
   import {
     FIRST_SETTINGS_SECTION,
     settingsSectionScope,
@@ -694,7 +694,7 @@
   let unsubscribeChatParticipantsChanged: (() => void) | null = null;
   let unsubscribeChatHistoryCleared: (() => void) | null = null;
 
-  // The plan ledger, open independently of the chat panel. Liveness and the
+  // The plan ledger, open independently of the Chat drawer. Liveness and the
   // owner candidates are derived by the panel from the window registry, so
   // nothing here is read again when only the window list moves.
   let isPlansOpen = false;

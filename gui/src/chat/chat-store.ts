@@ -1,5 +1,5 @@
 /**
- * The chat panel's read model: folding one `read_chat` page into what the
+ * The Chat drawer's read model: folding one `read_chat` page into what the
  * panel already holds, and deciding from a `chat_changed` push whether
  * another read is needed.
  *

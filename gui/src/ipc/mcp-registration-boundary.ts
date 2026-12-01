@@ -7,7 +7,7 @@
  * The field names mirror the Rust wire types in `yagura-protocol` verbatim
  * (snake_case). Every reply is accepted as `unknown` and validated here with
  * the same readers `session-boundary` uses, so a field is only ever read
- * through an ownership test. The text the Integrations tab draws is prepared
+ * through an ownership test. The text the Integrations section draws is prepared
  * for display here, so no caller can draw the daemon's text unprepared.
  */
 import {

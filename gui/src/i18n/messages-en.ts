@@ -776,8 +776,8 @@ export const messagesEn = {
   },
 
   /**
-   * The chat panel, its delivery chips, its halt banner and its badge. A
-   * group of its own so the confirmation wording the panel needs does not
+   * The Chat drawer, its delivery chips, its halt banner and its badge. A
+   * group of its own so the confirmation wording the drawer needs does not
    * enter `buttons` / `dialogs`, whose key sets are frozen elsewhere.
    */
   chat: {

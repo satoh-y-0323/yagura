@@ -1,5 +1,5 @@
 /**
- * The rows of the Settings panel's Notifications table and the switch each of
+ * The rows of the Settings page's Notifications table and the switch each of
  * its two columns has in that row. Pure data: the component renders these and
  * the shell owns the preferences the switches change.
  */

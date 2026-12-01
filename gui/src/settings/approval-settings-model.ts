@@ -1,5 +1,5 @@
 /**
- * Pure decisions behind the Settings panel's Approvals tab: the rows it shows
+ * Pure decisions behind the Permissions section's approvals: the rows it shows
  * for each gated tool and for the plan review gate, the one line that
  * explains why the switches are frozen, and the line a failed switch leaves
  * behind. No IPC, no DOM: the component renders these values and hands the
@@ -21,7 +21,7 @@ export const PLAN_REVIEW_GATE_DISPLAY_ID = sanitizeForDisplay(PLAN_REVIEW_GATE_I
 
 const KNOWN_APPROVAL_TOOLS: ReadonlySet<string> = new Set(Object.keys(settings.approvalToolInfo));
 
-/** What one row of the Approvals tab's tool list shows. */
+/** What one row of the Permissions section's approvals tool list shows. */
 export interface ApprovalToolRow {
   /** The tool's wire name. */
   id: string;
@@ -41,7 +41,7 @@ export interface ApprovalToolRow {
   isRiskEmphasized: boolean;
 }
 
-/** What the Approvals tab's plan-review row shows. */
+/** What the Permissions section's plan-review row shows. */
 export interface PlanReviewRow {
   /** Whether a newly created plan currently waits for review before it runs. */
   required: boolean;
@@ -95,7 +95,7 @@ export function planReviewRow(info: ApprovalSettingsInfo): PlanReviewRow {
 }
 
 /**
- * The one line explaining why the Approvals tab cannot be trusted or edited
+ * The one line explaining why the approvals cannot be trusted or edited
  * right now, `null` when there is nothing to say.
  */
 export function approvalSettingsNotice(info: ApprovalSettingsInfo | null): UiText | null {
@@ -114,7 +114,7 @@ export function approvalSettingsNotice(info: ApprovalSettingsInfo | null): UiTex
   return null;
 }
 
-/** Whether every switch on the Approvals tab must stay frozen. */
+/** Whether every approvals switch must stay frozen. */
 export function isApprovalSettingsReadOnly(info: ApprovalSettingsInfo | null): boolean {
   return info === null || info.playbook !== 'loaded';
 }

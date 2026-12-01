@@ -91,7 +91,7 @@ function ctrlReachesTerminal(parsed: ParsedChord): boolean {
 
 /**
  * Decides whether `chord` may be bound to an action. Returns why not, or null.
- * The single gate for the default table, the keymap file and the Keyboard tab.
+ * The single gate for the default table, the keymap file and the Keyboard section.
  */
 export function validateBinding(
   chord: string,

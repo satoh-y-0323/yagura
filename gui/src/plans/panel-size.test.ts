@@ -233,99 +233,6 @@ describe('readStoredPanelSize - a stored size is the chosen size, read without t
   });
 });
 
-describe('createPanelSizeStorage("settings") - the last size survives a reopen', () => {
-  it('load() gives back what save() stored', () => {
-    const { storage } = makeFakeStorage();
-    const sizes = createPanelSizeStorage('settings', storage);
-
-    sizes.save({ width: 700, height: 500 });
-
-    expect(sizes.load()).toEqual({ width: 700, height: 500 });
-  });
-
-  it('a second storage over the same backing store reads what the first saved', () => {
-    const { storage } = makeFakeStorage();
-
-    createPanelSizeStorage('settings', storage).save({ width: 1100, height: 750 });
-
-    expect(createPanelSizeStorage('settings', storage).load()).toEqual({
-      width: 1100,
-      height: 750,
-    });
-  });
-
-  it('a later save replaces the earlier one', () => {
-    const { storage } = makeFakeStorage();
-    const sizes = createPanelSizeStorage('settings', storage);
-
-    sizes.save({ width: 700, height: 500 });
-    sizes.save({ width: 900, height: 600 });
-
-    expect(sizes.load()).toEqual({ width: 900, height: 600 });
-  });
-
-  it('gives back a saved size larger than the window as saved, leaving the fit to the size shown', () => {
-    const { storage } = makeFakeStorage();
-    const sizes = createPanelSizeStorage('settings', storage);
-
-    sizes.save(upperBound(WIDER));
-
-    expect(sizes.load()).toEqual(upperBound(WIDER));
-    expect(clampPanelSize(sizes.load(), NARROW)).toEqual(upperBound(NARROW));
-  });
-
-  it('gives the default when nothing has been saved yet', () => {
-    const { storage } = makeFakeStorage();
-
-    expect(createPanelSizeStorage('settings', storage).load()).toEqual(PANEL_DEFAULT_SIZE);
-  });
-
-  it('keeps its value under a key of its own, apart from the sidebar width', () => {
-    const { storage, store } = makeFakeStorage();
-
-    createPanelSizeStorage('settings', storage).save({ width: 700, height: 500 });
-
-    expect(store.size).toBe(1);
-    expect(store.has('yagura.sidebar-width')).toBe(false);
-  });
-});
-
-describe('createPanelSizeStorage("settings") - a broken storage degrades to the default', () => {
-  it('load() gives the default without throwing when getItem throws', () => {
-    const throwing: Pick<Storage, 'getItem' | 'setItem'> = {
-      getItem: () => {
-        throw new Error('boom');
-      },
-      setItem: () => {},
-    };
-    let loaded: PanelSize | undefined;
-    expect(() => {
-      loaded = createPanelSizeStorage('settings', throwing).load();
-    }).not.toThrow();
-    expect(loaded).toEqual(PANEL_DEFAULT_SIZE);
-  });
-
-  it('save() does not throw when setItem throws', () => {
-    const throwing: Pick<Storage, 'getItem' | 'setItem'> = {
-      getItem: () => null,
-      setItem: () => {
-        throw new Error('boom');
-      },
-    };
-    expect(() =>
-      createPanelSizeStorage('settings', throwing).save({ width: 700, height: 500 })
-    ).not.toThrow();
-  });
-
-  it('load() gives the default when the stored value is corrupted', () => {
-    const corrupted: Pick<Storage, 'getItem' | 'setItem'> = {
-      getItem: () => '{"width":',
-      setItem: () => {},
-    };
-    expect(createPanelSizeStorage('settings', corrupted).load()).toEqual(PANEL_DEFAULT_SIZE);
-  });
-});
-
 describe('createPanelSizeStorage("plans") - the Plans panel remembers its size too', () => {
   it('load() gives back what save() stored, also through a second storage', () => {
     const { storage } = makeFakeStorage();
@@ -336,6 +243,25 @@ describe('createPanelSizeStorage("plans") - the Plans panel remembers its size t
       width: 1100,
       height: 750,
     });
+  });
+
+  it('a later save replaces the earlier one', () => {
+    const { storage } = makeFakeStorage();
+    const sizes = createPanelSizeStorage('plans', storage);
+
+    sizes.save({ width: 700, height: 500 });
+    sizes.save({ width: 900, height: 600 });
+
+    expect(sizes.load()).toEqual({ width: 900, height: 600 });
+  });
+
+  it('keeps its value under a key of its own, apart from the sidebar width', () => {
+    const { storage, store } = makeFakeStorage();
+
+    createPanelSizeStorage('plans', storage).save({ width: 700, height: 500 });
+
+    expect(store.size).toBe(1);
+    expect(store.has('yagura.sidebar-width')).toBe(false);
   });
 
   it('gives the default when nothing has been saved yet', () => {
@@ -381,46 +307,6 @@ describe('createPanelSizeStorage("plans") - the Plans panel remembers its size t
     }).not.toThrow();
     expect(loaded).toEqual(PANEL_DEFAULT_SIZE);
     expect(() => sizes.save({ width: 700, height: 500 })).not.toThrow();
-  });
-});
-
-describe('createPanelSizeStorage - the Settings and the Plans panel each keep a size of their own', () => {
-  it('a size saved for one panel is not what the other opens at', () => {
-    const { storage } = makeFakeStorage();
-
-    createPanelSizeStorage('settings', storage).save({ width: 700, height: 500 });
-
-    expect(createPanelSizeStorage('plans', storage).load()).toEqual(PANEL_DEFAULT_SIZE);
-  });
-
-  it('keeps both sizes side by side, each under a key of its own', () => {
-    const { storage, store } = makeFakeStorage();
-
-    createPanelSizeStorage('settings', storage).save({ width: 700, height: 500 });
-    createPanelSizeStorage('plans', storage).save({ width: 1100, height: 750 });
-
-    expect(store.size).toBe(2);
-    expect(createPanelSizeStorage('settings', storage).load()).toEqual({
-      width: 700,
-      height: 500,
-    });
-    expect(createPanelSizeStorage('plans', storage).load()).toEqual({
-      width: 1100,
-      height: 750,
-    });
-  });
-
-  it('a later save for one panel leaves the other panel as it was', () => {
-    const { storage } = makeFakeStorage();
-    createPanelSizeStorage('plans', storage).save({ width: 1100, height: 750 });
-
-    createPanelSizeStorage('settings', storage).save({ width: 700, height: 500 });
-    createPanelSizeStorage('settings', storage).save({ width: 900, height: 600 });
-
-    expect(createPanelSizeStorage('plans', storage).load()).toEqual({
-      width: 1100,
-      height: 750,
-    });
   });
 });
 

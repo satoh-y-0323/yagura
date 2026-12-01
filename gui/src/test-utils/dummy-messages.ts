@@ -644,7 +644,7 @@ export const dummyMessages = {
     actionKeywords: (action: string) => `DUMMY_picker_actionKeywords(${action})`,
   },
 
-  /** The chat panel, its delivery chips, its halt banner and its badge. */
+  /** The Chat drawer, its delivery chips, its halt banner and its badge. */
   chat: {
     panelTitle: 'DUMMY_chat_panelTitle',
     closePanel: 'DUMMY_chat_closePanel',
