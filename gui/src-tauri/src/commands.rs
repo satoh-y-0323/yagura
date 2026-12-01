@@ -699,6 +699,22 @@ fn load_themes_with_root(root: Option<&std::path::Path>) -> crate::themes::Theme
     }
 }
 
+/// Reports the path of the `themes.toml` this instance reads, for the
+/// Appearance tab to show. `None` when the instance has no config root.
+#[tauri::command(rename_all = "snake_case")]
+pub fn themes_file_path(startup: State<'_, StartupContext>) -> Option<String> {
+    themes_file_path_with_root(startup.config_root().as_deref())
+}
+
+/// Inner logic for `themes_file_path`, separated for testability.
+fn themes_file_path_with_root(root: Option<&std::path::Path>) -> Option<String> {
+    root.map(|r| {
+        crate::themes::themes_file_path(r)
+            .to_string_lossy()
+            .into_owned()
+    })
+}
+
 /// Starts the daemon again at the user's request, after automatic recovery
 /// has given up.
 ///

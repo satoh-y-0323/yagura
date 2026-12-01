@@ -512,6 +512,21 @@ describe('the profile and detection commands', () => {
   });
 });
 
+describe('the themes file path command', () => {
+  it('reads the themes file path as text or null', async () => {
+    const { invokeThemesFilePath } = await import('./session-client');
+    invokeMock.mockResolvedValueOnce('/cfg/themes.toml');
+    await expect(invokeThemesFilePath()).resolves.toBe('/cfg/themes.toml');
+    expect(invokeMock).toHaveBeenLastCalledWith('themes_file_path');
+    invokeMock.mockResolvedValueOnce(null);
+    await expect(invokeThemesFilePath()).resolves.toBeNull();
+    invokeMock.mockResolvedValueOnce(5);
+    expect(await messageOf(invokeThemesFilePath())).toBe(
+      'themes_file_path: expected a string or null, got number'
+    );
+  });
+});
+
 describe('the keymap commands', () => {
   it('reads the keymap file path as text or null', async () => {
     invokeMock.mockResolvedValueOnce('/cfg/keymap.toml');

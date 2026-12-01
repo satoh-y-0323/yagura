@@ -86,6 +86,7 @@ export const LOCAL_COMMAND_NAMES = [
   'set_main_window_min_size',
   'show_desktop_notice',
   'take_pending_desktop_notice',
+  'themes_file_path',
 ] as const;
 
 /** The name of a command that reaches the daemon. */

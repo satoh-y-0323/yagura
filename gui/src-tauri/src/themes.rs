@@ -38,6 +38,11 @@ use serde::{Deserialize, Serialize};
 /// `config_paths::config_root`).
 const THEMES_FILE_NAME: &str = "themes.toml";
 
+/// The path of `themes.toml` under a config root: the file [`load_themes`] reads.
+pub fn themes_file_path(root: &Path) -> std::path::PathBuf {
+    root.join(THEMES_FILE_NAME)
+}
+
 /// Read limit for `themes.toml`: a hand-written palette file has
 /// no legitimate reason to exceed it. Enforced during the read, since another
 /// process running as the same user could grow the file.
@@ -157,7 +162,7 @@ struct Assignments {
 /// The byte limit is enforced on the same file handle that is read, so a
 /// process growing the file cannot slip past a separate size check (CWE-367).
 pub fn load_themes(base_dir: &Path) -> ThemesLoadResult {
-    let path = base_dir.join(THEMES_FILE_NAME);
+    let path = themes_file_path(base_dir);
 
     // A missing file is a legitimate case (most installs never create
     // themes.toml); every other open error is a read failure.

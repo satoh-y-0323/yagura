@@ -298,6 +298,7 @@ fn main() -> anyhow::Result<()> {
             commands::keymap_file_path,
             commands::save_keymap,
             commands::load_themes,
+            commands::themes_file_path,
             commands::reconnect_daemon,
             commands::get_recovery_status,
             commands::get_daemon_connection,

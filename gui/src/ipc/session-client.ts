@@ -1362,6 +1362,18 @@ export async function invokeKeymapFilePath(): Promise<string | null> {
 }
 
 /**
+ * Asks the `themes_file_path` command where this instance reads
+ * `themes.toml`; `null` when it has no config location.
+ *
+ * @throws {BoundaryError} when the reply is neither a string nor `null`.
+ */
+export async function invokeThemesFilePath(): Promise<string | null> {
+  const reply = await invokeLocalCommand('themes_file_path');
+  if (reply === null || typeof reply === 'string') return reply;
+  throw new BoundaryError(`themes_file_path: expected a string or null, got ${typeof reply}`);
+}
+
+/**
  * Saves the keymap overrides through the `save_keymap` command.
  *
  * A refusal the core names is returned as `{ ok: false, reason }`, so callers

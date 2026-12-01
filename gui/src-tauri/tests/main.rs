@@ -11,3 +11,4 @@ mod lib_constants;
 mod recovery_disengage;
 mod recovery_state_machine;
 mod rejection_bridge;
+mod themes_file;
