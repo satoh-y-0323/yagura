@@ -843,7 +843,7 @@ export const messagesEn = {
     // The room switch menu and the room-aware broadcast confirmation.
     roomsHeading: 'Rooms',
     roomParticipantCount: (count: number): string =>
-      count === 0 ? 'no windows' : count === 1 ? '1 participant' : `${count} participants`,
+      count === 0 ? 'no participants' : count === 1 ? '1 participant' : `${count} participants`,
     roomStoppedLabel: 'Room stopped',
     roomNeedsYouLabel: 'This room needs you',
     broadcastConfirmRoomMessage: (name: DisplayLine): string =>

@@ -1120,12 +1120,15 @@
     flex: 1 1 auto;
     min-height: 0;
     overflow-y: auto;
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-3);
+    /* Contained so adding a message does not lay out every message again. */
+    contain: strict;
     padding: var(--space-2) var(--space-3);
     /* The newest message is shown with the padding below it, so the list counts as at its bottom. */
     scroll-padding-block-end: var(--space-2);
+  }
+
+  .chat-drawer__list > * + * {
+    margin-block-start: var(--space-3);
   }
 
   .chat-drawer__empty {
@@ -1162,7 +1165,6 @@
     display: flex;
     flex-direction: column;
     gap: var(--space-0_5);
-    min-width: 0;
   }
 
   .msg[data-from='system'] {
