@@ -51,8 +51,8 @@
   let menuElement: HTMLDivElement | undefined;
   let menuPosition = { left: 0, top: 0 };
   let isPlaced = false;
-  /** The click that chose a usable item, recorded when it entered the menu. */
-  let chosenClick: MouseEvent | null = null;
+  /** Clicks that chose a usable item, recorded when they entered the menu. */
+  const chosenClicks = new WeakSet<MouseEvent>();
 
   $: if (!isOpen) {
     isPlaced = false;
@@ -150,17 +150,16 @@
   // Capture runs before the item's handler, so an action that opens a dialog
   // records the opener as where focus returns, not the closing menu.
   function handleItemClickCapture(event: MouseEvent): void {
-    chosenClick = chosenItem(event) === null ? null : event;
-    if (chosenClick !== null) {
+    if (chosenItem(event) !== null) {
+      chosenClicks.add(event);
       keepOpenWithin?.focus();
     }
   }
 
   // Not judged again here: the item's handler may already have made the item unavailable.
+  // A set, not a slot: a click dispatched inside a handler must not displace this one.
   function handleItemClick(event: MouseEvent): void {
-    const isChosen = event === chosenClick;
-    chosenClick = null;
-    if (isChosen) {
+    if (chosenClicks.delete(event)) {
       onClose('choose');
     }
   }

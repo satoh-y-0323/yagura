@@ -1120,7 +1120,8 @@
     flex: 1 1 auto;
     min-height: 0;
     overflow-y: auto;
-    /* Contained so adding a message does not lay out every message again. */
+    /* Contained so adding a message does not lay out every message again.
+       Its size comes from the drawer's flex layout, which `contain: strict` relies on. */
     contain: strict;
     padding: var(--space-2) var(--space-3);
     /* The newest message is shown with the padding below it, so the list counts as at its bottom. */
