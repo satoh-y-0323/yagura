@@ -1161,10 +1161,9 @@
     outline-offset: 2px;
   }
 
-  .msg {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-0_5);
+  /* Block rows, not flex: WebKit re-lays out every flex row when one row is added. */
+  .msg > * + * {
+    margin-block-start: var(--space-0_5);
   }
 
   .msg[data-from='system'] {
@@ -1208,7 +1207,8 @@
   }
 
   .msg__body {
-    margin: 0;
+    margin-inline: 0;
+    margin-block-end: 0;
     overflow-wrap: anywhere;
     white-space: pre-wrap;
   }
