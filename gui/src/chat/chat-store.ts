@@ -10,17 +10,24 @@
 import {
   formatPathForDisplay,
   sanitizeForDisplay,
+  sliceDisplayText,
+  type DisplayBlock,
   type DisplayLine,
 } from '../display/untrusted-text';
 import {
   MAIN_CHAT_ROOM_ID,
   type ChatChanged,
+  type ChatDeliveryInfo,
   type ChatHalt,
   type ChatMessage,
   type ChatMessages,
   type ChatParticipant,
   type ChatRoomInfo,
+  type WindowStatus,
 } from '../ipc/session-boundary';
+
+/** The most messages the panel holds for one room; older ones are dropped first. */
+export const CHAT_HELD_MAX = 5_000;
 
 /** What the panel holds about one room. */
 export interface ChatRoomState {
@@ -61,25 +68,26 @@ export function emptyChatRoom(roomId: string): ChatRoomState {
  * A page for another room replaces what was held, so two rooms never mix. A
  * page for the same room is merged by `seq` with the page winning, since a
  * re-read is how a delivery state moves on, and the cursor only ever moves
- * forward.
+ * forward. Within the held room, a re-read message equal in content to the
+ * held one keeps the held object and a page that changes nothing keeps the
+ * held array, so the rows drawn from them are not drawn again. Only the
+ * newest `heldMax` messages are kept.
  *
  * @param state what the panel holds now
  * @param page the page the daemon answered with
+ * @param heldMax the most messages to keep, the oldest dropped first
  */
-export function mergeChatMessages(state: ChatRoomState, page: ChatMessages): ChatRoomState {
+export function mergeChatMessages(
+  state: ChatRoomState,
+  page: ChatMessages,
+  heldMax: number = CHAT_HELD_MAX
+): ChatRoomState {
   const sameRoom = page.room_id === state.roomId;
-  const bySeq = new Map<number, ChatMessage>();
-  if (sameRoom) {
-    for (const message of state.messages) {
-      bySeq.set(message.seq, message);
-    }
-  }
-  for (const message of page.messages) {
-    bySeq.set(message.seq, message);
-  }
   return {
     roomId: page.room_id,
-    messages: [...bySeq.values()].sort((left, right) => left.seq - right.seq),
+    messages: sameRoom
+      ? mergeIntoHeld(state.messages, page.messages, heldMax)
+      : keepNewest(ascendingBySeq(collapseBySeq(new Map(), page.messages)), heldMax),
     nextAfterSeq: sameRoom
       ? Math.max(state.nextAfterSeq, page.next_after_seq)
       : page.next_after_seq,
@@ -89,27 +97,289 @@ export function mergeChatMessages(state: ChatRoomState, page: ChatMessages): Cha
   };
 }
 
+/** Merges a page of the held room into `held`, returning `held` itself when nothing changes. */
+function mergeIntoHeld(
+  held: ChatMessage[],
+  incoming: readonly ChatMessage[],
+  heldMax: number
+): ChatMessage[] {
+  const heldLast = held[held.length - 1];
+  const incomingFirst = incoming[0];
+  if (
+    heldLast !== undefined &&
+    incomingFirst !== undefined &&
+    incomingFirst.seq > heldLast.seq &&
+    isStrictlyAscending(incoming)
+  ) {
+    return keepNewest([...held, ...incoming], heldMax);
+  }
+  if (incoming.length === 0) {
+    return keepNewest(held, heldMax);
+  }
+  const heldBySeq = new Map(held.map((message) => [message.seq, message]));
+  const merged = collapseBySeq(new Map(heldBySeq), incoming, heldBySeq);
+  const unchanged =
+    merged.size === held.length && held.every((message) => merged.get(message.seq) === message);
+  return keepNewest(unchanged ? held : ascendingBySeq(merged), heldMax);
+}
+
 /**
- * The display name to show for `windowId`: the roster's, the most recent
- * held message's if the roster no longer carries it, and the id itself if
- * neither names it.
+ * Sets each of `incoming` into `bySeq` by seq, the last one winning; one
+ * equal in content to the message `held` has for its seq gives way to it.
+ */
+function collapseBySeq(
+  bySeq: Map<number, ChatMessage>,
+  incoming: readonly ChatMessage[],
+  held: ReadonlyMap<number, ChatMessage> = new Map()
+): Map<number, ChatMessage> {
+  for (const message of incoming) {
+    const kept = held.get(message.seq);
+    bySeq.set(message.seq, kept !== undefined && sameContent(kept, message) ? kept : message);
+  }
+  return bySeq;
+}
+
+function ascendingBySeq(bySeq: ReadonlyMap<number, ChatMessage>): ChatMessage[] {
+  return [...bySeq.values()].sort((left, right) => left.seq - right.seq);
+}
+
+/** The newest `heldMax` of `ascending`; `ascending` itself while it is short enough. */
+function keepNewest(ascending: ChatMessage[], heldMax: number): ChatMessage[] {
+  return ascending.length > heldMax ? ascending.slice(ascending.length - heldMax) : ascending;
+}
+
+function isStrictlyAscending(messages: readonly ChatMessage[]): boolean {
+  let previous = Number.NEGATIVE_INFINITY;
+  for (const message of messages) {
+    if (message.seq <= previous) {
+      return false;
+    }
+    previous = message.seq;
+  }
+  return true;
+}
+
+/**
+ * Whether two values are equal field by field over the fields of both. A
+ * field one side leaves off reads as `undefined`, as an optional field does.
+ */
+function sameContent(left: unknown, right: unknown): boolean {
+  if (Object.is(left, right)) {
+    return true;
+  }
+  if (typeof left !== 'object' || typeof right !== 'object' || left === null || right === null) {
+    return false;
+  }
+  if (Array.isArray(left) !== Array.isArray(right)) {
+    return false;
+  }
+  if (Array.isArray(left) && Array.isArray(right) && left.length !== right.length) {
+    return false;
+  }
+  const leftFields = left as Record<string, unknown>;
+  const rightFields = right as Record<string, unknown>;
+  const keys = new Set([...Object.keys(leftFields), ...Object.keys(rightFields)]);
+  return [...keys].every((key) => sameContent(leftFields[key], rightFields[key]));
+}
+
+/**
+ * Names windows as `state` knows them: by the roster's name, by the most
+ * recent held message's while the roster no longer carries the window, and
+ * by the id itself while neither names it.
  *
  * A delivery carries only a window id, so a destination that has since
  * closed has left the roster and can only be named from what it said while
- * it was there.
+ * it was there. The names are gathered once, so naming every delivery does
+ * not walk the held messages again.
  *
  * @param state what the panel holds now
- * @param windowId the window to name
  */
-export function resolveDisplayName(state: ChatRoomState, windowId: string): DisplayLine {
-  const participant = state.roster.find((entry) => entry.window_id === windowId);
-  if (participant !== undefined) {
-    return participant.displayName;
+export function chatDisplayNames(state: ChatRoomState): (windowId: string) => DisplayLine {
+  const names = new Map<string, DisplayLine>();
+  for (const message of state.messages) {
+    if (message.from_window_id !== null) {
+      names.set(message.from_window_id, message.displayFromName);
+    }
   }
-  const latest = [...state.messages]
-    .reverse()
-    .find((message) => message.from_window_id === windowId);
-  return latest?.displayFromName ?? sanitizeForDisplay(windowId);
+  for (const participant of state.roster) {
+    names.set(participant.window_id, participant.displayName);
+  }
+  return (windowId) => names.get(windowId) ?? sanitizeForDisplay(windowId);
+}
+
+/** One run of a message body: a mention, or the plain text around it. */
+export interface ChatBodyRun {
+  /** The run's text. */
+  readonly text: DisplayBlock;
+  /** Whether the run is a mention. */
+  readonly isMention: boolean;
+}
+
+/** One delivery of a message, with the name of the window it was addressed to. */
+export interface ChatDeliveryView {
+  /** The delivery as the daemon reported it. */
+  readonly delivery: ChatDeliveryInfo;
+  /** The addressed window's name. */
+  readonly target: DisplayLine;
+}
+
+/** Everything one message row draws, so the row reads nothing else. */
+export interface ChatRowView {
+  /** The message the row draws. */
+  readonly message: ChatMessage;
+  /** The sending window's status; `undefined` for a sender that is not a known window. */
+  readonly status: WindowStatus | undefined;
+  /** The body split into mentions and the text around them. */
+  readonly runs: readonly ChatBodyRun[];
+  /** The message's deliveries, in order, each with its window's name. */
+  readonly deliveries: readonly ChatDeliveryView[];
+}
+
+const MENTION_PATTERN = /@(?:"[^"]*"|[^\s]+)/g;
+
+/**
+ * Splits a prepared body so its mentions can be drawn apart from the text.
+ * No written-out character holds `@`, `"` or a space, so a mention never
+ * starts or ends inside one.
+ */
+function bodyRuns(body: DisplayBlock): ChatBodyRun[] {
+  const runs: ChatBodyRun[] = [];
+  let cursor = 0;
+  MENTION_PATTERN.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = MENTION_PATTERN.exec(body)) !== null) {
+    const end = match.index + match[0].length;
+    if (match.index > cursor) {
+      runs.push({ text: sliceDisplayText(body, cursor, match.index), isMention: false });
+    }
+    runs.push({ text: sliceDisplayText(body, match.index, end), isMention: true });
+    cursor = end;
+  }
+  if (cursor < body.length) {
+    runs.push({ text: sliceDisplayText(body, cursor), isMention: false });
+  }
+  return runs;
+}
+
+/**
+ * Makes the row views of one message list. Each call returns a view per held
+ * message, and for a row whose message, sender status and delivery names are
+ * as they were, the same view object as the call before, so a keyed list
+ * draws again only the rows that changed.
+ *
+ * Only the views of the messages passed last are kept, and none across a
+ * change of room.
+ */
+export function createChatRowViews(): (
+  state: ChatRoomState,
+  statuses: ReadonlyMap<string, WindowStatus>
+) => readonly ChatRowView[] {
+  let roomId: string | null = null;
+  let bySeq = new Map<number, ChatRowView>();
+  return (state, statuses) => {
+    const previous = state.roomId === roomId ? bySeq : new Map<number, ChatRowView>();
+    const nameOf = chatDisplayNames(state);
+    const next = new Map<number, ChatRowView>();
+    const views = state.messages.map((message) => {
+      const view = rowView(message, statuses, nameOf, previous.get(message.seq));
+      next.set(message.seq, view);
+      return view;
+    });
+    roomId = state.roomId;
+    bySeq = next;
+    return views;
+  };
+}
+
+/** The seqs a row chunk spans by default. */
+export const CHAT_ROW_CHUNK = 100;
+
+/** The rows whose seqs share one `floor(seq / size)`, drawn as one block. */
+export interface ChatRowChunk {
+  /** `floor(seq / size)` of every row in the chunk. */
+  readonly key: number;
+  /** The chunk's rows, ascending by seq. */
+  readonly views: readonly ChatRowView[];
+}
+
+/**
+ * Makes the row chunks of one message list. Each call groups the views it is
+ * given, ascending by seq, by `floor(seq / size)`, and returns the chunk
+ * object of the call before for a key whose views are the same objects in the
+ * same order, so a keyed list draws again only the chunks that changed.
+ *
+ * Only the chunks of the views passed last are kept.
+ *
+ * @param size the seqs one chunk spans; a positive integer
+ */
+export function createChatRowChunks(
+  size: number = CHAT_ROW_CHUNK
+): (views: readonly ChatRowView[]) => readonly ChatRowChunk[] {
+  let byKey = new Map<number, ChatRowChunk>();
+  return (views) => {
+    const groups: { key: number; views: ChatRowView[] }[] = [];
+    for (const view of views) {
+      const key = Math.floor(view.message.seq / size);
+      const last = groups[groups.length - 1];
+      if (last !== undefined && last.key === key) {
+        last.views.push(view);
+      } else {
+        groups.push({ key, views: [view] });
+      }
+    }
+    const next = new Map<number, ChatRowChunk>();
+    const chunks = groups.map(({ key, views: grouped }) => {
+      const chunk = rowChunk(key, grouped, byKey.get(key));
+      next.set(key, chunk);
+      return chunk;
+    });
+    byKey = next;
+    return chunks;
+  };
+}
+
+/** The chunk of `views`, `before` itself while it holds the same views. */
+function rowChunk(
+  key: number,
+  views: readonly ChatRowView[],
+  before: ChatRowChunk | undefined
+): ChatRowChunk {
+  if (
+    before !== undefined &&
+    before.views.length === views.length &&
+    before.views.every((view, index) => view === views[index])
+  ) {
+    return before;
+  }
+  return { key, views };
+}
+
+/** The view of `message`, `before` itself while nothing it draws has changed. */
+function rowView(
+  message: ChatMessage,
+  statuses: ReadonlyMap<string, WindowStatus>,
+  nameOf: (windowId: string) => DisplayLine,
+  before: ChatRowView | undefined
+): ChatRowView {
+  const status = message.from_window_id === null ? undefined : statuses.get(message.from_window_id);
+  const deliveries = message.deliveries.map((delivery) => ({
+    delivery,
+    target: nameOf(delivery.window_id),
+  }));
+  if (
+    before !== undefined &&
+    before.message === message &&
+    before.status === status &&
+    before.deliveries.every((entry, index) => entry.target === deliveries[index]?.target)
+  ) {
+    return before;
+  }
+  // The body is a string, so an equal body splits into equal runs.
+  const runs =
+    before !== undefined && before.message.body === message.body
+      ? before.runs
+      : bodyRuns(message.body);
+  return { message, status, runs, deliveries };
 }
 
 /**

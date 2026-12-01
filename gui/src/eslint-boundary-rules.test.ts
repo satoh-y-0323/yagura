@@ -855,6 +855,44 @@ const BRAND_FORGING_GREEN: readonly CaseLine[] = [
   "Object.prototype.hasOwnProperty.call(lineHolder, 'name');",
 ];
 
+/**
+ * A call that takes a brand only as its type argument is refused in a template file too: only
+ * the `$props` rune is let through, so a same-shaped call under another name is still reported.
+ */
+const BRAND_TYPE_ARGUMENT_RED_SVELTE: readonly CaseLine[] = [
+  '<script lang="ts">',
+  "  import type { DisplayLine } from '../display/untrusted-text';",
+  '',
+  '  export {};',
+  { code: '  declare function props<T>(): T;', reports: 'declaration' },
+  '  interface Props { readonly line: DisplayLine }',
+  { code: '  const { line }: Props = props();', reports: 'typeArgument' },
+  '  void line;',
+  '</script>',
+];
+
+/** The same call named `$props` is refused outside a template file: the rune is not there. */
+const BRAND_TYPE_ARGUMENT_RED_TS: readonly CaseLine[] = [
+  "import type { DisplayLine } from '../display/untrusted-text';",
+  '',
+  'export {};',
+  { code: 'declare function $props<T>(): T;', reports: 'declaration' },
+  'interface Props { readonly line: DisplayLine }',
+  { code: 'export const { line }: Props = $props();', reports: 'typeArgument' },
+];
+
+/** A component's `$props()` with branded props: the parent's props are checked at the parent. */
+const BRAND_PROPS_RUNE_GREEN_SVELTE: readonly CaseLine[] = [
+  '<script lang="ts">',
+  "  import type { DisplayLine } from '../display/untrusted-text';",
+  '',
+  '  interface Props { readonly line: DisplayLine }',
+  '  const { line }: Props = $props();',
+  '</script>',
+  '',
+  '<p>{line}</p>',
+];
+
 const MESSAGES_TS = `${SOURCE_PREFIX}/i18n/messages.ts`;
 
 /**
@@ -1105,6 +1143,25 @@ describe('the display guards report what they guard', () => {
         .soft(reportsOf(BRAND_FORGING_RULE, BRAND_GREEN_IN_UI_TEXT_MAKER, makerGreen))
         .toEqual([]);
       expect(reportsOf(BRAND_FORGING_RULE, BRAND_FORGING_GREEN, green)).toEqual([]);
+    },
+    RESOLVE_TIMEOUT_MS
+  );
+
+  it(
+    'lets only the `$props` rune of a template file take a brand as its type argument',
+    async () => {
+      const named = await lintCase(eslint, GUARD_CASE_SVELTE, BRAND_TYPE_ARGUMENT_RED_SVELTE);
+      const outside = await lintCase(eslint, GUARD_CASE_TS, BRAND_TYPE_ARGUMENT_RED_TS);
+      const rune = await lintCase(eslint, GUARD_CASE_SVELTE, BRAND_PROPS_RUNE_GREEN_SVELTE);
+
+      expect.soft([...unparsed(named), ...unparsed(outside), ...unparsed(rune)]).toEqual([]);
+      expect
+        .soft(reportsOf(BRAND_FORGING_RULE, BRAND_TYPE_ARGUMENT_RED_SVELTE, named))
+        .toEqual(expectedReports(BRAND_TYPE_ARGUMENT_RED_SVELTE));
+      expect
+        .soft(reportsOf(BRAND_FORGING_RULE, BRAND_TYPE_ARGUMENT_RED_TS, outside))
+        .toEqual(expectedReports(BRAND_TYPE_ARGUMENT_RED_TS));
+      expect(reportsOf(BRAND_FORGING_RULE, BRAND_PROPS_RUNE_GREEN_SVELTE, rune)).toEqual([]);
     },
     RESOLVE_TIMEOUT_MS
   );

@@ -896,7 +896,15 @@ const noBrandForging = {
       if (resolved === undefined) {
         return;
       }
-      checkTypeArguments(node, resolved);
+      // `$props()`'s type comes from the parent's props, which svelte-check checks there;
+      // Svelte forbids declaring a `$` name, so the bare identifier cannot be shadowed.
+      const isPropsRune =
+        context.filename.endsWith('.svelte') &&
+        node.callee?.type === 'Identifier' &&
+        node.callee.name === '$props';
+      if (!isPropsRune) {
+        checkTypeArguments(node, resolved);
+      }
       if (node.arguments !== undefined) {
         checkWritableArguments(node, resolved);
       }

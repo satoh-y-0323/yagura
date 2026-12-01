@@ -11,6 +11,7 @@
    */
   import { afterUpdate, tick } from 'svelte';
 
+  import ChatMessageList from './ChatMessageList.svelte';
   import Icon from './Icon.svelte';
   import IconButton from './IconButton.svelte';
   import PopupMenu from './PopupMenu.svelte';
@@ -23,8 +24,9 @@
   import { isImeKey } from '../keymap/key-chord';
   import { ENTER_ACTS_ATTRIBUTE } from '../keymap/shortcut-dispatcher';
   import {
+    createChatRowChunks,
+    createChatRowViews,
     namedRooms,
-    resolveDisplayName,
     roomDisplayName,
     type ChatRoomState,
     type NamedChatRoom,
@@ -57,31 +59,15 @@
     stepStoredWidth,
     storedWidthRange,
   } from '../layout/stored-width';
-  import { sliceDisplayText, type DisplayBlock, type DisplayLine } from '../display/untrusted-text';
   import type { UiText } from '../display/ui-text';
   import type {
-    ChatDeliveryState,
     ChatMessage,
     ChatParticipant,
-    ChatMessageFromKind,
     ChatPosted,
     ChatRoomInfo,
     WindowStatus,
   } from '../ipc/session-boundary';
-  import {
-    chat,
-    describeChatPostedAt,
-    describeDeliveryState,
-    describeHaltReason,
-    describeUndeliveredUnknownReason,
-    hints,
-  } from '../ui-messages';
-
-  /** One run of the message body: a mention, or the plain text around it. */
-  interface BodyRun {
-    text: DisplayBlock;
-    isMention: boolean;
-  }
+  import { chat, describeHaltReason, hints } from '../ui-messages';
 
   export let room: ChatRoomState;
   export let onClose: () => void;
@@ -111,7 +97,6 @@
   provideFocusRoot();
   keepFocus();
 
-  const MENTION_PATTERN = /@(?:"[^"]*"|[^\s]+)/g;
   // Ties each explanatory sentence to the control it explains.
   const ROOM_MENU_NOTE_ID = 'chat-room-menu-note';
   const POST_HINT_ID = 'chat-post-hint';
@@ -151,7 +136,8 @@
   let unread = 0;
   let shownRoomId: string | null = null;
   let shownMessages: readonly ChatMessage[] | null = null;
-  let isLatestPending = false;
+  const rowViewsOf = createChatRowViews();
+  const rowChunksOf = createChatRowChunks();
 
   $: shownWidth = clampStoredWidth(CHAT_DRAWER_WIDTH, storedWidth, contextWidth ?? undefined);
   $: widthRange = storedWidthRange(CHAT_DRAWER_WIDTH, contextWidth ?? undefined);
@@ -177,12 +163,9 @@
   $: deleteNote = actionsRoom === undefined ? null : roomDeleteNote(actionsRoom);
   $: showWindowsBlock = roomHasWindows ? null : chat.noWindowsInRoom;
   $: trackMessages(room);
+  $: rowChunks = rowChunksOf(rowViewsOf(room, windowStatuses));
 
   afterUpdate(() => {
-    if (isLatestPending) {
-      isLatestPending = false;
-      showLatest();
-    }
     if (draft !== fittedDraft) {
       fittedDraft = draft;
       fitInputHeight();
@@ -238,8 +221,15 @@
     follow = step.follow;
     unread = step.unread;
     if (step.scrollToLatest) {
-      isLatestPending = true;
+      void showLatestOnceDrawn();
     }
+  }
+
+  // The rows can be drawn in a later batch of the flush than this component's
+  // `afterUpdate`; `tick` resolves once every pending change is in the DOM.
+  async function showLatestOnceDrawn(): Promise<void> {
+    await tick();
+    showLatest();
   }
 
   /** A room switched to shows its latest message; messages arriving in the room shown are followed. */
@@ -274,68 +264,6 @@
     }
     inputElement.style.height = 'auto';
     inputElement.style.height = `${inputElement.scrollHeight}px`;
-  }
-
-  function describeFromKind(kind: ChatMessageFromKind): UiText {
-    switch (kind) {
-      case 'user':
-        return chat.fromKindUser;
-      case 'window':
-        return chat.fromKindWindow;
-      case 'system':
-        return chat.fromKindSystem;
-      case 'external':
-        return chat.fromKindExternal;
-      default: {
-        const unreachable: never = kind;
-        return unreachable;
-      }
-    }
-  }
-
-  /** The status tone vocabulary the delivery chip is coloured from. */
-  function deliveryTone(state: ChatDeliveryState): string {
-    switch (state) {
-      case 'delivered':
-        return 'active';
-      case 'queued':
-        return 'quiet';
-      default:
-        return 'unknown';
-    }
-  }
-
-  /** The participant's name for a delivery, falling back to the window id. */
-  function deliveryTarget(windowId: string): DisplayLine {
-    return resolveDisplayName(room, windowId);
-  }
-
-  function senderStatus(message: ChatMessage): WindowStatus | undefined {
-    return message.from_window_id === null ? undefined : windowStatuses.get(message.from_window_id);
-  }
-
-  /**
-   * Splits a prepared body so its mentions can be drawn apart from the text.
-   * No written-out character holds `@`, `"` or a space, so a mention never
-   * starts or ends inside one.
-   */
-  function bodyRuns(body: DisplayBlock): BodyRun[] {
-    const runs: BodyRun[] = [];
-    let cursor = 0;
-    MENTION_PATTERN.lastIndex = 0;
-    let match: RegExpExecArray | null;
-    while ((match = MENTION_PATTERN.exec(body)) !== null) {
-      const end = match.index + match[0].length;
-      if (match.index > cursor) {
-        runs.push({ text: sliceDisplayText(body, cursor, match.index), isMention: false });
-      }
-      runs.push({ text: sliceDisplayText(body, match.index, end), isMention: true });
-      cursor = end;
-    }
-    if (cursor < body.length) {
-      runs.push({ text: sliceDisplayText(body, cursor), isMention: false });
-    }
-    return runs;
   }
 
   function anchorOf(element: HTMLElement | undefined): Rect | null {
@@ -691,42 +619,7 @@
         <p class="chat-drawer__empty">{chat.emptyMessages}</p>
       {/if}
 
-      {#each room.messages as message (message.seq)}
-        {@const status = senderStatus(message)}
-        <article class="msg" data-from={message.from_kind}>
-          <div class="msg__head">
-            {#if status !== undefined}<StatusBadge {status} variant="icon" />{/if}
-            <span class="msg__name">{message.displayFromName}</span>
-            <span class="msg__kind">{describeFromKind(message.from_kind)}</span>
-            {#if message.broadcast}
-              <span class="msg__broadcast">{chat.broadcastMarker}</span>
-            {/if}
-            <time class="msg__time">{describeChatPostedAt(message.at_ms)}</time>
-          </div>
-          <p class="msg__body">
-            {#each bodyRuns(message.body) as run, index (index)}
-              {#if run.isMention}<span class="msg__mention">{run.text}</span>{:else}{run.text}{/if}
-            {/each}
-          </p>
-          {#if message.deliveries.length > 0}
-            <div class="msg__deliveries">
-              {#each message.deliveries as delivery (delivery.window_id)}
-                <span class="delivery" data-tone={deliveryTone(delivery.state)}>
-                  <span class="delivery__to">{deliveryTarget(delivery.window_id)}</span>
-                  <span
-                    >{delivery.state === 'undelivered_unknown'
-                      ? describeUndeliveredUnknownReason(delivery)
-                      : describeDeliveryState(delivery.state)}</span
-                  >
-                  {#if delivery.state === 'queued' && delivery.note}
-                    <span class="delivery__note">{delivery.note}</span>
-                  {/if}
-                </span>
-              {/each}
-            </div>
-          {/if}
-        </article>
-      {/each}
+      <ChatMessageList chunks={rowChunks} />
     </div>
 
     {#if unread > 0}
@@ -1128,10 +1021,6 @@
     scroll-padding-block-end: var(--space-2);
   }
 
-  .chat-drawer__list > * + * {
-    margin-block-start: var(--space-3);
-  }
-
   .chat-drawer__empty {
     margin: 0;
     color: var(--fg-muted);
@@ -1160,97 +1049,6 @@
   .new-messages:focus-visible {
     outline: var(--line-width-strong) solid var(--ring);
     outline-offset: 2px;
-  }
-
-  /* Block rows, not flex: WebKit re-lays out every flex row when one row is added. */
-  .msg > * + * {
-    margin-block-start: var(--space-0_5);
-  }
-
-  .msg[data-from='system'] {
-    padding-left: var(--space-2);
-    border-left: var(--line-width-strong) solid var(--st-approval);
-  }
-
-  .msg__head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-1_5);
-    font-size: var(--text-xs);
-  }
-
-  .msg__name {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    font-weight: var(--weight-semibold);
-  }
-
-  .msg__kind {
-    color: var(--fg-muted);
-  }
-
-  .msg__broadcast {
-    padding: 0 var(--space-1);
-    border-radius: var(--radius-xs);
-    background-color: var(--accent);
-    color: var(--on-accent);
-    font-size: var(--text-2xs);
-    font-weight: var(--weight-semibold);
-  }
-
-  .msg__time {
-    margin-left: auto;
-    color: var(--fg-faint);
-    font-variant-numeric: tabular-nums;
-  }
-
-  .msg__body {
-    margin-inline: 0;
-    margin-block-end: 0;
-    overflow-wrap: anywhere;
-    white-space: pre-wrap;
-  }
-
-  .msg__mention {
-    color: var(--accent);
-    font-weight: var(--weight-semibold);
-  }
-
-  .msg__deliveries {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-1);
-  }
-
-  .delivery {
-    display: inline-flex;
-    align-items: baseline;
-    gap: var(--space-1);
-    max-width: 100%;
-    padding: 0 var(--space-1_5);
-    border: var(--line-width) solid var(--line);
-    border-radius: var(--radius-full);
-    color: var(--fg-muted);
-    font-size: var(--text-2xs);
-  }
-
-  .delivery__to {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    font-family: var(--font-mono);
-  }
-
-  .delivery[data-tone='active'] {
-    border-color: var(--st-running);
-    color: var(--fg-default);
-  }
-
-  .delivery[data-tone='unknown'] {
-    border-style: dashed;
   }
 
   .composer {
