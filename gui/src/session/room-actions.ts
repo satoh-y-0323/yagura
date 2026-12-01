@@ -8,7 +8,9 @@
  * (or per application root).
  */
 
+import { arrangeAvailability } from '../keymap/action-availability';
 import type { Size } from '../layout/float-layout';
+import type { WorkView } from './current-window';
 
 /** The subset of {@link WindowRegistry} this module needs. */
 export interface RoomActionsRegistry {
@@ -29,6 +31,8 @@ export interface RoomActionsDeps {
   windowIdsOf: (roomId: string) => string[];
   /** Measures the area the tiled windows fill; `null` when it cannot be measured. */
   measureArea: () => Size | null;
+  /** What the work area shows now; the placement is changed only while the canvas is on screen. */
+  workView: () => WorkView;
 }
 
 /** The operations a room heading offers, each taking the room it acts on. */
@@ -49,11 +53,15 @@ export interface RoomActions {
  * @param deps the registry, collapsed-room store and readers to act through.
  */
 export function createRoomActions(deps: RoomActionsDeps): RoomActions {
+  const canArrange = (): boolean => arrangeAvailability(deps.workView()).ok;
   return {
     toggleCollapsed: (roomId) => {
       deps.collapsed.toggle(roomId);
     },
     tile: (roomId) => {
+      if (!canArrange()) {
+        return;
+      }
       const windowIds = deps.windowIdsOf(roomId);
       if (windowIds.length === 0) {
         return;
@@ -65,9 +73,15 @@ export function createRoomActions(deps: RoomActionsDeps): RoomActions {
       deps.registry.arrangeWindowsOf(area, windowIds);
     },
     minimizeAll: (roomId) => {
+      if (!canArrange()) {
+        return;
+      }
       deps.registry.setWindowsMinimized(deps.windowIdsOf(roomId), true);
     },
     restoreAll: (roomId) => {
+      if (!canArrange()) {
+        return;
+      }
       deps.registry.setWindowsMinimized(deps.windowIdsOf(roomId), false);
     },
   };

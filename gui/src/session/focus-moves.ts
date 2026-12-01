@@ -7,6 +7,8 @@
  * of that moment. Decisions only: the caller reads the DOM and performs the moves.
  */
 
+import type { Surface } from './shell-state';
+
 /** A place keyboard focus can be sent to. */
 export type FocusMove =
   | { kind: 'terminal'; windowId: string }
@@ -21,9 +23,16 @@ export type FocusMove =
 /** A move that runs as it is, needing no facts of the moment it runs. */
 export type ResolvedFocusMove = Exclude<FocusMove, { kind: 'current-if-lost' }>;
 
+/** The home of what the work area shows, resolved only when the request runs. */
+export interface SurfaceHomeRequest {
+  kind: 'surface-home';
+}
+
 /**
  * The move for the sidebar round trip. It keeps no state: the answer depends
- * only on whether focus is inside the sidebar now and on the current window.
+ * only on whether focus is inside the sidebar now, on the current window and
+ * on what the work area shows. It never changes what the work area shows: over
+ * a page, the side away from the sidebar is the page's home.
  *
  * @param isRowShown whether the sidebar renders a row for the given window id
  * (asked only about the current window).
@@ -31,9 +40,13 @@ export type ResolvedFocusMove = Exclude<FocusMove, { kind: 'current-if-lost' }>;
 export function sidebarToggleMove(
   focusInSidebar: boolean,
   current: { windowId: string } | null,
-  isRowShown: (windowId: string) => boolean
-): ResolvedFocusMove {
+  isRowShown: (windowId: string) => boolean,
+  surface: Surface
+): ResolvedFocusMove | SurfaceHomeRequest {
   if (focusInSidebar) {
+    if (surface !== 'windows') {
+      return { kind: 'surface-home' };
+    }
     return current === null ? { kind: 'none' } : { kind: 'terminal', windowId: current.windowId };
   }
   if (current !== null && isRowShown(current.windowId)) {
@@ -91,7 +104,20 @@ export type FocusRequest<P, E> =
   /** The user changed the windows; `currentWindowId` was current right after. */
   | { kind: 'return-if-lost'; currentWindowId: string | null }
   /** A window vanished without this GUI closing it. */
-  | { kind: 'after-window-gone' };
+  | { kind: 'after-window-gone' }
+  /** Focus is only put back, leaving what the work area shows as it is. */
+  | SurfaceHomeRequest;
+
+/** What the work area shows, with the places its home is read from when it is a page. */
+export type FocusSurface<E> =
+  | { kind: 'windows' }
+  | {
+      kind: 'settings';
+      /** The element inside the page that last held focus, or null. */
+      lastFocused: E | null;
+      /** The nav item of the section the page shows, or null when none is drawn. */
+      navItem: E | null;
+    };
 
 /** The facts read when a held request runs. */
 export interface FocusNow<P, E> {
@@ -109,6 +135,7 @@ export interface FocusNow<P, E> {
   tree: FocusTreeReader<E>;
   /** The root of `screen`, or null when it is not open. */
   rootOf: (screen: P) => E | null;
+  surface: FocusSurface<E>;
 }
 
 /**
@@ -165,7 +192,28 @@ export function resolveFocusRequest<P, E>(
         return moveTo({ kind: 'none' });
       }
       return moveTo(now.exitedCardShown ? { kind: 'exited-card' } : { kind: 'sidebar-start' });
+    case 'surface-home':
+      return surfaceHome(now);
   }
+}
+
+/**
+ * The home of what the work area shows: the current window's terminal, else
+ * the start of the sidebar; on a page, the element last focused in it while it
+ * can take focus, else the nav item of the section it shows.
+ */
+function surfaceHome<P, E>(now: FocusNow<P, E>): PanelReturn<P, E> {
+  const { surface } = now;
+  if (surface.kind === 'windows') {
+    return terminalOrSidebarStart(terminalIfStillCurrent(now.current?.windowId ?? null, now));
+  }
+  if (surface.lastFocused !== null && now.isUsable(surface.lastFocused)) {
+    return { kind: 'element', element: surface.lastFocused };
+  }
+  // Not settled by the design: with no nav drawn, focus stays where it is rather than leaving the page.
+  return surface.navItem === null
+    ? moveTo({ kind: 'none' })
+    : { kind: 'element', element: surface.navItem };
 }
 
 /**

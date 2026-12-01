@@ -22,7 +22,8 @@ interface PlacedWindow {
   display: { zOrder: number; isMinimized: boolean; isMaximized: boolean };
 }
 
-type WorkView = { mode: 'canvas' } | { mode: 'focus'; focusedWindowId: string | null };
+type WorkView =
+  { mode: 'canvas' } | { mode: 'focus'; focusedWindowId: string | null } | { mode: 'page' };
 
 interface CurrentWindowModule {
   isWindowVisibleFor: <T extends PlacedWindow>(
@@ -48,6 +49,26 @@ function currentWindowModule(): CurrentWindowModule {
     throw new Error('gui/src/session/current-window.ts could not be read');
   }
   return found;
+}
+
+/** The part of the shell state module that turns the Settings page on and reads the view. */
+interface ShellViewModule {
+  initialShellState: (workMode: 'canvas' | 'focus') => unknown;
+  reduceShell: (state: unknown, event: { type: string; windowId?: string }) => { state: unknown };
+  workViewOf: (state: unknown) => WorkView;
+}
+
+const shellViewModules = import.meta.glob<ShellViewModule>('./shell-state.ts', { eager: true });
+
+/** The view of a shell in `workMode` showing `windowId`, with the Settings page opened over it. */
+function viewWithSettingsOpen(workMode: 'canvas' | 'focus', windowId: string): WorkView {
+  const found = Object.values(shellViewModules)[0];
+  if (found === undefined) {
+    throw new Error('gui/src/session/shell-state.ts could not be read');
+  }
+  const { initialShellState, reduceShell, workViewOf } = found;
+  const shown = reduceShell(initialShellState(workMode), { type: 'select', windowId }).state;
+  return workViewOf(reduceShell(shown, { type: 'openSettings' }).state);
 }
 
 const CANVAS: WorkView = { mode: 'canvas' };
@@ -378,3 +399,31 @@ function windowInfo(windowId: string): WindowInfo {
     mark: { cells: 0b010_111_001_100_011, hue: 4 },
   };
 }
+
+describe('currentWindowFor and isWindowVisibleFor while the Settings page is open', () => {
+  const front = placed('front', { z: 90 });
+  const chosen = placed('chosen', { z: 1 });
+  const windows = [front, chosen];
+
+  it('has no current window and shows none over a canvas with windows on it', () => {
+    const { currentWindowFor, isWindowVisibleFor } = currentWindowModule();
+    const view = viewWithSettingsOpen('canvas', 'chosen');
+
+    expect(currentWindowFor(view, windows)).toBeNull();
+    expect(windows.map((entry) => isWindowVisibleFor(view, entry, windows))).toEqual([
+      false,
+      false,
+    ]);
+  });
+
+  it('has no current window and shows none over Focus showing a window', () => {
+    const { currentWindowFor, isWindowVisibleFor } = currentWindowModule();
+    const view = viewWithSettingsOpen('focus', 'chosen');
+
+    expect(currentWindowFor(view, windows)).toBeNull();
+    expect(windows.map((entry) => isWindowVisibleFor(view, entry, windows))).toEqual([
+      false,
+      false,
+    ]);
+  });
+});

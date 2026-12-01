@@ -123,6 +123,7 @@ function harnessOf(
     groups: () => groupsOf(state.entries, get(collapsedRooms)),
     current: () => (currentId === null ? null : { windowId: currentId }),
     view: () => null,
+    showWindows: () => undefined,
     expandRoom: (roomId) => {
       calls.push(`expand:${roomId}`);
       collapsedRooms.expand(roomId);

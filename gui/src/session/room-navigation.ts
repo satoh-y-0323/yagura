@@ -12,6 +12,8 @@ export interface RoomMember {
 
 /** What bringing a window on screen acts through; the view injects its own functions. */
 export interface RevealDeps<T> {
+  /** Turns the work area back to the windows, closing a page shown in their place. */
+  showWindows: () => void;
   /** The sidebar's rooms as they are currently rendered, top to bottom. */
   groups: () => readonly RoomGroup<T>[];
   /** Opens a room without closing one that is already open. */
@@ -37,10 +39,13 @@ export function roomOfWindow<T extends RoomMember>(
 }
 
 /**
- * Brings `entry` on screen: opens its room, goes to it and moves
- * keyboard focus into its terminal. The rooms are read at the time of the call.
+ * Brings `entry` on screen: turns the work area back to the windows, opens its
+ * room, goes to it and moves keyboard focus into its terminal. Choosing a
+ * window is what closes a page over the windows, so every jump closes it alike.
+ * The rooms are read at the time of the call.
  */
 export function revealWindow<T extends RoomMember>(deps: RevealDeps<T>, entry: T): void {
+  deps.showWindows();
   // A window inside a collapsed room cannot be reached until the room opens.
   const roomId = roomOfWindow(deps.groups(), entry);
   if (roomId !== null) {

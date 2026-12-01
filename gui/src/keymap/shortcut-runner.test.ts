@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 
 import { formatPathForDisplay, sanitizeForDisplay } from '../display/untrusted-text';
 import type { WindowStatus } from '../ipc/session-boundary';
-import type { PlacedWindow } from '../session/current-window';
+import type { PlacedWindow, WorkView } from '../session/current-window';
 import type { ExitedCard } from '../session/shell-state';
 import type { RoomGroup } from '../sidebar/room-groups';
 import { actionAvailability, type ActionBlockReason } from './action-availability';
@@ -55,12 +55,28 @@ interface Setup {
   exitedCard?: ExitedCard | null;
   /** Each window's status by id; a window not listed is running. */
   statuses?: Readonly<Record<string, WindowStatus>>;
+  /** Whether the Settings page covers the windows; defaults to no. */
+  settingsOpen?: boolean;
+  /** The window shown once the windows are back; defaults to `current`. */
+  walkOrigin?: Win | null;
 }
 
 interface Harness {
   run: (action: ActionId) => Promise<void>;
   calls: string[];
+  /** Every call `calls` holds, with each turn of the work area back to the windows among them. */
+  trail: string[];
   deps: ShortcutRunnerDeps<Win>;
+}
+
+/** The view the runner reads, as the shell would derive it for `setup`. */
+function viewFor(setup: Setup): WorkView {
+  if (setup.settingsOpen === true) {
+    return { mode: 'page' };
+  }
+  return setup.workMode === 'focus'
+    ? { mode: 'focus', focusedWindowId: setup.current?.windowId ?? null }
+    : { mode: 'canvas' };
 }
 
 /** The sidebar's rooms over `order`, each room placed where its first window is. */
@@ -85,13 +101,25 @@ function groupsOf(order: readonly Win[]): RoomGroup<Win>[] {
 }
 
 function harness(setup: Setup): Harness {
-  const calls: string[] = [];
+  const trail: string[] = [];
+  const calls = {
+    list: [] as string[],
+    push: (call: string): void => {
+      trail.push(call);
+      calls.list.push(call);
+    },
+  };
   const live: Win[] = [...setup.windows];
   const order = setup.order ?? setup.windows;
   const sidebar = setup.sidebar ?? order;
   const deps: ShortcutRunnerDeps<Win> = {
     current: (): Win | null => setup.current ?? null,
-    workMode: (): 'focus' | 'canvas' => setup.workMode ?? 'canvas',
+    walkOrigin: (): Win | null =>
+      setup.walkOrigin === undefined ? (setup.current ?? null) : setup.walkOrigin,
+    workView: (): WorkView => viewFor(setup),
+    showWindows: (): void => {
+      trail.push('showWindows');
+    },
     exitedCard: (): ExitedCard | null => setup.exitedCard ?? null,
     displayOrder: (): readonly Win[] => order.filter((entry) => live.includes(entry)),
     groups: (): readonly RoomGroup<Win>[] =>
@@ -165,7 +193,7 @@ function harness(setup: Setup): Harness {
     },
   };
   const run = createShortcutRunner(deps);
-  return { run, calls, deps };
+  return { run, calls: calls.list, trail, deps };
 }
 
 // B sits between A and C in the sidebar; C holds the highest zOrder, so a
@@ -446,5 +474,52 @@ describe("next and previous window while an ended window's card is shown", () =>
     });
     await hiddenByFilter.run('focus-next-window');
     expect(hiddenByFilter.calls).toContain(`goTo:${C.windowId}`);
+  });
+});
+
+describe('while the Settings page covers the windows', () => {
+  const ON_PAGE: Setup = { windows: [A, B, C], settingsOpen: true, walkOrigin: B };
+
+  it.each<ActionId>(['minimize-window', 'toggle-maximize-window'])(
+    '%s is refused because Settings is open, in Focus too, not as a Canvas-only action',
+    async (action: ActionId) => {
+      const h = harness({ ...ON_PAGE, workMode: 'focus' });
+      await h.run(action);
+      expect(h.trail).toEqual([]);
+      expect(actionAvailability(action, availabilityContext(h.deps))).toEqual({
+        ok: false,
+        reason: 'settings-open',
+      });
+    }
+  );
+
+  it('does not tile the canvas, refused because Settings is open though the canvas holds windows', async () => {
+    const h = harness({ ...ON_PAGE, workMode: 'canvas' });
+    await h.run('tile-windows');
+    expect(h.trail).toEqual([]);
+    expect(actionAvailability('tile-windows', availabilityContext(h.deps))).toEqual({
+      ok: false,
+      reason: 'settings-open',
+    });
+  });
+
+  it('next and previous walk from the window behind the page and turn the work area back to the windows first', async () => {
+    const next = harness(ON_PAGE);
+    await next.run('focus-next-window');
+    expect(next.trail).toEqual([
+      'showWindows',
+      'expand:room-c',
+      `goTo:${C.windowId}`,
+      `terminal:${C.windowId}`,
+    ]);
+
+    const previous = harness(ON_PAGE);
+    await previous.run('focus-previous-window');
+    expect(previous.trail).toEqual([
+      'showWindows',
+      'expand:room-a',
+      `goTo:${A.windowId}`,
+      `terminal:${A.windowId}`,
+    ]);
   });
 });

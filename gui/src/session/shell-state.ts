@@ -33,8 +33,13 @@ export interface ExitedCard {
   previousWindowId: string | null;
 }
 
+/** What the work area shows: the windows, or the Settings page in their place. */
+export type Surface = 'windows' | 'settings';
+
 /** What the work area holds besides the canvas placement. */
 export interface ShellState {
+  /** Changed only by the events {@link reduceShell} names; the work mode underneath is kept. */
+  surface: Surface;
   workMode: WorkMode;
   /** The window Focus shows; ignored on the canvas, which reads the placement. */
   focusedWindowId: string | null;
@@ -73,7 +78,13 @@ export type ShellEvent =
   /** Windows appeared any other way: another client, the daemon, or a reopening. */
   | { type: 'windowsAppeared'; windowIds: readonly string[] }
   /** The user pressed the button on the card of an ended window. */
-  | { type: 'exitedCardGoTo' };
+  | { type: 'exitedCardGoTo' }
+  /** The user opened the Settings page in place of the windows. */
+  | { type: 'openSettings' }
+  /** The user closed the Settings page. */
+  | { type: 'closeSettings' }
+  /** The user named the windows, as a window to go to or the windows themselves. */
+  | { type: 'showWindows' };
 
 /**
  * What the view carries out after a step; the reducer touches no placement
@@ -93,6 +104,7 @@ export interface ShellStep {
 /** The state before any window has been chosen. */
 export function initialShellState(workMode: WorkMode): ShellState {
   return {
+    surface: 'windows',
     workMode,
     focusedWindowId: null,
     closingHere: new Set(),
@@ -232,13 +244,49 @@ function reduceWindowGone(state: ShellState, event: WindowGoneEvent): ShellStep 
 }
 
 /**
+ * What the work area shows after `event`. Only an act of the user that names a
+ * window or a view of the windows turns it back to the windows; news of the
+ * list, startup's choice and moves of the keyboard alone leave it as it is.
+ */
+function surfaceAfter(event: ShellEvent, surface: Surface): Surface {
+  switch (event.type) {
+    case 'openSettings':
+      return 'settings';
+    case 'closeSettings':
+    case 'showWindows':
+    case 'enterFocus':
+    case 'enterCanvas':
+    case 'openedByUser':
+    case 'exitedCardGoTo':
+      return 'windows';
+    case 'select':
+    case 'windowGone':
+    case 'windowsAppeared':
+    case 'closeRequested':
+    case 'closeFailed':
+      return surface;
+  }
+}
+
+/**
  * Applies one event. Choosing a window in Focus and entering Focus never ask
  * for a placement change, so the saved layout stays as the canvas left it;
  * leaving Focus asks to bring its window to the front of the canvas. Only the
- * user's own acts ask to move the keyboard.
+ * user's own acts ask to move the keyboard. What the work area shows is
+ * decided apart from the rest, so the page never changes how an event treats the windows.
  */
 export function reduceShell(state: ShellState, event: ShellEvent): ShellStep {
+  const step = reduceWindows(state, event);
+  const surface = surfaceAfter(event, state.surface);
+  return step.state.surface === surface ? step : { ...step, state: { ...step.state, surface } };
+}
+
+function reduceWindows(state: ShellState, event: ShellEvent): ShellStep {
   switch (event.type) {
+    case 'openSettings':
+    case 'closeSettings':
+    case 'showWindows':
+      return { state, effects: [] };
     case 'select':
       return {
         state: { ...state, focusedWindowId: event.windowId, exitedCard: null },
@@ -312,8 +360,19 @@ export function reduceShell(state: ShellState, event: ShellEvent): ShellStep {
   }
 }
 
-/** The view the current window is derived from (`currentWindowFor`, `current-window.ts`). */
+/**
+ * The view the current window is derived from (`currentWindowFor`,
+ * `current-window.ts`): the page while it covers the windows, so no window is on screen then.
+ */
 export function workViewOf(state: ShellState): WorkView {
+  return state.surface === 'windows' ? windowsViewOf(state) : { mode: 'page' };
+}
+
+/**
+ * The view the windows come back in once the work area shows them again; it
+ * names the window behind a page, from which Next and Previous walk.
+ */
+export function windowsViewOf(state: ShellState): Exclude<WorkView, { mode: 'page' }> {
   return state.workMode === 'canvas'
     ? { mode: 'canvas' }
     : { mode: 'focus', focusedWindowId: state.focusedWindowId };

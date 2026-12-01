@@ -28,7 +28,7 @@ export interface AttentionTarget<T> {
 
 /** What the jump acts through; the view injects the store and the actions. */
 export interface AttentionNavigationDeps<T extends NavigableWindow> extends RevealDeps<T> {
-  /** The window the jump starts from: the current window of the work view. */
+  /** The window the jump starts from: the one the windows show, the one behind a page included. */
   current: () => { windowId: string } | null;
   /** The Needs you filter's view, `null` while it is off. */
   view: () => NeedsYouView | null;

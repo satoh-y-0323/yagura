@@ -12,13 +12,15 @@ export interface PlacedWindow {
 }
 
 /**
- * What the current window is derived from: the canvas placement, or the one
- * window Focus shows (null when Focus shows none).
+ * What the current window is derived from: the canvas placement, the one
+ * window Focus shows (null when Focus shows none), or a page shown in place of
+ * the windows, under which no window is on screen.
  */
-export type WorkView = { mode: 'canvas' } | { mode: 'focus'; focusedWindowId: string | null };
+export type WorkView =
+  { mode: 'canvas' } | { mode: 'focus'; focusedWindowId: string | null } | { mode: 'page' };
 
-/** The work area's mode: one window filling it, or the floating canvas. */
-export type WorkMode = WorkView['mode'];
+/** The saved way the windows are shown: one window filling the work area, or the floating canvas. */
+export type WorkMode = 'canvas' | 'focus';
 
 /**
  * Whether a window is on the canvas. Kept private so that no caller can read
@@ -65,6 +67,9 @@ export function currentWindowFor<T extends PlacedWindow>(
   view: WorkView,
   windows: readonly T[]
 ): T | null {
+  if (view.mode === 'page') {
+    return null;
+  }
   if (view.mode === 'canvas') {
     return canvasCurrent(windows);
   }
@@ -78,7 +83,7 @@ export function currentWindowFor<T extends PlacedWindow>(
 /**
  * Whether a window is on screen: the single definition shared by the view
  * (what is drawn and sized) and {@link currentWindowFor} (what is operated on).
- * In Focus only the current window is on screen.
+ * In Focus only the current window is on screen; under a page none is.
  */
 export function isWindowVisibleFor<T extends PlacedWindow>(
   view: WorkView,

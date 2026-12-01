@@ -46,7 +46,7 @@
   export let onShowWaiting: () => void;
   /** Opens the Notifications list. */
   export let onShowNotifications: () => void;
-  /** Gives focus back to the current window's terminal. */
+  /** Gives focus back to the home of what the work area shows now, leaving what it shows as it is. */
   export let onReturnFocus: () => void;
   /** The lane's element, for the shell to measure. */
   export let element: HTMLElement | undefined = undefined;

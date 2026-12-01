@@ -5,7 +5,7 @@
  */
 
 import type { WindowStatus } from '../ipc/session-boundary';
-import type { WorkMode } from '../session/current-window';
+import type { WorkView } from '../session/current-window';
 import { resolveConfirmTarget, type InterruptBlockReason } from '../session/confirm-target';
 import type { ActionId } from './key-binding';
 
@@ -30,7 +30,8 @@ export function isWindowAction(action: ActionId): action is WindowActionId {
 export interface AvailabilityContext<T> {
   /** The current window of the work view and its status, or null when none is on screen. */
   current: { entry: T; status: WindowStatus } | null;
-  workMode: WorkMode;
+  /** What the work area shows: the canvas, Focus, or a page over the windows. */
+  view: WorkView;
   /** Whether next / previous have a window to go to, walking as the runner walks. */
   hasNeighbor: { next: boolean; previous: boolean };
   /** Whether a window needing the user is there to jump to. */
@@ -42,6 +43,8 @@ export interface AvailabilityContext<T> {
 /** Why an action does nothing right now. */
 export type ActionBlockReason =
   | 'no-window-on-screen'
+  /** The Settings page covers the windows, so the canvas cannot be arranged until it closes. */
+  | 'settings-open'
   | 'canvas-only'
   | 'no-windows'
   | 'nowhere-to-go'
@@ -62,6 +65,23 @@ function refused(reason: ActionBlockReason): { ok: false; reason: ActionBlockRea
 }
 
 /**
+ * Whether an operation that changes the placement on the canvas (Tile windows,
+ * minimize, maximize, and a room's Tile, Minimize all and Show all) does
+ * anything in `view`. The shortcut runner, the palette, the Navigator's menus
+ * and the room operations all read this one judgment.
+ */
+export function arrangeAvailability(view: WorkView): ActionVerdict {
+  switch (view.mode) {
+    case 'page':
+      return refused('settings-open');
+    case 'focus':
+      return refused('canvas-only');
+    case 'canvas':
+      return ALLOWED;
+  }
+}
+
+/**
  * Judges a window action. The window comes back on the allowed arm, so the
  * caller acts on it without testing for "no current window" a second time.
  */
@@ -69,11 +89,11 @@ export function windowActionAvailability<T>(
   action: WindowActionId,
   context: AvailabilityContext<T>
 ): WindowActionVerdict<T> {
-  if (
-    (action === 'minimize-window' || action === 'toggle-maximize-window') &&
-    context.workMode !== 'canvas'
-  ) {
-    return refused('canvas-only');
+  if (action === 'minimize-window' || action === 'toggle-maximize-window') {
+    const arranging = arrangeAvailability(context.view);
+    if (!arranging.ok) {
+      return arranging;
+    }
   }
   const current = context.current;
   if (current === null) {
@@ -98,11 +118,13 @@ export function actionAvailability<T>(
     return verdict.ok ? ALLOWED : refused(verdict.reason);
   }
   switch (action) {
-    case 'tile-windows':
-      if (context.workMode !== 'canvas') {
-        return refused('canvas-only');
+    case 'tile-windows': {
+      const arranging = arrangeAvailability(context.view);
+      if (!arranging.ok) {
+        return arranging;
       }
       return context.windowCount === 0 ? refused('no-windows') : ALLOWED;
+    }
     case 'focus-next-window':
       return context.hasNeighbor.next ? ALLOWED : refused('nowhere-to-go');
     case 'focus-previous-window':

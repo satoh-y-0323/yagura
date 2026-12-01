@@ -21,7 +21,7 @@
    * upstream and handed in as props.
    */
   export let windowsSummary: WindowStatusSummary;
-  /** Takes the keyboard back to the work surface, the current window's terminal. */
+  /** Names the windows: the work area turns back to them, and the keyboard goes to the current one. */
   export let onWindowsSelect: () => void;
   export let appThemeValue: string;
   export let appThemeOptions: readonly ThemeOption[];
@@ -66,8 +66,8 @@
 <nav class="app-rail">
   <img class="app-rail__mark" src={appMark} alt="" aria-hidden="true" />
 
-  <!-- The work surface is always the windows until other pages exist, so this
-       item is always the current place. -->
+  <!-- The current place: the Settings panel floats over the windows rather than
+       taking their place in the work area. -->
   <IconButton
     class="app-rail__button"
     label={nav.windows}

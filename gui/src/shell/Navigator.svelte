@@ -71,6 +71,8 @@
   export let onChooseWorkMode: (mode: WorkMode) => void;
   /** Whether the view menu's Tile does anything now, judged as the shortcut runner judges it. */
   export let tileAvailability: ActionVerdict;
+  /** Whether a room's Tile, Minimize all and Show all can change the canvas now. */
+  export let roomArrangeAvailability: ActionVerdict;
   export let onTileWindows: () => void;
   export let onNewWindow: () => void;
   /** The chord that opens the window picker, `null` while the user has it switched off. */
@@ -134,16 +136,17 @@
   $: viewAnchor = isViewMenuOpen && viewButton ? rectOf(viewButton) : null;
   // Why a view or room menu item cannot act now; its badge shows it and describes the item.
   $: tileBlock = tileAvailability.ok ? null : describeActionBlock(tileAvailability.reason);
-  $: minimizeAllBlock = !isCanvas
-    ? sidebar.canvasOnly
-    : menuGroup !== undefined && menuGroup.minimized === menuGroup.entries.length
+  $: roomTileBlock = roomArrangeAvailability.ok
+    ? null
+    : describeActionBlock(roomArrangeAvailability.reason);
+  $: minimizeAllBlock =
+    roomTileBlock ??
+    (menuGroup !== undefined && menuGroup.minimized === menuGroup.entries.length
       ? sidebar.allMinimized
-      : null;
-  $: showAllBlock = !isCanvas
-    ? sidebar.canvasOnly
-    : menuGroup !== undefined && menuGroup.minimized === 0
-      ? sidebar.noneMinimized
-      : null;
+      : null);
+  $: showAllBlock =
+    roomTileBlock ??
+    (menuGroup !== undefined && menuGroup.minimized === 0 ? sidebar.noneMinimized : null);
 
   const TILE_BLOCK_ID = 'navigator-tile-block';
   const ROOM_TILE_BLOCK_ID = 'navigator-room-tile-block';
@@ -740,13 +743,15 @@
       type="button"
       class="popup-menu__item"
       role="menuitem"
-      aria-disabled={isCanvas ? undefined : 'true'}
-      aria-describedby={isCanvas ? undefined : ROOM_TILE_BLOCK_ID}
+      aria-disabled={roomTileBlock === null ? undefined : 'true'}
+      aria-describedby={roomTileBlock === null ? undefined : ROOM_TILE_BLOCK_ID}
       on:click={() => chooseFromRoomMenu(roomActions.tile)}
     >
       <span class="popup-menu__label">{sidebar.tileRoom}</span>
-      {#if !isCanvas}<span id={ROOM_TILE_BLOCK_ID} class="popup-menu__badge" aria-hidden="true"
-          >{sidebar.canvasOnly}</span
+      {#if roomTileBlock !== null}<span
+          id={ROOM_TILE_BLOCK_ID}
+          class="popup-menu__badge"
+          aria-hidden="true">{roomTileBlock}</span
         >{/if}
     </button>
     <button

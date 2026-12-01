@@ -1,8 +1,8 @@
 /**
  * The one place that knows which room a window sits in and how a window is
- * brought on screen: expand its room, bring it to the front, focus its
- * terminal. The shortcut runner and the "next window needing you" jump both go
- * through it, so the two cannot drift apart.
+ * brought on screen: turn the work area back to the windows, expand its room,
+ * bring it to the front, focus its terminal. The shortcut runner and the "next
+ * window needing you" jump both go through it, so the two cannot drift apart.
  *
  * The module is read through `import.meta.glob`, so a missing module fails the
  * tests that need it instead of the collection of the whole file.
@@ -22,6 +22,8 @@ interface Located {
 
 /** What bringing a window on screen acts through. */
 interface RevealDeps<T> {
+  /** Turns the work area back to the windows, closing a page shown in their place. */
+  showWindows: () => void;
   /** The sidebar's rooms as they are currently rendered. */
   groups: () => readonly RoomGroup<T>[];
   /** Opens a room without closing one that is already open. */
@@ -76,6 +78,7 @@ function recorder(groups: RoomGroup<Win>[]): { deps: RevealDeps<Win>; calls: str
   return {
     calls,
     deps: {
+      showWindows: () => calls.push('showWindows'),
       groups: () => groups,
       expandRoom: (roomId) => calls.push(`expand:${roomId}`),
       goTo: (entry) => calls.push(`goTo:${entry.windowId}`),
@@ -108,11 +111,11 @@ describe('roomOfWindow', () => {
 });
 
 describe('revealWindow', () => {
-  it('expands the window’s own room first, then brings it to the front and focuses its terminal', () => {
+  it('turns the work area back to the windows, then expands the window’s own room, brings it to the front and focuses its terminal', () => {
     const { revealWindow } = roomNavigation();
     const { deps, calls } = recorder(GROUPS);
     revealWindow(deps, B2);
-    expect(calls).toEqual(['expand:room-b', 'goTo:b2', 'terminal:b2']);
+    expect(calls).toEqual(['showWindows', 'expand:room-b', 'goTo:b2', 'terminal:b2']);
   });
 
   it('reads the rooms at the time of the call, not when the dependencies were built', () => {
@@ -121,13 +124,13 @@ describe('revealWindow', () => {
     const { deps, calls } = recorder(live);
     live.push(group('room-c', [B1]));
     revealWindow(deps, B1);
-    expect(calls).toEqual(['expand:room-c', 'goTo:b1', 'terminal:b1']);
+    expect(calls).toEqual(['showWindows', 'expand:room-c', 'goTo:b1', 'terminal:b1']);
   });
 
   it('still brings forward a window no room holds, without expanding anything', () => {
     const { revealWindow } = roomNavigation();
     const { deps, calls } = recorder(GROUPS);
     revealWindow(deps, { windowId: 'loose' });
-    expect(calls).toEqual(['goTo:loose', 'terminal:loose']);
+    expect(calls).toEqual(['showWindows', 'goTo:loose', 'terminal:loose']);
   });
 });

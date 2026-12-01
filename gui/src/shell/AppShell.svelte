@@ -226,7 +226,11 @@
     INERT_TARGET_FACTS,
     type TargetFacts,
   } from '../keymap/shortcut-dispatcher';
-  import { actionAvailability, type ActionVerdict } from '../keymap/action-availability';
+  import {
+    actionAvailability,
+    arrangeAvailability,
+    type ActionVerdict,
+  } from '../keymap/action-availability';
   import type { ActionId } from '../keymap/key-binding';
   import {
     availabilityContext,
@@ -302,6 +306,7 @@
     initialShellState,
     readWorkMode,
     reduceShell,
+    windowsViewOf,
     workViewOf,
     writeWorkMode,
     type OrderedWindow,
@@ -339,6 +344,7 @@
     type FocusNow,
     type FocusPlace,
     type FocusRequest,
+    type FocusSurface,
     type ModalOrigin,
     type PanelOrigin,
     type PanelReturn,
@@ -889,7 +895,7 @@
   function chooseWorkMode(mode: WorkMode): void {
     dispatchShell(
       mode === 'focus'
-        ? { type: 'enterFocus', canvasCurrent: currentWindowNow() }
+        ? { type: 'enterFocus', canvasCurrent: walkOriginNow() }
         : { type: 'enterCanvas' }
     );
     const shown = currentWindowNow();
@@ -907,6 +913,16 @@
     return currentWindowFor(workViewOf(get(shell)), get(registry).windows);
   }
 
+  /** The window the windows show once they are back: the current one, or the one behind a page. */
+  function walkOriginNow(): WindowEntry | null {
+    return currentWindowFor(windowsViewOf(get(shell)), get(registry).windows);
+  }
+
+  /** Turns the work area back to the windows; only an act naming a window or the windows calls it. */
+  function showWindows(): void {
+    dispatchShell({ type: 'showWindows' });
+  }
+
   // Sidebar room bundling: the collapsed set lives in this process
   // only, and the per-room operations share the same tile
   // measurement as the header's tile-all button (measureTileArea, below).
@@ -916,6 +932,7 @@
     collapsed: { toggle: collapsedRooms.toggle },
     windowIdsOf: (roomId) => windowIdsOfRoom(get(registry).windows, roomId),
     measureArea: measureTileArea,
+    workView: () => workViewOf(get(shell)),
   });
 
   // Reports live layout changes back to the daemon: one
@@ -2244,6 +2261,7 @@
   // expands through the store's idempotent `expand` so a room already open is
   // never closed.
   const revealDeps: RevealDeps<WindowEntry> = {
+    showWindows,
     groups: sidebarGroups,
     expandRoom: collapsedRooms.expand,
     goTo: actions.goTo,
@@ -2255,7 +2273,8 @@
 
   const attentionNavigation = createAttentionNavigation({
     ...revealDeps,
-    current: currentWindowNow,
+    // Jumps that name a window start from the one behind a page, as Next and Previous do.
+    current: walkOriginNow,
     view: () => needsYouView,
   });
 
@@ -2464,7 +2483,17 @@
       exitedCardShown: card !== null && isUsableElement(card),
       tree: focusTree,
       rootOf: focusRootOf,
+      surface: focusSurfaceNow(),
     };
+  }
+
+  /** What the work area shows, with the page's places for its home. */
+  function focusSurfaceNow(): FocusSurface<HTMLElement> {
+    if (get(shell).surface === 'windows') {
+      return { kind: 'windows' };
+    }
+    // Settings is not drawn in the work area yet, so no element of a page is known.
+    return { kind: 'settings', lastFocused: null, navItem: null };
   }
 
   /** What the DOM says about one element, for `isInputTarget` and `hasFallen`. */
@@ -2620,12 +2649,23 @@
     activateWindow({ byUser: true, target: windowId, pressOnControl: false });
   }
 
-  /** The rail's Windows item: the keyboard goes back to the current window, when there is one. */
+  /** The keyboard goes to the current window's terminal, when there is one. */
   function focusCurrentTerminal(): void {
     const now = currentWindowNow();
     if (now !== null) {
       focusTerminalOf(now.windowId);
     }
+  }
+
+  /** The rail's Windows item names the windows: the work area shows them, and the keyboard follows. */
+  function showWindowsByUser(): void {
+    showWindows();
+    focusCurrentTerminal();
+  }
+
+  /** Puts focus back without changing what the work area shows: at the home of what it shows now. */
+  function returnFocusToSurfaceHome(): void {
+    pendingFocus.request({ kind: 'surface-home' });
   }
 
   /** After the user changed the front window without one target: back only if focus was lost. */
@@ -2671,16 +2711,19 @@
     },
   });
 
-  /** Moves focus between the sidebar and the current window; it depends only on where focus is now. */
+  /**
+   * Moves focus between the sidebar and what the work area shows; it depends
+   * only on where focus is now, and never changes what the work area shows.
+   */
   function toggleSidebarFocus(): void {
     const focusInSidebar = sidebarElement?.contains(document.activeElement) ?? false;
-    moveFocus(
-      sidebarToggleMove(
-        focusInSidebar,
-        currentWindowNow(),
-        (windowId: string) => sidebarRow(windowId) !== null
-      )
+    const move = sidebarToggleMove(
+      focusInSidebar,
+      currentWindowNow(),
+      (windowId: string) => sidebarRow(windowId) !== null,
+      get(shell).surface
     );
+    pendingFocus.request(move.kind === 'surface-home' ? move : { kind: 'move', move });
   }
 
   /** The sidebar's rooms as it renders them, top to bottom. */
@@ -2849,7 +2892,9 @@
 
   const runnerDeps: ShortcutRunnerDeps<WindowEntry> = {
     current: currentWindowNow,
-    workMode: () => get(shell).workMode,
+    walkOrigin: walkOriginNow,
+    workView: () => workViewOf(get(shell)),
+    showWindows,
     exitedCard: () => get(shell).exitedCard,
     displayOrder: () => visibleWindowOrder(sidebarGroups(), needsYouView),
     groups: sidebarGroups,
@@ -2903,6 +2948,8 @@
     void [$shell, $registry, $collapsedRooms, needsYouView];
     tileAvailability = availabilityOf('tile-windows');
   }
+  // A room's Tile, Minimize all and Show all judge as the room operations themselves do.
+  $: roomArrangeAvailability = arrangeAvailability(workView);
 
   // The window-level capture listener below is the only place keys are judged as
   // shortcuts, so it sees every key before the terminal and the inputs do.
@@ -4371,7 +4418,7 @@
   <div class="layout" use:fitAppMinSize>
     <AppRail
       windowsSummary={summarizeWindowStatuses($registry.windows)}
-      onWindowsSelect={focusCurrentTerminal}
+      onWindowsSelect={showWindowsByUser}
       {appThemeValue}
       {appThemeOptions}
       onAppThemeChange={handleAppThemeChange}
@@ -4419,6 +4466,7 @@
       onSelectWindow={goToWindowByUser}
       onChooseWorkMode={chooseWorkMode}
       {tileAvailability}
+      {roomArrangeAvailability}
       onTileWindows={handleArrangeWindows}
       onNewWindow={openAddDialog}
       goToWindowChord={$keymapStore.keys['open-window-picker']}
@@ -4467,7 +4515,7 @@
         onExpire={dismissLaneCard}
         onShowWaiting={showWaitingWindows}
         onShowNotifications={openNoticeCenter}
-        onReturnFocus={focusCurrentTerminal}
+        onReturnFocus={returnFocusToSurfaceHome}
         bind:element={laneElement}
       />
     </div>

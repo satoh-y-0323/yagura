@@ -596,6 +596,7 @@ export const dummyMessages = {
   },
   actionBlocks: {
     noWindowOnScreen: 'DUMMY_actionBlocks_noWindowOnScreen',
+    settingsOpen: 'DUMMY_actionBlocks_settingsOpen',
     nowhereToGo: 'DUMMY_actionBlocks_nowhereToGo',
     noWindows: 'DUMMY_actionBlocks_noWindows',
     nothingNeedsYou: 'DUMMY_actionBlocks_nothingNeedsYou',

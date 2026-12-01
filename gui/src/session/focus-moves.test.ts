@@ -72,48 +72,122 @@ function focusNow<P, E>(overrides: Partial<FocusNow<P, E>> = {}): FocusNow<P, E>
     exitedCardShown: false,
     tree: emptyTree<E>(),
     rootOf: () => null,
+    surface: { kind: 'windows' },
     ...overrides,
   };
 }
 
+describe('sidebarToggleMove while the Settings page covers the windows', () => {
+  it('goes between the sidebar and the page, never to a terminal', () => {
+    expect(sidebarToggleMove(true, CURRENT, allShown, 'settings')).toEqual({
+      kind: 'surface-home',
+    });
+    expect(sidebarToggleMove(true, null, allShown, 'settings')).toEqual({ kind: 'surface-home' });
+    expect(sidebarToggleMove(false, CURRENT, allShown, 'settings')).toEqual({
+      kind: 'sidebar-row',
+      windowId: CURRENT.windowId,
+    });
+    expect(sidebarToggleMove(false, null, allShown, 'settings')).toEqual({ kind: 'sidebar-start' });
+  });
+});
+
+describe('resolveFocusRequest: surface-home, the home of what the work area shows now', () => {
+  const SURFACE_HOME = { kind: 'surface-home' } as const;
+  const lastInPage = { id: 'last field' };
+  const navItem = { id: 'selected section nav item' };
+
+  it('goes to the current window terminal while the windows are shown', () => {
+    expect(resolveFocusRequest(SURFACE_HOME, focusNow())).toEqual(toTerminalOf(CURRENT));
+  });
+
+  it('falls back to the start of the sidebar when the windows show no terminal to take it', () => {
+    expect(resolveFocusRequest(SURFACE_HOME, focusNow({ current: null }))).toEqual(
+      TO_SIDEBAR_START
+    );
+    expect(resolveFocusRequest(SURFACE_HOME, focusNow({ hasTerminal: () => false }))).toEqual(
+      TO_SIDEBAR_START
+    );
+  });
+
+  it('goes to the element last focused in the Settings page while it can take focus, not to a terminal', () => {
+    const usable = (element: { id: string }): boolean => element === lastInPage;
+    const now = focusNow<never, { id: string }>({
+      isUsable: usable,
+      tree: { ...emptyTree<{ id: string }>(), isUsable: usable },
+      surface: { kind: 'settings', lastFocused: lastInPage, navItem },
+    });
+
+    expect(resolveFocusRequest(SURFACE_HOME, now)).toEqual({
+      kind: 'element',
+      element: lastInPage,
+    });
+  });
+
+  it('falls back to the nav item of the selected section when the last element cannot take focus or there is none', () => {
+    const unusable = focusNow<never, { id: string }>({
+      isUsable: () => false,
+      tree: { ...emptyTree<{ id: string }>(), isUsable: () => false },
+      surface: { kind: 'settings', lastFocused: lastInPage, navItem },
+    });
+    const none = focusNow<never, { id: string }>({
+      isUsable: () => true,
+      tree: { ...emptyTree<{ id: string }>(), isUsable: () => true },
+      surface: { kind: 'settings', lastFocused: null, navItem },
+    });
+
+    expect(resolveFocusRequest(SURFACE_HOME, unusable)).toEqual({
+      kind: 'element',
+      element: navItem,
+    });
+    expect(resolveFocusRequest(SURFACE_HOME, none)).toEqual({ kind: 'element', element: navItem });
+  });
+});
+
 describe('sidebarToggleMove', () => {
   it('goes to the current window terminal when focus is inside the sidebar', () => {
-    expect(sidebarToggleMove(true, CURRENT, allShown)).toEqual({
+    expect(sidebarToggleMove(true, CURRENT, allShown, 'windows')).toEqual({
       kind: 'terminal',
       windowId: CURRENT.windowId,
     });
-    expect(sidebarToggleMove(true, OTHER, noneShown)).toEqual({
+    expect(sidebarToggleMove(true, OTHER, noneShown, 'windows')).toEqual({
       kind: 'terminal',
       windowId: OTHER.windowId,
     });
   });
 
   it('does nothing from inside the sidebar when there is no current window', () => {
-    expect(sidebarToggleMove(true, null, allShown)).toEqual({ kind: 'none' });
+    expect(sidebarToggleMove(true, null, allShown, 'windows')).toEqual({ kind: 'none' });
   });
 
   it('goes to the current window row when focus is outside the sidebar and the row is rendered', () => {
     const asked: string[] = [];
-    const move: FocusMove = sidebarToggleMove(false, CURRENT, (windowId: string) => {
-      asked.push(windowId);
-      return true;
-    });
+    const move = sidebarToggleMove(
+      false,
+      CURRENT,
+      (windowId: string) => {
+        asked.push(windowId);
+        return true;
+      },
+      'windows'
+    );
 
     expect(move).toEqual({ kind: 'sidebar-row', windowId: CURRENT.windowId });
     expect(asked).toEqual([CURRENT.windowId]);
   });
 
   it('falls back to the start of the sidebar when the current row is not rendered', () => {
-    expect(sidebarToggleMove(false, CURRENT, noneShown)).toEqual({ kind: 'sidebar-start' });
+    expect(sidebarToggleMove(false, CURRENT, noneShown, 'windows')).toEqual({
+      kind: 'sidebar-start',
+    });
   });
 
   it('goes to the start of the sidebar when there is no current window', () => {
-    expect(sidebarToggleMove(false, null, allShown)).toEqual({ kind: 'sidebar-start' });
+    expect(sidebarToggleMove(false, null, allShown, 'windows')).toEqual({ kind: 'sidebar-start' });
   });
 
   it('answers the same for the same input however the calls are interleaved', () => {
-    const outward = (): FocusMove => sidebarToggleMove(false, CURRENT, allShown);
-    const inward = (): FocusMove => sidebarToggleMove(true, CURRENT, allShown);
+    const outward = () => sidebarToggleMove(false, CURRENT, allShown, 'windows');
+    const inward = () => sidebarToggleMove(true, CURRENT, allShown, 'windows');
 
     const first = outward();
     const back = inward();
@@ -129,15 +203,15 @@ describe('sidebarToggleMove', () => {
   });
 
   it('follows a change of the current window instead of a remembered one', () => {
-    expect(sidebarToggleMove(false, CURRENT, allShown)).toEqual({
+    expect(sidebarToggleMove(false, CURRENT, allShown, 'windows')).toEqual({
       kind: 'sidebar-row',
       windowId: CURRENT.windowId,
     });
-    expect(sidebarToggleMove(false, OTHER, allShown)).toEqual({
+    expect(sidebarToggleMove(false, OTHER, allShown, 'windows')).toEqual({
       kind: 'sidebar-row',
       windowId: OTHER.windowId,
     });
-    expect(sidebarToggleMove(true, OTHER, allShown)).toEqual({
+    expect(sidebarToggleMove(true, OTHER, allShown, 'windows')).toEqual({
       kind: 'terminal',
       windowId: OTHER.windowId,
     });

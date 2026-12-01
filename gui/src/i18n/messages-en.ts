@@ -1343,6 +1343,7 @@ export const messagesEn = {
   /** Why an action does nothing right now, shown beside it in the palette and the menus. */
   actionBlocks: {
     noWindowOnScreen: 'No window on screen',
+    settingsOpen: 'Close Settings to arrange windows',
     nowhereToGo: 'No window to go to',
     noWindows: 'No windows open',
     nothingNeedsYou: 'Nothing needs you',

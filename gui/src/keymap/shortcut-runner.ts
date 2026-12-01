@@ -5,7 +5,7 @@
  */
 
 import type { WindowStatus } from '../ipc/session-boundary';
-import { neighborWindow, type WorkMode } from '../session/current-window';
+import { neighborWindow, type WorkView } from '../session/current-window';
 import { revealWindow, type RevealDeps, type RoomMember } from '../session/room-navigation';
 import { exitedCardNeighbor, type ExitedCard } from '../session/shell-state';
 import { windowsInDisplayOrder, type RoomGroup } from '../sidebar/room-groups';
@@ -34,7 +34,15 @@ export interface ShortcutWindowActions<T> {
 export interface ShortcutRunnerDeps<T extends RoomMember> {
   /** The current window of the work view, or null when none is on screen. */
   current: () => T | null;
-  workMode: () => WorkMode;
+  /**
+   * The window Next and Previous walk from: the one the windows show once they
+   * are back, so a page over them does not send the walk to the first window.
+   */
+  walkOrigin: () => T | null;
+  /** What the work area shows now, as the current window is derived from it. */
+  workView: () => WorkView;
+  /** Turns the work area back to the windows, as choosing a window does. */
+  showWindows: () => void;
   /** The card standing in for the window Focus showed, or null while there is none. */
   exitedCard: () => ExitedCard | null;
   /** The windows in the order the sidebar renders them, top to bottom. */
@@ -70,8 +78,8 @@ export interface ShortcutRunnerDeps<T extends RoomMember> {
 }
 
 /**
- * The window next / previous go to: along the sidebar order, wrapping at both
- * ends, or where an ended window's card says while one is shown, so the key
+ * The window next / previous go to: along the sidebar order from
+ * {@link ShortcutRunnerDeps.walkOrigin}, wrapping at both ends, or where an ended window's card says while one is shown, so the key
  * and the card's button agree.
  *
  * @returns the window, or null when there is none to go to
@@ -82,7 +90,7 @@ export function neighborOf<T extends RoomMember>(
 ): T | null {
   const card = deps.exitedCard();
   if (card === null) {
-    return neighborWindow(deps.displayOrder(), deps.current(), step);
+    return neighborWindow(deps.displayOrder(), deps.walkOrigin(), step);
   }
   const targetId = exitedCardNeighbor(card, step);
   return windowsInDisplayOrder(deps.groups()).find((entry) => entry.windowId === targetId) ?? null;
@@ -98,7 +106,7 @@ export function availabilityContext<T extends RoomMember>(
   const entry = deps.current();
   return {
     current: entry === null ? null : { entry, status: deps.statusOf(entry) },
-    workMode: deps.workMode(),
+    view: deps.workView(),
     hasNeighbor: { next: neighborOf(deps, 1) !== null, previous: neighborOf(deps, -1) !== null },
     hasAttentionTarget: deps.nextAttention() !== null,
     windowCount: windowsInDisplayOrder(deps.groups()).length,
@@ -118,6 +126,7 @@ export function createShortcutRunner<T extends RoomMember>(
   deps: ShortcutRunnerDeps<T>
 ): (action: ActionId) => Promise<void> {
   const reveal: RevealDeps<T> = {
+    showWindows: deps.showWindows,
     groups: deps.groups,
     expandRoom: deps.expandRoom,
     goTo: deps.actions.goTo,
