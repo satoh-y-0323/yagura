@@ -7,13 +7,19 @@ import { describe, it, expect, vi } from 'vitest';
 
 import {
   createPendingFocus,
+  hasLostFocus,
+  keptFocusTarget,
   resolveFocusRequest,
   sidebarToggleMove,
   windowActivationMove,
+  viewContinuation,
   windowGoneFocusRequest,
   type FocusFacts,
   type FocusMove,
   type FocusNow,
+  type FocusRequest,
+  type FocusTreeReader,
+  type KeptFocusSnapshot,
   type ModalOrigin,
   type PanelOrigin,
   type PanelReturn,
@@ -31,6 +37,7 @@ const KEPT: FocusFacts = {
   connected: true,
   rendered: true,
   disabled: false,
+  inert: false,
   onWindowControl: false,
 };
 
@@ -40,6 +47,17 @@ const NO_MOVE = { kind: 'move', move: { kind: 'none' } } as const;
 
 function toTerminalOf(window: { windowId: string }): PanelReturn<never, never> {
   return { kind: 'move', move: { kind: 'terminal', windowId: window.windowId } };
+}
+
+/** A tree with no screen root in it. */
+function emptyTree<E>(): FocusTreeReader<E> {
+  return {
+    scope: () => null,
+    part: () => null,
+    home: () => null,
+    heading: () => null,
+    isUsable: () => false,
+  };
 }
 
 /** The facts read when a held request runs; every terminal is there unless overridden. */
@@ -52,6 +70,8 @@ function focusNow<P, E>(overrides: Partial<FocusNow<P, E>> = {}): FocusNow<P, E>
     isOpen: () => false,
     recentPanels: [],
     exitedCardShown: false,
+    tree: emptyTree<E>(),
+    rootOf: () => null,
     ...overrides,
   };
 }
@@ -976,6 +996,10 @@ describe('resolveFocusRequest: return-if-lost, whether focus has to come back af
       { ...KEPT, onWindowControl: true },
     ],
     ['the focused element is disabled', { ...KEPT, disabled: true }],
+    [
+      'the focused element is inside an inert region, such as the windows behind the Settings page',
+      { ...KEPT, inert: true },
+    ],
   ])(
     'returns to the terminal of the current window, else the start of the sidebar, when %s',
     (_label, focus) => {
@@ -1012,6 +1036,7 @@ describe('resolveFocusRequest: after-window-gone, a window vanished without this
       { ...KEPT, connected: false },
     ],
     ['the focused element is no longer rendered', { ...KEPT, rendered: false }],
+    ['the focused element is inside an inert region', { ...KEPT, inert: true }],
   ])(
     'goes to the card of the ended window when %s and the card is shown, else to the start of the sidebar',
     (_label, focus) => {
@@ -1036,14 +1061,16 @@ describe('resolveFocusRequest: after-window-gone, a window vanished without this
       for (const connected of flags) {
         for (const rendered of flags) {
           for (const disabled of flags) {
-            for (const onWindowControl of flags) {
-              for (const exitedCardShown of flags) {
-                const answer = decide(
-                  { onBody, connected, rendered, disabled, onWindowControl },
-                  exitedCardShown
-                );
-                if (answer.kind === 'move' && answer.move.kind === 'terminal') {
-                  terminals.push(answer);
+            for (const inert of flags) {
+              for (const onWindowControl of flags) {
+                for (const exitedCardShown of flags) {
+                  const answer = decide(
+                    { onBody, connected, rendered, disabled, inert, onWindowControl },
+                    exitedCardShown
+                  );
+                  if (answer.kind === 'move' && answer.move.kind === 'terminal') {
+                    terminals.push(answer);
+                  }
                 }
               }
             }
@@ -1076,5 +1103,501 @@ describe('windowGoneFocusRequest: what a vanished window asks of the focus', () 
     expect(
       windowGoneFocusRequest({ goneByUser: false, currentWindowId: 'wD', modalOpen: true })
     ).toBeNull();
+  });
+});
+
+/** One element of a fake screen: a scope, a named part, a home, a heading, or plain. */
+interface Node {
+  id: string;
+  scope?: string;
+  part?: string;
+  home?: boolean;
+  heading?: boolean;
+  /** False for an element that left the DOM, is disabled, or sits in an inert region. */
+  usable?: boolean;
+  children?: Node[];
+}
+
+function node(id: string, extra: Omit<Node, 'id'> = {}): Node {
+  return { id, ...extra };
+}
+
+/** A scope with a home of its own, as a row, a card or a section draws it. */
+function scope(value: string, children: Node[] = []): Node {
+  return {
+    id: value,
+    scope: value,
+    children: [node(`${value} home`, { home: true }), ...children],
+  };
+}
+
+function isWithin(ancestor: Node, candidate: Node): boolean {
+  return (
+    ancestor === candidate || (ancestor.children ?? []).some((child) => isWithin(child, candidate))
+  );
+}
+
+function homeOf(scopeNode: Node): Node {
+  const found = scopeNode.children?.find((child) => child.home === true);
+  if (found === undefined) {
+    throw new Error(`${scopeNode.id} has no home`);
+  }
+  return found;
+}
+
+function screen(id: string, children: Node[], withHeading = true): Node {
+  return {
+    id,
+    children: withHeading ? [node(`${id} heading`, { heading: true }), ...children] : children,
+  };
+}
+
+/** The first match under `container`, never looking inside a nested scope. */
+function nearest(container: Node, matches: (child: Node) => boolean): Node | null {
+  for (const child of container.children ?? []) {
+    if (matches(child)) {
+      return child;
+    }
+    if (child.scope === undefined) {
+      const inner = nearest(child, matches);
+      if (inner !== null) {
+        return inner;
+      }
+    }
+  }
+  return null;
+}
+
+const isUsableNode = (element: Node): boolean => element.usable !== false;
+
+const TREE: FocusTreeReader<Node> = {
+  scope: (parent, value) => nearest(parent, (child) => child.scope === value),
+  part: (container, part) => nearest(container, (child) => child.part === part),
+  home: (scopeNode) => nearest(scopeNode, (child) => child.home === true),
+  heading: (container) => nearest(container, (child) => child.heading === true),
+  isUsable: isUsableNode,
+};
+
+/**
+ * What the keeper wrote down before the update: the root, the chain from the
+ * outermost scope in with each step's siblings in their order then, and the part.
+ */
+function snapshotOf(
+  root: Node | null,
+  chain: Array<[string, string[]]>,
+  part: string | null,
+  portalReturn: Node | null = null
+): KeptFocusSnapshot<Node> {
+  return {
+    root,
+    scopes: chain.map(([value, siblings]) => ({ value, siblings })),
+    part,
+    portalReturn,
+  };
+}
+
+const ROWS = ['role:r1', 'role:r2', 'role:r3', 'role:r4'];
+
+function rolesScreen(rows: Node[]): Node {
+  return screen('settings', [scope('section:roles', rows)]);
+}
+
+function focusOnRow(root: Node, row: string, part: string | null): KeptFocusSnapshot<Node> {
+  return snapshotOf(
+    root,
+    [
+      ['section:roles', ['section:roles']],
+      [row, ROWS],
+    ],
+    part
+  );
+}
+
+describe('keptFocusTarget: where focus goes back to after an update dropped it', () => {
+  it('goes to the element with the same chain and part when a branch swapped it, such as Approve plan turning into its approved text or a select into a typed input', () => {
+    const approvedText = node('approved text', { part: 'approve' });
+    const plans = screen('board', [scope('plan:p1', [approvedText])]);
+    expect(keptFocusTarget(snapshotOf(plans, [['plan:p1', ['plan:p1']]], 'approve'), TREE)).toBe(
+      approvedText
+    );
+
+    const typedModel = node('typed model input', { part: 'model' });
+    const roles = rolesScreen([scope('role:r1'), scope('role:r2', [typedModel])]);
+    expect(keptFocusTarget(focusOnRow(roles, 'role:r2', 'model'), TREE)).toBe(typedModel);
+  });
+
+  it('goes to the home of the row when the row stays and only the part left it or can no longer take focus', () => {
+    const row = scope('role:r2', [node('model', { part: 'model' })]);
+    const roles = rolesScreen([scope('role:r1'), row, scope('role:r3')]);
+    expect(keptFocusTarget(focusOnRow(roles, 'role:r2', 'remove'), TREE)).toBe(homeOf(row));
+
+    const disabledRemove = node('remove', { part: 'remove', usable: false });
+    const rowWithDisabled = scope('role:r2', [disabledRemove]);
+    const again = rolesScreen([scope('role:r1'), rowWithDisabled, scope('role:r3')]);
+    expect(keptFocusTarget(focusOnRow(again, 'role:r2', 'remove'), TREE)).toBe(
+      homeOf(rowWithDisabled)
+    );
+  });
+
+  it('goes to the next row that is still there, past every row that left in the same update, and only then to the nearest earlier one', () => {
+    const r1 = scope('role:r1');
+    const r4 = scope('role:r4');
+
+    expect(keptFocusTarget(focusOnRow(rolesScreen([r1, r4]), 'role:r2', 'remove'), TREE)).toBe(
+      homeOf(r4)
+    );
+    expect(keptFocusTarget(focusOnRow(rolesScreen([r1]), 'role:r2', 'remove'), TREE)).toBe(
+      homeOf(r1)
+    );
+    const r2 = scope('role:r2');
+    expect(keptFocusTarget(focusOnRow(rolesScreen([r1, r2]), 'role:r3', 'remove'), TREE)).toBe(
+      homeOf(r2)
+    );
+  });
+
+  it('takes the order of the rows from the snapshot, not from the rows drawn now', () => {
+    const r1 = scope('role:r1');
+    const r3 = scope('role:r3');
+    const r4 = scope('role:r4');
+    const reordered = rolesScreen([r4, r1, r3]);
+
+    expect(keptFocusTarget(focusOnRow(reordered, 'role:r2', 'remove'), TREE)).toBe(homeOf(r3));
+  });
+
+  it('goes to the home of the enclosing scope when every row left, and to the screen heading when that scope left too', () => {
+    const section = scope('section:roles');
+    const empty = screen('settings', [section]);
+    expect(keptFocusTarget(focusOnRow(empty, 'role:r2', 'remove'), TREE)).toBe(homeOf(section));
+
+    const heading = node('settings heading', { heading: true });
+    const bare: Node = { id: 'settings', children: [heading] };
+    expect(keptFocusTarget(focusOnRow(bare, 'role:r2', 'remove'), TREE)).toBe(heading);
+  });
+
+  it('goes first to where a portalled menu returns focus, and follows the chain of that place when it is gone too', () => {
+    const chain: Array<[string, string[]]> = [['room:general', ['room:general']]];
+    // Without a part name only the return place itself can lead back to it.
+    const unnamed = node('room switcher without a part name');
+    const chat = screen('chat', [scope('room:general', [unnamed])]);
+    expect(keptFocusTarget(snapshotOf(chat, chain, null, unnamed), TREE)).toBe(unnamed);
+
+    const detached = node('room switcher (detached)', { part: 'switch-room', usable: false });
+    const redrawn = node('room switcher (redrawn)', { part: 'switch-room' });
+    const chatRedrawn = screen('chat', [scope('room:general', [redrawn])]);
+    expect(keptFocusTarget(snapshotOf(chatRedrawn, chain, 'switch-room', detached), TREE)).toBe(
+      redrawn
+    );
+
+    const room = scope('room:general');
+    const chatWithoutSwitcher = screen('chat', [room]);
+    expect(
+      keptFocusTarget(snapshotOf(chatWithoutSwitcher, chain, 'switch-room', detached), TREE)
+    ).toBe(homeOf(room));
+  });
+
+  it('gives the order the notice bar keeps when a card holding the keyboard leaves: the next card, the previous card, then the landing its caller passes', () => {
+    const CARDS = ['notice:1', 'notice:2', 'notice:3'];
+    const LAST_LANDING = 'the caller’s last landing';
+    const closeOnSecond = (lane: Node): string | Node | null =>
+      keptFocusTarget(snapshotOf(lane, [['notice:2', CARDS]], null), TREE, LAST_LANDING);
+    const c1 = scope('notice:1');
+    const c3 = scope('notice:3');
+
+    expect(closeOnSecond(screen('lane', [c1, c3], false))).toBe(homeOf(c3));
+    expect(closeOnSecond(screen('lane', [c1], false))).toBe(homeOf(c1));
+    expect(closeOnSecond(screen('lane', [], false))).toBe(LAST_LANDING);
+  });
+
+  it('looks only inside the root of the snapshot, and gives nothing past its heading unless the caller passed a landing', () => {
+    const kept = screen('settings', []);
+    const queried: Node[] = [];
+    const note = (container: Node): Node => {
+      queried.push(container);
+      return container;
+    };
+    const recording: FocusTreeReader<Node> = {
+      scope: (parent, value) => TREE.scope(note(parent), value),
+      part: (container, part) => TREE.part(note(container), part),
+      home: (scopeNode) => TREE.home(note(scopeNode)),
+      heading: (container) => TREE.heading(note(container)),
+      isUsable: isUsableNode,
+    };
+    expect(keptFocusTarget(focusOnRow(kept, 'role:r2', 'remove'), recording)).toBe(
+      kept.children?.[0]
+    );
+    expect(queried.filter((container) => !isWithin(kept, container))).toEqual([]);
+
+    const headless = screen('settings', [], false);
+    expect(keptFocusTarget(focusOnRow(headless, 'role:r2', 'remove'), TREE)).toBeNull();
+    expect(keptFocusTarget(focusOnRow(headless, 'role:r2', 'remove'), TREE, 'landing')).toBe(
+      'landing'
+    );
+  });
+});
+
+describe('hasLostFocus: whether an update dropped the focus the keeper wrote down', () => {
+  const row = scope('role:r2', [node('remove', { part: 'remove' })]);
+  const roles = rolesScreen([scope('role:r1'), row, scope('role:r3')]);
+  const inRoot = focusOnRow(roles, 'role:r2', 'remove');
+
+  it('counts focus on the body as lost even when the element it was on is still there and usable, as after a keyed reorder, and sends it back to that element', () => {
+    const moved = node('moved name field', { part: 'name' });
+    const reordered = rolesScreen([scope('role:r3'), scope('role:r2', [moved]), scope('role:r1')]);
+    const snapshot = focusOnRow(reordered, 'role:r2', 'name');
+
+    expect(hasLostFocus(snapshot, { ...KEPT, onBody: true })).toBe(true);
+    expect(keptFocusTarget(snapshot, TREE)).toBe(moved);
+  });
+
+  it('does not count focus as lost when it is on another usable element, which some code moved it to on purpose', () => {
+    expect(hasLostFocus(inRoot, KEPT)).toBe(false);
+  });
+
+  it.each<[string, FocusFacts]>([
+    [
+      'on the body, as when the element left or was disabled or made inert',
+      { ...KEPT, onBody: true },
+    ],
+    ['on an element that left the DOM', { ...KEPT, connected: false }],
+    [
+      'still on the element that turned disabled, as Chromium leaves it',
+      { ...KEPT, disabled: true },
+    ],
+    ['inside an inert region', { ...KEPT, inert: true }],
+    ['on an element that is no longer drawn', { ...KEPT, rendered: false }],
+  ])('counts focus as lost when the active element is %s', (_label, focus) => {
+    expect(hasLostFocus(inRoot, focus)).toBe(true);
+  });
+
+  describe('with focus inside a portalled menu, written down as the place the menu returns focus to', () => {
+    const switcher = node('room switcher');
+    const chat = screen('chat', [scope('room:general', [switcher])]);
+    const inMenu = snapshotOf(chat, [['room:general', ['room:general']]], null, switcher);
+
+    it('counts focus as lost when the menu was taken away and focus is on the body, and sends it to that place', () => {
+      expect(hasLostFocus(inMenu, { ...KEPT, onBody: true })).toBe(true);
+      expect(keptFocusTarget(inMenu, TREE)).toBe(switcher);
+    });
+
+    it('does not count focus as lost while the menu is still open and one of its items has focus', () => {
+      expect(hasLostFocus(inMenu, KEPT)).toBe(false);
+    });
+  });
+
+  it('never counts focus as lost when it was outside every root when the snapshot was taken, whatever the facts now', () => {
+    const outside = snapshotOf(null, [], null);
+    const flags = [false, true];
+    const lost: FocusFacts[] = [];
+    for (const onBody of flags) {
+      for (const connected of flags) {
+        for (const rendered of flags) {
+          for (const disabled of flags) {
+            for (const inert of flags) {
+              for (const onWindowControl of flags) {
+                const focus = { onBody, connected, rendered, disabled, inert, onWindowControl };
+                if (hasLostFocus(outside, focus)) {
+                  lost.push(focus);
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    expect(lost).toEqual([]);
+  });
+});
+
+type Screen = 'chat' | 'plans' | 'settings';
+
+const SETTINGS_HEADING = node('settings heading', { heading: true });
+
+function settingsWith(rows: Node[]): Node {
+  return {
+    id: 'settings',
+    children: [SETTINGS_HEADING, scope('section:profiles', rows)],
+  };
+}
+
+function nowWith(focus: FocusFacts, roots: Partial<Record<Screen, Node>>): FocusNow<Screen, Node> {
+  return focusNow<Screen, Node>({
+    focus,
+    tree: TREE,
+    rootOf: (screenId: Screen) => roots[screenId] ?? null,
+    isUsable: isUsableNode,
+  });
+}
+
+const HOW_TO_INSTALL: FocusRequest<Screen, Node> = {
+  kind: 'view',
+  screen: 'settings',
+  landing: { kind: 'heading', scopes: [] },
+  target: { kind: 'home', scopes: ['section:profiles', 'profile:codex'] },
+  awaitsRead: true,
+  generation: 1,
+};
+
+describe('resolveFocusRequest: kept, putting back focus an update dropped', () => {
+  const field = node('name field', { part: 'name' });
+  const roles = rolesScreen([scope('role:r1'), scope('role:r2', [field])]);
+  const kept: FocusRequest<Screen, Node> = {
+    kind: 'kept',
+    snapshot: focusOnRow(roles, 'role:r2', 'name'),
+  };
+
+  it('does nothing when focus is no longer lost by the time it runs', () => {
+    expect(resolveFocusRequest(kept, nowWith(KEPT, {}))).toEqual(NO_MOVE);
+  });
+
+  it('goes to where the keeper sends it when focus is still lost when it runs', () => {
+    expect(resolveFocusRequest(kept, nowWith({ ...KEPT, onBody: true }, {}))).toEqual({
+      kind: 'element',
+      element: field,
+    });
+  });
+});
+
+describe('resolveFocusRequest: view, opening a screen at a named place', () => {
+  it('goes to the target when it is drawn and usable now', () => {
+    const codex = scope('profile:codex');
+    const settings = settingsWith([scope('profile:claude'), codex]);
+
+    expect(resolveFocusRequest(HOW_TO_INSTALL, nowWith(KEPT, { settings }))).toEqual({
+      kind: 'element',
+      element: homeOf(codex),
+    });
+  });
+
+  it('lands on the landing place when there is no target, or it is not drawn yet, or it cannot take focus', () => {
+    const toLanding = { kind: 'element', element: SETTINGS_HEADING };
+
+    const notYet = settingsWith([]);
+    expect(resolveFocusRequest(HOW_TO_INSTALL, nowWith(KEPT, { settings: notYet }))).toEqual(
+      toLanding
+    );
+
+    const unusable: Node = {
+      id: 'profile:codex',
+      scope: 'profile:codex',
+      children: [node('codex home', { home: true, usable: false })],
+    };
+    const drawnUnusable = settingsWith([unusable]);
+    expect(resolveFocusRequest(HOW_TO_INSTALL, nowWith(KEPT, { settings: drawnUnusable }))).toEqual(
+      toLanding
+    );
+
+    const noTarget: FocusRequest<Screen, Node> = { ...HOW_TO_INSTALL, target: null };
+    const withCodex = settingsWith([scope('profile:codex')]);
+    expect(resolveFocusRequest(noTarget, nowWith(KEPT, { settings: withCodex }))).toEqual(
+      toLanding
+    );
+  });
+});
+
+interface ContinuationInput {
+  landedOn: Node;
+  focused: Node | null;
+  generation: number;
+  latestGeneration: number;
+  target: Node | null;
+  isUsable: (element: Node) => boolean;
+}
+
+describe('viewContinuation: whether a view moves on from its landing once the read has finished', () => {
+  const landing = node('settings heading');
+  const target = node('codex row home');
+  const continuation = (overrides: Partial<ContinuationInput> = {}): Node | null =>
+    viewContinuation<Node>({
+      landedOn: landing,
+      focused: landing,
+      generation: 1,
+      latestGeneration: 1,
+      target,
+      isUsable: isUsableNode,
+      ...overrides,
+    });
+
+  it('moves to the target while focus is still on the landing, no newer view came, and the target is usable', () => {
+    expect(continuation()).toBe(target);
+  });
+
+  it.each<[string, Partial<ContinuationInput>]>([
+    ['the user moved focus away from the landing', { focused: node('a field') }],
+    ['focus fell to the body', { focused: null }],
+    ['a newer view of the same screen came', { latestGeneration: 2 }],
+    ['the target is not there', { target: null }],
+    ['the target cannot take focus', { target: node('disabled row', { usable: false }) }],
+  ])('does nothing when %s', (_label, overrides) => {
+    expect(continuation(overrides)).toBeNull();
+  });
+});
+
+describe('createPendingFocus holding view and kept requests', () => {
+  const field = node('name field', { part: 'name' });
+  const roles = rolesScreen([scope('role:r1'), scope('role:r2', [field])]);
+  const kept: FocusRequest<Screen, Node> = {
+    kind: 'kept',
+    snapshot: focusOnRow(roles, 'role:r2', 'name'),
+  };
+
+  /** A pending focus behind one open modal, resolving with the facts held in `facts`. */
+  function viewHarness(initial: { focus: FocusFacts; settings: Node }) {
+    const facts = { ...initial, modals: 1 };
+    const ran: unknown[] = [];
+    const gate = manualSettle();
+    const pending = createPendingFocus({
+      isModalOpen: (): boolean => facts.modals > 0,
+      settle: gate.settle,
+      resolve: (held: FocusRequest<Screen, Node>) =>
+        resolveFocusRequest(held, nowWith(facts.focus, { settings: facts.settings })),
+      run: (move: unknown): void => {
+        ran.push(move);
+      },
+    });
+    return { facts, ran, gate, pending };
+  }
+
+  it('lets a view win over a kept offered before it, keeps it against a kept offered after it, and resolves it with the facts after the modal closed', async () => {
+    const { facts, ran, gate, pending } = viewHarness({
+      focus: { ...KEPT, onBody: true },
+      settings: settingsWith([]),
+    });
+
+    pending.offer(kept);
+    pending.request(HOW_TO_INSTALL);
+    pending.offer(kept);
+    gate.release();
+    await drain();
+    expect(ran).toEqual([]);
+
+    const codex = scope('profile:codex');
+    facts.settings = settingsWith([codex]);
+    facts.modals = 0;
+    pending.offer(kept);
+    gate.release();
+    await drain();
+
+    expect(ran).toEqual([{ kind: 'element', element: homeOf(codex) }]);
+  });
+
+  it('resolves a kept offered while a modal was open with the facts after it closed, doing nothing when focus came back to a usable element', async () => {
+    const { facts, ran, gate, pending } = viewHarness({
+      focus: { ...KEPT, onBody: true },
+      settings: settingsWith([]),
+    });
+
+    pending.offer(kept);
+    gate.release();
+    await drain();
+    expect(ran).toEqual([]);
+
+    facts.focus = KEPT;
+    facts.modals = 0;
+    pending.offer(kept);
+    gate.release();
+    await drain();
+
+    expect(ran).toEqual([NO_MOVE]);
   });
 });

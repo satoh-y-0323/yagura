@@ -14,6 +14,7 @@
   import PopupMenu from './PopupMenu.svelte';
   import type { Rect } from './menu-position';
   import { observeSize } from './observe-size';
+  import { keepFocus, provideFocusRoot } from './focus-keeper';
   import { closeOnEscape } from './panel-focus';
   import { pointerDrag, type PointerDragOptions } from './pointer-drag';
   import { tooltip } from './tooltip';
@@ -92,6 +93,9 @@
   export let onClearRoom: (room: NamedChatRoom) => void;
   /** Asks to delete the room the menu was opened on. */
   export let onDeleteRoom: (room: NamedChatRoom) => void;
+
+  provideFocusRoot();
+  keepFocus();
 
   const PANEL_STORAGE_KEY = 'yagura.chat-panel-rect';
   const MENTION_PATTERN = /@(?:"[^"]*"|[^\s]+)/g;
@@ -432,6 +436,7 @@
 
 <section
   class="chat-panel"
+  data-focus-root="chat"
   use:closeOnEscape={onClose}
   use:observeSize={{ size: shownRect, onResize: handleCornerResize }}
   style:left="{shownRect.x}px"
@@ -548,7 +553,7 @@
 
   <div class="chat-panel__column">
     <div class="chat-panel__bar" role="presentation" use:pointerDrag={moveDrag}>
-      <h2 class="chat-panel__title">{chat.panelTitle}</h2>
+      <h2 class="chat-panel__title" tabindex="-1" data-focus-heading>{chat.panelTitle}</h2>
       <span class="chat-panel__room">{currentRoomName}</span>
       <IconButton class="chat-panel__close" label={chat.closePanel} on:click={onClose}>
         <Icon name="x" />
@@ -670,6 +675,7 @@
 
       <textarea
         class="chat-input"
+        data-focus-home
         {...{ [ENTER_ACTS_ATTRIBUTE]: '' }}
         rows="2"
         bind:this={inputElement}

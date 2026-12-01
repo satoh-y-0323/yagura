@@ -17,6 +17,7 @@
   import RolesEditor from './RolesEditor.svelte';
   import TicketBoard from './TicketBoard.svelte';
   import TicketDetail from './TicketDetail.svelte';
+  import { keepFocus, provideFocusRoot } from './focus-keeper';
   import { closeOnEscape } from './panel-focus';
   import { observeSize } from './observe-size';
   import { PANEL_MIN_SIZE, type PanelSize } from '../settings/panel-size';
@@ -80,10 +81,14 @@
     { tab: 'roles', label: plans.rolesTab },
     { tab: 'models', label: plans.modelsTab },
   ];
+
+  provideFocusRoot();
+  keepFocus();
 </script>
 
 <section
   class="plans-panel"
+  data-focus-root="plans"
   use:closeOnEscape={onClose}
   aria-label={nav.plans}
   use:observeSize={{ size, onResize }}
@@ -99,6 +104,7 @@
           type="button"
           class="plans-panel__tab"
           aria-pressed={activeTab === entry.tab}
+          data-focus-home={activeTab === entry.tab ? '' : undefined}
           on:click={() => onSelectTab(entry.tab)}
           >{entry.label}{#if entry.tab === 'board' && plansAttention !== null}<PlansAttentionMark
               attention={plansAttention}

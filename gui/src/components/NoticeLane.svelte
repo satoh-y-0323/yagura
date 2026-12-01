@@ -17,6 +17,7 @@
   import { cubicOut } from 'svelte/easing';
 
   import type { LaneItem, NoticeFeedOutput } from '../notices/notice-feed';
+  import { keptFocusTarget, type FocusTreeReader } from '../session/focus-moves';
   import type { NoticeText } from '../notices/notice-model';
   import { STATUS_PRESENTATION } from '../status-presentation';
   import { banners } from '../ui-messages';
@@ -77,15 +78,36 @@
       : null;
   }
 
-  function focusCloseNear(order: readonly string[], index: number): void {
-    const after = order.slice(index + 1);
-    const before = order.slice(0, Math.max(0, index)).reverse();
-    const next = [...after, ...before].map(cardElement).find((card) => card !== null) ?? null;
-    const close = next?.querySelector<HTMLElement>('[data-lane-close]') ?? null;
-    if (close === null) {
+  const RETURN_FOCUS = 'return-focus';
+
+  // Each card is a scope keyed by its id, and its close button is the card's home.
+  const laneTree: FocusTreeReader<HTMLElement> = {
+    scope: (parent, id) => (parent === element ? cardElement(id) : null),
+    part: () => null,
+    home: (card) => card.querySelector<HTMLElement>('[data-lane-close]'),
+    heading: () => null,
+    isUsable: (target) => target.isConnected,
+  };
+
+  /** Focuses the close button of the card after `id` (else before it) in `order`, else gives focus back. */
+  function focusCloseNear(order: readonly string[], id: string): void {
+    const next =
+      element === undefined
+        ? null
+        : keptFocusTarget(
+            {
+              root: element,
+              scopes: [{ value: id, siblings: order }],
+              part: null,
+              portalReturn: null,
+            },
+            laneTree,
+            RETURN_FOCUS
+          );
+    if (next === null || next === RETURN_FOCUS) {
       onReturnFocus();
     } else {
-      close.focus();
+      next.focus();
     }
   }
 
@@ -109,7 +131,7 @@
     }
     const { id, order } = held;
     held = null;
-    focusCloseNear(order, order.indexOf(id));
+    focusCloseNear(order, id);
   });
 
   function forgetPress(event: FocusEvent): void {
@@ -141,7 +163,7 @@
       return;
     }
     await tick();
-    focusCloseNear(order, order.indexOf(item.id));
+    focusCloseNear(order, item.id);
   }
 
   /** Slides a card to where it now sits; only the position moves, so the text never stretches. */

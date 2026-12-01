@@ -26,6 +26,7 @@
   import Tooltip from '../components/Tooltip.svelte';
   import type { OutsideDismissReason } from '../components/dismiss-on-outside';
   import type { Rect } from '../components/menu-position';
+  import { domFocusTree, focusRootOf, installFocusKeeper } from '../components/focus-keeper';
   import { focusAsLastInput } from '../components/input-modality';
   import { modalPlaceOf } from '../components/modal-place';
   import { bodyEscapePanel } from '../components/panel-focus';
@@ -327,18 +328,22 @@
   import { createRoomActions } from '../session/room-actions';
   import {
     createPendingFocus,
+    findFocusPlace,
     isInputTarget,
     resolveFocusRequest,
+    resolveViewContinuation,
     sidebarToggleMove,
     windowActivationMove,
     windowGoneFocusRequest,
     type FocusFacts,
     type FocusNow,
+    type FocusPlace,
     type FocusRequest,
     type ModalOrigin,
     type PanelOrigin,
     type PanelReturn,
     type ResolvedFocusMove,
+    type ViewContinuationRequest,
   } from '../session/focus-moves';
   import { provideModalFocusPort, type ModalFocusToken } from '../session/modal-focus-port';
   import { revealWindow, type RevealDeps } from '../session/room-navigation';
@@ -1129,7 +1134,7 @@
     // room list has come back; the rail simply shows no rows.
     if (isChatOpen) {
       panelOrigins.set('chat', panelOpening());
-      pendingFocus.request({ kind: 'panel', panel: 'chat' });
+      requestScreenView('chat');
       // The list itself may be stale too: participant counts follow the window
       // registry, which moves without any chat push. Awaited so
       // the default-room pick below sees the refreshed list, not a snapshot
@@ -1353,7 +1358,7 @@
     // everything it shows.
     if (isPlansOpen) {
       panelOrigins.set('plans', panelOpening());
-      pendingFocus.request({ kind: 'panel', panel: 'plans' });
+      requestScreenView('plans');
       void readTicketWorkspaces();
       await applyPlanReload({ list: true, roles: true, planId: selectedPlanId });
       if (planBoardBecameVisible({ open: false, tab: plansTab }, { open: true, tab: plansTab })) {
@@ -1419,7 +1424,7 @@
       return;
     }
     panelOrigins.set('settings', panelOpening());
-    pendingFocus.request({ kind: 'panel', panel: 'settings' });
+    requestScreenView('settings');
     // Neither list is pushed while the panel is closed, so opening it reads
     // both again.
     await Promise.all([loadProfiles(), readRoles()]);
@@ -2439,6 +2444,12 @@
     return input !== null && input !== undefined && isInputTarget(focusFacts(input));
   }
 
+  function isUsableElement(element: Element): boolean {
+    return isInputTarget(focusFacts(element));
+  }
+
+  const focusTree = domFocusTree(isUsableElement);
+
   /** The one place the DOM is read for a held focus request, when it runs. */
   function focusNow(): FocusNow<PanelId, HTMLElement> {
     const card = exitedCardElement();
@@ -2446,10 +2457,12 @@
       focus: focusFacts(document.activeElement),
       current: currentWindowNow(),
       hasTerminal,
-      isUsable: (element: HTMLElement) => isInputTarget(focusFacts(element)),
+      isUsable: isUsableElement,
       isOpen: isPanelOpen,
       recentPanels,
-      exitedCardShown: card !== null && isInputTarget(focusFacts(card)),
+      exitedCardShown: card !== null && isUsableElement(card),
+      tree: focusTree,
+      rootOf: focusRootOf,
     };
   }
 
@@ -2461,6 +2474,7 @@
         connected: false,
         rendered: false,
         disabled: false,
+        inert: false,
         onWindowControl: false,
       };
     }
@@ -2471,38 +2485,114 @@
       rendered:
         element.getClientRects().length > 0 && getComputedStyle(element).visibility !== 'hidden',
       disabled: element.matches(':disabled'),
+      inert: element.closest('[inert]') !== null,
       onWindowControl: element.closest('[data-window-control]') !== null,
     };
   }
 
   type FocusReturn = PanelReturn<PanelId, HTMLElement>;
 
-  /** Performs one return: an element, the start of a panel, or a focus move. */
-  function runFocusReturn(target: FocusReturn): void | Promise<void> {
+  // The screen's home, else its heading: where a return to a whole screen lands.
+  const SCREEN_LANDINGS: readonly FocusPlace[] = [
+    { kind: 'home', scopes: [] },
+    { kind: 'heading', scopes: [] },
+  ];
+
+  /** Performs one return: an element, a screen's home or heading, or a focus move. */
+  function runFocusReturn(target: FocusReturn): void {
     switch (target.kind) {
       case 'element':
         focusAsLastInput(target.element);
         return;
-      case 'panel':
-        return focusPanelStart(
-          PANEL_SELECTORS[target.panel],
-          target.panel === 'chat' ? '.chat-input' : FOCUSABLE
-        );
+      case 'panel': {
+        const root = focusRootOf(target.panel);
+        const landing =
+          root === null
+            ? undefined
+            : SCREEN_LANDINGS.map((place) => findFocusPlace(focusTree, root, place)).find(
+                (element) => element !== null && isUsableElement(element)
+              );
+        if (landing !== undefined && landing !== null) {
+          focusAsLastInput(landing);
+        }
+        return;
+      }
       case 'move':
         runFocusMove(target.move);
         return;
     }
   }
 
+  type HeldFocusRequest = FocusRequest<PanelId, HTMLElement> | ViewContinuationRequest<PanelId>;
+
+  // The newest view of each screen; a continuation of an older one does nothing.
+  const viewGenerations: Record<PanelId, number> = { chat: 0, plans: 0, settings: 0 };
+
+  function resolveHeldFocus(request: HeldFocusRequest): FocusReturn {
+    if (request.kind !== 'view-continuation') {
+      return resolveFocusRequest(request, focusNow());
+    }
+    const active = document.activeElement;
+    return resolveViewContinuation(request, focusNow(), {
+      focused: active instanceof HTMLElement && active !== document.body ? active : null,
+      latestGeneration: viewGenerations[request.screen],
+    });
+  }
+
   // Every focus move goes through one held request that runs once no modal
   // dialog is open, after the view has rendered (a hidden window cannot take
   // focus), and is resolved only then.
-  const pendingFocus = createPendingFocus<FocusRequest<PanelId, HTMLElement>, FocusReturn>({
+  const pendingFocus = createPendingFocus<HeldFocusRequest, FocusReturn>({
     isModalOpen: hasOpenModal,
     settle: tick,
-    resolve: (request) => resolveFocusRequest(request, focusNow()),
+    resolve: resolveHeldFocus,
     run: runFocusReturn,
   });
+
+  installFocusKeeper({
+    facts: focusFacts,
+    offer: (snapshot) => pendingFocus.offer({ kind: 'kept', snapshot }),
+  });
+
+  /**
+   * Opens `screen`'s focus at `target` when it is drawn, else at `landing`.
+   * When `read` is what draws the target, focus moves on to it once the read
+   * finished, only if it is still on the landing and no newer view came.
+   */
+  function requestView(
+    screen: PanelId,
+    landing: FocusPlace,
+    target: FocusPlace | null,
+    read?: Promise<unknown>
+  ): void {
+    viewGenerations[screen] += 1;
+    const generation = viewGenerations[screen];
+    pendingFocus.request({
+      kind: 'view',
+      screen,
+      landing,
+      target,
+      awaitsRead: read !== undefined,
+      generation,
+    });
+    if (read === undefined || target === null) {
+      return;
+    }
+    // Success or failure, the read is over; the continuation reads what is drawn then.
+    void read
+      .catch(() => undefined)
+      .then(() => {
+        if (generation === viewGenerations[screen]) {
+          pendingFocus.offer({ kind: 'view-continuation', screen, landing, target, generation });
+        }
+      });
+  }
+
+  // A screen opened from the rail or a shortcut: its home (the chat input, the
+  // tab shown), else its heading.
+  function requestScreenView(screen: PanelId): void {
+    requestView(screen, { kind: 'heading', scopes: [] }, { kind: 'home', scopes: [] });
+  }
 
   function moveFocus(move: ResolvedFocusMove): void {
     pendingFocus.request({ kind: 'move', move });
@@ -2980,18 +3070,6 @@
     if (panel !== null) {
       event.preventDefault();
       closePanel(panel);
-    }
-  }
-
-  /** Moves focus into a panel that is opening, once it has rendered. */
-  async function focusPanelStart(
-    panelSelector: string,
-    targetSelector: string = FOCUSABLE
-  ): Promise<void> {
-    await tick();
-    const target = firstFocusable(document.querySelector(panelSelector), targetSelector);
-    if (target !== null) {
-      focusAsLastInput(target);
     }
   }
 
@@ -4182,7 +4260,7 @@
     isNoticeCenterOpen = false;
     selectSettingsTab('notifications');
     if (isSettingsOpen) {
-      pendingFocus.request({ kind: 'panel', panel: 'settings' });
+      requestScreenView('settings');
     } else {
       void toggleSettings();
     }
@@ -4206,7 +4284,7 @@
   async function showProfileInSettings(id: string): Promise<void> {
     // Asked for when already open too, so the keyboard follows the press into Settings.
     if (isSettingsOpen) {
-      pendingFocus.request({ kind: 'panel', panel: 'settings' });
+      requestScreenView('settings');
     } else {
       await toggleSettings();
     }

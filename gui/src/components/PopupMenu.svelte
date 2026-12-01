@@ -178,7 +178,7 @@
     anchor === null
       ? 'visible'
       : 'hidden'};"
-    use:overlayPortal={originMarker ?? null}
+    use:overlayPortal={{ origin: originMarker ?? null, returnTo: keepOpenWithin }}
     use:dismissOnOutside={{ keepOpenWithin, onDismiss: handleDismiss }}
     on:keydown={handleKeyDown}
     on:click|capture={handleItemClickCapture}

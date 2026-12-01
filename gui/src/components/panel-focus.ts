@@ -39,8 +39,8 @@ export interface BodyEscapeContext<P> {
 
 /**
  * The panel a panel-closing Escape closes while focus is on the body, `null`
- * for none. Focus falls to the body when a focused button inside a panel
- * becomes disabled, so the panel no longer receives its Escape.
+ * for none. Pressing an empty part of a panel leaves focus on the body, so the
+ * panel no longer receives its Escape.
  */
 export function bodyEscapePanel<P>(event: PanelKeyLike, context: BodyEscapeContext<P>): P | null {
   if (!isPanelCloseKey(event) || !context.focusOnBody || context.isModalOpen) {

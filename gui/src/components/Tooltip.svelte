@@ -46,7 +46,7 @@
     role={active.mode === 'toggle' ? 'status' : 'tooltip'}
     aria-hidden={active.announcedElsewhere ? 'true' : undefined}
     bind:this={element}
-    use:overlayPortal={active.origin}
+    use:overlayPortal={{ origin: active.origin }}
     style="left: {position.left}px; top: {position.top}px; visibility: {isPlaced
       ? 'visible'
       : 'hidden'};"

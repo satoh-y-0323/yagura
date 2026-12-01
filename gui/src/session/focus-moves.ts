@@ -1,6 +1,7 @@
 /**
  * Where keyboard focus goes when it crosses the sidebar boundary, when a panel
- * or a modal dialog closes, when a window comes to the front or goes away, and
+ * or a modal dialog closes, when a window comes to the front or goes away, when
+ * a screen opens at a named place or an update drops it inside a screen, and
  * how a request waits for the open modal dialogs to finish. A held request says
  * what happened; where focus goes is decided only when it runs, from the facts
  * of that moment. Decisions only: the caller reads the DOM and performs the moves.
@@ -74,7 +75,10 @@ export interface ModalOrigin<P, E> {
  */
 export type FocusRequest<P, E> =
   | { kind: 'move'; move: ResolvedFocusMove }
-  | { kind: 'panel'; panel: P }
+  /** A screen opened at a named place; see {@link ViewRequest}. */
+  | ViewRequest<P>
+  /** An update dropped the focus the keeper wrote down in `snapshot`. */
+  | { kind: 'kept'; snapshot: KeptFocusSnapshot<E> }
   /** A modal dialog about `subject` closed. */
   | { kind: 'after-modal'; subject: string | null; origin: ModalOrigin<P, E> }
   /** The panel `closing` closed; `currentWindowId` was current when it opened. */
@@ -101,6 +105,10 @@ export interface FocusNow<P, E> {
   /** The open panels, most recently focused first. */
   recentPanels: readonly P[];
   exitedCardShown: boolean;
+  /** Reads the keyed places inside a screen's root. */
+  tree: FocusTreeReader<E>;
+  /** The root of `screen`, or null when it is not open. */
+  rootOf: (screen: P) => E | null;
 }
 
 /**
@@ -118,12 +126,13 @@ export function terminalIfStillCurrent(
 }
 
 /**
- * Whether focus was dropped by the view: on the body, detached or not drawn.
- * Unlike {@link isInputTarget}, a window control or a disabled element still
- * holds it, so a window vanishing never takes focus from a button of another.
+ * Whether focus was dropped by the view: on the body, detached, not drawn or
+ * inside an inert region. Unlike {@link isInputTarget}, a window control or a
+ * disabled element still holds it, so a window vanishing never takes focus
+ * from a button of another.
  */
 export function hasFallen(focus: FocusFacts): boolean {
-  return focus.onBody || !focus.connected || !focus.rendered;
+  return focus.onBody || !focus.connected || !focus.rendered || focus.inert;
 }
 
 /** Where a held request sends focus, decided from the facts of the moment it runs. */
@@ -134,8 +143,15 @@ export function resolveFocusRequest<P, E>(
   switch (request.kind) {
     case 'move':
       return { kind: 'move', move: request.move };
-    case 'panel':
-      return { kind: 'panel', panel: request.panel };
+    case 'view':
+      return resolveView(request, now);
+    case 'kept': {
+      if (!hasLostFocus(request.snapshot, now.focus)) {
+        return moveTo({ kind: 'none' });
+      }
+      const element = keptFocusTarget(request.snapshot, now.tree);
+      return element === null ? moveTo({ kind: 'none' }) : { kind: 'element', element };
+    }
     case 'after-modal':
       return afterModal(request.subject, request.origin, now);
     case 'after-panel':
@@ -278,6 +294,8 @@ export interface FocusFacts {
   /** Whether it is drawn: false inside a `display: none` ancestor, such as a minimized window. */
   rendered: boolean;
   disabled: boolean;
+  /** Whether it sits inside an `inert` region, which takes no input and no focus. */
+  inert: boolean;
   /** Whether it is one of a window's operation buttons, whose target can change under it. */
   onWindowControl: boolean;
 }
@@ -289,7 +307,12 @@ export interface FocusFacts {
  */
 export function isInputTarget(focus: FocusFacts): boolean {
   return (
-    !focus.onBody && focus.connected && focus.rendered && !focus.disabled && !focus.onWindowControl
+    !focus.onBody &&
+    focus.connected &&
+    focus.rendered &&
+    !focus.disabled &&
+    !focus.inert &&
+    !focus.onWindowControl
   );
 }
 
@@ -369,3 +392,259 @@ export function createPendingFocus<M, R>(
 }
 
 function noop(): void {}
+
+/**
+ * Reads the keyed places of one screen as they are when a request runs. Every
+ * lookup stays under the element it is given and never enters a nested scope.
+ */
+export interface FocusTreeReader<E> {
+  /** The scope `value` under `parent` with no other scope between them, or null. */
+  scope: (parent: E, value: string) => E | null;
+  /** The element named `part` under `container`, outside any nested scope, or null. */
+  part: (container: E, part: string) => E | null;
+  /** The one place focus goes when it stays in `scope`, or null. */
+  home: (scope: E) => E | null;
+  /** The heading of a screen root or of a scope, or null. */
+  heading: (container: E) => E | null;
+  /** Whether `element` can take focus now ({@link isInputTarget}). */
+  isUsable: (element: E) => boolean;
+}
+
+/** One step of the chain of scopes from a screen root in to the focused element. */
+export interface KeptScopeStep {
+  /** The scope's key, `<kind>:<id of the thing it shows>`. */
+  value: string;
+  /** The keys of the scopes under the same parent, in their order then, this one included. */
+  siblings: readonly string[];
+}
+
+/** What the keeper writes down about the focused element right before an update. */
+export interface KeptFocusSnapshot<E> {
+  /** The screen root focus was in, or null when it was outside every root. */
+  root: E | null;
+  /** The chain of scopes from the root in to the element, outermost first. */
+  scopes: readonly KeptScopeStep[];
+  /** The element's part name in its innermost scope, or null. */
+  part: string | null;
+  /** Where a portalled menu holding focus returns it, or null when focus was not in one. */
+  portalReturn: E | null;
+}
+
+/**
+ * Whether an update dropped the focus written down in `snapshot`: focus was
+ * inside a screen root then, and the active element now cannot take input (the
+ * body, detached, not drawn, disabled or inert). Whether the element focus was
+ * on is still usable does not matter, since a keyed reorder drops focus from an
+ * element that stays usable. Focus on another usable element, a window control
+ * included, was moved there by code on purpose, so it is not lost.
+ */
+export function hasLostFocus<E>(snapshot: KeptFocusSnapshot<E>, focus: FocusFacts): boolean {
+  return (
+    snapshot.root !== null &&
+    (focus.onBody || !focus.connected || !focus.rendered || focus.disabled || focus.inert)
+  );
+}
+
+/**
+ * Where focus goes back to after an update dropped it, looking only inside the
+ * snapshot's root: the place a portalled menu returns focus to; the element
+ * with the same chain and part; then from the innermost scope out, the scope's
+ * home while the scope is there, else the home of the first later sibling still
+ * there, else of the nearest earlier one, siblings in their order before the
+ * update; then the root's heading; then `last`. Null when none can take focus.
+ *
+ * @param last where focus lands when nothing inside the root can take it, for
+ * a caller whose root has no heading
+ */
+export function keptFocusTarget<E, L = never>(
+  snapshot: KeptFocusSnapshot<E>,
+  reader: FocusTreeReader<E>,
+  last?: L
+): E | L | null {
+  if (snapshot.portalReturn !== null && reader.isUsable(snapshot.portalReturn)) {
+    return snapshot.portalReturn;
+  }
+  const root = snapshot.root;
+  if (root === null) {
+    return last ?? null;
+  }
+  const values = snapshot.scopes.map((step) => step.value);
+  if (snapshot.part !== null) {
+    const container = walkScopes(reader, root, values);
+    const same =
+      container === null ? null : usableOrNull(reader, reader.part(container, snapshot.part));
+    if (same !== null) {
+      return same;
+    }
+  }
+  for (let depth = snapshot.scopes.length - 1; depth >= 0; depth -= 1) {
+    const step = snapshot.scopes[depth];
+    const parent = walkScopes(reader, root, values.slice(0, depth));
+    if (step === undefined || parent === null) {
+      continue;
+    }
+    const home = homeNear(reader, parent, step);
+    if (home !== null) {
+      return home;
+    }
+  }
+  return usableOrNull(reader, reader.heading(root)) ?? last ?? null;
+}
+
+/**
+ * The home for one step: the scope's own while it is there (it stays, so focus
+ * stays in it or goes outward, never to a sibling), else the first sibling
+ * still there, later ones first, then earlier ones nearest first.
+ */
+function homeNear<E>(reader: FocusTreeReader<E>, parent: E, step: KeptScopeStep): E | null {
+  const own = reader.scope(parent, step.value);
+  if (own !== null) {
+    return usableOrNull(reader, reader.home(own));
+  }
+  const at = step.siblings.indexOf(step.value);
+  const later = at < 0 ? [] : step.siblings.slice(at + 1);
+  const earlier = at < 0 ? [] : step.siblings.slice(0, at).reverse();
+  for (const value of [...later, ...earlier]) {
+    const sibling = reader.scope(parent, value);
+    const home = sibling === null ? null : usableOrNull(reader, reader.home(sibling));
+    if (home !== null) {
+      return home;
+    }
+  }
+  return null;
+}
+
+/** A place inside a screen root, named by the chain of scopes to it. */
+export type FocusPlace =
+  /** The innermost scope's heading, or the screen's heading when `scopes` is empty. */
+  | { kind: 'heading'; scopes: readonly string[] }
+  /** The innermost scope's home, or the screen's home when `scopes` is empty. */
+  | { kind: 'home'; scopes: readonly string[] }
+  /** The element named `part` in the innermost scope. */
+  | { kind: 'part'; scopes: readonly string[]; part: string };
+
+/**
+ * A screen opened at a named place. It goes to `target` when that is drawn and
+ * usable, else to `landing`, a place surely drawn once the screen is. When the
+ * target waits for a read (`awaitsRead`), the caller offers a
+ * {@link ViewContinuationRequest} once the read finished. `generation` counts
+ * the views of one screen, so a newer one ends an older one's continuation.
+ */
+export interface ViewRequest<P> {
+  kind: 'view';
+  screen: P;
+  landing: FocusPlace;
+  target: FocusPlace | null;
+  awaitsRead: boolean;
+  generation: number;
+}
+
+/** The element `place` names inside `root` as drawn now, whether or not it can take focus. */
+export function findFocusPlace<E>(
+  reader: FocusTreeReader<E>,
+  root: E,
+  place: FocusPlace
+): E | null {
+  const container = walkScopes(reader, root, place.scopes);
+  if (container === null) {
+    return null;
+  }
+  switch (place.kind) {
+    case 'heading':
+      return reader.heading(container);
+    case 'home':
+      return reader.home(container);
+    case 'part':
+      return reader.part(container, place.part);
+  }
+}
+
+function resolveView<P, E>(request: ViewRequest<P>, now: FocusNow<P, E>): PanelReturn<P, E> {
+  const root = now.rootOf(request.screen);
+  if (root === null) {
+    return moveTo({ kind: 'none' });
+  }
+  const target =
+    request.target === null
+      ? null
+      : usableOrNull(now.tree, findFocusPlace(now.tree, root, request.target));
+  const element = target ?? usableOrNull(now.tree, findFocusPlace(now.tree, root, request.landing));
+  return element === null ? moveTo({ kind: 'none' }) : { kind: 'element', element };
+}
+
+/**
+ * Whether a view moves on from its landing once its read finished: only while
+ * focus is still on the landing (the user has not moved), no newer view of the
+ * same screen came, and the target is there and usable. The target, or null
+ * for nothing to do.
+ */
+export function viewContinuation<E>(input: {
+  landedOn: E;
+  focused: E | null;
+  generation: number;
+  latestGeneration: number;
+  target: E | null;
+  isUsable: (element: E) => boolean;
+}): E | null {
+  if (
+    input.focused !== input.landedOn ||
+    input.generation !== input.latestGeneration ||
+    input.target === null ||
+    !input.isUsable(input.target)
+  ) {
+    return null;
+  }
+  return input.target;
+}
+
+/** The second step of a {@link ViewRequest}, offered once the read its target waits for finished. */
+export interface ViewContinuationRequest<P> {
+  kind: 'view-continuation';
+  screen: P;
+  landing: FocusPlace;
+  target: FocusPlace;
+  generation: number;
+}
+
+/**
+ * Where a view's continuation sends focus, from the facts when it runs; see
+ * {@link viewContinuation}.
+ *
+ * @param facts.focused the element holding focus now, or null for the body
+ * @param facts.latestGeneration the generation of the newest view of the same screen
+ */
+export function resolveViewContinuation<P, E>(
+  request: ViewContinuationRequest<P>,
+  now: FocusNow<P, E>,
+  facts: { focused: E | null; latestGeneration: number }
+): PanelReturn<P, E> {
+  const root = now.rootOf(request.screen);
+  const landedOn = root === null ? null : findFocusPlace(now.tree, root, request.landing);
+  if (root === null || landedOn === null) {
+    return moveTo({ kind: 'none' });
+  }
+  const next = viewContinuation({
+    landedOn,
+    focused: facts.focused,
+    generation: request.generation,
+    latestGeneration: facts.latestGeneration,
+    target: findFocusPlace(now.tree, root, request.target),
+    isUsable: (element) => now.tree.isUsable(element),
+  });
+  return next === null ? moveTo({ kind: 'none' }) : { kind: 'element', element: next };
+}
+
+function walkScopes<E>(reader: FocusTreeReader<E>, root: E, values: readonly string[]): E | null {
+  let at: E | null = root;
+  for (const value of values) {
+    if (at === null) {
+      return null;
+    }
+    at = reader.scope(at, value);
+  }
+  return at;
+}
+
+function usableOrNull<E>(reader: FocusTreeReader<E>, element: E | null): E | null {
+  return element !== null && reader.isUsable(element) ? element : null;
+}

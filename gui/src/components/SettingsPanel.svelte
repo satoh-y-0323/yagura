@@ -13,6 +13,7 @@
   import IntegrationSettings from './IntegrationSettings.svelte';
   import KeyboardSettings from './KeyboardSettings.svelte';
   import NotificationSettings from './NotificationSettings.svelte';
+  import { keepFocus, provideFocusRoot } from './focus-keeper';
   import { closeOnEscape } from './panel-focus';
   import type { UiText } from '../display/ui-text';
   import type { DisplayLine } from '../display/untrusted-text';
@@ -91,10 +92,14 @@
     keyboard: settings.keyboardTab,
     notifications: settings.notificationsTab,
   };
+
+  provideFocusRoot();
+  keepFocus();
 </script>
 
 <section
   class="settings-panel"
+  data-focus-root="settings"
   use:closeOnEscape={onClose}
   aria-label={settings.panelTitle}
   use:observeSize={{ size, onResize }}
@@ -110,6 +115,7 @@
           type="button"
           class="settings-panel__tab"
           aria-pressed={activeTab === tab}
+          data-focus-home={activeTab === tab ? '' : undefined}
           on:click={() => onSelectTab(tab)}>{TAB_LABELS[tab]}</button
         >
       {/each}

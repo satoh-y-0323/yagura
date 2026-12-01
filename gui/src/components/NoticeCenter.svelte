@@ -177,7 +177,7 @@
     style="left: {position.left}px; top: {position.top}px; visibility: {isPlaced || anchor === null
       ? 'visible'
       : 'hidden'};"
-    use:overlayPortal={originMarker ?? null}
+    use:overlayPortal={{ origin: originMarker ?? null }}
     use:dismissOnOutside={{ keepOpenWithin, onDismiss: onClose }}
     on:keydown={handleKeyDown}
   >
