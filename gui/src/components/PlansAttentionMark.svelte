@@ -3,6 +3,9 @@
   import type { PlansAttention } from '../plans/plan-board-model';
   import { plans } from '../ui-messages';
   import { tooltip } from './tooltip';
+  import { keepFocus } from './focus-keeper';
+
+  keepFocus();
 
   export let attention: NonNullable<PlansAttention>;
 

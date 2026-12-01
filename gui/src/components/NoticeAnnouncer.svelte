@@ -9,6 +9,9 @@
   import type { UiText } from '../display/ui-text';
   import type { NoticeFeedOutput } from '../notices/notice-feed';
   import { banners } from '../ui-messages';
+  import { keepFocus } from './focus-keeper';
+
+  keepFocus();
 
   export let announce: NoticeFeedOutput['announce'];
 

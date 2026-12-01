@@ -14,6 +14,9 @@
   import IconButton from './IconButton.svelte';
   import { renewModalPlace } from './modal-place';
   import { focusAutofocusDelegate, shouldRefocus } from './modal-refocus';
+  import { keepFocus } from './focus-keeper';
+
+  keepFocus();
 
   export let isOpen: boolean = false;
   export let onCancel: () => void;

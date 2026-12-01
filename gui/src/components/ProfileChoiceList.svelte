@@ -14,6 +14,9 @@
   import { forms } from '../ui-messages';
   import type { ProfileOption } from './add-window-dialog-types';
   import Icon from './Icon.svelte';
+  import { keepFocus } from './focus-keeper';
+
+  keepFocus();
 
   /** The launch profiles to offer, in the order they are shown. */
   export let profileOptions: ProfileOption[] = [];

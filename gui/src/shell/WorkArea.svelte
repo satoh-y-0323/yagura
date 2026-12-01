@@ -17,6 +17,9 @@
   import type { WindowActions } from '../session/window-actions';
   import type { WindowEntry, WindowRegistry } from '../stores/window-registry';
   import type { ThemeStore } from '../theme/theme-store';
+  import { keepFocus } from '../components/focus-keeper';
+
+  keepFocus();
 
   export let windows: readonly WindowEntry[];
   /** The windows whose pane exists, in the order they render. */

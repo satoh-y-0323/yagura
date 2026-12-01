@@ -11,6 +11,9 @@
   import type { UiText } from '../display/ui-text';
   import { forms } from '../ui-messages';
   import type { ProfileOption } from './add-window-dialog-types';
+  import { keepFocus } from './focus-keeper';
+
+  keepFocus();
 
   /** The launch profiles on offer, which decide the axes and their limits. */
   export let profileOptions: ProfileOption[] = [];

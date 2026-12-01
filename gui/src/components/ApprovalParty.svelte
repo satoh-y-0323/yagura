@@ -22,6 +22,9 @@
   import ApprovalPartyName from './ApprovalPartyName.svelte';
   import Icon from './Icon.svelte';
   import WindowMark from './WindowMark.svelte';
+  import { keepFocus } from './focus-keeper';
+
+  keepFocus();
 
   export let party: ApprovalParty;
   /** The card's visible heading: From or To. */

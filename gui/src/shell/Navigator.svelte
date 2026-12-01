@@ -44,6 +44,9 @@
     hints,
     sidebar,
   } from '../ui-messages';
+  import { keepFocus } from '../components/focus-keeper';
+
+  keepFocus();
 
   export let entries: readonly WindowEntry[];
   /** The rooms as the sidebar renders them, top to bottom. */

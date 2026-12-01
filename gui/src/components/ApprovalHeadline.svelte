@@ -7,6 +7,9 @@
    */
   import type { HeadlineParts } from '../session/approval-types';
   import ApprovalPartyName from './ApprovalPartyName.svelte';
+  import { keepFocus } from './focus-keeper';
+
+  keepFocus();
 
   export let headline: HeadlineParts;
 </script>

@@ -9,6 +9,9 @@
   import ApprovalParty from './ApprovalParty.svelte';
   import Icon from './Icon.svelte';
   import ModalDialog from './ModalDialog.svelte';
+  import { keepFocus } from './focus-keeper';
+
+  keepFocus();
 
   export let isOpen: boolean = false;
   export let request: ApprovalRequest;

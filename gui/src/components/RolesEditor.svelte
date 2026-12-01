@@ -15,6 +15,9 @@
     roleLaunchNote,
   } from '../plans/roles-editor-model';
   import { forms, plans } from '../ui-messages';
+  import { keepFocus } from './focus-keeper';
+
+  keepFocus();
 
   /** One row of the role table, as the daemon stores it. */
   interface RoleRow {

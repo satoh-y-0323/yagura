@@ -12,6 +12,9 @@
   import type { ReopenOffer } from '../notices/notice-model';
   import { buttons, describeReopenOffer, workArea } from '../ui-messages';
   import Icon from './Icon.svelte';
+  import { keepFocus } from './focus-keeper';
+
+  keepFocus();
 
   /** The effective keys, so every key shown is the one that works. */
   export let keys: Keys;

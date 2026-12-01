@@ -6,6 +6,9 @@
    */
   import { mcpMarkOf } from './mcp-mark';
   import { hints } from '../ui-messages';
+  import { keepFocus } from './focus-keeper';
+
+  keepFocus();
 
   export let mcpConnected: boolean | null;
 

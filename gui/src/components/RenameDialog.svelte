@@ -9,6 +9,9 @@
   import type { UiText } from '../display/ui-text';
   import { buttons, describeOperationFailure, errors } from '../ui-messages';
   import ModalDialog from './ModalDialog.svelte';
+  import { keepFocus } from './focus-keeper';
+
+  keepFocus();
 
   export let title: UiText;
   export let label: UiText;

@@ -496,7 +496,6 @@
   let restoreSelection: Set<number> = new Set();
   // Checkboxes the user toggled by hand (position -> checked); never rendered
   // directly, so there is no clearing path -- it lives for the process lifetime.
-  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- lookup table read only when the dialog opens, never rendered, so runes-based SvelteMap reactivity does not apply
   const restoreSelectionOverrides = new Map<number, boolean>();
   // What the app says about its own state. Holds what the shell learns itself; what is
   // derived from other state is filled in by `sourceState`.
@@ -640,7 +639,6 @@
   // keeps the order, so closing the upper of two stacked panels finds the lower.
   let recentPanels: PanelId[] = [];
   // Where focus was, and which window was current, when each open panel opened.
-  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- read only when a panel closes, never rendered, so runes-based SvelteMap reactivity does not apply
   const panelOrigins = new Map<
     PanelId,
     { origin: PanelOrigin<PanelId, HTMLElement>; currentWindowId: string | null }
@@ -791,7 +789,6 @@
   // acknowledgement is still taken and an older one is not.
   let shippedModels: ShippedModelProfiles = {};
   let modelChoices: ReadonlyMap<string, ModelChoicesEntry> = new Map();
-  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- bookkeeping read only when a push arrives, never rendered, so runes-based SvelteMap reactivity does not apply
   const latestChoicesRequestIds = new Map<string, number>();
   let lastChoicesRequestId = 0;
   // How soon an overdue check that found its timer early looks again.
@@ -1472,7 +1469,6 @@
     if (payload.requestId !== integrationsListRequestId) {
       return;
     }
-    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- snapshot swap: a fresh Map is reassigned to the reactive `let`, so runes-based SvelteMap reactivity does not apply
     integrationStatuses = new Map(integrationStatuses).set(payload.status.profile, payload.status);
   }
 
@@ -1509,9 +1505,7 @@
       return;
     }
     integrationsRunRequestId = null;
-    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- snapshot swap: a fresh Map is reassigned to the reactive `let`, so runes-based SvelteMap reactivity does not apply
     integrationStatuses = new Map(integrationStatuses).set(payload.profile, payload.status);
-    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- snapshot swap: a fresh Map is reassigned to the reactive `let`, so runes-based SvelteMap reactivity does not apply
     integrationResults = new Map(integrationResults).set(payload.profile, payload);
     integrationRunning = null;
   }
@@ -1765,7 +1759,6 @@
     profile: string,
     entry: ModelChoicesEntry
   ): ReadonlyMap<string, ModelChoicesEntry> {
-    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- snapshot swap: a fresh Map is reassigned to the reactive `let`, so runes-based SvelteMap reactivity does not apply
     return new Map(modelChoices).set(profile, entry);
   }
 
@@ -2643,7 +2636,6 @@
   }
 
   // The dialogs that have opened and not yet reported closing, by token.
-  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- read only when a dialog closes, never rendered, so runes-based SvelteMap reactivity does not apply
   const openModals = new Map<
     ModalFocusToken,
     { subject: string | null; origin: ModalOrigin<PanelId, HTMLElement> }
@@ -3864,7 +3856,6 @@
     }
     const sessionStore = createWindowSessionStore();
     const controller = new SessionController(windowId, sessionStore);
-    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- store snapshot swap: a fresh Map is republished through the writable, so runes-based SvelteMap reactivity does not apply
     panes.update((current) => new Map(current).set(windowId, { controller, sessionStore }));
     registry.registerWindowHandlers(windowId, controller.eventHandlers());
     await tick();
@@ -3880,7 +3871,6 @@
     registry.closeWindow(windowId);
     pane.controller.dispose();
     panes.update((current) => {
-      // eslint-disable-next-line svelte/prefer-svelte-reactivity -- store snapshot swap: a fresh Map is republished through the writable, so runes-based SvelteMap reactivity does not apply
       const next = new Map(current);
       next.delete(windowId);
       return next;

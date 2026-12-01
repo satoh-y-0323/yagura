@@ -6,6 +6,9 @@
    */
   import { describeQueuedMessages } from '../ui-messages';
   import { tooltip } from './tooltip';
+  import { keepFocus } from './focus-keeper';
+
+  keepFocus();
 
   export let count: number | undefined;
 </script>

@@ -27,6 +27,9 @@
   import { plans, settings } from '../ui-messages';
   import IconButton from './IconButton.svelte';
   import { tooltip } from './tooltip';
+  import { keepFocus } from './focus-keeper';
+
+  keepFocus();
 
   /** The launch profiles the daemon offers, as the shell last read them. */
   export let profileOptions: ProfileOption[];

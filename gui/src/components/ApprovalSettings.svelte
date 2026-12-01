@@ -14,6 +14,9 @@
     PLAN_REVIEW_GATE_DISPLAY_ID,
   } from '../settings/approval-settings-model';
   import { settings } from '../ui-messages';
+  import { keepFocus } from './focus-keeper';
+
+  keepFocus();
 
   export let info: ApprovalSettingsInfo | null;
   export let notice: UiText | null;

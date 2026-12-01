@@ -7,6 +7,9 @@
    */
   import { partyRuns } from '../session/approval-party-runs';
   import type { HeadlineParty } from '../session/approval-types';
+  import { keepFocus } from './focus-keeper';
+
+  keepFocus();
 
   export let party: HeadlineParty;
   /**

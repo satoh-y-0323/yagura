@@ -17,6 +17,9 @@
     type ProfileSwitchTarget,
   } from '../settings/profile-settings-model';
   import { settings } from '../ui-messages';
+  import { keepFocus } from './focus-keeper';
+
+  keepFocus();
 
   export let profileOptions: readonly ProfileOption[];
   export let roles: readonly RoleInfo[];

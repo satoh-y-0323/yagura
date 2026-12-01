@@ -25,6 +25,9 @@
   import ModalDialog from './ModalDialog.svelte';
   import ProfileChoiceList from './ProfileChoiceList.svelte';
   import { tooltip } from './tooltip';
+  import { keepFocus } from './focus-keeper';
+
+  keepFocus();
 
   /** Whether the dialog is on screen. */
   export let isOpen: boolean = false;

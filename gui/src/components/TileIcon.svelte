@@ -1,4 +1,8 @@
 <script lang="ts">
+  import { keepFocus } from './focus-keeper';
+
+  keepFocus();
+
   // Shared tile-arrange glyph: used by both the header's
   // tile-all button and each room's tile action, so the icon is not
   // duplicated inline.

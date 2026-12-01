@@ -65,6 +65,9 @@
   import ModalDialog from './ModalDialog.svelte';
   import QueuedMark from './QueuedMark.svelte';
   import StatusBadge from './StatusBadge.svelte';
+  import { keepFocus } from './focus-keeper';
+
+  keepFocus();
 
   export let isOpen: boolean;
   /** The mode the picker opens in. */

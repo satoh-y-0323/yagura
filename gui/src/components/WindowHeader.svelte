@@ -33,6 +33,9 @@
   import { tooltip } from './tooltip';
   import WindowControls from './WindowControls.svelte';
   import WindowMark from './WindowMark.svelte';
+  import { keepFocus } from './focus-keeper';
+
+  keepFocus();
 
   export let entry: WindowEntry;
   export let actions: WindowActions;

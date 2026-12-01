@@ -9,6 +9,9 @@
   import type { WindowMark } from '../session/approval-types';
   import { workArea } from '../ui-messages';
   import { tooltip } from './tooltip';
+  import { keepFocus } from './focus-keeper';
+
+  keepFocus();
 
   export let mark: WindowMark;
   export let windowId: DisplayLine;

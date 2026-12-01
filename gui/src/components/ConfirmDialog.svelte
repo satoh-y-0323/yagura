@@ -4,6 +4,9 @@
   import type { ConfirmOperation } from '../session/confirm-target';
   import type { UiText } from '../display/ui-text';
   import type { DisplayLine } from '../display/untrusted-text';
+  import { keepFocus } from './focus-keeper';
+
+  keepFocus();
 
   export let title: UiText | DisplayLine;
   export let message: UiText | DisplayLine;

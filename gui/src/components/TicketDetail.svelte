@@ -17,6 +17,9 @@
   import type { UiText } from '../display/ui-text';
   import type { DisplayBlock, DisplayLine } from '../display/untrusted-text';
   import { describeRecordedTime, tickets as text } from '../ui-messages';
+  import { keepFocus } from './focus-keeper';
+
+  keepFocus();
 
   /** The least of a plan-list entry a plan link reads. */
   interface PlanChoice {

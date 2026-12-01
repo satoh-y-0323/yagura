@@ -16,6 +16,9 @@
   import Icon from './Icon.svelte';
   import IconButton from './IconButton.svelte';
   import WindowMenu from './WindowMenu.svelte';
+  import { keepFocus } from './focus-keeper';
+
+  keepFocus();
 
   /**
    * The window the buttons act on, read back from `WindowActions` rather than

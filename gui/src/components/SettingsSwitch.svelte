@@ -16,6 +16,9 @@
   import type { UiText } from '../display/ui-text';
   import type { DisplayLine } from '../display/untrusted-text';
   import { tooltip } from './tooltip';
+  import { keepFocus } from './focus-keeper';
+
+  keepFocus();
 
   type Naming =
     | { label: UiText | DisplayLine; labelledBy?: undefined }

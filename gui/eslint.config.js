@@ -4,6 +4,7 @@ import svelte from 'eslint-plugin-svelte';
 import globals from 'globals';
 import svelteConfig from './svelte.config.js';
 import yagura from './eslint-plugin-yagura.js';
+import yaguraFocus from './eslint-plugin-yagura-focus.js';
 
 // Shared type-aware parserOptions applied to both .ts and .svelte files.
 const typeAwareParserOptions = {
@@ -14,7 +15,7 @@ const typeAwareParserOptions = {
 
 const PRODUCTION_SOURCES = ['src/**/*.ts', 'src/**/*.svelte'];
 const TEST_SOURCES = ['**/*.test.ts'];
-const LOCAL_PLUGIN = 'eslint-plugin-yagura.js';
+const LOCAL_PLUGINS = ['eslint-plugin-yagura.js', 'eslint-plugin-yagura-focus.js'];
 
 // Each brand and the one module that may make a value of it. A test's value is never drawn,
 // so tests and their fixtures build brands as they need.
@@ -263,9 +264,31 @@ export default [
     },
   },
   {
-    // The local plugin is plain JavaScript with no types to read; its own lint keeps the rest.
+    // The local plugins are plain JavaScript with no types to read; their own lint keeps the rest.
     ...tseslint.configs.disableTypeChecked,
-    files: [LOCAL_PLUGIN],
+    files: LOCAL_PLUGINS,
+  },
+  {
+    // The focus keeper sees a DOM change only through a legacy component's update, so no
+    // signal may come from anywhere else.
+    files: ['src/**/*.ts', 'src/**/*.svelte'],
+    plugins: { 'yagura-focus': yaguraFocus },
+    rules: {
+      'yagura-focus/no-outside-signals': 'error',
+      'yagura-focus/no-await-block': 'error',
+      'yagura-focus/no-outro': 'error',
+      // It recommends the outside signals refused above.
+      'svelte/prefer-svelte-reactivity': 'off',
+    },
+  },
+  {
+    // The lint cases are fixtures the boundary test lints; the app never draws them.
+    files: ['src/**/*.svelte'],
+    ignores: ['src/lint-cases/**'],
+    plugins: { 'yagura-focus': yaguraFocus },
+    rules: {
+      'yagura-focus/keep-focus': 'error',
+    },
   },
   {
     files: ['**/*.ts', '**/*.svelte'],

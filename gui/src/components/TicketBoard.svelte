@@ -10,6 +10,9 @@
   import type { TicketMilestone, TicketWorkspace } from '../ipc/ticket-boundary';
   import type { TicketBoard, TicketColumn } from '../tickets/ticket-board-model';
   import { tickets as text } from '../ui-messages';
+  import { keepFocus } from './focus-keeper';
+
+  keepFocus();
 
   export let workspaces: TicketWorkspace[];
   export let selectedWorkspaceId: number | null;

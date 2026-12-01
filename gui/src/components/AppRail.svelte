@@ -10,6 +10,9 @@
   import { tooltip } from './tooltip';
   // The small-size glyph the .ico also uses at 16-32px; the master icon blurs at rail size.
   import appMark from '../../src-tauri/icons/icon-small.svg';
+  import { keepFocus } from './focus-keeper';
+
+  keepFocus();
 
   /**
    * The rail carries navigation only: the work surface, which panel is

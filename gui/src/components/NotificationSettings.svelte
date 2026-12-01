@@ -21,6 +21,9 @@
   } from '../notices/notification-preferences';
   import { NOTIFICATION_TABLE } from '../settings/notification-settings-model';
   import { settings } from '../ui-messages';
+  import { keepFocus } from './focus-keeper';
+
+  keepFocus();
 
   export let preferences: NotificationPreferences;
   /** Why the system does not show desktop notifications, `null` when it is not known to block them. */

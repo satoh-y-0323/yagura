@@ -9,6 +9,9 @@
   import { placeMenu } from './menu-position';
   import { overlayPortal } from './overlay-host';
   import { activeTooltip, TOOLTIP_CLASS } from './tooltip';
+  import { keepFocus } from './focus-keeper';
+
+  keepFocus();
 
   /** Space between the trigger and the tooltip. */
   const GAP_PX = 4;

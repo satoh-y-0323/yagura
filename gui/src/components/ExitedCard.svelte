@@ -15,6 +15,9 @@
   import { describeExitedWindow, describeGoToWindow, workArea } from '../ui-messages';
   import EmptyState from './EmptyState.svelte';
   import Icon from './Icon.svelte';
+  import { keepFocus } from './focus-keeper';
+
+  keepFocus();
 
   export let card: ExitedCard;
   export let keys: Keys;

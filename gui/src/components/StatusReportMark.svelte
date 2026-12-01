@@ -6,6 +6,9 @@
    */
   import { statusReportMarkOf } from './status-report-mark';
   import { hints } from '../ui-messages';
+  import { keepFocus } from './focus-keeper';
+
+  keepFocus();
 
   export let statusReportsMissing: boolean | null;
 

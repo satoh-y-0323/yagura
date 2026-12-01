@@ -30,6 +30,9 @@
   import { placeMenu, type Rect } from './menu-position';
   import { overlayPortal } from './overlay-host';
   import { isUnavailableTarget } from './unavailable-guard';
+  import { keepFocus } from './focus-keeper';
+
+  keepFocus();
 
   const ITEM = '[role="menuitem"], [role="menuitemradio"]';
   const NAVIGABLE = `${ITEM}, [role="separator"], hr, select`;

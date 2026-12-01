@@ -8,6 +8,9 @@
   import type { Rect } from './menu-position';
   import { menus } from '../ui-messages';
   import type { UiText } from '../display/ui-text';
+  import { keepFocus } from './focus-keeper';
+
+  keepFocus();
 
   export let isOpen = false;
   /** Where the right-click landed, viewport-relative. */

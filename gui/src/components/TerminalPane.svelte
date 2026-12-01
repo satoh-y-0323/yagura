@@ -18,6 +18,9 @@
   import TerminalContextMenu from './TerminalContextMenu.svelte';
   import { decideRightClick } from './terminal-right-click';
   import type { TerminalTheme } from './terminal-theme';
+  import { keepFocus } from './focus-keeper';
+
+  keepFocus();
 
   export let controller: SessionController;
   /** The application theme store; the terminal follows what it resolves. */

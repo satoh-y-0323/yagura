@@ -29,6 +29,9 @@
   import StatusBadge from './StatusBadge.svelte';
   import { noticeToneMark } from './notice-tone';
   import { tooltip } from './tooltip';
+  import { keepFocus } from './focus-keeper';
+
+  keepFocus();
 
   export let item: LaneItem;
   /** The tooltip's line under the whole sentence: a notice's detail or where a calling window is; the shell picks it. */

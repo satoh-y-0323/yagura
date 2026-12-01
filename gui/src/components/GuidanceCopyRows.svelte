@@ -6,6 +6,9 @@
    */
   import type { DisplayLine } from '../display/untrusted-text';
   import type { UiText } from '../display/ui-text';
+  import { keepFocus } from './focus-keeper';
+
+  keepFocus();
 
   export let command: string | null;
   export let displayCommand: DisplayLine | null;

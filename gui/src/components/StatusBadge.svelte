@@ -12,6 +12,9 @@
   import { STATUS_PRESENTATION } from '../status-presentation';
   import { describeAttentionBadge, describeStatusLabel } from '../ui-messages';
   import Icon from './Icon.svelte';
+  import { keepFocus } from './focus-keeper';
+
+  keepFocus();
 
   export let status: WindowStatus;
   export let variant: 'icon' | 'label' | 'count';

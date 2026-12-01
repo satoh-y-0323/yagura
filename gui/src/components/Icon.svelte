@@ -7,6 +7,9 @@
   import type { UiText } from '../display/ui-text';
   import type { DisplayLine } from '../display/untrusted-text';
   import { ICON_SHAPES, type IconName } from '../icons/icon-paths';
+  import { keepFocus } from './focus-keeper';
+
+  keepFocus();
 
   export let name: IconName;
   export let size: 'xs' | 'sm' | 'md' | 'xl' = 'md';

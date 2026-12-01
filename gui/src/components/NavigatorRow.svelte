@@ -18,6 +18,9 @@
   import QueuedMark from './QueuedMark.svelte';
   import StatusBadge from './StatusBadge.svelte';
   import { tooltip } from './tooltip';
+  import { keepFocus } from './focus-keeper';
+
+  keepFocus();
 
   export let entry: WindowEntry;
   export let isCurrent: boolean;

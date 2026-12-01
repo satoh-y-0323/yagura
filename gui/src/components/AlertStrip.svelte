@@ -9,6 +9,9 @@
   import { banners, buttons } from '../ui-messages';
   import Icon from './Icon.svelte';
   import { noticeToneMark } from './notice-tone';
+  import { keepFocus } from './focus-keeper';
+
+  keepFocus();
 
   export let notices: readonly Notice[];
   export let onAction: (action: NoticeAction) => void;

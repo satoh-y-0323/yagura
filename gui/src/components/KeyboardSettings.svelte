@@ -22,6 +22,9 @@
   import type { UiText } from '../display/ui-text';
   import { settings } from '../ui-messages';
   import { tooltip } from './tooltip';
+  import { keepFocus } from './focus-keeper';
+
+  keepFocus();
 
   export let keys: Keys;
   export let platform: KeyboardPlatform;

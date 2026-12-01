@@ -15,6 +15,9 @@
   import { integrationGroups, resultLines } from '../settings/integration-settings-model';
   import { settings } from '../ui-messages';
   import { tooltip } from './tooltip';
+  import { keepFocus } from './focus-keeper';
+
+  keepFocus();
 
   export let listed: McpRegistrationsListed | null;
   export let statuses: ReadonlyMap<string, McpRegistrationStatusInfo>;

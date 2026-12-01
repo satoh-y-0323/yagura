@@ -25,6 +25,9 @@
   import IconButton from './IconButton.svelte';
   import LaneCard from './LaneCard.svelte';
   import { pressedByKeyboard } from './press-source';
+  import { keepFocus } from './focus-keeper';
+
+  keepFocus();
 
   /** The waiting count's mark is `moreCallsStatus`: the most urgent status among the calls that did not fit. */
   export let lane: Pick<

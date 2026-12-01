@@ -24,6 +24,9 @@
   import { noticeToneMark } from './notice-tone';
   import { overlayPortal } from './overlay-host';
   import { isPanelCloseKey } from './panel-focus';
+  import { keepFocus } from './focus-keeper';
+
+  keepFocus();
 
   /** Why the list asks to be closed. */
   type CloseReason = 'escape' | 'tab' | 'close-button' | OutsideDismissReason;

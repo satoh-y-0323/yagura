@@ -27,6 +27,9 @@
   import type { UiText } from '../display/ui-text';
   import type { DisplayLine } from '../display/untrusted-text';
   import { tooltip } from './tooltip';
+  import { keepFocus } from './focus-keeper';
+
+  keepFocus();
 
   /** What a caller may add to the `<button>`: state, focus order and data, none of it read. */
   type ButtonStateAttributes = Pick<

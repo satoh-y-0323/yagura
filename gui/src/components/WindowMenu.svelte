@@ -7,6 +7,9 @@
   import { menus, themes } from '../ui-messages';
   import PopupMenu, { type CloseReason } from './PopupMenu.svelte';
   import type { Rect } from './menu-position';
+  import { keepFocus } from './focus-keeper';
+
+  keepFocus();
 
   export let isOpen = false;
   export let anchor: HTMLButtonElement | undefined;

@@ -32,6 +32,9 @@
   import IconButton from './IconButton.svelte';
   import LaunchProfileFields from './LaunchProfileFields.svelte';
   import { tooltip } from './tooltip';
+  import { keepFocus } from './focus-keeper';
+
+  keepFocus();
 
   type PlanView = Parameters<typeof buildWaveColumns>[0];
   type TaskView = TaskCard['task'];

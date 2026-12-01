@@ -15,6 +15,9 @@
   import Icon from './Icon.svelte';
   import IconButton from './IconButton.svelte';
   import { tooltip } from './tooltip';
+  import { keepFocus } from './focus-keeper';
+
+  keepFocus();
 
   export let detail: ProfileDetail | null;
   export let failure: UiText | null;

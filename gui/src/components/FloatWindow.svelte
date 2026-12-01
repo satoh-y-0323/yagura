@@ -33,6 +33,9 @@
   import { isPressOnControl, pointerDrag, type PointerDragOptions } from './pointer-drag';
   import TerminalPane from './TerminalPane.svelte';
   import WindowHeader from './WindowHeader.svelte';
+  import { keepFocus } from './focus-keeper';
+
+  keepFocus();
 
   /** The registry mutators that own this window's position and size. */
   interface WindowLayoutSink {
