@@ -78,9 +78,10 @@ export interface ShortcutRunnerDeps<T extends RoomMember> {
 }
 
 /**
- * The window next / previous go to: along the sidebar order from
- * {@link ShortcutRunnerDeps.walkOrigin}, wrapping at both ends, or where an ended window's card says while one is shown, so the key
- * and the card's button agree.
+ * The window next / previous go to. While an ended window's card is shown, it
+ * is the one the card names, so the key and the card's button agree. Otherwise
+ * it is the neighbor of {@link ShortcutRunnerDeps.walkOrigin} in the sidebar
+ * order, wrapping at both ends.
  *
  * @returns the window, or null when there is none to go to
  */

@@ -120,6 +120,20 @@ export function isApprovalSettingsReadOnly(info: ApprovalSettingsInfo | null): b
 }
 
 /**
+ * Why no approvals switch can act right now, `null` when they can. The section draws the
+ * reason from it and the shell's handlers refuse a press on it, so both judge alike.
+ */
+export function approvalSwitchBlock(
+  isSaving: boolean,
+  isReadOnly: boolean
+): 'saving' | 'read-only' | null {
+  if (isSaving) {
+    return 'saving';
+  }
+  return isReadOnly ? 'read-only' : null;
+}
+
+/**
  * The one line a failed switch leaves behind, naming the id, the daemon's
  * reason, and the state the switch stayed in.
  */

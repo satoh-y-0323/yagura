@@ -1,5 +1,5 @@
 /**
- * The pure model behind the Settings panel's Keyboard tab: the rows, what a
+ * The pure model behind the Settings page's Keyboard section: the rows, what a
  * recorded chord does, when editing is refused, the notices a row shows, and
  * the controller that turns a press on Change / Reset / Remove into a save.
  * The component only renders these values, so every behaviour is measured here
@@ -362,7 +362,7 @@ function lastResult(state: ReturnType<typeof harness>['state']): (chord: string 
   return report;
 }
 
-describe('the Keyboard tab controller: recording', () => {
+describe('the Keyboard section controller: recording', () => {
   it('starts a recording when Change is pressed and shows that row as recording', () => {
     const { state, controller } = harness();
     controller.change('toggle-chat');
@@ -420,7 +420,7 @@ describe('the Keyboard tab controller: recording', () => {
   });
 });
 
-describe('the Keyboard tab controller: saving a recorded chord', () => {
+describe('the Keyboard section controller: saving a recorded chord', () => {
   it('hands the store an edit that gives the action the chord', () => {
     const { state, controller } = harness();
     controller.change('toggle-chat');
@@ -469,7 +469,7 @@ describe('the Keyboard tab controller: saving a recorded chord', () => {
   });
 });
 
-describe('the Keyboard tab controller: Reset and Remove', () => {
+describe('the Keyboard section controller: Reset and Remove', () => {
   it('saves a Reset as an edit that restores the default chord', async () => {
     const { state, controller } = harness();
     state.keys = assignChord(state.keys, 'toggle-chat', 'Ctrl+Shift+q').keys;
@@ -574,7 +574,7 @@ describe('the Keyboard tab controller: Reset and Remove', () => {
   });
 });
 
-describe('the Keyboard tab controller: editing is refused', () => {
+describe('the Keyboard section controller: editing is refused', () => {
   const BLOCKS: readonly KeymapEditBlock[] = [
     'not_loaded',
     'rejected',
@@ -617,7 +617,7 @@ describe('the Keyboard tab controller: editing is refused', () => {
   });
 });
 
-describe('the Keyboard tab controller: leaving the tab', () => {
+describe('the Keyboard section controller: leaving the section', () => {
   it('cancels a recording that is under way and stops showing the row as recording', () => {
     const { state, controller } = harness();
     controller.change('toggle-chat');
@@ -633,7 +633,7 @@ describe('the Keyboard tab controller: leaving the tab', () => {
   });
 });
 
-describe('the Keyboard tab controller: notices and stale recordings', () => {
+describe('the Keyboard section controller: notices and stale recordings', () => {
   it('clears only the notice of the row that was pressed, keeping the others', async () => {
     const { state, controller } = harness();
     controller.change('toggle-chat');
@@ -682,7 +682,7 @@ describe('the Keyboard tab controller: notices and stale recordings', () => {
     expect(Object.keys(get(controller).notices)).toEqual(['toggle-plans']);
   });
 
-  it('ignores a recording that reports after the tab was left and another row was pressed', async () => {
+  it('ignores a recording that reports after the section was left and another row was pressed', async () => {
     const { state, controller } = harness();
     controller.change('toggle-chat');
     const stale = lastResult(state);

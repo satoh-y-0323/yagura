@@ -165,7 +165,7 @@ describe('closeOnEscape', () => {
 describe('bodyEscapePanel: which panel an Escape closes while focus is on the body', () => {
   type Panel = 'chat' | 'plans' | 'settings';
 
-  /** Focus fell to the body after last being in the Settings panel, which is still open. */
+  /** Focus fell to the body after last being in the Settings page, which is still open. */
   const ON_BODY: BodyEscapeContext<Panel> = {
     focusOnBody: true,
     isModalOpen: false,

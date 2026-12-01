@@ -18,7 +18,7 @@ export interface ProfileLimitNote {
   guidance: ProfileGuidance | null;
 }
 
-/** What one row of the Profiles tab shows. */
+/** What one row of the Profiles section shows. */
 export interface ProfileSettingsRow {
   /** The profile identifier. */
   id: string;

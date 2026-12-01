@@ -1,5 +1,5 @@
 /**
- * The pure model behind the Settings panel's Approvals tab: the rows it shows
+ * The pure model behind the Settings page's Approvals section: the rows it shows
  * for each gated tool and for the plan review gate, the one line that explains
  * why the switches are frozen, and the line a failed switch leaves behind.
  *
@@ -283,7 +283,7 @@ describe('approvalUpdateFailure', () => {
 });
 
 /**
- * The Integrations tab's state line for a registration whose arguments differ
+ * The Integrations section's state line for a registration whose arguments differ
  * (`differs_in` names `args`): its own English phrase, not the per-key
  * template, which would print the wire token as a word.
  */

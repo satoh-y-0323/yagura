@@ -1,5 +1,5 @@
 /**
- * The pure model behind the Settings panel's Profiles tab: which roles still
+ * The pure model behind the Settings page's Profiles section: which roles still
  * point at a profile and what each row shows.
  */
 import { describe, it, expect } from 'vitest';

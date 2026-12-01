@@ -1,6 +1,6 @@
 /**
  * The keymap model: how a keymap file's overrides and the defaults combine,
- * how the Keyboard tab edits the result, and how it is written back.
+ * how the Keyboard section edits the result, and how it is written back.
  */
 import { describe, expect, it } from 'vitest';
 
@@ -585,7 +585,7 @@ const EXTRA_CHORDS: readonly string[] = [
   'Ctrl+Meta+j',
 ];
 
-describe('what the Keyboard tab saves brings back the same keys', () => {
+describe('what the Keyboard section saves brings back the same keys', () => {
   it.each(PLATFORMS)('after any run of edits on %s', (platform) => {
     const defaults = defaultsOf(platform);
     const pool = [

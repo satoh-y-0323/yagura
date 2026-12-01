@@ -51,8 +51,24 @@
   export let onToggle: () => void;
 
   // The lint program types `$$restProps` as any record; the callers' types are `$$Props`.
-  let focusKeys: FocusKeyAttributes;
-  $: focusKeys = $$restProps;
+  let restAttributes: FocusKeyAttributes;
+  $: restAttributes = $$restProps;
+  $: focusKeys = onlyFocusKeys(restAttributes);
+
+  function isFocusKey(name: string): name is `data-focus-${string}` {
+    return name.startsWith('data-focus-');
+  }
+
+  // The type binds only typed callers, so names outside the focus keys are dropped at run time too.
+  function onlyFocusKeys(attributes: FocusKeyAttributes): FocusKeyAttributes {
+    const kept: FocusKeyAttributes = {};
+    for (const [name, value] of Object.entries(attributes)) {
+      if (isFocusKey(name)) {
+        kept[name] = value;
+      }
+    }
+    return kept;
+  }
 
   const instance = ++instanceCount;
   const textId = `settings-switch-text-${instance}`;

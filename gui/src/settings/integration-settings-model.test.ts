@@ -1,7 +1,7 @@
 /**
- * The pure model behind the Settings panel's Integrations tab: how the rows
+ * The pure model behind the Settings page's Integrations section: how the rows
  * the daemon listed are grouped, which buttons each registration state
- * offers, the command each row shows, the one line explaining why the tab
+ * offers, the command each row shows, the one line explaining why the section
  * cannot act, and the text an operation's result leaves behind.
  *
  * Expected wording is read from the i18n resource, never copied here, so these

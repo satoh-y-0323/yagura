@@ -162,8 +162,7 @@
       : null;
   $: refreshOpenMention(room.roster);
   $: isMentionOpen = mention !== null && candidates.length > 0;
-  /** Why Send and Send to everyone cannot act now, or null while they can. */
-  $: postBlock = isPosting ? chat.sending : draft.trim() === '' ? chat.writeFirst : null;
+  $: postBlock = postBlockOf(draft, isPosting);
   $: currentRoom = rooms.find((entry) => entry.room_id === currentRoomId);
   $: currentRoomName = roomDisplayName(currentRoom, currentRoomId);
   $: listedRooms = namedRooms(rooms);
@@ -447,11 +446,20 @@
     inputElement?.setSelectionRange(next.caret, next.caret);
   }
 
+  /** Why Send and Send to everyone cannot act now, or null while they can. */
+  function postBlockOf(text: string, posting: boolean): UiText | null {
+    if (posting) {
+      return chat.sending;
+    }
+    return text.trim() === '' ? chat.writeFirst : null;
+  }
+
   async function post(broadcast: boolean): Promise<void> {
-    const body = draft.trim();
-    if (body === '' || isPosting) {
+    // Judged from the current values, not `postBlock`, which updates only on the next flush.
+    if (postBlockOf(draft, isPosting) !== null) {
       return;
     }
+    const body = draft.trim();
     isPosting = true;
     unresolvedNotice = null;
     const roomId = currentRoomId;

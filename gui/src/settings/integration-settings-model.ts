@@ -1,7 +1,7 @@
 /**
  * The pure model behind the Settings page's Integrations section: how the rows
  * the daemon listed are grouped, which buttons each registration state
- * offers, the command each row shows, the one line explaining why the tab
+ * offers, the command each row shows, the one line explaining why the section
  * cannot act, and the text an operation's result leaves behind. No IPC, no
  * DOM: the component renders these values and hands the switch back to its
  * caller.

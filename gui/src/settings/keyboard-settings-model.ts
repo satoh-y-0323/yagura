@@ -14,7 +14,7 @@ import type { KeyboardPlatform } from '../keymap/keyboard-platform';
 import { ACTION_IDS, type ActionId } from '../keymap/key-binding';
 import { assignChord, removeAction, resetAction, type Keys } from '../keymap/keymap-model';
 
-/** The section of the tab a row is listed under. */
+/** The group of the section a row is listed under. */
 export type KeyboardGroup = 'find' | 'windows' | 'focus-and-panels';
 
 /** The group of every action. */
@@ -40,7 +40,7 @@ const GROUP_OF: Readonly<Record<ActionId, KeyboardGroup>> = {
   'toggle-notifications': 'focus-and-panels',
 };
 
-/** One row of the tab: an action, its chord and what may be done to it. */
+/** One row of the section: an action, its chord and what may be done to it. */
 export interface KeyboardRow {
   action: ActionId;
   group: KeyboardGroup;
@@ -54,7 +54,7 @@ export interface KeyboardRow {
   canRemove: boolean;
 }
 
-/** The rows of the tab, one per action in `ACTION_IDS` order, judged against `defaults`. */
+/** The rows of the section, one per action in `ACTION_IDS` order, judged against `defaults`. */
 export function keyboardRows(keys: Keys, defaults: DefaultKeys): KeyboardRow[] {
   return ACTION_IDS.map((action) => {
     const chord = keys[action];
@@ -95,7 +95,7 @@ export function applyRecordedChord(
 export type KeymapLoadStatus =
   { kind: 'not-loaded' } | { kind: 'rejected' } | { kind: 'loaded'; result: LoadKeymapResult };
 
-/** Why the tab refuses every edit. */
+/** Why the section refuses every edit. */
 export type KeymapEditBlock =
   'not_loaded' | 'rejected' | 'read_failed' | 'invalid_toml' | 'too_large';
 
@@ -160,7 +160,7 @@ export function rowNotices(
   };
 }
 
-/** What the tab shows that is not derived from the keys. */
+/** What the section shows that is not derived from the keys. */
 export interface KeyboardTabState {
   /** The row waiting for a chord, or `null`. */
   recording: ActionId | null;
@@ -191,7 +191,7 @@ export interface KeyboardTabController extends Readable<KeyboardTabState> {
   reset: (action: ActionId) => Promise<void>;
   /** Leaves `action` without a chord. */
   remove: (action: ActionId) => Promise<void>;
-  /** Ends a recording that is under way; call when the tab goes away. */
+  /** Ends a recording that is under way; call when the section goes away. */
   dispose: () => void;
 }
 

@@ -294,6 +294,7 @@
   } from '../tickets/ticket-board-model';
   import {
     approvalSettingsNotice,
+    approvalSwitchBlock,
     approvalUpdateFailure,
     isApprovalSettingsReadOnly,
     PLAN_REVIEW_GATE_ID,
@@ -974,12 +975,12 @@
     workView: () => workViewOf(get(shell)),
   });
 
-  // Reports live layout changes back to the daemon: one
-  // subscription for the whole application, mirroring `layout`
-  // just below in wiring straight to the registry.
   // The one stop for presses on controls that cannot act; each keeps its focus and its reason.
   const removeUnavailableGuard = installUnavailableGuard(document);
 
+  // Reports live layout changes back to the daemon: one
+  // subscription for the whole application, mirroring `layout`
+  // just below in wiring straight to the registry.
   const stopLayoutSync = startLayoutSync(registry, (windowId, layoutJson) => {
     void invokeUpdateWindowLayout(windowId, layoutJson).catch((error) => {
       console.error('failed to report window layout:', error);
@@ -1606,6 +1607,9 @@
    * either way every switch in the section stops showing as saving.
    */
   async function handleSetAutoApprove(tool: string, autoApprove: boolean): Promise<void> {
+    if (approvalSwitchBlock(isApprovalSaving, isApprovalReadOnly) !== null) {
+      return;
+    }
     isApprovalSaving = true;
     approvalSwitchFailure = null;
     try {
@@ -1628,6 +1632,9 @@
    * way every switch in the section stops showing as saving.
    */
   async function handleSetPlanApprovalRequired(required: boolean): Promise<void> {
+    if (approvalSwitchBlock(isApprovalSaving, isApprovalReadOnly) !== null) {
+      return;
+    }
     isApprovalSaving = true;
     approvalSwitchFailure = null;
     try {
@@ -4067,8 +4074,11 @@
     return { width: rect.width, height: rect.height };
   }
 
-  /** Tiles every open window over the main content area. */
+  /** Tiles every open window over the main content area, unless the Tile control would refuse. */
   function handleArrangeWindows(): void {
+    if (!availabilityOf('tile-windows').ok) {
+      return;
+    }
     const area = measureTileArea();
     if (area === null) {
       return;

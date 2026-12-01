@@ -159,7 +159,7 @@ export function terminalIfStillCurrent(
  * from a button of another.
  */
 export function hasFallen(focus: FocusFacts): boolean {
-  return focus.onBody || !focus.connected || !focus.rendered || focus.inert;
+  return focusHold(focus) === 'fallen';
 }
 
 /** Where a held request sends focus, decided from the facts of the moment it runs. */
@@ -210,7 +210,7 @@ function surfaceHome<P, E>(now: FocusNow<P, E>): PanelReturn<P, E> {
   if (surface.lastFocused !== null && now.isUsable(surface.lastFocused)) {
     return { kind: 'element', element: surface.lastFocused };
   }
-  // Not settled by the design: with no nav drawn, focus stays where it is rather than leaving the page.
+  // With no nav drawn the page has no home, and the terminal behind it is hidden, so focus stays.
   return surface.navItem === null
     ? moveTo({ kind: 'none' })
     : { kind: 'element', element: surface.navItem };
@@ -348,20 +348,24 @@ export interface FocusFacts {
   onWindowControl: boolean;
 }
 
+/** The one reading of {@link FocusFacts}, so the predicates on it cannot disagree about a fact. */
+function focusHold(focus: FocusFacts): 'fallen' | 'disabled' | 'window-control' | 'input' {
+  if (focus.onBody || !focus.connected || !focus.rendered || focus.inert) {
+    return 'fallen';
+  }
+  if (focus.disabled) {
+    return 'disabled';
+  }
+  return focus.onWindowControl ? 'window-control' : 'input';
+}
+
 /**
  * Whether focus has somewhere to type into: a visible, enabled element that is
  * not a window control. A window control does not count because Space or Enter
  * on it would run the operation again, possibly on another window.
  */
 export function isInputTarget(focus: FocusFacts): boolean {
-  return (
-    !focus.onBody &&
-    focus.connected &&
-    focus.rendered &&
-    !focus.disabled &&
-    !focus.inert &&
-    !focus.onWindowControl
-  );
+  return focusHold(focus) === 'input';
 }
 
 /** What {@link createPendingFocus} needs from its host. */
@@ -487,10 +491,11 @@ export interface KeptFocusSnapshot<E> {
  * included, was moved there by code on purpose, so it is not lost.
  */
 export function hasLostFocus<E>(snapshot: KeptFocusSnapshot<E>, focus: FocusFacts): boolean {
-  return (
-    snapshot.root !== null &&
-    (focus.onBody || !focus.connected || !focus.rendered || focus.disabled || focus.inert)
-  );
+  if (snapshot.root === null) {
+    return false;
+  }
+  const hold = focusHold(focus);
+  return hold === 'fallen' || hold === 'disabled';
 }
 
 /**

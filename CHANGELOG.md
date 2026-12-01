@@ -243,6 +243,7 @@ and versioning follows [Semantic Versioning](https://semver.org/).
 - **A launch profile of yours whose `display_name` starts or ends with a blank character no longer loads.** Remove the blank characters.
 - **A plan whose task title starts or ends with a blank character is refused by `update_plan` until the title is corrected;** `open_task_window` still opens its window, with the title trimmed, or with its profile's `display_name` when nothing visible is left.
 - **Windows opened before updating keep their IDs, so two of them can have similar marks;** tell them apart by the window ID beside the mark, or open them again.
+- **The Chat panel's saved position and size, and the width of its room list, are no longer read;** the Chat drawer starts at its default width once after updating.
 
 ## [0.3.0] - 2026-10-29
 

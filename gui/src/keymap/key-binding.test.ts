@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 
 import { ACTION_IDS, parseChord, type ActionId } from './key-binding';
 
-// The rows of the Keyboard tab, top to bottom.
+// The rows of the Keyboard section, top to bottom.
 const EXPECTED_ORDER: readonly ActionId[] = [
   'open-window-picker',
   'open-command-palette',
@@ -30,7 +30,7 @@ const EXPECTED_ORDER: readonly ActionId[] = [
 ];
 
 describe('ACTION_IDS', () => {
-  it('lists the actions in the order of the Keyboard tab rows', () => {
+  it('lists the actions in the order of the Keyboard section rows', () => {
     expect([...ACTION_IDS]).toEqual([...EXPECTED_ORDER]);
   });
 });

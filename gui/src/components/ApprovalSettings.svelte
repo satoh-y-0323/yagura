@@ -10,6 +10,7 @@
   import Icon from './Icon.svelte';
   import SettingsSwitch from './SettingsSwitch.svelte';
   import {
+    approvalSwitchBlock,
     approvalToolRows,
     planReviewRow,
     PLAN_REVIEW_GATE_DISPLAY_ID,
@@ -29,13 +30,15 @@
 
   const NOTICE_ID = 'approval-settings-notice';
 
-  // A read-only switch is described by the notice above; the fallback covers a read-only tab without one.
-  $: switchReason = isSaving
-    ? settings.saving
-    : isReadOnly && !notice
-      ? settings.approvalPlaybookUnknown
-      : null;
-  $: switchReasonId = !isSaving && isReadOnly && notice ? NOTICE_ID : null;
+  $: switchBlock = approvalSwitchBlock(isSaving, isReadOnly);
+  // A read-only switch is described by the notice above; the fallback covers a read-only section without one.
+  $: switchReason =
+    switchBlock === 'saving'
+      ? settings.saving
+      : switchBlock === 'read-only' && !notice
+        ? settings.approvalPlaybookUnknown
+        : null;
+  $: switchReasonId = switchBlock === 'read-only' && notice ? NOTICE_ID : null;
 </script>
 
 <div class="approval-settings">
