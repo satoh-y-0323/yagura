@@ -13,7 +13,7 @@
   import AlertStrip from '../components/AlertStrip.svelte';
   import AppRail from '../components/AppRail.svelte';
   import ApprovalDialog from '../components/ApprovalDialog.svelte';
-  import ChatPanel from '../components/ChatPanel.svelte';
+  import ChatDrawer from '../components/ChatDrawer.svelte';
   import CommandPicker from '../components/CommandPicker.svelte';
   import ConfirmDialog from '../components/ConfirmDialog.svelte';
   import NoticeAnnouncer from '../components/NoticeAnnouncer.svelte';
@@ -108,6 +108,7 @@
     type DaemonConnectedPayload,
     type DesktopNoticeTarget,
     type RestoreEntry,
+    type WindowStatus,
   } from '../ipc/session-boundary';
   import {
     invokeNextFrames,
@@ -247,7 +248,9 @@
     type ShortcutRunnerDeps,
   } from '../keymap/shortcut-runner';
   import { cascadeRect, type Size } from '../layout/float-layout';
-  import { clampSidebarWidth, createSidebarWidthStorage } from '../layout/sidebar-width';
+  import { SIDEBAR_WIDTH } from '../layout/sidebar-width';
+  import { clampStoredWidth, createStoredWidth } from '../layout/stored-width';
+  import { CHAT_DRAWER_WIDTH } from '../chat/chat-drawer-width';
   import { initialLaunchChoice, profileChoiceAfterReload } from '../profile/launch-profile-choices';
   import { offeredProfiles } from '../profile/offered-profiles';
   import {
@@ -611,14 +614,14 @@
   let mainContentElement: HTMLElement | undefined;
 
   // How this machine shows the application, not part of the restored session,
-  // so the range, the rounding and the persistence all live in ./layout/sidebar-width.
-  const sidebarWidthStorage = createSidebarWidthStorage();
+  // so the range, the rounding and the persistence all live in ./layout/stored-width.
+  const sidebarWidthStorage = createStoredWidth(SIDEBAR_WIDTH);
   let sidebarWidth = sidebarWidthStorage.load();
   // The drag carries the width it started from.
   const sidebarDrag: PointerDragOptions<number> = {
     start: () => sidebarWidth,
     move: (startWidth, { dx }) => {
-      sidebarWidth = clampSidebarWidth(startWidth + dx);
+      sidebarWidth = clampStoredWidth(SIDEBAR_WIDTH, startWidth + dx);
     },
     end: () => {
       sidebarWidthStorage.save(sidebarWidth);
@@ -661,7 +664,7 @@
   type PanelId = 'chat' | 'plans' | 'settings';
   const PANEL_IDS: readonly PanelId[] = ['chat', 'plans', 'settings'];
   const PANEL_SELECTORS: Readonly<Record<PanelId, string>> = {
-    chat: '.chat-panel',
+    chat: '.chat-drawer',
     plans: '.plans-panel',
     settings: '.settings-page',
   };
@@ -1173,9 +1176,9 @@
     confirmDialog.isOpen = false;
   }
 
-  /** Closes the Chat panel; focus goes back if the panel held it or focus fell to the body. */
+  /** Closes the Chat drawer; focus goes back if the drawer held it or focus fell to the body. */
   function closeChat(): void {
-    const shouldReturnFocus = panelHoldsFocus('.chat-panel') || isFocusOnBody();
+    const shouldReturnFocus = panelHoldsFocus(PANEL_SELECTORS.chat) || isFocusOnBody();
     isChatOpen = false;
     restoreFocusFrom('chat', shouldReturnFocus);
   }
@@ -2463,13 +2466,31 @@
     }
   }
 
+  /** The sidebar's Open chat: the drawer shows that room, with the keyboard in its composer. */
   function openChatForRoom(roomId: string): void {
     if (isChatOpen) {
       selectChatRoom(roomId);
+      requestScreenView('chat');
       return;
     }
     currentRoomId = roomId;
     void toggleChat();
+  }
+
+  /**
+   * The drawer's Show windows: the sidebar opens the room and the keyboard goes
+   * to the room's first window row there. What the work area shows stays.
+   */
+  function showRoomWindows(roomId: string): void {
+    collapsedRooms.expand(roomId);
+    const group = sidebarGroups().find((candidate) => candidate.roomId === roomId);
+    const inRoom = new Set(group?.entries.map((entry) => entry.windowId));
+    const first = visibleWindowOrder(sidebarGroups(), needsYouView).find((entry) =>
+      inRoom.has(entry.windowId)
+    );
+    if (first !== undefined) {
+      moveFocus({ kind: 'sidebar-row', windowId: first.windowId });
+    }
   }
 
   const FOCUSABLE =
@@ -2478,6 +2499,12 @@
   let sidebarElement: HTMLElement | null = null;
 
   $: sidebarGroupsNow = groupByRoom($registry.windows, $collapsedRooms, $registry.tabOrder);
+  $: chatWindowStatuses = new Map<string, WindowStatus>(
+    $registry.windows.map((entry) => [entry.windowId, entry.detected.status])
+  );
+  $: chatRoomHasWindows = sidebarGroupsNow.some(
+    (group) => group.roomId === currentRoomId && group.entries.length > 0
+  );
   $: advanceNeedsYouView(false, sidebarGroupsNow);
   // A request names the window that asked; that window's row wears the mark.
   $: permissionWaiters = approvalQueue.windowsAwaitingPermission(approvals);
@@ -4538,7 +4565,7 @@
     onRestore={handleRestoreSelected}
   />
 
-  <div class="layout" use:fitAppMinSize>
+  <div class="layout" use:fitAppMinSize={isChatOpen ? CHAT_DRAWER_WIDTH : null}>
     <AppRail
       windowsSummary={summarizeWindowStatuses($registry.windows)}
       onWindowsSelect={showWindowsByUser}
@@ -4602,126 +4629,131 @@
          layer, so the divider is not exposed to assistive technology. -->
     <div class="sidebar-resize" aria-hidden="true" use:pointerDrag={sidebarDrag}></div>
 
-    <div class="work-surface">
-      <!-- Inert while the page covers it: no key, press or reader reaches the windows behind it. -->
-      <div
-        class="work-surface__windows"
-        class:work-surface__windows--covered={isSettingsOpen}
-        inert={isSettingsOpen}
-      >
-        <WorkArea
-          bind:element={mainContentElement}
-          windows={$registry.windows}
-          rendered={renderedPanes}
-          {workView}
-          currentWindowId={current?.windowId ?? null}
-          {area}
-          {layout}
-          {actions}
-          {themeStore}
-          trackArea={trackFloatArea}
-          onRename={handleRenameWindow}
-          onPressed={(entry: WindowEntry, pressOnControl: boolean) =>
-            activateWindow({ byUser: true, target: entry.windowId, pressOnControl })}
-          exitedCard={$shell.exitedCard}
-          keys={$keymapStore.keys}
-          platform={keyboardPlatform}
-          reopen={$registry.windows.length === 0 ? restoreOffer : null}
-          onNewWindow={openAddDialog}
-          onChooseWindows={openRestoreDialog}
-          onExitedCardGoTo={() => dispatchShell({ type: 'exitedCardGoTo' })}
+    <!-- The Chat drawer narrows the work area beside it instead of covering it. -->
+    <div class="work-row">
+      <div class="work-surface">
+        <!-- Inert while the page covers it: no key, press or reader reaches the windows behind it. -->
+        <div
+          class="work-surface__windows"
+          class:work-surface__windows--covered={isSettingsOpen}
+          inert={isSettingsOpen}
+        >
+          <WorkArea
+            bind:element={mainContentElement}
+            windows={$registry.windows}
+            rendered={renderedPanes}
+            {workView}
+            currentWindowId={current?.windowId ?? null}
+            {area}
+            {layout}
+            {actions}
+            {themeStore}
+            trackArea={trackFloatArea}
+            onRename={handleRenameWindow}
+            onPressed={(entry: WindowEntry, pressOnControl: boolean) =>
+              activateWindow({ byUser: true, target: entry.windowId, pressOnControl })}
+            exitedCard={$shell.exitedCard}
+            keys={$keymapStore.keys}
+            platform={keyboardPlatform}
+            reopen={$registry.windows.length === 0 ? restoreOffer : null}
+            onNewWindow={openAddDialog}
+            onChooseWindows={openRestoreDialog}
+            onExitedCardGoTo={() => dispatchShell({ type: 'exitedCardGoTo' })}
+          />
+        </div>
+        {#if isSettingsOpen}
+          <SettingsPage
+            section={settingsSection}
+            onSelectSection={selectSettingsSection}
+            onClose={closeSettings}
+            {appThemeValue}
+            {appThemeOptions}
+            onChooseAppTheme={chooseAppTheme}
+            {themesFilePath}
+            vendorAssignments={$themeStore.vendorAssignments}
+            onCopyText={(text: string) => void copyText(text)}
+            {profileOptions}
+            {roles}
+            {defaultRole}
+            onSaveRoles={(next: RoleEntry[], nextDefaultRole: string | null) =>
+              void saveRoles(next, nextDefaultRole)}
+            {isSavingRoles}
+            roleProfileOptions={offeredProfileOptions}
+            {profileSaves}
+            updateFailure={profileUpdateFailure}
+            onSetProfileEnabled={handleSetProfileEnabled}
+            {profileDetails}
+            {profileDetailActions}
+            {shippedModels}
+            {modelChoices}
+            {modelAliasSaves}
+            onSelectModelProfile={selectModelProfile}
+            onRefreshModelChoices={refreshModelChoices}
+            onSaveModelAliases={(profile: string, aliases: LaunchOptionAlias[]) =>
+              void saveModelAliases(profile, aliases)}
+            {approvalSettings}
+            {approvalNotice}
+            {isApprovalReadOnly}
+            {isApprovalSaving}
+            approvalUpdateFailure={approvalSwitchFailure}
+            onSetAutoApprove={handleSetAutoApprove}
+            onSetPlanApprovalRequired={handleSetPlanApprovalRequired}
+            {integrationsListed}
+            {integrationStatuses}
+            {integrationRunning}
+            {integrationResults}
+            integrationsNotice={integrationsNoticeLine}
+            {integrationsFailure}
+            onRunMcpRegistration={runMcpRegistration}
+            keys={$keymapStore.keys}
+            platform={keyboardPlatform}
+            loadStatus={keymapLoadStatus}
+            saveFailure={$keymapStore.saveFailure}
+            keyFilePath={keymapFilePath}
+            onBeginRecording={shortcutDispatcher.beginRecording}
+            onCancelRecording={shortcutDispatcher.cancelRecording}
+            onCommit={keymapStore.commit}
+            {notificationPreferences}
+            {desktopNoticesBlockedReason}
+            onSetNotificationPreference={handleSetNotificationPreference}
+            drafts={settingsDrafts}
+            onPutDraft={putSettingsDraft}
+            onDiscardDraft={discardSettingsDraft}
+          />
+        {/if}
+        <NoticeLane
+          lane={feed.lane}
+          secondLines={laneSecondLines}
+          {timersRunning}
+          onPress={pressLaneCard}
+          onDismiss={dismissLaneCard}
+          onExpire={dismissLaneCard}
+          onShowWaiting={showWaitingWindows}
+          onShowNotifications={openNoticeCenter}
+          onReturnFocus={returnFocusToSurfaceHome}
+          bind:element={laneElement}
         />
       </div>
-      {#if isSettingsOpen}
-        <SettingsPage
-          section={settingsSection}
-          onSelectSection={selectSettingsSection}
-          onClose={closeSettings}
-          {appThemeValue}
-          {appThemeOptions}
-          onChooseAppTheme={chooseAppTheme}
-          {themesFilePath}
-          vendorAssignments={$themeStore.vendorAssignments}
-          onCopyText={(text: string) => void copyText(text)}
-          {profileOptions}
-          {roles}
-          {defaultRole}
-          onSaveRoles={(next: RoleEntry[], nextDefaultRole: string | null) =>
-            void saveRoles(next, nextDefaultRole)}
-          {isSavingRoles}
-          roleProfileOptions={offeredProfileOptions}
-          {profileSaves}
-          updateFailure={profileUpdateFailure}
-          onSetProfileEnabled={handleSetProfileEnabled}
-          {profileDetails}
-          {profileDetailActions}
-          {shippedModels}
-          {modelChoices}
-          {modelAliasSaves}
-          onSelectModelProfile={selectModelProfile}
-          onRefreshModelChoices={refreshModelChoices}
-          onSaveModelAliases={(profile: string, aliases: LaunchOptionAlias[]) =>
-            void saveModelAliases(profile, aliases)}
-          {approvalSettings}
-          {approvalNotice}
-          {isApprovalReadOnly}
-          {isApprovalSaving}
-          approvalUpdateFailure={approvalSwitchFailure}
-          onSetAutoApprove={handleSetAutoApprove}
-          onSetPlanApprovalRequired={handleSetPlanApprovalRequired}
-          {integrationsListed}
-          {integrationStatuses}
-          {integrationRunning}
-          {integrationResults}
-          integrationsNotice={integrationsNoticeLine}
-          {integrationsFailure}
-          onRunMcpRegistration={runMcpRegistration}
-          keys={$keymapStore.keys}
-          platform={keyboardPlatform}
-          loadStatus={keymapLoadStatus}
-          saveFailure={$keymapStore.saveFailure}
-          keyFilePath={keymapFilePath}
-          onBeginRecording={shortcutDispatcher.beginRecording}
-          onCancelRecording={shortcutDispatcher.cancelRecording}
-          onCommit={keymapStore.commit}
-          {notificationPreferences}
-          {desktopNoticesBlockedReason}
-          onSetNotificationPreference={handleSetNotificationPreference}
-          drafts={settingsDrafts}
-          onPutDraft={putSettingsDraft}
-          onDiscardDraft={discardSettingsDraft}
+      {#if isChatOpen}
+        <ChatDrawer
+          room={chatRoomStates.get(currentRoomId) ?? emptyChatRoom(currentRoomId)}
+          rooms={[...chatRooms.values()]}
+          {currentRoomId}
+          onSelectRoom={selectChatRoom}
+          onRefreshRooms={refreshChatRooms}
+          onClearRoom={(room: NamedChatRoom) => void removeChatRoom('clear_room', room)}
+          onDeleteRoom={(room: NamedChatRoom) => void removeChatRoom('delete_room', room)}
+          onClose={closeChat}
+          onSend={(body: string) => postChat(body, false)}
+          onBroadcast={broadcastChat}
+          windowStatuses={chatWindowStatuses}
+          roomHasWindows={chatRoomHasWindows}
+          onShowWindows={showRoomWindows}
         />
       {/if}
-      <NoticeLane
-        lane={feed.lane}
-        secondLines={laneSecondLines}
-        {timersRunning}
-        onPress={pressLaneCard}
-        onDismiss={dismissLaneCard}
-        onExpire={dismissLaneCard}
-        onShowWaiting={showWaitingWindows}
-        onShowNotifications={openNoticeCenter}
-        onReturnFocus={returnFocusToSurfaceHome}
-        bind:element={laneElement}
-      />
     </div>
   </div>
 </main>
-
-{#if isChatOpen}
-  <ChatPanel
-    room={chatRoomStates.get(currentRoomId) ?? emptyChatRoom(currentRoomId)}
-    rooms={[...chatRooms.values()]}
-    {currentRoomId}
-    onSelectRoom={selectChatRoom}
-    onRefreshRooms={refreshChatRooms}
-    onClearRoom={(room: NamedChatRoom) => void removeChatRoom('clear_room', room)}
-    onDeleteRoom={(room: NamedChatRoom) => void removeChatRoom('delete_room', room)}
-    onClose={closeChat}
-    onSend={(body: string) => postChat(body, false)}
-    onBroadcast={broadcastChat}
-  ></ChatPanel>
-{/if}
 
 {#if isPlansOpen}
   <PlansPanel
@@ -4864,6 +4896,14 @@
     flex: 1 1 auto;
     min-height: 0;
     gap: 0;
+  }
+
+  /* The work area and the Chat drawer side by side; the drawer's widest is half of this row. */
+  .work-row {
+    display: flex;
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
   }
 
   /* The windows over the notice lane: the lane takes its own height, so it covers nothing. */

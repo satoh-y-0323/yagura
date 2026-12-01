@@ -499,7 +499,8 @@ export function hasLostFocus<E>(snapshot: KeptFocusSnapshot<E>, focus: FocusFact
  * with the same chain and part; then from the innermost scope out, the scope's
  * home while the scope is there, else the home of the first later sibling still
  * there, else of the nearest earlier one, siblings in their order before the
- * update; then the root's heading; then `last`. Null when none can take focus.
+ * update; then the root's own home, as the root is the outermost scope; then
+ * the root's heading; then `last`. Null when none can take focus.
  *
  * @param last where focus lands when nothing inside the root can take it, for
  * a caller whose root has no heading
@@ -536,7 +537,12 @@ export function keptFocusTarget<E, L = never>(
       return home;
     }
   }
-  return usableOrNull(reader, reader.heading(root)) ?? last ?? null;
+  return (
+    usableOrNull(reader, reader.home(root)) ??
+    usableOrNull(reader, reader.heading(root)) ??
+    last ??
+    null
+  );
 }
 
 /**

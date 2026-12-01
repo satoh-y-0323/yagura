@@ -1348,6 +1348,20 @@ describe('keptFocusTarget: where focus goes back to after an update dropped it',
     expect(keptFocusTarget(focusOnRow(bare, 'role:r2', 'remove'), TREE)).toBe(heading);
   });
 
+  it('goes to the screen home before the screen heading when no scope is left, as the root is the outermost scope', () => {
+    const heading = node('chat heading', { heading: true });
+    const composer = node('chat composer', { home: true });
+    const chat: Node = { id: 'chat', children: [heading, composer] };
+    const onNotice = snapshotOf(chat, [['undelivered', ['undelivered']]], null);
+    expect(keptFocusTarget(onNotice, TREE)).toBe(composer);
+
+    const unusable: Node = {
+      id: 'chat',
+      children: [heading, node('chat composer', { home: true, usable: false })],
+    };
+    expect(keptFocusTarget({ ...onNotice, root: unusable }, TREE)).toBe(heading);
+  });
+
   it('goes first to where a portalled menu returns focus, and follows the chain of that place when it is gone too', () => {
     const chain: Array<[string, string[]]> = [['room:general', ['room:general']]];
     // Without a part name only the return place itself can lead back to it.

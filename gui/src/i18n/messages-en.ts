@@ -784,11 +784,14 @@ export const messagesEn = {
     panelTitle: 'Chat',
     closePanel: 'Close chat',
     rosterLabel: 'In this room',
-    rosterHeading: (count: number): string => `In this room (${count})`,
+    participantsSummary: (count: number): string => `Participants (${count})`,
     emptyMessages: 'No messages in this room yet.',
     inputPlaceholder: 'Write to the room. Type @ to pick a participant.',
+    /** The composer's name; the placeholder is not a name. */
+    inputLabel: (room: DisplayLine): string => `Message to ${room}`,
     sendButton: 'Send',
-    broadcastButton: 'To everyone',
+    moreSendOptions: 'More ways to send',
+    broadcastItem: 'Send to everyone…',
     /** Why Send and To everyone cannot act: the box is empty, or a post is on its way. */
     writeFirst: 'Write a message first',
     sending: 'Sending…',
@@ -796,6 +799,11 @@ export const messagesEn = {
     haltedHint: 'Your message clears the halt',
     broadcastMarker: 'To everyone',
     needsYouBadge: 'The chat room needs you',
+    resizeDrawer: 'Chat width',
+    newMessages: (count: number): string =>
+      count === 1 ? '1 new message' : `${count} new messages`,
+    showWindows: 'Show windows',
+    noWindowsInRoom: 'No windows in this room',
 
     fromKindUser: 'You',
     fromKindWindow: 'Window',
@@ -832,8 +840,7 @@ export const messagesEn = {
     broadcastConfirmMessage: 'This message goes to every participant in the room. Continue?',
     broadcastConfirmLabel: 'Broadcast',
 
-    // The room rail (left column of the two-column panel) and the
-    // room-aware broadcast confirmation.
+    // The room switch menu and the room-aware broadcast confirmation.
     roomsHeading: 'Rooms',
     roomParticipantCount: (count: number): string =>
       count === 0 ? 'no windows' : count === 1 ? '1 participant' : `${count} participants`,
@@ -842,7 +849,7 @@ export const messagesEn = {
     broadcastConfirmRoomMessage: (name: DisplayLine): string =>
       `This message goes to every participant in the chat room “${name}”. Continue?`,
 
-    // The room rail's per-room menu and its confirmations.
+    // The current room's menu and its confirmations.
     roomActionsLabel: 'Room actions',
     clearHistoryItem: 'Clear history…',
     deleteRoomItem: 'Delete room…',

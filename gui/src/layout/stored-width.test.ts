@@ -1,0 +1,301 @@
+import { describe, it, expect } from 'vitest';
+
+import { CHAT_DRAWER_WIDTH as DRAWER } from '../chat/chat-drawer-width';
+import { SIDEBAR_WIDTH, SIDEBAR_WIDTH_MAX } from './sidebar-width';
+import {
+  clampStoredWidth,
+  createStoredWidth,
+  readStoredWidth,
+  stepStoredWidth,
+  storedWidthRange,
+} from './stored-width';
+
+const SIDEBAR_KEY = 'yagura.sidebar-width';
+const DRAWER_KEY = 'yagura.chat-drawer-width';
+
+function makeFakeStorage(): {
+  storage: Pick<Storage, 'getItem' | 'setItem'>;
+  store: Map<string, string>;
+} {
+  const store = new Map<string, string>();
+  return {
+    storage: {
+      getItem: (key) => store.get(key) ?? null,
+      setItem: (key, value) => {
+        store.set(key, value);
+      },
+    },
+    store,
+  };
+}
+
+describe('sidebar width - clamps to [200, 560], boundaries included', () => {
+  it.each([
+    [199, 200],
+    [0, 200],
+    [-1000, 200],
+    [561, 560],
+    [10000, 560],
+  ])('rounds %j to %j', (input, expected) => {
+    expect(clampStoredWidth(SIDEBAR_WIDTH, input)).toBe(expected);
+  });
+
+  it.each([[200], [560], [288], [350]])('returns %j unchanged inside the range', (input) => {
+    expect(clampStoredWidth(SIDEBAR_WIDTH, input)).toBe(input);
+  });
+
+  it.each([[NaN], [Infinity], [-Infinity]])('falls back to the default 288 for %j', (input) => {
+    expect(clampStoredWidth(SIDEBAR_WIDTH, input)).toBe(288);
+  });
+});
+
+describe('sidebar width - reading a stored value never throws and lands in range', () => {
+  it.each([
+    [null, 288],
+    ['', 288],
+    ['not-a-number', 288],
+    ['12px', 288],
+    ['Infinity', 288],
+    ['-Infinity', 288],
+    ['100', 200],
+    ['660', 560],
+    ['288.5', 288.5],
+    ['999.9', 560],
+  ])('%j reads back as %j', (raw, expected) => {
+    let result: number | undefined;
+    expect(() => {
+      result = readStoredWidth(SIDEBAR_WIDTH, raw);
+    }).not.toThrow();
+    expect(result).toBe(expected);
+  });
+
+  it.each(['   ', '\t\n'])('treats the blank value %j as absent', (raw) => {
+    expect(readStoredWidth(SIDEBAR_WIDTH, raw)).toBe(288);
+  });
+
+  it('reads a number that has surrounding whitespace', () => {
+    expect(readStoredWidth(SIDEBAR_WIDTH, ' 300 ')).toBe(300);
+  });
+});
+
+describe('sidebar width - persisted under yagura.sidebar-width', () => {
+  it('keeps the width under the yagura.sidebar-width key', () => {
+    const { storage, store } = makeFakeStorage();
+    createStoredWidth(SIDEBAR_WIDTH, storage).save(300);
+    expect([...store.entries()]).toEqual([[SIDEBAR_KEY, '300']]);
+  });
+
+  it('reads the width back from the yagura.sidebar-width key', () => {
+    const { storage, store } = makeFakeStorage();
+    store.set(SIDEBAR_KEY, '350');
+    store.set(DRAWER_KEY, '420');
+    expect(createStoredWidth(SIDEBAR_WIDTH, storage).load()).toBe(350);
+  });
+
+  it.each([
+    [400, 400],
+    [1060, 560],
+    [-300, 200],
+  ])('save(%j) then load() gives %j', (saved, expected) => {
+    const { storage } = makeFakeStorage();
+    const width = createStoredWidth(SIDEBAR_WIDTH, storage);
+    width.save(saved);
+    expect(width.load()).toBe(expected);
+  });
+
+  it('load() gives the default 288 when nothing has been stored yet', () => {
+    const { storage } = makeFakeStorage();
+    expect(createStoredWidth(SIDEBAR_WIDTH, storage).load()).toBe(288);
+  });
+
+  it('the range the sidebar reports is the one app-min-size counts with', () => {
+    expect(SIDEBAR_WIDTH_MAX).toBe(560);
+    expect(storedWidthRange(SIDEBAR_WIDTH)).toEqual({ min: 200, max: SIDEBAR_WIDTH_MAX });
+  });
+});
+
+describe('stored width - degrades instead of throwing when storage is broken', () => {
+  it('load() gives the default when getItem throws', () => {
+    const throwingStorage: Pick<Storage, 'getItem' | 'setItem'> = {
+      getItem: () => {
+        throw new Error('boom');
+      },
+      setItem: () => {},
+    };
+    let loaded: number | undefined;
+    expect(() => {
+      loaded = createStoredWidth(SIDEBAR_WIDTH, throwingStorage).load();
+    }).not.toThrow();
+    expect(loaded).toBe(288);
+  });
+
+  it('save() does not throw when setItem throws', () => {
+    const throwingStorage: Pick<Storage, 'getItem' | 'setItem'> = {
+      getItem: () => null,
+      setItem: () => {
+        throw new Error('boom');
+      },
+    };
+    expect(() => createStoredWidth(SIDEBAR_WIDTH, throwingStorage).save(300)).not.toThrow();
+  });
+
+  it('load() gives the default when the stored value is corrupted', () => {
+    const corruptedStorage: Pick<Storage, 'getItem' | 'setItem'> = {
+      getItem: () => 'not-a-number',
+      setItem: () => {},
+    };
+    expect(createStoredWidth(SIDEBAR_WIDTH, corruptedStorage).load()).toBe(288);
+  });
+});
+
+describe('drawer width - clamps to [300, floor(context / 2)], boundaries included', () => {
+  it.each([
+    // [px, contextWidth, expected]
+    [299, 1000, 300],
+    [0, 1000, 300],
+    [-500, 1000, 300],
+    [300, 1000, 300],
+    [380, 1000, 380],
+    [500, 1000, 500],
+    [501, 1000, 500],
+    [10000, 1000, 500],
+    // odd and fractional context widths: the maximum is floored
+    [700, 1401, 700],
+    [701, 1401, 700],
+    [701, 1400.9, 700],
+    [700.5, 1401, 700],
+  ])('clamps %j in a context of %j to %j', (px, contextWidth, expected) => {
+    expect(clampStoredWidth(DRAWER, px, contextWidth)).toBe(expected);
+  });
+
+  it('the maximum follows the context width rather than a fixed number', () => {
+    expect(clampStoredWidth(DRAWER, 10000, 800)).toBe(400);
+    expect(clampStoredWidth(DRAWER, 10000, 1400)).toBe(700);
+  });
+});
+
+describe('drawer width - in a narrow context the half maximum wins over the minimum', () => {
+  it.each([
+    [50, 400, 200],
+    [300, 400, 200],
+    [350, 400, 200],
+    [10000, 400, 200],
+    [10, 599, 299],
+  ])('clamps %j in a context of %j to %j', (px, contextWidth, expected) => {
+    expect(clampStoredWidth(DRAWER, px, contextWidth)).toBe(expected);
+  });
+
+  it('when half the context equals the minimum, every width becomes the minimum', () => {
+    for (const px of [0, 299, 300, 301, 1000]) {
+      expect(clampStoredWidth(DRAWER, px, 600)).toBe(300);
+    }
+  });
+});
+
+describe('drawer width - a non-finite width is the default passed through the same range', () => {
+  it.each([[NaN], [Infinity], [-Infinity]])('%j in a wide context gives the default 380', (px) => {
+    expect(clampStoredWidth(DRAWER, px, 1000)).toBe(380);
+  });
+
+  it.each([[NaN], [Infinity], [-Infinity]])(
+    '%j in a context narrower than twice the default gives half the context',
+    (px) => {
+      expect(clampStoredWidth(DRAWER, px, 700)).toBe(350);
+    }
+  );
+
+  it.each([[NaN], [Infinity], [-Infinity]])(
+    '%j in a context narrower than twice the minimum still gives half the context',
+    (px) => {
+      expect(clampStoredWidth(DRAWER, px, 400)).toBe(200);
+    }
+  );
+});
+
+describe('drawer width - the range a separator reports', () => {
+  it.each([
+    [1000, { min: 300, max: 500 }],
+    [1401, { min: 300, max: 700 }],
+    // the maximum wins, so the reported minimum never exceeds the maximum
+    [400, { min: 200, max: 200 }],
+  ])('in a context of %j the range is %j', (contextWidth, expected) => {
+    expect(storedWidthRange(DRAWER, contextWidth)).toEqual(expected);
+  });
+});
+
+describe('drawer width - a stored value is raised to the minimum, with no context upper bound', () => {
+  it.each([
+    ['299', 300],
+    ['0', 300],
+    ['-40', 300],
+    ['300', 300],
+    ['380', 380],
+    ['350.5', 350.5],
+    // the upper bound depends on the context, which is applied when drawing
+    ['900', 900],
+    ['10000', 10000],
+  ])('%j reads back as %j', (raw, expected) => {
+    expect(readStoredWidth(DRAWER, raw)).toBe(expected);
+  });
+});
+
+describe('drawer width - persisted under its own key', () => {
+  it(`save() writes under ${DRAWER_KEY}`, () => {
+    const { storage, store } = makeFakeStorage();
+    createStoredWidth(DRAWER, storage).save(420);
+
+    expect([...store.keys()]).toEqual([DRAWER_KEY]);
+    expect(Number(store.get(DRAWER_KEY))).toBe(420);
+  });
+
+  it(`load() reads what is stored under ${DRAWER_KEY}`, () => {
+    const { storage, store } = makeFakeStorage();
+    store.set(DRAWER_KEY, '440');
+    store.set(SIDEBAR_KEY, '400');
+
+    expect(createStoredWidth(DRAWER, storage).load()).toBe(440);
+  });
+
+  it.each([
+    [320, 320],
+    [5000, 5000],
+    [50, 300],
+    [NaN, 380],
+  ])('save(%j) then load() gives %j', (saved, expected) => {
+    const { storage } = makeFakeStorage();
+    const width = createStoredWidth(DRAWER, storage);
+    width.save(saved);
+    expect(width.load()).toBe(expected);
+  });
+
+  it('load() gives the default 380 when nothing has been stored yet', () => {
+    const { storage } = makeFakeStorage();
+    expect(createStoredWidth(DRAWER, storage).load()).toBe(380);
+  });
+});
+
+describe('stepping by 16px from the keyboard goes through the same range', () => {
+  it.each([
+    [300, 'wider', 316],
+    [300, 'narrower', 284],
+    [550, 'wider', 560],
+    [560, 'wider', 560],
+    [210, 'narrower', 200],
+    [200, 'narrower', 200],
+  ] as const)('the sidebar at %j stepped %s is %j', (px, direction, expected) => {
+    expect(stepStoredWidth(SIDEBAR_WIDTH, px, direction)).toBe(expected);
+  });
+
+  it.each([
+    [400, 'wider', 1000, 416],
+    [490, 'wider', 1000, 500],
+    [310, 'narrower', 1000, 300],
+    [200, 'narrower', 400, 200],
+    [200, 'wider', 400, 200],
+  ] as const)(
+    'the drawer at %j stepped %s in a context of %j is %j',
+    (px, direction, contextWidth, expected) => {
+      expect(stepStoredWidth(DRAWER, px, direction, contextWidth)).toBe(expected);
+    }
+  );
+});

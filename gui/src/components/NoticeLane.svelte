@@ -84,10 +84,14 @@
   const RETURN_FOCUS = 'return-focus';
 
   // Each card is a scope keyed by its id, and its close button is the card's home.
+  // The bar itself has no home, so focus leaving the last card goes back through `onReturnFocus`.
   const laneTree: FocusTreeReader<HTMLElement> = {
     scope: (parent, id) => (parent === element ? cardElement(id) : null),
     part: () => null,
-    home: (card) => card.querySelector<HTMLElement>('[data-lane-close]'),
+    home: (scope) =>
+      scope.hasAttribute('data-lane-card-id')
+        ? scope.querySelector<HTMLElement>('[data-lane-close]')
+        : null,
     heading: () => null,
     isUsable: (target) => target.isConnected,
   };
