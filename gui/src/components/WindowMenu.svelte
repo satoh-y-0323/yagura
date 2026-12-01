@@ -113,18 +113,5 @@
 
   .window-theme-select {
     flex: 1;
-    padding: var(--space-xs) var(--space-sm);
-    border: 1px solid var(--color-border);
-    border-radius: var(--radius-sm);
-    background-color: var(--color-background);
-    color: var(--color-text-primary);
-    font-family: inherit;
-    font-size: var(--font-size-sm);
-    cursor: pointer;
-  }
-
-  .window-theme-select:focus-visible {
-    outline: var(--line-width-strong) solid var(--ring);
-    outline-offset: 1px;
   }
 </style>

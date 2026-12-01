@@ -70,10 +70,4 @@
   .launch-profile-fields {
     display: contents;
   }
-
-  /* Left otherwise unstyled: a native select draws itself from the
-     `color-scheme` the tokens set, which is what keeps it legible. */
-  .profile-select {
-    font-size: var(--font-size-sm);
-  }
 </style>

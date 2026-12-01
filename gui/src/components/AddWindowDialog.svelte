@@ -653,12 +653,6 @@
     margin-top: var(--space-3);
   }
 
-  /* Left otherwise unstyled: a native select draws itself from the
-     `color-scheme` the tokens set, which is what keeps it legible. */
-  .detection-select {
-    font-size: var(--text-sm);
-  }
-
   /* Read-only recap of what the selected profile launches: the fields it
      replaces are not rendered while it is shown. */
   .profile-summary {
