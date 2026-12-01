@@ -62,6 +62,7 @@
       <input
         type="text"
         class="dialog-input"
+        data-focus-part={axis.key}
         list={listPrefix + axis.key}
         value={limit === null ? valueOf(axis.key, modelValue, effortValue) : ''}
         on:input={(event) => reportText(axis.key, event)}

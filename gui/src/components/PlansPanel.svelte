@@ -61,6 +61,8 @@
   export let maxSize: PanelSize;
   export let onResize: (size: PanelSize) => void;
 
+  const HEADING_ID = 'plans-panel-heading';
+
   const TABS: readonly { tab: PlansTab; label: UiText }[] = [
     { tab: 'tickets', label: plans.ticketsTab },
     { tab: 'board', label: plans.boardTab },
@@ -74,7 +76,7 @@
   class="plans-panel"
   data-focus-root="plans"
   use:closeOnEscape={onClose}
-  aria-label={nav.plans}
+  aria-labelledby={HEADING_ID}
   use:observeSize={{ size, onResize }}
   style:min-width="min({PANEL_MIN_SIZE.width}px, 100vw)"
   style:min-height="min({PANEL_MIN_SIZE.height}px, 100vh)"
@@ -82,6 +84,9 @@
   style:max-height="{maxSize.height}px"
 >
   <header class="plans-panel__header">
+    <h2 id={HEADING_ID} class="plans-panel__heading" tabindex="-1" data-focus-heading>
+      {nav.board}
+    </h2>
     <div class="plans-panel__tabs">
       {#each TABS as entry (entry.tab)}
         <button
@@ -116,6 +121,7 @@
         />
       {:else}
         <TicketDetail
+          number={openTicketNumber}
           ticket={openTicket}
           config={ticketConfig}
           milestones={ticketMilestones}
@@ -167,7 +173,20 @@
     border-bottom: 1px solid var(--color-border);
   }
 
+  .plans-panel__heading {
+    margin: 0 var(--space-sm) 0 0;
+    font-size: var(--font-size-sm);
+    font-weight: 600;
+    color: var(--color-text-primary);
+  }
+
+  .plans-panel__heading:focus-visible {
+    outline: var(--line-width-strong) solid var(--ring);
+    outline-offset: 2px;
+  }
+
   .plans-panel__tabs {
+    flex: 1 1 auto;
     display: flex;
     gap: var(--space-xs);
   }

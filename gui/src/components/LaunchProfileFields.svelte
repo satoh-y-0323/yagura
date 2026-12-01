@@ -41,6 +41,7 @@
     <span class="dialog-label">{forms.profileLabel}</span>
     <select
       class="profile-select"
+      data-focus-part="profile"
       value={profileValue}
       on:change={(event) => onProfileChange(selectedValue(event))}
     >

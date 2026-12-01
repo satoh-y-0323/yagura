@@ -8,7 +8,11 @@
    * drawn here.
    */
   import type { TicketMilestone, TicketWorkspace } from '../ipc/ticket-boundary';
-  import type { TicketBoard, TicketColumn } from '../tickets/ticket-board-model';
+  import {
+    ticketCardScope,
+    type TicketBoard,
+    type TicketColumn,
+  } from '../tickets/ticket-board-model';
   import { tickets as text } from '../ui-messages';
   import { keepFocus } from './focus-keeper';
 
@@ -83,10 +87,11 @@
             </h3>
             <ul class="ticket-board__cards">
               {#each column.tickets as summary (summary.number)}
-                <li>
+                <li data-focus-scope={ticketCardScope(summary.number)}>
                   <button
                     type="button"
                     class="ticket-card"
+                    data-focus-home
                     on:click={() => onOpenTicket(summary.number)}
                   >
                     <span class="ticket-card__head">

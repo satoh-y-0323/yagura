@@ -189,3 +189,16 @@ function compareText(left: string, right: string): number {
   }
   return left < right ? -1 : 1;
 }
+
+/**
+ * The focus scope of a ticket's card, keyed by its number so a card moved
+ * within its column keeps it.
+ */
+export function ticketCardScope(ticket: number): string {
+  return `ticket:${String(ticket)}`;
+}
+
+/** The focus scope of a ticket's details, so a request can name its heading. */
+export function ticketDetailScope(ticket: number): string {
+  return `ticket-detail:${String(ticket)}`;
+}

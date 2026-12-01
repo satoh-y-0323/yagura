@@ -275,6 +275,7 @@
   import {
     plansAttention,
     planReloadFor,
+    planScope,
     selectionAfterPlanReadFailure,
     reviewMarksOf,
     shouldMarkPlanSeen,
@@ -284,7 +285,9 @@
   import {
     buildTicketBoard,
     planBoardBecameVisible,
+    ticketCardScope,
     ticketColumnQueries,
+    ticketDetailScope,
     ticketReloadFor,
     type PlansTab,
     type TicketBoard,
@@ -1685,10 +1688,15 @@
   }
 
   function selectPlan(planId: string): void {
+    void showPlan(planId);
+  }
+
+  /** Selects `planId` and reads it; settles once the read is over, whether or not it succeeded. */
+  function showPlan(planId: string): Promise<void> {
     selectedPlanId = planId;
     plan = null;
     retainedMarks = {};
-    void readPlan(planId).then(() => {
+    return readPlan(planId).then(() => {
       if (selectedPlanId === planId) {
         notePlanViewed();
       }
@@ -2063,10 +2071,31 @@
   /** Serialized so concurrent pushes cannot pile up board reads. */
   const refreshTicketBoard = serializeRefresh(readTicketBoardOnce);
 
+  // The plans panel's heading: where a move between its views lands first.
+  const PLANS_HEADING: FocusPlace = { kind: 'heading', scopes: [] };
+
+  /** Shows a ticket's details with focus on their heading, which is drawn while the ticket is read. */
   function openTicketCard(ticket: number): void {
     openTicketNumber = ticket;
     openTicket = null;
     void readOpenTicket();
+    requestView('plans', { kind: 'heading', scopes: [ticketDetailScope(ticket)] }, null);
+  }
+
+  /** Back from a ticket's details to the board, with focus on the card they were opened from. */
+  function backToTicketBoard(): void {
+    const ticket = openTicketNumber;
+    closeTicket();
+    if (ticket === null) {
+      return;
+    }
+    // A board in hand draws the card at once; otherwise focus moves to it once the board is read.
+    requestView(
+      'plans',
+      PLANS_HEADING,
+      { kind: 'home', scopes: [ticketCardScope(ticket)] },
+      ticketBoard === null ? refreshTicketBoard() : undefined
+    );
   }
 
   function closeTicket(): void {
@@ -2074,7 +2103,11 @@
     openTicket = null;
   }
 
-  /** Reads the open ticket in full; a failed read goes back to the board. */
+  /**
+   * Reads the open ticket in full; a failed read goes back to the board. That
+   * asks nothing of the focus: the keeper puts it back inside the panel only if
+   * it was in the details, so a user who moved elsewhere meanwhile stays there.
+   */
   async function readOpenTicket(): Promise<void> {
     const workspaceId = ticketWorkspaceId;
     const ticket = openTicketNumber;
@@ -2100,8 +2133,9 @@
   function openTicketPlan(planId: string): void {
     // Selected first, so the Board tab coming into view is never counted as
     // a look at the plan shown before.
-    selectPlan(planId);
+    const read = showPlan(planId);
     selectPlansTab('board');
+    requestView('plans', PLANS_HEADING, { kind: 'heading', scopes: [planScope(planId)] }, read);
   }
 
   /**
@@ -4783,7 +4817,7 @@
     onSelectTicketWorkspace={selectTicketWorkspace}
     onSelectTicketMilestone={selectTicketMilestone}
     onOpenTicket={openTicketCard}
-    onCloseTicket={closeTicket}
+    onCloseTicket={backToTicketBoard}
     onOpenTicketPlan={openTicketPlan}
     profileOptions={offeredProfileOptions}
     size={plansPanelSize}

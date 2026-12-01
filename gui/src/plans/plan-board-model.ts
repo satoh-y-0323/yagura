@@ -367,3 +367,8 @@ export function withRetainedMarks(
     }),
   };
 }
+
+/** The focus scope of one plan on the board, so a request can name a place inside it. */
+export function planScope(planId: string): string {
+  return `plan:${planId}`;
+}

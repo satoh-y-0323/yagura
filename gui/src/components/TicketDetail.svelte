@@ -17,6 +17,7 @@
   import type { UiText } from '../display/ui-text';
   import type { DisplayBlock, DisplayLine } from '../display/untrusted-text';
   import { describeRecordedTime, tickets as text } from '../ui-messages';
+  import { ticketDetailScope } from '../tickets/ticket-board-model';
   import { keepFocus } from './focus-keeper';
 
   keepFocus();
@@ -27,6 +28,8 @@
     title: DisplayLine;
   }
 
+  /** The number of the ticket shown, known from its card before the ticket is read. */
+  export let number: number;
   /** `null` while the ticket is being read. */
   export let ticket: Ticket | null;
   /** The user's ticket settings, `null` when they could not be read. */
@@ -72,14 +75,17 @@
   }
 </script>
 
-<div class="ticket-detail">
-  <button type="button" class="ticket-detail__back" on:click={onBack}
+<div class="ticket-detail" data-focus-scope={ticketDetailScope(number)}>
+  <button type="button" class="ticket-detail__back" data-focus-part="back" on:click={onBack}
     ><Icon name="arrow-left" size="xs" /> {text.backButton}</button
   >
 
-  {#if ticket !== null}
-    <div class="ticket-detail__head">
-      <span class="ticket-detail__number">{text.ticketLabel(ticket.number)}</span>
+  <!-- Drawn while the ticket is read, so opening a card has a place to land at once. -->
+  <div class="ticket-detail__head">
+    <h3 class="ticket-detail__number" tabindex="-1" data-focus-heading data-focus-home>
+      {text.ticketLabel(number)}
+    </h3>
+    {#if ticket !== null}
       <span class="ticket-detail__title">{ticket.title}</span>
       <span class="ticket-detail__state">{ticket.displayState}</span>
       {#if ticket.milestone !== null && ticket.displayMilestone !== null}
@@ -87,8 +93,10 @@
           >{milestoneLabel(ticket.milestone, ticket.displayMilestone)}</span
         >
       {/if}
-    </div>
+    {/if}
+  </div>
 
+  {#if ticket !== null}
     <section class="ticket-detail__section">
       <h4 class="ticket-detail__heading">{text.descriptionHeading}</h4>
       <p class="ticket-detail__text">{ticket.body}</p>
@@ -131,11 +139,14 @@
       {:else}
         <div class="ticket-detail__plans">
           {#each ticket.plans as plan (plan.planId)}
-            <button
-              type="button"
-              class="ticket-detail__plan"
-              on:click={() => onOpenPlan(plan.planId)}>{planLabel(plan)}</button
-            >
+            <span class="ticket-detail__plan-slot" data-focus-scope="plan-link:{plan.planId}">
+              <button
+                type="button"
+                class="ticket-detail__plan"
+                data-focus-home
+                on:click={() => onOpenPlan(plan.planId)}>{planLabel(plan)}</button
+              >
+            </span>
           {/each}
         </div>
       {/if}
@@ -177,6 +188,20 @@
     flex-wrap: wrap;
     gap: var(--space-sm);
     align-items: baseline;
+  }
+
+  .ticket-detail__number {
+    margin: 0;
+    font-weight: 400;
+  }
+
+  .ticket-detail__number:focus-visible {
+    outline: var(--line-width-strong) solid var(--ring);
+    outline-offset: 2px;
+  }
+
+  .ticket-detail__plan-slot {
+    display: contents;
   }
 
   .ticket-detail__number,
