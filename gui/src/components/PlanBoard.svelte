@@ -131,7 +131,7 @@
     <select
       class="plan-board__select"
       aria-label={nav.plans}
-      bind:value={selectedPlanId}
+      value={selectedPlanId}
       on:change={(event) => onSelectPlan(event.currentTarget.value)}
     >
       {#each planList as entry (entry.plan_id)}

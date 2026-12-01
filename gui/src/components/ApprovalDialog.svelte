@@ -73,7 +73,7 @@
 </script>
 
 <ModalDialog
-  bind:isOpen
+  {isOpen}
   onCancel={handleCancel}
   refocusKey={request.request_id}
   labelledBy={headlineId}

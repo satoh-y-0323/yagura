@@ -556,6 +556,9 @@
   // The notice an opening from a lane card starts on; `null` for the list's own first focus.
   let noticeCenterInitialSeq: number | null = null;
   let notificationsButton: HTMLButtonElement | undefined;
+  function holdNotificationsButton(element: HTMLButtonElement | undefined): void {
+    notificationsButton = element;
+  }
 
   const keyboardPlatform = hostKeyboardPlatform();
   const keymapStore = createKeymapStore({
@@ -1113,6 +1116,11 @@
     const resolve = pendingConfirm;
     pendingConfirm = null;
     resolve?.(approved);
+  }
+
+  function closeConfirm(approved: boolean): void {
+    answerConfirm(approved);
+    confirmDialog.isOpen = false;
   }
 
   /** Closes the Chat panel; focus goes back if the panel held it or focus fell to the body. */
@@ -3909,6 +3917,7 @@
       } else {
         // Fail closed: a submission kind this function does not know opens
         // nothing rather than an approximation of it.
+        isAddDialogOpen = false;
         return;
       }
     } catch (failed) {
@@ -4073,6 +4082,22 @@
 
   function handleRenameWindow(entry: WindowEntry): void {
     renameDialog = { isOpen: true, entry };
+  }
+
+  async function confirmRename(name: string): Promise<void> {
+    const opening = renameDialog;
+    if (opening.entry !== null) {
+      await actions.rename(opening.entry, name);
+    }
+    // Each opening and each close is a new object, so a rename that outlived
+    // its dialog leaves the one opened after it alone.
+    if (renameDialog === opening) {
+      renameDialog = { ...opening, isOpen: false };
+    }
+  }
+
+  function cancelRename(): void {
+    renameDialog = { ...renameDialog, isOpen: false };
   }
 
   function runNoticeFeed(
@@ -4361,7 +4386,7 @@
       notificationsUnseen={feed.unseen}
       isNotificationsOpen={isNoticeCenterOpen}
       onNotificationsToggle={toggleNoticeCenter}
-      bind:notificationsButton
+      onNotificationsButton={holdNotificationsButton}
     />
 
     <NoticeCenter
@@ -4557,7 +4582,7 @@
 
 <AddWindowDialog
   bind:this={addWindowDialog}
-  bind:isOpen={isAddDialogOpen}
+  isOpen={isAddDialogOpen}
   onCancel={closeAddDialog}
   warning={detectionListWarning}
   cwdValue={cwdInput}
@@ -4583,14 +4608,14 @@
 />
 
 <ConfirmDialog
-  bind:isOpen={confirmDialog.isOpen}
+  isOpen={confirmDialog.isOpen}
   title={confirmWording.title}
   message={confirmWording.message}
   confirmLabel={confirmWording.confirmLabel}
   operation={confirmDialog.subject.operation}
   subject={confirmDialog.windowId}
-  onConfirm={() => answerConfirm(true)}
-  onCancel={() => answerConfirm(false)}
+  onConfirm={() => closeConfirm(true)}
+  onCancel={() => closeConfirm(false)}
 />
 
 <CommandPicker
@@ -4621,20 +4646,13 @@
 {/if}
 
 <RenameDialog
-  bind:isOpen={renameDialog.isOpen}
+  isOpen={renameDialog.isOpen}
   title={dialogs.renameTitle}
   label={forms.windowNameLabel}
   initialValue={renameDialog.entry?.name ?? ''}
   subject={renameDialog.entry?.windowId ?? null}
-  onConfirm={async (name: string) => {
-    const entry = renameDialog.entry;
-    if (entry !== null) {
-      await actions.rename(entry, name);
-    }
-  }}
-  onCancel={() => {
-    // Dialog will close automatically
-  }}
+  onConfirm={confirmRename}
+  onCancel={cancelRename}
 />
 
 <Tooltip />

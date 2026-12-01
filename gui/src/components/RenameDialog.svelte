@@ -19,8 +19,12 @@
   export let isOpen: boolean = false;
   /** The window being renamed. */
   export let subject: string | null = null;
-  /** Renames to `value`; rejects with the daemon's reason when it refuses the name. */
+  /**
+   * Renames to `value` and closes the dialog; rejects with the daemon's reason
+   * when it refuses the name, leaving the dialog open.
+   */
   export let onConfirm: (value: string) => Promise<void>;
+  /** The parent closes the dialog. */
   export let onCancel: () => void;
 
   const errorId = `rename-dialog-error-${instanceCount++}`;
@@ -29,7 +33,7 @@
   let formError: UiText | null = null;
   let isSubmitting = false;
   // Bumped on cancel, so a rename still in flight from a cancelled dialog
-  // cannot close or annotate the dialog opened after it.
+  // cannot annotate the dialog opened after it.
   let attempt = 0;
 
   // Reopening the dialog for another window must not show the previous entry.
@@ -52,9 +56,6 @@
     try {
       // Trimmed as the new-window dialog trims; the daemon still owns the name's rules.
       await onConfirm(value.trim());
-      if (current === attempt) {
-        isOpen = false;
-      }
     } catch (error) {
       if (current === attempt) {
         formError = commandFailureLine(error, () =>
@@ -81,7 +82,6 @@
     attempt += 1;
     isSubmitting = false;
     onCancel();
-    isOpen = false;
   }
 </script>
 

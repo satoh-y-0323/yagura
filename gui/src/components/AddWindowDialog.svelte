@@ -31,7 +31,7 @@
 
   /** Whether the dialog is on screen. */
   export let isOpen: boolean = false;
-  /** Called when the user dismisses the dialog without submitting. */
+  /** Called when the user dismisses the dialog without submitting; the parent closes it. */
   export let onCancel: () => void;
   /**
    * Why the detection definitions could not be enumerated, `null` when
@@ -91,7 +91,7 @@
    * profile list must not replace what was sent, or the field a refusal names.
    */
   export let onSubmitAttempt: () => void;
-  /** Opens the window. Rejects with the reason the attempt was refused. */
+  /** Opens the window and closes the dialog. Rejects with the reason the attempt was refused. */
   export let onSubmit: (input: OpenWindowSubmission) => Promise<void>;
 
   instanceCount += 1;
@@ -132,11 +132,9 @@
   }
 
   /**
-   * Self-close, matching ConfirmDialog and RenameDialog: so
-   * `bind:isOpen` at the call site works the same way for all three
-   * siblings, whichever one triggers the dismissal. Also the single route
-   * all three dismissals (✕, Cancel, Escape/backdrop via ModalDialog) go
-   * through, so a submission in flight can be guarded once instead of per
+   * The single route all three dismissals (✕, Cancel, Escape/backdrop via
+   * ModalDialog) go through before `onCancel` asks the parent to close, so a
+   * submission in flight can be guarded once instead of per
    * control: `onSubmit` already reached the daemon by the time
    * this could run, so closing early would abandon the window it opens
    * without telling the user, or a failure with nowhere left to show
@@ -153,7 +151,6 @@
     commandInput = '';
     nameInput = '';
     onCancel();
-    isOpen = false;
   }
 
   /**
@@ -207,7 +204,6 @@
       await onSubmit(submission);
       commandInput = '';
       nameInput = '';
-      isOpen = false;
     } catch (error) {
       const refused = commandFailureOf(error);
       failure = {

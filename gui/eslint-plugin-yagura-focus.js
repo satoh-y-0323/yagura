@@ -200,10 +200,255 @@ const noOutro = {
   },
 };
 
+const WRAPPERS = new Set([
+  'TSNonNullExpression',
+  'TSAsExpression',
+  'TSSatisfiesExpression',
+  'TSTypeAssertion',
+  'ChainExpression',
+]);
+
+/** The identifier a member chain such as `x.y[z]!.w` starts from. */
+function rootIdentifier(node) {
+  let current = node;
+  while (current) {
+    if (current.type === 'Identifier') {
+      return current;
+    }
+    if (current.type === 'MemberExpression') {
+      current = current.object;
+    } else if (WRAPPERS.has(current.type)) {
+      current = current.expression;
+    } else {
+      return null;
+    }
+  }
+  return null;
+}
+
+/** Whether `node` is the place an assignment, update, `delete` or loop head writes to. */
+function isWriteTarget(node) {
+  let child = node;
+  let parent = child.parent;
+  while (parent) {
+    switch (parent.type) {
+      case 'AssignmentExpression':
+        return parent.left === child;
+      case 'UpdateExpression':
+        return true;
+      case 'UnaryExpression':
+        return parent.operator === 'delete';
+      case 'ForInStatement':
+      case 'ForOfStatement':
+        return parent.left === child;
+      case 'ArrayPattern':
+      case 'ObjectPattern':
+      case 'RestElement':
+        break;
+      case 'Property':
+        if (parent.value !== child || parent.parent?.type !== 'ObjectPattern') {
+          return false;
+        }
+        break;
+      case 'AssignmentPattern':
+        if (parent.left !== child) {
+          return false;
+        }
+        break;
+      default:
+        if (!WRAPPERS.has(parent.type)) {
+          return false;
+        }
+    }
+    child = parent;
+    parent = child.parent;
+  }
+  return false;
+}
+
+/** Whether a reference writes a member of its variable, as `x.y = …` or `x.y++` does. */
+function writesMember(identifier) {
+  let node = identifier;
+  let wrote = false;
+  while (
+    node.parent &&
+    ((node.parent.type === 'MemberExpression' && node.parent.object === node) ||
+      WRAPPERS.has(node.parent.type))
+  ) {
+    node = node.parent;
+    wrote ||= node.type === 'MemberExpression';
+  }
+  return wrote && isWriteTarget(node);
+}
+
+function within(node, outer) {
+  return outer.range[0] <= node.range[0] && node.range[1] <= outer.range[1];
+}
+
+/** @type {import('eslint').Rule.RuleModule} */
+const readOnlyProps = {
+  meta: {
+    type: 'problem',
+    docs: {
+      description:
+        'A component never writes its own `export let`: no assignment, update, member assignment or bind other than bind:this, and a bind:this target is not read in the markup.',
+    },
+    schema: [],
+    messages: {
+      write:
+        "Do not write the prop '{{name}}' here; ask the parent through a callback. A prop the parent does not bind keeps the written value in a signal the focus keeper never reads.",
+      bind: "Do not bind the prop '{{name}}' to a child; pass it down and take changes back through a callback.",
+      readBound:
+        "Do not read '{{name}}' in the markup: it is a prop bound to an element, so the element written into it would change the DOM outside the focus keeper.",
+      item: "Do not write or bind '{{name}}': it is an {#each} item drawn from a prop, so writing it writes the prop.",
+    },
+  },
+  create(context) {
+    const sourceCode = context.sourceCode;
+    const props = new Set();
+    const bindings = [];
+    const eachBlocks = [];
+    const scripts = [];
+
+    return {
+      SvelteScriptElement(node) {
+        scripts.push(node);
+        if (isModuleScript(node)) {
+          return;
+        }
+        for (const statement of node.body) {
+          if (statement.type !== 'ExportNamedDeclaration') {
+            continue;
+          }
+          const { declaration } = statement;
+          if (declaration?.type === 'VariableDeclaration' && declaration.kind !== 'const') {
+            for (const variable of sourceCode.getDeclaredVariables(declaration)) {
+              props.add(variable);
+            }
+          }
+          for (const specifier of statement.specifiers ?? []) {
+            if (specifier.local.type !== 'Identifier') {
+              continue;
+            }
+            const variable = sourceCode
+              .getScope(specifier)
+              .references.find((reference) => reference.identifier === specifier.local)?.resolved;
+            const definition = variable?.defs[0];
+            if (definition?.type === 'Variable' && definition.parent.kind !== 'const') {
+              props.add(variable);
+            }
+          }
+        }
+      },
+      "SvelteDirective[kind='Binding']"(node) {
+        bindings.push(node);
+      },
+      SvelteEachBlock(node) {
+        eachBlocks.push(node);
+      },
+      'Program:exit'() {
+        if (props.size === 0) {
+          return;
+        }
+        // Svelte writes the source of an {#each} back when its item is written,
+        // so an item read from a prop, at any depth, is written as the prop.
+        const items = new Set();
+        const allVariables = sourceCode.scopeManager.scopes.flatMap((scope) => scope.variables);
+        const readsTracked = (expression) =>
+          [...props, ...items].some((variable) =>
+            variable.references.some((reference) => within(reference.identifier, expression))
+          );
+        for (let grew = true; grew;) {
+          grew = false;
+          for (const block of eachBlocks) {
+            if (!block.context || !readsTracked(block.expression)) {
+              continue;
+            }
+            for (const variable of allVariables) {
+              if (
+                !items.has(variable) &&
+                variable.identifiers.some((identifier) => within(identifier, block.context))
+              ) {
+                items.add(variable);
+                grew = true;
+              }
+            }
+          }
+        }
+
+        const trackedOf = (identifier) => {
+          const resolved = sourceCode
+            .getScope(identifier)
+            .references.find((candidate) => candidate.identifier === identifier)?.resolved;
+          return resolved && (props.has(resolved) || items.has(resolved)) ? resolved : null;
+        };
+
+        const boundIdentifiers = new Set();
+        const boundToElement = new Set();
+        for (const directive of bindings) {
+          const expression = directive.expression;
+          if (!expression || expression.type === 'SvelteFunctionBindingsExpression') {
+            continue;
+          }
+          const root = rootIdentifier(expression);
+          const variable = root && trackedOf(root);
+          if (!variable) {
+            continue;
+          }
+          boundIdentifiers.add(root);
+          const toElement = directive.key.name.name === 'this';
+          if (items.has(variable)) {
+            context.report({ node: directive, messageId: 'item', data: { name: variable.name } });
+          } else if (toElement && expression === root) {
+            boundToElement.add(variable);
+          } else {
+            context.report({
+              node: directive,
+              messageId: toElement ? 'write' : 'bind',
+              data: { name: variable.name },
+            });
+          }
+        }
+
+        for (const variable of [...props, ...items]) {
+          for (const reference of variable.references) {
+            const identifier = reference.identifier;
+            if (
+              // The parser models the parent's write of a prop as a virtual reference.
+              reference.svelteVirtualReference ||
+              variable.identifiers.includes(identifier) ||
+              boundIdentifiers.has(identifier)
+            ) {
+              continue;
+            }
+            if (reference.isWrite() || writesMember(identifier)) {
+              context.report({
+                node: identifier,
+                messageId: items.has(variable) ? 'item' : 'write',
+                data: { name: variable.name },
+              });
+            } else if (
+              boundToElement.has(variable) &&
+              !scripts.some((s) => within(identifier, s))
+            ) {
+              context.report({
+                node: identifier,
+                messageId: 'readBound',
+                data: { name: variable.name },
+              });
+            }
+          }
+        }
+      },
+    };
+  },
+};
+
 export default {
   meta: { name: 'eslint-plugin-yagura-focus' },
   rules: {
     'keep-focus': keepFocus,
+    'read-only-props': readOnlyProps,
     'no-outside-signals': noOutsideSignals,
     'no-await-block': noAwaitBlock,
     'no-outro': noOutro,

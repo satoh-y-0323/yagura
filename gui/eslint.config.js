@@ -288,6 +288,7 @@ export default [
     plugins: { 'yagura-focus': yaguraFocus },
     rules: {
       'yagura-focus/keep-focus': 'error',
+      'yagura-focus/read-only-props': 'error',
     },
   },
   {

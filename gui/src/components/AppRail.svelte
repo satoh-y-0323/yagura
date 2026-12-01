@@ -41,8 +41,11 @@
   export let notificationsUnseen: number;
   export let isNotificationsOpen: boolean;
   export let onNotificationsToggle: () => void;
-  /** The bell, which the Notifications list opens beside and gives focus back to. */
-  export let notificationsButton: HTMLButtonElement | undefined = undefined;
+  /** Hands up the bell, which the Notifications list opens beside and gives focus back to. */
+  export let onNotificationsButton: (element: HTMLButtonElement | undefined) => void;
+
+  let notificationsButton: HTMLButtonElement | undefined;
+  $: onNotificationsButton(notificationsButton);
 
   // The badge is a bare dot, so the button itself carries the reason as a
   // hover tooltip; an aria-label alone is never shown to a sighted user.
@@ -199,12 +202,11 @@
         <circle cx="14.5" cy="7.3" r="1.3" fill="currentColor" />
       {/if}
     </svg>
-    <!-- eslint-disable-next-line svelte/no-reactive-reassign -- bind:value write-back is unused (onAppThemeChange reads event.currentTarget.value); dropping bind: would change the reactive graph -->
     <select
       class="theme-select"
       aria-label={nav.theme}
       use:tooltip={{ text: themeMark.tooltip, announcedElsewhere: true }}
-      bind:value={appThemeValue}
+      value={appThemeValue}
       on:change={onAppThemeChange}
     >
       {#each appThemeOptions as option (option.value)}

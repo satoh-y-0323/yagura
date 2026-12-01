@@ -39,7 +39,7 @@
     <select
       class="window-theme-select"
       aria-label={themes.windowSelectLabel}
-      bind:value={themeValue}
+      value={themeValue}
       on:change={onThemeChange}
     >
       <option value="">{themeOptions.find((o) => o.value === '')?.label}</option>

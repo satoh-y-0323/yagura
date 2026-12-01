@@ -15,35 +15,26 @@
   export let isOpen: boolean = false;
   /** The window the operation is about, or null for a room, a broadcast or a plan. */
   export let subject: string | null = null;
+  /** The parent closes the dialog on either answer. */
   export let onConfirm: () => void;
   export let onCancel: () => void;
-
-  function handleConfirm(): void {
-    onConfirm();
-    isOpen = false;
-  }
-
-  function handleCancel(): void {
-    onCancel();
-    isOpen = false;
-  }
 </script>
 
-<ModalDialog {isOpen} {subject} {title} onCancel={handleCancel}>
+<ModalDialog {isOpen} {subject} {title} {onCancel}>
   <div class="dialog-content">
     <p class="dialog-message">{message}</p>
     <div class="dialog-actions">
       <!-- Every operation behind this dialog is destructive, so the opening
            focus is on Cancel and a reflexive Enter does not carry one out. -->
       <!-- svelte-ignore a11y_autofocus -->
-      <button type="button" class="btn btn-secondary" autofocus on:click={handleCancel}>
+      <button type="button" class="btn btn-secondary" autofocus on:click={() => onCancel()}>
         {buttons.cancel}
       </button>
       <button
         type="button"
         class="btn btn-danger"
         data-operation={operation}
-        on:click={handleConfirm}
+        on:click={() => onConfirm()}
       >
         {confirmLabel}
       </button>
