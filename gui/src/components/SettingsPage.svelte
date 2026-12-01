@@ -19,6 +19,7 @@
   import { closeOnEscape } from './panel-focus';
   import type { UiText } from '../display/ui-text';
   import type { DisplayLine } from '../display/untrusted-text';
+  import type { LaunchOptionAlias, ShippedModelProfiles } from '../ipc/model-boundary';
   import type { RoleInfo } from '../ipc/plan-boundary';
   import type { ApprovalSettingsInfo } from '../ipc/session-client';
   import type {
@@ -37,7 +38,8 @@
     PreferenceRow,
   } from '../notices/notification-preferences';
   import type { ProfileDetailActions, ProfileDetailsState } from '../settings/profile-detail-model';
-  import type { ProfileSwitchTarget } from '../settings/profile-settings-model';
+  import type { ModelChoicesEntry } from '../profile/model-aliases-model';
+  import type { ProfileSaves, ProfileSwitchTarget } from '../settings/profile-settings-model';
   import {
     SETTINGS_SECTIONS,
     settingsSectionScope,
@@ -57,11 +59,17 @@
   export let onCopyText: (text: string) => void;
   export let profileOptions: readonly ProfileOption[];
   export let roles: readonly RoleInfo[];
-  export let savingProfileId: string | null;
+  export let profileSaves: ProfileSaves;
   export let updateFailure: UiText | null;
   export let onSetProfileEnabled: (profile: ProfileSwitchTarget, enabled: boolean) => void;
   export let profileDetails: ProfileDetailsState;
   export let profileDetailActions: ProfileDetailActions;
+  export let shippedModels: ShippedModelProfiles;
+  export let modelChoices: ReadonlyMap<string, ModelChoicesEntry>;
+  export let modelAliasSaves: ProfileSaves;
+  export let onSelectModelProfile: (profile: string) => void;
+  export let onRefreshModelChoices: (profile: string) => void;
+  export let onSaveModelAliases: (profile: string, aliases: LaunchOptionAlias[]) => void;
   export let approvalSettings: ApprovalSettingsInfo | null;
   export let approvalNotice: UiText | null;
   export let isApprovalReadOnly: boolean;
@@ -152,11 +160,17 @@
           <ProfileSettings
             {profileOptions}
             {roles}
-            {savingProfileId}
+            {profileSaves}
             {updateFailure}
             onSetEnabled={onSetProfileEnabled}
             details={profileDetails}
             detailActions={profileDetailActions}
+            {shippedModels}
+            {modelChoices}
+            {modelAliasSaves}
+            {onSelectModelProfile}
+            {onRefreshModelChoices}
+            {onSaveModelAliases}
           />
         {:else if section === 'permissions'}
           <ApprovalSettings

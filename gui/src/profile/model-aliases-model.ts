@@ -1,5 +1,5 @@
 /**
- * Pure logic of the Models tab: which profiles offer an alias editor, the
+ * Pure logic of a profile's Model aliases in Settings: which profiles offer an alias editor, the
  * rows it shows, whether a row differs from the shipped value or from what
  * was saved, which model-list push to take, and the line shown when no list
  * could be read.
@@ -56,7 +56,7 @@ export type ModelChoicesEntry =
   | { kind: 'failed'; failure: ChoicesFailure };
 
 /**
- * How long a requested model list may take before the tab stops waiting for
+ * How long a requested model list may take before the editor stops waiting for
  * it. Longer than the daemon's own limit on the listing command (20 seconds),
  * so a push carrying the daemon's time-out reason normally arrives first.
  */

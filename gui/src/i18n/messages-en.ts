@@ -319,6 +319,8 @@ export const messagesEn = {
     reconnect: 'Reconnect',
     /** Opens a profile's row in Settings, where its install guidance is shown. */
     howToInstall: 'How to install',
+    /** Tries a read that failed again. */
+    retry: 'Retry',
   },
 
   dialogs: {
@@ -939,9 +941,7 @@ export const messagesEn = {
         guidance === null ? '' : ` ${guidance}`
       }`,
 
-    // The Models tab: the model each alias of a launch profile stands for.
-    modelsTab: 'Models',
-    modelsProfileLabel: 'Profile',
+    // A profile's Model aliases in Settings: the model each alias of the profile stands for.
     modelAliasColumn: 'Alias',
     modelValueColumn: 'Model',
     modelShippedColumn: 'Shipped',
@@ -949,7 +949,7 @@ export const messagesEn = {
     modelChoicesFromCommand: 'Models from',
     modelChoicesFetchedAt: (fetchedAtMs: number): string =>
       `${PART_SEPARATOR.trimStart()}fetched ${CLOCK_TIME.format(fetchedAtMs)}`,
-    modelChoicesFetching: 'Fetching…',
+    modelChoicesFetching: 'Listing models…',
     modelChoicesFailed: (reason: UiText | DisplayLine): string =>
       `Could not read the model list: ${reason}. You can still type model names.`,
     /** One model of the list: its id, then its display name when the list gives one. */
@@ -960,7 +960,8 @@ export const messagesEn = {
     modelEditedMark: 'edited',
     saveModelAliasesButton: 'Save',
     discardModelAliasesButton: 'Discard',
-    refreshModelChoicesLabel: 'Refresh the model list',
+    refreshModelChoices: 'Refresh',
+    refreshingModelChoices: 'Refreshing…',
     resetToShippedLabel: 'Reset to the shipped value',
     alreadyShippedValue: 'Already the shipped value',
     modelForAliasLabel: (alias: DisplayLine): string => `Model for ${alias}`,
@@ -1098,9 +1099,11 @@ export const messagesEn = {
     noChangesToDiscard: 'No changes to discard',
     argumentEmpty: 'Fill in or remove the empty argument',
     profileResetCommand: (shipped: DisplayLine): string => `Reset to shipped (${shipped})`,
+    alreadyShippedCommand: 'Already the shipped command',
     profileCommandFailed: (reason: DisplayLine): string => `Could not save the command: ${reason}`,
     profileAliasesHeading: 'Model aliases',
-    profileEditInModels: 'Edit in Plans → Models',
+    /** The aliases of launch options other than the model, which the Model aliases editor does not edit. */
+    profileOtherAliasesHeading: 'Other aliases',
     profileLaunchHeading: 'Launch',
     profileEnvironmentHeading: 'Environment',
     profileShowValues: 'Show',

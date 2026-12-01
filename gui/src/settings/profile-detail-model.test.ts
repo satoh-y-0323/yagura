@@ -37,6 +37,7 @@ describe('detailSections', () => {
           shipped: 'gpt-6-astra',
           changed: true,
         }),
+        entry(['effort', 'aliases', 'deep'], 'xhigh', { shipped: 'high', changed: true }),
         entry(['env', 'TOKEN'], 'x', { shipped: undefined, changed: true }),
       ])
     );
@@ -45,12 +46,13 @@ describe('detailSections', () => {
       ['display_name', 'Codex CLI'],
       ['model.args', '-m {value}'],
     ]);
-    expect(sections.aliases).toEqual([
+    // The model's aliases are the Model aliases editor's, so only other tables' are listed.
+    expect(sections.otherAliases).toEqual([
       {
-        key: 'model strong',
-        displayKey: formatPathForDisplay('model strong'),
-        text: 'my-model',
-        shippedText: 'gpt-6-astra',
+        key: 'effort deep',
+        displayKey: formatPathForDisplay('effort deep'),
+        text: 'xhigh',
+        shippedText: 'high',
         changed: true,
       },
     ]);
@@ -162,7 +164,7 @@ describe('detailSections rows', () => {
 
   it('puts a bare aliases table among the launch values, since it names no alias', () => {
     const sections = detailSections(detail([entry(['model', 'aliases'], { a: 'b' })]));
-    expect(sections.aliases).toEqual([]);
+    expect(sections.otherAliases).toEqual([]);
     expect(sections.launch.map((row) => row.key)).toEqual(['model.aliases']);
   });
 
@@ -245,7 +247,7 @@ describe('detailSections: more shapes', () => {
 
   it('puts a deeper path that is not an alias table among the launch values', () => {
     const sections = detailSections(detail([entry(['model', 'args', 'x'], 1)]));
-    expect(sections.aliases).toEqual([]);
+    expect(sections.otherAliases).toEqual([]);
     expect(sections.launch.map((row) => row.key)).toEqual(['model.args.x']);
   });
 });

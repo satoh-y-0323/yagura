@@ -1,10 +1,16 @@
+<script context="module" lang="ts">
+  let instanceCount = 0;
+</script>
+
 <script lang="ts">
   /**
-   * The Models tab of the plans panel: the model each alias of a launch
-   * profile stands for, as editable rows. The shell holds the model lists and
-   * every request; nothing reaches the daemon until the rows are saved
-   * through the callback the shell supplies.
+   * One profile's Model aliases inside its details: the model each alias of
+   * the profile stands for, as editable rows. The shell holds the model lists,
+   * the save state and every request; nothing reaches the daemon until the
+   * rows are saved through the callback the shell supplies.
    */
+  import { onMount } from 'svelte';
+
   import type { ProfileOption } from './add-window-dialog-types';
   import type {
     LaunchOptionAlias,
@@ -17,7 +23,6 @@
     aliasesToSave,
     buildAliasRows,
     choicesFailureLine,
-    editableProfiles,
     isDirty,
     resetToShipped,
     type AliasRow,
@@ -31,52 +36,34 @@
 
   keepFocus();
 
+  /** The profile whose aliases these are. */
+  export let profileId: string;
   /** The launch profiles the daemon offers, as the shell last read them. */
-  export let profileOptions: ProfileOption[];
+  export let profileOptions: readonly ProfileOption[];
   /** The aliases of the profiles shipped with the application, keyed by profile id. */
   export let shipped: ShippedModelProfiles;
   /** Each profile's model list, keyed by profile id. */
   export let choices: ReadonlyMap<string, ModelChoicesEntry>;
+  /** Whether a save of this profile's aliases is in flight. */
+  export let isSaving: boolean;
+  /** Asks the shell to read what the rows need for `profile`, once per page shown. */
   export let onSelectProfile: (profile: string) => void;
   export let onRefreshChoices: (profile: string) => void;
   export let onSave: (profile: string, aliases: LaunchOptionAlias[]) => void;
 
-  /**
-   * A profile another panel asked to show; a new `seq` shows it again even
-   * when the id is the same as last time.
-   */
-  export let requestedProfile: { id: string; seq: number } | null = null;
+  const idPrefix = `model-aliases-${++instanceCount}`;
+  const savingId = `${idPrefix}-saving`;
+  const saveBlockId = `${idPrefix}-save-block`;
+  const discardBlockId = `${idPrefix}-discard-block`;
 
-  const SAVE_BLOCK_ID = 'model-aliases-save-block';
-  const DISCARD_BLOCK_ID = 'model-aliases-discard-block';
-
-  let selectedId = '';
-  let shownRequestSeq = 0;
   let rows: AliasRow[] = [];
   /** Aliases whose model is typed by hand after choosing Other…. */
   let typedAliases: string[] = [];
 
-  $: editable = editableProfiles(profileOptions);
-  $: if (!editable.some((profile) => profile.id === selectedId)) {
-    const first = editable[0];
-    if (first !== undefined) {
-      showProfile(first.id);
-      onSelectProfile(first.id);
-    }
-  }
-  $: if (
-    requestedProfile !== null &&
-    requestedProfile.seq !== shownRequestSeq &&
-    editable.some((profile) => profile.id === requestedProfile?.id)
-  ) {
-    shownRequestSeq = requestedProfile.seq;
-    showProfile(requestedProfile.id);
-    onSelectProfile(requestedProfile.id);
-  }
-  $: savedAliases = savedAliasesOf(profileOptions, selectedId);
-  $: shippedProfile = shippedProfileOf(shipped, selectedId);
+  $: savedAliases = savedAliasesOf(profileOptions, profileId);
+  $: shippedProfile = shippedProfileOf(shipped, profileId);
   let entry: ModelChoicesEntry | undefined;
-  $: entry = choices.get(selectedId);
+  $: entry = choices.get(profileId);
   let listedChoices: ModelChoice[] = [];
   $: listedChoices = entry?.kind === 'answered' ? entry.choices : [];
   let listedSource: ModelChoiceSource | null = null;
@@ -84,6 +71,7 @@
   let fetchedAtMs = 0;
   $: fetchedAtMs = entry?.kind === 'answered' ? entry.fetchedAtMs : 0;
   $: failure = failureOf(entry);
+  $: isFetching = entry === undefined || entry.kind === 'fetching';
   // A reloaded profile list or an arriving model list refreshes the rows,
   // keeping the values of an unsaved edit rather than the saved ones.
   $: rows = buildAliasRows(
@@ -92,8 +80,12 @@
     listedChoices
   );
   $: dirty = isDirty(rows, savedAliases);
+  $: saveBlock = isSaving ? settings.saving : dirty ? null : settings.noChangesToSave;
+  $: discardBlock = isSaving ? settings.saving : dirty ? null : settings.noChangesToDiscard;
 
-  function savedAliasesOf(profiles: ProfileOption[], id: string): LaunchOptionAlias[] {
+  onMount(() => onSelectProfile(profileId));
+
+  function savedAliasesOf(profiles: readonly ProfileOption[], id: string): LaunchOptionAlias[] {
     return profiles.find((profile) => profile.id === id)?.model?.aliases ?? [];
   }
 
@@ -113,21 +105,6 @@
     return null;
   }
 
-  function freshRows(id: string): AliasRow[] {
-    const current = choices.get(id);
-    return buildAliasRows(
-      savedAliasesOf(profileOptions, id),
-      shippedProfileOf(shipped, id)?.aliases ?? [],
-      current?.kind === 'answered' ? current.choices : []
-    );
-  }
-
-  function showProfile(id: string): void {
-    selectedId = id;
-    rows = freshRows(id);
-    typedAliases = [];
-  }
-
   function editValue(alias: string, value: string): void {
     rows = rows.map((row) => (row.alias === alias ? { ...row, value } : row));
   }
@@ -145,67 +122,39 @@
     typedAliases = typedAliases.filter((typed) => typed !== alias);
   }
 
-  function save(): void {
-    onSave(selectedId, aliasesToSave(rows));
-  }
-
   function discard(): void {
-    rows = freshRows(selectedId);
+    rows = buildAliasRows(savedAliases, shippedProfile?.aliases ?? [], listedChoices);
     typedAliases = [];
   }
 </script>
 
-<div class="model-aliases">
-  <label class="model-aliases__picker">
-    <span class="model-aliases__picker-label">{plans.modelsProfileLabel}</span>
-    <select
-      disabled={dirty}
-      on:change={(event) => {
-        showProfile(event.currentTarget.value);
-        onSelectProfile(event.currentTarget.value);
-      }}
-    >
-      {#each editableProfiles(profileOptions) as profile (profile.id)}
-        <option value={profile.id} selected={profile.id === selectedId}
-          >{profile.displayName}</option
-        >
-      {/each}
-    </select>
-  </label>
+<section class="model-aliases" data-focus-scope="model-aliases">
+  <h4 class="model-aliases__heading" tabindex="-1" data-focus-heading data-focus-home>
+    {settings.profileAliasesHeading}
+  </h4>
 
-  {#if entry === undefined || entry.kind === 'fetching'}
-    <p class="model-aliases__source">{plans.modelChoicesFetching}</p>
-  {:else if failure !== null}
-    <p class="model-aliases__failure">
-      <span>{choicesFailureLine(failure)}</span>
-      <IconButton
-        class="model-aliases__icon"
-        label={plans.refreshModelChoicesLabel}
-        on:click={() => onRefreshChoices(selectedId)}
-      >
-        <svg viewBox="0 0 24 24" aria-hidden="true"
-          ><path d="M21 12a9 9 0 1 1-3-6.7L21 8" /><path d="M21 3v5h-5" /></svg
-        >
-      </IconButton>
-    </p>
-  {:else if listedSource?.kind === 'values'}
-    <p class="model-aliases__source">{plans.modelChoicesFromProfile}</p>
-  {:else if listedSource?.kind === 'command'}
-    <p class="model-aliases__source">
+  <!-- The status line and Refresh stay drawn, so a press never takes Refresh away. -->
+  <div class="model-aliases__status">
+    {#if isFetching}
+      <span>{plans.modelChoicesFetching}</span>
+    {:else if failure !== null}
+      <span class="model-aliases__failure">{choicesFailureLine(failure)}</span>
+    {:else if listedSource?.kind === 'values'}
+      <span>{plans.modelChoicesFromProfile}</span>
+    {:else if listedSource?.kind === 'command'}
       <span>{plans.modelChoicesFromCommand}</span>
       <code>{listedSource.displayCommand}</code>
       <span>{plans.modelChoicesFetchedAt(fetchedAtMs)}</span>
-      <IconButton
-        class="model-aliases__icon"
-        label={plans.refreshModelChoicesLabel}
-        on:click={() => onRefreshChoices(selectedId)}
-      >
-        <svg viewBox="0 0 24 24" aria-hidden="true"
-          ><path d="M21 12a9 9 0 1 1-3-6.7L21 8" /><path d="M21 3v5h-5" /></svg
-        >
-      </IconButton>
-    </p>
-  {/if}
+    {/if}
+    <button
+      type="button"
+      class="btn btn-secondary"
+      data-focus-part="refresh"
+      aria-disabled={isFetching ? 'true' : undefined}
+      on:click={() => onRefreshChoices(profileId)}
+      >{isFetching ? plans.refreshingModelChoices : plans.refreshModelChoices}</button
+    >
+  </div>
 
   <div class="model-aliases__table-scroll">
     <table class="model-aliases__table">
@@ -218,7 +167,7 @@
       </thead>
       <tbody>
         {#each rows as row (row.alias)}
-          <tr>
+          <tr data-focus-scope="alias:{row.alias}">
             <td class="model-aliases__alias">
               {row.displayAlias}
               {#if row.edited}
@@ -226,9 +175,12 @@
               {/if}
             </td>
             <td class="model-aliases__value">
+              <!-- The select and the field are one value: the same part, so focus follows it across. -->
               {#if listedChoices.length > 0 && !row.valueMissingFromChoices && !typedAliases.includes(row.alias)}
                 <select
                   aria-label={plans.modelForAliasLabel(row.displayAlias)}
+                  data-focus-part="value"
+                  data-focus-home
                   on:change={(event) => chooseValue(row.alias, event.currentTarget.value)}
                 >
                   {#each listedChoices as choice (choice.id)}
@@ -242,6 +194,10 @@
                 <input
                   value={row.value}
                   aria-label={plans.modelForAliasLabel(row.displayAlias)}
+                  aria-describedby={isSaving ? savingId : undefined}
+                  readonly={isSaving}
+                  data-focus-part="value"
+                  data-focus-home
                   spellcheck="false"
                   on:input={(event) => editValue(row.alias, event.currentTarget.value)}
                 />
@@ -249,7 +205,12 @@
               <IconButton
                 class="model-aliases__icon"
                 label={plans.resetToShippedLabel}
-                disabledReason={row.edited ? undefined : plans.alreadyShippedValue}
+                data-focus-part="reset"
+                disabledReason={isSaving
+                  ? settings.saving
+                  : row.edited
+                    ? undefined
+                    : plans.alreadyShippedValue}
                 on:click={() => resetRow(row.alias)}
               >
                 <svg viewBox="0 0 24 24" aria-hidden="true"
@@ -267,51 +228,49 @@
   <div class="model-aliases__actions">
     <button
       type="button"
-      class="btn btn-secondary"
-      aria-disabled={dirty ? undefined : 'true'}
-      aria-describedby={dirty ? undefined : DISCARD_BLOCK_ID}
-      use:tooltip={dirty
-        ? undefined
-        : { text: settings.noChangesToDiscard, announcedElsewhere: true }}
-      on:click={discard}>{plans.discardModelAliasesButton}</button
+      class="btn btn-primary"
+      aria-disabled={saveBlock === null ? undefined : 'true'}
+      aria-describedby={saveBlock === null ? undefined : isSaving ? savingId : saveBlockId}
+      use:tooltip={saveBlock === null ? undefined : { text: saveBlock, announcedElsewhere: true }}
+      on:click={() => onSave(profileId, aliasesToSave(rows))}>{plans.saveModelAliasesButton}</button
     >
     <button
       type="button"
-      class="btn btn-primary"
-      aria-disabled={dirty ? undefined : 'true'}
-      aria-describedby={dirty ? undefined : SAVE_BLOCK_ID}
-      use:tooltip={dirty ? undefined : { text: settings.noChangesToSave, announcedElsewhere: true }}
-      on:click={save}>{plans.saveModelAliasesButton}</button
+      class="btn btn-secondary"
+      aria-disabled={discardBlock === null ? undefined : 'true'}
+      aria-describedby={discardBlock === null ? undefined : isSaving ? savingId : discardBlockId}
+      use:tooltip={discardBlock === null
+        ? undefined
+        : { text: discardBlock, announcedElsewhere: true }}
+      on:click={discard}>{plans.discardModelAliasesButton}</button
     >
-    {#if !dirty}
-      <span id={DISCARD_BLOCK_ID} hidden>{settings.noChangesToDiscard}</span>
-      <span id={SAVE_BLOCK_ID} hidden>{settings.noChangesToSave}</span>
+    {#if isSaving}
+      <span id={savingId} class="model-aliases__why">{settings.saving}</span>
+    {:else if !dirty}
+      <span id={saveBlockId} hidden>{settings.noChangesToSave}</span>
+      <span id={discardBlockId} hidden>{settings.noChangesToDiscard}</span>
     {/if}
   </div>
-</div>
+</section>
 
 <style>
   .model-aliases {
     display: flex;
     flex-direction: column;
     gap: var(--space-sm);
-    min-height: 0;
-    flex: 1 1 auto;
-    overflow-y: auto;
+    min-width: 0;
   }
 
-  .model-aliases__picker {
-    display: flex;
-    gap: var(--space-sm);
-    align-items: center;
-  }
-
-  .model-aliases__picker-label {
+  .model-aliases__heading {
+    margin: 0;
     font-size: var(--font-size-xs);
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
     color: var(--color-text-secondary);
   }
 
-  .model-aliases__source {
+  .model-aliases__status {
     display: flex;
     flex-wrap: wrap;
     gap: var(--space-sm);
@@ -321,20 +280,14 @@
     color: var(--color-text-secondary);
   }
 
-  .model-aliases__source code {
+  .model-aliases__status code {
     font-family: var(--font-mono);
     color: var(--color-text-primary);
   }
 
   .model-aliases__failure {
-    display: flex;
-    gap: var(--space-sm);
-    align-items: center;
-    margin: 0;
-    padding: var(--space-xs) var(--space-sm);
+    padding-left: var(--space-sm);
     border-left: 3px solid var(--color-warning);
-    border-radius: var(--radius-sm);
-    font-size: var(--font-size-xs);
     color: var(--color-text-primary);
   }
 
@@ -369,7 +322,6 @@
 
   .model-aliases__table {
     width: 100%;
-    min-width: 560px;
     border-collapse: collapse;
     font-size: var(--font-size-xs);
   }
@@ -412,7 +364,7 @@
 
   .model-aliases__value select,
   .model-aliases__value input {
-    flex: 1 1 200px;
+    flex: 1 1 160px;
     min-width: 0;
   }
 
@@ -425,6 +377,11 @@
   .model-aliases__actions {
     display: flex;
     gap: var(--space-sm);
-    justify-content: flex-end;
+    align-items: center;
+  }
+
+  .model-aliases__why {
+    font-size: var(--font-size-xs);
+    color: var(--fg-muted);
   }
 </style>

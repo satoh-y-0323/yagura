@@ -4,7 +4,14 @@
  */
 import { describe, it, expect } from 'vitest';
 
-import { profileSettingsRows, rolesUsingProfile } from './profile-settings-model';
+import {
+  beginProfileSave,
+  endProfileSave,
+  isProfileSaving,
+  noProfileSaves,
+  profileSettingsRows,
+  rolesUsingProfile,
+} from './profile-settings-model';
 import type { ProfileOption } from '../components/add-window-dialog-types';
 import type { RoleInfo } from '../ipc/plan-boundary';
 import type { ProfileGuidance, ProfileLimit } from '../ipc/session-client';
@@ -289,5 +296,42 @@ describe('profileSettingsRows: what a ready profile cannot do here', () => {
     const [row] = profileSettingsRows([option()], ROLES);
 
     expect(row?.limitNote).toBeNull();
+  });
+});
+
+describe('profile saves in flight', () => {
+  it('marks no profile as saving before any save starts', () => {
+    expect(isProfileSaving(noProfileSaves, 'codex-cli')).toBe(false);
+  });
+
+  it('keeps a profile saving while another profile starts saving', () => {
+    const saving = beginProfileSave(beginProfileSave(noProfileSaves, 'a'), 'b');
+
+    expect(isProfileSaving(saving, 'a')).toBe(true);
+    expect(isProfileSaving(saving, 'b')).toBe(true);
+    expect(isProfileSaving(saving, 'c')).toBe(false);
+  });
+
+  it('keeps a profile saving when a save started after it finishes first', () => {
+    const both = beginProfileSave(beginProfileSave(noProfileSaves, 'a'), 'b');
+    const saving = endProfileSave(both, 'b');
+
+    expect(isProfileSaving(saving, 'a')).toBe(true);
+    expect(isProfileSaving(saving, 'b')).toBe(false);
+  });
+
+  it('keeps a profile saving until every save started for it has finished', () => {
+    const twice = beginProfileSave(beginProfileSave(noProfileSaves, 'a'), 'a');
+    const once = endProfileSave(twice, 'a');
+
+    expect(isProfileSaving(once, 'a')).toBe(true);
+    expect(isProfileSaving(endProfileSave(once, 'a'), 'a')).toBe(false);
+  });
+
+  it('leaves a saving profile alone when a profile that was not saving finishes', () => {
+    const saving = endProfileSave(beginProfileSave(noProfileSaves, 'a'), 'b');
+
+    expect(isProfileSaving(saving, 'a')).toBe(true);
+    expect(isProfileSaving(saving, 'b')).toBe(false);
   });
 });

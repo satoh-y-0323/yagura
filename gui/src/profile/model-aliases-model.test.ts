@@ -1,5 +1,5 @@
 /**
- * Pure-function contract for the Models tab: which profiles offer an editor,
+ * Pure-function contract for a profile's Model aliases in Settings: which profiles offer an editor,
  * the rows it builds from a profile's current / shipped aliases and the
  * fetched choices, the edited / dirty / reset arithmetic, the request-id
  * bookkeeping a fetch races against a stale push, and the "adopt the shipped

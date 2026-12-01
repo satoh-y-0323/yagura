@@ -1,3 +1,7 @@
+<script context="module" lang="ts">
+  let instanceCount = 0;
+</script>
+
 <script lang="ts">
   /**
    * The Profiles section of the Settings page: renders the rows
@@ -7,13 +11,17 @@
    */
   import type { ProfileOption } from './add-window-dialog-types';
   import type { UiText } from '../display/ui-text';
+  import type { LaunchOptionAlias, ShippedModelProfiles } from '../ipc/model-boundary';
   import type { RoleInfo } from '../ipc/plan-boundary';
+  import type { ModelChoicesEntry } from '../profile/model-aliases-model';
   import GuidanceCopyRows from './GuidanceCopyRows.svelte';
   import ProfileDetailView from './ProfileDetailView.svelte';
   import SettingsSwitch from './SettingsSwitch.svelte';
   import type { ProfileDetailActions, ProfileDetailsState } from '../settings/profile-detail-model';
   import {
+    isProfileSaving,
     profileSettingsRows,
+    type ProfileSaves,
     type ProfileSwitchTarget,
   } from '../settings/profile-settings-model';
   import { settings } from '../ui-messages';
@@ -23,11 +31,21 @@
 
   export let profileOptions: readonly ProfileOption[];
   export let roles: readonly RoleInfo[];
-  export let savingProfileId: string | null;
+  /** The profiles whose switch is being saved. */
+  export let profileSaves: ProfileSaves;
   export let updateFailure: UiText | null;
   export let onSetEnabled: (profile: ProfileSwitchTarget, enabled: boolean) => void;
   export let details: ProfileDetailsState;
   export let detailActions: ProfileDetailActions;
+  export let shippedModels: ShippedModelProfiles;
+  export let modelChoices: ReadonlyMap<string, ModelChoicesEntry>;
+  /** The profiles whose model aliases are being saved. */
+  export let modelAliasSaves: ProfileSaves;
+  export let onSelectModelProfile: (profile: string) => void;
+  export let onRefreshModelChoices: (profile: string) => void;
+  export let onSaveModelAliases: (profile: string, aliases: LaunchOptionAlias[]) => void;
+
+  const idPrefix = `profile-settings-${++instanceCount}`;
 
   // The shell opens a row's details to point at it, so that row is brought into view.
   function revealWhenOpen(node: HTMLElement, isOpen: boolean): { update: (next: boolean) => void } {
@@ -47,7 +65,9 @@
     <p class="profile-settings__failure">{updateFailure}</p>
   {/if}
   <div class="profile-settings__list">
-    {#each profileSettingsRows(profileOptions, roles) as row (row.id)}
+    {#each profileSettingsRows(profileOptions, roles) as row, index (row.id)}
+      {@const isSaving = isProfileSaving(profileSaves, row.id)}
+      {@const savingId = `${idPrefix}-${index}-saving`}
       <div
         class="profile-settings__row"
         class:profile-settings__row--off={!row.enabled}
@@ -78,9 +98,12 @@
             label={settings.profileSwitchLabel(row.displayName)}
             data-focus-part="enabled"
             text={row.enabled ? settings.profileEnabled : settings.profileDisabled}
-            unavailableReason={savingProfileId === row.id ? settings.saving : null}
+            unavailableReasonId={isSaving ? savingId : null}
             onToggle={() => onSetEnabled(row, !row.enabled)}
           />
+          {#if isSaving}
+            <span id={savingId} class="profile-settings__saving">{settings.saving}</span>
+          {/if}
         </div>
         <div class="profile-settings__command">{row.commandLine}</div>
         <div class="profile-settings__status">
@@ -139,6 +162,8 @@
         {/if}
         {#if details.openId === row.id}
           <ProfileDetailView
+            profileId={row.id}
+            {profileOptions}
             detail={details.detail}
             failure={details.failure}
             platformName={details.platformName}
@@ -146,7 +171,13 @@
             commandFailure={details.commandFailure}
             onSaveCommand={(argv: string[]) => detailActions.onSaveCommand(row.id, argv)}
             onResetCommand={() => detailActions.onResetCommand(row.id)}
-            onOpenModels={() => detailActions.onOpenModels(row.id)}
+            onRetry={() => detailActions.onRetryDetail(row.id)}
+            {shippedModels}
+            {modelChoices}
+            isSavingModelAliases={isProfileSaving(modelAliasSaves, row.id)}
+            {onSelectModelProfile}
+            {onRefreshModelChoices}
+            {onSaveModelAliases}
           />
         {/if}
       </div>
@@ -243,6 +274,11 @@
     padding: 0;
     color: var(--accent);
     cursor: pointer;
+  }
+
+  .profile-settings__saving {
+    font-size: var(--font-size-xs);
+    color: var(--fg-muted);
   }
 
   .profile-settings__command {

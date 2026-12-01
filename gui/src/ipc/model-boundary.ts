@@ -79,7 +79,7 @@ export interface ShippedModelProfile {
   aliases: LaunchOptionAlias[];
 }
 
-/** The shipped aliases of each profile the Models tab has read, keyed by profile id. */
+/** The shipped aliases of each profile whose Model aliases Settings has read, keyed by profile id. */
 export type ShippedModelProfiles = Record<string, ShippedModelProfile>;
 
 /**

@@ -1,5 +1,5 @@
 /**
- * Pure decisions behind a profile's details in the Profiles tab: which
+ * Pure decisions behind a profile's details in the Profiles section: which
  * section each value belongs to, how it reads, and whether an edited command
  * may be saved. No IPC, no DOM.
  */
@@ -26,17 +26,24 @@ export interface DetailRow {
   changed: boolean;
 }
 
-/** The details split into the sections the tab shows. */
+/** The details split into the sections the details show. */
 export interface DetailSections {
   /** What the window is opened with, besides the command. */
   launch: DetailRow[];
-  /** Launch option aliases, edited in Plans → Models. */
-  aliases: DetailRow[];
+  /**
+   * The aliases of launch options other than `model`: the details' Model
+   * aliases editor shows and edits the `model` ones, so only these are listed
+   * among the values.
+   */
+  otherAliases: DetailRow[];
   /** Environment variables, shown hidden until asked for. */
   environment: DetailRow[];
   /** What yagura hands the CLI, one line per table. */
   provided: DetailRow[];
 }
+
+/** The launch option whose aliases the Model aliases editor edits. */
+const EDITED_ALIAS_TABLE = 'model';
 
 /** Top-level keys shown elsewhere in the row: the switch and the command editor. */
 const SHOWN_ELSEWHERE = new Set(['schema', 'enabled', 'command']);
@@ -95,7 +102,12 @@ function providedTable(top: string, second: string | undefined): string | null {
  * order. A `provided` table is one line, changed when any value under it is.
  */
 export function detailSections(detail: ProfileDetail): DetailSections {
-  const sections: DetailSections = { launch: [], aliases: [], environment: [], provided: [] };
+  const sections: DetailSections = {
+    launch: [],
+    otherAliases: [],
+    environment: [],
+    provided: [],
+  };
   const provided = new Map<string, DetailRow>();
   for (const entry of detail.entries) {
     const [top, second, third] = entry.path;
@@ -121,7 +133,9 @@ export function detailSections(detail: ProfileDetail): DetailSections {
     } else if (top === 'env' && second !== undefined) {
       sections.environment.push(row(second, entry));
     } else if (second === 'aliases' && third !== undefined) {
-      sections.aliases.push(row(`${top} ${third}`, entry));
+      if (top !== EDITED_ALIAS_TABLE) {
+        sections.otherAliases.push(row(`${top} ${third}`, entry));
+      }
     } else {
       sections.launch.push(row(entry.path.join('.'), entry));
     }
@@ -144,7 +158,7 @@ export function canSaveCommand(edited: readonly string[], saved: readonly string
   );
 }
 
-/** What the Profiles tab needs to show one opened profile's details. */
+/** What the Profiles section needs to show one opened profile's details. */
 export interface ProfileDetailsState {
   /** The profile whose details are open, or null. */
   openId: string | null;
@@ -160,12 +174,13 @@ export interface ProfileDetailsState {
   platformName: UiText;
 }
 
-/** What the Profiles tab reports back about details. */
+/** What the Profiles section reports back about details. */
 export interface ProfileDetailActions {
   onToggle: (id: string) => void;
   onSaveCommand: (id: string, argv: string[]) => void;
   onResetCommand: (id: string) => void;
-  onOpenModels: (id: string) => void;
+  /** Reads the open profile's details again after a read failed. */
+  onRetryDetail: (id: string) => void;
   /** Puts `text` (a command or a page a row shows) on the clipboard. */
   onCopyText: (text: string) => void;
 }

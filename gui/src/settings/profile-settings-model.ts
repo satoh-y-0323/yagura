@@ -1,5 +1,5 @@
 /**
- * Pure decisions behind the Settings panel's Profiles tab. No IPC, no DOM:
+ * Pure decisions behind the Settings page's Profiles section. No IPC, no DOM:
  * the component renders these rows and hands the switch back to its caller.
  */
 import type { ProfileOption } from '../components/add-window-dialog-types';
@@ -104,4 +104,41 @@ export function profileSettingsRows(
     rolesUsing: profile.enabled ? [] : rolesUsingProfile(roles, profile.id),
     limitNote: limitNoteOf(profile),
   }));
+}
+
+/**
+ * The profiles whose switch is being saved, each with how many saves for it
+ * are in flight, so one profile's save finishing never clears another's.
+ */
+export type ProfileSaves = ReadonlyMap<string, number>;
+
+/** No profile is being saved. */
+export const noProfileSaves: ProfileSaves = new Map();
+
+/** `saves` with one more save in flight for `id`. */
+export function beginProfileSave(saves: ProfileSaves, id: string): ProfileSaves {
+  return new Map(saves).set(id, (saves.get(id) ?? 0) + 1);
+}
+
+/**
+ * `saves` with one save for `id` finished. `id` stops saving once every save
+ * started for it has finished; finishing one that was not saving changes nothing.
+ */
+export function endProfileSave(saves: ProfileSaves, id: string): ProfileSaves {
+  const count = saves.get(id);
+  if (count === undefined) {
+    return saves;
+  }
+  const next = new Map(saves);
+  if (count > 1) {
+    next.set(id, count - 1);
+  } else {
+    next.delete(id);
+  }
+  return next;
+}
+
+/** Whether a save for `id` is in flight. */
+export function isProfileSaving(saves: ProfileSaves, id: string): boolean {
+  return saves.has(id);
 }

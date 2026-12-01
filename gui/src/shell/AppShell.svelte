@@ -204,7 +204,14 @@
     type ProfileDetailActions,
     type ProfileDetailsState,
   } from '../settings/profile-detail-model';
-  import type { ProfileSwitchTarget } from '../settings/profile-settings-model';
+  import {
+    beginProfileSave,
+    endProfileSave,
+    isProfileSaving,
+    noProfileSaves,
+    type ProfileSaves,
+    type ProfileSwitchTarget,
+  } from '../settings/profile-settings-model';
   import type {
     McpRegistrationAction,
     McpRegistrationResultPayload,
@@ -676,11 +683,6 @@
   let retainedMarks: Readonly<Record<string, ReviewMark>> = {};
   $: if (!isPlansOpen) {
     retainedMarks = {};
-    // A request to show a profile lives as long as the panel it was made
-    // for: the panel's own record of having shown it goes when it closes.
-    requestedModelProfile = null;
-    modelChoices = new Map();
-    latestChoicesRequestIds.clear();
     openTicketNumber = null;
     openTicket = null;
   }
@@ -768,9 +770,9 @@
       }
     );
   }
-  // The profile currently being switched, `null` while none is in flight;
-  // handed to the Settings page so it can freeze the row being saved.
-  let savingProfileId: string | null = null;
+  // The profiles whose switch is being saved, so one profile's save finishing
+  // never shows another's as done.
+  let profileSaves: ProfileSaves = noProfileSaves;
   // Why the last switch was refused, `null` while none was, or once a later
   // switch or closing the panel supersedes it.
   let profileUpdateFailure: UiText | null = null;
@@ -780,11 +782,10 @@
   let profileDetail: ProfileDetail | null = null;
   let profileDetailFailure: UiText | null = null;
   // A command save belongs to the profile it was sent for, so another
-  // profile's details opened meanwhile never show its state.
-  let savingCommandProfileId: string | null = null;
+  // profile's details opened meanwhile never show its state, and its finishing
+  // never clears another profile's.
+  let commandSaves: ProfileSaves = noProfileSaves;
   let profileCommandFailure: { id: string; line: UiText } | null = null;
-  // A request to show one profile in the Plans panel's Models tab.
-  let requestedModelProfile: { id: string; seq: number } | null = null;
 
   // The Permissions section: the daemon's current settings, read again each
   // time the page opens; the one operation it can start (an auto-approve or
@@ -794,13 +795,16 @@
   let isApprovalSaving = false;
   let approvalSwitchFailure: UiText | null = null;
 
-  // The Models tab. The model lists are read once per profile while the panel
-  // is open and forgotten when it closes; each request's id is recorded as the
-  // profile's latest before the request is sent, so a push that overtakes the
+  // Each profile's Model aliases in the Settings page. They live here, not in
+  // the page, so an answer still lands after the page closed and opened again.
+  // The model lists are read once per profile while the page is shown and
+  // forgotten when it closes; each request's id is recorded as the profile's
+  // latest before the request is sent, so a push that overtakes the
   // acknowledgement is still taken and an older one is not.
   let shippedModels: ShippedModelProfiles = {};
   let modelChoices: ReadonlyMap<string, ModelChoicesEntry> = new Map();
   const latestChoicesRequestIds = new Map<string, number>();
+  let modelAliasSaves: ProfileSaves = noProfileSaves;
   let lastChoicesRequestId = 0;
   // How soon an overdue check that found its timer early looks again.
   const OVERDUE_RECHECK_MS = 250;
@@ -826,7 +830,8 @@
     openId: openProfileDetailId,
     detail: profileDetail,
     failure: profileDetailFailure,
-    isSavingCommand: openProfileDetailId !== null && savingCommandProfileId === openProfileDetailId,
+    isSavingCommand:
+      openProfileDetailId !== null && isProfileSaving(commandSaves, openProfileDetailId),
     commandFailure:
       profileCommandFailure !== null && profileCommandFailure.id === openProfileDetailId
         ? profileCommandFailure.line
@@ -1431,6 +1436,8 @@
     profileDetail = null;
     profileDetailFailure = null;
     profileCommandFailure = null;
+    modelChoices = new Map();
+    latestChoicesRequestIds.clear();
   }
 
   /** The window this machine currently shows the app in, for fitting the Plans panel inside it. */
@@ -1618,7 +1625,7 @@
     profile: ProfileSwitchTarget,
     enabled: boolean
   ): Promise<void> {
-    savingProfileId = profile.id;
+    profileSaves = beginProfileSave(profileSaves, profile.id);
     profileUpdateFailure = null;
     try {
       await invokeSetProfileEnabled(profile.id, enabled);
@@ -1631,7 +1638,7 @@
         settings.profileUpdateFailed(profile.displayId, reason, !enabled)
       );
     } finally {
-      savingProfileId = null;
+      profileSaves = endProfileSave(profileSaves, profile.id);
     }
   }
 
@@ -1818,14 +1825,16 @@
   }
 
   async function saveModelAliases(profile: string, aliases: LaunchOptionAlias[]): Promise<void> {
+    modelAliasSaves = beginProfileSave(modelAliasSaves, profile);
     try {
       await invokeSaveModelAliases(profile, aliases);
+      // The editor takes the saved values from the profile list.
+      await loadProfiles();
     } catch (error) {
-      reportOperationFailure(nav.plans, error);
-      return;
+      reportOperationFailure(settings.profileAliasesHeading, error);
+    } finally {
+      modelAliasSaves = endProfileSave(modelAliasSaves, profile);
     }
-    // The editor takes the saved values from the profile list.
-    await loadProfiles();
   }
 
   /** Reads the open profile's details, dropping an answer for one since closed. */
@@ -1861,7 +1870,7 @@
    * shows what the daemon now uses.
    */
   async function saveProfileCommand(id: string, argv: string[] | null): Promise<void> {
-    savingCommandProfileId = id;
+    commandSaves = beginProfileSave(commandSaves, id);
     profileCommandFailure = null;
     try {
       await invokeSetProfileCommand(id, argv);
@@ -1873,20 +1882,9 @@
         ),
       };
     } finally {
-      savingCommandProfileId = null;
+      commandSaves = endProfileSave(commandSaves, id);
     }
     await Promise.all([loadProfiles(), loadProfileDetail(id)]);
-  }
-
-  /** Takes the user from a profile's details to its aliases in Plans > Models. */
-  async function openModelsFor(id: string): Promise<void> {
-    // The two panels share a layer, so Settings left open would cover Plans.
-    closeSettings();
-    if (!isPlansOpen) {
-      await togglePlans();
-    }
-    selectPlansTab('models');
-    requestedModelProfile = { id, seq: (requestedModelProfile?.seq ?? 0) + 1 };
   }
 
   /**
@@ -2059,7 +2057,7 @@
     onToggle: toggleProfileDetail,
     onSaveCommand: (id, argv) => void saveProfileCommand(id, argv),
     onResetCommand: (id) => void saveProfileCommand(id, null),
-    onOpenModels: (id) => void openModelsFor(id),
+    onRetryDetail: (id) => void loadProfileDetail(id),
     onCopyText: (text) => void copyText(text),
   };
 
@@ -4568,11 +4566,18 @@
           onCopyText={(text: string) => void copyText(text)}
           {profileOptions}
           {roles}
-          {savingProfileId}
+          {profileSaves}
           updateFailure={profileUpdateFailure}
           onSetProfileEnabled={handleSetProfileEnabled}
           {profileDetails}
           {profileDetailActions}
+          {shippedModels}
+          {modelChoices}
+          {modelAliasSaves}
+          onSelectModelProfile={selectModelProfile}
+          onRefreshModelChoices={refreshModelChoices}
+          onSaveModelAliases={(profile: string, aliases: LaunchOptionAlias[]) =>
+            void saveModelAliases(profile, aliases)}
           {approvalSettings}
           {approvalNotice}
           {isApprovalReadOnly}
@@ -4666,13 +4671,6 @@
     onCloseTicket={closeTicket}
     onOpenTicketPlan={openTicketPlan}
     profileOptions={offeredProfileOptions}
-    {shippedModels}
-    {requestedModelProfile}
-    {modelChoices}
-    onSelectModelProfile={selectModelProfile}
-    onRefreshModelChoices={refreshModelChoices}
-    onSaveModelAliases={(profile: string, aliases: LaunchOptionAlias[]) =>
-      void saveModelAliases(profile, aliases)}
     size={plansPanelSize}
     maxSize={panelMax}
     onResize={handlePlansPanelResize}

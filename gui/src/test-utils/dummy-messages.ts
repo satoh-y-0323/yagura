@@ -37,6 +37,7 @@ export const dummyMessages = {
     // The manual reconnect trigger on the recovery notice.
     reconnect: 'DUMMY_reconnect',
     howToInstall: 'DUMMY_howToInstall',
+    retry: 'DUMMY_retry',
   },
   dialogs: {
     closeWindowConfirmTitle: (name) => `DUMMY_closeWindowConfirmTitle(${name})`,
@@ -410,9 +411,10 @@ export const dummyMessages = {
     noChangesToDiscard: 'DUMMY_settings_noChangesToDiscard',
     argumentEmpty: 'DUMMY_settings_argumentEmpty',
     profileResetCommand: (shipped) => `DUMMY_settings_profileResetCommand(${shipped})`,
+    alreadyShippedCommand: 'DUMMY_settings_alreadyShippedCommand',
     profileCommandFailed: (reason) => `DUMMY_settings_profileCommandFailed(${reason})`,
     profileAliasesHeading: 'DUMMY_settings_profileAliasesHeading',
-    profileEditInModels: 'DUMMY_settings_profileEditInModels',
+    profileOtherAliasesHeading: 'DUMMY_settings_profileOtherAliasesHeading',
     profileLaunchHeading: 'DUMMY_settings_profileLaunchHeading',
     profileEnvironmentHeading: 'DUMMY_settings_profileEnvironmentHeading',
     profileShowValues: 'DUMMY_settings_profileShowValues',
@@ -755,8 +757,6 @@ export const dummyMessages = {
       `DUMMY_plans_roleLaunchLimited(${profile},${guidance ?? ''})`,
     taskOpenLimited: (profile, guidance) =>
       `DUMMY_plans_taskOpenLimited(${profile},${guidance ?? ''})`,
-    modelsTab: 'DUMMY_plans_modelsTab',
-    modelsProfileLabel: 'DUMMY_plans_modelsProfileLabel',
     modelAliasColumn: 'DUMMY_plans_modelAliasColumn',
     modelValueColumn: 'DUMMY_plans_modelValueColumn',
     modelShippedColumn: 'DUMMY_plans_modelShippedColumn',
@@ -771,7 +771,8 @@ export const dummyMessages = {
     modelEditedMark: 'DUMMY_plans_modelEditedMark',
     saveModelAliasesButton: 'DUMMY_plans_saveModelAliasesButton',
     discardModelAliasesButton: 'DUMMY_plans_discardModelAliasesButton',
-    refreshModelChoicesLabel: 'DUMMY_plans_refreshModelChoicesLabel',
+    refreshModelChoices: 'DUMMY_plans_refreshModelChoices',
+    refreshingModelChoices: 'DUMMY_plans_refreshingModelChoices',
     resetToShippedLabel: 'DUMMY_plans_resetToShippedLabel',
     alreadyShippedValue: 'DUMMY_plans_alreadyShippedValue',
     modelForAliasLabel: (alias) => `DUMMY_plans_modelForAliasLabel(${alias})`,

@@ -120,7 +120,8 @@ const NO_TITLE_ATTRIBUTE = [
 ];
 
 // `disabled` drops the focus of a control the moment it cannot act, and its reason with it.
-// Only an `option` and a radio keep it: the browser skips those within their group.
+// Only an `option` and a radio keep it: the browser skips those within their group. A select
+// stays pressable while a save is in flight, and the change it makes is taken as an edit.
 const NO_DISABLED_CONTROL_MESSAGE =
   'A control that cannot act keeps its focus: use aria-disabled and tie its reason with aria-describedby, not disabled.';
 const DISABLED_ATTRIBUTE =
@@ -128,7 +129,7 @@ const DISABLED_ATTRIBUTE =
 const RADIO_TYPE = "SvelteAttribute[key.name='type'][value.0.value='radio']";
 const NO_DISABLED_CONTROL = [
   {
-    selector: `SvelteStartTag[parent.kind='html'][parent.name.name=/^(button|fieldset|textarea)$/] > ${DISABLED_ATTRIBUTE}`,
+    selector: `SvelteStartTag[parent.kind='html'][parent.name.name=/^(button|fieldset|select|textarea)$/] > ${DISABLED_ATTRIBUTE}`,
     message: NO_DISABLED_CONTROL_MESSAGE,
   },
   {

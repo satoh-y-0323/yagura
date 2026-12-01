@@ -1,7 +1,6 @@
 <script lang="ts">
   /**
-   * The plans panel: a floating panel with a Tickets, a Board, a Roles and a
-   * Models tab.
+   * The plans panel: a floating panel with a Tickets, a Board and a Roles tab.
    *
    * It owns no IPC and no store: the shell holds the plan ledger and ticket
    * state, the active tab included, and hands them in; every change goes back
@@ -11,7 +10,6 @@
 
   import Icon from './Icon.svelte';
   import IconButton from './IconButton.svelte';
-  import ModelAliasesEditor from './ModelAliasesEditor.svelte';
   import PlansAttentionMark from './PlansAttentionMark.svelte';
   import PlanBoard from './PlanBoard.svelte';
   import RolesEditor from './RolesEditor.svelte';
@@ -28,7 +26,6 @@
 
   type BoardProps = ComponentProps<typeof PlanBoard>;
   type EditorProps = ComponentProps<typeof RolesEditor>;
-  type ModelEditorProps = ComponentProps<typeof ModelAliasesEditor>;
   type TicketBoardProps = ComponentProps<typeof TicketBoard>;
   type TicketDetailProps = ComponentProps<typeof TicketDetail>;
 
@@ -65,12 +62,6 @@
   export let onCloseTicket: TicketDetailProps['onBack'];
   export let onOpenTicketPlan: TicketDetailProps['onOpenPlan'];
   export let profileOptions: BoardProps['profileOptions'];
-  export let shippedModels: ModelEditorProps['shipped'];
-  export let modelChoices: ModelEditorProps['choices'];
-  export let onSelectModelProfile: ModelEditorProps['onSelectProfile'];
-  export let onRefreshModelChoices: ModelEditorProps['onRefreshChoices'];
-  export let onSaveModelAliases: ModelEditorProps['onSave'];
-  export let requestedModelProfile: { id: string; seq: number } | null = null;
   export let size: PanelSize;
   export let maxSize: PanelSize;
   export let onResize: (size: PanelSize) => void;
@@ -79,7 +70,6 @@
     { tab: 'tickets', label: plans.ticketsTab },
     { tab: 'board', label: plans.boardTab },
     { tab: 'roles', label: plans.rolesTab },
-    { tab: 'models', label: plans.modelsTab },
   ];
 
   provideFocusRoot();
@@ -156,16 +146,6 @@
       />
     {:else if activeTab === 'roles'}
       <RolesEditor {roles} {defaultRole} onSave={onSaveRoles} {profileOptions} />
-    {:else if activeTab === 'models'}
-      <ModelAliasesEditor
-        {profileOptions}
-        shipped={shippedModels}
-        choices={modelChoices}
-        onSelectProfile={onSelectModelProfile}
-        onRefreshChoices={onRefreshModelChoices}
-        onSave={onSaveModelAliases}
-        requestedProfile={requestedModelProfile}
-      />
     {/if}
   </div>
 </section>

@@ -15,7 +15,7 @@ import type {
 } from '../ipc/ticket-boundary';
 
 /** The tabs of the plans panel, in the order they are shown. */
-export type PlansTab = 'tickets' | 'board' | 'roles' | 'models';
+export type PlansTab = 'tickets' | 'board' | 'roles';
 
 /** Whether the plans panel is open, and which tab it shows. */
 export interface PlansPanelView {
