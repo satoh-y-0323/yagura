@@ -20,7 +20,9 @@
    * Choosing a usable item gives focus back to `keepOpenWithin`, runs the item's
    * handler, then calls `onClose('choose')`, so callers neither close nor return
    * focus themselves. That order relies on items using an element listener
-   * (`on:click`) that lets the click bubble.
+   * (`on:click`) that lets the click bubble. Whether the item was usable is
+   * judged before its handler runs, so a handler that makes its own item
+   * unavailable (such as one that starts sending) still closes the menu.
    */
   import { afterUpdate, tick } from 'svelte';
 
@@ -49,6 +51,8 @@
   let menuElement: HTMLDivElement | undefined;
   let menuPosition = { left: 0, top: 0 };
   let isPlaced = false;
+  /** The click that chose a usable item, recorded when it entered the menu. */
+  let chosenClick: MouseEvent | null = null;
 
   $: if (!isOpen) {
     isPlaced = false;
@@ -146,13 +150,17 @@
   // Capture runs before the item's handler, so an action that opens a dialog
   // records the opener as where focus returns, not the closing menu.
   function handleItemClickCapture(event: MouseEvent): void {
-    if (chosenItem(event) !== null) {
+    chosenClick = chosenItem(event) === null ? null : event;
+    if (chosenClick !== null) {
       keepOpenWithin?.focus();
     }
   }
 
+  // Not judged again here: the item's handler may already have made the item unavailable.
   function handleItemClick(event: MouseEvent): void {
-    if (chosenItem(event) !== null) {
+    const isChosen = event === chosenClick;
+    chosenClick = null;
+    if (isChosen) {
       onClose('choose');
     }
   }
