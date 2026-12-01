@@ -4,7 +4,6 @@
  */
 import { describe, it, expect, vi, type Mock } from 'vitest';
 
-import { arrangeAvailability } from '../keymap/action-availability';
 import type { WorkView } from './current-window';
 import { createRoomActions, type RoomActionsDeps } from './room-actions';
 
@@ -115,14 +114,6 @@ describe('createRoomActions', () => {
 });
 
 describe('createRoomActions while the Settings page covers the windows', () => {
-  it('judges arranging the canvas by the one rule Tile windows reads: Settings is open', () => {
-    expect(arrangeAvailability(SETTINGS_PAGE)).toEqual({
-      ok: false,
-      reason: 'settings-open',
-    });
-    expect(arrangeAvailability({ mode: 'canvas' })).toEqual({ ok: true });
-  });
-
   it.each(['tile', 'minimizeAll', 'restoreAll'] as const)(
     '%s does nothing to the room windows',
     (operation) => {

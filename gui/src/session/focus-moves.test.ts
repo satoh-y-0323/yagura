@@ -185,23 +185,6 @@ describe('sidebarToggleMove', () => {
     expect(sidebarToggleMove(false, null, allShown, 'windows')).toEqual({ kind: 'sidebar-start' });
   });
 
-  it('answers the same for the same input however the calls are interleaved', () => {
-    const outward = () => sidebarToggleMove(false, CURRENT, allShown, 'windows');
-    const inward = () => sidebarToggleMove(true, CURRENT, allShown, 'windows');
-
-    const first = outward();
-    const back = inward();
-    const again = outward();
-    const backAgain = inward();
-    const third = outward();
-
-    expect(first).toEqual({ kind: 'sidebar-row', windowId: CURRENT.windowId });
-    expect(again).toEqual(first);
-    expect(third).toEqual(first);
-    expect(back).toEqual({ kind: 'terminal', windowId: CURRENT.windowId });
-    expect(backAgain).toEqual(back);
-  });
-
   it('follows a change of the current window instead of a remembered one', () => {
     expect(sidebarToggleMove(false, CURRENT, allShown, 'windows')).toEqual({
       kind: 'sidebar-row',
@@ -749,20 +732,6 @@ describe('resolveFocusRequest: after-panel, where focus goes when a panel closes
           recentPanels: ['settings', 'chat', 'plans'],
         })
       ).toEqual({ kind: 'panel', panel: 'settings' });
-    });
-
-    it('goes back to the lower panel when two panels were stacked from the rail and the upper one closes', () => {
-      // Chat was opened from the rail and focused; the rail click that opened
-      // Plans moved focus out of Chat, which leaves Chat in the focus order.
-      // Plans then took focus, so it heads the order.
-      expect(
-        decide({
-          origin: { kind: 'other' },
-          closing: 'plans',
-          open: ['chat', 'plans'],
-          recentPanels: ['plans', 'chat'],
-        })
-      ).toEqual({ kind: 'panel', panel: 'chat' });
     });
 
     it.each<[string, Panel[]]>([

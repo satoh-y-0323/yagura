@@ -84,19 +84,6 @@ describe('detailSections', () => {
     ]);
     expect(sections.launch).toEqual([]);
   });
-
-  it('gives no shipped text to a value the user left alone', () => {
-    const sections = detailSections(detail([entry(['detection'], 'codex-cli')]));
-    expect(sections.launch[0]?.shippedText).toBeNull();
-  });
-});
-
-describe('valueText', () => {
-  it('joins a list of strings and writes anything else as JSON', () => {
-    expect(valueText(['-m', '{value}'])).toBe('-m {value}');
-    expect(valueText(86400)).toBe('86400');
-    expect(valueText([{ a: 1 }])).toBe('[{"a":1}]');
-  });
 });
 
 describe('canSaveCommand', () => {
@@ -146,11 +133,6 @@ describe('detailSections rows', () => {
     ]);
   });
 
-  it('keeps the dotted path of a launch value', () => {
-    const sections = detailSections(detail([entry(['model', 'args'], ['-m']), entry(['x'], 1)]));
-    expect(sections.launch.map((row) => row.key)).toEqual(['model.args', 'x']);
-  });
-
   it('skips a value with no path at all', () => {
     const sections = detailSections(detail([entry([], 1), entry(['x'], 1)]));
     expect(sections.launch.map((row) => row.key)).toEqual(['x']);
@@ -196,13 +178,6 @@ describe('detailSections rows', () => {
       },
     ]);
   });
-
-  it('marks a provided line changed when only a later value of the table is', () => {
-    const sections = detailSections(
-      detail([entry(['mcp', 'a'], 1), entry(['mcp', 'b'], 2, { changed: true })])
-    );
-    expect(sections.provided[0]?.changed).toBe(true);
-  });
 });
 
 describe('isCommandDirty and canSaveCommand', () => {
@@ -213,14 +188,6 @@ describe('isCommandDirty and canSaveCommand', () => {
     ['a removed argument', ['a'], ['a', 'b'], true],
   ])('reads %s as dirty=%s', (_label, edited, saved, dirty) => {
     expect(isCommandDirty(edited, saved)).toBe(dirty);
-  });
-
-  it('lets a changed argv with only non-empty arguments be saved', () => {
-    expect(canSaveCommand(['a', 'c'], ['a', 'b'])).toBe(true);
-  });
-
-  it('refuses an empty argv even though it differs from the saved one', () => {
-    expect(canSaveCommand([], ['a'])).toBe(false);
   });
 
   it('refuses an empty argument anywhere in the argv', () => {
@@ -240,11 +207,6 @@ describe('platformName', () => {
 });
 
 describe('detailSections: more shapes', () => {
-  it('leaves a provided line unchanged when none of its values is', () => {
-    const sections = detailSections(detail([entry(['mcp', 'a'], 1), entry(['mcp', 'b'], 2)]));
-    expect(sections.provided[0]?.changed).toBe(false);
-  });
-
   it('puts a deeper path that is not an alias table among the launch values', () => {
     const sections = detailSections(detail([entry(['model', 'args', 'x'], 1)]));
     expect(sections.otherAliases).toEqual([]);

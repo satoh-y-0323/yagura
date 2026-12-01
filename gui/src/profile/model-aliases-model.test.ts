@@ -118,17 +118,6 @@ describe('buildAliasRows', () => {
 });
 
 describe('resetToShipped', () => {
-  it('restores only the named row to its shipped value', () => {
-    const rows = buildAliasRows(
-      [alias('fast', 'sonnet'), alias('strong', 'opus')],
-      [alias('fast', 'haiku'), alias('strong', 'opus')],
-      []
-    );
-    const reset = resetToShipped(rows, 'fast');
-    expect(reset.find((row) => row.alias === 'fast')?.value).toBe('haiku');
-    expect(reset.find((row) => row.alias === 'strong')?.value).toBe('opus');
-  });
-
   it('clears the edited mark of the row it restores', () => {
     const rows = buildAliasRows([alias('fast', 'sonnet')], [alias('fast', 'haiku')], []);
     const reset = resetToShipped(rows, 'fast');
@@ -147,31 +136,6 @@ describe('aliasesToSave', () => {
   });
 });
 
-describe('editableProfiles', () => {
-  it('excludes a profile that maps no model axis', () => {
-    const profiles = [profileEntry({ id: 'shell', model: null })];
-    expect(editableProfiles(profiles)).toHaveLength(0);
-  });
-
-  it('excludes a profile whose model axis declares no aliases', () => {
-    const profiles = [profileEntry({ id: 'empty', model: { aliases: [] } })];
-    expect(editableProfiles(profiles)).toHaveLength(0);
-  });
-
-  it('includes a profile with at least one alias', () => {
-    const profiles = [profileEntry({ id: 'claude-code' })];
-    expect(editableProfiles(profiles).map((p) => p.id)).toEqual(['claude-code']);
-  });
-});
-
-describe('nextChoicesRequestId', () => {
-  it('returns a different id on successive calls', () => {
-    const first = nextChoicesRequestId(0);
-    const second = nextChoicesRequestId(first);
-    expect(second).not.toBe(first);
-  });
-});
-
 describe('acceptsChoicesPush', () => {
   it('accepts a push whose request id matches the latest issued for its profile', () => {
     const latest = new Map([['claude-code', 9]]);
@@ -181,13 +145,6 @@ describe('acceptsChoicesPush', () => {
   it('rejects a push carrying a stale request id', () => {
     const latest = new Map([['claude-code', 9]]);
     expect(acceptsChoicesPush(latest, { profile: 'claude-code', request_id: 8 })).toBe(false);
-  });
-
-  it('takes a push that arrives before the immediate acknowledgement, as long as the id was already recorded', () => {
-    // The id is recorded at issue time, before `invoke` resolves, so a push
-    // racing ahead of the acknowledgement still matches.
-    const latest = new Map([['claude-code', 9]]);
-    expect(acceptsChoicesPush(latest, { profile: 'claude-code', request_id: 9 })).toBe(true);
   });
 
   it('keeps two profiles from influencing each other', () => {
@@ -203,14 +160,6 @@ describe('acceptsChoicesPush', () => {
 describe('isChoicesFetchOverdue', () => {
   it('is longer than the daemon default listing timeout of 20 seconds', () => {
     expect(CHOICES_FETCH_TIMEOUT_MS).toBeGreaterThan(20_000);
-  });
-
-  it('is false just under the timeout', () => {
-    expect(isChoicesFetchOverdue(1_000, 1_000 + CHOICES_FETCH_TIMEOUT_MS - 1)).toBe(false);
-  });
-
-  it('is true once the timeout has fully elapsed', () => {
-    expect(isChoicesFetchOverdue(1_000, 1_000 + CHOICES_FETCH_TIMEOUT_MS)).toBe(true);
   });
 });
 

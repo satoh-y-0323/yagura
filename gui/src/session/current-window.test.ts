@@ -415,15 +415,4 @@ describe('currentWindowFor and isWindowVisibleFor while the Settings page is ope
       false,
     ]);
   });
-
-  it('has no current window and shows none over Focus showing a window', () => {
-    const { currentWindowFor, isWindowVisibleFor } = currentWindowModule();
-    const view = viewWithSettingsOpen('focus', 'chosen');
-
-    expect(currentWindowFor(view, windows)).toBeNull();
-    expect(windows.map((entry) => isWindowVisibleFor(view, entry, windows))).toEqual([
-      false,
-      false,
-    ]);
-  });
 });

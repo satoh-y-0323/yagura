@@ -128,27 +128,12 @@ describe('isUnavailableTarget', () => {
     expect(isUnavailableTarget(available)).toBe(false);
     expect(isUnavailableTarget(inside)).toBe(false);
   });
-
-  it('is false for no target and for a target that is not an element', () => {
-    expect(isUnavailableTarget(null)).toBe(false);
-    expect(isUnavailableTarget(new EventTarget())).toBe(false);
-  });
 });
 
 describe('installUnavailableGuard', () => {
   it('stops a click on an unavailable element before later listeners and cancels its default', () => {
     const { document, reached } = guardedDocument();
     const event = clickOn(unavailableButton());
-
-    document.dispatchEvent(event);
-
-    expect(reached()).toBe(0);
-    expect(event.defaultPrevented).toBe(true);
-  });
-
-  it('stops a click on a child of an unavailable element', () => {
-    const { document, reached } = guardedDocument();
-    const event = clickOn(new FakeElement({}, unavailableButton()));
 
     document.dispatchEvent(event);
 

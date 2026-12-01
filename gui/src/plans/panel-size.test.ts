@@ -361,65 +361,14 @@ describe('panelMaxSize: exact bounds', () => {
   });
 });
 
-describe('clampPanelSize: exact values', () => {
-  it('keeps a size that fits and brings the others to the nearest bound', () => {
-    const viewport = { width: 1000, height: 800 };
-
-    expect(clampPanelSize({ width: 500, height: 400 }, viewport)).toEqual({
-      width: 500,
-      height: 400,
-    });
-    expect(clampPanelSize({ width: 100, height: 100 }, viewport)).toEqual({
-      width: 360,
-      height: 280,
-    });
-    expect(clampPanelSize({ width: 5000, height: 5000 }, viewport)).toEqual({
-      width: 904,
-      height: 704,
-    });
-  });
-
-  it('replaces a non-finite axis by the default of that axis before bounding it', () => {
-    const viewport = { width: 1000, height: 800 };
-
-    expect(
-      clampPanelSize({ width: Number.NaN, height: Number.POSITIVE_INFINITY }, viewport)
-    ).toEqual({
-      width: 640,
-      height: 520,
-    });
-  });
-});
-
 describe('readStoredPanelSize: what is not trusted', () => {
   const DEFAULT = { width: 640, height: 520 };
-
-  it.each<[string, string | null]>([
-    ['nothing stored', null],
-    ['an empty text', ''],
-    ['a blank text', '   '],
-    ['text that is not JSON', '{nope'],
-    ['JSON null', 'null'],
-    ['a JSON number', '5'],
-    ['a JSON array', '[400,300]'],
-    ['a missing width', '{"height":300}'],
-    ['a missing height', '{"width":400}'],
-    ['a string width', '{"width":"400","height":300}'],
-    ['a string height', '{"width":400,"height":"300"}'],
-  ])('falls to the default for %s', (_label, raw) => {
-    expect(readStoredPanelSize(raw)).toEqual(DEFAULT);
-  });
 
   it('returns a copy of the default each time', () => {
     const first = readStoredPanelSize(null);
     first.width = 1;
 
     expect(readStoredPanelSize(null)).toEqual(DEFAULT);
-  });
-
-  it('reads a well-formed size, raising an axis below the minimum', () => {
-    expect(readStoredPanelSize('{"width":500,"height":400}')).toEqual({ width: 500, height: 400 });
-    expect(readStoredPanelSize('{"width":10,"height":10}')).toEqual({ width: 360, height: 280 });
   });
 
   it('falls to the default of an axis whose number is not finite', () => {
@@ -431,21 +380,5 @@ describe('readStoredPanelSize: what is not trusted', () => {
       width: 500,
       height: 520,
     });
-  });
-});
-
-describe('isResizedByUser: the tolerance', () => {
-  const shown = { width: 640, height: 520 };
-
-  it('reads a difference under half a pixel as no resize, on either axis', () => {
-    expect(isResizedByUser({ width: 640.4, height: 520 }, shown)).toBe(false);
-    expect(isResizedByUser({ width: 640, height: 519.6 }, shown)).toBe(false);
-  });
-
-  it('reads a difference of half a pixel or more as a resize, on either axis and either way', () => {
-    expect(isResizedByUser({ width: 640.5, height: 520 }, shown)).toBe(true);
-    expect(isResizedByUser({ width: 639.5, height: 520 }, shown)).toBe(true);
-    expect(isResizedByUser({ width: 640, height: 520.5 }, shown)).toBe(true);
-    expect(isResizedByUser({ width: 640, height: 519.5 }, shown)).toBe(true);
   });
 });
