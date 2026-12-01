@@ -50,10 +50,11 @@ export interface FocusKeeper {
 
 /**
  * Returns a `beforeUpdate` hook that calls `take` at the first update of a flush
- * and hands what it took to `compare` once, in a microtask queued then. Svelte
- * runs a flush to its end in one synchronous run, including later batches and
- * blocks rebuilt while user effects run, so that microtask comes after every DOM
- * change of the flush; an `afterUpdate` can come before some of them.
+ * and hands what it took to `compare` once, in a microtask queued then. A flush
+ * runs batch after batch, and a later batch's commit (where blocks attach and
+ * detach their branches) can come after an earlier batch's `afterUpdate`; all
+ * of it runs in one synchronous run, so that microtask comes after every DOM
+ * change of the flush.
  * Assumes Svelte's async mode is off: with it on, a flush may resume in a later microtask.
  */
 export function compareAfterFlush<T>(take: () => T, compare: (taken: T) => void): () => void {
@@ -64,6 +65,8 @@ export function compareAfterFlush<T>(take: () => T, compare: (taken: T) => void)
     }
     isQueued = true;
     const taken = take();
+    // The one comparison of the flush, also for a component torn down in it:
+    // nothing compares at an `afterUpdate`, which a later batch's commit can follow.
     queueMicrotask(() => {
       isQueued = false;
       compare(taken);

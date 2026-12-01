@@ -117,6 +117,8 @@
   export let drafts: SettingsDrafts;
   export let onPutDraft: PutDraft;
   export let onDiscardDraft: DiscardDraft;
+  /** Moves focus to the home of the place `scopes` names under the section shown, once it is drawn. */
+  export let onShowHome: (scopes: readonly string[]) => void;
 
   $: unsavedSections = unsavedSummary(drafts).sections;
 
@@ -193,6 +195,7 @@
             {drafts}
             {onPutDraft}
             {onDiscardDraft}
+            {onShowHome}
           />
         {:else if section === 'roles'}
           <RolesEditor
@@ -204,6 +207,7 @@
             {drafts}
             {onPutDraft}
             {onDiscardDraft}
+            {onShowHome}
           />
         {:else if section === 'permissions'}
           <ApprovalSettings

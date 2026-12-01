@@ -1,14 +1,11 @@
-<script context="module" lang="ts">
-  let instanceCount = 0;
-</script>
-
 <script lang="ts">
   /**
    * The Roles section of Settings: the role-to-assignment table as editable
    * rows. An edit is a draft the shell holds, so it outlives the page; the
    * rows show the draft while there is one and the saved table otherwise.
-   * Nothing reaches the daemon until the draft is saved through the callback
-   * the shell supplies.
+   * Nothing reaches the daemon until the draft is saved from the notice above
+   * the rows, the one place it is saved or discarded, through the callback the
+   * shell supplies.
    */
   import Icon from './Icon.svelte';
   import LaunchProfileFields from './LaunchProfileFields.svelte';
@@ -42,7 +39,6 @@
     type SettingsDrafts,
   } from '../settings/settings-drafts';
   import { forms, plans, settings } from '../ui-messages';
-  import { tooltip } from './tooltip';
   import { keepFocus } from './focus-keeper';
 
   keepFocus();
@@ -58,12 +54,10 @@
   export let drafts: SettingsDrafts;
   export let onPutDraft: PutDraft;
   export let onDiscardDraft: DiscardDraft;
+  /** Moves focus to the home of the place `scopes` names under this section, once it is drawn. */
+  export let onShowHome: (scopes: readonly string[]) => void;
 
   const KEY = rolesDraftKey();
-  const idPrefix = `roles-editor-${++instanceCount}`;
-  const savingId = `${idPrefix}-saving`;
-  const saveBlockId = `${idPrefix}-save-block`;
-  const discardBlockId = `${idPrefix}-discard-block`;
 
   /** The saved table as rows; a row keeps the id of the row shown with its name. */
   let saved: RolesDraft = { rows: [], defaultRole: null };
@@ -71,8 +65,6 @@
   $: saved = savedTable(roles, defaultRole);
   $: shown = shownValue(drafts, KEY, saved);
   $: hasDraft = draftValue(drafts, KEY) !== null;
-  $: saveBlock = isSaving ? settings.saving : hasDraft ? null : settings.noChangesToSave;
-  $: discardBlock = isSaving ? settings.saving : hasDraft ? null : settings.noChangesToDiscard;
 
   // Reads the rows shown before the table arrived, so a draft that ends on
   // this table leaves every row under the key it had.
@@ -95,8 +87,18 @@
     editRows(editKeyedRow(shown.rows, row.id, { ...row.value, [field]: value }));
   }
 
+  // Adding a row names it as what to show next, so focus goes to its name field.
   function addRow(): void {
-    editRows(addKeyedRow(shown.rows, { name: '', profile: '', model: '', effort: '' }));
+    const rows = addKeyedRow(shown.rows, { name: '', profile: '', model: '', effort: '' });
+    editRows(rows);
+    const added = rows[rows.length - 1];
+    if (added !== undefined) {
+      onShowHome([roleScope(added.id)]);
+    }
+  }
+
+  function roleScope(id: string): string {
+    return `role:${id}`;
   }
 
   function typedText(event: Event): string {
@@ -141,7 +143,7 @@
     <ul class="roles-editor__rows">
       {#each shown.rows as row (row.id)}
         {@const note = roleLaunchNote(profileOptions, row.value.profile)}
-        <li class="roles-editor__row" data-focus-scope="role:{row.id}">
+        <li class="roles-editor__row" data-focus-scope={roleScope(row.id)}>
           <label class="dialog-field roles-editor__name"
             ><span class="dialog-label">{forms.nameLabel}</span><input
               class="dialog-input"
@@ -191,32 +193,6 @@
     </select>
     <span class="roles-editor__hint">{plans.defaultRoleHint}</span>
   </label>
-  <div class="roles-editor__actions">
-    <button
-      type="button"
-      class="btn btn-primary"
-      aria-disabled={saveBlock === null ? undefined : 'true'}
-      aria-describedby={saveBlock === null ? undefined : isSaving ? savingId : saveBlockId}
-      use:tooltip={saveBlock === null ? undefined : { text: saveBlock, announcedElsewhere: true }}
-      on:click={save}>{plans.saveRolesButton}</button
-    >
-    <button
-      type="button"
-      class="btn btn-secondary"
-      aria-disabled={discardBlock === null ? undefined : 'true'}
-      aria-describedby={discardBlock === null ? undefined : isSaving ? savingId : discardBlockId}
-      use:tooltip={discardBlock === null
-        ? undefined
-        : { text: discardBlock, announcedElsewhere: true }}
-      on:click={() => onDiscardDraft(KEY)}>{settings.discardDraft}</button
-    >
-    {#if isSaving}
-      <span id={savingId} class="roles-editor__why">{settings.saving}</span>
-    {:else if !hasDraft}
-      <span id={saveBlockId} hidden>{settings.noChangesToSave}</span>
-      <span id={discardBlockId} hidden>{settings.noChangesToDiscard}</span>
-    {/if}
-  </div>
 </div>
 
 <style>
@@ -266,17 +242,6 @@
   }
 
   .roles-editor__hint {
-    font-size: var(--text-xs);
-    color: var(--fg-muted);
-  }
-
-  .roles-editor__actions {
-    display: flex;
-    gap: var(--space-2);
-    align-items: center;
-  }
-
-  .roles-editor__why {
     font-size: var(--text-xs);
     color: var(--fg-muted);
   }

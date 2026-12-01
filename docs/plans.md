@@ -148,7 +148,7 @@ does the gate defend against a parent window that deliberately works around it, 
 operator rewriting the playbook or the session database directly: both already run with the
 operator's own privilege, which the gate was never meant to constrain. Unsaved edits to the role
 table in Settings are unrelated too -- they have their own Save action, and a plan's confirmation
-only ever looks at the cards on the Board tab.
+only ever looks at the cards on the Plans tab.
 
 ## Who can read what
 
@@ -164,7 +164,7 @@ window list for a while.
 
 The daemon decides every permission above from its own window registry at the moment of the
 request. The plan itself records only window ids, never whether those windows are alive; the GUI's
-Plans panel works out which owner and task windows are alive -- and which windows it can offer when
+Board panel works out which owner and task windows are alive -- and which windows it can offer when
 choosing a new owner -- from its own window list. That list is refreshed periodically, so the panel
 can lag behind a window closing for a moment, but that never changes what the daemon allows.
 

@@ -6,8 +6,11 @@
  */
 import { describe, expect, it } from 'vitest';
 
+import { openingEntry } from './menu-navigation';
+
 interface MenuEntry {
   role: string | null;
+  checked?: boolean;
 }
 
 type MenuKeyResult = { type: 'focus'; index: number } | { type: 'close'; restoreFocus: boolean };
@@ -86,5 +89,29 @@ describe('menu keyboard: leaving the menu', () => {
     const handle = await loadHandleMenuKey();
 
     expect(handle('Tab', MIDDLE_OBSTACLES, 4)).toEqual({ type: 'close', restoreFocus: false });
+  });
+});
+
+describe('menu opening: where focus lands as the menu opens', () => {
+  it('lands on the checked choice, wherever it sits', () => {
+    const radio = (checked: boolean): MenuEntry => ({
+      role: 'menuitemradio',
+      checked,
+    });
+
+    expect(openingEntry([note, radio(false), separator, radio(true), item()])).toBe(3);
+  });
+
+  it('lands on the first item when nothing is checked, skipping separators and the note', () => {
+    expect(openingEntry(OBSTACLES_AT_BOTH_ENDS)).toBe(1);
+  });
+
+  it('ignores a checked entry that is not an item', () => {
+    expect(openingEntry([{ role: null, checked: true }, separator, item()])).toBe(2);
+  });
+
+  it('has no entry to land on in a menu without items', () => {
+    expect(openingEntry([note, separator])).toBeNull();
+    expect(openingEntry([])).toBeNull();
   });
 });

@@ -1,5 +1,6 @@
 /**
- * Keyboard movement inside an open menu. Every `menuitem*` entry takes focus,
+ * Where focus lands as a menu opens, and keyboard movement inside an open
+ * menu. Every `menuitem*` entry takes focus,
  * one that cannot act right now included, so its reason can be read;
  * separators and plain text (a note) are skipped.
  */
@@ -7,6 +8,8 @@
 export interface MenuEntry {
   /** The entry's ARIA role, or null for an element that has none (an explanatory sentence). */
   role: string | null;
+  /** Whether the entry is the checked choice of a `menuitemradio` group (`aria-checked`). */
+  checked?: boolean;
 }
 
 export type MenuKeyResult =
@@ -27,6 +30,15 @@ function nextFocusable(entries: readonly MenuEntry[], from: number, step: 1 | -1
     }
   }
   return null;
+}
+
+/**
+ * The entry a menu puts focus on as it opens: the checked choice, else the
+ * first item. Null when no entry can take focus, so focus stays on the menu.
+ */
+export function openingEntry(entries: readonly MenuEntry[]): number | null {
+  const checked = entries.findIndex((entry) => entry.checked === true && canTakeFocus(entry));
+  return checked >= 0 ? checked : nextFocusable(entries, -1, 1);
 }
 
 function focusResult(index: number | null): MenuKeyResult | null {

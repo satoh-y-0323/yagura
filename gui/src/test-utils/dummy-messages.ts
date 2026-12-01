@@ -412,7 +412,6 @@ export const dummyMessages = {
     argumentEmpty: 'DUMMY_settings_argumentEmpty',
     unsavedTag: 'DUMMY_settings_unsavedTag',
     unsavedRoles: 'DUMMY_settings_unsavedRoles',
-    unsavedProfile: 'DUMMY_settings_unsavedProfile',
     saveDraft: 'DUMMY_settings_saveDraft',
     discardDraft: 'DUMMY_settings_discardDraft',
     profileResetCommand: (shipped) => `DUMMY_settings_profileResetCommand(${shipped})`,
@@ -720,7 +719,7 @@ export const dummyMessages = {
    */
   plans: {
     ticketsTab: 'DUMMY_plans_ticketsTab',
-    boardTab: 'DUMMY_plans_boardTab',
+    plansTab: 'DUMMY_plans_plansTab',
     noOwnerBanner: 'DUMMY_plans_noOwnerBanner',
     assignOwnerButton: 'DUMMY_plans_assignOwnerButton',
     assignOwnerFailed: 'DUMMY_plans_assignOwnerFailed',
@@ -735,7 +734,6 @@ export const dummyMessages = {
     deletePlanConfirmMessage: 'DUMMY_plans_deletePlanConfirmMessage',
     addRoleButton: 'DUMMY_plans_addRoleButton',
     removeRoleButton: 'DUMMY_plans_removeRoleButton',
-    saveRolesButton: 'DUMMY_plans_saveRolesButton',
     sourceUser: 'DUMMY_plans_source_user',
     sourceParent: 'DUMMY_plans_source_parent',
     sourceRole: 'DUMMY_plans_source_role',

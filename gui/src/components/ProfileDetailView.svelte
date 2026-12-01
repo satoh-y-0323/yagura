@@ -6,8 +6,9 @@
   /**
    * One profile's details inside its Profiles row: every value in use with a
    * Shipped / Changed chip, the editor for this host's command and the
-   * profile's Model aliases. No IPC: the shell reads and writes, holds the
-   * drafts the editors make, and hands the results back here.
+   * profile's Model aliases, each saved or discarded with its own buttons. No
+   * IPC: the shell reads and writes, holds the drafts the editors make, and
+   * hands the results back here.
    */
   import type { ProfileOption } from './add-window-dialog-types';
   import type { UiText } from '../display/ui-text';
@@ -26,7 +27,6 @@
   import {
     argumentsDraftKey,
     draftValue,
-    modelAliasesDraftKey,
     shownValue,
     type DiscardDraft,
     type PutDraft,
@@ -36,7 +36,6 @@
   import Icon from './Icon.svelte';
   import IconButton from './IconButton.svelte';
   import ModelAliasesEditor from './ModelAliasesEditor.svelte';
-  import UnsavedNotice from './UnsavedNotice.svelte';
   import { tooltip } from './tooltip';
   import { keepFocus } from './focus-keeper';
 
@@ -61,12 +60,15 @@
   export let drafts: SettingsDrafts;
   export let onPutDraft: PutDraft;
   export let onDiscardDraft: DiscardDraft;
+  /** Moves focus to the home of the place `scopes` names under this profile's row, once it is drawn. */
+  export let onShowHome: (scopes: readonly string[]) => void;
 
   // Each argument keeps an id of its own, so removing one keeps the others' keys.
   let savedRows: readonly KeyedRow<string>[] = [];
   let rows: readonly KeyedRow<string>[] = [];
   let showEnvironment = false;
 
+  const COMMAND_SCOPE = 'command';
   const idPrefix = `profile-detail-${++instanceCount}`;
   const savingId = `${idPrefix}-saving`;
   const saveBlockId = `${idPrefix}-save-block`;
@@ -74,12 +76,10 @@
   const resetBlockId = `${idPrefix}-reset-block`;
 
   $: argumentsKey = argumentsDraftKey(profileId);
-  $: aliasesKey = modelAliasesDraftKey(profileId);
   $: savedRows = savedArgumentRows(detail);
   $: rows = shownValue(drafts, argumentsKey, savedRows);
   $: edited = keyedValues(rows);
   $: argumentsDraft = draftValue(drafts, argumentsKey);
-  $: aliasesDraft = draftValue(drafts, aliasesKey);
   $: sections = detail === null ? null : detailSections(detail);
   $: saved = detail?.command.argv ?? [];
   $: shippedCommand = detail?.command.displayShipped ?? null;
@@ -95,12 +95,6 @@
     ? settings.saving
     : argumentsDraft === null
       ? settings.noChangesToDiscard
-      : null;
-  $: isSavingDrafts = isSavingCommand || isSavingModelAliases;
-  $: unsavedBlock = isSavingDrafts
-    ? settings.saving
-    : argumentsDraft !== null && !canSaveCommand(edited, saved)
-      ? settings.argumentEmpty
       : null;
   $: resetBlock = isSavingCommand
     ? settings.saving
@@ -118,19 +112,18 @@
     onPutDraft(argumentsKey, next, savedRows);
   }
 
-  // The notice ends every draft of the profile at once, each through its own editor's save.
-  function saveDrafts(): void {
-    if (argumentsDraft !== null) {
-      onSaveCommand([...edited]);
-    }
-    if (aliasesDraft !== null) {
-      onSaveModelAliases(profileId, [...aliasesDraft]);
+  // Adding an argument names it as what to show next, so focus goes to its field.
+  function addArgument(): void {
+    const next = addKeyedRow(rows, '');
+    putRows(next);
+    const added = next[next.length - 1];
+    if (added !== undefined) {
+      onShowHome([COMMAND_SCOPE, argumentScope(added.id)]);
     }
   }
 
-  function discardDrafts(): void {
-    onDiscardDraft(argumentsKey);
-    onDiscardDraft(aliasesKey);
+  function argumentScope(id: string): string {
+    return `arg:${id}`;
   }
 </script>
 
@@ -151,16 +144,7 @@
       </div>
     {/if}
     {#if detail !== null && sections !== null}
-      {#if argumentsDraft !== null || aliasesDraft !== null}
-        <UnsavedNotice
-          text={settings.unsavedProfile}
-          saveBlock={unsavedBlock}
-          discardBlock={isSavingDrafts ? settings.saving : null}
-          onSave={saveDrafts}
-          onDiscard={discardDrafts}
-        />
-      {/if}
-      <section class="profile-detail__section" data-focus-scope="command">
+      <section class="profile-detail__section" data-focus-scope={COMMAND_SCOPE}>
         <h4 class="profile-detail__heading">
           {settings.profileCommandHeading(platformName)}
           {#if detail.shippedBase}
@@ -173,7 +157,7 @@
         </h4>
         <div class="profile-detail__args">
           {#each rows as row, index (row.id)}
-            <div class="profile-detail__arg" data-focus-scope="arg:{row.id}">
+            <div class="profile-detail__arg" data-focus-scope={argumentScope(row.id)}>
               <span class="profile-detail__index">{index}</span>
               <input
                 class="profile-detail__input"
@@ -208,7 +192,7 @@
             use:tooltip={isSavingCommand
               ? { text: settings.saving, announcedElsewhere: true }
               : undefined}
-            on:click={() => putRows(addKeyedRow(rows, ''))}>{settings.profileAddArgument}</button
+            on:click={addArgument}>{settings.profileAddArgument}</button
           >
         </div>
         <div class="profile-detail__actions">

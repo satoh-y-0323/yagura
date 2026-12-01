@@ -872,7 +872,7 @@ export const messagesEn = {
    */
   plans: {
     ticketsTab: 'Tickets',
-    boardTab: 'Board',
+    plansTab: 'Plans',
     noOwnerBanner:
       'No open window owns this plan, so no agent can update it. Assign a window to take it over.',
     assignOwnerButton: 'Assign owner',
@@ -890,7 +890,6 @@ export const messagesEn = {
       'Its tasks and their assignments are removed. Windows it opened stay open.',
     addRoleButton: 'Add role',
     removeRoleButton: 'Remove role',
-    saveRolesButton: 'Save roles',
     sourceUser: 'Set by you',
     sourceParent: 'Set by the plan',
     sourceRole: 'From the role',
@@ -1107,8 +1106,6 @@ export const messagesEn = {
     /** Marks a section's nav item or a profile's row while it holds an edit not yet saved. */
     unsavedTag: 'Unsaved',
     unsavedRoles: 'Unsaved changes to roles.toml. They stay here until you save or discard them.',
-    unsavedProfile:
-      'Unsaved changes to this profile. They stay here until you save or discard them.',
     saveDraft: 'Save',
     discardDraft: 'Discard',
     profileResetCommand: (shipped: DisplayLine): string => `Reset to shipped (${shipped})`,

@@ -91,7 +91,7 @@ uninstaller's option to delete the app's data removes the default instance's dir
 names keep `yagura`; the GUI's window and lock use the bundle identifier too.
 
 The GUI's WebView keeps what the GUI remembers in its local storage -- the theme, Focus or Canvas,
-the width of the sidebar and of the Chat drawer, the size of the Plans panel, the notification
+the width of the sidebar and of the Chat drawer, the size of the Board panel, the notification
 settings and the last launch profile used --
 and each instance has a WebView store of its own:
 

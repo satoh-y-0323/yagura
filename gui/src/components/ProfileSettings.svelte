@@ -20,6 +20,7 @@
   import type { ProfileDetailActions, ProfileDetailsState } from '../settings/profile-detail-model';
   import {
     isProfileSaving,
+    profileRowScope,
     profileSettingsRows,
     type ProfileSaves,
     type ProfileSwitchTarget,
@@ -53,6 +54,8 @@
   export let drafts: SettingsDrafts;
   export let onPutDraft: PutDraft;
   export let onDiscardDraft: DiscardDraft;
+  /** Moves focus to the home of the place `scopes` names under this section, once it is drawn. */
+  export let onShowHome: (scopes: readonly string[]) => void;
 
   $: unsavedProfiles = unsavedSummary(drafts).profiles;
 
@@ -82,7 +85,7 @@
       <div
         class="profile-settings__row"
         class:profile-settings__row--off={!row.enabled}
-        data-focus-scope="profile:{row.id}"
+        data-focus-scope={profileRowScope(row.id)}
         use:revealWhenOpen={details.openId === row.id}
       >
         <div class="profile-settings__name">
@@ -195,6 +198,8 @@
             {drafts}
             {onPutDraft}
             {onDiscardDraft}
+            onShowHome={(scopes: readonly string[]) =>
+              onShowHome([profileRowScope(row.id), ...scopes])}
           />
         {/if}
       </div>

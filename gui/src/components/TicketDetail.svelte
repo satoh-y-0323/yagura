@@ -82,11 +82,11 @@
 
   <!-- Drawn while the ticket is read, so opening a card has a place to land at once. -->
   <div class="ticket-detail__head">
-    <h3 class="ticket-detail__number" tabindex="-1" data-focus-heading data-focus-home>
-      {text.ticketLabel(number)}
+    <h3 class="ticket-detail__headline" tabindex="-1" data-focus-heading data-focus-home>
+      <span class="ticket-detail__number">{text.ticketLabel(number)}</span>
+      {#if ticket !== null}<span class="ticket-detail__title">{ticket.title}</span>{/if}
     </h3>
     {#if ticket !== null}
-      <span class="ticket-detail__title">{ticket.title}</span>
       <span class="ticket-detail__state">{ticket.displayState}</span>
       {#if ticket.milestone !== null && ticket.displayMilestone !== null}
         <span class="ticket-detail__chip"
@@ -190,12 +190,18 @@
     align-items: baseline;
   }
 
-  .ticket-detail__number {
+  .ticket-detail__headline {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: var(--space-sm);
+    align-items: baseline;
+    min-width: 0;
     margin: 0;
+    font-size: inherit;
     font-weight: 400;
   }
 
-  .ticket-detail__number:focus-visible {
+  .ticket-detail__headline:focus-visible {
     outline: var(--line-width-strong) solid var(--ring);
     outline-offset: 2px;
   }

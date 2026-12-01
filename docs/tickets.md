@@ -80,7 +80,7 @@ The daemon finds the file in this order:
 The GUI places a reference `tickets.toml` in the config root the first time it starts, and never
 overwrites a file that is already there. The daemon reads the file again at every request, so an
 edit takes effect from the next request with no restart (the GUI's board shows it the next time
-the Plans panel is opened or a ticket changes). One file serves every workspace of the instance.
+the Board panel is opened or a ticket changes). One file serves every workspace of the instance.
 
 While the file is missing or cannot be read, `create_ticket` and `update_ticket` are refused with
 `tickets_not_configured` or `tickets_config_invalid` (the message says why and never quotes the
@@ -181,21 +181,21 @@ sequence number and the daemon's own time, and none can be edited or removed.
 
 ## In the app
 
-The Plans panel opens on its **Tickets** tab, the first of its two tabs, Tickets and Board.
+The Board panel opens on its **Tickets** tab, the first of its two tabs, Tickets and Plans.
 Choose a workspace (by name and path) and, optionally, a milestone. The board has one column per
 state of `tickets.toml`, in its order, 200 px wide and scrolling sideways when they do not fit. A
 ticket whose state the settings do not define is shown in an extra column after them, so nothing
 is hidden. Each column loads its own tickets, and one that holds more than was loaded says so at
 its foot. A card shows the number, title, the fields its state requires, its milestone and how
 many plans were made from it; choose it to read the ticket in the tab: description, fields,
-results in the order they were recorded, and its plans (choose one to open it on the Board tab).
+results in the order they were recorded, and its plans (choose one to open it on the Plans tab).
 While the tab is shown, the view updates when an agent changes the board or makes or deletes a plan
 from a ticket; showing the tab again reads the workspaces and the board anew. With no usable
 settings, the tab says why and shows no columns.
 
 Opening the panel on the Tickets tab does not count as having looked at a plan: a plan's new and
 changed task marks (see [Confirming a plan](plans.md#confirming-a-plan)) are cleared only when the
-Board tab is shown.
+Plans tab is shown.
 
 Text from tickets is drawn as plain text, with control characters and characters that could
 reorder or hide text made visible. A workspace's path, and the name taken from it, are shown with

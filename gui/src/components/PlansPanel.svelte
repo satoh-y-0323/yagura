@@ -1,6 +1,6 @@
 <script lang="ts">
   /**
-   * The plans panel: a floating panel with a Tickets and a Board tab.
+   * The Board panel: a floating panel with a Tickets and a Plans tab.
    *
    * It owns no IPC and no store: the shell holds the plan ledger and ticket
    * state, the active tab included, and hands them in; every change goes back
@@ -39,7 +39,7 @@
   export let onSetPlanOwner: BoardProps['onSetPlanOwner'];
   export let onApprovePlan: BoardProps['onApprovePlan'];
   export let activeTab: PlansTab;
-  /** What the Board tab flags, the same mark the rail's Plans button shows. */
+  /** What the Plans tab flags, the same mark the rail's Board button shows. */
   export let plansAttention: PlansAttention;
   export let onSelectTab: (tab: PlansTab) => void;
   export let ticketWorkspaces: TicketBoardProps['workspaces'];
@@ -65,7 +65,7 @@
 
   const TABS: readonly { tab: PlansTab; label: UiText }[] = [
     { tab: 'tickets', label: plans.ticketsTab },
-    { tab: 'board', label: plans.boardTab },
+    { tab: 'board', label: plans.plansTab },
   ];
 
   provideFocusRoot();
@@ -192,6 +192,10 @@
   }
 
   .plans-panel__tab {
+    /* The attention mark sits beside the label with a gap, never over its letters. */
+    display: inline-flex;
+    gap: var(--space-xs);
+    align-items: center;
     padding: var(--space-xs) var(--space-sm);
     border: none;
     border-bottom: 2px solid transparent;

@@ -65,8 +65,9 @@ keys, a line break (`Shift+Enter`) and the keys you type into a window's program
 
 `toggle-sidebar-focus` moves keyboard focus into the sidebar, onto the row of the current window
 (or to the start of the sidebar when that window has no row), and moves it back to the current
-window when pressed again from inside the sidebar. While the Settings page is shown, it moves back
-into the page instead, and the page stays open.
+window when pressed again from inside the sidebar. While the Settings page is shown, it goes to the
+row of the window behind the page, moves back into the page instead of to a window, and the page
+stays open.
 
 The window list in the sidebar is a single `Tab` stop: `Tab` lands on the current window's row (or
 the first row shown), the arrow keys, `Home` and `End` move between the rows and stop at the ends,
@@ -139,7 +140,8 @@ window still goes to the program running there.
   another of them that is still open, or the window or sidebar row. One opened from the rail
   returns focus to the open one you used most recently, so closing the Board panel over the
   Settings page lands in the page; with no other one open, focus goes to the current window if it
-  is still the one you opened from, else to the start of the sidebar.
+  is still the one you opened from, else to **New window** when no window is open, else to the
+  start of the sidebar.
 
 ### While the Settings Page Is Shown
 
@@ -166,8 +168,9 @@ An edit you have not saved in Settings -- the role table under **Roles**, and a 
 or **Model aliases** in its details under **Profiles** -- is kept as a draft until you choose
 **Save** or **Discard**. Closing the page in any of the ways above keeps it, and opening the page
 again shows it as you left it. While a draft is kept, the **Settings** button in the rail shows a
-dot, the section's item in the nav and the profile's row show **Unsaved**, and the place you edited
-says so above its **Save** and **Discard**. A change that arrives from elsewhere, such as an AI
+dot, and the section's item in the nav and the profile's row show **Unsaved**. The role table says
+so above its rows, next to the one **Save** and **Discard** of the roles; in a profile's details,
+the command and the **Model aliases** each keep their own **Save** and **Discard**. A change that arrives from elsewhere, such as an AI
 saving the role table, does not replace your draft. A draft ends when it is saved or discarded,
 when it reads the same as the saved value again, or when its profile is removed. Drafts live only
 while the app runs: quitting yagura loses them without asking.
@@ -179,6 +182,7 @@ while the app runs: quitting yagura loses them without asking.
   act (for example **Saving…**, **No changes to save** or **Already the shipped command**). Pressing
   it, with the pointer, `Enter` or `Space`, does nothing, and a menu stays open. A field that cannot
   be changed while it is being saved stays focusable and read only.
+- **Add role** and **Add argument** put focus in the new row's field.
 - When the row you are in goes away, whether you removed it or an AI or another client changed
   what it shows, focus moves to the next row, else to the row before it, else to the heading of the
   section. In a row, focus goes to its main control, such as a role's name field or a card's
@@ -192,7 +196,7 @@ while the app runs: quitting yagura loses them without asking.
   **Notifications** section. **How to install** on a notice opens the **Profiles** section at its
   heading, and then the row of that profile with its details open.
 - Opening a ticket on the Board puts focus on the ticket's heading. **Back** returns to the card you
-  opened it from. A plan shown on a ticket opens the Board tab at that plan's heading.
+  opened it from. A plan shown on a ticket opens the Plans tab at that plan's heading.
 - When the place focus is going to is drawn only after yagura has read it (the profile row, the
   card you go back to, the plan), focus lands on the heading first and moves on once the place is
   drawn. If you have moved focus in the meantime, it stays where you put it. Nothing happens if you

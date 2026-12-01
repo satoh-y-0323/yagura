@@ -26,7 +26,7 @@
 
   import { isImeKey } from '../keymap/key-chord';
   import { dismissOnOutside } from './dismiss-on-outside';
-  import { handleMenuKey, type MenuEntry } from './menu-navigation';
+  import { handleMenuKey, openingEntry, type MenuEntry } from './menu-navigation';
   import { placeMenu, type Rect } from './menu-position';
   import { overlayPortal } from './overlay-host';
   import { isUnavailableTarget } from './unavailable-guard';
@@ -77,12 +77,16 @@
     void tick().then(focusMenu);
   });
 
-  // Not a focus trap: the menu is left on the next Tab. Focus goes to the menu
-  // itself so that Escape and the arrow keys reach it.
+  // Not a focus trap: the menu is left on the next Tab. Focus goes to the
+  // checked choice, else the first item; the menu itself takes it only when it
+  // has no item, so Escape still reaches it.
   function focusMenu(): void {
-    if (isOpen && menuElement !== undefined && !menuElement.contains(document.activeElement)) {
-      menuElement.focus();
+    if (!isOpen || menuElement === undefined || menuElement.contains(document.activeElement)) {
+      return;
     }
+    const elements = navigable();
+    const index = openingEntry(elements.map(describeEntry));
+    (index === null ? menuElement : (elements[index] ?? menuElement)).focus();
   }
 
   function navigable(): HTMLElement[] {
@@ -97,6 +101,7 @@
     }
     return {
       role: element instanceof HTMLHRElement ? 'separator' : element.getAttribute('role'),
+      checked: element.getAttribute('aria-checked') === 'true',
     };
   }
 

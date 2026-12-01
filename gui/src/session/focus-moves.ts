@@ -16,6 +16,8 @@ export type FocusMove =
   | { kind: 'sidebar-start' }
   /** The card Focus shows in place of a window that ended. */
   | { kind: 'exited-card' }
+  /** The New window button the work area shows while no window is open. */
+  | { kind: 'empty-state' }
   /** Back to the current window only if focus has no input target; the shell turns it into a `return-if-lost` request. */
   | { kind: 'current-if-lost' }
   | { kind: 'none' };
@@ -30,16 +32,18 @@ export interface SurfaceHomeRequest {
 
 /**
  * The move for the sidebar round trip. It keeps no state: the answer depends
- * only on whether focus is inside the sidebar now, on the current window and
- * on what the work area shows. It never changes what the work area shows: over
- * a page, the side away from the sidebar is the page's home.
+ * only on whether focus is inside the sidebar now, on the window the windows
+ * show and on what the work area shows. It never changes what the work area
+ * shows: over a page, the side away from the sidebar is the page's home.
  *
+ * @param shown the window the windows show: the current one, or over a page
+ * the one behind it, whose row the sidebar side goes to
  * @param isRowShown whether the sidebar renders a row for the given window id
- * (asked only about the current window).
+ * (asked only about `shown`).
  */
 export function sidebarToggleMove(
   focusInSidebar: boolean,
-  current: { windowId: string } | null,
+  shown: { windowId: string } | null,
   isRowShown: (windowId: string) => boolean,
   surface: Surface
 ): ResolvedFocusMove | SurfaceHomeRequest {
@@ -47,10 +51,10 @@ export function sidebarToggleMove(
     if (surface !== 'windows') {
       return { kind: 'surface-home' };
     }
-    return current === null ? { kind: 'none' } : { kind: 'terminal', windowId: current.windowId };
+    return shown === null ? { kind: 'none' } : { kind: 'terminal', windowId: shown.windowId };
   }
-  if (current !== null && isRowShown(current.windowId)) {
-    return { kind: 'sidebar-row', windowId: current.windowId };
+  if (shown !== null && isRowShown(shown.windowId)) {
+    return { kind: 'sidebar-row', windowId: shown.windowId };
   }
   return { kind: 'sidebar-start' };
 }
@@ -131,6 +135,8 @@ export interface FocusNow<P, E> {
   /** The open panels, most recently focused first. */
   recentPanels: readonly P[];
   exitedCardShown: boolean;
+  /** Whether the work area shows its no-window state and its New window button can take focus. */
+  emptyStateShown: boolean;
   /** Reads the keyed places inside a screen's root. */
   tree: FocusTreeReader<E>;
   /** The root of `screen`, or null when it is not open. */
@@ -186,26 +192,26 @@ export function resolveFocusRequest<P, E>(
     case 'return-if-lost':
       return isInputTarget(now.focus)
         ? moveTo({ kind: 'none' })
-        : terminalOrSidebarStart(terminalIfStillCurrent(request.currentWindowId, now));
+        : windowsHome(terminalIfStillCurrent(request.currentWindowId, now), now);
     case 'after-window-gone':
       if (!hasFallen(now.focus)) {
         return moveTo({ kind: 'none' });
       }
-      return moveTo(now.exitedCardShown ? { kind: 'exited-card' } : { kind: 'sidebar-start' });
+      return now.exitedCardShown ? moveTo({ kind: 'exited-card' }) : windowsHome(null, now);
     case 'surface-home':
       return surfaceHome(now);
   }
 }
 
 /**
- * The home of what the work area shows: the current window's terminal, else
- * the start of the sidebar; on a page, the element last focused in it while it
+ * The home of what the work area shows: over the windows, {@link windowsHome}
+ * of the current window; on a page, the element last focused in it while it
  * can take focus, else the nav item of the section it shows.
  */
 function surfaceHome<P, E>(now: FocusNow<P, E>): PanelReturn<P, E> {
   const { surface } = now;
   if (surface.kind === 'windows') {
-    return terminalOrSidebarStart(terminalIfStillCurrent(now.current?.windowId ?? null, now));
+    return windowsHome(terminalIfStillCurrent(now.current?.windowId ?? null, now), now);
   }
   if (surface.lastFocused !== null && now.isUsable(surface.lastFocused)) {
     return { kind: 'element', element: surface.lastFocused };
@@ -219,7 +225,7 @@ function surfaceHome<P, E>(now: FocusNow<P, E>): PanelReturn<P, E> {
 /**
  * After a modal dialog: back to where the user was, then the terminal of the
  * window the dialog was about, the panel that held focus, the card of an ended
- * window, the current window's terminal, and last the start of the sidebar.
+ * window, and last {@link windowsHome} of the window current when it opened.
  */
 function afterModal<P, E>(
   subject: string | null,
@@ -242,7 +248,7 @@ function afterModal<P, E>(
   if (now.exitedCardShown) {
     return moveTo({ kind: 'exited-card' });
   }
-  return terminalOrSidebarStart(terminalIfStillCurrent(origin.currentWindowId, now));
+  return windowsHome(terminalIfStillCurrent(origin.currentWindowId, now), now);
 }
 
 /**
@@ -270,7 +276,7 @@ function afterPanel<P, E>(
       return { kind: 'panel', panel: lower };
     }
   }
-  return terminalOrSidebarStart(terminalIfStillCurrent(openedWith, now));
+  return windowsHome(terminalIfStillCurrent(openedWith, now), now);
 }
 
 type MoveReturn = Extract<PanelReturn<never, never>, { kind: 'move' }>;
@@ -279,10 +285,18 @@ function moveTo(move: ResolvedFocusMove): MoveReturn {
   return { kind: 'move', move };
 }
 
-function terminalOrSidebarStart(
-  terminal: { kind: 'terminal'; windowId: string } | null
+/**
+ * The home of the windows view, the one place it is decided: `terminal`, else
+ * the New window button while no window is open, else the start of the sidebar.
+ */
+function windowsHome(
+  terminal: { kind: 'terminal'; windowId: string } | null,
+  now: Pick<FocusNow<unknown, unknown>, 'emptyStateShown'>
 ): MoveReturn {
-  return moveTo(terminal ?? { kind: 'sidebar-start' });
+  if (terminal !== null) {
+    return moveTo(terminal);
+  }
+  return moveTo(now.emptyStateShown ? { kind: 'empty-state' } : { kind: 'sidebar-start' });
 }
 
 /** What a vanished window asks of the focus, and whether it replaces what is held. */

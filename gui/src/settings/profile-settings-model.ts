@@ -112,6 +112,11 @@ export function profileSettingsRows(
  */
 export type ProfileSaves = ReadonlyMap<string, number>;
 
+/** The focus scope of a profile's row, so a request can name a place inside it. */
+export function profileRowScope(id: string): string {
+  return `profile:${id}`;
+}
+
 /** No profile is being saved. */
 export const noProfileSaves: ProfileSaves = new Map();
 

@@ -210,6 +210,7 @@
     endProfileSave,
     isProfileSaving,
     noProfileSaves,
+    profileRowScope,
     type ProfileSaves,
     type ProfileSwitchTarget,
   } from '../settings/profile-settings-model';
@@ -2620,6 +2621,13 @@
       case 'exited-card':
         exitedCardElement()?.focus({ preventScroll: true });
         return;
+      case 'empty-state': {
+        const button = emptyStateButton();
+        if (button !== null) {
+          focusAsLastInput(button);
+        }
+        return;
+      }
       case 'none':
         return;
     }
@@ -2627,6 +2635,12 @@
 
   function exitedCardElement(): HTMLElement | null {
     return document.querySelector<HTMLElement>('.exited-card');
+  }
+
+  // The no-window state's own button, not the one the card of an ended window repeats.
+  function emptyStateButton(): HTMLElement | null {
+    const found = document.querySelectorAll<HTMLElement>('.empty-state__action');
+    return Array.from(found).find((button) => button.closest('.exited-card') === null) ?? null;
   }
 
   /** Whether the terminal inside the window's frame is drawn and can take focus now. */
@@ -2646,6 +2660,7 @@
   /** The one place the DOM is read for a held focus request, when it runs. */
   function focusNow(): FocusNow<PanelId, HTMLElement> {
     const card = exitedCardElement();
+    const emptyState = emptyStateButton();
     return {
       focus: focusFacts(document.activeElement),
       current: currentWindowNow(),
@@ -2654,6 +2669,7 @@
       isOpen: isPanelOpen,
       recentPanels,
       exitedCardShown: card !== null && isUsableElement(card),
+      emptyStateShown: emptyState !== null && isUsableElement(emptyState),
       tree: focusTree,
       rootOf: focusRootOf,
       surface: focusSurfaceNow(),
@@ -2896,7 +2912,7 @@
     const focusInSidebar = sidebarElement?.contains(document.activeElement) ?? false;
     const move = sidebarToggleMove(
       focusInSidebar,
-      currentWindowNow(),
+      walkOriginNow(),
       (windowId: string) => sidebarRow(windowId) !== null,
       get(shell).surface
     );
@@ -4529,6 +4545,16 @@
     }
   }
 
+  /** Moves focus to the home of the place `scopes` names under the section shown, once it is drawn. */
+  function showInSettingsSection(scopes: readonly string[]): void {
+    const section = settingsSectionScope(settingsSection);
+    requestView(
+      'settings',
+      { kind: 'heading', scopes: [section] },
+      { kind: 'home', scopes: [section, ...scopes] }
+    );
+  }
+
   /**
    * Opens Settings at the heading of its Profiles section with `id`'s row
    * open, where its guidance is shown; once the profile list is read, focus
@@ -4544,7 +4570,7 @@
     requestView(
       'settings',
       { kind: 'heading', scopes: [section] },
-      { kind: 'home', scopes: [section, `profile:${id}`] },
+      { kind: 'home', scopes: [section, profileRowScope(id)] },
       reads?.profiles
     );
   }
@@ -4763,6 +4789,7 @@
             drafts={settingsDrafts}
             onPutDraft={putSettingsDraft}
             onDiscardDraft={discardSettingsDraft}
+            onShowHome={showInSettingsSection}
           />
         {/if}
         <NoticeLane

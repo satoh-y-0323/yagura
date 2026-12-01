@@ -342,4 +342,13 @@
     height: var(--line-width);
     background-color: var(--line);
   }
+
+  /* Forced colours drop a dot's fill, so the dot fills itself in system colours. */
+  @media (forced-colors: active) {
+    .app-rail__badge--dot {
+      forced-color-adjust: none;
+      background-color: CanvasText;
+      box-shadow: 0 0 0 var(--line-width-strong) Canvas;
+    }
+  }
 </style>
