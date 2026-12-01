@@ -11,6 +11,7 @@
   import Icon from './Icon.svelte';
   import IconButton from './IconButton.svelte';
   import ProfileSettings from './ProfileSettings.svelte';
+  import RolesEditor from './RolesEditor.svelte';
   import ApprovalSettings from './ApprovalSettings.svelte';
   import IntegrationSettings from './IntegrationSettings.svelte';
   import KeyboardSettings from './KeyboardSettings.svelte';
@@ -20,7 +21,7 @@
   import type { UiText } from '../display/ui-text';
   import type { DisplayLine } from '../display/untrusted-text';
   import type { LaunchOptionAlias, ShippedModelProfiles } from '../ipc/model-boundary';
-  import type { RoleInfo } from '../ipc/plan-boundary';
+  import type { RoleEntry, RoleInfo } from '../ipc/plan-boundary';
   import type { ApprovalSettingsInfo } from '../ipc/session-client';
   import type {
     McpRegistrationAction,
@@ -59,6 +60,11 @@
   export let onCopyText: (text: string) => void;
   export let profileOptions: readonly ProfileOption[];
   export let roles: readonly RoleInfo[];
+  /** The role a task without a role of its own falls back to, `null` for none. */
+  export let defaultRole: string | null;
+  export let onSaveRoles: (roles: RoleEntry[], defaultRole: string | null) => void;
+  /** The launch profiles a role's profile is chosen from: the enabled ones. */
+  export let roleProfileOptions: ProfileOption[];
   export let profileSaves: ProfileSaves;
   export let updateFailure: UiText | null;
   export let onSetProfileEnabled: (profile: ProfileSwitchTarget, enabled: boolean) => void;
@@ -111,9 +117,6 @@
     notifications: settings.notificationsSection,
   };
 
-  // A section with nothing to show is left out of the nav.
-  const DRAWN_SECTIONS = SETTINGS_SECTIONS.filter((entry) => entry !== 'roles');
-
   provideFocusRoot();
   keepFocus();
 </script>
@@ -130,7 +133,7 @@
         {settings.panelTitle}
       </h1>
       <nav class="settings-page__nav" aria-label={settings.sectionsNav}>
-        {#each DRAWN_SECTIONS as entry (entry)}
+        {#each SETTINGS_SECTIONS as entry (entry)}
           <button
             type="button"
             class="settings-page__nav-item"
@@ -171,6 +174,13 @@
             {onSelectModelProfile}
             {onRefreshModelChoices}
             {onSaveModelAliases}
+          />
+        {:else if section === 'roles'}
+          <RolesEditor
+            {roles}
+            {defaultRole}
+            onSave={onSaveRoles}
+            profileOptions={roleProfileOptions}
           />
         {:else if section === 'permissions'}
           <ApprovalSettings

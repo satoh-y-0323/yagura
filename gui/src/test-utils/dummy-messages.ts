@@ -710,7 +710,6 @@ export const dummyMessages = {
   plans: {
     ticketsTab: 'DUMMY_plans_ticketsTab',
     boardTab: 'DUMMY_plans_boardTab',
-    rolesTab: 'DUMMY_plans_rolesTab',
     noOwnerBanner: 'DUMMY_plans_noOwnerBanner',
     assignOwnerButton: 'DUMMY_plans_assignOwnerButton',
     assignOwnerFailed: 'DUMMY_plans_assignOwnerFailed',

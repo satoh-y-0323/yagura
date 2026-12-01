@@ -866,7 +866,6 @@ export const messagesEn = {
   plans: {
     ticketsTab: 'Tickets',
     boardTab: 'Board',
-    rolesTab: 'Roles',
     noOwnerBanner:
       'No open window owns this plan, so no agent can update it. Assign a window to take it over.',
     assignOwnerButton: 'Assign owner',

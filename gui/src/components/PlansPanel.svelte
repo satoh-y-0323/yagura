@@ -1,6 +1,6 @@
 <script lang="ts">
   /**
-   * The plans panel: a floating panel with a Tickets, a Board and a Roles tab.
+   * The plans panel: a floating panel with a Tickets and a Board tab.
    *
    * It owns no IPC and no store: the shell holds the plan ledger and ticket
    * state, the active tab included, and hands them in; every change goes back
@@ -12,7 +12,6 @@
   import IconButton from './IconButton.svelte';
   import PlansAttentionMark from './PlansAttentionMark.svelte';
   import PlanBoard from './PlanBoard.svelte';
-  import RolesEditor from './RolesEditor.svelte';
   import TicketBoard from './TicketBoard.svelte';
   import TicketDetail from './TicketDetail.svelte';
   import { keepFocus, provideFocusRoot } from './focus-keeper';
@@ -25,15 +24,12 @@
   import { buttons, nav, plans } from '../ui-messages';
 
   type BoardProps = ComponentProps<typeof PlanBoard>;
-  type EditorProps = ComponentProps<typeof RolesEditor>;
   type TicketBoardProps = ComponentProps<typeof TicketBoard>;
   type TicketDetailProps = ComponentProps<typeof TicketDetail>;
 
   export let planList: BoardProps['planList'];
   export let selectedPlanId: BoardProps['selectedPlanId'];
   export let plan: BoardProps['plan'];
-  export let roles: EditorProps['roles'];
-  export let defaultRole: EditorProps['defaultRole'];
   export let windows: BoardProps['windows'];
   export let onClose: () => void;
   export let onSelectPlan: BoardProps['onSelectPlan'];
@@ -41,7 +37,6 @@
   export let onSetTaskAssignment: BoardProps['onSetTaskAssignment'];
   export let onClearTaskAssignment: BoardProps['onClearTaskAssignment'];
   export let onSetPlanOwner: BoardProps['onSetPlanOwner'];
-  export let onSaveRoles: EditorProps['onSave'];
   export let onApprovePlan: BoardProps['onApprovePlan'];
   export let activeTab: PlansTab;
   /** What the Board tab flags, the same mark the rail's Plans button shows. */
@@ -69,7 +64,6 @@
   const TABS: readonly { tab: PlansTab; label: UiText }[] = [
     { tab: 'tickets', label: plans.ticketsTab },
     { tab: 'board', label: plans.boardTab },
-    { tab: 'roles', label: plans.rolesTab },
   ];
 
   provideFocusRoot();
@@ -144,8 +138,6 @@
         {onApprovePlan}
         {profileOptions}
       />
-    {:else if activeTab === 'roles'}
-      <RolesEditor {roles} {defaultRole} onSave={onSaveRoles} {profileOptions} />
     {/if}
   </div>
 </section>

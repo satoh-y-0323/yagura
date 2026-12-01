@@ -1726,7 +1726,7 @@
     try {
       ({ roles, default_role: defaultRole } = await invokeSaveRoles(next, nextDefaultRole));
     } catch (error) {
-      reportOperationFailure(nav.plans, error);
+      reportOperationFailure(settings.rolesSection, error);
       return;
     }
     // The table decides which assignment each task resolves to, so the
@@ -4566,6 +4566,10 @@
           onCopyText={(text: string) => void copyText(text)}
           {profileOptions}
           {roles}
+          {defaultRole}
+          onSaveRoles={(next: RoleEntry[], nextDefaultRole: string | null) =>
+            void saveRoles(next, nextDefaultRole)}
+          roleProfileOptions={offeredProfileOptions}
           {profileSaves}
           updateFailure={profileUpdateFailure}
           onSetProfileEnabled={handleSetProfileEnabled}
@@ -4641,8 +4645,6 @@
     {planList}
     {selectedPlanId}
     plan={displayedPlan}
-    {roles}
-    {defaultRole}
     windows={$registry.windows}
     onClose={closePlans}
     onSelectPlan={selectPlan}
@@ -4651,8 +4653,6 @@
       void setTaskAssignment(taskId, assignment)}
     onClearTaskAssignment={(taskId: string) => void clearTaskAssignment(taskId)}
     onSetPlanOwner={setPlanOwner}
-    onSaveRoles={(next: RoleEntry[], nextDefaultRole: string | null) =>
-      void saveRoles(next, nextDefaultRole)}
     onApprovePlan={() => void approvePlan()}
     activeTab={plansTab}
     plansAttention={plansAttention(planList)}

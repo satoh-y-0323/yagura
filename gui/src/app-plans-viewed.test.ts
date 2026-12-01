@@ -26,12 +26,6 @@ describe('planBoardBecameVisible', () => {
     ).toBe(true);
   });
 
-  it('counts switching to the Board tab from the Roles tab', () => {
-    expect(planBoardBecameVisible({ open: true, tab: 'roles' }, { open: true, tab: 'board' })).toBe(
-      true
-    );
-  });
-
   it('does not count leaving the Board tab or closing the panel', () => {
     expect(
       planBoardBecameVisible({ open: true, tab: 'board' }, { open: true, tab: 'tickets' })
