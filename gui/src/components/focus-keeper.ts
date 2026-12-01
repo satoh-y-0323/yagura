@@ -1,12 +1,12 @@
 /**
  * Keeps keyboard focus on the same thing when an update takes the focused
  * element away or redraws it. The one keeper writes down where focus is before
- * the first update of a flush and compares after it: the shell registers it on
- * its own updates, and every component inside a screen root on theirs, so the
- * first DOM change of any flush comes after some component wrote focus down.
- * The DOM is read here and in the shell only.
+ * the first update of a flush and compares once the flush is over: the shell
+ * registers it before its own updates, and every component inside a screen root
+ * before theirs, so the first DOM change of any flush comes after some component
+ * wrote focus down. The DOM is read here and in the shell only.
  */
-import { afterUpdate, beforeUpdate, getContext, onDestroy, setContext } from 'svelte';
+import { beforeUpdate, getContext, onDestroy, setContext } from 'svelte';
 
 import {
   hasLostFocus,
@@ -29,10 +29,9 @@ const HEADING_SELECTOR = '[data-focus-heading]';
 const KEEPER_CONTEXT = Symbol('focus-keeper');
 const ROOT_CONTEXT = Symbol('focus-root');
 
-/** The pair of update hooks a component registers to keep focus. */
+/** The hook a component registers before its updates to keep focus. */
 interface UpdateHooks {
   before: () => void;
-  after: () => void;
 }
 
 /** What {@link installFocusKeeper} needs from the shell. */
@@ -49,6 +48,29 @@ export interface FocusKeeper {
   lastFocused: (root: Element) => HTMLElement | null;
 }
 
+/**
+ * Returns a `beforeUpdate` hook that calls `take` at the first update of a flush
+ * and hands what it took to `compare` once, in a microtask queued then. Svelte
+ * runs a flush to its end in one synchronous run, including later batches and
+ * blocks rebuilt while user effects run, so that microtask comes after every DOM
+ * change of the flush; an `afterUpdate` can come before some of them.
+ * Assumes Svelte's async mode is off: with it on, a flush may resume in a later microtask.
+ */
+export function compareAfterFlush<T>(take: () => T, compare: (taken: T) => void): () => void {
+  let isQueued = false;
+  return () => {
+    if (isQueued) {
+      return;
+    }
+    isQueued = true;
+    const taken = take();
+    queueMicrotask(() => {
+      isQueued = false;
+      compare(taken);
+    });
+  };
+}
+
 const OUTSIDE_EVERY_ROOT: KeptFocusSnapshot<HTMLElement> = {
   root: null,
   scopes: [],
@@ -57,33 +79,22 @@ const OUTSIDE_EVERY_ROOT: KeptFocusSnapshot<HTMLElement> = {
 };
 
 /**
- * Creates the application's one keeper and registers it on the calling
+ * Creates the application's one keeper and registers it before the calling
  * component's own updates. Called once, while the shell initializes; every
  * {@link keepFocus} below it uses this keeper.
  */
 export function installFocusKeeper(deps: FocusKeeperDeps): FocusKeeper {
-  let written: KeptFocusSnapshot<HTMLElement> | null = null;
   const lastInRoot = new WeakMap<Element, HTMLElement>();
 
-  const compare = (): void => {
-    const kept = written;
-    written = null;
-    if (kept !== null && hasLostFocus(kept, deps.facts(document.activeElement))) {
-      deps.offer(kept);
-    }
-  };
-
   const hooks: UpdateHooks = {
-    before: () => {
-      if (written !== null) {
-        return;
+    before: compareAfterFlush(
+      () => snapshotOfFocus(document.activeElement),
+      (kept) => {
+        if (hasLostFocus(kept, deps.facts(document.activeElement))) {
+          deps.offer(kept);
+        }
       }
-      written = snapshotOfFocus(document.activeElement);
-      // A component torn down in this flush runs no `after`; the microtask still
-      // runs after the flush, once its DOM changes are done.
-      queueMicrotask(compare);
-    },
-    after: compare,
+    ),
   };
 
   const noteFocus = (event: FocusEvent): void => {
@@ -98,7 +109,6 @@ export function installFocusKeeper(deps: FocusKeeperDeps): FocusKeeper {
 
   setContext(KEEPER_CONTEXT, hooks);
   beforeUpdate(hooks.before);
-  afterUpdate(hooks.after);
 
   return { lastFocused: (root) => lastInRoot.get(root) ?? null };
 }
@@ -113,8 +123,10 @@ export function provideFocusRoot(): void {
 }
 
 /**
- * Registers the keeper on the calling component's updates while it is inside
- * a screen root; outside every root it registers nothing, so it costs nothing.
+ * Registers the keeper before the calling component's updates while it is
+ * inside a screen root; outside every root it registers nothing, so it costs nothing.
+ * A component outside every root must not write, from its effects or actions,
+ * state that a root's markup reads: no keeper wrote focus down before that change.
  */
 export function keepFocus(): void {
   const hooks = getContext<UpdateHooks | undefined>(KEEPER_CONTEXT);
@@ -122,7 +134,6 @@ export function keepFocus(): void {
     return;
   }
   beforeUpdate(hooks.before);
-  afterUpdate(hooks.after);
 }
 
 /** The root element of the screen named `name`, or null when it is not drawn. */

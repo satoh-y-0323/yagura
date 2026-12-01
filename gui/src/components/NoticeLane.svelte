@@ -13,7 +13,7 @@
    * A card whose body was pressed is left alone, since its action moves focus.
    * Focus never lands on a card's body, where the next key typed would act.
    */
-  import { afterUpdate, beforeUpdate, tick } from 'svelte';
+  import { beforeUpdate, tick } from 'svelte';
   import { cubicOut } from 'svelte/easing';
 
   import type { LaneItem, NoticeFeedOutput } from '../notices/notice-feed';
@@ -25,7 +25,7 @@
   import IconButton from './IconButton.svelte';
   import LaneCard from './LaneCard.svelte';
   import { pressedByKeyboard } from './press-source';
-  import { keepFocus } from './focus-keeper';
+  import { compareAfterFlush, keepFocus } from './focus-keeper';
 
   keepFocus();
 
@@ -53,8 +53,6 @@
 
   const GLIDE_MS = 150;
 
-  /** The card that held focus as this update began, and the order the cards had then. */
-  let held: { id: string; order: string[] } | null = null;
   /** A card whose own press took it off; its action moves focus. */
   let pressedId: string | null = null;
 
@@ -119,27 +117,26 @@
   }
 
   // Taken before the cards are redrawn: once a card is gone, nothing tells it held focus.
-  beforeUpdate(() => {
-    const id = element === undefined ? null : cardHoldingFocus();
-    held = id === null ? null : { id, order: drawnOrder() };
-  });
-
-  afterUpdate(() => {
-    if (pressedId !== null && cardElement(pressedId) === null) {
-      const pressed = pressedId;
-      pressedId = null;
-      if (held?.id === pressed) {
-        held = null;
+  beforeUpdate(
+    compareAfterFlush(
+      () => {
+        const id = element === undefined ? null : cardHoldingFocus();
+        return id === null ? null : { id, order: drawnOrder() };
+      },
+      (held) => {
+        if (pressedId !== null && cardElement(pressedId) === null) {
+          const pressed = pressedId;
+          pressedId = null;
+          if (held?.id === pressed) {
+            return;
+          }
+        }
+        if (held !== null && cardElement(held.id) === null) {
+          focusCloseNear(held.order, held.id);
+        }
       }
-    }
-    if (held === null || cardElement(held.id) !== null) {
-      held = null;
-      return;
-    }
-    const { id, order } = held;
-    held = null;
-    focusCloseNear(order, id);
-  });
+    )
+  );
 
   function forgetPress(event: FocusEvent): void {
     const card =
