@@ -305,6 +305,22 @@
     settingsSectionScope,
     type SettingsSection,
   } from '../settings/settings-sections';
+  import { keyedRows } from '../settings/keyed-rows';
+  import { roleDraftRows } from '../plans/roles-editor-model';
+  import {
+    argumentsDraftKey,
+    discardDraft,
+    draftValue,
+    emptySettingsDrafts,
+    modelAliasesDraftKey,
+    pruneDrafts,
+    putDraft,
+    rolesDraftKey,
+    settleDraft,
+    unsavedSummary,
+    type DraftKey,
+    type SettingsDrafts,
+  } from '../settings/settings-drafts';
   import { startLayoutSync } from '../session/layout-sync';
   import { confirmCopy, type ConfirmSubject } from '../session/confirm-target';
   import { pairPanes, type Pane } from '../session/pane-plan';
@@ -712,6 +728,12 @@
   // the section it shows is the last one viewed while the app runs.
   $: isSettingsOpen = $shell.surface === 'settings';
   let settingsSection: SettingsSection = FIRST_SETTINGS_SECTION;
+  // Unsaved edits of the role table, the arguments and the Model aliases. They
+  // live here rather than in the page, so no way of closing it loses them; they
+  // end with a save, a Discard or the thing leaving, and go when the app quits.
+  let settingsDrafts: SettingsDrafts = emptySettingsDrafts();
+  $: hasUnsavedSettings = unsavedSummary(settingsDrafts).any;
+  let isSavingRoles = false;
   let themesFilePath: string | null = null;
   const notificationPreferencesStorage = createGuardedLocalStorage(NOTIFICATION_PREFERENCES_KEY);
   let notificationPreferences = readPreferences(notificationPreferencesStorage.read());
@@ -1722,13 +1744,51 @@
     }
   }
 
+  function putSettingsDraft<T>(key: DraftKey<T>, value: T, saved: T): void {
+    settingsDrafts = putDraft(settingsDrafts, key, value, saved);
+  }
+
+  function discardSettingsDraft<T>(key: DraftKey<T>): void {
+    settingsDrafts = discardDraft(settingsDrafts, key);
+  }
+
+  /** Ends the draft of `key` once the value a save sent is stored; `sent` is null when there was none. */
+  function settleSentDraft<T>(key: DraftKey<T>, sent: T | null): void {
+    if (sent !== null) {
+      settingsDrafts = settleDraft(settingsDrafts, key, sent);
+    }
+  }
+
+  function settleRolesDraft(): void {
+    settingsDrafts = settleDraft(settingsDrafts, rolesDraftKey(), {
+      rows: keyedRows(roleDraftRows(roles)),
+      defaultRole,
+    });
+  }
+
+  // A profile that left the list takes its drafts along; each other one's
+  // Model aliases are now the ones the list holds.
+  function settleProfileDrafts(loaded: readonly ProfileOption[]): void {
+    let next = pruneDrafts(settingsDrafts, new Set(loaded.map((profile) => profile.id)));
+    for (const profile of loaded) {
+      next = settleDraft(next, modelAliasesDraftKey(profile.id), profile.model?.aliases ?? []);
+    }
+    settingsDrafts = next;
+  }
+
   async function saveRoles(next: RoleEntry[], nextDefaultRole: string | null): Promise<void> {
+    const sent = draftValue(settingsDrafts, rolesDraftKey());
+    isSavingRoles = true;
     try {
       ({ roles, default_role: defaultRole } = await invokeSaveRoles(next, nextDefaultRole));
     } catch (error) {
       reportOperationFailure(settings.rolesSection, error);
       return;
+    } finally {
+      isSavingRoles = false;
     }
+    settleSentDraft(rolesDraftKey(), sent);
+    settleRolesDraft();
     // The table decides which assignment each task resolves to, so the
     // shown plan is stale as well.
     await applyPlanReload(planReloadFor({ kind: 'roles-saved' }, selectedPlanId));
@@ -1737,6 +1797,7 @@
   async function readRoles(): Promise<void> {
     try {
       ({ roles, default_role: defaultRole } = await invokeListRoles());
+      settleRolesDraft();
     } catch (error) {
       reportOperationFailure(nav.plans, error);
     }
@@ -1825,9 +1886,11 @@
   }
 
   async function saveModelAliases(profile: string, aliases: LaunchOptionAlias[]): Promise<void> {
+    const sent = draftValue(settingsDrafts, modelAliasesDraftKey(profile));
     modelAliasSaves = beginProfileSave(modelAliasSaves, profile);
     try {
       await invokeSaveModelAliases(profile, aliases);
+      settleSentDraft(modelAliasesDraftKey(profile), sent);
       // The editor takes the saved values from the profile list.
       await loadProfiles();
     } catch (error) {
@@ -1841,6 +1904,11 @@
   async function loadProfileDetail(id: string): Promise<void> {
     try {
       const detail = await invokeGetProfileDetail(id);
+      settingsDrafts = settleDraft(
+        settingsDrafts,
+        argumentsDraftKey(id),
+        keyedRows(detail.command.argv)
+      );
       if (openProfileDetailId === id) {
         profileDetail = detail;
         profileDetailFailure = null;
@@ -1870,10 +1938,19 @@
    * shows what the daemon now uses.
    */
   async function saveProfileCommand(id: string, argv: string[] | null): Promise<void> {
+    const key = argumentsDraftKey(id);
+    const sent = draftValue(settingsDrafts, key);
     commandSaves = beginProfileSave(commandSaves, id);
     profileCommandFailure = null;
     try {
       await invokeSetProfileCommand(id, argv);
+      // Putting the shipped command back replaces the command, the draft with it;
+      // the arguments cannot be edited while that runs.
+      if (argv === null) {
+        discardSettingsDraft(key);
+      } else {
+        settleSentDraft(key, sent);
+      }
     } catch (error) {
       profileCommandFailure = {
         id,
@@ -3513,6 +3590,7 @@
         .slice()
         .sort((left, right) => left.displayName.localeCompare(right.displayName));
       profileOptions = loaded;
+      settleProfileDrafts(loaded);
       return loaded;
     } catch (error) {
       logBoundaryFailure('profilesList', error);
@@ -4472,6 +4550,7 @@
       plansAttention={plansAttention(planList)}
       onSettingsToggle={toggleSettings}
       {isSettingsOpen}
+      {hasUnsavedSettings}
       notificationsUnseen={feed.unseen}
       isNotificationsOpen={isNoticeCenterOpen}
       onNotificationsToggle={toggleNoticeCenter}
@@ -4569,6 +4648,7 @@
           {defaultRole}
           onSaveRoles={(next: RoleEntry[], nextDefaultRole: string | null) =>
             void saveRoles(next, nextDefaultRole)}
+          {isSavingRoles}
           roleProfileOptions={offeredProfileOptions}
           {profileSaves}
           updateFailure={profileUpdateFailure}
@@ -4607,6 +4687,9 @@
           {notificationPreferences}
           {desktopNoticesBlockedReason}
           onSetNotificationPreference={handleSetNotificationPreference}
+          drafts={settingsDrafts}
+          onPutDraft={putSettingsDraft}
+          onDiscardDraft={discardSettingsDraft}
         />
       {/if}
       <NoticeLane

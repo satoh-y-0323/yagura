@@ -24,6 +24,12 @@
     type ProfileSaves,
     type ProfileSwitchTarget,
   } from '../settings/profile-settings-model';
+  import {
+    unsavedSummary,
+    type DiscardDraft,
+    type PutDraft,
+    type SettingsDrafts,
+  } from '../settings/settings-drafts';
   import { settings } from '../ui-messages';
   import { keepFocus } from './focus-keeper';
 
@@ -44,6 +50,11 @@
   export let onSelectModelProfile: (profile: string) => void;
   export let onRefreshModelChoices: (profile: string) => void;
   export let onSaveModelAliases: (profile: string, aliases: LaunchOptionAlias[]) => void;
+  export let drafts: SettingsDrafts;
+  export let onPutDraft: PutDraft;
+  export let onDiscardDraft: DiscardDraft;
+
+  $: unsavedProfiles = unsavedSummary(drafts).profiles;
 
   const idPrefix = `profile-settings-${++instanceCount}`;
 
@@ -79,6 +90,9 @@
           <span class="profile-settings__id">{row.displayId}</span>
           {#if !row.enabled}
             <span class="profile-settings__badge">{settings.profileDisabled}</span>
+          {/if}
+          {#if unsavedProfiles.has(row.id)}
+            <span class="profile-settings__unsaved">{settings.unsavedTag}</span>
           {/if}
         </div>
         <div class="profile-settings__switch-slot">
@@ -178,6 +192,9 @@
             {onSelectModelProfile}
             {onRefreshModelChoices}
             {onSaveModelAliases}
+            {drafts}
+            {onPutDraft}
+            {onDiscardDraft}
           />
         {/if}
       </div>
@@ -256,6 +273,16 @@
     border-radius: var(--radius-sm);
     background-color: var(--line);
     color: var(--fg-muted);
+  }
+
+  /* Told in words, so the mark does not rest on its colour. */
+  .profile-settings__unsaved {
+    font-size: var(--font-size-xs);
+    font-weight: 600;
+    padding: 0 var(--space-xs);
+    border: var(--line-width) solid currentColor;
+    border-radius: var(--radius-sm);
+    color: var(--st-approval);
   }
 
   .profile-settings__switch-slot {

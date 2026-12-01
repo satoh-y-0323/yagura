@@ -46,6 +46,12 @@
     settingsSectionScope,
     type SettingsSection,
   } from '../settings/settings-sections';
+  import {
+    unsavedSummary,
+    type DiscardDraft,
+    type PutDraft,
+    type SettingsDrafts,
+  } from '../settings/settings-drafts';
   import type { ThemeOption } from '../theme/window-theme-options';
   import { buttons, settings } from '../ui-messages';
 
@@ -63,6 +69,8 @@
   /** The role a task without a role of its own falls back to, `null` for none. */
   export let defaultRole: string | null;
   export let onSaveRoles: (roles: RoleEntry[], defaultRole: string | null) => void;
+  /** Whether a save of the role table is in flight. */
+  export let isSavingRoles: boolean;
   /** The launch profiles a role's profile is chosen from: the enabled ones. */
   export let roleProfileOptions: ProfileOption[];
   export let profileSaves: ProfileSaves;
@@ -105,6 +113,12 @@
     row: PreferenceRow<C>,
     enabled: boolean
   ) => void;
+  /** Every unsaved edit; the shell holds them so they outlive the page. */
+  export let drafts: SettingsDrafts;
+  export let onPutDraft: PutDraft;
+  export let onDiscardDraft: DiscardDraft;
+
+  $: unsavedSections = unsavedSummary(drafts).sections;
 
   /** The nav's text and the section's heading, keyed by section. */
   const SECTION_LABELS: Record<SettingsSection, UiText> = {
@@ -139,7 +153,9 @@
             class="settings-page__nav-item"
             aria-current={section === entry ? 'page' : undefined}
             data-focus-home={section === entry ? '' : undefined}
-            on:click={() => onSelectSection(entry)}>{SECTION_LABELS[entry]}</button
+            on:click={() => onSelectSection(entry)}
+            >{SECTION_LABELS[entry]}{#if unsavedSections.has(entry)}
+              <span class="settings-page__unsaved">{settings.unsavedTag}</span>{/if}</button
           >
         {/each}
       </nav>
@@ -174,13 +190,20 @@
             {onSelectModelProfile}
             {onRefreshModelChoices}
             {onSaveModelAliases}
+            {drafts}
+            {onPutDraft}
+            {onDiscardDraft}
           />
         {:else if section === 'roles'}
           <RolesEditor
             {roles}
             {defaultRole}
             onSave={onSaveRoles}
+            isSaving={isSavingRoles}
             profileOptions={roleProfileOptions}
+            {drafts}
+            {onPutDraft}
+            {onDiscardDraft}
           />
         {:else if section === 'permissions'}
           <ApprovalSettings
@@ -283,6 +306,17 @@
     text-align: left;
     white-space: nowrap;
     cursor: pointer;
+  }
+
+  /* Told in words beside the section's name, so the mark does not rest on its colour. */
+  .settings-page__unsaved {
+    margin-left: var(--space-1);
+    padding: 0 var(--space-1);
+    border: var(--line-width) solid currentColor;
+    border-radius: var(--radius-sm);
+    color: var(--st-approval);
+    font-size: var(--text-2xs);
+    font-weight: var(--weight-semibold);
   }
 
   .settings-page__nav-item:hover {

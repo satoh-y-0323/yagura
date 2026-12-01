@@ -1,8 +1,7 @@
 /**
  * Pure logic of a profile's Model aliases in Settings: which profiles offer an alias editor, the
- * rows it shows, whether a row differs from the shipped value or from what
- * was saved, which model-list push to take, and the line shown when no list
- * could be read.
+ * rows it shows, whether a row differs from the shipped value, which
+ * model-list push to take, and the line shown when no list could be read.
  */
 import type { LaunchOptionAlias, ModelChoice, ModelChoiceSource } from '../ipc/model-boundary';
 import type { ProfileDetail } from '../ipc/profile-detail-boundary';
@@ -105,15 +104,6 @@ export function resetToShipped(
       ? aliasRow(row.alias, row.shippedValue, row.shippedValue, choices)
       : row
   );
-}
-
-/** Whether any row's value differs from the saved value of its alias. */
-export function isDirty(rows: readonly AliasRow[], saved: readonly LaunchOptionAlias[]): boolean {
-  if (rows.length !== saved.length) {
-    return true;
-  }
-  const savedValues = new Map(saved.map((entry) => [entry.alias, entry.value]));
-  return rows.some((row) => savedValues.get(row.alias) !== row.value);
 }
 
 /** The aliases to store, in row order. */

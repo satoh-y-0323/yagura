@@ -31,6 +31,8 @@
   export let onSettingsToggle: () => void;
   /** Whether the work area shows the Settings page in place of the windows. */
   export let isSettingsOpen: boolean;
+  /** Whether an edit in Settings is not saved yet, told on the Settings button. */
+  export let hasUnsavedSettings: boolean;
   /** Notifications that came after the list was last opened. */
   export let notificationsUnseen: number;
   export let isNotificationsOpen: boolean;
@@ -188,9 +190,10 @@
     {/if}
   </IconButton>
 
+  <!-- The dot is drawn only; the label says the same in words, as the name and the tooltip alike. -->
   <IconButton
     class="app-rail__button"
-    label={nav.settings}
+    label={hasUnsavedSettings ? nav.settingsUnsaved : nav.settings}
     aria-current={isSettingsOpen ? 'page' : undefined}
     on:click={onSettingsToggle}
   >
@@ -204,6 +207,10 @@
         stroke-linejoin="round"
       />
     </svg>
+    {#if hasUnsavedSettings}
+      <span class="app-rail__badge app-rail__badge--dot app-rail__unsaved" aria-hidden="true"
+      ></span>
+    {/if}
   </IconButton>
 </nav>
 
@@ -296,6 +303,11 @@
     border-radius: var(--radius-full);
     background-color: var(--st-input);
     box-shadow: 0 0 0 var(--line-width-strong) var(--bg-chrome);
+  }
+
+  /* An unsaved Settings edit: a bare dot in the colour that asks for the user. */
+  .app-rail__unsaved {
+    background-color: var(--st-approval);
   }
 
   .app-rail__count {

@@ -1,18 +1,26 @@
+<script context="module" lang="ts">
+  let instanceCount = 0;
+</script>
+
 <script lang="ts">
   /**
    * The Roles section of Settings: the role-to-assignment table as editable
-   * rows. Nothing reaches the daemon until the rows are saved through the
-   * callback the shell supplies.
+   * rows. An edit is a draft the shell holds, so it outlives the page; the
+   * rows show the draft while there is one and the saved table otherwise.
+   * Nothing reaches the daemon until the draft is saved through the callback
+   * the shell supplies.
    */
   import Icon from './Icon.svelte';
   import LaunchProfileFields from './LaunchProfileFields.svelte';
+  import UnsavedNotice from './UnsavedNotice.svelte';
   import type { ProfileOption } from './add-window-dialog-types';
-  import { assignmentFromEditor, type EditorFields } from '../plans/plan-board-model';
+  import type { RoleEntry } from '../ipc/plan-boundary';
+  import { assignmentFromEditor } from '../plans/plan-board-model';
   import { mappedLaunchOptionValues } from '../profile/launch-profile-choices';
   import {
-    acceptsRoleTableReload,
     defaultRoleAfterEdit,
     defaultRoleChoices,
+    roleDraftRows,
     roleLaunchNote,
   } from '../plans/roles-editor-model';
   import {
@@ -23,93 +31,72 @@
     removeKeyedRow,
     type KeyedRow,
   } from '../settings/keyed-rows';
-  import { forms, plans } from '../ui-messages';
+  import {
+    draftValue,
+    rolesDraftKey,
+    shownValue,
+    type DiscardDraft,
+    type PutDraft,
+    type RoleDraftRow,
+    type RolesDraft,
+    type SettingsDrafts,
+  } from '../settings/settings-drafts';
+  import { forms, plans, settings } from '../ui-messages';
+  import { tooltip } from './tooltip';
   import { keepFocus } from './focus-keeper';
 
   keepFocus();
 
-  /** One row of the role table, as the daemon stores it. */
-  interface RoleRow {
-    name: string;
-    profile: string;
-    model: string | null;
-    effort: string | null;
-  }
-
-  /** A row being edited: every field is text, blank meaning not set. */
-  interface EditableRow extends EditorFields {
-    name: string;
-  }
-
-  export let roles: readonly RoleRow[];
+  export let roles: readonly RoleEntry[];
   /** The role a task without a role of its own falls back to, `null` for none. */
   export let defaultRole: string | null;
-  export let onSave: (roles: RoleRow[], defaultRole: string | null) => void;
+  export let onSave: (roles: RoleEntry[], defaultRole: string | null) => void;
+  /** Whether a save of the table is in flight. */
+  export let isSaving: boolean;
   /** The launch profiles a row's profile is chosen from. */
   export let profileOptions: ProfileOption[];
+  export let drafts: SettingsDrafts;
+  export let onPutDraft: PutDraft;
+  export let onDiscardDraft: DiscardDraft;
 
-  // Rows carry an id of their own, so a row keeps its key (and the focus on it)
-  // while rows around it are removed and while the table is read again.
-  let rows: readonly KeyedRow<EditableRow>[] = [];
-  /** The rows as they stood when a table was last taken. */
-  let takenRows: EditableRow[] = [];
-  /** The rows last handed to `onSave`, until the saved table comes back. */
-  let savedRows: EditableRow[] | null = null;
-  /** The Default role picker's own editable choice. */
-  let selectedDefaultRole: string | null = defaultRole;
+  const KEY = rolesDraftKey();
+  const idPrefix = `roles-editor-${++instanceCount}`;
+  const savingId = `${idPrefix}-saving`;
+  const saveBlockId = `${idPrefix}-save-block`;
+  const discardBlockId = `${idPrefix}-discard-block`;
 
-  // A table from the shell restarts the edit unless that would discard an unsaved change.
-  $: if (acceptsRoleTableReload(hasUnsavedEdit(), arrivalReason(roles))) resetRows(roles);
+  /** The saved table as rows; a row keeps the id of the row shown with its name. */
+  let saved: RolesDraft = { rows: [], defaultRole: null };
+  let shown: RolesDraft = saved;
+  $: saved = savedTable(roles, defaultRole);
+  $: shown = shownValue(drafts, KEY, saved);
+  $: hasDraft = draftValue(drafts, KEY) !== null;
+  $: saveBlock = isSaving ? settings.saving : hasDraft ? null : settings.noChangesToSave;
+  $: discardBlock = isSaving ? settings.saving : hasDraft ? null : settings.noChangesToDiscard;
 
-  // A row the choice named getting deleted or renamed falls it back to none,
-  // the same rule a save applies, kept live so the picker never keeps
-  // pointing at a row that is no longer there.
-  $: selectedDefaultRole = defaultRoleAfterEdit(selectedDefaultRole, keyedValues(rows));
-
-  function editableRows(roles: readonly RoleRow[]): EditableRow[] {
-    return roles.map((role) => ({
-      name: role.name,
-      profile: role.profile,
-      model: role.model ?? '',
-      effort: role.effort ?? '',
-    }));
+  // Reads the rows shown before the table arrived, so a draft that ends on
+  // this table leaves every row under the key it had.
+  function savedTable(table: readonly RoleEntry[], role: string | null): RolesDraft {
+    return { rows: reloadRowsByName(shown.rows, roleDraftRows(table)), defaultRole: role };
   }
 
-  function sameRows(left: readonly EditableRow[], right: readonly EditableRow[]): boolean {
-    return (
-      left.length === right.length &&
-      left.every(
-        (row, index) =>
-          row.name === right[index]?.name &&
-          row.profile === right[index]?.profile &&
-          row.model === right[index]?.model &&
-          row.effort === right[index]?.effort
-      )
+  // A row the default role named getting deleted or renamed falls it back to
+  // none, the same rule a save applies, so the picker never points at a row
+  // that is no longer there.
+  function editRows(rows: readonly KeyedRow<RoleDraftRow>[]): void {
+    onPutDraft(
+      KEY,
+      { rows, defaultRole: defaultRoleAfterEdit(shown.defaultRole, keyedValues(rows)) },
+      saved
     );
   }
 
-  function hasUnsavedEdit(): boolean {
-    return !sameRows(keyedValues(rows), takenRows);
-  }
-
-  function arrivalReason(roles: readonly RoleRow[]): 'loaded' | 'saved' {
-    return savedRows !== null && sameRows(editableRows(roles), savedRows) ? 'saved' : 'loaded';
-  }
-
-  function resetRows(roles: readonly RoleRow[]): void {
-    const taken = editableRows(roles);
-    rows = reloadRowsByName(rows, taken);
-    takenRows = taken;
-    savedRows = null;
-    selectedDefaultRole = defaultRole;
+  function editRow(row: KeyedRow<RoleDraftRow>, field: keyof RoleDraftRow, value: string): void {
+    editRows(editKeyedRow(shown.rows, row.id, { ...row.value, [field]: value }));
   }
 
   function addRow(): void {
-    rows = addKeyedRow(rows, { name: '', profile: '', model: '', effort: '' });
-  }
-
-  function editRow(row: KeyedRow<EditableRow>, field: keyof EditableRow, value: string): void {
-    rows = editKeyedRow(rows, row.id, { ...row.value, [field]: value });
+    editRows(addKeyedRow(shown.rows, { name: '', profile: '', model: '', effort: '' }));
   }
 
   function typedText(event: Event): string {
@@ -117,23 +104,42 @@
     return target instanceof HTMLInputElement ? target.value : '';
   }
 
+  // The first option is none and each other one a row in order, so the index
+  // names the choice even while a row's name is still blank.
+  function chooseDefaultRole(event: Event): void {
+    const target = event.currentTarget;
+    if (!(target instanceof HTMLSelectElement)) {
+      return;
+    }
+    const choice = defaultRoleChoices(keyedValues(shown.rows))[target.selectedIndex - 1];
+    onPutDraft(KEY, { ...shown, defaultRole: choice?.name ?? null }, saved);
+  }
+
   function save(): void {
-    const table = keyedValues(rows).map((row) => ({
+    const table = keyedValues(shown.rows).map((row) => ({
       name: row.name,
       ...assignmentFromEditor({
         profile: row.profile,
         ...mappedLaunchOptionValues(profileOptions, row.profile, row),
       }),
     }));
-    savedRows = editableRows(table);
-    onSave(table, selectedDefaultRole);
+    onSave(table, shown.defaultRole);
   }
 </script>
 
 <div class="roles-editor">
-  {#if rows.length > 0}
+  {#if hasDraft}
+    <UnsavedNotice
+      text={settings.unsavedRoles}
+      saveBlock={isSaving ? settings.saving : null}
+      discardBlock={isSaving ? settings.saving : null}
+      onSave={save}
+      onDiscard={() => onDiscardDraft(KEY)}
+    />
+  {/if}
+  {#if shown.rows.length > 0}
     <ul class="roles-editor__rows">
-      {#each rows as row (row.id)}
+      {#each shown.rows as row (row.id)}
         {@const note = roleLaunchNote(profileOptions, row.value.profile)}
         <li class="roles-editor__row" data-focus-scope="role:{row.id}">
           <label class="dialog-field roles-editor__name"
@@ -160,7 +166,8 @@
             type="button"
             class="btn btn-ghost"
             data-focus-part="remove"
-            on:click={() => (rows = removeKeyedRow(rows, row.id))}>{plans.removeRoleButton}</button
+            on:click={() => editRows(removeKeyedRow(shown.rows, row.id))}
+            >{plans.removeRoleButton}</button
           >
           {#if note !== null}
             <span class="roles-editor__note">{note}</span>
@@ -176,17 +183,39 @@
   </div>
   <label class="dialog-field roles-editor__default">
     <span class="dialog-label">{plans.defaultRoleLabel}</span>
-    <!-- eslint-disable-next-line svelte/no-reactive-reassign -- bind:value only ever picks an existing row name or none, both already accepted by defaultRoleAfterEdit, so the reactive statement's own overwrite is a no-op except when a row disappeared -->
-    <select bind:value={selectedDefaultRole}>
+    <select value={shown.defaultRole} on:change={chooseDefaultRole}>
       <option value={null}>{plans.defaultRoleNone}</option>
-      {#each defaultRoleChoices(keyedValues(rows)) as choice, index (index)}
+      {#each defaultRoleChoices(keyedValues(shown.rows)) as choice, index (index)}
         <option value={choice.name}>{choice.label}</option>
       {/each}
     </select>
     <span class="roles-editor__hint">{plans.defaultRoleHint}</span>
   </label>
   <div class="roles-editor__actions">
-    <button type="button" class="btn btn-primary" on:click={save}>{plans.saveRolesButton}</button>
+    <button
+      type="button"
+      class="btn btn-primary"
+      aria-disabled={saveBlock === null ? undefined : 'true'}
+      aria-describedby={saveBlock === null ? undefined : isSaving ? savingId : saveBlockId}
+      use:tooltip={saveBlock === null ? undefined : { text: saveBlock, announcedElsewhere: true }}
+      on:click={save}>{plans.saveRolesButton}</button
+    >
+    <button
+      type="button"
+      class="btn btn-secondary"
+      aria-disabled={discardBlock === null ? undefined : 'true'}
+      aria-describedby={discardBlock === null ? undefined : isSaving ? savingId : discardBlockId}
+      use:tooltip={discardBlock === null
+        ? undefined
+        : { text: discardBlock, announcedElsewhere: true }}
+      on:click={() => onDiscardDraft(KEY)}>{settings.discardDraft}</button
+    >
+    {#if isSaving}
+      <span id={savingId} class="roles-editor__why">{settings.saving}</span>
+    {:else if !hasDraft}
+      <span id={saveBlockId} hidden>{settings.noChangesToSave}</span>
+      <span id={discardBlockId} hidden>{settings.noChangesToDiscard}</span>
+    {/if}
   </div>
 </div>
 
@@ -244,5 +273,11 @@
   .roles-editor__actions {
     display: flex;
     gap: var(--space-2);
+    align-items: center;
+  }
+
+  .roles-editor__why {
+    font-size: var(--text-xs);
+    color: var(--fg-muted);
   }
 </style>

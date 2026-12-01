@@ -1097,6 +1097,13 @@ export const messagesEn = {
     noChangesToSave: 'No changes to save',
     noChangesToDiscard: 'No changes to discard',
     argumentEmpty: 'Fill in or remove the empty argument',
+    /** Marks a section's nav item or a profile's row while it holds an edit not yet saved. */
+    unsavedTag: 'Unsaved',
+    unsavedRoles: 'Unsaved changes to roles.toml. They stay here until you save or discard them.',
+    unsavedProfile:
+      'Unsaved changes to this profile. They stay here until you save or discard them.',
+    saveDraft: 'Save',
+    discardDraft: 'Discard',
     profileResetCommand: (shipped: DisplayLine): string => `Reset to shipped (${shipped})`,
     alreadyShippedCommand: 'Already the shipped command',
     profileCommandFailed: (reason: DisplayLine): string => `Could not save the command: ${reason}`,
@@ -1302,6 +1309,8 @@ export const messagesEn = {
     plans: 'Plans',
     chat: 'Chat',
     settings: 'Settings',
+    /** The rail's Settings while an edit in it is not saved: its name and its tooltip alike. */
+    settingsUnsaved: 'Settings, unsaved changes',
     windowMenu: 'Window menu',
   },
 

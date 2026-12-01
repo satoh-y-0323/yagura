@@ -6,8 +6,8 @@
   /**
    * One profile's details inside its Profiles row: every value in use with a
    * Shipped / Changed chip, the editor for this host's command and the
-   * profile's Model aliases. No IPC: the shell reads and writes, and hands the
-   * results back here.
+   * profile's Model aliases. No IPC: the shell reads and writes, holds the
+   * drafts the editors make, and hands the results back here.
    */
   import type { ProfileOption } from './add-window-dialog-types';
   import type { UiText } from '../display/ui-text';
@@ -22,11 +22,21 @@
     removeKeyedRow,
     type KeyedRow,
   } from '../settings/keyed-rows';
-  import { canSaveCommand, detailSections, isCommandDirty } from '../settings/profile-detail-model';
+  import { canSaveCommand, detailSections } from '../settings/profile-detail-model';
+  import {
+    argumentsDraftKey,
+    draftValue,
+    modelAliasesDraftKey,
+    shownValue,
+    type DiscardDraft,
+    type PutDraft,
+    type SettingsDrafts,
+  } from '../settings/settings-drafts';
   import { buttons, settings } from '../ui-messages';
   import Icon from './Icon.svelte';
   import IconButton from './IconButton.svelte';
   import ModelAliasesEditor from './ModelAliasesEditor.svelte';
+  import UnsavedNotice from './UnsavedNotice.svelte';
   import { tooltip } from './tooltip';
   import { keepFocus } from './focus-keeper';
 
@@ -48,10 +58,13 @@
   export let onSelectModelProfile: (profile: string) => void;
   export let onRefreshModelChoices: (profile: string) => void;
   export let onSaveModelAliases: (profile: string, aliases: LaunchOptionAlias[]) => void;
+  export let drafts: SettingsDrafts;
+  export let onPutDraft: PutDraft;
+  export let onDiscardDraft: DiscardDraft;
 
   // Each argument keeps an id of its own, so removing one keeps the others' keys.
+  let savedRows: readonly KeyedRow<string>[] = [];
   let rows: readonly KeyedRow<string>[] = [];
-  let savedKey: string | null = null;
   let showEnvironment = false;
 
   const idPrefix = `profile-detail-${++instanceCount}`;
@@ -60,34 +73,65 @@
   const discardBlockId = `${idPrefix}-discard-block`;
   const resetBlockId = `${idPrefix}-reset-block`;
 
-  // A new saved argv (a save, a reset, a fresh read) replaces the edits; one
-  // that reads as the rows on hand (the echo of this save) leaves them be.
-  $: if (detail !== null && detail.command.argv.join('\u0000') !== savedKey) {
-    savedKey = detail.command.argv.join('\u0000');
-    rows = reloadRowsByPosition(rows, detail.command.argv);
-  }
+  $: argumentsKey = argumentsDraftKey(profileId);
+  $: aliasesKey = modelAliasesDraftKey(profileId);
+  $: savedRows = savedArgumentRows(detail);
+  $: rows = shownValue(drafts, argumentsKey, savedRows);
   $: edited = keyedValues(rows);
+  $: argumentsDraft = draftValue(drafts, argumentsKey);
+  $: aliasesDraft = draftValue(drafts, aliasesKey);
   $: sections = detail === null ? null : detailSections(detail);
   $: saved = detail?.command.argv ?? [];
   $: shippedCommand = detail?.command.displayShipped ?? null;
   $: hasModelAliases = editableProfiles(profileOptions).some((profile) => profile.id === profileId);
   $: saveBlock = isSavingCommand
     ? settings.saving
-    : !isCommandDirty(edited, saved)
+    : argumentsDraft === null
       ? settings.noChangesToSave
       : !canSaveCommand(edited, saved)
         ? settings.argumentEmpty
         : null;
   $: discardBlock = isSavingCommand
     ? settings.saving
-    : !isCommandDirty(edited, saved)
+    : argumentsDraft === null
       ? settings.noChangesToDiscard
+      : null;
+  $: isSavingDrafts = isSavingCommand || isSavingModelAliases;
+  $: unsavedBlock = isSavingDrafts
+    ? settings.saving
+    : argumentsDraft !== null && !canSaveCommand(edited, saved)
+      ? settings.argumentEmpty
       : null;
   $: resetBlock = isSavingCommand
     ? settings.saving
     : detail?.command.changed === true
       ? null
       : settings.alreadyShippedCommand;
+
+  // Reads the rows shown before the argv arrived, so a draft that ends on this
+  // argv leaves every argument with the same value at its place under its key.
+  function savedArgumentRows(current: ProfileDetail | null): readonly KeyedRow<string>[] {
+    return current === null ? [] : reloadRowsByPosition(rows, current.command.argv);
+  }
+
+  function putRows(next: readonly KeyedRow<string>[]): void {
+    onPutDraft(argumentsKey, next, savedRows);
+  }
+
+  // The notice ends every draft of the profile at once, each through its own editor's save.
+  function saveDrafts(): void {
+    if (argumentsDraft !== null) {
+      onSaveCommand([...edited]);
+    }
+    if (aliasesDraft !== null) {
+      onSaveModelAliases(profileId, [...aliasesDraft]);
+    }
+  }
+
+  function discardDrafts(): void {
+    onDiscardDraft(argumentsKey);
+    onDiscardDraft(aliasesKey);
+  }
 </script>
 
 <div class="profile-detail">
@@ -107,6 +151,15 @@
       </div>
     {/if}
     {#if detail !== null && sections !== null}
+      {#if argumentsDraft !== null || aliasesDraft !== null}
+        <UnsavedNotice
+          text={settings.unsavedProfile}
+          saveBlock={unsavedBlock}
+          discardBlock={isSavingDrafts ? settings.saving : null}
+          onSave={saveDrafts}
+          onDiscard={discardDrafts}
+        />
+      {/if}
       <section class="profile-detail__section" data-focus-scope="command">
         <h4 class="profile-detail__heading">
           {settings.profileCommandHeading(platformName)}
@@ -131,7 +184,7 @@
                 data-focus-part="value"
                 data-focus-home
                 spellcheck="false"
-                on:input={(event) => (rows = editKeyedRow(rows, row.id, event.currentTarget.value))}
+                on:input={(event) => putRows(editKeyedRow(rows, row.id, event.currentTarget.value))}
               />
               {#if rows.length > 1}
                 <IconButton
@@ -139,7 +192,7 @@
                   label={settings.profileRemoveArgument(index)}
                   data-focus-part="remove"
                   disabledReason={isSavingCommand ? settings.saving : undefined}
-                  on:click={() => (rows = removeKeyedRow(rows, row.id))}
+                  on:click={() => putRows(removeKeyedRow(rows, row.id))}
                   ><Icon name="x" /></IconButton
                 >
               {/if}
@@ -155,7 +208,7 @@
             use:tooltip={isSavingCommand
               ? { text: settings.saving, announcedElsewhere: true }
               : undefined}
-            on:click={() => (rows = addKeyedRow(rows, ''))}>{settings.profileAddArgument}</button
+            on:click={() => putRows(addKeyedRow(rows, ''))}>{settings.profileAddArgument}</button
           >
         </div>
         <div class="profile-detail__actions">
@@ -185,8 +238,7 @@
             use:tooltip={discardBlock === null
               ? undefined
               : { text: discardBlock, announcedElsewhere: true }}
-            on:click={() => (rows = reloadRowsByPosition(rows, saved))}
-            >{settings.profileDiscardCommand}</button
+            on:click={() => onDiscardDraft(argumentsKey)}>{settings.profileDiscardCommand}</button
           >
           {#if shippedCommand !== null}
             <button
@@ -228,6 +280,9 @@
           onSelectProfile={onSelectModelProfile}
           onRefreshChoices={onRefreshModelChoices}
           onSave={onSaveModelAliases}
+          {drafts}
+          {onPutDraft}
+          {onDiscardDraft}
         />
       {/if}
 

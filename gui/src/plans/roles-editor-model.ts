@@ -1,6 +1,8 @@
 import type { UiText } from '../display/ui-text';
 import { sanitizeForDisplay, type DisplayLine } from '../display/untrusted-text';
+import type { RoleEntry } from '../ipc/plan-boundary';
 import { profileLimit, type LaunchProfile } from '../profile/launch-profile-choices';
+import type { RoleDraftRow } from '../settings/settings-drafts';
 import { plans } from '../ui-messages';
 
 /** One choice of the Default role picker: the row's name and that name for display. */
@@ -26,20 +28,14 @@ export function roleLaunchNote(
   return plans.roleLaunchLimited(profile.displayName, limit.guidance?.text ?? null);
 }
 
-/**
- * Whether a role table that just arrived may replace the rows being edited.
- * An ordinary load never erases an unsaved edit; the echo of the editor's
- * own save is always taken, so the rows settle on what was stored.
- *
- * @param hasUnsavedEdit - whether the rows differ from the table last taken
- * @param reason - `'saved'` when the arriving table is the one this editor
- *   saved, `'loaded'` otherwise
- */
-export function acceptsRoleTableReload(
-  hasUnsavedEdit: boolean,
-  reason: 'loaded' | 'saved'
-): boolean {
-  return reason === 'saved' || !hasUnsavedEdit;
+/** The role table as the rows a draft of it holds: every field is text, blank meaning not set. */
+export function roleDraftRows(roles: readonly RoleEntry[]): RoleDraftRow[] {
+  return roles.map((role) => ({
+    name: role.name,
+    profile: role.profile,
+    model: role.model ?? '',
+    effort: role.effort ?? '',
+  }));
 }
 
 /**

@@ -6,8 +6,9 @@
   /**
    * One profile's Model aliases inside its details: the model each alias of
    * the profile stands for, as editable rows. The shell holds the model lists,
-   * the save state and every request; nothing reaches the daemon until the
-   * rows are saved through the callback the shell supplies.
+   * the save state, every request and the draft an edit makes, so an edit
+   * outlives the page; nothing reaches the daemon until the draft is saved
+   * through the callback the shell supplies.
    */
   import { onMount } from 'svelte';
 
@@ -23,12 +24,19 @@
     aliasesToSave,
     buildAliasRows,
     choicesFailureLine,
-    isDirty,
     resetToShipped,
     type AliasRow,
     type ChoicesFailure,
     type ModelChoicesEntry,
   } from '../profile/model-aliases-model';
+  import {
+    draftValue,
+    modelAliasesDraftKey,
+    shownValue,
+    type DiscardDraft,
+    type PutDraft,
+    type SettingsDrafts,
+  } from '../settings/settings-drafts';
   import { plans, settings } from '../ui-messages';
   import IconButton from './IconButton.svelte';
   import { tooltip } from './tooltip';
@@ -50,16 +58,19 @@
   export let onSelectProfile: (profile: string) => void;
   export let onRefreshChoices: (profile: string) => void;
   export let onSave: (profile: string, aliases: LaunchOptionAlias[]) => void;
+  export let drafts: SettingsDrafts;
+  export let onPutDraft: PutDraft;
+  export let onDiscardDraft: DiscardDraft;
 
   const idPrefix = `model-aliases-${++instanceCount}`;
   const savingId = `${idPrefix}-saving`;
   const saveBlockId = `${idPrefix}-save-block`;
   const discardBlockId = `${idPrefix}-discard-block`;
 
-  let rows: AliasRow[] = [];
   /** Aliases whose model is typed by hand after choosing Other…. */
   let typedAliases: string[] = [];
 
+  $: key = modelAliasesDraftKey(profileId);
   $: savedAliases = savedAliasesOf(profileOptions, profileId);
   $: shippedProfile = shippedProfileOf(shipped, profileId);
   let entry: ModelChoicesEntry | undefined;
@@ -72,14 +83,12 @@
   $: fetchedAtMs = entry?.kind === 'answered' ? entry.fetchedAtMs : 0;
   $: failure = failureOf(entry);
   $: isFetching = entry === undefined || entry.kind === 'fetching';
-  // A reloaded profile list or an arriving model list refreshes the rows,
-  // keeping the values of an unsaved edit rather than the saved ones.
   $: rows = buildAliasRows(
-    isDirty(rows, savedAliases) ? aliasesToSave(rows) : savedAliases,
+    shownValue(drafts, key, savedAliases),
     shippedProfile?.aliases ?? [],
     listedChoices
   );
-  $: dirty = isDirty(rows, savedAliases);
+  $: dirty = draftValue(drafts, key) !== null;
   $: saveBlock = isSaving ? settings.saving : dirty ? null : settings.noChangesToSave;
   $: discardBlock = isSaving ? settings.saving : dirty ? null : settings.noChangesToDiscard;
 
@@ -105,8 +114,12 @@
     return null;
   }
 
+  function putRows(next: readonly AliasRow[]): void {
+    onPutDraft(key, aliasesToSave(next), savedAliases);
+  }
+
   function editValue(alias: string, value: string): void {
-    rows = rows.map((row) => (row.alias === alias ? { ...row, value } : row));
+    putRows(rows.map((row) => (row.alias === alias ? { ...row, value } : row)));
   }
 
   function chooseValue(alias: string, value: string): void {
@@ -118,12 +131,12 @@
   }
 
   function resetRow(alias: string): void {
-    rows = resetToShipped(rows, alias, listedChoices);
+    putRows(resetToShipped(rows, alias, listedChoices));
     typedAliases = typedAliases.filter((typed) => typed !== alias);
   }
 
   function discard(): void {
-    rows = buildAliasRows(savedAliases, shippedProfile?.aliases ?? [], listedChoices);
+    onDiscardDraft(key);
     typedAliases = [];
   }
 </script>

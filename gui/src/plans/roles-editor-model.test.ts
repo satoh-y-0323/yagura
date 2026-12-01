@@ -1,34 +1,62 @@
 /**
- * The one decision that guards RolesEditor's reactive `roles` reload: a
- * table that just arrived must not silently replace rows the user has
- * started editing, unless the arrival is the echo of this editor's own
- * save. Also the default role the editor keeps: it follows the rows, so a
- * default whose row is gone is dropped before the table is saved. Measured
- * as pure functions so the property holds independent of
- * Svelte's reactivity, which this project's `environment: 'node'` vitest
- * config cannot exercise.
+ * The default role RolesEditor keeps: it follows the rows, so a default whose
+ * row is gone is dropped before the table is saved. Also the note on a role
+ * whose profile cannot take its task's instruction at launch.
+ * Measured as pure functions so the property holds independent of Svelte's
+ * reactivity, which this project's `environment: 'node'` vitest config cannot
+ * exercise.
  */
 import { describe, expect, it } from 'vitest';
 
 import { foldExternalText, formatCommandLine, sanitizeForDisplay } from '../display/untrusted-text';
+import type { RoleEntry } from '../ipc/plan-boundary';
 import type { ProfileEntry, ProfileLimit } from '../ipc/session-client';
-import { acceptsRoleTableReload, defaultRoleAfterEdit, roleLaunchNote } from './roles-editor-model';
+import { keyedRows } from '../settings/keyed-rows';
+import {
+  draftValue,
+  emptySettingsDrafts,
+  putDraft,
+  rolesDraftKey,
+  settleDraft,
+  unsavedSummary,
+  type RoleDraftRow,
+} from '../settings/settings-drafts';
+import { defaultRoleAfterEdit, roleDraftRows, roleLaunchNote } from './roles-editor-model';
 
-describe('acceptsRoleTableReload', () => {
-  it('accepts an ordinary load when the rows carry no unsaved edit', () => {
-    expect(acceptsRoleTableReload(false, 'loaded')).toBe(true);
-  });
+describe('roleDraftRows', () => {
+  // A role the daemon stores without a model or an effort is edited as blank fields.
+  it('lets a table that arrives end a draft reading the same, and only that one', () => {
+    const stored: RoleEntry[] = [
+      { name: 'review', profile: 'codex-cli', model: null, effort: null },
+      { name: 'implement', profile: 'claude-code', model: 'opus', effort: 'high' },
+    ];
+    const edited: RoleDraftRow[] = [
+      { name: 'review', profile: 'codex-cli', model: '', effort: '' },
+      { name: 'implement', profile: 'claude-code', model: 'opus', effort: 'high' },
+    ];
+    const before = { rows: keyedRows(edited.slice(0, 1)), defaultRole: null };
+    const arrived = { rows: keyedRows(roleDraftRows(stored)), defaultRole: 'review' };
+    const key = rolesDraftKey();
 
-  it('refuses an ordinary load that would erase an edit still unsaved', () => {
-    expect(acceptsRoleTableReload(true, 'loaded')).toBe(false);
-  });
+    const same = putDraft(
+      emptySettingsDrafts(),
+      key,
+      { rows: keyedRows(edited), defaultRole: 'review' },
+      before
+    );
+    const other = putDraft(
+      emptySettingsDrafts(),
+      key,
+      {
+        rows: keyedRows([...edited, { name: 'test', profile: 'codex-cli', model: '', effort: '' }]),
+        defaultRole: 'review',
+      },
+      before
+    );
 
-  it('always accepts the table this editor just saved, even with an unsaved edit made meanwhile', () => {
-    expect(acceptsRoleTableReload(true, 'saved')).toBe(true);
-  });
-
-  it('accepts a save echo when there was nothing unsaved either', () => {
-    expect(acceptsRoleTableReload(false, 'saved')).toBe(true);
+    expect(draftValue(settleDraft(same, key, arrived), key)).toBeNull();
+    expect(unsavedSummary(settleDraft(same, key, arrived)).any).toBe(false);
+    expect(draftValue(settleDraft(other, key, arrived), key)).not.toBeNull();
   });
 });
 

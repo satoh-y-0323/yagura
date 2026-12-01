@@ -1,7 +1,7 @@
 /**
  * Pure-function contract for a profile's Model aliases in Settings: which profiles offer an editor,
  * the rows it builds from a profile's current / shipped aliases and the
- * fetched choices, the edited / dirty / reset arithmetic, the request-id
+ * fetched choices, the edited / reset arithmetic, the request-id
  * bookkeeping a fetch races against a stale push, and the "adopt the shipped
  * list" button's condition.
  */
@@ -19,7 +19,6 @@ import {
   choicesFailureLine,
   editableProfiles,
   isChoicesFetchOverdue,
-  isDirty,
   isEdited,
   nextChoicesRequestId,
   resetToShipped,
@@ -64,15 +63,6 @@ function alias(name: string, value: string): LaunchOptionAlias {
 
 function choice(id: string): ModelChoice {
   return { id, displayId: sanitizeForDisplay(id), label: null };
-}
-
-/** The row for `alias`, or a thrown assertion failure when there is none. */
-function requireRow<Row extends { alias: string }>(rows: readonly Row[], name: string): Row {
-  const row = rows.find((entry) => entry.alias === name);
-  if (row === undefined) {
-    throw new Error(`expected a row for alias ${name}`);
-  }
-  return row;
 }
 
 describe('isEdited', () => {
@@ -143,36 +133,6 @@ describe('resetToShipped', () => {
     const rows = buildAliasRows([alias('fast', 'sonnet')], [alias('fast', 'haiku')], []);
     const reset = resetToShipped(rows, 'fast');
     expect(reset[0]?.edited).toBe(false);
-  });
-
-  it('does not change what isDirty reports against the saved values', () => {
-    const rows = buildAliasRows([alias('strong', 'temp-edit')], [alias('strong', 'opus')], []);
-    const saved = [alias('strong', 'custom-saved')];
-    const reset = resetToShipped(rows, 'strong');
-    expect(isDirty(reset, saved)).toBe(true);
-  });
-});
-
-describe('isDirty', () => {
-  it('is false for rows that match the saved aliases', () => {
-    const saved = [alias('fast', 'haiku')];
-    const rows = buildAliasRows(saved, [alias('fast', 'haiku')], []);
-    expect(isDirty(rows, saved)).toBe(false);
-  });
-
-  it('is true once a row differs from its saved value', () => {
-    const saved = [alias('fast', 'haiku')];
-    const rows = buildAliasRows(saved, [alias('fast', 'haiku')], []);
-    const edited = [{ ...requireRow(rows, 'fast'), value: 'sonnet' }];
-    expect(isDirty(edited, saved)).toBe(true);
-  });
-
-  it('is false again once the value is put back to what was saved', () => {
-    const saved = [alias('fast', 'haiku')];
-    const rows = buildAliasRows(saved, [alias('fast', 'haiku')], []);
-    const edited = [{ ...requireRow(rows, 'fast'), value: 'sonnet' }];
-    const reverted = [{ ...requireRow(edited, 'fast'), value: 'haiku' }];
-    expect(isDirty(reverted, saved)).toBe(false);
   });
 });
 
@@ -345,23 +305,6 @@ describe('model list edge cases', () => {
 
     expect(reset.map((row) => row.value)).toEqual(['sa', 'mine']);
     expect(reset[1]).toBe(rows[1]);
-  });
-
-  it('is dirty when the number of rows differs from the saved ones, in either direction', () => {
-    const rows = buildAliasRows([alias('a', 'x')], [], []);
-
-    expect(isDirty(rows, [])).toBe(true);
-    expect(isDirty([], [alias('a', 'x')])).toBe(true);
-  });
-
-  it('is dirty when a row has an alias that was not saved, even with the same count', () => {
-    const rows = buildAliasRows([alias('new', 'x')], [], []);
-
-    expect(isDirty(rows, [alias('old', 'x')])).toBe(true);
-  });
-
-  it('is not dirty with no rows and nothing saved', () => {
-    expect(isDirty([], [])).toBe(false);
   });
 });
 
