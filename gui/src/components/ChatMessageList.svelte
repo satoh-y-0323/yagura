@@ -63,7 +63,10 @@
               {#if view.status !== undefined}<StatusBadge
                   status={view.status}
                   variant="icon"
-                />{/if}
+                />{:else if view.message.from_window_id !== null}<span
+                  class="msg__badge-slot"
+                  aria-hidden="true"
+                ></span>{/if}
               <span class="msg__name">{view.message.displayFromName}</span>
               <span class="msg__kind">{describeFromKind(view.message.from_kind)}</span>
               {#if view.message.broadcast}
@@ -128,6 +131,13 @@
     align-items: center;
     gap: var(--space-1_5);
     font-size: var(--text-xs);
+  }
+
+  /* A window row always holds the badge's box, so the head wraps the same with or without it. */
+  .msg__badge-slot {
+    flex: 0 0 auto;
+    width: var(--icon-sm);
+    height: var(--icon-sm);
   }
 
   .msg__name {

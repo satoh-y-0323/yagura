@@ -227,7 +227,10 @@ export interface ChatDeliveryView {
 export interface ChatRowView {
   /** The message the row draws. */
   readonly message: ChatMessage;
-  /** The sending window's status; `undefined` for a sender that is not a known window. */
+  /**
+   * The sending window's status, only on that sender's latest held message;
+   * `undefined` on older rows and for a sender that is not a known window.
+   */
   readonly status: WindowStatus | undefined;
   /** The body split into mentions and the text around them. */
   readonly runs: readonly ChatBodyRun[];
@@ -263,7 +266,8 @@ function bodyRuns(body: DisplayBlock): ChatBodyRun[] {
 
 /**
  * Makes the row views of one message list. Each call returns a view per held
- * message, and for a row whose message, sender status and delivery names are
+ * message (the sender's status is on its latest message only), and for a row
+ * whose message, sender status and delivery names are
  * as they were, the same view object as the call before, so a keyed list
  * draws again only the rows that changed.
  *
@@ -280,8 +284,18 @@ export function createChatRowViews(): (
     const previous = state.roomId === roomId ? bySeq : new Map<number, ChatRowView>();
     const nameOf = chatDisplayNames(state);
     const next = new Map<number, ChatRowView>();
+    // The largest seq per sender is its latest row, whatever the order held.
+    const latestSeq = new Map<string, number>();
+    for (const message of state.messages) {
+      const sender = message.from_window_id;
+      if (sender !== null && message.seq > (latestSeq.get(sender) ?? Number.NEGATIVE_INFINITY)) {
+        latestSeq.set(sender, message.seq);
+      }
+    }
     const views = state.messages.map((message) => {
-      const view = rowView(message, statuses, nameOf, previous.get(message.seq));
+      const isLatest =
+        message.from_window_id !== null && latestSeq.get(message.from_window_id) === message.seq;
+      const view = rowView(message, isLatest, statuses, nameOf, previous.get(message.seq));
       next.set(message.seq, view);
       return view;
     });
@@ -357,11 +371,14 @@ function rowChunk(
 /** The view of `message`, `before` itself while nothing it draws has changed. */
 function rowView(
   message: ChatMessage,
+  isLatest: boolean,
   statuses: ReadonlyMap<string, WindowStatus>,
   nameOf: (windowId: string) => DisplayLine,
   before: ChatRowView | undefined
 ): ChatRowView {
-  const status = message.from_window_id === null ? undefined : statuses.get(message.from_window_id);
+  // Only the sender's latest row carries its status, so one change renews one row.
+  const status =
+    isLatest && message.from_window_id !== null ? statuses.get(message.from_window_id) : undefined;
   const deliveries = message.deliveries.map((delivery) => ({
     delivery,
     target: nameOf(delivery.window_id),

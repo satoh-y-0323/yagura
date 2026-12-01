@@ -649,12 +649,13 @@ describe('createChatRowViews', () => {
     expect(replacedSeqs(first, second)).toEqual([1, 3]);
   });
 
-  it("replaces only the rows a window sent when that window's status changes", () => {
+  it("replaces only the latest row a window sent when that window's status changes", () => {
     const state = roomWith(rows());
     const viewsOf = createChatRowViews();
     const first = viewsOf(state, statuses);
     const second = viewsOf(state, new Map(statuses).set('w-a', 'waiting_input'));
-    expect(replacedSeqs(first, second)).toEqual([1, 3]);
+    expect(replacedSeqs(first, second)).toEqual([3]);
+    expect(second.map((view) => view.status)).toEqual([undefined, 'idle', 'waiting_input']);
   });
 
   it('replaces only the row whose delivery moved on and reuses its body runs', () => {
@@ -697,7 +698,7 @@ describe('createChatRowViews', () => {
       3
     );
     const during = viewsOf(capped, statuses);
-    expect(replacedSeqs(before, during)).toEqual([4, 5]);
+    expect(replacedSeqs(before, during)).toEqual([3, 4, 5]);
     const again = viewsOf(roomWith([one]), statuses);
     expect(again[0]?.message).toBe(one);
     expect(again[0]).not.toBe(before[0]);
@@ -791,7 +792,7 @@ describe('createChatRowChunks', () => {
     );
     const third = chunksOf(viewsOf(emptied, statuses));
     expect(third.map((chunk) => chunk.key)).toEqual([1, 2, 3]);
-    expect(replacedKeys(second, third)).toEqual([3]);
+    expect(replacedKeys(second, third)).toEqual([2, 3]);
   });
 
   it('renews only the chunk of a middle row whose delivery moved on', () => {
