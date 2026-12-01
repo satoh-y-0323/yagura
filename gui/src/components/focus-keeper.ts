@@ -130,6 +130,8 @@ export function provideFocusRoot(): void {
  * inside a screen root; outside every root it registers nothing, so it costs nothing.
  * A component outside every root must not write, from its effects or actions,
  * state that a root's markup reads: no keeper wrote focus down before that change.
+ * A runes component must not call it (Svelte has no `beforeUpdate` there); it holds
+ * no signal of its own, so its DOM changes only in its legacy parent's updates.
  */
 export function keepFocus(): void {
   const hooks = getContext<UpdateHooks | undefined>(KEEPER_CONTEXT);

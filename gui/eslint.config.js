@@ -276,6 +276,7 @@ export default [
     plugins: { 'yagura-focus': yaguraFocus },
     rules: {
       'yagura-focus/no-outside-signals': 'error',
+      'yagura-focus/runes-const': 'error',
       'yagura-focus/no-await-block': 'error',
       'yagura-focus/no-outro': 'error',
       // It recommends the outside signals refused above.

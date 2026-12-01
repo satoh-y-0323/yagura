@@ -9,7 +9,136 @@ const KEEPER_MODULE = /(^|\/)focus-keeper$/;
 const KEEPER_CALLS = new Set(['keepFocus', 'installFocusKeeper']);
 
 const RUNES = /^\$(state|derived|effect|props|bindable|inspect|host)$/;
+const RUNE_NAMES = ['$state', '$derived', '$effect', '$props', '$bindable', '$inspect', '$host'];
 const OUTSIDE_SIGNAL_MODULES = /^svelte\/(reactivity|internal)(\/|$)|\.svelte\.[jt]s$/;
+const STORE_MODULE = /^svelte\/store$/;
+const STORE_SIGNAL_MAKERS = new Set(['fromStore', 'toStore']);
+const FUNCTIONS = new Set(['ArrowFunctionExpression', 'FunctionExpression', 'FunctionDeclaration']);
+
+const WRAPPERS = new Set([
+  'TSNonNullExpression',
+  'TSAsExpression',
+  'TSSatisfiesExpression',
+  'TSTypeAssertion',
+  'ChainExpression',
+]);
+
+/** The `runes` attribute of `<svelte:options>`, if the component has one. */
+function runesOption(program) {
+  for (const node of program.body) {
+    if (node.type !== 'SvelteElement' || node.name.name !== 'svelte:options') {
+      continue;
+    }
+    const attribute = node.startTag.attributes.find(
+      (candidate) => candidate.type === 'SvelteAttribute' && candidate.key.name === 'runes'
+    );
+    if (attribute !== undefined) {
+      return attribute;
+    }
+  }
+  return null;
+}
+
+function isRunesOff(attribute) {
+  const [value] = attribute.value;
+  return (
+    value?.type === 'SvelteMustacheTag' &&
+    value.expression.type === 'Literal' &&
+    value.expression.value === false
+  );
+}
+
+function hasTopLevelAwait(sourceCode) {
+  const pending = [sourceCode.ast];
+  while (pending.length > 0) {
+    const node = pending.pop();
+    if (node.type === 'AwaitExpression') {
+      return true;
+    }
+    if (FUNCTIONS.has(node.type)) {
+      continue;
+    }
+    for (const key of sourceCode.visitorKeys[node.type] ?? []) {
+      const child = node[key];
+      for (const item of Array.isArray(child) ? child : [child]) {
+        if (item && typeof item.type === 'string') {
+          pending.push(item);
+        }
+      }
+    }
+  }
+  return false;
+}
+
+const runesModes = new WeakMap();
+
+/**
+ * Whether Svelte compiles this component in runes mode: `<svelte:options runes>` decides,
+ * and without it any rune name or an `await` outside every function turns runes on.
+ */
+function isRunesComponent(sourceCode) {
+  const program = sourceCode.ast;
+  if (runesModes.has(program)) {
+    return runesModes.get(program);
+  }
+  const option = runesOption(program);
+  const globalScope = sourceCode.scopeManager.globalScope;
+  const runes =
+    option !== null
+      ? !isRunesOff(option)
+      : RUNE_NAMES.some(
+          (name) =>
+            (globalScope.set.get(name)?.references.length ?? 0) > 0 ||
+            globalScope.through.some((reference) => reference.identifier.name === name)
+        ) || hasTopLevelAwait(sourceCode);
+  runesModes.set(program, runes);
+  return runes;
+}
+
+/** The `$props()`, `$derived(…)` or `$derived.by(…)` call `identifier` is the callee of, if any. */
+function signalFreeRuneCall(identifier) {
+  const parent = identifier.parent;
+  if (identifier.name === '$props' || identifier.name === '$derived') {
+    if (parent?.type === 'CallExpression' && parent.callee === identifier) {
+      return parent;
+    }
+  }
+  if (
+    identifier.name === '$derived' &&
+    parent?.type === 'MemberExpression' &&
+    parent.object === identifier &&
+    !parent.computed &&
+    parent.property.type === 'Identifier' &&
+    parent.property.name === 'by' &&
+    parent.parent?.type === 'CallExpression' &&
+    parent.parent.callee === parent
+  ) {
+    return parent.parent;
+  }
+  return null;
+}
+
+/** The node a call is the value of once TypeScript wrappers such as `as` are passed. */
+function unwrapped(node) {
+  let current = node;
+  while (current.parent && WRAPPERS.has(current.parent.type)) {
+    current = current.parent;
+  }
+  return current;
+}
+
+/** Whether `expression`, past TypeScript wrappers, is a `$props()` call. */
+function isPropsCall(expression) {
+  let current = expression;
+  while (current && WRAPPERS.has(current.type)) {
+    current = current.expression;
+  }
+  return (
+    current?.type === 'CallExpression' &&
+    current.callee.type === 'Identifier' &&
+    current.callee.name === '$props'
+  );
+}
 
 function isModuleScript(script) {
   return script.startTag.attributes.some(
@@ -22,9 +151,9 @@ function isModuleScript(script) {
   );
 }
 
-/** Local names bound to the keeper's registering functions by a static import. */
+/** The import specifiers that bind the keeper's registering functions. */
 function keeperBindings(program) {
-  const names = new Set();
+  const specifiers = [];
   for (const statement of program.body) {
     const declarations = statement.type === 'SvelteScriptElement' ? statement.body : [statement];
     for (const declaration of declarations) {
@@ -41,12 +170,12 @@ function keeperBindings(program) {
           specifier.imported.type === 'Identifier' &&
           KEEPER_CALLS.has(specifier.imported.name)
         ) {
-          names.add(specifier.local.name);
+          specifiers.push(specifier);
         }
       }
     }
   }
-  return names;
+  return specifiers;
 }
 
 function keeperCall(statement) {
@@ -65,24 +194,42 @@ const keepFocus = {
     type: 'problem',
     docs: {
       description:
-        'A component with an instance script registers the focus keeper on its own updates, whatever state it holds.',
+        'A legacy component with an instance script registers the focus keeper on its own updates, whatever state it holds; a runes component never touches the keeper.',
     },
     schema: [],
     messages: {
       missing:
         'Call keepFocus() from components/focus-keeper at the top of the instance script: the keeper must write focus down before any update of this component changes the DOM.',
+      runes:
+        "Do not use '{{name}}' in a runes component: Svelte throws at its beforeUpdate there, and outside every screen root keepFocus() returns first, so the error would only show inside one.",
     },
   },
   create(context) {
+    const sourceCode = context.sourceCode;
     return {
       Program(program) {
+        const specifiers = keeperBindings(program);
+        if (isRunesComponent(sourceCode)) {
+          for (const specifier of specifiers) {
+            for (const variable of sourceCode.getDeclaredVariables(specifier)) {
+              for (const reference of variable.references) {
+                context.report({
+                  node: reference.identifier,
+                  messageId: 'runes',
+                  data: { name: specifier.imported.name },
+                });
+              }
+            }
+          }
+          return;
+        }
         const instance = program.body.find(
           (node) => node.type === 'SvelteScriptElement' && !isModuleScript(node)
         );
         if (instance === undefined) {
           return;
         }
-        const bound = keeperBindings(program);
+        const bound = new Set(specifiers.map((specifier) => specifier.local.name));
         const registers = instance.body.some((statement) => {
           const call = keeperCall(statement);
           return (
@@ -105,17 +252,25 @@ const noOutsideSignals = {
     type: 'problem',
     docs: {
       description:
-        'No signal made outside a legacy component: no runes, and no import of svelte/reactivity, svelte/internal or a .svelte.js/.svelte.ts module.',
+        'No signal made outside a legacy component: no runes in a legacy component, only $props() and $derived in a runes component and no store there, and no import of svelte/reactivity, svelte/internal, a .svelte.js/.svelte.ts module or the fromStore/toStore of svelte/store.',
     },
     schema: [],
     messages: {
       rune: 'Runes are not used here: a component keeps focus through its legacy update hooks, which a runes component does not have.',
+      runesRune:
+        'A runes component holds no signal of its own, so only $props() and $derived(…) are used here: every signal its markup reads then comes from a legacy component.',
+      subscription:
+        "Do not read '{{name}}' in a runes component: a store it subscribes to is a signal no legacy component's update collects, so the focus keeper never writes focus down before it changes the DOM.",
       module:
         'A signal from this module changes the DOM without any component update, so the focus keeper never writes focus down before it.',
+      storeSignal:
+        "Do not use '{{name}}' from svelte/store: fromStore and toStore make a signal or effect outside every legacy component, which changes the DOM without any component update.",
     },
   },
   create(context) {
+    const sourceCode = context.sourceCode;
     const isSvelte = context.filename.endsWith('.svelte');
+    const runes = isSvelte && isRunesComponent(sourceCode);
     const checkSource = (node, source) => {
       const value =
         source?.type === 'Literal'
@@ -123,22 +278,103 @@ const noOutsideSignals = {
           : source?.type === 'TemplateLiteral' && source.expressions.length === 0
             ? source.quasis[0].value.cooked
             : null;
-      if (typeof value === 'string' && OUTSIDE_SIGNAL_MODULES.test(value)) {
+      if (typeof value !== 'string') {
+        return false;
+      }
+      if (OUTSIDE_SIGNAL_MODULES.test(value) || (runes && STORE_MODULE.test(value))) {
         context.report({ node, messageId: 'module' });
+        return false;
+      }
+      return STORE_MODULE.test(value);
+    };
+    const reportMaker = (node, name) =>
+      context.report({ node, messageId: 'storeSignal', data: { name } });
+    // A namespace is safe only where it is read for a member other than the makers.
+    const checkNamespace = (specifier) => {
+      for (const variable of sourceCode.getDeclaredVariables(specifier)) {
+        for (const { identifier } of variable.references) {
+          const member = identifier.parent;
+          const name =
+            member?.type !== 'MemberExpression' || member.object !== identifier
+              ? null
+              : !member.computed
+                ? member.property.name
+                : member.property.type === 'Literal'
+                  ? member.property.value
+                  : null;
+          if (typeof name !== 'string' || STORE_SIGNAL_MAKERS.has(name)) {
+            reportMaker(identifier, name ?? identifier.name);
+          }
+        }
       }
     };
     return {
-      ImportDeclaration: (node) => checkSource(node, node.source),
-      ExportNamedDeclaration: (node) => checkSource(node, node.source),
-      ExportAllDeclaration: (node) => checkSource(node, node.source),
-      ImportExpression: (node) => checkSource(node, node.source),
+      ImportDeclaration(node) {
+        if (!checkSource(node, node.source)) {
+          return;
+        }
+        for (const specifier of node.specifiers) {
+          const name = specifier.imported?.name ?? specifier.imported?.value;
+          if (specifier.type === 'ImportNamespaceSpecifier') {
+            checkNamespace(specifier);
+          } else if (specifier.type === 'ImportSpecifier' && STORE_SIGNAL_MAKERS.has(name)) {
+            reportMaker(specifier, name);
+          }
+        }
+      },
+      ExportNamedDeclaration(node) {
+        if (!checkSource(node, node.source)) {
+          return;
+        }
+        for (const specifier of node.specifiers) {
+          const name = specifier.local.name ?? specifier.local.value;
+          if (STORE_SIGNAL_MAKERS.has(name)) {
+            reportMaker(specifier, name);
+          }
+        }
+      },
+      // Neither a re-exported whole module nor a dynamic one can be followed to its members.
+      ExportAllDeclaration(node) {
+        if (checkSource(node, node.source)) {
+          reportMaker(node, 'svelte/store');
+        }
+      },
+      ImportExpression(node) {
+        if (checkSource(node, node.source)) {
+          reportMaker(node, 'svelte/store');
+        }
+      },
       CallExpression(node) {
-        if (!isSvelte) {
+        if (!isSvelte || runes) {
           return;
         }
         const callee = node.callee.type === 'MemberExpression' ? node.callee.object : node.callee;
         if (callee.type === 'Identifier' && RUNES.test(callee.name)) {
           context.report({ node, messageId: 'rune' });
+        }
+      },
+      // In runes mode a `$name` is a rune or a store subscription wherever it is read.
+      'Program:exit'() {
+        if (!runes) {
+          return;
+        }
+        const seen = new Set();
+        for (const scope of sourceCode.scopeManager.scopes) {
+          for (const { identifier } of scope.references) {
+            if (seen.has(identifier) || !identifier.name.startsWith('$')) {
+              continue;
+            }
+            seen.add(identifier);
+            if (!RUNES.test(identifier.name)) {
+              context.report({
+                node: identifier,
+                messageId: 'subscription',
+                data: { name: identifier.name },
+              });
+            } else if (signalFreeRuneCall(identifier) === null) {
+              context.report({ node: identifier, messageId: 'runesRune' });
+            }
+          }
         }
       },
       // A component can turn runes mode on without calling a rune.
@@ -152,6 +388,43 @@ const noOutsideSignals = {
           value.expression.value === false;
         if (!off) {
           context.report({ node, messageId: 'rune' });
+        }
+      },
+    };
+  },
+};
+
+/** @type {import('eslint').Rule.RuleModule} */
+const runesConst = {
+  meta: {
+    type: 'problem',
+    docs: {
+      description: 'A $props() or $derived(…) value is bound only by a const declaration.',
+    },
+    schema: [],
+    messages: {
+      notConst:
+        'Bind this with const: Svelte refuses an assignment or bind: only to a const, and a written prop or derived is a signal of this runes component the focus keeper never sees.',
+    },
+  },
+  create(context) {
+    if (!context.filename.endsWith('.svelte')) {
+      return {};
+    }
+    return {
+      Identifier(node) {
+        const call = signalFreeRuneCall(node);
+        if (call === null) {
+          return;
+        }
+        const value = unwrapped(call);
+        const declarator = value.parent;
+        const isConst =
+          declarator?.type === 'VariableDeclarator' &&
+          declarator.init === value &&
+          declarator.parent.kind === 'const';
+        if (!isConst) {
+          context.report({ node: call, messageId: 'notConst' });
         }
       },
     };
@@ -199,14 +472,6 @@ const noOutro = {
     };
   },
 };
-
-const WRAPPERS = new Set([
-  'TSNonNullExpression',
-  'TSAsExpression',
-  'TSSatisfiesExpression',
-  'TSTypeAssertion',
-  'ChainExpression',
-]);
 
 /** The identifier a member chain such as `x.y[z]!.w` starts from. */
 function rootIdentifier(node) {
@@ -291,7 +556,7 @@ const readOnlyProps = {
     type: 'problem',
     docs: {
       description:
-        'A component never writes its own `export let`: no assignment, update, member assignment or bind other than bind:this, and a bind:this target is not read in the markup.',
+        'A component never writes its own `export let` or `$props()` binding: no assignment, update, member assignment or bind other than bind:this, and a bind:this target is not read in the markup.',
     },
     schema: [],
     messages: {
@@ -317,6 +582,15 @@ const readOnlyProps = {
           return;
         }
         for (const statement of node.body) {
+          for (const declarator of statement.type === 'VariableDeclaration'
+            ? statement.declarations
+            : []) {
+            if (isPropsCall(declarator.init)) {
+              for (const variable of sourceCode.getDeclaredVariables(declarator)) {
+                props.add(variable);
+              }
+            }
+          }
           if (statement.type !== 'ExportNamedDeclaration') {
             continue;
           }
@@ -450,6 +724,7 @@ export default {
     'keep-focus': keepFocus,
     'read-only-props': readOnlyProps,
     'no-outside-signals': noOutsideSignals,
+    'runes-const': runesConst,
     'no-await-block': noAwaitBlock,
     'no-outro': noOutro,
   },
