@@ -1,7 +1,7 @@
 <script lang="ts">
   /**
-   * The Keyboard tab of the Settings panel: renders the rows `keyboardRows`
-   * derives and hands every press to the tab controller. No IPC and no
+   * The Keyboard section of the Settings page: renders the rows `keyboardRows`
+   * derives and hands every press to the section's controller. No IPC and no
    * decision of its own -- the shell owns the keys, how the keymap load ended
    * and the calls that record and save.
    */
@@ -21,6 +21,7 @@
   } from '../settings/keyboard-settings-model';
   import type { UiText } from '../display/ui-text';
   import { settings } from '../ui-messages';
+  import Icon from './Icon.svelte';
   import { tooltip } from './tooltip';
   import { keepFocus } from './focus-keeper';
 
@@ -54,7 +55,7 @@
   const BLOCKED_ID = 'keyboard-settings-blocked';
   const ROW_ID_PREFIX = 'keyboard-settings-row-';
 
-  /** The id of what says why a row button cannot act: the tab's block first, then the row's own. */
+  /** The id of what says why a row button cannot act: the section's block first, then the row's own. */
   function reasonIdOf(tabBlock: typeof block, rowReasonId: string | null): string | undefined {
     return tabBlock !== null ? BLOCKED_ID : (rowReasonId ?? undefined);
   }
@@ -66,12 +67,13 @@
 </script>
 
 <div class="keyboard-settings">
-  <p class="keyboard-settings__description">{settings.keyboardDescription}</p>
   {#if block !== null}
     <p id={BLOCKED_ID} class="keyboard-settings__blocked">
-      {settings.keyboardEditBlocked(block, keymapFileLocation(platform, keyFilePath))}
+      <Icon name="info" size="sm" />
+      <span>{settings.keyboardEditBlocked(block, keymapFileLocation(platform, keyFilePath))}</span>
     </p>
   {/if}
+  <p class="keyboard-settings__description">{settings.keyboardDescription}</p>
   {#if saveFailure !== null}
     <p class="keyboard-settings__failure">{settings.keyboardSaveFailure(saveFailure)}</p>
   {/if}
@@ -85,6 +87,7 @@
       <div
         class="keyboard-settings__row"
         class:keyboard-settings__row--recording={$controller.recording === row.action}
+        data-focus-scope="action:{row.action}"
       >
         <div class="keyboard-settings__name">
           <span>{settings.keyboardActionName(row.action)}</span>
@@ -113,6 +116,8 @@
             class="btn btn-secondary keyboard-settings__button"
             aria-disabled={block !== null ? 'true' : undefined}
             aria-describedby={reasonIdOf(block, null)}
+            data-focus-home
+            data-focus-part="change"
             on:click={() => controller.change(row.action)}>{settings.keyboardChange}</button
           >
           <button
@@ -123,6 +128,7 @@
               block,
               row.canReset ? null : `${ROW_ID_PREFIX}${index}-reset`
             )}
+            data-focus-part="reset"
             use:tooltip={block === null && !row.canReset
               ? { text: settings.keyboardAlreadyDefault, announcedElsewhere: true }
               : undefined}
@@ -136,6 +142,7 @@
               block,
               row.canRemove ? null : `${ROW_ID_PREFIX}${index}-remove`
             )}
+            data-focus-part="remove"
             use:tooltip={block === null && !row.canRemove
               ? { text: settings.keyboardNoKey, announcedElsewhere: true }
               : undefined}
@@ -183,7 +190,26 @@
     font-size: var(--font-size-sm);
   }
 
-  .keyboard-settings__blocked,
+  /* Why the section cannot be changed: told above it, as information rather than a fault. */
+  .keyboard-settings__blocked {
+    display: flex;
+    gap: var(--space-2);
+    align-items: flex-start;
+    margin: 0;
+    padding: var(--space-2) var(--space-3);
+    border: var(--line-width) solid var(--line);
+    border-left: var(--line-width-strong) solid var(--accent);
+    border-radius: var(--radius-sm);
+    background-color: var(--bg-raised);
+    color: var(--fg-default);
+    font-size: var(--font-size-sm);
+  }
+
+  .keyboard-settings__blocked :global(.icon) {
+    margin-top: 2px;
+    color: var(--accent);
+  }
+
   .keyboard-settings__failure {
     margin: 0;
     padding: var(--space-xs) var(--space-sm);

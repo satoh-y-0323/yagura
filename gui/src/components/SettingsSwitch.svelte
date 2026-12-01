@@ -4,14 +4,15 @@
 
 <script lang="ts">
   /**
-   * The one switch control the Settings panel's tabs share. Its state comes
+   * The one switch control the Settings page's sections share. Its state comes
    * only from `checked`, so a press the shell turns down never shows as done;
    * a press is reported through `onToggle`. It is named either by `label` or
    * by the ids in `labelledBy` (a table's row and column headings). The side
    * text sits inside the press target and describes the switch; it is not its
    * name. With `unavailableReason`, or `unavailableReasonId` naming a sentence
    * already shown nearby, it cannot be pressed now but keeps its focus and says
-   * why. No IPC, no decision and no text of its own.
+   * why. The `data-focus-*` keys a row gives it fall through to the `<button>`.
+   * No IPC, no decision and no text of its own.
    */
   import type { UiText } from '../display/ui-text';
   import type { DisplayLine } from '../display/untrusted-text';
@@ -24,17 +25,21 @@
     | { label: UiText | DisplayLine; labelledBy?: undefined }
     | { labelledBy: string; label?: undefined };
 
+  /** The focus keys a caller may put on the `<button>`, none of them read here. */
+  type FocusKeyAttributes = { [key: `data-focus-${string}`]: string | boolean | undefined };
+
   // Declaring the props holds every caller to exactly one way of naming the switch.
-  type $$Props = Naming & {
-    checked: boolean;
-    /** Side text; `null` when the row around the switch already says what it does. */
-    text: UiText | DisplayLine | null;
-    /** Why it cannot be pressed now; `null` while it can. */
-    unavailableReason?: UiText | DisplayLine | null;
-    /** The id of a shown sentence that says why it cannot be pressed now; `null` while it can. */
-    unavailableReasonId?: string | null;
-    onToggle: () => void;
-  };
+  type $$Props = Naming &
+    FocusKeyAttributes & {
+      checked: boolean;
+      /** Side text; `null` when the row around the switch already says what it does. */
+      text: UiText | DisplayLine | null;
+      /** Why it cannot be pressed now; `null` while it can. */
+      unavailableReason?: UiText | DisplayLine | null;
+      /** The id of a shown sentence that says why it cannot be pressed now; `null` while it can. */
+      unavailableReasonId?: string | null;
+      onToggle: () => void;
+    };
 
   export let checked: boolean;
   export let label: UiText | DisplayLine | undefined = undefined;
@@ -44,6 +49,10 @@
   export let unavailableReason: UiText | DisplayLine | null = null;
   export let unavailableReasonId: string | null = null;
   export let onToggle: () => void;
+
+  // The lint program types `$$restProps` as any record; the callers' types are `$$Props`.
+  let focusKeys: FocusKeyAttributes;
+  $: focusKeys = $$restProps;
 
   const instance = ++instanceCount;
   const textId = `settings-switch-text-${instance}`;
@@ -64,6 +73,7 @@
 <button
   type="button"
   role="switch"
+  {...focusKeys}
   class="settings-switch"
   aria-checked={checked}
   aria-label={label}

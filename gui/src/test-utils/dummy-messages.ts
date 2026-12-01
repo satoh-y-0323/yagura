@@ -131,7 +131,6 @@ export const dummyMessages = {
     systemOption: 'DUMMY_systemOption',
     windowFollowsAppOption: 'DUMMY_windowFollowsAppOption',
     windowSelectLabel: 'DUMMY_windowSelectLabel',
-    appTooltip: (name) => `DUMMY_appTooltip ${name}`,
   },
   builtInThemeLabels: {
     dark: 'DUMMY_dark',
@@ -343,7 +342,22 @@ export const dummyMessages = {
   /** Accessible names for the rail's icons and the `⋯` window-menu button. */
   settings: {
     panelTitle: 'DUMMY_settings_panelTitle',
-    profilesTab: 'DUMMY_settings_profilesTab',
+    sectionsNav: 'DUMMY_settings_sectionsNav',
+    appearanceSection: 'DUMMY_settings_appearanceSection',
+    rolesSection: 'DUMMY_settings_rolesSection',
+    appearanceDescription: 'DUMMY_settings_appearanceDescription',
+    appearanceThemeHeading: 'DUMMY_settings_appearanceThemeHeading',
+    appearanceSystemNote: 'DUMMY_settings_appearanceSystemNote',
+    appearanceUserThemeNote: 'DUMMY_settings_appearanceUserThemeNote',
+    appearanceThemesFileHeading: 'DUMMY_settings_appearanceThemesFileHeading',
+    appearanceCopyPath: 'DUMMY_settings_appearanceCopyPath',
+    appearanceNoThemesFile: 'DUMMY_settings_appearanceNoThemesFile',
+    appearanceVendorHeading: 'DUMMY_settings_appearanceVendorHeading',
+    appearanceVendorColumn: 'DUMMY_settings_appearanceVendorColumn',
+    appearanceThemeColumn: 'DUMMY_settings_appearanceThemeColumn',
+    appearanceNoVendorThemes: 'DUMMY_settings_appearanceNoVendorThemes',
+    appearanceVendorNote: 'DUMMY_settings_appearanceVendorNote',
+    profilesSection: 'DUMMY_settings_profilesSection',
     profilesDescription: 'DUMMY_settings_profilesDescription',
     profileEnabled: 'DUMMY_settings_profileEnabled',
     profileDisabled: 'DUMMY_settings_profileDisabled',
@@ -414,7 +428,7 @@ export const dummyMessages = {
       'effort.choices': 'DUMMY_settings_profileProvidedLabels_effort.choices',
     },
 
-    approvalsTab: 'DUMMY_settings_approvalsTab',
+    permissionsSection: 'DUMMY_settings_permissionsSection',
     approvalsDescription: 'DUMMY_settings_approvalsDescription',
     approvalToolsHeading: 'DUMMY_settings_approvalToolsHeading',
     approvalPlansHeading: 'DUMMY_settings_approvalPlansHeading',
@@ -471,7 +485,7 @@ export const dummyMessages = {
     planUpdateFailure: (id, reason, wasOn) =>
       `DUMMY_settings_planUpdateFailure(${id},${reason},${wasOn})`,
 
-    integrationsTab: 'DUMMY_settings_integrationsTab',
+    integrationsSection: 'DUMMY_settings_integrationsSection',
     integrationsDescription: 'DUMMY_settings_integrationsDescription',
     integrationsHostGroup: 'DUMMY_settings_integrationsHostGroup',
     integrationRegistered: 'DUMMY_settings_integrationRegistered',
@@ -505,7 +519,7 @@ export const dummyMessages = {
     integrationsListFailure: 'DUMMY_settings_integrationsListFailure',
     integrationRunFailure: (name) => `DUMMY_settings_integrationRunFailure(${name})`,
 
-    notificationsTab: 'DUMMY_settings_notificationsTab',
+    notificationsSection: 'DUMMY_settings_notificationsSection',
     notificationsIntro: 'DUMMY_settings_notificationsIntro',
     notificationsInAppNote: 'DUMMY_settings_notificationsInAppNote',
     notificationsDesktopNote: 'DUMMY_settings_notificationsDesktopNote',
@@ -520,7 +534,7 @@ export const dummyMessages = {
     notificationsNotSentToDesktop: 'DUMMY_settings_notificationsNotSentToDesktop',
     notificationsAlwaysShown: 'DUMMY_settings_notificationsAlwaysShown',
 
-    keyboardTab: 'DUMMY_settings_keyboardTab',
+    keyboardSection: 'DUMMY_settings_keyboardSection',
     keyboardDescription: 'DUMMY_settings_keyboardDescription',
     keyboardChange: 'DUMMY_settings_keyboardChange',
     keyboardReset: 'DUMMY_settings_keyboardReset',
@@ -547,7 +561,6 @@ export const dummyMessages = {
     // The Kanban seat becomes the Plans seat.
     plans: 'DUMMY_nav_plans',
     chat: 'DUMMY_nav_chat',
-    theme: 'DUMMY_nav_theme',
     settings: 'DUMMY_nav_settings',
     windowMenu: 'DUMMY_nav_windowMenu',
   },

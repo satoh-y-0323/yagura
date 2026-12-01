@@ -4,7 +4,7 @@
 
 <script lang="ts">
   /**
-   * The Notifications tab of the Settings panel: a table with one row per
+   * The Notifications section of the Settings page: a table with one row per
    * kind of notification and a column each for the app and the desktop. No
    * storage, no decision of its own -- the shell owns the preferences, what a
    * switch does and whether the system shows desktop notifications.
@@ -77,7 +77,10 @@
     <tbody>
       {#each NOTIFICATION_TABLE as entry (entry.row)}
         {@const nameId = `${idBase}-${entry.row}`}
-        <tr class:notification-settings__row--in-app-only={entry.desktop === null}>
+        <tr
+          class:notification-settings__row--in-app-only={entry.desktop === null}
+          data-focus-scope="notice:{entry.row}"
+        >
           <th scope="row">
             <span class="notification-settings__name" id={nameId}
               >{settings.notificationsRowName(entry.row)}</span
@@ -95,6 +98,8 @@
               <SettingsSwitch
                 checked={preferences.inApp[row]}
                 labelledBy="{nameId} {inAppHeadingId}"
+                data-focus-home
+                data-focus-part="in-app"
                 text={null}
                 onToggle={() => onSetPreference('inApp', row, !preferences.inApp[row])}
               />
@@ -111,6 +116,8 @@
               <SettingsSwitch
                 checked={preferences.desktop[row]}
                 labelledBy="{nameId} {desktopHeadingId}"
+                data-focus-home={entry.inApp === null ? '' : undefined}
+                data-focus-part="desktop"
                 text={null}
                 onToggle={() => onSetPreference('desktop', row, !preferences.desktop[row])}
               />
@@ -131,7 +138,7 @@
 </div>
 
 <style>
-  /* No scroll box of its own: the panel's body scrolls, and the column headings stick to it. */
+  /* No scroll box of its own: the page's content scrolls, and the column headings stick to it. */
   .notification-settings {
     container-type: inline-size;
     display: flex;
@@ -169,7 +176,7 @@
     inset-block-start: 0;
     padding: var(--space-2) var(--space-2) var(--space-2) 0;
     border-bottom: var(--line-width) solid var(--line);
-    background-color: var(--bg-raised);
+    background-color: var(--bg-canvas);
     color: var(--fg-muted);
     font-size: var(--text-xs);
     font-weight: var(--weight-semibold);

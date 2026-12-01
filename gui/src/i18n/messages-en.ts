@@ -39,7 +39,7 @@ type KebabCase<S extends string> = S extends `${infer Head}${infer Tail}`
   : S;
 
 /**
- * The Keyboard tab tables are keyed by the camelCase form of an id, so this
+ * The Keyboard section's tables are keyed by the camelCase form of an id, so this
  * file holds no quoted copy of an action, group or refusal id. The
  * parameter types of the functions below are the ids those keys spell, so a
  * caller holding an id the table lacks fails to compile.
@@ -438,7 +438,6 @@ export const messagesEn = {
     systemOption: 'System',
     windowFollowsAppOption: 'Same as app',
     windowSelectLabel: 'Theme for this window',
-    appTooltip: (name: UiText | DisplayLine): string => `Theme: ${name}`,
   },
 
   /**
@@ -1010,7 +1009,25 @@ export const messagesEn = {
 
   settings: {
     panelTitle: 'Settings',
-    profilesTab: 'Profiles',
+    sectionsNav: 'Settings sections',
+    appearanceSection: 'Appearance',
+    rolesSection: 'Roles',
+    appearanceDescription:
+      'The app theme colors the frame, the sidebar and the panels. Each window can keep a terminal theme of its own.',
+    appearanceThemeHeading: 'App theme',
+    appearanceSystemNote: 'Follows the light or dark setting of your system',
+    appearanceUserThemeNote: 'From themes.toml',
+    appearanceThemesFileHeading: 'Themes file',
+    appearanceCopyPath: 'Copy path',
+    appearanceNoThemesFile: 'This instance has no config folder, so no themes file is read.',
+    appearanceVendorHeading: 'Terminal theme by vendor',
+    appearanceVendorColumn: 'Vendor',
+    appearanceThemeColumn: 'Theme',
+    appearanceNoVendorThemes:
+      'No vendor has a theme of its own, so every window follows the app theme.',
+    appearanceVendorNote:
+      'Set per vendor in themes.toml. To change one window, use Theme for this window in its window menu.',
+    profilesSection: 'Profiles',
     profilesDescription:
       'Choose which launch profiles yagura uses, and see or change what each one runs. A disabled profile is left out of every profile list, and neither you nor an agent can open a window from it. Your changes are kept in your own file; everything else follows the version of yagura you run.',
     profileEnabled: 'Enabled',
@@ -1101,7 +1118,7 @@ export const messagesEn = {
       'effort.choices': 'Effort list',
     },
 
-    approvalsTab: 'Approvals',
+    permissionsSection: 'Permissions',
     approvalsDescription:
       'When an agent asks to open a window or to act on another window, yagura waits for your approval unless that action runs automatically. Actions a window takes on itself, and actions you take in this app, never wait.',
     approvalToolsHeading: 'Agent actions on windows',
@@ -1149,10 +1166,10 @@ export const messagesEn = {
         wasOn ? PLAN_STILL_REVIEWS_FIRST : PLAN_STILL_RUNS_WITHOUT_REVIEW
       }`,
 
-    // The Integrations tab: registering yagura's MCP bridge with a CLI the
+    // The Integrations section: registering yagura's MCP bridge with a CLI the
     // user starts themselves, so that session can open and drive yagura's
     // windows.
-    integrationsTab: 'Integrations',
+    integrationsSection: 'Integrations',
     integrationsDescription:
       "Register yagura's MCP server with a CLI you start yourself, so that session can open " +
       "and drive yagura's windows. A window yagura opens on its own is already connected and " +
@@ -1210,9 +1227,9 @@ export const messagesEn = {
     integrationRunFailure: (name: DisplayLine): string =>
       `Could not run the registration command for ${name}`,
 
-    // The Keyboard tab: the shortcut table, recording a chord, and why a chord
+    // The Keyboard section: the shortcut table, recording a chord, and why a chord
     // or a save is refused.
-    keyboardTab: 'Keyboard',
+    keyboardSection: 'Keyboard',
     keyboardDescription:
       'Changes are saved to keymap.toml and apply right away. Keys that reach the programs ' +
       'inside your windows, such as Ctrl+R, are not accepted.',
@@ -1245,8 +1262,8 @@ export const messagesEn = {
       location: DisplayLine
     ): string => KEYBOARD_EDIT_BLOCKS[block](location),
 
-    // The Notifications tab: where each kind of notification may appear, in the app and on the desktop.
-    notificationsTab: 'Notifications',
+    // The Notifications section: where each kind of notification may appear, in the app and on the desktop.
+    notificationsSection: 'Notifications',
     notificationsIntro: 'Choose where each notification appears.',
     notificationsInAppNote:
       'In app shows a pop-up on the notification bar. One you turn off is not read aloud ' +
@@ -1260,7 +1277,7 @@ export const messagesEn = {
       'clients share one notification, and so do those from an unidentified source. They show ' +
       "the window's name and what it is waiting for, nothing from the terminal. Whether they " +
       "appear on the lock screen is up to your system's notification settings.",
-    // The table's name for assistive technology; the tab's name is its visible heading.
+    // The table's name for assistive technology; the section's name is its visible heading.
     notificationsCaption: 'Notification settings',
     notificationsColumnName: 'Notification',
     notificationsColumnInApp: 'In app',
@@ -1282,7 +1299,6 @@ export const messagesEn = {
     board: 'Board',
     plans: 'Plans',
     chat: 'Chat',
-    theme: 'Theme',
     settings: 'Settings',
     windowMenu: 'Window menu',
   },

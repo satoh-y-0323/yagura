@@ -1,6 +1,6 @@
 <script lang="ts">
   /**
-   * The Integrations tab of the Settings panel: renders the rows
+   * The Integrations section of the Settings page: renders the rows
    * `integrationGroups` derives and reports a button press. No IPC, no
    * decision of its own -- the shell owns the list, the per-row status, the
    * operation in flight, its result and every call.
@@ -64,7 +64,7 @@
         {#each group.rows as row, rowIndex (row.profile)}
           {@const result = results.get(row.profile)}
           {@const rowId = `integration-${groupIndex}-${rowIndex}`}
-          <div class="integration-settings__row">
+          <div class="integration-settings__row" data-focus-scope="integration:{row.profile}">
             <div class="integration-settings__name">
               <span>{row.name}</span>
               <span
@@ -112,6 +112,7 @@
                 <button
                   type="button"
                   class="btn btn-primary integration-settings__button"
+                  data-focus-part="primary"
                   aria-disabled={row.isPrimaryDisabled ? 'true' : undefined}
                   aria-describedby={row.isPrimaryDisabled
                     ? blockIds(rowId, row.refusal !== null, running !== null)
@@ -129,6 +130,7 @@
                 <button
                   type="button"
                   class="btn btn-secondary integration-settings__button"
+                  data-focus-part="remove"
                   aria-disabled={row.isRemoveDisabled ? 'true' : undefined}
                   aria-describedby={row.isRemoveDisabled ? BUSY_ID : undefined}
                   use:tooltip={row.isRemoveDisabled

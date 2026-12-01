@@ -22,7 +22,7 @@
   import PlansPanel from '../components/PlansPanel.svelte';
   import RenameDialog from '../components/RenameDialog.svelte';
   import RestoreDialog from '../components/RestoreDialog.svelte';
-  import SettingsPanel from '../components/SettingsPanel.svelte';
+  import SettingsPage from '../components/SettingsPage.svelte';
   import Tooltip from '../components/Tooltip.svelte';
   import type { OutsideDismissReason } from '../components/dismiss-on-outside';
   import type { Rect } from '../components/menu-position';
@@ -135,6 +135,7 @@
     invokeListProfiles,
     invokeListWindows,
     invokeKeymapFilePath,
+    invokeThemesFilePath,
     invokeLoadKeymap,
     invokeSaveKeymap,
     invokeLoadThemes,
@@ -290,9 +291,13 @@
     panelMaxSize,
     createPanelSizeStorage,
     isResizedByUser,
-    type PanelSize as SettingsPanelSize,
+    type PanelSize,
   } from '../settings/panel-size';
-  import { type SettingsTab } from '../settings/settings-tabs';
+  import {
+    FIRST_SETTINGS_SECTION,
+    settingsSectionScope,
+    type SettingsSection,
+  } from '../settings/settings-sections';
   import { startLayoutSync } from '../session/layout-sync';
   import { confirmCopy, type ConfirmSubject } from '../session/confirm-target';
   import { pairPanes, type Pane } from '../session/pane-plan';
@@ -571,7 +576,7 @@
     platform: keyboardPlatform,
     save: invokeSaveKeymap,
   });
-  // How the keymap load ended; the Keyboard tab refuses to edit a file that was not read.
+  // How the keymap load ended; the Keyboard section refuses to edit a file that was not read.
   let keymapLoadStatus: KeymapLoadStatus = { kind: 'not-loaded' };
   // The keymap.toml path this instance reads, `null` until known or when it has none.
   let keymapFilePath: string | null = null;
@@ -597,18 +602,14 @@
     },
   };
 
-  // The Settings and the Plans panel's sizes similarly live here, not in
-  // the restored session: they are how this machine shows the panels, kept
-  // in ./settings/panel-size (one storage per panel) alongside the
-  // sidebar's own storage. What is kept is the size the user chose; the size
-  // shown is derived from it for the current window, so a smaller window
-  // never overwrites it.
-  const settingsPanelSizeStorage = createPanelSizeStorage('settings');
-  let chosenSettingsPanelSize: SettingsPanelSize = settingsPanelSizeStorage.load();
+  // The Plans panel's size similarly lives here, not in the restored session:
+  // it is how this machine shows the panel, kept in ./settings/panel-size
+  // alongside the sidebar's own storage. What is kept is the size the user
+  // chose; the size shown is derived from it for the current window, so a
+  // smaller window never overwrites it.
   const plansPanelSizeStorage = createPanelSizeStorage('plans');
-  let chosenPlansPanelSize: SettingsPanelSize = plansPanelSizeStorage.load();
-  let panelViewport: SettingsPanelSize = currentViewport();
-  $: settingsPanelSize = clampPanelSize(chosenSettingsPanelSize, panelViewport);
+  let chosenPlansPanelSize: PanelSize = plansPanelSizeStorage.load();
+  let panelViewport: PanelSize = currentViewport();
   $: plansPanelSize = clampPanelSize(chosenPlansPanelSize, panelViewport);
   $: panelMax = panelMaxSize(panelViewport);
 
@@ -639,7 +640,7 @@
   const PANEL_SELECTORS: Readonly<Record<PanelId, string>> = {
     chat: '.chat-panel',
     plans: '.plans-panel',
-    settings: '.settings-panel',
+    settings: '.settings-page',
   };
   // The panel that last held focus, dropped once focus moves elsewhere: the
   // Escape pressed after focus fell to the body belongs to it.
@@ -705,10 +706,11 @@
   let openTicket: Ticket | null = null;
   let unsubscribeTicketChanged: (() => void) | null = null;
 
-  // The Settings panel: its own open flag and active tab, plus the state of
-  // the one operation it can start (switching a profile on or off).
-  let isSettingsOpen = false;
-  let settingsTab: SettingsTab = 'profiles';
+  // The Settings page: whether the work area shows it is the shell's `surface`;
+  // the section it shows is the last one viewed while the app runs.
+  $: isSettingsOpen = $shell.surface === 'settings';
+  let settingsSection: SettingsSection = FIRST_SETTINGS_SECTION;
+  let themesFilePath: string | null = null;
   const notificationPreferencesStorage = createGuardedLocalStorage(NOTIFICATION_PREFERENCES_KEY);
   let notificationPreferences = readPreferences(notificationPreferencesStorage.read());
 
@@ -767,12 +769,12 @@
     );
   }
   // The profile currently being switched, `null` while none is in flight;
-  // handed to the Settings panel so it can freeze the row being saved.
+  // handed to the Settings page so it can freeze the row being saved.
   let savingProfileId: string | null = null;
   // Why the last switch was refused, `null` while none was, or once a later
   // switch or closing the panel supersedes it.
   let profileUpdateFailure: UiText | null = null;
-  // The profile whose details are open in the Profiles tab, what was read
+  // The profile whose details are open in the Profiles section, what was read
   // for it, and the state of a command save or reset for it.
   let openProfileDetailId: string | null = null;
   let profileDetail: ProfileDetail | null = null;
@@ -784,10 +786,10 @@
   // A request to show one profile in the Plans panel's Models tab.
   let requestedModelProfile: { id: string; seq: number } | null = null;
 
-  // The Approvals tab: the daemon's current settings, read again each time
-  // the panel opens; the one operation it can start (an auto-approve or
+  // The Permissions section: the daemon's current settings, read again each
+  // time the page opens; the one operation it can start (an auto-approve or
   // plan-review switch) shares a save flag and a failure line with every
-  // switch on the tab, mirroring the Profiles tab above.
+  // switch in the section, mirroring the Profiles section above.
   let approvalSettings: ApprovalSettingsInfo | null = null;
   let isApprovalSaving = false;
   let approvalSwitchFailure: UiText | null = null;
@@ -804,8 +806,8 @@
   const OVERDUE_RECHECK_MS = 250;
   let unsubscribeModelChoices: (() => void) | null = null;
 
-  // The Integrations tab: the listed rows and each row's status, read again
-  // whenever the tab is shown and never polled. Each read's id is recorded
+  // The Integrations section: the listed rows and each row's status, read again
+  // whenever the section is shown and never polled. Each read's id is recorded
   // before it is sent, so a status push that overtakes the reply is still
   // taken and one from an earlier read is not. At most one operation runs at
   // a time; its result stays under its row until the panel closes.
@@ -859,8 +861,12 @@
    */
   function dispatchShell(event: ShellEvent): ShellStep {
     const modeBefore = get(shell).workMode;
+    const surfaceBefore = get(shell).surface;
     const step = reduceShell(get(shell), event);
     shell.set(step.state);
+    if (surfaceBefore === 'settings' && step.state.surface !== 'settings') {
+      settingsPageClosed();
+    }
     if (step.state.workMode !== modeBefore) {
       writeWorkMode(
         { setItem: (key: string, value: string) => createGuardedLocalStorage(key).write(value) },
@@ -1023,9 +1029,9 @@
   $: appThemeValue = fromAppThemeSelection($themeStore.selection);
   let appThemeOptions: readonly ThemeOption[];
   $: appThemeOptions = [
-    { value: 'dark', label: describeThemeName('dark') },
-    { value: 'light', label: describeThemeName('light') },
     { value: 'system', label: themes.systemOption },
+    { value: 'light', label: describeThemeName('light') },
+    { value: 'dark', label: describeThemeName('dark') },
     ...Object.keys($themeStore.userPalettes).map((name) => ({
       value: name,
       label: describeThemeName(name),
@@ -1391,15 +1397,32 @@
     }
   }
 
+  /** Whether the work area shows the Settings page now, for handlers outside the reactive graph. */
+  function isSettingsShown(): boolean {
+    return get(shell).surface === 'settings';
+  }
+
   /**
-   * Closes the Settings panel, the one place a switch's failure line is
-   * cleared: both exits (the panel's own ✕ and pressing the rail control a
-   * second time) reach it. Focus goes back if the panel held it or focus
-   * fell to the body.
+   * Closes the Settings page at the user's word (Escape, its ✕, the rail or
+   * the shortcut). Focus goes back to where the page was opened from if the
+   * page held it or focus fell to the body.
    */
   function closeSettings(): void {
-    const shouldReturnFocus = panelHoldsFocus('.settings-panel') || isFocusOnBody();
-    isSettingsOpen = false;
+    if (!isSettingsShown()) {
+      return;
+    }
+    const shouldReturnFocus = panelHoldsFocus(PANEL_SELECTORS.settings) || isFocusOnBody();
+    restoreFocusFrom('settings', shouldReturnFocus);
+    dispatchShell({ type: 'closeSettings' });
+  }
+
+  /**
+   * What the page held goes once it stops being shown, by whichever event:
+   * the one place a switch's failure line is cleared. A window the user chose
+   * takes focus itself, so nothing here moves it.
+   */
+  function settingsPageClosed(): void {
+    restoreFocusFrom('settings', false);
     profileUpdateFailure = null;
     approvalSwitchFailure = null;
     integrationResults = new Map();
@@ -1408,25 +1431,15 @@
     profileDetail = null;
     profileDetailFailure = null;
     profileCommandFailure = null;
-    restoreFocusFrom('settings', shouldReturnFocus);
   }
 
-  /** The window this machine currently shows the app in, for fitting the Settings panel inside it. */
-  function currentViewport(): SettingsPanelSize {
+  /** The window this machine currently shows the app in, for fitting the Plans panel inside it. */
+  function currentViewport(): PanelSize {
     return { width: window.innerWidth, height: window.innerHeight };
   }
 
-  /** Fits a drag of the Settings panel's corner into the window, and remembers it as chosen. */
-  function handleSettingsPanelResize(size: SettingsPanelSize): void {
-    if (!isResizedByUser(size, settingsPanelSize)) {
-      return;
-    }
-    chosenSettingsPanelSize = clampPanelSize(size, panelViewport);
-    settingsPanelSizeStorage.save(chosenSettingsPanelSize);
-  }
-
   /** Fits a drag of the Plans panel's corner into the window, and remembers it as chosen. */
-  function handlePlansPanelResize(size: SettingsPanelSize): void {
+  function handlePlansPanelResize(size: PanelSize): void {
     if (!isResizedByUser(size, plansPanelSize)) {
       return;
     }
@@ -1439,17 +1452,34 @@
     panelViewport = currentViewport();
   }
 
+  /** The rail's Settings and its shortcut: opens the page at its home, or closes it. */
   async function toggleSettings(): Promise<void> {
-    isSettingsOpen = !isSettingsOpen;
-    if (!isSettingsOpen) {
+    if (isSettingsShown()) {
       closeSettings();
       return;
     }
-    panelOrigins.set('settings', panelOpening());
+    const reads = openSettings();
     requestScreenView('settings');
-    // Neither list is pushed while the panel is closed, so opening it reads
-    // both again.
-    await Promise.all([loadProfiles(), readRoles()]);
+    await reads?.all;
+  }
+
+  /**
+   * Shows the Settings page in the work area when it is not shown, and reads
+   * what it shows: nothing it shows is pushed while it is closed. Null when
+   * the page was already shown.
+   */
+  function openSettings(): { profiles: Promise<unknown>; all: Promise<void> } | null {
+    if (isSettingsShown()) {
+      return null;
+    }
+    panelOrigins.set('settings', panelOpening());
+    dispatchShell({ type: 'openSettings' });
+    const profiles = loadProfiles();
+    return { profiles, all: readSettingsSources(profiles) };
+  }
+
+  async function readSettingsSources(profilesRead: Promise<unknown>): Promise<void> {
+    await Promise.all([profilesRead, readRoles()]);
     try {
       approvalSettings = await invokeGetApprovalSettings();
     } catch (error) {
@@ -1458,17 +1488,17 @@
     await readIntegrations();
   }
 
-  function selectSettingsTab(tab: SettingsTab): void {
-    settingsTab = tab;
+  function selectSettingsSection(section: SettingsSection): void {
+    settingsSection = section;
     void readIntegrations();
   }
 
   /**
-   * Reads the Integrations list, only while that tab is showing. Every row
+   * Reads the Integrations list, only while that section is showing. Every row
    * reads as "checking" again until its own status push for this read arrives.
    */
   async function readIntegrations(): Promise<void> {
-    if (!isSettingsOpen || settingsTab !== 'integrations') {
+    if (!isSettingsShown() || settingsSection !== 'integrations') {
       return;
     }
     const requestId = nextChoicesRequestId(lastIntegrationsRequestId);
@@ -1536,9 +1566,9 @@
   }
 
   /**
-   * Switches one gated tool's auto-approve on or off from the Approvals tab.
-   * Refused, the switch is left as it was and the tab shows why; either way
-   * every switch on the tab stops showing as saving.
+   * Switches one gated tool's auto-approve on or off from the Permissions
+   * section. Refused, the switch is left as it was and the section shows why;
+   * either way every switch in the section stops showing as saving.
    */
   async function handleSetAutoApprove(tool: string, autoApprove: boolean): Promise<void> {
     isApprovalSaving = true;
@@ -1558,9 +1588,9 @@
   }
 
   /**
-   * Switches the plan-review gate on or off from the Approvals tab. Refused,
-   * the switch is left as it was and the tab shows why; either way every
-   * switch on the tab stops showing as saving.
+   * Switches the plan-review gate on or off from the Permissions section.
+   * Refused, the switch is left as it was and the section shows why; either
+   * way every switch in the section stops showing as saving.
    */
   async function handleSetPlanApprovalRequired(required: boolean): Promise<void> {
     isApprovalSaving = true;
@@ -1580,7 +1610,7 @@
   }
 
   /**
-   * Switches one launch profile on or off from the Settings panel. Refused,
+   * Switches one launch profile on or off from the Settings page. Refused,
    * the switch is left as it was and the panel shows why; either way the row
    * stops showing as saving.
    */
@@ -2492,8 +2522,12 @@
     if (get(shell).surface === 'windows') {
       return { kind: 'windows' };
     }
-    // Settings is not drawn in the work area yet, so no element of a page is known.
-    return { kind: 'settings', lastFocused: null, navItem: null };
+    const root = focusRootOf('settings');
+    return {
+      kind: 'settings',
+      lastFocused: root === null ? null : focusKeeper.lastFocused(root),
+      navItem: root === null ? null : findFocusPlace(focusTree, root, { kind: 'home', scopes: [] }),
+    };
   }
 
   /** What the DOM says about one element, for `isInputTarget` and `hasFallen`. */
@@ -2579,7 +2613,7 @@
     run: runFocusReturn,
   });
 
-  installFocusKeeper({
+  const focusKeeper = installFocusKeeper({
     facts: focusFacts,
     offer: (snapshot) => pendingFocus.offer({ kind: 'kept', snapshot }),
   });
@@ -3024,7 +3058,7 @@
       case 'plans':
         return isPlansOpen;
       case 'settings':
-        return isSettingsOpen;
+        return isSettingsShown();
     }
   }
 
@@ -3308,7 +3342,7 @@
       console.error('modelChoices boundary error:', error);
     });
 
-    // A dropped status push leaves its row checking until the tab is shown
+    // A dropped status push leaves its row checking until the section is shown
     // again; a dropped result push leaves the row operating until then too.
     unsubscribeMcpRegistrationStatus = await listenMcpRegistrationStatus(
       applyMcpRegistrationStatus,
@@ -3387,12 +3421,21 @@
     }
   }
 
-  /** Asks which keymap.toml this instance reads, so the Keyboard tab can name it. */
+  /** Asks which keymap.toml this instance reads, so the Keyboard section can name it. */
   async function loadKeymapFilePath(): Promise<void> {
     try {
       keymapFilePath = await invokeKeymapFilePath();
     } catch (error) {
       console.error('failed to read the keymap file path:', error);
+    }
+  }
+
+  /** Asks which themes.toml this instance reads, so the Appearance section can name it. */
+  async function loadThemesFilePath(): Promise<void> {
+    try {
+      themesFilePath = await invokeThemesFilePath();
+    } catch (error) {
+      console.error('failed to read the themes file path:', error);
     }
   }
 
@@ -3495,12 +3538,8 @@
     return typeof selection === 'string' ? selection : selection.named;
   }
 
-  function handleAppThemeChange(event: Event): void {
-    const target = event.currentTarget;
-    if (!(target instanceof HTMLSelectElement)) {
-      return;
-    }
-    themeStore.select(toAppThemeSelection(target.value));
+  function chooseAppTheme(value: string): void {
+    themeStore.select(toAppThemeSelection(value));
   }
 
   /**
@@ -4317,15 +4356,16 @@
     eventLog = [];
   }
 
-  /** Opens Settings on the Notifications tab, in place of the list. */
+  /** Opens Settings at the heading of its Notifications section, in place of the list. */
   function openNotificationSettings(): void {
     isNoticeCenterOpen = false;
-    selectSettingsTab('notifications');
-    if (isSettingsOpen) {
-      requestScreenView('settings');
-    } else {
-      void toggleSettings();
-    }
+    selectSettingsSection('notifications');
+    void openSettings()?.all;
+    requestView(
+      'settings',
+      { kind: 'heading', scopes: [settingsSectionScope('notifications')] },
+      null
+    );
   }
 
   function handleNoticeAction(action: NoticeAction): void {
@@ -4337,23 +4377,29 @@
         openRestoreDialog();
         return;
       case 'howToInstall':
-        void showProfileInSettings(action.profileId);
+        showProfileInSettings(action.profileId);
         return;
     }
   }
 
-  /** Opens Settings on the Profiles tab with `id`'s row open, where its guidance is shown. */
-  async function showProfileInSettings(id: string): Promise<void> {
-    // Asked for when already open too, so the keyboard follows the press into Settings.
-    if (isSettingsOpen) {
-      requestScreenView('settings');
-    } else {
-      await toggleSettings();
-    }
-    selectSettingsTab('profiles');
+  /**
+   * Opens Settings at the heading of its Profiles section with `id`'s row
+   * open, where its guidance is shown; once the profile list is read, focus
+   * moves on to that row if it is still on the heading.
+   */
+  function showProfileInSettings(id: string): void {
+    selectSettingsSection('profiles');
+    const reads = openSettings();
     if (openProfileDetailId !== id) {
       toggleProfileDetail(id);
     }
+    const section = settingsSectionScope('profiles');
+    requestView(
+      'settings',
+      { kind: 'heading', scopes: [section] },
+      { kind: 'home', scopes: [section, `profile:${id}`] },
+      reads?.profiles
+    );
   }
 
   /**
@@ -4376,6 +4422,7 @@
   void initialize().then(() => loadDetections());
   void loadKeymap();
   void loadKeymapFilePath();
+  void loadThemesFilePath();
   // After the themes file settles, so the daemon is never sent the state from
   // before it was read.
   let stopDefaultPaletteSync: (() => void) | null = null;
@@ -4419,9 +4466,6 @@
     <AppRail
       windowsSummary={summarizeWindowStatuses($registry.windows)}
       onWindowsSelect={showWindowsByUser}
-      {appThemeValue}
-      {appThemeOptions}
-      onAppThemeChange={handleAppThemeChange}
       {chatNeedsUser}
       onChatToggle={toggleChat}
       onPlansToggle={togglePlans}
@@ -4482,7 +4526,12 @@
     <div class="sidebar-resize" aria-hidden="true" use:pointerDrag={sidebarDrag}></div>
 
     <div class="work-surface">
-      <div class="work-surface__windows">
+      <!-- Inert while the page covers it: no key, press or reader reaches the windows behind it. -->
+      <div
+        class="work-surface__windows"
+        class:work-surface__windows--covered={isSettingsOpen}
+        inert={isSettingsOpen}
+      >
         <WorkArea
           bind:element={mainContentElement}
           windows={$registry.windows}
@@ -4506,6 +4555,51 @@
           onExitedCardGoTo={() => dispatchShell({ type: 'exitedCardGoTo' })}
         />
       </div>
+      {#if isSettingsOpen}
+        <SettingsPage
+          section={settingsSection}
+          onSelectSection={selectSettingsSection}
+          onClose={closeSettings}
+          {appThemeValue}
+          {appThemeOptions}
+          onChooseAppTheme={chooseAppTheme}
+          {themesFilePath}
+          vendorAssignments={$themeStore.vendorAssignments}
+          onCopyText={(text: string) => void copyText(text)}
+          {profileOptions}
+          {roles}
+          {savingProfileId}
+          updateFailure={profileUpdateFailure}
+          onSetProfileEnabled={handleSetProfileEnabled}
+          {profileDetails}
+          {profileDetailActions}
+          {approvalSettings}
+          {approvalNotice}
+          {isApprovalReadOnly}
+          {isApprovalSaving}
+          approvalUpdateFailure={approvalSwitchFailure}
+          onSetAutoApprove={handleSetAutoApprove}
+          onSetPlanApprovalRequired={handleSetPlanApprovalRequired}
+          {integrationsListed}
+          {integrationStatuses}
+          {integrationRunning}
+          {integrationResults}
+          integrationsNotice={integrationsNoticeLine}
+          {integrationsFailure}
+          onRunMcpRegistration={runMcpRegistration}
+          keys={$keymapStore.keys}
+          platform={keyboardPlatform}
+          loadStatus={keymapLoadStatus}
+          saveFailure={$keymapStore.saveFailure}
+          keyFilePath={keymapFilePath}
+          onBeginRecording={shortcutDispatcher.beginRecording}
+          onCancelRecording={shortcutDispatcher.cancelRecording}
+          onCommit={keymapStore.commit}
+          {notificationPreferences}
+          {desktopNoticesBlockedReason}
+          onSetNotificationPreference={handleSetNotificationPreference}
+        />
+      {/if}
       <NoticeLane
         lane={feed.lane}
         secondLines={laneSecondLines}
@@ -4582,49 +4676,6 @@
     size={plansPanelSize}
     maxSize={panelMax}
     onResize={handlePlansPanelResize}
-  />
-{/if}
-
-{#if isSettingsOpen}
-  <SettingsPanel
-    activeTab={settingsTab}
-    onSelectTab={selectSettingsTab}
-    onClose={closeSettings}
-    {profileOptions}
-    {roles}
-    {savingProfileId}
-    updateFailure={profileUpdateFailure}
-    onSetProfileEnabled={handleSetProfileEnabled}
-    {profileDetails}
-    {profileDetailActions}
-    {approvalSettings}
-    {approvalNotice}
-    {isApprovalReadOnly}
-    {isApprovalSaving}
-    approvalUpdateFailure={approvalSwitchFailure}
-    onSetAutoApprove={handleSetAutoApprove}
-    onSetPlanApprovalRequired={handleSetPlanApprovalRequired}
-    {integrationsListed}
-    {integrationStatuses}
-    {integrationRunning}
-    {integrationResults}
-    integrationsNotice={integrationsNoticeLine}
-    {integrationsFailure}
-    onRunMcpRegistration={runMcpRegistration}
-    keys={$keymapStore.keys}
-    platform={keyboardPlatform}
-    loadStatus={keymapLoadStatus}
-    saveFailure={$keymapStore.saveFailure}
-    keyFilePath={keymapFilePath}
-    onBeginRecording={shortcutDispatcher.beginRecording}
-    onCancelRecording={shortcutDispatcher.cancelRecording}
-    onCommit={keymapStore.commit}
-    {notificationPreferences}
-    {desktopNoticesBlockedReason}
-    onSetNotificationPreference={handleSetNotificationPreference}
-    size={settingsPanelSize}
-    maxSize={panelMax}
-    onResize={handleSettingsPanelResize}
   />
 {/if}
 
@@ -4750,6 +4801,11 @@
     min-width: 0;
     min-height: 0;
     isolation: isolate;
+  }
+
+  /* The Settings page takes its place; the windows count as not on screen meanwhile. */
+  .work-surface__windows--covered {
+    display: none;
   }
 
   /* Both the divider and the grab target for the resize, which is why it is

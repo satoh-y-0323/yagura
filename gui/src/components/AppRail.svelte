@@ -4,10 +4,7 @@
   import StatusBadge from './StatusBadge.svelte';
   import PlansAttentionMark from './PlansAttentionMark.svelte';
   import type { PlansAttention } from '../plans/plan-board-model';
-  import { themeMarkOf } from './theme-mark';
-  import type { ThemeOption } from '../theme/window-theme-options';
   import IconButton from './IconButton.svelte';
-  import { tooltip } from './tooltip';
   // The small-size glyph the .ico also uses at 16-32px; the master icon blurs at rail size.
   import appMark from '../../src-tauri/icons/icon-small.svg';
   import { keepFocus } from './focus-keeper';
@@ -15,17 +12,13 @@
   keepFocus();
 
   /**
-   * The rail carries navigation only: the work surface, which panel is
-   * visible, the app theme, and the "needs you" count. It owns no IPC and
-   * no store: the count and the theme wiring are both derived
-   * upstream and handed in as props.
+   * The rail carries navigation only: what the work area shows, which panel
+   * is visible, and the "needs you" count. It owns no IPC and no store: the
+   * count is derived upstream and handed in as a prop.
    */
   export let windowsSummary: WindowStatusSummary;
   /** Names the windows: the work area turns back to them, and the keyboard goes to the current one. */
   export let onWindowsSelect: () => void;
-  export let appThemeValue: string;
-  export let appThemeOptions: readonly ThemeOption[];
-  export let onAppThemeChange: (event: Event) => void;
   /** Whether the chat room is asking for the user; its own badge. */
   export let chatNeedsUser: boolean;
   export let onChatToggle: () => void;
@@ -36,6 +29,7 @@
   /** What the Plans button's own badge flags, `null` for nothing. */
   export let plansAttention: PlansAttention;
   export let onSettingsToggle: () => void;
+  /** Whether the work area shows the Settings page in place of the windows. */
   export let isSettingsOpen: boolean;
   /** Notifications that came after the list was last opened. */
   export let notificationsUnseen: number;
@@ -53,7 +47,6 @@
     plansAttention === null
       ? null
       : plans.plansAttentionBadge(plansAttention.kind === 'pending', plansAttention.count);
-  $: themeMark = themeMarkOf(appThemeValue, appThemeOptions);
   // The button's own name replaces the badge's, so the count is described instead.
   $: windowsHint =
     windowsSummary.count > 0 ? describeAttentionBadge(windowsSummary.count) : undefined;
@@ -66,13 +59,12 @@
 <nav class="app-rail">
   <img class="app-rail__mark" src={appMark} alt="" aria-hidden="true" />
 
-  <!-- The current place: the Settings panel floats over the windows rather than
-       taking their place in the work area. -->
+  <!-- The windows and the Settings page take turns in the work area, so one of them is the current place. -->
   <IconButton
     class="app-rail__button"
     label={nav.windows}
     hint={windowsHint}
-    aria-current="page"
+    aria-current={isSettingsOpen ? undefined : 'page'}
     on:click={onWindowsSelect}
   >
     <svg class="app-rail__icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
@@ -165,56 +157,6 @@
 
   <div class="app-rail__divider"></div>
 
-  <!-- The select stays the control (keyboard, the OS's own list) but is laid
-       transparently over the icon: the rail is too narrow to show a name. -->
-  <div class="app-rail__button app-rail__theme">
-    <svg class="app-rail__icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-      {#if themeMark.icon === 'moon'}
-        <path
-          d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2"
-          stroke-linejoin="round"
-        />
-      {:else if themeMark.icon === 'sun'}
-        <circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="2" />
-        <path
-          d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2"
-          stroke-linecap="round"
-        />
-      {:else if themeMark.icon === 'system'}
-        <circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2" />
-        <path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor" />
-      {:else if themeMark.icon === 'palette'}
-        <path
-          d="M12 3a9 9 0 1 0 0 18c1.2 0 1.8-.9 1.8-1.8 0-.5-.2-.9-.5-1.2-.3-.3-.5-.7-.5-1.2 0-1 .8-1.8 1.8-1.8H17a4 4 0 0 0 4-4C21 6.6 17 3 12 3z"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2"
-          stroke-linejoin="round"
-        />
-        <circle cx="7.5" cy="11" r="1.3" fill="currentColor" />
-        <circle cx="10" cy="7.3" r="1.3" fill="currentColor" />
-        <circle cx="14.5" cy="7.3" r="1.3" fill="currentColor" />
-      {/if}
-    </svg>
-    <select
-      class="theme-select"
-      aria-label={nav.theme}
-      use:tooltip={{ text: themeMark.tooltip, announcedElsewhere: true }}
-      value={appThemeValue}
-      on:change={onAppThemeChange}
-    >
-      {#each appThemeOptions as option (option.value)}
-        <option value={option.value}>{option.label}</option>
-      {/each}
-    </select>
-  </div>
-
   <IconButton
     class="app-rail__button"
     label={notificationsLabel}
@@ -249,7 +191,7 @@
   <IconButton
     class="app-rail__button"
     label={nav.settings}
-    aria-pressed={isSettingsOpen}
+    aria-current={isSettingsOpen ? 'page' : undefined}
     on:click={onSettingsToggle}
   >
     <svg class="app-rail__icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
@@ -387,28 +329,5 @@
     width: 24px;
     height: var(--line-width);
     background-color: var(--line);
-  }
-
-  /* The hidden select cannot show its own focus ring, so the seat shows it,
-     for keyboard focus only. */
-  .app-rail__theme:has(.theme-select:focus-visible) {
-    outline: var(--line-width-strong) solid var(--ring);
-    outline-offset: 0;
-  }
-
-  /* Transparent over the icon but still hit-tested, so a click opens the
-     OS's own list. That list draws itself from the `color-scheme` the tokens
-     set, which is what keeps it legible. */
-  .theme-select {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    margin: 0;
-    padding: 0;
-    border: none;
-    opacity: 0;
-    cursor: pointer;
-    font-size: var(--text-sm);
   }
 </style>

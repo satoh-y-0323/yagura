@@ -1,6 +1,6 @@
 <script lang="ts">
   /**
-   * The Profiles tab of the Settings panel: renders the rows
+   * The Profiles section of the Settings page: renders the rows
    * `profileSettingsRows` derives and reports a switch press. No IPC, no
    * decision of its own -- the shell owns the save state, the failure line
    * and every call.
@@ -51,6 +51,7 @@
       <div
         class="profile-settings__row"
         class:profile-settings__row--off={!row.enabled}
+        data-focus-scope="profile:{row.id}"
         use:revealWhenOpen={details.openId === row.id}
       >
         <div class="profile-settings__name">
@@ -65,6 +66,8 @@
             type="button"
             class="profile-settings__details"
             aria-expanded={details.openId === row.id}
+            data-focus-home
+            data-focus-part="details"
             on:click={() => detailActions.onToggle(row.id)}
             >{details.openId === row.id
               ? settings.profileHideDetails
@@ -73,6 +76,7 @@
           <SettingsSwitch
             checked={row.enabled}
             label={settings.profileSwitchLabel(row.displayName)}
+            data-focus-part="enabled"
             text={row.enabled ? settings.profileEnabled : settings.profileDisabled}
             unavailableReason={savingProfileId === row.id ? settings.saving : null}
             onToggle={() => onSetEnabled(row, !row.enabled)}

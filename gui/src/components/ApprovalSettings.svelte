@@ -1,12 +1,13 @@
 <script lang="ts">
   /**
-   * The Approvals tab of the Settings panel: renders the rows
+   * The Permissions section of the Settings page: renders the rows
    * `approvalToolRows` and `planReviewRow` derive and reports a switch press.
    * No IPC, no decision of its own -- the shell owns the save state, the
    * failure line, the notice line and every call.
    */
   import type { UiText } from '../display/ui-text';
   import type { ApprovalSettingsInfo } from '../ipc/session-client';
+  import Icon from './Icon.svelte';
   import SettingsSwitch from './SettingsSwitch.svelte';
   import {
     approvalToolRows,
@@ -38,10 +39,13 @@
 </script>
 
 <div class="approval-settings">
-  <p class="approval-settings__description">{settings.approvalsDescription}</p>
   {#if notice}
-    <p id={NOTICE_ID} class="approval-settings__notice">{notice}</p>
+    <p id={NOTICE_ID} class="approval-settings__notice">
+      <Icon name="info" size="sm" />
+      <span>{notice}</span>
+    </p>
   {/if}
+  <p class="approval-settings__description">{settings.approvalsDescription}</p>
   {#if updateFailure}
     <p class="approval-settings__failure">{updateFailure}</p>
   {/if}
@@ -51,7 +55,7 @@
     <div class="approval-settings__group-head">{settings.approvalToolsHeading}</div>
     <div class="approval-settings__list">
       {#each toolRows as row (row.id)}
-        <div class="approval-settings__row">
+        <div class="approval-settings__row" data-focus-scope="tool:{row.id}">
           <div class="approval-settings__name">
             <b>{row.name}</b>
             <span class="approval-settings__id">{row.displayId}</span>
@@ -60,6 +64,8 @@
             <SettingsSwitch
               checked={row.autoApprove}
               label={settings.approvalToolSwitchLabel(row.name)}
+              data-focus-home
+              data-focus-part="auto-approve"
               text={row.stateLabel}
               unavailableReason={switchReason}
               unavailableReasonId={switchReasonId}
@@ -80,7 +86,7 @@
     </div>
     <div class="approval-settings__group-head">{settings.approvalPlansHeading}</div>
     <div class="approval-settings__list">
-      <div class="approval-settings__row">
+      <div class="approval-settings__row" data-focus-scope="gate:plan-review">
         <div class="approval-settings__name">
           <b>{settings.planReviewSwitchLabel}</b>
           <span class="approval-settings__id">{PLAN_REVIEW_GATE_DISPLAY_ID}</span>
@@ -89,6 +95,8 @@
           <SettingsSwitch
             checked={plan.required}
             label={settings.planReviewSwitchLabel}
+            data-focus-home
+            data-focus-part="required"
             text={plan.stateLabel}
             unavailableReason={switchReason}
             unavailableReasonId={switchReasonId}
@@ -118,7 +126,26 @@
     font-size: var(--font-size-sm);
   }
 
-  .approval-settings__notice,
+  /* Why the section cannot be changed: told above it, as information rather than a fault. */
+  .approval-settings__notice {
+    display: flex;
+    gap: var(--space-2);
+    align-items: flex-start;
+    margin: 0;
+    padding: var(--space-2) var(--space-3);
+    border: var(--line-width) solid var(--line);
+    border-left: var(--line-width-strong) solid var(--accent);
+    border-radius: var(--radius-sm);
+    background-color: var(--bg-raised);
+    color: var(--fg-default);
+    font-size: var(--font-size-sm);
+  }
+
+  .approval-settings__notice :global(.icon) {
+    margin-top: 2px;
+    color: var(--accent);
+  }
+
   .approval-settings__failure {
     margin: 0;
     padding: var(--space-xs) var(--space-sm);
