@@ -751,7 +751,8 @@
   let openFlow: FlowGeneration | null = null;
   let openTicket: Ticket | null = null;
   let flowPlans: ReadonlyMap<string, FlowPlanRead> = new Map();
-  // Advanced each time a flow closes, by any event, the page closing included.
+  // Advanced each time a flow closes, by any event, the page closing included,
+  // and each time the open flow is read again from scratch.
   let flowGeneration = 0;
   let openFlowRef: TicketRef | null;
   $: openFlowRef =
@@ -1363,9 +1364,22 @@
    * is gone gives way to `main`.
    */
   async function applyChatHistoryClearedPush(payload: ChatHistoryCleared): Promise<void> {
-    const cleared = applyChatHistoryCleared(chatHistory(), payload.room_id);
-    chatRoomStates = cleared.states;
-    chatRoomGenerations = cleared.generations;
+    await dropChatHistories([payload.room_id]);
+  }
+
+  /**
+   * Drops what is held for each of `roomIds`, moving each to a new generation
+   * so a page read before is refused, then lists the rooms again. A shown room
+   * that is gone gives way to `main`; a shown room among `roomIds` is read
+   * again from its most recent page.
+   */
+  async function dropChatHistories(roomIds: readonly string[]): Promise<void> {
+    let history = chatHistory();
+    for (const roomId of roomIds) {
+      history = applyChatHistoryCleared(history, roomId);
+    }
+    chatRoomStates = history.states;
+    chatRoomGenerations = history.generations;
     await refreshChatRooms();
     const nextRoomId = roomAfterRemoval(currentRoomId, chatRooms);
     if (!isChatOpen) {
@@ -1374,9 +1388,21 @@
     }
     if (nextRoomId !== currentRoomId) {
       selectChatRoom(nextRoomId);
-    } else if (currentRoomId === payload.room_id) {
+    } else if (roomIds.includes(currentRoomId)) {
       void refreshChat();
     }
+  }
+
+  /**
+   * After a registration nothing tells which clears, deletions or messages
+   * were missed, so every room held, and the one shown, starts over.
+   */
+  async function rereadChatAfterResubscribe(): Promise<void> {
+    const roomIds = new Set(chatRoomStates.keys());
+    if (currentRoomId !== '') {
+      roomIds.add(currentRoomId);
+    }
+    await dropChatHistories([...roomIds]);
   }
 
   /**
@@ -2189,6 +2215,26 @@
     openFlow = null;
     openTicket = null;
     flowPlans = new Map();
+  }
+
+  /**
+   * Reads the open flow again from scratch under a new generation. Its plans
+   * are dropped, so the flow says they are being read rather than answer from
+   * values no push has kept current; the ticket stays drawn meanwhile.
+   */
+  function refreshOpenFlow(): Promise<void> {
+    if (openFlow === null) {
+      return Promise.resolve();
+    }
+    flowGeneration += 1;
+    const flow: FlowGeneration = {
+      workspaceId: openFlow.workspaceId,
+      number: openFlow.number,
+      generation: flowGeneration,
+    };
+    openFlow = flow;
+    flowPlans = new Map();
+    return readFlowTicket(flow);
   }
 
   /**
@@ -3616,6 +3662,7 @@
         onApprovalReset: (payload) => {
           applyApprovalQueue(approvalQueue.reset(approvals, payload.requests));
           noticeState = { ...noticeState, approverRegistrationRefused: false };
+          void rereadPushedFacts();
         },
         onApprovalRegistrationRefused: () => {
           noticeState = { ...noticeState, approverRegistrationRefused: true };
@@ -4064,6 +4111,27 @@
   }
 
   const rereadDaemonStart = serializeRefresh(rereadDaemonFactsOnce);
+
+  /**
+   * Reads again what pushes keep current. Pushes reach a registered connection
+   * only, so whatever changed while the control connection was down, on this
+   * daemon start or another, was never pushed here.
+   */
+  async function rereadPushedFactsOnce(): Promise<void> {
+    await refreshPlanList();
+    const shownPlanId = isBoardShown() ? selectedPlanId : null;
+    await Promise.all([
+      readPlansToSettle(plansToSettle({ kind: 'resubscribed' }, planDrafts)),
+      shownPlanId === null ? Promise.resolve() : readPlan(shownPlanId),
+      refreshOpenFlow(),
+      isBoardShown() && plansTab === 'tickets'
+        ? Promise.all([readTicketWorkspaces(), refreshTicketBoard()])
+        : Promise.resolve(),
+      rereadChatAfterResubscribe(),
+    ]);
+  }
+
+  const rereadPushedFacts = serializeRefresh(rereadPushedFactsOnce);
 
   /**
    * Takes in one announced daemon start: its spawn warning replaces the last
