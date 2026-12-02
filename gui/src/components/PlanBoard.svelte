@@ -86,14 +86,23 @@
 
   let ownerButton: HTMLButtonElement | undefined;
   let ownerMenuAnchor: Rect | null = null;
+  /** The plan the owner menu was opened for: its choices name that plan's owner only. */
+  let ownerMenuPlanId: string | null = null;
 
   $: owner = plan === null ? null : planOwner(plan, windows);
   $: candidates = plan === null ? [] : ownerCandidates(plan, windows);
   $: ownerId = owner !== null && owner.kind === 'live' ? owner.windowId : null;
+  $: if (
+    ownerMenuAnchor !== null &&
+    (plan === null || plan.plan_id !== ownerMenuPlanId || candidates.length === 0)
+  ) {
+    closeOwnerMenu();
+  }
 
   // A menu, not a <select>: on Windows a closed select's arrow keys change it at once.
   function toggleOwnerMenu(): void {
     const rect = ownerButton?.getBoundingClientRect();
+    ownerMenuPlanId = plan?.plan_id ?? null;
     ownerMenuAnchor =
       ownerMenuAnchor !== null || rect === undefined
         ? null
@@ -102,6 +111,7 @@
 
   function closeOwnerMenu(): void {
     ownerMenuAnchor = null;
+    ownerMenuPlanId = null;
   }
 
   function draftFor(current: Readonly<Record<string, EditorFields>>, task: TaskView): EditorFields {
@@ -301,8 +311,6 @@
                 </span>
                 <span class="popup-menu__label">{candidate.displayName}</span>
               </button>
-            {:else}
-              <span class="plan-board__menu-note">{hints.noWindows}</span>
             {/each}
           </PopupMenu>
           {#if ownerAssignmentFailure !== null}
@@ -622,7 +630,7 @@
   .plan-board__review-title:focus-visible,
   .plan-card__title:focus-visible {
     outline: var(--line-width-strong) solid var(--ring);
-    outline-offset: 2px;
+    outline-offset: var(--ring-offset);
   }
 
   .plan-board__banner {
@@ -712,11 +720,6 @@
   .plan-board__owner-name {
     min-width: 0;
     overflow-wrap: anywhere;
-  }
-
-  .plan-board__menu-note {
-    padding: var(--space-1) var(--space-2);
-    color: var(--fg-muted);
   }
 
   .plan-board__refused {
@@ -841,7 +844,7 @@
 
   .plan-card__window:focus-visible {
     outline: var(--line-width-strong) solid var(--ring);
-    outline-offset: 2px;
+    outline-offset: var(--ring-offset);
   }
 
   .plan-card__window-name {

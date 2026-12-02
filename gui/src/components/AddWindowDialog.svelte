@@ -581,7 +581,7 @@
 
   .open-folder:focus-visible {
     outline: var(--line-width-strong) solid var(--ring);
-    outline-offset: 2px;
+    outline-offset: var(--ring-offset);
   }
 
   .open-folder__name {
@@ -641,7 +641,7 @@
 
   .advanced__summary:focus-visible {
     outline: var(--line-width-strong) solid var(--ring);
-    outline-offset: 2px;
+    outline-offset: var(--ring-offset);
     border-radius: var(--radius-sm);
   }
 

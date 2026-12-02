@@ -106,7 +106,7 @@ button[aria-disabled='true']:not([role^='menuitem']),
 .window-controls__button:focus-visible,
 .banner-close:focus-visible {
   outline: var(--line-width-strong) solid var(--ring);
-  outline-offset: 2px;
+  outline-offset: var(--ring-offset);
 }
 
 /* A scrolling box clips whatever paints past its padding edge, focus rings

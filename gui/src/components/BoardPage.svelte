@@ -266,7 +266,7 @@
 
   .board-page__heading:focus-visible {
     outline: var(--line-width-strong) solid var(--ring);
-    outline-offset: 2px;
+    outline-offset: var(--ring-offset);
   }
 
   .board-page__tabs {

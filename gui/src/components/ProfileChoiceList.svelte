@@ -151,7 +151,7 @@
 
   .profile-choice input:focus-visible {
     outline: var(--line-width-strong) solid var(--ring);
-    outline-offset: 2px;
+    outline-offset: var(--ring-offset);
   }
 
   .profile-choice__name {

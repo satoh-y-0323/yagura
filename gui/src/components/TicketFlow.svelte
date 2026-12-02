@@ -429,7 +429,7 @@
   .ticket-flow__headline:focus-visible,
   .ticket-flow__row-title:focus-visible {
     outline: var(--line-width-strong) solid var(--ring);
-    outline-offset: 2px;
+    outline-offset: var(--ring-offset);
   }
 
   .ticket-flow__head {

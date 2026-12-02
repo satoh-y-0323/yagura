@@ -287,7 +287,7 @@
 
   .modal-body :global(.modal-dialog__close:focus-visible) {
     outline: var(--line-width-strong) solid var(--ring);
-    outline-offset: 2px;
+    outline-offset: var(--ring-offset);
   }
 
   /* The top margin is fixed and the bottom one is not, so the frame stays put

@@ -132,7 +132,7 @@
 
   .settings-switch:focus-visible {
     outline: var(--line-width-strong) solid var(--ring);
-    outline-offset: 2px;
+    outline-offset: var(--ring-offset);
   }
 
   .settings-switch__track {

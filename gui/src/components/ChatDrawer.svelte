@@ -794,7 +794,7 @@
 
   .chat-drawer__heading:focus-visible {
     outline: var(--line-width-strong) solid var(--ring);
-    outline-offset: 2px;
+    outline-offset: var(--ring-offset);
   }
 
   .chat-drawer__head-actions {
@@ -826,7 +826,7 @@
 
   .chat-drawer__head-actions :global(.chat-drawer__icon:focus-visible) {
     outline: var(--line-width-strong) solid var(--ring);
-    outline-offset: 2px;
+    outline-offset: var(--ring-offset);
   }
 
   .room-switch {
@@ -851,7 +851,7 @@
 
   .room-switch:focus-visible {
     outline: var(--line-width-strong) solid var(--ring);
-    outline-offset: 2px;
+    outline-offset: var(--ring-offset);
   }
 
   .room-switch__name {
@@ -1048,7 +1048,7 @@
 
   .new-messages:focus-visible {
     outline: var(--line-width-strong) solid var(--ring);
-    outline-offset: 2px;
+    outline-offset: var(--ring-offset);
   }
 
   .composer {

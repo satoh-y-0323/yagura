@@ -2104,31 +2104,39 @@
     }
   }
 
-  /** Reads the workspaces that have tickets, and keeps or picks the one shown. */
+  /**
+   * Reads the workspaces that have tickets, keeps or picks the one shown, and
+   * reads its board; it settles once that board read has.
+   */
   async function readTicketWorkspaces(): Promise<void> {
     let workspaces: TicketWorkspace[];
     try {
       workspaces = await invokeListTicketWorkspaces();
     } catch (error) {
       reportOperationFailure(plansText.ticketsTab, error);
+      // The list failing says nothing of the board shown, which can still be read.
+      await refreshTicketBoard();
       return;
     }
     ticketWorkspaces = workspaces;
     const shown = ticketWorkspaceId;
-    if (shown === null || !workspaces.some((entry) => entry.workspace_id === shown)) {
-      selectTicketWorkspace(workspaces[0]?.workspace_id ?? null);
-    } else {
-      void refreshTicketBoard();
-    }
+    await (shown === null || !workspaces.some((entry) => entry.workspace_id === shown)
+      ? showTicketWorkspace(workspaces[0]?.workspace_id ?? null)
+      : refreshTicketBoard());
   }
 
   function selectTicketWorkspace(workspaceId: number | null): void {
+    void showTicketWorkspace(workspaceId);
+  }
+
+  /** Shows a workspace's board from scratch; settles once it has been read. */
+  function showTicketWorkspace(workspaceId: number | null): Promise<void> {
     ticketWorkspaceId = workspaceId;
     ticketMilestone = null;
     ticketOverview = null;
     ticketBoard = null;
     closeFlow();
-    void refreshTicketBoard();
+    return refreshTicketBoard();
   }
 
   function selectTicketMilestone(milestone: string | null): void {
@@ -4130,7 +4138,7 @@
       readPlansToSettle(plansToSettle({ kind: 'resubscribed' }, planDrafts)),
       shownPlanId === null ? Promise.resolve() : readPlan(shownPlanId),
       refreshOpenFlow(),
-      // Reading the workspaces reads the board they show as well.
+      // Settles once the board of the workspace shown is read, even if the list fails.
       isBoardShown() && plansTab === 'tickets' ? readTicketWorkspaces() : Promise.resolve(),
       rereadChatAfterResubscribe(),
     ]);
