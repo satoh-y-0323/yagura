@@ -48,6 +48,8 @@
   export let number: number;
   /** `null` while the ticket is being read. */
   export let ticket: Ticket | null;
+  /** Whether the ticket drawn is being read again, so it may be stale. */
+  export let ticketReading: boolean;
   /** The ticket's plans as read, keyed by plan id. */
   export let plans: ReadonlyMap<string, FlowPlanRead>;
   export let windows: readonly FlowWindowEntry[];
@@ -65,7 +67,7 @@
     value: DisplayBlock | null;
   }
 
-  $: flow = ticket === null ? null : buildTicketFlow(ticket, plans, windows);
+  $: flow = ticket === null ? null : buildTicketFlow(ticket, plans, windows, ticketReading);
   $: stages = splitStages(flow === null ? [] : flow.stages);
   $: head = stages.ticket;
   $: planStage = stages.plans;

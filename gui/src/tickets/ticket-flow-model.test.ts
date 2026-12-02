@@ -132,7 +132,8 @@ describe('buildTicketFlow stages', () => {
     const flow = buildTicketFlow(
       ticket(['p1'], { milestone: 'm1', displayMilestone: sanitizeForDisplay('M1') }),
       plans(plan('p1', { tasks: [task('t1')] })),
-      []
+      [],
+      false
     );
 
     expect(flow.stages.map((stage) => stage.kind)).toEqual(['ticket', 'plans', 'work', 'results']);
@@ -150,7 +151,7 @@ describe('buildTicketFlow stages', () => {
     const { buildTicketFlow } = await flowModel();
     const results = [1, 2, 3].map((seq) => ({ seq, at: seq, text: formatTicketText(`r${seq}`) }));
 
-    const flow = buildTicketFlow(ticket([], { results }), plans(), []);
+    const flow = buildTicketFlow(ticket([], { results }), plans(), [], false);
 
     const stage = flow.stages.find((entry) => entry.kind === 'results');
     expect(stage).toMatchObject({ kind: 'results' });
@@ -167,7 +168,7 @@ describe('buildTicketFlow stages', () => {
       ['gone', 'gone'],
     ]);
 
-    const flow = buildTicketFlow(ticket(['ok', 'broken', 'gone', 'reading']), read, []);
+    const flow = buildTicketFlow(ticket(['ok', 'broken', 'gone', 'reading']), read, [], false);
 
     const stage = flow.stages.find((entry) => entry.kind === 'plans');
     const rows = (stage as unknown as { rows: { kind: string; planId: string }[] }).rows;
@@ -180,8 +181,10 @@ describe('buildTicketFlow stages', () => {
   it('marks the Plans stage empty when the ticket has no plan yet', async () => {
     const { buildTicketFlow } = await flowModel();
 
-    const empty = buildTicketFlow(ticket([]), plans(), []).stages.find((s) => s.kind === 'plans');
-    const filled = buildTicketFlow(ticket(['p1']), plans(plan('p1')), []).stages.find(
+    const empty = buildTicketFlow(ticket([]), plans(), [], false).stages.find(
+      (s) => s.kind === 'plans'
+    );
+    const filled = buildTicketFlow(ticket(['p1']), plans(plan('p1')), [], false).stages.find(
       (s) => s.kind === 'plans'
     );
 
@@ -200,7 +203,7 @@ describe('buildTicketFlow stages', () => {
       ],
     });
 
-    const flow = buildTicketFlow(ticket(['p1']), plans(detail), []);
+    const flow = buildTicketFlow(ticket(['p1']), plans(detail), [], false);
 
     const stage = flow.stages.find((entry) => entry.kind === 'plans');
     const rows = (stage as unknown as { rows: { progress: unknown }[] }).rows;
@@ -214,7 +217,7 @@ describe('buildTicketFlow stages', () => {
       ['p2', 'unreadable'],
     ]);
 
-    const flow = buildTicketFlow(ticket(['p1', 'p2']), read, []);
+    const flow = buildTicketFlow(ticket(['p1', 'p2']), read, [], false);
 
     const stage = flow.stages.find((entry) => entry.kind === 'work');
     const rows = (stage as unknown as { rows: { planId: string; taskId: string }[] }).rows;
@@ -236,7 +239,8 @@ describe('buildTicketFlow next for you', () => {
     const flow = buildTicketFlow(
       ticket(['idle-plan', 'pending-plan', 'later-pending-plan']),
       read,
-      [win('w-owner', APPROVAL)]
+      [win('w-owner', APPROVAL)],
+      false
     );
 
     expect(flow.nextForYou).toEqual({ kind: 'plan', planId: 'pending-plan' });
@@ -249,10 +253,12 @@ describe('buildTicketFlow next for you', () => {
       plan('p1', { owner_window: 'w-owner', tasks: [task('a', { window_id: 'w-task' })] })
     );
 
-    const flow = buildTicketFlow(ticket(['p1']), read, [
-      win('w-owner', APPROVAL),
-      win('w-task', APPROVAL),
-    ]);
+    const flow = buildTicketFlow(
+      ticket(['p1']),
+      read,
+      [win('w-owner', APPROVAL), win('w-task', APPROVAL)],
+      false
+    );
 
     expect(flow.nextForYou).toEqual({ kind: 'window', windowId: 'w-task' });
   });
@@ -264,10 +270,12 @@ describe('buildTicketFlow next for you', () => {
       plan('p2', { tasks: [task('b', { window_id: 'w-later-task' })] })
     );
 
-    const flow = buildTicketFlow(ticket(['p1', 'p2']), read, [
-      win('w-later-task', APPROVAL),
-      win('w-owner', APPROVAL),
-    ]);
+    const flow = buildTicketFlow(
+      ticket(['p1', 'p2']),
+      read,
+      [win('w-later-task', APPROVAL), win('w-owner', APPROVAL)],
+      false
+    );
 
     expect(flow.nextForYou).toEqual({ kind: 'window', windowId: 'w-owner' });
   });
@@ -278,7 +286,7 @@ describe('buildTicketFlow next for you', () => {
       plan('p1', { owner_window: 'w-owner', tasks: [task('a', { window_id: 'w-gone' })] })
     );
 
-    const flow = buildTicketFlow(ticket(['p1']), read, [win('w-owner', RUNNING)]);
+    const flow = buildTicketFlow(ticket(['p1']), read, [win('w-owner', RUNNING)], false);
 
     expect(flow.nextForYou).toBeNull();
     expect(flow.unknownWindows).toEqual([]);
@@ -291,10 +299,12 @@ describe('buildTicketFlow next for you', () => {
       plan('p1', { owner_window: 'w-owner', tasks: [task('a', { window_id: 'w-task' })] })
     );
 
-    const flow = buildTicketFlow(ticket(['p1']), read, [
-      win('w-owner', IDLE),
-      win('w-task', UNKNOWN),
-    ]);
+    const flow = buildTicketFlow(
+      ticket(['p1']),
+      read,
+      [win('w-owner', IDLE), win('w-task', UNKNOWN)],
+      false
+    );
 
     expect(flow.nextForYou).toBeNull();
     expect(flow.unknownWindows).toEqual(['w-task']);
@@ -305,9 +315,12 @@ describe('buildTicketFlow next for you', () => {
     const { buildTicketFlow } = await flowModel();
     const read = plans(plan('p1', { owner_window: 'w-owner' }));
 
-    const flow = buildTicketFlow(ticket(['p1']), read, [
-      win('w-owner', INPUT, { seq: 1, state: 'standing' }),
-    ]);
+    const flow = buildTicketFlow(
+      ticket(['p1']),
+      read,
+      [win('w-owner', INPUT, { seq: 1, state: 'standing' })],
+      false
+    );
 
     expect(flow.nextForYou).toBeNull();
   });
@@ -348,12 +361,35 @@ describe('buildTicketFlow next for you', () => {
     async (_label, planIds, reads, windows, noTurn, planReads, unknownWindows) => {
       const { buildTicketFlow } = await flowModel();
 
-      const flow = buildTicketFlow(ticket(planIds), new Map(reads), windows);
+      const flow = buildTicketFlow(ticket(planIds), new Map(reads), windows, false);
 
       expect(flow.nextForYou).toBeNull();
       expect(flow.noTurn).toBe(noTurn);
       expect(flow.planReads).toBe(planReads);
       expect(flow.unknownWindows).toEqual(unknownWindows);
+    }
+  );
+
+  // Read again, the ticket may name plans the held copy does not, so it is read like a plan not read yet.
+  it.each<[string, string[], [string, FlowPlanRead][], boolean, string]>([
+    ['it names no plan and is not being read', [], [], false, 'nothing'],
+    ['it names no plan and is being read again', [], [], true, 'reading'],
+    [
+      'its only plan is read with nothing waiting and it is being read again',
+      ['p1'],
+      [['p1', plan('p1')]],
+      true,
+      'reading',
+    ],
+  ])(
+    'says nothing needs the user only once the ticket itself is read: %s',
+    async (_label, planIds, reads, ticketReading, noTurn) => {
+      const { buildTicketFlow } = await flowModel();
+
+      const flow = buildTicketFlow(ticket(planIds), new Map(reads), [], ticketReading);
+
+      expect(flow.nextForYou).toBeNull();
+      expect(flow.noTurn).toBe(noTurn);
     }
   );
 });

@@ -75,6 +75,36 @@ async function flush(): Promise<void> {
   }
 }
 
+/**
+ * Calls `create` while recording every Map made, so a test can see the keys
+ * the lanes hold: a key is held only while a request on it is queued or running.
+ */
+function recordingMaps<T>(create: () => T): { value: T; maps: Map<unknown, unknown>[] } {
+  const maps: Map<unknown, unknown>[] = [];
+  const RealMap = Map;
+  vi.stubGlobal(
+    'Map',
+    class extends RealMap<unknown, unknown> {
+      constructor(entries?: readonly (readonly [unknown, unknown])[] | null) {
+        super(entries);
+        maps.push(this);
+      }
+    }
+  );
+  try {
+    return { value: create(), maps };
+  } finally {
+    vi.unstubAllGlobals();
+  }
+}
+
+/** Records, when `promise` resolves, whether `name`'s apply had run by then. */
+function noteResolved(promise: Promise<void>, r: Recorder, resolved: string[], name: string): void {
+  void promise.then(() => {
+    resolved.push(`${name} ${r.settled.has(name) ? 'after' : 'before'} apply`);
+  });
+}
+
 afterEach(() => {
   vi.restoreAllMocks();
 });
@@ -82,20 +112,26 @@ afterEach(() => {
 describe('createRequestLanes', () => {
   it('starts the next request on a key only after the previous one settled and its apply ran, in call order', async () => {
     const r = recorder();
-    const lanes = createRequestLanes(r.read);
+    const { value: lanes, maps } = recordingMaps(() => createRequestLanes(r.read));
+    const resolved: string[] = [];
 
-    void lanes.write('plan-a', r.start('one'), r.apply('one'));
-    void lanes.write('plan-a', r.start('two'), r.apply('two'));
+    noteResolved(lanes.write('plan-a', r.start('one'), r.apply('one')), r, resolved, 'one');
+    noteResolved(lanes.write('plan-a', r.start('two'), r.apply('two')), r, resolved, 'two');
     await flush();
     expect(r.log).toEqual(['start one']);
+    expect(resolved).toEqual([]);
+    expect(maps.some((map) => map.has('plan-a'))).toBe(true);
 
     r.gate(0).resolve('first');
     await flush();
     expect(r.log).toEqual(['start one', 'apply one', 'start two']);
+    expect(resolved).toEqual(['one after apply']);
 
     r.gate(1).resolve('second');
     await flush();
     expect(r.log).toEqual(['start one', 'apply one', 'start two', 'apply two']);
+    expect(resolved).toEqual(['one after apply', 'two after apply']);
+    expect(maps.filter((map) => map.size > 0)).toEqual([]);
     expect(r.settled.get('one')).toEqual({ ok: true, value: 'first' });
     expect(r.settled.get('two')).toEqual({ ok: true, value: 'second' });
   });
@@ -103,16 +139,19 @@ describe('createRequestLanes', () => {
   it('folds reads issued in the same turn into one start, giving each apply the same answer in the order they joined', async () => {
     const r = recorder();
     const lanes = createRequestLanes(r.read);
+    const resolved: string[] = [];
 
-    void lanes.read('plan-a', r.apply('one'));
-    void lanes.read('plan-a', r.apply('two'));
-    void lanes.read('plan-a', r.apply('three'));
+    for (const name of ['one', 'two', 'three']) {
+      noteResolved(lanes.read('plan-a', r.apply(name)), r, resolved, name);
+    }
     await flush();
     expect(r.starts).toHaveLength(1);
+    expect(resolved).toEqual([]);
 
     r.gate(0).resolve('read');
     await flush();
     expect(r.log).toEqual(['read plan-a', 'apply one', 'apply two', 'apply three']);
+    expect(resolved).toEqual(['one after apply', 'two after apply', 'three after apply']);
     for (const name of ['one', 'two', 'three']) {
       expect(r.settled.get(name)).toEqual({ ok: true, value: 'read' });
     }

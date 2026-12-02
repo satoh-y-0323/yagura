@@ -750,6 +750,9 @@
   // earlier one is refused (`acceptsFlowRead`).
   let openFlow: FlowGeneration | null = null;
   let openTicket: Ticket | null = null;
+  // Set while `refreshOpenFlow` reads the ticket again over the one still drawn;
+  // any read of the ticket the open flow accepts ends it.
+  let flowTicketReading = false;
   let flowPlans: ReadonlyMap<string, FlowPlanRead> = new Map();
   // Advanced each time a flow closes, by any event, the page closing included,
   // and each time the open flow is read again from scratch.
@@ -2214,6 +2217,7 @@
     flowGeneration += 1;
     openFlow = null;
     openTicket = null;
+    flowTicketReading = false;
     flowPlans = new Map();
   }
 
@@ -2233,6 +2237,7 @@
       generation: flowGeneration,
     };
     openFlow = flow;
+    flowTicketReading = true;
     flowPlans = new Map();
     return readFlowTicket(flow);
   }
@@ -2258,6 +2263,7 @@
       return;
     }
     openTicket = ticket;
+    flowTicketReading = false;
     await answerFlowEvent(flow, {
       kind: 'ticket_read',
       plans: ticket.plans.map((entry) => entry.planId),
@@ -5140,6 +5146,7 @@
             platform={keyboardPlatform}
             openFlow={openFlowRef}
             {openTicket}
+            {flowTicketReading}
             {flowPlans}
             onSelectTicketWorkspace={selectTicketWorkspace}
             onSelectTicketMilestone={selectTicketMilestone}

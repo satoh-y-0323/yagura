@@ -30,9 +30,9 @@ export type FlowPlanRead = PlanInfo | 'unreadable' | 'gone';
 export type FlowPlanReads = 'read' | 'reading' | 'unreadable';
 
 /**
- * What "Next for you" says when it names nothing: `'nothing'` only once every
- * plan is read and no window's status is unknown; `null` when it names
- * something, or when the unknown windows speak instead.
+ * What "Next for you" says when it names nothing: `'nothing'` only once the
+ * ticket and every plan are read and no window's status is unknown; `null` when
+ * it names something, or when the unknown windows speak instead.
  */
 export type FlowNoTurn = 'nothing' | 'reading' | 'unreadable' | null;
 
@@ -93,16 +93,19 @@ export interface TicketFlow {
  * read yet, and one held as `'gone'` was deleted; neither has a row. One read
  * as `'unreadable'` keeps its row with no content. The user's turn is, in
  * stage order, the first pending plan, then the first window of a readable
- * plan that needs the user. Nothing is said to wait for the user unless every
- * plan is read, since a plan not read may be the one waiting.
+ * plan that needs the user. Nothing is said to wait for the user unless the
+ * ticket and every plan are read, since a plan not read, or one the ticket now
+ * names, may be the one waiting.
  * @param ticket the ticket as read
  * @param plans the ticket's plans as read, keyed by plan id
  * @param windows every live window
+ * @param ticketReading whether the ticket itself is being read again, so `ticket` may be stale
  */
 export function buildTicketFlow(
   ticket: Ticket,
   plans: ReadonlyMap<string, FlowPlanRead>,
-  windows: readonly FlowWindow[]
+  windows: readonly FlowWindow[],
+  ticketReading: boolean
 ): TicketFlow {
   const planRows: FlowPlanRow[] = [];
   let reading = false;
@@ -144,11 +147,13 @@ export function buildTicketFlow(
   const noTurn: FlowNoTurn =
     nextForYou !== null
       ? null
-      : planReads !== 'read'
-        ? planReads
-        : unknownWindows.length === 0
-          ? 'nothing'
-          : null;
+      : ticketReading
+        ? 'reading'
+        : planReads !== 'read'
+          ? planReads
+          : unknownWindows.length === 0
+            ? 'nothing'
+            : null;
 
   return {
     stages: [

@@ -63,6 +63,7 @@
    */
   export let openFlow: TicketRef | null;
   export let openTicket: TicketFlowProps['ticket'];
+  export let flowTicketReading: TicketFlowProps['ticketReading'];
   export let flowPlans: TicketFlowProps['plans'];
   export let onSelectTicketWorkspace: TicketBoardProps['onSelectWorkspace'];
   export let onSelectTicketMilestone: TicketBoardProps['onSelectMilestone'];
@@ -200,6 +201,7 @@
           workspaceId={openFlow.workspace_id}
           number={openFlow.number}
           ticket={openTicket}
+          ticketReading={flowTicketReading}
           plans={flowPlans}
           {windows}
           config={ticketConfig}
