@@ -23,7 +23,9 @@ interface PlacedWindow {
 }
 
 type WorkView =
-  { mode: 'canvas' } | { mode: 'focus'; focusedWindowId: string | null } | { mode: 'page' };
+  | { mode: 'canvas' }
+  | { mode: 'focus'; focusedWindowId: string | null }
+  | { mode: 'page'; page: 'settings' | 'board' };
 
 interface CurrentWindowModule {
   isWindowVisibleFor: <T extends PlacedWindow>(
@@ -54,7 +56,10 @@ function currentWindowModule(): CurrentWindowModule {
 /** The part of the shell state module that turns the Settings page on and reads the view. */
 interface ShellViewModule {
   initialShellState: (workMode: 'canvas' | 'focus') => unknown;
-  reduceShell: (state: unknown, event: { type: string; windowId?: string }) => { state: unknown };
+  reduceShell: (
+    state: unknown,
+    event: { type: string; windowId?: string; page?: string }
+  ) => { state: unknown };
   workViewOf: (state: unknown) => WorkView;
 }
 
@@ -68,7 +73,7 @@ function viewWithSettingsOpen(workMode: 'canvas' | 'focus', windowId: string): W
   }
   const { initialShellState, reduceShell, workViewOf } = found;
   const shown = reduceShell(initialShellState(workMode), { type: 'select', windowId }).state;
-  return workViewOf(reduceShell(shown, { type: 'openSettings' }).state);
+  return workViewOf(reduceShell(shown, { type: 'openPage', page: 'settings' }).state);
 }
 
 const CANVAS: WorkView = { mode: 'canvas' };

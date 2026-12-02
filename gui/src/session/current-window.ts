@@ -11,13 +11,18 @@ export interface PlacedWindow {
   display: { zOrder: number; isMinimized: boolean; isMaximized: boolean };
 }
 
+/** A page the work area can show in place of the windows, one at a time. */
+export type Page = 'settings' | 'board';
+
 /**
  * What the current window is derived from: the canvas placement, the one
  * window Focus shows (null when Focus shows none), or a page shown in place of
  * the windows, under which no window is on screen.
  */
 export type WorkView =
-  { mode: 'canvas' } | { mode: 'focus'; focusedWindowId: string | null } | { mode: 'page' };
+  | { mode: 'canvas' }
+  | { mode: 'focus'; focusedWindowId: string | null }
+  | { mode: 'page'; page: Page };
 
 /** The saved way the windows are shown: one window filling the work area, or the floating canvas. */
 export type WorkMode = 'canvas' | 'focus';

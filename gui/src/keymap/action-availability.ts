@@ -5,7 +5,7 @@
  */
 
 import type { WindowStatus } from '../ipc/session-boundary';
-import type { WorkView } from '../session/current-window';
+import type { Page, WorkView } from '../session/current-window';
 import { resolveConfirmTarget, type InterruptBlockReason } from '../session/confirm-target';
 import type { ActionId } from './key-binding';
 
@@ -45,6 +45,8 @@ export type ActionBlockReason =
   | 'no-window-on-screen'
   /** The Settings page covers the windows, so the canvas cannot be arranged until it closes. */
   | 'settings-open'
+  /** The Board page covers the windows, so the canvas cannot be arranged until it closes. */
+  | 'board-open'
   | 'canvas-only'
   | 'no-windows'
   | 'nowhere-to-go'
@@ -64,6 +66,12 @@ function refused(reason: ActionBlockReason): { ok: false; reason: ActionBlockRea
   return { ok: false, reason };
 }
 
+/** The reason that names each page, so the refusal says which page to close. */
+const PAGE_OPEN: Readonly<Record<Page, ActionBlockReason>> = {
+  settings: 'settings-open',
+  board: 'board-open',
+};
+
 /**
  * Whether an operation that changes the placement on the canvas (Tile windows,
  * minimize, maximize, and a room's Tile, Minimize all and Show all) does
@@ -73,7 +81,7 @@ function refused(reason: ActionBlockReason): { ok: false; reason: ActionBlockRea
 export function arrangeAvailability(view: WorkView): ActionVerdict {
   switch (view.mode) {
     case 'page':
-      return refused('settings-open');
+      return refused(PAGE_OPEN[view.page]);
     case 'focus':
       return refused('canvas-only');
     case 'canvas':

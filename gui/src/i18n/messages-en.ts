@@ -1375,6 +1375,7 @@ export const messagesEn = {
   actionBlocks: {
     noWindowOnScreen: 'No window on screen',
     settingsOpen: 'Close Settings to arrange windows',
+    boardOpen: 'Close Board to arrange windows',
     nowhereToGo: 'No window to go to',
     noWindows: 'No windows open',
     nothingNeedsYou: 'Nothing needs you',

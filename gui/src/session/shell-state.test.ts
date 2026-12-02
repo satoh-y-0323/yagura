@@ -12,11 +12,15 @@ import type { DetectedStatusView, TaskReportMark, WindowStatus } from '../ipc/se
 
 type WorkMode = 'focus' | 'canvas';
 
-type WorkView =
-  { mode: 'canvas' } | { mode: 'focus'; focusedWindowId: string | null } | { mode: 'page' };
+type Page = 'settings' | 'board';
 
-/** What the work area shows: the windows, or the Settings page in their place. */
-type Surface = 'windows' | 'settings';
+type WorkView =
+  | { mode: 'canvas' }
+  | { mode: 'focus'; focusedWindowId: string | null }
+  | { mode: 'page'; page: Page };
+
+/** What the work area shows: the windows, or one page in their place. */
+type Surface = 'windows' | Page;
 
 /** A window as the sidebar listed it; the order the sidebar showed is what a next window is read from. */
 interface OrderedWindow {
@@ -59,8 +63,8 @@ type ShellEvent =
   | { type: 'openedByUser'; windowId: string }
   | { type: 'windowsAppeared'; windowIds: readonly string[] }
   | { type: 'exitedCardGoTo' }
-  | { type: 'openSettings' }
-  | { type: 'closeSettings' }
+  | { type: 'openPage'; page: Page }
+  | { type: 'closePage' }
   | { type: 'showWindows' };
 
 type ShellEffect =
@@ -729,7 +733,9 @@ describe('the card of an ended window: Next window and Previous window start fro
   });
 });
 
-describe('reduceShell: the work area shows the windows or the Settings page', () => {
+const PAGES: readonly Page[] = ['settings', 'board'];
+
+describe('reduceShell: the work area shows the windows or one page', () => {
   it('shows the windows to begin with, in either work mode', () => {
     const { initialShellState } = shellStateModule();
 
@@ -737,18 +743,40 @@ describe('reduceShell: the work area shows the windows or the Settings page', ()
     expect(initialShellState('canvas').surface).toBe('windows');
   });
 
-  it('opening and closing Settings change only what the work area shows, and ask for nothing', () => {
-    const { reduceShell } = shellStateModule();
-    const before = focusShowing('a');
+  it.each(PAGES)(
+    'opening and closing the %s page change only what the work area shows, and ask for nothing',
+    (page: Page) => {
+      const { reduceShell } = shellStateModule();
+      const before = focusShowing('a');
 
-    const opened = reduceShell(before, { type: 'openSettings' });
-    const closed = reduceShell(opened.state, { type: 'closeSettings' });
+      const opened = reduceShell(before, { type: 'openPage', page });
+      const closed = reduceShell(opened.state, { type: 'closePage' });
 
-    expect(opened.state).toEqual({ ...before, surface: 'settings' });
-    expect(opened.effects).toEqual([]);
-    expect(closed.state).toEqual(before);
-    expect(closed.effects).toEqual([]);
-  });
+      expect(opened.state).toEqual({ ...before, surface: page });
+      expect(opened.effects).toEqual([]);
+      expect(closed.state).toEqual(before);
+      expect(closed.effects).toEqual([]);
+    }
+  );
+
+  it.each([
+    ['settings', 'board'],
+    ['board', 'settings'],
+  ] as const)(
+    'opening the %s page then the %s page swaps them, and closing returns to the windows',
+    (first: Page, second: Page) => {
+      const { reduceShell } = shellStateModule();
+      const before = focusShowing('a');
+      const onFirst = reduceShell(before, { type: 'openPage', page: first }).state;
+
+      const swapped = reduceShell(onFirst, { type: 'openPage', page: second });
+      const closed = reduceShell(swapped.state, { type: 'closePage' });
+
+      expect(swapped.state).toEqual({ ...before, surface: second });
+      expect(swapped.effects).toEqual([]);
+      expect(closed.state).toEqual(before);
+    }
+  );
 
   interface SurfaceCase {
     name: string;
@@ -790,11 +818,15 @@ describe('reduceShell: the work area shows the windows or the Settings page', ()
     },
   ];
 
-  it.each(BACK_TO_WINDOWS)(
-    'closes the Settings page on $name, with the same state and effects as without the page',
-    ({ before, event }: SurfaceCase) => {
+  const BACK_TO_WINDOWS_ON_PAGE = BACK_TO_WINDOWS.flatMap((entry) =>
+    PAGES.map((page) => ({ ...entry, page }))
+  );
+
+  it.each(BACK_TO_WINDOWS_ON_PAGE)(
+    'closes the $page page on $name, with the same state and effects as without the page',
+    ({ before, event, page }: SurfaceCase & { page: Page }) => {
       const { reduceShell } = shellStateModule();
-      const onPage = reduceShell(before(), { type: 'openSettings' }).state;
+      const onPage = reduceShell(before(), { type: 'openPage', page }).state;
 
       const fromPage = reduceShell(onPage, event);
       const fromWindows = reduceShell(before(), event);
@@ -833,31 +865,37 @@ describe('reduceShell: the work area shows the windows or the Settings page', ()
     },
   ];
 
-  it.each(KEEPS_THE_PAGE)(
-    'keeps the Settings page open on $name, changing the rest as without the page',
-    ({ before, event }: SurfaceCase) => {
+  const KEEPS_THE_PAGE_ON_PAGE = KEEPS_THE_PAGE.flatMap((entry) =>
+    PAGES.map((page) => ({ ...entry, page }))
+  );
+
+  it.each(KEEPS_THE_PAGE_ON_PAGE)(
+    'keeps the $page page open on $name, changing the rest as without the page',
+    ({ before, event, page }: SurfaceCase & { page: Page }) => {
       const { reduceShell } = shellStateModule();
-      const onPage = reduceShell(before(), { type: 'openSettings' }).state;
+      const onPage = reduceShell(before(), { type: 'openPage', page }).state;
 
       const fromPage = reduceShell(onPage, event);
       const fromWindows = reduceShell(before(), event);
 
-      expect(fromPage.state).toEqual({ ...fromWindows.state, surface: 'settings' });
+      expect(fromPage.state).toEqual({ ...fromWindows.state, surface: page });
       expect(fromPage.effects).toEqual(fromWindows.effects);
       expect(fromPage.goneByUser).toBe(fromWindows.goneByUser);
     }
   );
 
-  it('derives a page view with no window while Settings is open, and the view from before once it closes', () => {
+  it('derives a page view naming the page and no window while a page is open, and the view from before once it closes', () => {
     const { reduceShell, workViewOf } = shellStateModule();
 
-    for (const before of [focusShowing('a'), canvas()]) {
-      const onPage = reduceShell(before, { type: 'openSettings' }).state;
-      const closed = reduceShell(onPage, { type: 'closeSettings' }).state;
+    for (const page of PAGES) {
+      for (const before of [focusShowing('a'), canvas()]) {
+        const onPage = reduceShell(before, { type: 'openPage', page }).state;
+        const closed = reduceShell(onPage, { type: 'closePage' }).state;
 
-      expect(workViewOf(onPage)).toEqual({ mode: 'page' });
-      expect(onPage.workMode).toBe(before.workMode);
-      expect(workViewOf(closed)).toEqual(workViewOf(before));
+        expect(workViewOf(onPage)).toEqual({ mode: 'page', page });
+        expect(onPage.workMode).toBe(before.workMode);
+        expect(workViewOf(closed)).toEqual(workViewOf(before));
+      }
     }
   });
 });

@@ -7,6 +7,7 @@
  * of that moment. Decisions only: the caller reads the DOM and performs the moves.
  */
 
+import type { Page } from './current-window';
 import type { Surface } from './shell-state';
 
 /** A place keyboard focus can be sent to. */
@@ -116,11 +117,12 @@ export type FocusRequest<P, E> =
 export type FocusSurface<E> =
   | { kind: 'windows' }
   | {
-      kind: 'settings';
+      kind: 'page';
+      page: Page;
       /** The element inside the page that last held focus, or null. */
       lastFocused: E | null;
-      /** The nav item of the section the page shows, or null when none is drawn. */
-      navItem: E | null;
+      /** Where focus rests on the page when nothing in it held focus, or null when none is drawn. */
+      home: E | null;
     };
 
 /** The facts read when a held request runs. */
@@ -206,7 +208,7 @@ export function resolveFocusRequest<P, E>(
 /**
  * The home of what the work area shows: over the windows, {@link windowsHome}
  * of the current window; on a page, the element last focused in it while it
- * can take focus, else the nav item of the section it shows.
+ * can take focus, else the page's own home.
  */
 function surfaceHome<P, E>(now: FocusNow<P, E>): PanelReturn<P, E> {
   const { surface } = now;
@@ -216,10 +218,10 @@ function surfaceHome<P, E>(now: FocusNow<P, E>): PanelReturn<P, E> {
   if (surface.lastFocused !== null && now.isUsable(surface.lastFocused)) {
     return { kind: 'element', element: surface.lastFocused };
   }
-  // With no nav drawn the page has no home, and the terminal behind it is hidden, so focus stays.
-  return surface.navItem === null
+  // With no home drawn the terminal behind the page is still hidden, so focus stays.
+  return surface.home === null
     ? moveTo({ kind: 'none' })
-    : { kind: 'element', element: surface.navItem };
+    : { kind: 'element', element: surface.home };
 }
 
 /**

@@ -122,7 +122,7 @@ describe('resolveFocusRequest: surface-home, the home of what the work area show
     const now = focusNow<never, { id: string }>({
       isUsable: usable,
       tree: { ...emptyTree<{ id: string }>(), isUsable: usable },
-      surface: { kind: 'settings', lastFocused: lastInPage, navItem },
+      surface: { kind: 'page', page: 'settings', lastFocused: lastInPage, home: navItem },
     });
 
     expect(resolveFocusRequest(SURFACE_HOME, now)).toEqual({
@@ -135,12 +135,12 @@ describe('resolveFocusRequest: surface-home, the home of what the work area show
     const unusable = focusNow<never, { id: string }>({
       isUsable: () => false,
       tree: { ...emptyTree<{ id: string }>(), isUsable: () => false },
-      surface: { kind: 'settings', lastFocused: lastInPage, navItem },
+      surface: { kind: 'page', page: 'settings', lastFocused: lastInPage, home: navItem },
     });
     const none = focusNow<never, { id: string }>({
       isUsable: () => true,
       tree: { ...emptyTree<{ id: string }>(), isUsable: () => true },
-      surface: { kind: 'settings', lastFocused: null, navItem },
+      surface: { kind: 'page', page: 'settings', lastFocused: null, home: navItem },
     });
 
     expect(resolveFocusRequest(SURFACE_HOME, unusable)).toEqual({

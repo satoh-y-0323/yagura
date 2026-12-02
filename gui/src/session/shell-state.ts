@@ -8,7 +8,7 @@
 import type { DisplayLine } from '../display/untrusted-text';
 import { STATUS_PRESENTATION } from '../status-presentation';
 import { needsYou, type NeedsYouInput } from '../status-tone';
-import type { WorkMode, WorkView } from './current-window';
+import type { Page, WorkMode, WorkView } from './current-window';
 
 const WORK_MODE_KEY = 'yagura.work-mode';
 
@@ -33,8 +33,8 @@ export interface ExitedCard {
   previousWindowId: string | null;
 }
 
-/** What the work area shows: the windows, or the Settings page in their place. */
-export type Surface = 'windows' | 'settings';
+/** What the work area shows: the windows, or one page in their place. */
+export type Surface = 'windows' | Page;
 
 /** What the work area holds besides the canvas placement. */
 export interface ShellState {
@@ -79,10 +79,10 @@ export type ShellEvent =
   | { type: 'windowsAppeared'; windowIds: readonly string[] }
   /** The user pressed the button on the card of an ended window. */
   | { type: 'exitedCardGoTo' }
-  /** The user opened the Settings page in place of the windows. */
-  | { type: 'openSettings' }
-  /** The user closed the Settings page. */
-  | { type: 'closeSettings' }
+  /** The user opened a page in place of the windows; it replaces any page already open. */
+  | { type: 'openPage'; page: Page }
+  /** The user closed the page that covers the windows. */
+  | { type: 'closePage' }
   /** The user named the windows, as a window to go to or the windows themselves. */
   | { type: 'showWindows' };
 
@@ -250,9 +250,9 @@ function reduceWindowGone(state: ShellState, event: WindowGoneEvent): ShellStep 
  */
 function surfaceAfter(event: ShellEvent, surface: Surface): Surface {
   switch (event.type) {
-    case 'openSettings':
-      return 'settings';
-    case 'closeSettings':
+    case 'openPage':
+      return event.page;
+    case 'closePage':
     case 'showWindows':
     case 'enterFocus':
     case 'enterCanvas':
@@ -283,8 +283,8 @@ export function reduceShell(state: ShellState, event: ShellEvent): ShellStep {
 
 function reduceWindows(state: ShellState, event: ShellEvent): ShellStep {
   switch (event.type) {
-    case 'openSettings':
-    case 'closeSettings':
+    case 'openPage':
+    case 'closePage':
     case 'showWindows':
       return { state, effects: [] };
     case 'select':
@@ -365,7 +365,7 @@ function reduceWindows(state: ShellState, event: ShellEvent): ShellStep {
  * `current-window.ts`): the page while it covers the windows, so no window is on screen then.
  */
 export function workViewOf(state: ShellState): WorkView {
-  return state.surface === 'windows' ? windowsViewOf(state) : { mode: 'page' };
+  return state.surface === 'windows' ? windowsViewOf(state) : { mode: 'page', page: state.surface };
 }
 
 /**

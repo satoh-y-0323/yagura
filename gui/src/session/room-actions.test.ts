@@ -34,7 +34,7 @@ function makeDeps(overrides: Partial<RoomActionsDeps> = {}): RoomActionsDeps {
   };
 }
 
-const SETTINGS_PAGE: WorkView = { mode: 'page' };
+const SETTINGS_PAGE: WorkView = { mode: 'page', page: 'settings' };
 
 describe('createRoomActions', () => {
   it('toggleCollapsed calls deps.collapsed.toggle with the room id', () => {

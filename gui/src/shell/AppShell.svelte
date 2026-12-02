@@ -334,7 +334,7 @@
   import { pairPanes, type Pane } from '../session/pane-plan';
   import { openFolderCards } from '../session/open-folders';
   import { createAttentionNavigation } from '../session/attention-navigation';
-  import { currentWindowFor, type WorkMode } from '../session/current-window';
+  import { currentWindowFor, type Page, type WorkMode } from '../session/current-window';
   import {
     diffAppearedWindows,
     diffGoneWindows,
@@ -349,6 +349,7 @@
     type ShellEvent,
     type ShellState,
     type ShellStep,
+    type Surface,
   } from '../session/shell-state';
   import { createGuardedLocalStorage } from '../storage/guarded-storage';
   import {
@@ -668,6 +669,8 @@
   // is the one case where no page is read.
   type PanelId = 'chat' | 'plans' | 'settings';
   const PANEL_IDS: readonly PanelId[] = ['chat', 'plans', 'settings'];
+  /** A page this shell draws in place of the windows; its focus root is the panel of the same name. */
+  type DrawnPage = Extract<Page, PanelId>;
   const PANEL_SELECTORS: Readonly<Record<PanelId, string>> = {
     chat: '.chat-drawer',
     plans: '.plans-panel',
@@ -732,6 +735,8 @@
   let openTicket: Ticket | null = null;
   let unsubscribeTicketChanged: (() => void) | null = null;
 
+  // Any page covers the windows, so they stop drawing and take no input under it.
+  $: isPageShown = $shell.surface !== 'windows';
   // The Settings page: whether the work area shows it is the shell's `surface`;
   // the section it shows is the last one viewed while the app runs.
   $: isSettingsOpen = $shell.surface === 'settings';
@@ -1437,18 +1442,29 @@
     return get(shell).surface === 'settings';
   }
 
+  function isDrawnPage(surface: Surface): surface is DrawnPage {
+    return (PANEL_IDS as readonly string[]).includes(surface);
+  }
+
+  /** The page the work area shows now, or null while it shows the windows. */
+  function shownPage(): DrawnPage | null {
+    const { surface } = get(shell);
+    return isDrawnPage(surface) ? surface : null;
+  }
+
   /**
-   * Closes the Settings page at the user's word (Escape, its ✕, the rail or
-   * the shortcut). Focus goes back to where the page was opened from if the
-   * page held it or focus fell to the body.
+   * Closes the page that covers the windows at the user's word (Escape, its ✕,
+   * the rail or the shortcut). Focus goes back to where the page was opened
+   * from if the page held it or focus fell to the body.
    */
-  function closeSettings(): void {
-    if (!isSettingsShown()) {
+  function closePage(): void {
+    const page = shownPage();
+    if (page === null) {
       return;
     }
-    const shouldReturnFocus = panelHoldsFocus(PANEL_SELECTORS.settings) || isFocusOnBody();
-    restoreFocusFrom('settings', shouldReturnFocus);
-    dispatchShell({ type: 'closeSettings' });
+    const shouldReturnFocus = panelHoldsFocus(PANEL_SELECTORS[page]) || isFocusOnBody();
+    restoreFocusFrom(page, shouldReturnFocus);
+    dispatchShell({ type: 'closePage' });
   }
 
   /**
@@ -1492,27 +1508,31 @@
   /** The rail's Settings and its shortcut: opens the page at its home, or closes it. */
   async function toggleSettings(): Promise<void> {
     if (isSettingsShown()) {
-      closeSettings();
+      closePage();
       return;
     }
-    const reads = openSettings();
+    const reads = openPage('settings');
     requestScreenView('settings');
     await reads?.all;
   }
 
   /**
-   * Shows the Settings page in the work area when it is not shown, and reads
-   * what it shows: nothing it shows is pushed while it is closed. Null when
-   * the page was already shown.
+   * Shows `page` in the work area in place of the windows and of any other
+   * page, and reads what it shows: nothing it shows is pushed while it is
+   * closed. Null when the page was already shown.
    */
-  function openSettings(): { profiles: Promise<unknown>; all: Promise<void> } | null {
-    if (isSettingsShown()) {
+  function openPage(page: DrawnPage): { profiles: Promise<unknown>; all: Promise<void> } | null {
+    if (get(shell).surface === page) {
       return null;
     }
-    panelOrigins.set('settings', panelOpening());
-    dispatchShell({ type: 'openSettings' });
-    const profiles = loadProfiles();
-    return { profiles, all: readSettingsSources(profiles) };
+    panelOrigins.set(page, panelOpening());
+    dispatchShell({ type: 'openPage', page });
+    switch (page) {
+      case 'settings': {
+        const profiles = loadProfiles();
+        return { profiles, all: readSettingsSources(profiles) };
+      }
+    }
   }
 
   async function readSettingsSources(profilesRead: Promise<unknown>): Promise<void> {
@@ -2678,14 +2698,17 @@
 
   /** What the work area shows, with the page's places for its home. */
   function focusSurfaceNow(): FocusSurface<HTMLElement> {
-    if (get(shell).surface === 'windows') {
+    const { surface } = get(shell);
+    if (surface === 'windows') {
       return { kind: 'windows' };
     }
-    const root = focusRootOf('settings');
+    const drawn = shownPage();
+    const root = drawn === null ? null : focusRootOf(drawn);
     return {
-      kind: 'settings',
+      kind: 'page',
+      page: surface,
       lastFocused: root === null ? null : focusKeeper.lastFocused(root),
-      navItem: root === null ? null : findFocusPlace(focusTree, root, { kind: 'home', scopes: [] }),
+      home: root === null ? null : findFocusPlace(focusTree, root, { kind: 'home', scopes: [] }),
     };
   }
 
@@ -3230,7 +3253,7 @@
         closePlans();
         return;
       case 'settings':
-        closeSettings();
+        closePage();
         return;
     }
   }
@@ -4523,7 +4546,7 @@
   function openNotificationSettings(): void {
     isNoticeCenterOpen = false;
     selectSettingsSection('notifications');
-    void openSettings()?.all;
+    void openPage('settings')?.all;
     requestView(
       'settings',
       { kind: 'heading', scopes: [settingsSectionScope('notifications')] },
@@ -4562,7 +4585,7 @@
    */
   function showProfileInSettings(id: string): void {
     selectSettingsSection('profiles');
-    const reads = openSettings();
+    const reads = openPage('settings');
     if (openProfileDetailId !== id) {
       toggleProfileDetail(id);
     }
@@ -4705,8 +4728,8 @@
         <!-- Inert while the page covers it: no key, press or reader reaches the windows behind it. -->
         <div
           class="work-surface__windows"
-          class:work-surface__windows--covered={isSettingsOpen}
-          inert={isSettingsOpen}
+          class:work-surface__windows--covered={isPageShown}
+          inert={isPageShown}
         >
           <WorkArea
             bind:element={mainContentElement}
@@ -4735,7 +4758,7 @@
           <SettingsPage
             section={settingsSection}
             onSelectSection={selectSettingsSection}
-            onClose={closeSettings}
+            onClose={closePage}
             {appThemeValue}
             {appThemeOptions}
             onChooseAppTheme={chooseAppTheme}

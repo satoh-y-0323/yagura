@@ -55,8 +55,8 @@ interface Setup {
   exitedCard?: ExitedCard | null;
   /** Each window's status by id; a window not listed is running. */
   statuses?: Readonly<Record<string, WindowStatus>>;
-  /** Whether the Settings page covers the windows; defaults to no. */
-  settingsOpen?: boolean;
+  /** The page that covers the windows; defaults to none. */
+  page?: 'settings' | 'board';
   /** The window shown once the windows are back; defaults to `current`. */
   walkOrigin?: Win | null;
 }
@@ -71,8 +71,8 @@ interface Harness {
 
 /** The view the runner reads, as the shell would derive it for `setup`. */
 function viewFor(setup: Setup): WorkView {
-  if (setup.settingsOpen === true) {
-    return { mode: 'page' };
+  if (setup.page !== undefined) {
+    return { mode: 'page', page: setup.page };
   }
   return setup.workMode === 'focus'
     ? { mode: 'focus', focusedWindowId: setup.current?.windowId ?? null }
@@ -477,29 +477,32 @@ describe("next and previous window while an ended window's card is shown", () =>
   });
 });
 
-describe('while the Settings page covers the windows', () => {
-  const ON_PAGE: Setup = { windows: [A, B, C], settingsOpen: true, walkOrigin: B };
+describe.each([
+  { page: 'settings', reason: 'settings-open' },
+  { page: 'board', reason: 'board-open' },
+] as const)('while the $page page covers the windows', ({ page, reason }) => {
+  const ON_PAGE: Setup = { windows: [A, B, C], page, walkOrigin: B };
 
   it.each<ActionId>(['minimize-window', 'toggle-maximize-window'])(
-    '%s is refused because Settings is open, in Focus too, not as a Canvas-only action',
+    '%s is refused naming the open page, in Focus too, not as a Canvas-only action',
     async (action: ActionId) => {
       const h = harness({ ...ON_PAGE, workMode: 'focus' });
       await h.run(action);
       expect(h.trail).toEqual([]);
       expect(actionAvailability(action, availabilityContext(h.deps))).toEqual({
         ok: false,
-        reason: 'settings-open',
+        reason,
       });
     }
   );
 
-  it('does not tile the canvas, refused because Settings is open though the canvas holds windows', async () => {
+  it('does not tile the canvas, refused naming the open page though the canvas holds windows', async () => {
     const h = harness({ ...ON_PAGE, workMode: 'canvas' });
     await h.run('tile-windows');
     expect(h.trail).toEqual([]);
     expect(actionAvailability('tile-windows', availabilityContext(h.deps))).toEqual({
       ok: false,
-      reason: 'settings-open',
+      reason,
     });
   });
 
