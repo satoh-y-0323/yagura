@@ -20,7 +20,7 @@ use common::{
 };
 use yagura_daemon::DaemonConfig;
 use yagura_protocol::{
-    ClientMessage, DaemonMessage, PlanInfo, PlanSummary, PlanTaskSpec, TicketInfo,
+    ClientMessage, DaemonMessage, PlanInfo, PlanSummary, PlanTaskSpec, PlanTicketRef, TicketInfo,
 };
 use yagura_test_support::ipc::Connection;
 
@@ -400,6 +400,27 @@ async fn making_or_deleting_a_plan_of_a_ticket_pushes_ticket_changed_and_a_plain
         sentinel(&mut b, &mut appr, id_b).await,
         Vec::<i64>::new(),
         "a plan made from no ticket changes no ticket"
+    );
+
+    // Both workspaces hold a T-1, so the row must name the workspace the plan was made in.
+    let rows: BTreeMap<String, Option<PlanTicketRef>> =
+        expect_plans(request(&mut a, ClientMessage::ListPlans).await)
+            .into_iter()
+            .map(|p| (p.plan_id, p.ticket_ref))
+            .collect();
+    assert_eq!(
+        rows,
+        BTreeMap::from([
+            (
+                linked.plan_id.clone(),
+                Some(PlanTicketRef {
+                    workspace_id: id_a,
+                    number: 1,
+                }),
+            ),
+            (plain.plan_id.clone(), None),
+        ]),
+        "list_plans rows: workspace a = {id_a}, workspace b = {id_b}"
     );
 
     match request(&mut a, delete_plan(&plain.plan_id)).await {

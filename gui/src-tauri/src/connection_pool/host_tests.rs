@@ -122,6 +122,7 @@ async fn control_requests_reach_the_daemon_and_return_what_it_answers() {
         task_count: 2,
         review: None,
         unseen_changes: false,
+        ticket_ref: None,
     };
     let daemon = ScriptedDaemon::new({
         let summary = summary.clone();

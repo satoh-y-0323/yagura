@@ -2639,6 +2639,7 @@ mod tests {
             task_count: 2,
             review: None,
             unseen_changes: false,
+            ticket_ref: None,
         };
         let plan = PlanInfo {
             plan_id: "p1".to_owned(),

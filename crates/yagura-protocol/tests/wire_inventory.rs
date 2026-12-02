@@ -97,14 +97,14 @@ use yagura_protocol::{
     McpRegistrationState, McpRegistrationStatusInfo, McpRegistrationStep, McpRegistrationTomlSet,
     McpRegistrationTomlValue, MilestoneInfo, ModelChoice, ModelChoiceSource, Modifiers, NamedKey,
     OnNameTaken, Palette, PaletteSlot, PlanInfo, PlanReview, PlanSummary, PlanTaskInfo,
-    PlanTaskSpec, PlaybookState, PointerButton, PointerInput, PointerKind, ProfileCapability,
-    ProfileCommandDetail, ProfileDetailEntry, ProfileGuidance, ProfileInfo, ProfileLimit,
-    ProfileUnavailableKind, ReceivedReport, ReportOutcome, ReportState, ReportTaskRef,
-    ResolvedAssignment, RestoreCandidate, ReviewMark, RoleEntry, RoomRef, StatusBoot,
-    TaskAssignment, TaskReport, TaskReportMark, TerminalSize, TicketConfigInfo, TicketFieldInfo,
-    TicketInfo, TicketResultInfo, TicketStateInfo, TicketSummary, TicketWorkspaceInfo,
-    ToolAutoApprove, UnknownReason, ViewState, WheelInput, WindowInfo, WindowMark,
-    WindowStatus as WireWindowStatus, WithdrawOutcome, WithdrawReason,
+    PlanTaskSpec, PlanTicketRef, PlaybookState, PointerButton, PointerInput, PointerKind,
+    ProfileCapability, ProfileCommandDetail, ProfileDetailEntry, ProfileGuidance, ProfileInfo,
+    ProfileLimit, ProfileUnavailableKind, ReceivedReport, ReportOutcome, ReportState,
+    ReportTaskRef, ResolvedAssignment, RestoreCandidate, ReviewMark, RoleEntry, RoomRef,
+    StatusBoot, TaskAssignment, TaskReport, TaskReportMark, TerminalSize, TicketConfigInfo,
+    TicketFieldInfo, TicketInfo, TicketResultInfo, TicketStateInfo, TicketSummary,
+    TicketWorkspaceInfo, ToolAutoApprove, UnknownReason, ViewState, WheelInput, WindowInfo,
+    WindowMark, WindowStatus as WireWindowStatus, WithdrawOutcome, WithdrawReason,
 };
 
 // ---------------------------------------------------------------------
@@ -505,6 +505,11 @@ wire_sample!(struct PlanSummary {
     task_count,
     review,
     unseen_changes,
+    ticket_ref,
+});
+wire_sample!(struct PlanTicketRef {
+    workspace_id,
+    number,
 });
 wire_sample!(struct RoleEntry {
     name,

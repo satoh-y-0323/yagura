@@ -113,6 +113,7 @@ fn sample_plan_summary() -> PlanSummary {
         // Same note as `PlanTaskInfo::review_mark` above.
         review: None,
         unseen_changes: false,
+        ticket_ref: None,
     }
 }
 
@@ -631,6 +632,7 @@ fn plan_summary_absent_owner_window_serializes_as_null_not_omitted() {
         // Same note as `sample_plan_summary` above.
         review: None,
         unseen_changes: false,
+        ticket_ref: None,
     });
     let object = value
         .as_object()

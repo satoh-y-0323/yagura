@@ -22,7 +22,7 @@
 //!   same absent-not-null rule as the fields above.
 
 use yagura_protocol::{
-    ClientMessage, DaemonMessage, PlanInfo, PlanReview, PlanSummary, PlanTaskInfo,
+    ClientMessage, DaemonMessage, PlanInfo, PlanReview, PlanSummary, PlanTaskInfo, PlanTicketRef,
     ResolvedAssignment, ReviewMark, RoleEntry, decode_client_message, decode_daemon_message,
     encode_client_message, encode_daemon_message,
 };
@@ -84,6 +84,7 @@ fn sample_plan_summary(review: Option<PlanReview>, unseen_changes: bool) -> Plan
         task_count: 0,
         review,
         unseen_changes,
+        ticket_ref: None,
     }
 }
 
@@ -271,6 +272,56 @@ fn plan_summary_without_a_review_or_unseen_changes_key_decodes_to_the_neutral_va
     );
     assert_eq!(decoded.review, None);
     assert!(!decoded.unseen_changes);
+}
+
+// =============================================================================
+// PlanSummary.ticket_ref
+// =============================================================================
+
+#[test]
+fn plan_summary_without_a_ticket_ref_key_decodes_to_none() {
+    let summary_json = serde_json::json!({
+        "plan_id": "p-sample",
+        "title": "ship the plan review gate",
+        "owner_window": null,
+        "task_count": 0,
+        "unseen_changes": false
+    });
+    let decoded: PlanSummary = serde_json::from_value(summary_json)
+        .expect("a PlanSummary without a ticket_ref key must still decode");
+    assert_eq!(decoded.ticket_ref, None);
+}
+
+#[test]
+fn plan_summary_ticket_ref_none_is_omitted_from_the_wire() {
+    let value = as_json(&sample_plan_summary(None, false));
+    let object = value
+        .as_object()
+        .expect("PlanSummary must serialize as an object");
+    assert!(
+        !object.contains_key("ticket_ref"),
+        "PlanSummary.ticket_ref: None must omit the key entirely, got: {value}"
+    );
+}
+
+#[test]
+fn plan_summary_ticket_ref_some_round_trips_as_the_workspace_and_number_pair() {
+    let summary = PlanSummary {
+        ticket_ref: Some(PlanTicketRef {
+            workspace_id: 7,
+            number: 12,
+        }),
+        ..sample_plan_summary(None, false)
+    };
+    let value = as_json(&summary);
+    assert_eq!(
+        value.get("ticket_ref"),
+        Some(&serde_json::json!({ "workspace_id": 7, "number": 12 })),
+        "ticket_ref: Some(_) must carry both the workspace and the number, got: {value}"
+    );
+    let decoded: PlanSummary =
+        serde_json::from_value(value).expect("PlanSummary with ticket_ref: Some(_) must decode");
+    assert_eq!(decoded, summary);
 }
 
 // =============================================================================

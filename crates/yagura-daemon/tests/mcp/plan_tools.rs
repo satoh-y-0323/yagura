@@ -21,8 +21,8 @@ use yagura_daemon::mcp::tools::ToolError;
 use yagura_daemon::mcp::{DaemonTransport, RequesterIdentity, TransportError};
 use yagura_protocol::{
     AssignmentSource, ClientMessage, DaemonMessage, InstructionNotice, InstructionNoticeState,
-    PlanInfo, PlanSummary, PlanTaskInfo, PlanTaskSpec, ResolvedAssignment, RoleEntry,
-    TaskAssignment,
+    PlanInfo, PlanSummary, PlanTaskInfo, PlanTaskSpec, PlanTicketRef, ResolvedAssignment,
+    RoleEntry, TaskAssignment,
 };
 
 /// Replays queued responses in order and records every request, so a test
@@ -913,6 +913,10 @@ async fn list_plans_reports_every_field_of_each_plan_summary() {
                 task_count: 5,
                 review: None,
                 unseen_changes: false,
+                ticket_ref: Some(PlanTicketRef {
+                    workspace_id: 3,
+                    number: 12,
+                }),
             },
             PlanSummary {
                 plan_id: "plan-8".to_string(),
@@ -922,6 +926,7 @@ async fn list_plans_reports_every_field_of_each_plan_summary() {
                 // Same note as above.
                 review: None,
                 unseen_changes: false,
+                ticket_ref: None,
             },
         ],
     }));
@@ -938,8 +943,17 @@ async fn list_plans_reports_every_field_of_each_plan_summary() {
     assert_eq!(plans[0]["title"], json!("Parser rework"), "{result}");
     assert_eq!(plans[0]["owner_window"], json!("w-owner"), "{result}");
     assert_eq!(plans[0]["task_count"], json!(5), "{result}");
+    assert_eq!(
+        plans[0]["ticket_ref"],
+        json!({ "workspace_id": 3, "number": 12 }),
+        "{result}"
+    );
     assert_eq!(plans[1]["plan_id"], json!("plan-8"), "{result}");
     assert_eq!(plans[1]["task_count"], json!(2), "{result}");
+    assert!(
+        plans[1].get("ticket_ref").is_none(),
+        "a plan made from no ticket carries no ticket_ref: {result}"
+    );
 }
 
 #[tokio::test]

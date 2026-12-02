@@ -259,6 +259,7 @@ async fn list_plans_reports_each_plans_review_state_and_unseen_changes() {
                 task_count: 3,
                 review: Some(PlanReview::Pending),
                 unseen_changes: false,
+                ticket_ref: None,
             },
             PlanSummary {
                 plan_id: "plan-8".to_string(),
@@ -267,6 +268,7 @@ async fn list_plans_reports_each_plans_review_state_and_unseen_changes() {
                 task_count: 2,
                 review: Some(PlanReview::Approved),
                 unseen_changes: true,
+                ticket_ref: None,
             },
             PlanSummary {
                 plan_id: "plan-9".to_string(),
@@ -275,6 +277,7 @@ async fn list_plans_reports_each_plans_review_state_and_unseen_changes() {
                 task_count: 1,
                 review: None,
                 unseen_changes: false,
+                ticket_ref: None,
             },
         ],
     });

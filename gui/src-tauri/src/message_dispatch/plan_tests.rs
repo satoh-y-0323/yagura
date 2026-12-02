@@ -76,6 +76,7 @@ fn sample_plan_summary() -> PlanSummary {
         // Same note as `sample_plan_task_info` above.
         review: None,
         unseen_changes: false,
+        ticket_ref: None,
     }
 }
 

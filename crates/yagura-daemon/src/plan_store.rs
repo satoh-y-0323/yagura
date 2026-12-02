@@ -350,6 +350,9 @@ pub struct PlanSummary {
     pub review: Option<PlanReview>,
     /// Whether any task carries a [`ReviewMark`].
     pub unseen_changes: bool,
+    /// The workspace and number of the ticket the plan was made from.
+    /// `None` unless both are stored, matching [`PlanDetail::ticket_workspace_id`].
+    pub ticket: Option<(i64, u32)>,
 }
 
 /// Lowercase hex digits [`to_lowercase_hex`] indexes into.
@@ -1020,10 +1023,13 @@ impl PlanStore {
              (SELECT COUNT(*) FROM plan_task WHERE plan_task.plan_id = plan.plan_id), \
              review, \
              EXISTS (SELECT 1 FROM plan_task WHERE plan_task.plan_id = plan.plan_id \
-             AND review_mark IS NOT NULL) \
+             AND review_mark IS NOT NULL), \
+             ticket_workspace_id, ticket_number \
              FROM plan ORDER BY plan_id ASC",
         )?;
         let rows = stmt.query_map([], |row| {
+            let workspace_id: Option<i64> = row.get(6)?;
+            let number: Option<i64> = row.get(7)?;
             Ok(PlanSummary {
                 plan_id: row.get(0)?,
                 title: row.get(1)?,
@@ -1031,6 +1037,7 @@ impl PlanStore {
                 task_count: row.get(3)?,
                 review: review_from_column(row.get::<_, Option<String>>(4)?.as_deref()),
                 unseen_changes: row.get(5)?,
+                ticket: workspace_id.zip(number.and_then(|n| u32::try_from(n).ok())),
             })
         })?;
         rows.collect::<rusqlite::Result<_>>()

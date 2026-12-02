@@ -249,6 +249,10 @@
 //! answered only for the registered approver; any other connection gets
 //! `auth_failed`. A window name may no longer start or end with a blank
 //! character nor lack a visible one ([`validate_window_name`]).
+//!
+//! Revision 40 adds an optional `ticket_ref` to each [`PlanSummary`] of
+//! `list_plans`: the workspace and number ([`PlanTicketRef`]) of the ticket the
+//! plan was made from. What a peer sends is unchanged.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -273,7 +277,7 @@ pub use screen_copy::{
 /// anything a peer can observe on the wire. It is what a peer reports when
 /// asked which wire it speaks, and what the GUI compares against before it
 /// uses a daemon at all.
-pub const PROTOCOL_REVISION: u32 = 39;
+pub const PROTOCOL_REVISION: u32 = 40;
 
 /// The largest column count, and the largest row count, a window takes.
 ///
@@ -5277,6 +5281,22 @@ pub struct PlanSummary {
     /// present on the wire; a daemon predating this field reports `false`.
     #[serde(default)]
     pub unseen_changes: bool,
+    /// The ticket the plan was made from. `None`, and left off the wire, for
+    /// a plan made from no ticket or read from a daemon predating this field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ticket_ref: Option<PlanTicketRef>,
+}
+
+/// The ticket a plan was made from, as [`PlanSummary::ticket_ref`] reports it.
+///
+/// A ticket number is unique only within its workspace, so the two always
+/// travel together.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlanTicketRef {
+    /// The workspace the ticket belongs to.
+    pub workspace_id: i64,
+    /// The ticket's number within that workspace.
+    pub number: u32,
 }
 
 /// Where a plan stands in the review gate that `plan_approval_required`

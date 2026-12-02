@@ -567,6 +567,12 @@ fn list_visible_plans(
                 task_count: u32::try_from(summary.task_count).unwrap_or(u32::MAX),
                 review: summary.review,
                 unseen_changes: summary.unseen_changes,
+                ticket_ref: summary.ticket.map(|(workspace_id, number)| {
+                    yagura_protocol::PlanTicketRef {
+                        workspace_id,
+                        number,
+                    }
+                }),
             });
         }
     }
