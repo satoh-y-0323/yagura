@@ -1433,7 +1433,8 @@ Lists every plan visible to the caller.
       "owner_window": "w-owner",
       "task_count": 5,
       "review": "approved",
-      "unseen_changes": true
+      "unseen_changes": true,
+      "ticket_ref": { "workspace_id": 3, "number": 12 }
     }
   ]
 }
@@ -1441,7 +1442,7 @@ Lists every plan visible to the caller.
 
 A plan appears here when the calling window owns it, or holds a task the calling window is bound to (opened for with [open_task_window](#open_task_window)); a plan outside both sets is left out entirely rather than appearing with any code.
 
-`review` mirrors [get_plan](#get_plan)'s field of the same name and is left out entirely under the same condition. `unseen_changes` is `true` while any of the plan's tasks carries a `review_mark` that `mark_plan_seen` has not yet cleared (see [Confirming a plan](plans.md#confirming-a-plan)); it is always present.
+`review` mirrors [get_plan](#get_plan)'s field of the same name and is left out entirely under the same condition. `unseen_changes` is `true` while any of the plan's tasks carries a `review_mark` that `mark_plan_seen` has not yet cleared (see [Confirming a plan](plans.md#confirming-a-plan)); it is always present. `ticket_ref` names the ticket the plan was made from (see [Plans made from a ticket](plans.md#plans-made-from-a-ticket)): `workspace_id` is the id of the ticket's workspace and `number` the ticket's number within it, which together identify the ticket, since numbers repeat across workspaces. The key is left out for a plan made without a ticket. [get_plan](#get_plan) still reports only the ticket's number.
 
 ### delete_plan
 

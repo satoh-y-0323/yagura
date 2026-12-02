@@ -28,7 +28,7 @@ and Linux share a table; macOS has its own. On macOS `Cmd` is the `Meta` modifie
 | `toggle-sidebar-focus`   | Move to the sidebar / back to a window  | `Ctrl+Shift+e`      | `Shift+Meta+e` |
 | `toggle-needs-you-filter` | Turn the Needs you filter on or off    | —                   | —             |
 | `toggle-chat`            | Chat                                    | `Ctrl+Shift+l`      | `Shift+Meta+l` |
-| `toggle-plans`           | Board panel                             | `Ctrl+Shift+t`      | `Shift+Meta+t` |
+| `toggle-plans`           | Board                                   | `Ctrl+Shift+t`      | `Shift+Meta+t` |
 | `toggle-settings`        | Settings                                | `Ctrl+Shift+s`      | `Meta+,`      |
 | `toggle-notifications`   | Notifications list                      | —                   | —             |
 
@@ -65,16 +65,16 @@ keys, a line break (`Shift+Enter`) and the keys you type into a window's program
 
 `toggle-sidebar-focus` moves keyboard focus into the sidebar, onto the row of the current window
 (or to the start of the sidebar when that window has no row), and moves it back to the current
-window when pressed again from inside the sidebar. While the Settings page is shown, it goes to the
-row of the window behind the page, moves back into the page instead of to a window, and the page
-stays open.
+window when pressed again from inside the sidebar. While the Settings page or the Board is shown, it
+goes to the row of the window behind the page, moves back into the page instead of to a window, and
+the page stays open.
 
 The window list in the sidebar is a single `Tab` stop: `Tab` lands on the current window's row (or
 the first row shown), the arrow keys, `Home` and `End` move between the rows and stop at the ends,
 `Enter` or `Space` goes to the window, and the next `Tab` leaves the list. `Shift+F10` or the
 context menu key opens the row's menu, whose **Move up** and **Move down** reorder a window within
 its room. Reordering is not offered while the **Needs you** filter is on. The **Windows** button in
-the rail closes the Settings page if it is shown and sends the keyboard to the current window's
+the rail closes the Settings page or the Board if one is shown and sends the keyboard to the current window's
 terminal.
 
 ### Go to Window and Commands
@@ -127,7 +127,7 @@ and a new window is added at the end of its list.
 
 ### Escape Closes Chat, the Board or Settings
 
-Pressing a plain `Esc` closes the Chat drawer, the Board panel or the Settings page, whichever the
+Pressing a plain `Esc` closes the Chat drawer, the Board page or the Settings page, whichever the
 key was pressed in. This is fixed and not part of the keymap. It does not apply while that place
 has already used the key (for example, an open mention list in Chat), and an `Esc` typed inside a
 window still goes to the program running there.
@@ -137,11 +137,13 @@ window still goes to the program running there.
 - If focus has left all of them without landing anywhere (for example, after you press an empty
   part of one), `Esc` closes the one you were last in.
 - When one of them closes while it held focus, focus goes back to where you opened it from:
-  another of them that is still open, or the window or sidebar row. One opened from the rail
-  returns focus to the open one you used most recently, so closing the Board panel over the
-  Settings page lands in the page; with no other one open, focus goes to the current window if it
-  is still the one you opened from, else to **New window** when no window is open, else to the
-  start of the sidebar.
+  another of them that is still open (the Chat drawer can stay open beside a page), or the window
+  or sidebar row. One opened from the rail returns focus to the open one you used most recently;
+  with no other one open, focus goes to the current window if it is still the one you opened from,
+  else to **New window** when no window is open, else to the start of the sidebar.
+- Opening the Board while the Settings page is shown, or Settings while the Board is shown, replaces
+  the page. Closing the new one then returns focus to where you were before you opened the first,
+  not into the page that went away.
 
 ### While the Settings Page Is Shown
 
@@ -161,6 +163,21 @@ no current window on screen.
 - Closing a notification bar card (as described under the notification bar below) and
   `toggle-sidebar-focus` leave the page open and bring focus back into it, to the place in the page you were last in, else to the selected section in its nav.
 - A window that an AI opens, or that ends, does not close the page.
+
+### While the Board Page Is Shown
+
+The Board is a page like Settings, and the rules above hold for it with these differences.
+
+- The operations on the current window do nothing, and say **No window on screen**. Those that
+  arrange the canvas say **Close Board to arrange windows**.
+- Choosing a window closes the page and goes to that window in every way listed for Settings,
+  and so does a window's name in a ticket's flow or on a task card.
+- `Esc` in the page, its **✕**, the **Board** button in the rail and `toggle-plans` close it.
+  Closing a notification bar card and `toggle-sidebar-focus` leave it open and bring focus back
+  into it, to the place in the page you were last in, else to the selected tab.
+- A window that an AI opens, or that ends, does not close the page. The page keeps what you
+  changed in a plan's assignments until you apply or discard it (see
+  [Plans](plans.md#the-plans-tab)).
 
 ### Unsaved Changes in Settings
 
@@ -195,8 +212,16 @@ while the app runs: quitting yagura loses them without asking.
 - **Notification settings** in the Notifications list opens Settings at the heading of the
   **Notifications** section. **How to install** on a notice opens the **Profiles** section at its
   heading, and then the row of that profile with its details open.
-- Opening a ticket on the Board puts focus on the ticket's heading. **Back** returns to the card you
-  opened it from. A plan shown on a ticket opens the Plans tab at that plan's heading.
+- Opening the Board from the rail or `toggle-plans` puts focus on its selected tab (**Tickets** the
+  first time). In the tabs, the left and right arrow keys, `Home` and `End` move focus between them
+  without choosing; `Enter` or `Space` chooses the focused tab. `Tab` out of the tabs and back
+  lands on the chosen tab again.
+- Opening a ticket on the Board puts focus on the ticket's heading, number and title together.
+  **Back** returns to the card you opened it from. **Review plan** in a ticket's flow opens the
+  Plans tab at that plan's heading. A ticket badge in a window's header opens the Board at that
+  ticket's heading.
+- Choosing a plan in the Plans list leaves focus on its row. When you delete a plan, focus goes to
+  the next row of the list, else the row before it, else the heading of the empty state.
 - When the place focus is going to is drawn only after yagura has read it (the profile row, the
   card you go back to, the plan), focus lands on the heading first and moves on once the place is
   drawn. If you have moved focus in the meantime, it stays where you put it. Nothing happens if you

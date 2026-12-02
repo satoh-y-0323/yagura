@@ -80,7 +80,7 @@ The daemon finds the file in this order:
 The GUI places a reference `tickets.toml` in the config root the first time it starts, and never
 overwrites a file that is already there. The daemon reads the file again at every request, so an
 edit takes effect from the next request with no restart (the GUI's board shows it the next time
-the Board panel is opened or a ticket changes). One file serves every workspace of the instance.
+the Board page is opened or a ticket changes). One file serves every workspace of the instance.
 
 While the file is missing or cannot be read, `create_ticket` and `update_ticket` are refused with
 `tickets_not_configured` or `tickets_config_invalid` (the message says why and never quotes the
@@ -150,8 +150,7 @@ that order (tickets without one after them), then by number.
 
 `create_plan` takes an optional `ticket`, the number of a ticket in the calling window's
 workspace. The plan then records where it came from: [`get_plan`](mcp-setup.md#get_plan) reports
-the ticket, `get_ticket` lists the plan's id among its `plans`, and the GUI's ticket view links to
-it. One ticket may have any number of plans. Deleting a plan removes it from the ticket's list; the
+the ticket, `get_ticket` lists the plan's id among its `plans`, and the GUI's ticket flow shows it. One ticket may have any number of plans. Deleting a plan removes it from the ticket's list; the
 ticket stays. **Making a plan never changes the ticket's state**: the agent moves a ticket only by
 calling `update_ticket`. A number that does not exist, or that belongs to another workspace, is
 refused as `ticket_not_found`, and no plan is created. See [Plans](plans.md).
@@ -181,21 +180,54 @@ sequence number and the daemon's own time, and none can be edited or removed.
 
 ## In the app
 
-The Board panel opens on its **Tickets** tab, the first of its two tabs, Tickets and Plans.
+The Board is a page in the work area, like Settings: it takes the place of the windows, which keep
+running but are not shown (see [While the Board Page Is Shown](keymap.md#while-the-board-page-is-shown)). It has two
+tabs, **Tickets** and **Plans**, and opens on Tickets the first time; after that it opens on the tab
+you last chose. Choosing a tab with the arrow keys only moves the focus between the tabs; `Enter`,
+`Space` or a click selects it. A window's header shows a badge for the ticket its plan was made
+from (see [Plans](plans.md#from-a-window-to-its-ticket)).
+
+### The Tickets tab
+
 Choose a workspace (by name and path) and, optionally, a milestone. The board has one column per
 state of `tickets.toml`, in its order, 200 px wide and scrolling sideways when they do not fit. A
 ticket whose state the settings do not define is shown in an extra column after them, so nothing
 is hidden. Each column loads its own tickets, and one that holds more than was loaded says so at
 its foot. A card shows the number, title, the fields its state requires, its milestone and how
-many plans were made from it; choose it to read the ticket in the tab: description, fields,
-results in the order they were recorded, and its plans (choose one to open it on the Plans tab).
-While the tab is shown, the view updates when an agent changes the board or makes or deletes a plan
-from a ticket; showing the tab again reads the workspaces and the board anew. With no usable
-settings, the tab says why and shows no columns.
+many plans were made from it. It also shows **Needs you** when a plan made from the ticket waits
+for your approval, or when that plan's owner window needs you (it waits for approval or input).
+Only the plan's owner is looked at: a task window that needs you is shown in the sidebar and the
+notification bar, not on the card. A workspace with no ticket, or a workspace whose settings cannot
+be read, says so in place of the columns; with no ticket it says how to get one, and offers **Go to
+window…** (or **New window** when none is open). A milestone that leaves no ticket still shows the
+columns.
 
-Opening the panel on the Tickets tab does not count as having looked at a plan: a plan's new and
+Choose a card to open the ticket's flow in place of the board. **Back** returns to the board. The
+flow shows, from the top:
+
+- **Next for you**: the first thing that needs you, a plan to review or a window to go to, or
+  *Nothing needs you on this ticket*. A window whose status yagura cannot read is not counted as
+  needing you: the line says how many windows are unknown and offers each of them.
+- **Ticket**: its state, milestone, description and fields (the ones its state requires first).
+- **Plans**: each plan made from the ticket, with its owner window, whether it waits for your
+  approval, and how many of its tasks reported success and failure. **Review plan** opens the plan
+  on the Plans tab; a plan cannot be approved from here. With no plan yet, the stage says so.
+- **Work**: each task of those plans with its window (choose it to go to the window, which closes
+  the page) and the outcome and summary of its latest report.
+- **Results**: the ticket's results, oldest first.
+
+The flow reads the ticket and then each of its plans, so the number of reads follows the number of
+plans, not of cards. While it is open, it updates when an agent changes the ticket, or changes one
+of those plans; a plan that is deleted leaves it, and a plan that cannot be read says so in its own
+place and does not stop the others. Switching to the Plans tab and back keeps the flow open;
+closing the page, **Back**, another card or another workspace closes it.
+
+The Tickets tab updates while the page is shown when an agent changes the board or makes or deletes
+a plan from a ticket; opening the page reads the workspaces and the board anew.
+
+Opening the page on the Tickets tab does not count as having looked at a plan: a plan's new and
 changed task marks (see [Confirming a plan](plans.md#confirming-a-plan)) are cleared only when the
-Plans tab is shown.
+Plans board is shown.
 
 Text from tickets is drawn as plain text, with control characters and characters that could
 reorder or hide text made visible. A workspace's path, and the name taken from it, are shown with

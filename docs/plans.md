@@ -27,6 +27,18 @@ from the ticket's list without touching the ticket. A number the workspace does 
 it does not exist or belongs to another workspace, is refused as `ticket_not_found` and creates no
 plan. See [Tickets](tickets.md) for the board itself.
 
+`list_plans` rows carry the same link as `ticket_ref`: the id of the ticket's workspace and the
+ticket's number, absent for a plan made without a ticket (see
+[`list_plans`](mcp-setup.md#list_plans)). `get_plan` still reports only the number.
+
+### From a window to its ticket
+
+The header of a plan's owner window shows a badge with the ticket the plan was made from and the
+plan's title, `T-12 · <title>`. When the window owns plans of several tickets, the badge shows the
+one whose plan waits for your approval, else the one with the highest number, and adds `+N` for the
+others. Pressing it opens the Board on the Tickets tab, in that ticket's workspace, with the
+ticket's flow open. No badge is shown for a window that owns no plan made from a ticket.
+
 ## Waves
 
 A task's wave is the length of the longest dependency chain that reaches it: a task with no
@@ -127,8 +139,8 @@ part of the plan mechanism, and yagura does not stop either of them just because
 for a task id the plan did not have before, `"changed"` for one whose title, role, parent
 assignment, dependencies, write targets or instruction now differs, and no mark for one that is
 otherwise the same as it was. A plan with any marked task reports `unseen_changes: true` in
-`list_plans`, which the GUI shows as a sidebar notice; opening the Plans board and looking at the
-plan (`mark_plan_seen`) clears every mark and the notice together, but only when the version passed
+`list_plans`, which the GUI shows as a sidebar notice; showing the plan on the Board's Plans tab
+(`mark_plan_seen`) clears every mark and the notice together, but only when the version passed
 back matches the plan's current one -- a mismatch (something changed again since it was read) leaves
 the marks in place and returns the plan as it currently stands, so a stale acknowledgement can never
 erase a change nobody has looked at yet.
@@ -150,6 +162,26 @@ operator's own privilege, which the gate was never meant to constrain. Unsaved e
 table in Settings are unrelated too -- they have their own Save action, and a plan's confirmation
 only ever looks at the cards on the Plans tab.
 
+### The Plans tab
+
+The Plans tab of the Board page lists every plan on the left: its title, the ticket it came from
+(`T-12 · <folder>`, the folder being the ticket's workspace when it is listed) and, in words,
+**Needs review**, **Changed** and **Unapplied** when they hold. The plan you choose is shown on the
+right with its review notice, **Approve plan**, its owner, and its tasks by wave. **Delete plan**
+sits next to the plan's heading and asks for confirmation; afterwards the keyboard goes to the next
+plan in the list, else the one before it, else to the empty state. A task's window is shown by its
+status and name; pressing the name goes to the window and closes the page. With no plan the tab
+says **No plans yet**. A plan's new and changed task marks are cleared when its board is shown:
+when you choose the Plans tab, or open the page with that tab already chosen.
+
+**Unapplied assignments.** What you change in a task's assignment (profile, model, effort or launch
+options) stays a draft until you choose **Apply** or **Discard**. The draft is kept when you close
+the page, choose a window, switch to Settings, or look at another plan, the plan's row says **Unapplied**, and the
+**Board** button in the rail shows a dot and reads "unapplied changes" to a screen reader. It ends when it is applied or discarded, when it
+reads the same as the plan's value again, when **Reset to default** succeeds for that task, when its
+task or plan is gone, and when the app quits. **While a plan has any draft, Approve plan does not
+act and says why**: the plan is approved only with the assignments you can see on it.
+
 ## Who can read what
 
 A window can read a plan when it is the plan's owner or when it was opened for one of the plan's
@@ -164,8 +196,8 @@ window list for a while.
 
 The daemon decides every permission above from its own window registry at the moment of the
 request. The plan itself records only window ids, never whether those windows are alive; the GUI's
-Board panel works out which owner and task windows are alive -- and which windows it can offer when
-choosing a new owner -- from its own window list. That list is refreshed periodically, so the panel
+Board page works out which owner and task windows are alive -- and which windows it can offer when
+choosing a new owner -- from its own window list. That list is refreshed periodically, so the page
 can lag behind a window closing for a moment, but that never changes what the daemon allows.
 
 A task whose window is still alive cannot be opened again (`invalid_state`). Once that window is

@@ -60,6 +60,9 @@ allow it.
 - **Tickets**: each repository has a ticket board that agents keep through MCP and you read in the
   app. The states and the rules are yours, in `tickets.toml`; yagura enforces only the fields a
   state requires.
+- **The Board**: a page in place of the windows, with your tickets and your plans. Open a ticket to
+  see its plans and the windows working on them, and what needs you next. A badge in an owner
+  window's header takes you to its ticket.
 
 **You decide**
 
