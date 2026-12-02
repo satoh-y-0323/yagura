@@ -710,8 +710,8 @@ export const dummyMessages = {
   },
 
   /**
-   * The Plans panel: its tabs, its board and roles controls, and the label
-   * for each `AssignmentSource`. The four `source*` keys are
+   * The Board page's Plans: its tabs, the list and the board, the owner banner, the
+   * role table editor, and the label for each `AssignmentSource`. The four `source*` keys are
    * looked up dynamically through `assignmentSourceKey`
    * (`plans/plan-board-model.ts`), so their names are pinned here rather
    * than left to whichever identifier an implementation happens to pick.
@@ -810,8 +810,6 @@ export const dummyMessages = {
     columnTruncated: 'DUMMY_tickets_columnTruncated',
     planCount: (count: number) => `DUMMY_tickets_planCount(${count})`,
     backButton: 'DUMMY_tickets_backButton',
-    descriptionHeading: 'DUMMY_tickets_descriptionHeading',
-    fieldsHeading: 'DUMMY_tickets_fieldsHeading',
     noRequiredFields: 'DUMMY_tickets_noRequiredFields',
     fieldNotSet: 'DUMMY_tickets_fieldNotSet',
     resultsHeading: 'DUMMY_tickets_resultsHeading',

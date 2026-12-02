@@ -1015,8 +1015,6 @@ export const messagesEn = {
     columnTruncated: 'More tickets than shown.',
     planCount: (count: number): string => (count === 1 ? '1 plan' : `${count} plans`),
     backButton: 'Back',
-    descriptionHeading: 'Description',
-    fieldsHeading: 'Fields',
     noRequiredFields: 'None required in this state.',
     fieldNotSet: 'Not set',
     resultsHeading: 'Results',

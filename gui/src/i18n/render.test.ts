@@ -447,9 +447,9 @@ describe('describeActionBlock: which message each reason picks', () => {
     expect(describeActionBlock(dummyMessages, 'no-windows')).toBe(
       dummyMessages.actionBlocks.noWindows
     );
-    const boardOpen = describeActionBlock(dummyMessages, 'board-open');
-    expect(boardOpen).toMatch(/^DUMMY_actionBlocks_/);
-    expect(boardOpen).not.toBe(describeActionBlock(dummyMessages, 'settings-open'));
+    expect(describeActionBlock(dummyMessages, 'board-open')).toBe(
+      dummyMessages.actionBlocks.boardOpen
+    );
     expect(describeActionBlock(dummyMessages, 'nowhere-to-go')).toBe(
       dummyMessages.actionBlocks.nowhereToGo
     );
