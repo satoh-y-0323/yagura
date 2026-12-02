@@ -35,10 +35,13 @@
   import { mappedLaunchOptionValues } from '../profile/launch-profile-choices';
   import { hints, nav, plans } from '../ui-messages';
   import type { ProfileOption } from './add-window-dialog-types';
+  import Icon from './Icon.svelte';
   import IconButton from './IconButton.svelte';
   import LaunchProfileFields from './LaunchProfileFields.svelte';
+  import PopupMenu from './PopupMenu.svelte';
   import StatusBadge from './StatusBadge.svelte';
   import { keepFocus } from './focus-keeper';
+  import type { Rect } from './menu-position';
 
   keepFocus();
 
@@ -79,8 +82,27 @@
   export let profileOptions: ProfileOption[];
 
   const APPROVE_BLOCK_ID = 'plan-board-approve-block';
+  const OWNER_BLOCK_ID = 'plan-board-owner-block';
+
+  let ownerButton: HTMLButtonElement | undefined;
+  let ownerMenuAnchor: Rect | null = null;
 
   $: owner = plan === null ? null : planOwner(plan, windows);
+  $: candidates = plan === null ? [] : ownerCandidates(plan, windows);
+  $: ownerId = owner !== null && owner.kind === 'live' ? owner.windowId : null;
+
+  // A menu, not a <select>: on Windows a closed select's arrow keys change it at once.
+  function toggleOwnerMenu(): void {
+    const rect = ownerButton?.getBoundingClientRect();
+    ownerMenuAnchor =
+      ownerMenuAnchor !== null || rect === undefined
+        ? null
+        : { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
+  }
+
+  function closeOwnerMenu(): void {
+    ownerMenuAnchor = null;
+  }
 
   function draftFor(current: Readonly<Record<string, EditorFields>>, task: TaskView): EditorFields {
     // A task id is daemon text: an inherited key such as `constructor` is no draft.
@@ -145,7 +167,11 @@
       <p class="plan-board__empty-detail">{plans.noPlansDetail}</p>
     </div>
   {:else}
-    <ul class="plan-board__list" data-focus-scope={PLAN_LIST_SCOPE} aria-label={nav.plans}>
+    <ul
+      class="plan-board__list ring-room"
+      data-focus-scope={PLAN_LIST_SCOPE}
+      aria-label={nav.plans}
+    >
       {#each planList as entry (entry.plan_id)}
         {@const ticket = ticketLine(entry)}
         <li data-focus-scope={planRowScope(entry.plan_id)}>
@@ -178,7 +204,7 @@
       {/each}
     </ul>
 
-    <div class="plan-board__detail">
+    <div class="plan-board__detail ring-room">
       {#if plan !== null}
         {@const planId = plan.plan_id}
         <div class="plan-board__plan" data-focus-scope={planScope(planId)}>
@@ -192,8 +218,10 @@
           </div>
           {#if reviewBannerKind(plan) === 'pending'}
             <div class="plan-board__review" data-tone="pending">
-              <p class="plan-board__review-title">{plans.reviewPendingTitle}</p>
-              <p class="plan-board__review-detail">{plans.reviewPendingDetail}</p>
+              <div class="plan-board__review-text">
+                <p class="plan-board__review-title">{plans.reviewPendingTitle}</p>
+                <p class="plan-board__review-detail">{plans.reviewPendingDetail}</p>
+              </div>
               <!-- The approved title below carries the same part, so focus follows the approval to it. -->
               <button
                 type="button"
@@ -231,38 +259,57 @@
             <p class="plan-board__banner" role="status">{plans.noOwnerBanner}</p>
           {/if}
 
-          <div
-            class="plan-board__owner"
-            role="group"
-            aria-label={plans.assignOwnerButton}
-            data-focus-scope="owners"
-          >
-            <span class="plan-board__owner-label">{plans.assignOwnerButton}</span>
-            {#each ownerCandidates(plan, windows) as candidate (candidate.windowId)}
-              <span
-                class="plan-board__candidate-slot"
-                data-focus-scope="owner:{candidate.windowId}"
+          <div class="plan-board__owner" data-focus-scope="owner">
+            <button
+              bind:this={ownerButton}
+              type="button"
+              class="btn btn-secondary plan-board__owner-button"
+              data-focus-home
+              aria-haspopup="menu"
+              aria-expanded={ownerMenuAnchor !== null}
+              aria-disabled={candidates.length === 0 ? 'true' : undefined}
+              aria-describedby={candidates.length === 0 ? OWNER_BLOCK_ID : undefined}
+              on:click={toggleOwnerMenu}
+            >
+              <span class="plan-board__owner-name"
+                >{owner !== null && owner.kind === 'live'
+                  ? plans.ownerButton(owner.displayName)
+                  : plans.ownerButtonNone}</span
               >
-                <button
-                  type="button"
-                  class="plan-board__candidate"
-                  data-focus-home
-                  aria-pressed={owner !== null &&
-                    owner.kind === 'live' &&
-                    owner.windowId === candidate.windowId}
-                  on:click={() => onSetPlanOwner(candidate.windowId)}
-                  >{candidate.displayName}</button
-                >
-              </span>
-            {:else}
-              <span class="plan-board__muted">{hints.noWindows}</span>
-            {/each}
+              <Icon name="chevron-down" size="xs" />
+            </button>
+            {#if candidates.length === 0}
+              <span id={OWNER_BLOCK_ID} class="plan-board__muted">{hints.noWindows}</span>
+            {/if}
           </div>
+          <PopupMenu
+            isOpen={ownerMenuAnchor !== null}
+            anchor={ownerMenuAnchor}
+            keepOpenWithin={ownerButton}
+            onClose={closeOwnerMenu}
+          >
+            {#each candidates as candidate (candidate.windowId)}
+              <button
+                type="button"
+                class="popup-menu__item"
+                role="menuitemradio"
+                aria-checked={candidate.windowId === ownerId}
+                on:click={() => onSetPlanOwner(candidate.windowId)}
+              >
+                <span class="popup-menu__icon">
+                  {#if candidate.windowId === ownerId}<Icon name="check" />{/if}
+                </span>
+                <span class="popup-menu__label">{candidate.displayName}</span>
+              </button>
+            {:else}
+              <span class="plan-board__menu-note">{hints.noWindows}</span>
+            {/each}
+          </PopupMenu>
           {#if ownerAssignmentFailure !== null}
             <p class="plan-board__refused" role="alert">{ownerAssignmentFailure}</p>
           {/if}
 
-          <div class="plan-board__columns">
+          <div class="plan-board__columns ring-room">
             {#each buildWaveColumns(plan, windows) as column (column.wave)}
               <section class="plan-board__column">
                 <h3 class="plan-board__wave">{column.wave + 1}</h3>
@@ -452,8 +499,6 @@
     display: flex;
     flex-direction: column;
     gap: var(--space-0_5);
-    margin: 0;
-    padding: 0;
     overflow-y: auto;
     list-style: none;
   }
@@ -561,8 +606,7 @@
   }
 
   /* The plan's scope only names it for focus; its parts lay out as the board's own. */
-  .plan-board__plan,
-  .plan-board__candidate-slot {
+  .plan-board__plan {
     display: contents;
   }
 
@@ -614,6 +658,26 @@
     border-left-color: var(--accent);
   }
 
+  /* The pending banner is one row: its words, then the approve button at its own width. */
+  .plan-board__review[data-tone='pending'] {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    column-gap: var(--space-3);
+  }
+
+  .plan-board__review-text {
+    flex: 1 1 240px;
+    min-width: 0;
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: var(--space-1);
+  }
+
+  .plan-board__review[data-tone='pending'] .plan-board__review-hint {
+    flex: 1 1 100%;
+  }
+
   .plan-board__review-title {
     margin: 0;
     font-weight: 600;
@@ -633,27 +697,26 @@
   .plan-board__owner {
     display: flex;
     flex-wrap: wrap;
-    gap: var(--space-1);
+    gap: var(--space-2);
     align-items: center;
     font-size: var(--text-md);
   }
 
-  .plan-board__owner-label {
+  .plan-board__owner-button {
+    display: inline-flex;
+    gap: var(--space-1);
+    align-items: center;
+    max-width: 100%;
+  }
+
+  .plan-board__owner-name {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .plan-board__menu-note {
+    padding: var(--space-1) var(--space-2);
     color: var(--fg-muted);
-  }
-
-  .plan-board__candidate {
-    padding: 2px var(--space-2);
-    border: 1px solid var(--line);
-    border-radius: var(--radius-sm);
-    background-color: var(--bg-raised);
-    color: var(--fg-default);
-    cursor: pointer;
-  }
-
-  .plan-board__candidate[aria-pressed='true'] {
-    border-color: var(--accent);
-    color: var(--accent);
   }
 
   .plan-board__refused {

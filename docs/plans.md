@@ -167,7 +167,9 @@ only ever looks at the cards on the Plans tab.
 The Plans tab of the Board page lists every plan on the left: its title, the ticket it came from
 (`T-12 · <folder>`, the folder being the ticket's workspace when it is listed) and, in words,
 **Needs review**, **Changed** and **Unapplied** when they hold. The plan you choose is shown on the
-right with its review notice, **Approve plan**, its owner, and its tasks by wave. **Delete plan**
+right with its review notice, **Approve plan**, its owner, and its tasks by wave. The owner is
+one **Owner** button; pressing it opens a menu of the open windows, and choosing one hands the plan
+to it. **Delete plan**
 sits next to the plan's heading and asks for confirmation; afterwards the keyboard goes to the next
 plan in the list, else the one before it, else to the empty state. A task's window is shown by its
 status and name; pressing the name goes to the window and closes the page. With no plan the tab

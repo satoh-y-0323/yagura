@@ -875,7 +875,9 @@ export const messagesEn = {
     plansTab: 'Plans',
     noOwnerBanner:
       'No open window owns this plan, so no agent can update it. Assign a window to take it over.',
-    assignOwnerButton: 'Assign owner',
+    // The button that names the plan's owner and opens the windows that can take it over.
+    ownerButton: (name: DisplayLine): string => `Owner: ${name}`,
+    ownerButtonNone: 'Owner: None',
     assignOwnerFailed: 'Could not assign that window as the owner. It may have closed.',
     applyAssignmentButton: 'Apply',
     clearAssignmentButton: 'Reset to default',

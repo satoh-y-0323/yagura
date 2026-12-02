@@ -126,7 +126,7 @@
       </p>
     {:else if board !== null && selectedWorkspaceId !== null && !isEmpty}
       <p class="ticket-board__note">{text.boardNote(ticketCount, milestones.length)}</p>
-      <div class="ticket-board__columns">
+      <div class="ticket-board__columns ring-room">
         {#each columns as column (column.state)}
           <section class="ticket-board__column" data-configured={column.configured}>
             <h2 class="ticket-board__state">
@@ -299,6 +299,11 @@
 
   .ticket-card:hover {
     border-color: var(--fg-muted);
+  }
+
+  .ticket-card:focus-visible {
+    outline: var(--line-width-strong) solid var(--ring);
+    outline-offset: var(--ring-offset);
   }
 
   .ticket-card__head {

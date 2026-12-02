@@ -109,6 +109,15 @@ button[aria-disabled='true']:not([role^='menuitem']),
   outline-offset: 2px;
 }
 
+/* A scrolling box clips whatever paints past its padding edge, focus rings
+   included. It keeps a ring's reach of room inside and gives the same amount
+   back outside, so its content stays put and every ring shows whole. The
+   component must leave this box's own padding and margin unset. */
+.ring-room {
+  padding: var(--ring-reach);
+  margin: calc(var(--ring-reach) * -1);
+}
+
 .dialog-content {
   display: flex;
   flex-direction: column;

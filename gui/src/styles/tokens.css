@@ -50,6 +50,10 @@
   --line-width: 1px;
   --line-width-strong: 2px;
 
+  /* Focus ring: drawn this far outside its control, so it reaches the sum of both */
+  --ring-offset: 2px;
+  --ring-reach: calc(var(--line-width-strong) + var(--ring-offset));
+
   /* Density */
   --row-height: 28px;
   --window-header-height: 36px;

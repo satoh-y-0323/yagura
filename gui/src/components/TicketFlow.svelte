@@ -36,6 +36,7 @@
     type TicketFlowStage,
   } from '../tickets/ticket-flow-model';
   import type { BoardWindow } from '../plans/plan-board-model';
+  import { STATUS_PRESENTATION } from '../status-presentation';
   import { keepFocus } from './focus-keeper';
 
   keepFocus();
@@ -80,6 +81,13 @@
     flow === null ? [] : flow.unknownWindows.flatMap((id) => liveWindow(byWindowId, id) ?? []);
   $: nextWindow =
     flow?.nextForYou?.kind === 'window' ? liveWindow(byWindowId, flow.nextForYou.windowId) : null;
+  // The row takes the colour of what waits: a plan waits for approval, a window as its status says.
+  $: nextTone =
+    flow?.nextForYou?.kind === 'plan'
+      ? 'approval'
+      : nextWindow !== null
+        ? STATUS_PRESENTATION[nextWindow.detected.status].role
+        : undefined;
   $: readablePlanCount =
     planStage === null ? 0 : planStage.rows.filter((row) => row.kind === 'plan').length;
 
@@ -181,7 +189,7 @@
   }
 </script>
 
-<div class="ticket-flow" data-focus-scope={ticketFlowScope(workspaceId, number)}>
+<div class="ticket-flow ring-room" data-focus-scope={ticketFlowScope(workspaceId, number)}>
   <button type="button" class="ticket-flow__back" data-focus-part="back" on:click={onBack}
     ><Icon name="arrow-left" size="xs" /> {text.backButton}</button
   >
@@ -203,7 +211,7 @@
   </div>
 
   {#if flow !== null}
-    <div class="ticket-flow__next">
+    <div class="ticket-flow__next" data-tone={nextTone}>
       <span class="ticket-flow__next-label">{text.nextForYouLabel}</span>
       {#if flow.nextForYou?.kind === 'plan'}
         {@const planId = flow.nextForYou.planId}
@@ -240,136 +248,144 @@
     {@const fields = fieldRows(head.state, head.fields, config)}
     <section class="ticket-flow__stage">
       <h3 class="ticket-flow__heading">{text.ticketHeading}</h3>
-      <p class="ticket-flow__text">{head.body}</p>
-      {#if fields.length === 0}
-        <p class="ticket-flow__muted">{text.noRequiredFields}</p>
-      {:else}
-        <dl class="ticket-flow__fields">
-          {#each fields as row (row.name)}
-            <dt>{row.displayName}</dt>
-            <dd class:ticket-flow__muted={row.value === null}>{row.value ?? text.fieldNotSet}</dd>
-          {/each}
-        </dl>
-      {/if}
+      <div class="ticket-flow__stage-body">
+        <p class="ticket-flow__text">{head.body}</p>
+        {#if fields.length === 0}
+          <p class="ticket-flow__muted">{text.noRequiredFields}</p>
+        {:else}
+          <dl class="ticket-flow__fields">
+            {#each fields as row (row.name)}
+              <dt>{row.displayName}</dt>
+              <dd class:ticket-flow__muted={row.value === null}>{row.value ?? text.fieldNotSet}</dd>
+            {/each}
+          </dl>
+        {/if}
+      </div>
     </section>
   {/if}
 
   {#if planStage !== null}
     <section class="ticket-flow__stage">
       <h3 class="ticket-flow__heading">{text.plansHeading}</h3>
-      {#if planStage.empty}
-        <p class="ticket-flow__muted">{text.noPlanYet}</p>
-      {:else if planStage.rows.length === 0 && flow?.planReads === 'reading'}
-        <p class="ticket-flow__muted">{text.plansReading}</p>
-      {:else}
-        <ul class="ticket-flow__rows" data-focus-scope={FLOW_PLANS_SCOPE}>
-          {#each planStage.rows as row (row.planId)}
-            <li class="ticket-flow__row" data-focus-scope={flowPlanScope(row.planId)}>
-              {#if row.kind === 'plan'}
-                {@const owner = liveWindow(byWindowId, row.plan.owner_window)}
-                <span class="ticket-flow__row-title" tabindex="-1" data-focus-home
-                  >{row.plan.title}</span
-                >
-                <span class="ticket-flow__row-part">
-                  {#if owner !== null}
-                    <StatusBadge status={owner.detected.status} variant="label" />
-                    <span class="ticket-flow__window-name">{owner.displayName}</span>
-                  {:else}
-                    <span class="ticket-flow__muted">{text.noOwner}</span>
+      <div class="ticket-flow__stage-body">
+        {#if planStage.empty}
+          <p class="ticket-flow__muted">{text.noPlanYet}</p>
+        {:else if planStage.rows.length === 0 && flow?.planReads === 'reading'}
+          <p class="ticket-flow__muted">{text.plansReading}</p>
+        {:else}
+          <ul class="ticket-flow__rows" data-focus-scope={FLOW_PLANS_SCOPE}>
+            {#each planStage.rows as row (row.planId)}
+              <li class="ticket-flow__row" data-focus-scope={flowPlanScope(row.planId)}>
+                {#if row.kind === 'plan'}
+                  {@const owner = liveWindow(byWindowId, row.plan.owner_window)}
+                  <span class="ticket-flow__row-title" tabindex="-1" data-focus-home
+                    >{row.plan.title}</span
+                  >
+                  <span class="ticket-flow__row-part">
+                    {#if owner !== null}
+                      <StatusBadge status={owner.detected.status} variant="label" />
+                      <span class="ticket-flow__window-name">{owner.displayName}</span>
+                    {:else}
+                      <span class="ticket-flow__muted">{text.noOwner}</span>
+                    {/if}
+                  </span>
+                  {#if row.plan.review === 'pending'}
+                    <span class="ticket-flow__tag" data-review="pending">{text.reviewPending}</span>
+                  {:else if row.plan.review === 'approved'}
+                    <span class="ticket-flow__tag">{text.reviewApproved}</span>
                   {/if}
-                </span>
-                {#if row.plan.review === 'pending'}
-                  <span class="ticket-flow__tag" data-review="pending">{text.reviewPending}</span>
-                {:else if row.plan.review === 'approved'}
-                  <span class="ticket-flow__tag">{text.reviewApproved}</span>
+                  <span class="ticket-flow__muted"
+                    >{text.planProgress(
+                      row.progress.tasks,
+                      row.progress.succeeded,
+                      row.progress.failed
+                    )}</span
+                  >
+                  <button
+                    type="button"
+                    class="btn btn-secondary ticket-flow__row-action"
+                    on:click={() => onReviewPlan(row.planId)}>{text.reviewPlanButton}</button
+                  >
+                {:else}
+                  <span
+                    class="ticket-flow__row-title ticket-flow__muted"
+                    tabindex="-1"
+                    data-focus-home>{text.planUnreadable}</span
+                  >
                 {/if}
-                <span class="ticket-flow__muted"
-                  >{text.planProgress(
-                    row.progress.tasks,
-                    row.progress.succeeded,
-                    row.progress.failed
-                  )}</span
-                >
-                <button
-                  type="button"
-                  class="btn btn-secondary ticket-flow__row-action"
-                  on:click={() => onReviewPlan(row.planId)}>{text.reviewPlanButton}</button
-                >
-              {:else}
-                <span
-                  class="ticket-flow__row-title ticket-flow__muted"
-                  tabindex="-1"
-                  data-focus-home>{text.planUnreadable}</span
-                >
-              {/if}
-            </li>
-          {/each}
-        </ul>
-      {/if}
+              </li>
+            {/each}
+          </ul>
+        {/if}
+      </div>
     </section>
   {/if}
 
   {#if workStage !== null}
     <section class="ticket-flow__stage">
       <h3 class="ticket-flow__heading">{text.workHeading}</h3>
-      {#if workStage.rows.length === 0}
-        <p class="ticket-flow__muted">{noWorkText(flow?.planReads ?? 'reading')}</p>
-      {:else}
-        <ul class="ticket-flow__rows" data-focus-scope={FLOW_WORK_SCOPE}>
-          {#each workStage.rows as row (flowTaskScope(row.planId, row.taskId))}
-            {@const taskWindow = liveWindow(byWindowId, row.task.window_id)}
-            <li class="ticket-flow__row" data-focus-scope={flowTaskScope(row.planId, row.taskId)}>
-              <span class="ticket-flow__row-title" tabindex="-1" data-focus-home
-                >{row.task.title}</span
-              >
-              {#if readablePlanCount > 1}
-                <span class="ticket-flow__muted">{planTitle(plans, row.planId)}</span>
-              {/if}
-              {#if taskWindow !== null}
-                {@const windowId = taskWindow.windowId}
-                <button
-                  type="button"
-                  class="ticket-flow__window"
-                  on:click={() => onGoToWindow(windowId)}
+      <div class="ticket-flow__stage-body">
+        {#if workStage.rows.length === 0}
+          <p class="ticket-flow__muted">{noWorkText(flow?.planReads ?? 'reading')}</p>
+        {:else}
+          <ul class="ticket-flow__rows" data-focus-scope={FLOW_WORK_SCOPE}>
+            {#each workStage.rows as row (flowTaskScope(row.planId, row.taskId))}
+              {@const taskWindow = liveWindow(byWindowId, row.task.window_id)}
+              <li class="ticket-flow__row" data-focus-scope={flowTaskScope(row.planId, row.taskId)}>
+                <span class="ticket-flow__row-title" tabindex="-1" data-focus-home
+                  >{row.task.title}</span
                 >
-                  <StatusBadge status={taskWindow.detected.status} variant="label" />
-                  <span class="ticket-flow__window-name">{taskWindow.displayName}</span>
-                </button>
-              {:else}
-                <span class="ticket-flow__muted">—</span>
-              {/if}
-              {#if row.task.report !== null}
-                <span class="ticket-flow__report">
-                  <span class="ticket-flow__outcome"
-                    >{row.task.report.outcome === 'succeeded'
-                      ? plansText.reportSucceeded
-                      : plansText.reportFailed}</span
+                {#if readablePlanCount > 1}
+                  <span class="ticket-flow__muted">{planTitle(plans, row.planId)}</span>
+                {/if}
+                {#if taskWindow !== null}
+                  {@const windowId = taskWindow.windowId}
+                  <button
+                    type="button"
+                    class="ticket-flow__window"
+                    on:click={() => onGoToWindow(windowId)}
                   >
-                  <span class="ticket-flow__summary">{row.task.report.summary}</span>
-                </span>
-              {/if}
-            </li>
-          {/each}
-        </ul>
-      {/if}
+                    <StatusBadge status={taskWindow.detected.status} variant="label" />
+                    <span class="ticket-flow__window-name">{taskWindow.displayName}</span>
+                  </button>
+                {:else}
+                  <span class="ticket-flow__muted">—</span>
+                {/if}
+                {#if row.task.report !== null}
+                  <span class="ticket-flow__report">
+                    <span class="ticket-flow__outcome"
+                      >{row.task.report.outcome === 'succeeded'
+                        ? plansText.reportSucceeded
+                        : plansText.reportFailed}</span
+                    >
+                    <span class="ticket-flow__summary">{row.task.report.summary}</span>
+                  </span>
+                {/if}
+              </li>
+            {/each}
+          </ul>
+        {/if}
+      </div>
     </section>
   {/if}
 
   {#if resultStage !== null}
     <section class="ticket-flow__stage">
       <h3 class="ticket-flow__heading">{text.resultsHeading}</h3>
-      {#if resultStage.results.length === 0}
-        <p class="ticket-flow__muted">{text.noResults}</p>
-      {:else}
-        <ul class="ticket-flow__results">
-          {#each resultStage.results as result (result.seq)}
-            <li>
-              <time class="ticket-flow__time">{resultTime(result.at)}</time>
-              <span class="ticket-flow__text">{result.text}</span>
-            </li>
-          {/each}
-        </ul>
-      {/if}
+      <div class="ticket-flow__stage-body">
+        {#if resultStage.results.length === 0}
+          <p class="ticket-flow__muted">{text.noResults}</p>
+        {:else}
+          <ul class="ticket-flow__results">
+            {#each resultStage.results as result (result.seq)}
+              <li>
+                <time class="ticket-flow__time">{resultTime(result.at)}</time>
+                <span class="ticket-flow__text">{result.text}</span>
+              </li>
+            {/each}
+          </ul>
+        {/if}
+      </div>
     </section>
   {/if}
 </div>
@@ -474,6 +490,17 @@
     font-size: var(--text-sm);
   }
 
+  /* The left line says the row waits on the user even where colours are forced. */
+  .ticket-flow__next[data-tone='approval'] {
+    border-left: 3px solid var(--st-approval);
+    background-color: var(--st-approval-tint);
+  }
+
+  .ticket-flow__next[data-tone='input'] {
+    border-left: 3px solid var(--st-input);
+    background-color: var(--st-input-tint);
+  }
+
   .ticket-flow__next-label {
     font-weight: var(--weight-semibold);
     color: var(--fg-default);
@@ -489,17 +516,35 @@
     color: var(--fg-muted);
   }
 
+  /* Each stage's heading sits in a column to the left of its content. */
   .ticket-flow__stage {
+    display: grid;
+    grid-template-columns: 110px minmax(0, 1fr);
+    gap: var(--space-2) var(--space-4);
+    padding-top: var(--space-3);
+    border-top: var(--line-width) solid var(--line);
+  }
+
+  .ticket-flow__heading {
+    margin: 0;
+    font-size: var(--text-2xs);
+    font-weight: var(--weight-semibold);
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--fg-muted);
+  }
+
+  .ticket-flow__stage-body {
+    min-width: 0;
     display: flex;
     flex-direction: column;
     gap: var(--space-2);
   }
 
-  .ticket-flow__heading {
-    margin: 0;
-    font-size: var(--text-xs);
-    font-weight: var(--weight-semibold);
-    color: var(--fg-muted);
+  @container (inline-size < 640px) {
+    .ticket-flow__stage {
+      grid-template-columns: minmax(0, 1fr);
+    }
   }
 
   .ticket-flow__text {
@@ -600,5 +645,12 @@
     flex-direction: column;
     padding-left: var(--space-2);
     border-left: var(--line-width-strong) solid var(--line);
+  }
+
+  @media (forced-colors: active) {
+    .ticket-flow__next[data-tone='approval'],
+    .ticket-flow__next[data-tone='input'] {
+      border-left-color: Highlight;
+    }
   }
 </style>
