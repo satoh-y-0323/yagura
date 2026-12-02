@@ -21,6 +21,7 @@ import type {
   TicketRef,
 } from '../ipc/plan-boundary';
 import type { Ticket } from '../ipc/ticket-boundary';
+import type { FlowPlanRead } from './ticket-flow-model';
 
 function flowModel() {
   return import('./ticket-flow-model');
@@ -158,14 +159,15 @@ describe('buildTicketFlow stages', () => {
     ]);
   });
 
-  it('gives one Plans row per plan the ticket names, marks an unreadable one, and omits one that is gone', async () => {
+  it('gives one Plans row per plan the ticket names, marks an unreadable one, and omits one that is gone or not read yet', async () => {
     const { buildTicketFlow } = await flowModel();
-    const read = new Map<string, PlanInfo | 'unreadable'>([
+    const read = new Map<string, FlowPlanRead>([
       ['ok', plan('ok')],
       ['broken', 'unreadable'],
+      ['gone', 'gone'],
     ]);
 
-    const flow = buildTicketFlow(ticket(['ok', 'broken', 'gone']), read, []);
+    const flow = buildTicketFlow(ticket(['ok', 'broken', 'gone', 'reading']), read, []);
 
     const stage = flow.stages.find((entry) => entry.kind === 'plans');
     const rows = (stage as unknown as { rows: { kind: string; planId: string }[] }).rows;
@@ -217,38 +219,55 @@ describe('buildTicketFlow stages', () => {
     const stage = flow.stages.find((entry) => entry.kind === 'work');
     const rows = (stage as unknown as { rows: { planId: string; taskId: string }[] }).rows;
     expect(rows.map((row) => `${row.planId}/${row.taskId}`)).toEqual(['p1/a', 'p1/b']);
+    expect(flow.planReads).toBe('unreadable');
   });
 });
 
 describe('buildTicketFlow next for you', () => {
   it('names a plan waiting for approval before a window that needs the user', async () => {
     const { buildTicketFlow } = await flowModel();
+    // The later pending plan goes into the map first: the ticket's order picks, not the map's.
     const read = plans(
+      plan('later-pending-plan', { review: 'pending' }),
       plan('idle-plan', { owner_window: 'w-owner' }),
       plan('pending-plan', { review: 'pending' })
     );
 
-    const flow = buildTicketFlow(ticket(['idle-plan', 'pending-plan']), read, [
-      win('w-owner', APPROVAL),
-    ]);
+    const flow = buildTicketFlow(
+      ticket(['idle-plan', 'pending-plan', 'later-pending-plan']),
+      read,
+      [win('w-owner', APPROVAL)]
+    );
 
     expect(flow.nextForYou).toEqual({ kind: 'plan', planId: 'pending-plan' });
+    expect(flow.noTurn).toBeNull();
   });
 
   it('names a task window that needs the user when no plan is pending', async () => {
     const { buildTicketFlow } = await flowModel();
-    const read = plans(plan('p1', { tasks: [task('a', { window_id: 'w-task' })] }));
+    const read = plans(
+      plan('p1', { owner_window: 'w-owner', tasks: [task('a', { window_id: 'w-task' })] })
+    );
 
-    const flow = buildTicketFlow(ticket(['p1']), read, [win('w-task', APPROVAL)]);
+    const flow = buildTicketFlow(ticket(['p1']), read, [
+      win('w-owner', APPROVAL),
+      win('w-task', APPROVAL),
+    ]);
 
     expect(flow.nextForYou).toEqual({ kind: 'window', windowId: 'w-task' });
   });
 
   it('names the owner window when it needs the user', async () => {
     const { buildTicketFlow } = await flowModel();
-    const read = plans(plan('p1', { owner_window: 'w-owner', tasks: [task('a')] }));
+    const read = plans(
+      plan('p1', { owner_window: 'w-owner', tasks: [task('a')] }),
+      plan('p2', { tasks: [task('b', { window_id: 'w-later-task' })] })
+    );
 
-    const flow = buildTicketFlow(ticket(['p1']), read, [win('w-owner', APPROVAL)]);
+    const flow = buildTicketFlow(ticket(['p1', 'p2']), read, [
+      win('w-later-task', APPROVAL),
+      win('w-owner', APPROVAL),
+    ]);
 
     expect(flow.nextForYou).toEqual({ kind: 'window', windowId: 'w-owner' });
   });
@@ -263,6 +282,7 @@ describe('buildTicketFlow next for you', () => {
 
     expect(flow.nextForYou).toBeNull();
     expect(flow.unknownWindows).toEqual([]);
+    expect(flow.noTurn).toBe('nothing');
   });
 
   it('does not count an unknown window as the user turn and lists it instead', async () => {
@@ -278,6 +298,7 @@ describe('buildTicketFlow next for you', () => {
 
     expect(flow.nextForYou).toBeNull();
     expect(flow.unknownWindows).toEqual(['w-task']);
+    expect(flow.noTurn).toBeNull();
   });
 
   it('does not count a window waiting for input behind a standing task report', async () => {
@@ -290,6 +311,51 @@ describe('buildTicketFlow next for you', () => {
 
     expect(flow.nextForYou).toBeNull();
   });
+
+  // A plan not read yet may be pending, so only a fully read ticket may say nothing waits.
+  it.each<[string, string[], [string, FlowPlanRead][], FixtureWindow[], string, string, string[]]>([
+    ['its plan is not read yet', ['pending'], [], [], 'reading', 'reading', []],
+    [
+      'its plan could not be read',
+      ['pending'],
+      [['pending', 'unreadable']],
+      [],
+      'unreadable',
+      'unreadable',
+      [],
+    ],
+    ['its plan is gone', ['pending'], [['pending', 'gone']], [], 'nothing', 'read', []],
+    [
+      'one plan is not read yet and another could not be read',
+      ['pending', 'p2'],
+      [['p2', 'unreadable']],
+      [],
+      'reading',
+      'reading',
+      [],
+    ],
+    [
+      'one plan is not read yet and a read plan has an unknown window',
+      ['pending', 'p2'],
+      [['p2', plan('p2', { owner_window: 'w-unknown' })]],
+      [win('w-unknown', UNKNOWN)],
+      'reading',
+      'reading',
+      ['w-unknown'],
+    ],
+  ])(
+    'says nothing needs the user only once every plan is read: %s',
+    async (_label, planIds, reads, windows, noTurn, planReads, unknownWindows) => {
+      const { buildTicketFlow } = await flowModel();
+
+      const flow = buildTicketFlow(ticket(planIds), new Map(reads), windows);
+
+      expect(flow.nextForYou).toBeNull();
+      expect(flow.noTurn).toBe(noTurn);
+      expect(flow.planReads).toBe(planReads);
+      expect(flow.unknownWindows).toEqual(unknownWindows);
+    }
+  );
 });
 
 describe('ticketNeedsYou', () => {
@@ -417,10 +483,12 @@ describe('ownerTicketChip', () => {
 describe('flowReloadFor', () => {
   const OPEN = { workspace_id: 1, number: 12 };
   const NOTHING = { readTicket: false, readPlans: [], dropPlans: [] };
+  const gone = (ids: readonly string[]): ReadonlyMap<string, FlowPlanRead> =>
+    new Map(ids.map((id): [string, FlowPlanRead] => [id, 'gone']));
 
   it('reads nothing when no flow is open, for every kind of event', async () => {
     const { flowReloadFor } = await flowModel();
-    const held = new Set(['p1']);
+    const held = gone(['p1']);
     expect(flowReloadFor({ kind: 'plan_changed', plan_id: 'p1' }, null, held)).toEqual(NOTHING);
     expect(flowReloadFor({ kind: 'ticket_changed', workspace_id: 1 }, null, held)).toEqual(NOTHING);
     expect(flowReloadFor({ kind: 'ticket_read', plans: ['p1', 'p2'] }, null, held)).toEqual(
@@ -430,14 +498,14 @@ describe('flowReloadFor', () => {
 
   it('reads nothing for a plan the flow does not hold', async () => {
     const { flowReloadFor } = await flowModel();
-    expect(
-      flowReloadFor({ kind: 'plan_changed', plan_id: 'other' }, OPEN, new Set(['p1']))
-    ).toEqual(NOTHING);
+    expect(flowReloadFor({ kind: 'plan_changed', plan_id: 'other' }, OPEN, gone(['p1']))).toEqual(
+      NOTHING
+    );
   });
 
   it('reads only the plan that changed when the flow holds it, however many it holds', async () => {
     const { flowReloadFor } = await flowModel();
-    const held = new Set(Array.from({ length: 50 }, (_, index) => `p${index}`));
+    const held = gone(Array.from({ length: 50 }, (_, index) => `p${index}`));
     expect(flowReloadFor({ kind: 'plan_changed', plan_id: 'p7' }, OPEN, held)).toEqual({
       readTicket: false,
       readPlans: ['p7'],
@@ -447,29 +515,36 @@ describe('flowReloadFor', () => {
 
   it('reads the ticket, and no plan, when the open workspace changed', async () => {
     const { flowReloadFor } = await flowModel();
-    expect(
-      flowReloadFor({ kind: 'ticket_changed', workspace_id: 1 }, OPEN, new Set(['p1']))
-    ).toEqual({ readTicket: true, readPlans: [], dropPlans: [] });
+    expect(flowReloadFor({ kind: 'ticket_changed', workspace_id: 1 }, OPEN, gone(['p1']))).toEqual({
+      readTicket: true,
+      readPlans: [],
+      dropPlans: [],
+    });
   });
 
   it('reads nothing when another workspace changed', async () => {
     const { flowReloadFor } = await flowModel();
-    expect(
-      flowReloadFor({ kind: 'ticket_changed', workspace_id: 2 }, OPEN, new Set(['p1']))
-    ).toEqual(NOTHING);
+    expect(flowReloadFor({ kind: 'ticket_changed', workspace_id: 2 }, OPEN, gone(['p1']))).toEqual(
+      NOTHING
+    );
   });
 
   it('reads only the listed plans not held and drops the held plans no longer listed', async () => {
     const { flowReloadFor } = await flowModel();
+    const held = new Map<string, FlowPlanRead>([
+      ['keep', 'gone'],
+      ['old', 'gone'],
+      ['broken', 'unreadable'],
+    ]);
     expect(
-      flowReloadFor({ kind: 'ticket_read', plans: ['keep', 'new'] }, OPEN, new Set(['keep', 'old']))
-    ).toEqual({ readTicket: false, readPlans: ['new'], dropPlans: ['old'] });
+      flowReloadFor({ kind: 'ticket_read', plans: ['keep', 'new', 'broken'] }, OPEN, held)
+    ).toEqual({ readTicket: false, readPlans: ['new', 'broken'], dropPlans: ['old'] });
   });
 
   it('reads no plan when every listed plan is held, however many there are', async () => {
     const { flowReloadFor } = await flowModel();
     const ids = Array.from({ length: 50 }, (_, index) => `p${index}`);
-    expect(flowReloadFor({ kind: 'ticket_read', plans: ids }, OPEN, new Set(ids))).toEqual(NOTHING);
+    expect(flowReloadFor({ kind: 'ticket_read', plans: ids }, OPEN, gone(ids))).toEqual(NOTHING);
   });
 });
 
@@ -488,9 +563,9 @@ describe('planReadOutcome', () => {
     expect(planReadOutcome({ ok: true })).toBe('keep');
   });
 
-  it('drops a plan the daemon no longer has', async () => {
+  it('marks a plan the daemon no longer has as gone', async () => {
     const { planReadOutcome } = await flowModel();
-    expect(planReadOutcome({ ok: false, error: rejected('plan_not_found') })).toBe('drop');
+    expect(planReadOutcome({ ok: false, error: rejected('plan_not_found') })).toBe('gone');
   });
 
   it.each<[string, unknown]>([

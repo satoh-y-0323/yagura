@@ -118,7 +118,7 @@ and versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Added
 
-- **A ticket's flow shows where its work is and what needs you next.** Opening a ticket on the Board shows **Next for you**, then the ticket, its plans with their owner windows and progress, each task's window with its latest report, and the results. A window whose status yagura cannot read is reported as unknown, never counted as needing you. See [`docs/tickets.md`](docs/tickets.md#the-tickets-tab).
+- **A ticket's flow shows where its work is and what needs you next.** Opening a ticket on the Board shows **Next for you**, then the ticket, its plans with their owner windows and progress, each task's window with its latest report, and the results. A window whose status yagura cannot read is reported as unknown, never counted as needing you, and the flow never says nothing needs you while a plan is still being read or could not be read. See [`docs/tickets.md`](docs/tickets.md#the-tickets-tab).
 - **A ticket card says Needs you when its plan waits for your approval or its owner window needs you.** Only the plan's owner window is looked at; task windows are shown in the sidebar and the notification bar.
 - **An owner window's header shows the ticket its plan was made from**, `T-12 · <plan title>` (with `+N` for other tickets), and pressing it opens that ticket's flow on the Board. See [`docs/plans.md`](docs/plans.md#from-a-window-to-its-ticket).
 - **`list_plans` rows (IPC and the MCP `list_plans` tool) report `ticket_ref`**, the workspace and number of the ticket a plan was made from. A plan made without a ticket has no `ticket_ref` key. Protocol revision 40.

@@ -16,8 +16,25 @@ export interface FlowWindow extends NeedsYouInput {
   windowId: string;
 }
 
-/** A plan as the flow holds it: read in full, or a read that failed. */
-export type FlowPlanRead = PlanInfo | 'unreadable';
+/**
+ * A plan as the flow holds it: read in full, a read that failed, or gone (the
+ * daemon no longer has it). A plan the ticket names but the flow does not hold
+ * is not read yet.
+ */
+export type FlowPlanRead = PlanInfo | 'unreadable' | 'gone';
+
+/**
+ * Whether every plan the ticket names is read: `'reading'` while one is not
+ * read yet, else `'unreadable'` while one could not be read, else `'read'`.
+ */
+export type FlowPlanReads = 'read' | 'reading' | 'unreadable';
+
+/**
+ * What "Next for you" says when it names nothing: `'nothing'` only once every
+ * plan is read and no window's status is unknown; `null` when it names
+ * something, or when the unknown windows speak instead.
+ */
+export type FlowNoTurn = 'nothing' | 'reading' | 'unreadable' | null;
 
 /** How far a plan has come: its tasks and the outcomes they reported. */
 export interface PlanProgress {
@@ -67,13 +84,17 @@ export interface TicketFlow {
   nextForYou: NextForYou | null;
   /** Windows of the flow whose status is unknown: never counted as the user's turn, never hidden. */
   unknownWindows: string[];
+  planReads: FlowPlanReads;
+  noTurn: FlowNoTurn;
 }
 
 /**
- * Lays out a ticket's flow. A plan the ticket names but `plans` lacks has gone
- * and is left out; one read as `'unreadable'` keeps its row with no content.
- * The user's turn is, in stage order, the first pending plan, then the first
- * window of a readable plan that needs the user.
+ * Lays out a ticket's flow. A plan the ticket names but `plans` lacks is not
+ * read yet, and one held as `'gone'` was deleted; neither has a row. One read
+ * as `'unreadable'` keeps its row with no content. The user's turn is, in
+ * stage order, the first pending plan, then the first window of a readable
+ * plan that needs the user. Nothing is said to wait for the user unless every
+ * plan is read, since a plan not read may be the one waiting.
  * @param ticket the ticket as read
  * @param plans the ticket's plans as read, keyed by plan id
  * @param windows every live window
@@ -84,14 +105,20 @@ export function buildTicketFlow(
   windows: readonly FlowWindow[]
 ): TicketFlow {
   const planRows: FlowPlanRow[] = [];
+  let reading = false;
+  let unreadable = false;
   for (const { planId } of ticket.plans) {
     const read = plans.get(planId);
-    if (read === 'unreadable') {
+    if (read === undefined) {
+      reading = true;
+    } else if (read === 'unreadable') {
+      unreadable = true;
       planRows.push({ kind: 'unreadable', planId });
-    } else if (read !== undefined) {
+    } else if (read !== 'gone') {
       planRows.push({ kind: 'plan', planId, plan: read, progress: progressOf(read) });
     }
   }
+  const planReads: FlowPlanReads = reading ? 'reading' : unreadable ? 'unreadable' : 'read';
   const readable = planRows.flatMap((row) => (row.kind === 'plan' ? [row.plan] : []));
   const taskRows = readable.flatMap((plan) =>
     plan.tasks.map((task): FlowTaskRow => ({ planId: plan.plan_id, taskId: task.task_id, task }))
@@ -111,6 +138,17 @@ export function buildTicketFlow(
       : waiting !== undefined
         ? { kind: 'window', windowId: waiting.windowId }
         : null;
+  const unknownWindows = flowWindows
+    .filter((entry) => entry.detected.status === 'unknown')
+    .map((entry) => entry.windowId);
+  const noTurn: FlowNoTurn =
+    nextForYou !== null
+      ? null
+      : planReads !== 'read'
+        ? planReads
+        : unknownWindows.length === 0
+          ? 'nothing'
+          : null;
 
   return {
     stages: [
@@ -130,9 +168,9 @@ export function buildTicketFlow(
       { kind: 'results', results: ticket.results },
     ],
     nextForYou,
-    unknownWindows: flowWindows
-      .filter((entry) => entry.detected.status === 'unknown')
-      .map((entry) => entry.windowId),
+    unknownWindows,
+    planReads,
+    noTurn,
   };
 }
 
@@ -224,15 +262,16 @@ export interface FlowReload {
 
 /**
  * Which reads an event calls for while a flow is open, so the reads follow
- * what changed rather than how many cards or plans there are.
+ * what changed rather than how many cards or plans there are. A read of the
+ * ticket reads again each listed plan that is not held or could not be read.
  * @param event the push or finished read
  * @param open the ticket whose flow is open, `null` when none is
- * @param held the plan ids the flow holds a read of
+ * @param held the flow's plans as it holds them, keyed by plan id
  */
 export function flowReloadFor(
   event: FlowEvent,
   open: TicketRef | null,
-  held: ReadonlySet<string>
+  held: ReadonlyMap<string, FlowPlanRead>
 ): FlowReload {
   const reload: FlowReload = { readTicket: false, readPlans: [], dropPlans: [] };
   if (open === null) {
@@ -249,8 +288,11 @@ export function flowReloadFor(
       break;
     case 'ticket_read': {
       const listed = new Set(event.plans);
-      reload.readPlans = [...listed].filter((planId) => !held.has(planId));
-      reload.dropPlans = [...held].filter((planId) => !listed.has(planId));
+      reload.readPlans = [...listed].filter((planId) => {
+        const read = held.get(planId);
+        return read === undefined || read === 'unreadable';
+      });
+      reload.dropPlans = [...held.keys()].filter((planId) => !listed.has(planId));
       break;
     }
   }
@@ -258,11 +300,12 @@ export function flowReloadFor(
 }
 
 /** What a finished plan read leaves the flow holding. */
-export type PlanReadOutcome = 'keep' | 'drop' | 'unreadable';
+export type PlanReadOutcome = 'keep' | 'gone' | 'unreadable';
 
 /**
  * Settles a plan read: a plan the daemon no longer has (deleted while it was
- * read) is dropped; any other failure keeps its row, marked unreadable.
+ * read) is gone and has no row; any other failure keeps its row, marked
+ * unreadable.
  * @param result the read's outcome, with what it rejected with on failure
  */
 export function planReadOutcome(
@@ -271,7 +314,7 @@ export function planReadOutcome(
   if (result.ok) {
     return 'keep';
   }
-  return isPlanNotFound(result.error) ? 'drop' : 'unreadable';
+  return isPlanNotFound(result.error) ? 'gone' : 'unreadable';
 }
 
 /** The flow a read was made for: its ticket, and the generation the flow was opened at. */

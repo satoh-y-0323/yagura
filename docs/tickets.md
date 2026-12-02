@@ -205,22 +205,26 @@ columns.
 Choose a card to open the ticket's flow in place of the board. **Back** returns to the board. The
 flow shows, from the top:
 
-- **Next for you**: the first thing that needs you, a plan to review or a window to go to, or
-  *Nothing needs you on this ticket*. A window whose status yagura cannot read is not counted as
-  needing you: the line says how many windows are unknown and offers each of them.
+- **Next for you**: the first thing that needs you, a plan to review or a window to go to. It says
+  *Nothing needs you on this ticket* only once every plan of the ticket has been read; while a plan
+  is still being read it says *Reading this ticket's plans…*, and when a plan could not be read it
+  says that something may still need you. A window whose status yagura cannot read is not counted
+  as needing you: the line says how many windows are unknown and offers each of them.
 - **Ticket**: its state, milestone, description and fields (the ones its state requires first).
 - **Plans**: each plan made from the ticket, with its owner window, whether it waits for your
   approval, and how many of its tasks reported success and failure. **Review plan** opens the plan
   on the Plans tab; a plan cannot be approved from here. With no plan yet, the stage says so.
 - **Work**: each task of those plans with its window (choose it to go to the window, which closes
-  the page) and the outcome and summary of its latest report.
+  the page) and the outcome and summary of its latest report. With no task, it says so once every
+  plan has been read, and otherwise that the plans are being read or that some could not be read.
 - **Results**: the ticket's results, oldest first.
 
 The flow reads the ticket and then each of its plans, so the number of reads follows the number of
 plans, not of cards. While it is open, it updates when an agent changes the ticket, or changes one
 of those plans; a plan that is deleted leaves it, and a plan that cannot be read says so in its own
-place and does not stop the others. Switching to the Plans tab and back keeps the flow open;
-closing the page, **Back**, another card or another workspace closes it.
+place, does not stop the others, and is read again the next time the ticket is read. Switching to
+the Plans tab and back keeps the flow open; closing the page, **Back**, another card or another
+workspace closes it.
 
 The Tickets tab updates while the page is shown when an agent changes the board or makes or deletes
 a plan from a ticket; opening the page reads the workspaces and the board anew.

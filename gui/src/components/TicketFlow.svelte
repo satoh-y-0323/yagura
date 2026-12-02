@@ -29,7 +29,9 @@
   } from '../tickets/ticket-board-model';
   import {
     buildTicketFlow,
+    type FlowNoTurn,
     type FlowPlanRead,
+    type FlowPlanReads,
     type FlowWindow,
     type TicketFlowStage,
   } from '../tickets/ticket-flow-model';
@@ -119,7 +121,29 @@
     planId: string
   ): DisplayLine | null {
     const read = readPlans.get(planId);
-    return read === undefined || read === 'unreadable' ? null : read.title;
+    return read === undefined || read === 'unreadable' || read === 'gone' ? null : read.title;
+  }
+
+  function noTurnText(noTurn: Exclude<FlowNoTurn, null>): UiText {
+    switch (noTurn) {
+      case 'nothing':
+        return text.nothingNeedsYou;
+      case 'reading':
+        return text.plansReading;
+      case 'unreadable':
+        return text.nextForYouUnreadable;
+    }
+  }
+
+  function noWorkText(planReads: FlowPlanReads): UiText {
+    switch (planReads) {
+      case 'read':
+        return text.noWork;
+      case 'reading':
+        return text.plansReading;
+      case 'unreadable':
+        return text.workUnreadable;
+    }
   }
 
   // The fields the state requires come first, in the settings' order, then
@@ -190,8 +214,8 @@
         <button type="button" class="btn btn-primary" on:click={() => onGoToWindow(windowId)}
           >{text.goToNamedWindow(nextWindow.displayName)}</button
         >
-      {:else if unknownEntries.length === 0}
-        <span class="ticket-flow__next-what">{text.nothingNeedsYou}</span>
+      {:else if flow.noTurn !== null}
+        <span class="ticket-flow__next-what">{noTurnText(flow.noTurn)}</span>
       {/if}
       <!-- An unknown status is never counted as nothing to do: it is said, with the way to look. -->
       {#if unknownEntries.length > 0}
@@ -285,7 +309,7 @@
     <section class="ticket-flow__stage">
       <h3 class="ticket-flow__heading">{text.workHeading}</h3>
       {#if workStage.rows.length === 0}
-        <p class="ticket-flow__muted">{text.noWork}</p>
+        <p class="ticket-flow__muted">{noWorkText(flow?.planReads ?? 'reading')}</p>
       {:else}
         <ul class="ticket-flow__rows" data-focus-scope={FLOW_WORK_SCOPE}>
           {#each workStage.rows as row (flowTaskScope(row.planId, row.taskId))}

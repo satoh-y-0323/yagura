@@ -2199,7 +2199,7 @@
     const reload = flowReloadFor(
       event,
       { workspace_id: flow.workspaceId, number: flow.number },
-      new Set(flowPlans.keys())
+      flowPlans
     );
     if (reload.dropPlans.length > 0) {
       const next = new Map(flowPlans);
@@ -2216,24 +2216,19 @@
 
   /** Reads one of the flow's plans; the Plans tab takes the read too. */
   async function readFlowPlan(flow: FlowGeneration, planId: string): Promise<void> {
-    let held: FlowPlanRead | null;
+    let held: FlowPlanRead;
     try {
       const read = await invokeGetPlan(planId);
       takePlan(read);
-      held = planReadOutcome({ ok: true }) === 'keep' ? read : null;
+      held = read;
     } catch (error) {
-      held = planReadOutcome({ ok: false, error }) === 'unreadable' ? 'unreadable' : null;
+      // A plan leaves the map only through `dropPlans`; a gone one stays as 'gone'.
+      held = planReadOutcome({ ok: false, error }) === 'gone' ? 'gone' : 'unreadable';
     }
     if (!acceptsFlowRead(openFlow, flow)) {
       return;
     }
-    const next = new Map(flowPlans);
-    if (held === null) {
-      next.delete(planId);
-    } else {
-      next.set(planId, held);
-    }
-    flowPlans = next;
+    flowPlans = new Map(flowPlans).set(planId, held);
   }
 
   /**

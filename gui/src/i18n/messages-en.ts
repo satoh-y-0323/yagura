@@ -1026,8 +1026,11 @@ export const messagesEn = {
     workHeading: 'Work',
     noPlanYet: 'No plan yet. Ask the AI that created this ticket to plan it in its window.',
     noWork: 'No tasks yet.',
+    workUnreadable: 'No tasks in the plans that could be read.',
+    plansReading: "Reading this ticket's plans…",
     nextForYouLabel: 'Next for you',
     nothingNeedsYou: 'Nothing needs you on this ticket',
+    nextForYouUnreadable: "Couldn't read every plan, so something may still need you",
     unknownWindows: (count: number): string =>
       count === 1 ? "1 window's status is unknown" : `${count} windows' statuses are unknown`,
     reviewPlanButton: 'Review plan',
