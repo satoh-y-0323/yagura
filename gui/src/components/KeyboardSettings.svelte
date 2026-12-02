@@ -180,14 +180,14 @@
   .keyboard-settings {
     display: flex;
     flex-direction: column;
-    gap: var(--space-sm);
+    gap: var(--space-2);
     overflow-y: auto;
   }
 
   .keyboard-settings__description {
     margin: 0;
-    color: var(--color-text-secondary);
-    font-size: var(--font-size-sm);
+    color: var(--fg-muted);
+    font-size: var(--text-md);
   }
 
   /* Why the section cannot be changed: told above it, as information rather than a fault. */
@@ -202,7 +202,7 @@
     border-radius: var(--radius-sm);
     background-color: var(--bg-raised);
     color: var(--fg-default);
-    font-size: var(--font-size-sm);
+    font-size: var(--text-md);
   }
 
   .keyboard-settings__blocked :global(.icon) {
@@ -212,12 +212,12 @@
 
   .keyboard-settings__failure {
     margin: 0;
-    padding: var(--space-xs) var(--space-sm);
+    padding: var(--space-1) var(--space-2);
     border-radius: var(--radius-sm);
-    background-color: var(--color-background);
-    border: 1px solid var(--color-warning);
-    color: var(--color-warning);
-    font-size: var(--font-size-sm);
+    background-color: var(--bg-canvas);
+    border: 1px solid var(--fg-warning);
+    color: var(--fg-warning);
+    font-size: var(--text-md);
   }
 
   .keyboard-settings__rows {
@@ -226,9 +226,9 @@
   }
 
   .keyboard-settings__group-head {
-    padding: var(--space-sm) var(--space-xs) var(--space-xs);
-    font-size: var(--font-size-xs);
-    color: var(--color-text-secondary);
+    padding: var(--space-2) var(--space-1) var(--space-1);
+    font-size: var(--text-xs);
+    color: var(--fg-muted);
     text-transform: uppercase;
     letter-spacing: 0.05em;
   }
@@ -236,14 +236,14 @@
   .keyboard-settings__row {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto auto;
-    gap: var(--space-xs) var(--space-sm);
+    gap: var(--space-1) var(--space-2);
     align-items: center;
-    padding: var(--space-xs);
-    border-bottom: 1px solid var(--color-border);
+    padding: var(--space-1);
+    border-bottom: 1px solid var(--line);
   }
 
   .keyboard-settings__row--recording {
-    background-color: var(--color-background);
+    background-color: var(--bg-canvas);
   }
 
   .keyboard-settings__name {
@@ -253,23 +253,23 @@
   }
 
   .keyboard-settings__note {
-    color: var(--color-text-secondary);
-    font-size: var(--font-size-xs);
+    color: var(--fg-muted);
+    font-size: var(--text-xs);
   }
 
   .keyboard-settings__chord {
     min-width: 150px;
     text-align: right;
-    font-size: var(--font-size-sm);
+    font-size: var(--text-md);
   }
 
   .keyboard-settings__chord kbd {
     padding: 1px 6px;
-    border: 1px solid var(--color-border);
+    border: 1px solid var(--line);
     border-radius: var(--radius-sm);
-    background-color: var(--color-background);
+    background-color: var(--bg-canvas);
     font-family: inherit;
-    font-size: var(--font-size-xs);
+    font-size: var(--text-xs);
     white-space: nowrap;
   }
 
@@ -278,37 +278,37 @@
   }
 
   .keyboard-settings__none {
-    color: var(--color-text-secondary);
+    color: var(--fg-muted);
     font-style: italic;
   }
 
   .keyboard-settings__recording,
   .keyboard-settings__changed {
-    color: var(--color-primary);
+    color: var(--accent);
   }
 
   .keyboard-settings__changed {
-    margin-left: var(--space-xs);
-    font-size: var(--font-size-xs);
+    margin-left: var(--space-1);
+    font-size: var(--text-xs);
   }
 
   .keyboard-settings__actions {
     display: flex;
-    gap: var(--space-xs);
+    gap: var(--space-1);
   }
 
   .keyboard-settings__refusal,
   .keyboard-settings__move {
     grid-column: 1 / -1;
     margin: 0;
-    font-size: var(--font-size-xs);
+    font-size: var(--text-xs);
   }
 
   .keyboard-settings__refusal {
-    color: var(--color-error);
+    color: var(--danger);
   }
 
   .keyboard-settings__move {
-    color: var(--color-warning);
+    color: var(--fg-warning);
   }
 </style>

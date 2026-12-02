@@ -101,7 +101,7 @@
   function readTerminalFont(): { family: string; size: number } {
     const styles = getComputedStyle(document.documentElement);
     const family = styles.getPropertyValue('--font-mono').trim();
-    const size = Number.parseFloat(styles.getPropertyValue('--font-size-sm'));
+    const size = Number.parseFloat(styles.getPropertyValue('--term-font-size'));
     return {
       family: family === '' ? 'monospace' : family,
       size: Number.isFinite(size) && size > 0 ? size : 14,
@@ -188,8 +188,8 @@
     flex: 1 1 auto;
     min-height: 0;
     overflow: hidden;
-    padding: var(--space-xs);
-    background-color: var(--color-background);
+    padding: var(--space-1);
+    background-color: var(--bg-canvas);
   }
 
   .terminal-pane__canvas {

@@ -41,6 +41,6 @@
 <style>
   .mcp-mark {
     flex: 0 0 auto;
-    color: var(--color-success);
+    color: var(--fg-success);
   }
 </style>

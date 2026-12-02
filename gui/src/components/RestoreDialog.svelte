@@ -115,13 +115,13 @@
   .restore-bulk-actions {
     display: flex;
     align-items: center;
-    gap: var(--space-sm);
+    gap: var(--space-2);
   }
 
   .restore-selection-count {
     margin-left: auto;
-    color: var(--color-text-secondary);
-    font-size: var(--font-size-sm);
+    color: var(--fg-muted);
+    font-size: var(--text-md);
   }
 
   .restore-candidate-list {
@@ -130,14 +130,14 @@
     padding: 0;
     display: flex;
     flex-direction: column;
-    gap: var(--space-xs);
+    gap: var(--space-1);
     max-height: 320px;
     overflow-y: auto;
   }
 
   .restore-row {
-    padding: var(--space-xs) var(--space-sm);
-    border: 1px solid var(--color-border);
+    padding: var(--space-1) var(--space-2);
+    border: 1px solid var(--line);
     border-radius: var(--radius-sm);
   }
 
@@ -146,7 +146,7 @@
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto;
     align-items: center;
-    gap: 2px var(--space-sm);
+    gap: 2px var(--space-2);
   }
 
   .restore-row__name {
@@ -157,20 +157,20 @@
   }
 
   .restore-row__chip {
-    padding: 0 var(--space-xs);
-    border: 1px solid var(--color-border);
+    padding: 0 var(--space-1);
+    border: 1px solid var(--line);
     border-radius: var(--radius-sm);
-    font-size: var(--font-size-xs);
+    font-size: var(--text-xs);
     white-space: nowrap;
   }
 
   .restore-row__meta {
     grid-column: 2 / 4;
     display: flex;
-    gap: var(--space-sm);
+    gap: var(--space-2);
     min-width: 0;
-    color: var(--color-text-secondary);
-    font-size: var(--font-size-xs);
+    color: var(--fg-muted);
+    font-size: var(--text-xs);
     white-space: nowrap;
   }
 
@@ -201,7 +201,7 @@
 
   .restore-note {
     margin: 0;
-    color: var(--color-text-secondary);
-    font-size: var(--font-size-xs);
+    color: var(--fg-muted);
+    font-size: var(--text-xs);
   }
 </style>

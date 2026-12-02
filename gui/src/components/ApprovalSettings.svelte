@@ -119,14 +119,14 @@
   .approval-settings {
     display: flex;
     flex-direction: column;
-    gap: var(--space-sm);
+    gap: var(--space-2);
     overflow-y: auto;
   }
 
   .approval-settings__description {
     margin: 0;
     color: var(--fg-muted);
-    font-size: var(--font-size-sm);
+    font-size: var(--text-md);
   }
 
   /* Why the section cannot be changed: told above it, as information rather than a fault. */
@@ -141,7 +141,7 @@
     border-radius: var(--radius-sm);
     background-color: var(--bg-raised);
     color: var(--fg-default);
-    font-size: var(--font-size-sm);
+    font-size: var(--text-md);
   }
 
   .approval-settings__notice :global(.icon) {
@@ -151,16 +151,16 @@
 
   .approval-settings__failure {
     margin: 0;
-    padding: var(--space-xs) var(--space-sm);
+    padding: var(--space-1) var(--space-2);
     border-radius: var(--radius-sm);
     background-color: var(--bg-canvas);
     border: 1px solid var(--st-approval);
     color: var(--st-approval);
-    font-size: var(--font-size-sm);
+    font-size: var(--text-md);
   }
 
   .approval-settings__group-head {
-    font-size: var(--font-size-xs);
+    font-size: var(--text-xs);
     color: var(--fg-muted);
     text-transform: uppercase;
     letter-spacing: 0.05em;
@@ -176,8 +176,8 @@
   .approval-settings__row {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
-    gap: var(--space-xs) var(--space-sm);
-    padding: var(--space-sm);
+    gap: var(--space-1) var(--space-2);
+    padding: var(--space-2);
     border-bottom: 1px solid var(--line);
     align-items: center;
   }
@@ -189,14 +189,14 @@
   .approval-settings__name {
     display: flex;
     align-items: baseline;
-    gap: var(--space-xs);
+    gap: var(--space-1);
     flex-wrap: wrap;
     min-width: 0;
   }
 
   .approval-settings__id {
     font-family: var(--font-mono);
-    font-size: var(--font-size-xs);
+    font-size: var(--text-xs);
     color: var(--fg-muted);
   }
 
@@ -209,13 +209,13 @@
 
   .approval-settings__what {
     grid-column: 1;
-    font-size: var(--font-size-sm);
+    font-size: var(--text-md);
     color: var(--fg-muted);
   }
 
   .approval-settings__risk {
     grid-column: 1;
-    font-size: var(--font-size-sm);
+    font-size: var(--text-md);
     color: var(--fg-muted);
   }
 

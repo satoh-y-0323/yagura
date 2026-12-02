@@ -46,12 +46,12 @@
 
 <style>
   .guidance-copy__label {
-    color: var(--color-text-secondary);
+    color: var(--fg-muted);
   }
 
   .guidance-copy {
     display: flex;
-    gap: var(--space-sm);
+    gap: var(--space-2);
     align-items: stretch;
   }
 
@@ -63,8 +63,8 @@
     box-sizing: border-box;
     display: flex;
     align-items: center;
-    padding: 0 var(--space-sm);
-    border: 1px solid var(--color-border);
+    padding: 0 var(--space-2);
+    border: 1px solid var(--line);
     border-radius: var(--radius-sm);
     font-family: var(--font-mono);
     overflow-wrap: anywhere;

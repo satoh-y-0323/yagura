@@ -94,21 +94,21 @@
 
 <style>
   .window-menu__label {
-    font-size: var(--font-size-xs);
+    font-size: var(--text-xs);
     font-weight: 600;
     letter-spacing: 0.05em;
     text-transform: uppercase;
-    color: var(--color-text-secondary);
-    padding: 0 var(--space-sm);
+    color: var(--fg-muted);
+    padding: 0 var(--space-2);
   }
 
   .window-menu__theme-item {
-    padding: var(--space-xs) var(--space-sm);
+    padding: var(--space-1) var(--space-2);
   }
 
   .window-menu__theme-label {
-    color: var(--color-text-primary);
-    font-size: var(--font-size-sm);
+    color: var(--fg-default);
+    font-size: var(--text-md);
   }
 
   .window-theme-select {

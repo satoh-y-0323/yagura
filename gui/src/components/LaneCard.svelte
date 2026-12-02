@@ -214,7 +214,7 @@
     border-left: 3px solid var(--lane-card-tone);
     border-radius: var(--radius-md);
     background-color: var(--bg-raised);
-    box-shadow: var(--shadow-md);
+    box-shadow: var(--shadow-card);
     color: var(--fg-default);
   }
 

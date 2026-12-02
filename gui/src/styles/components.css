@@ -123,7 +123,7 @@ button[aria-disabled='true']:not([role^='menuitem']),
 
 .dialog-message {
   margin: 0;
-  font-size: var(--font-size-base);
+  font-size: var(--text-lg);
   color: var(--fg-muted);
 }
 
@@ -247,7 +247,7 @@ select[aria-disabled='true'] {
 .window-menu__theme-item {
   display: flex;
   align-items: center;
-  gap: var(--space-sm);
+  gap: var(--space-2);
 }
 
 /* A ghost icon button of a window header (WindowControls.svelte): no frame
@@ -279,7 +279,7 @@ select[aria-disabled='true'] {
   border: none;
   background: none;
   cursor: pointer;
-  font-size: var(--font-size-sm);
+  font-size: var(--text-md);
   color: currentColor;
 }
 

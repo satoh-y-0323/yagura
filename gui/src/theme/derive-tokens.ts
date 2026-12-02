@@ -145,6 +145,9 @@ export function deriveTokens(palette: Palette): DerivedTokens {
     '--on-accent': toHex(readableOn(primary)),
     '--danger': toHex(error),
     '--on-danger': toHex(readableOn(error)),
+    // Marks that are not a window status read these, not `--st-*`, even where the value matches.
+    '--fg-warning': toHex(warning),
+    '--fg-success': toHex(success),
     '--backdrop': light ? 'rgb(20 20 24 / 0.32)' : 'rgb(0 0 0 / 0.55)',
     '--shadow-popover': `0 8px 24px rgb(0 0 0 / ${light ? '0.12' : '0.40'})`,
     '--shadow-dialog': `0 20px 48px rgb(0 0 0 / ${light ? '0.18' : '0.50'})`,

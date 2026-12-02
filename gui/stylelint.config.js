@@ -5,23 +5,34 @@ const COLOR_RULES = {
   'function-disallowed-list': ['rgb', 'rgba', 'hsl', 'hsla'],
 };
 
-// Files that still break a rule. Each leaves this list in the unit that rewrites it.
-const MIGRATING = [];
+const FOCUS_RING = { outline: ['none', '0'] };
+
+// Components read the semantic and scale tokens only: never a palette key
+// (`--color-*`), nor a step the design system has replaced.
+const RETIRED_TOKENS = [
+  /var\(\s*--color-/,
+  /var\(\s*--space-(xs|sm|md)\s*[,)]/,
+  /var\(\s*--font-size-/,
+  /var\(\s*--shadow-md\s*[,)]/,
+];
 
 export default {
   overrides: [
     { files: ['**/*.svelte'], customSyntax: 'postcss-html' },
-    // The palette is where color values live.
+    // The palette is where color values and the tokens themselves live.
     {
       files: ['src/styles/tokens.css'],
-      rules: Object.fromEntries(Object.keys(COLOR_RULES).map((name) => [name, null])),
+      rules: {
+        ...Object.fromEntries(Object.keys(COLOR_RULES).map((name) => [name, null])),
+        'declaration-property-value-disallowed-list': FOCUS_RING,
+      },
     },
   ],
-  ignoreFiles: MIGRATING,
   rules: {
     ...COLOR_RULES,
     'declaration-property-value-disallowed-list': {
-      outline: ['none', '0'],
+      ...FOCUS_RING,
+      '/.*/': RETIRED_TOKENS,
     },
   },
 };

@@ -233,7 +233,7 @@
   .roles-editor__note {
     flex: 1 1 100%;
     font-size: var(--text-xs);
-    color: var(--color-warning);
+    color: var(--fg-warning);
     overflow-wrap: anywhere;
   }
 

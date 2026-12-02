@@ -5153,10 +5153,10 @@
   :global(body) {
     height: 100%;
     margin: 0;
-    background-color: var(--color-background);
-    color: var(--color-text-primary);
+    background-color: var(--bg-canvas);
+    color: var(--fg-default);
     font-family: var(--font-family-base);
-    font-size: var(--font-size-base);
+    font-size: var(--text-lg);
     line-height: var(--line-height-base);
   }
 
@@ -5208,8 +5208,8 @@
      wider than the hairline it draws. */
   .sidebar-resize {
     flex: 0 0 5px;
-    border-left: 1px solid var(--color-border);
-    background-color: var(--color-surface);
+    border-left: 1px solid var(--line);
+    background-color: var(--bg-raised);
     cursor: ew-resize;
     touch-action: none;
   }

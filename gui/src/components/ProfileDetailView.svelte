@@ -361,10 +361,10 @@
   .profile-detail {
     grid-column: 1 / -1;
     display: grid;
-    gap: var(--space-sm);
-    margin-top: var(--space-xs);
-    padding-top: var(--space-sm);
-    border-top: 1px dashed var(--color-border);
+    gap: var(--space-2);
+    margin-top: var(--space-1);
+    padding-top: var(--space-2);
+    border-top: 1px dashed var(--line);
     min-width: 0;
   }
 
@@ -378,7 +378,7 @@
     border-radius: var(--radius-sm);
     background-color: var(--bg-raised);
     color: var(--fg-default);
-    font-size: var(--font-size-sm);
+    font-size: var(--text-md);
   }
 
   .profile-detail__notice :global(.icon) {
@@ -392,68 +392,68 @@
 
   .profile-detail__section {
     display: grid;
-    gap: var(--space-xs);
+    gap: var(--space-1);
     min-width: 0;
   }
 
   .profile-detail__heading {
     margin: 0;
     display: flex;
-    gap: var(--space-sm);
+    gap: var(--space-2);
     align-items: center;
     flex-wrap: wrap;
-    font-size: var(--font-size-xs);
+    font-size: var(--text-xs);
     font-weight: 600;
     letter-spacing: 0.06em;
     text-transform: uppercase;
-    color: var(--color-text-secondary);
+    color: var(--fg-muted);
   }
 
   .profile-detail__chip {
-    font-size: var(--font-size-xs);
+    font-size: var(--text-xs);
     font-weight: 400;
     letter-spacing: 0;
     text-transform: none;
-    padding: 0 var(--space-xs);
+    padding: 0 var(--space-1);
     border-radius: var(--radius-sm);
-    background-color: var(--color-surface);
-    color: var(--color-text-secondary);
+    background-color: var(--bg-raised);
+    color: var(--fg-muted);
   }
 
   .profile-detail__chip--changed {
     font-weight: 600;
-    background-color: var(--color-border);
-    color: var(--color-primary);
+    background-color: var(--line);
+    color: var(--accent);
   }
 
   .profile-detail__link {
     font: inherit;
-    font-size: var(--font-size-xs);
+    font-size: var(--text-xs);
     letter-spacing: 0;
     text-transform: none;
     background: none;
     border: none;
     padding: 0;
-    color: var(--color-primary);
+    color: var(--accent);
     cursor: pointer;
   }
 
   .profile-detail__args {
     display: grid;
-    gap: var(--space-xs);
+    gap: var(--space-1);
   }
 
   .profile-detail__arg {
     display: flex;
-    gap: var(--space-xs);
+    gap: var(--space-1);
     align-items: center;
   }
 
   .profile-detail__index {
     width: 1.4rem;
     text-align: right;
-    font-size: var(--font-size-xs);
-    color: var(--color-text-secondary);
+    font-size: var(--text-xs);
+    color: var(--fg-muted);
     font-variant-numeric: tabular-nums;
   }
 
@@ -461,12 +461,12 @@
     flex: 1;
     min-width: 0;
     font-family: var(--font-mono);
-    font-size: var(--font-size-sm);
-    background-color: var(--color-surface);
-    color: var(--color-text-primary);
-    border: 1px solid var(--color-border);
+    font-size: var(--text-md);
+    background-color: var(--bg-raised);
+    color: var(--fg-default);
+    border: 1px solid var(--line);
     border-radius: var(--radius-sm);
-    padding: 2px var(--space-xs);
+    padding: 2px var(--space-1);
   }
 
   .profile-detail__input[readonly] {
@@ -480,35 +480,35 @@
     font: inherit;
     background: none;
     border: none;
-    color: var(--color-text-secondary);
+    color: var(--fg-muted);
     cursor: pointer;
-    padding: 0 var(--space-xs);
+    padding: 0 var(--space-1);
   }
 
   .profile-detail__actions {
     display: flex;
-    gap: var(--space-sm);
+    gap: var(--space-2);
     align-items: center;
     flex-wrap: wrap;
   }
 
   .profile-detail__why {
-    font-size: var(--font-size-xs);
+    font-size: var(--text-xs);
     color: var(--fg-muted);
   }
 
   .profile-detail__values {
     display: grid;
     grid-template-columns: minmax(6rem, auto) minmax(0, 1fr) auto;
-    gap: 2px var(--space-sm);
+    gap: 2px var(--space-2);
     align-items: baseline;
-    font-size: var(--font-size-sm);
+    font-size: var(--text-md);
   }
 
   .profile-detail__key {
     font-family: var(--font-mono);
-    font-size: var(--font-size-xs);
-    color: var(--color-text-secondary);
+    font-size: var(--text-xs);
+    color: var(--fg-muted);
   }
 
   .profile-detail__value {
@@ -519,20 +519,20 @@
 
   .profile-detail__value--dim,
   .profile-detail__hint {
-    color: var(--color-text-secondary);
+    color: var(--fg-muted);
   }
 
   .profile-detail__hint {
     margin: 0;
-    font-size: var(--font-size-xs);
+    font-size: var(--text-xs);
   }
 
   .profile-detail__failure {
     margin: 0;
-    padding: var(--space-xs) var(--space-sm);
+    padding: var(--space-1) var(--space-2);
     border-radius: var(--radius-sm);
-    border: 1px solid var(--color-warning);
-    color: var(--color-warning);
-    font-size: var(--font-size-sm);
+    border: 1px solid var(--fg-warning);
+    color: var(--fg-warning);
+    font-size: var(--text-md);
   }
 </style>

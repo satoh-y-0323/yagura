@@ -44,6 +44,6 @@
 <style>
   .status-report-mark {
     flex: 0 0 auto;
-    color: var(--color-warning);
+    color: var(--fg-warning);
   }
 </style>

@@ -211,24 +211,24 @@
   .profile-settings {
     display: flex;
     flex-direction: column;
-    gap: var(--space-sm);
+    gap: var(--space-2);
     overflow-y: auto;
   }
 
   .profile-settings__description {
     margin: 0;
     color: var(--fg-muted);
-    font-size: var(--font-size-sm);
+    font-size: var(--text-md);
   }
 
   .profile-settings__failure {
     margin: 0;
-    padding: var(--space-xs) var(--space-sm);
+    padding: var(--space-1) var(--space-2);
     border-radius: var(--radius-sm);
     background-color: var(--bg-canvas);
     border: 1px solid var(--st-approval);
     color: var(--st-approval);
-    font-size: var(--font-size-sm);
+    font-size: var(--text-md);
   }
 
   .profile-settings__list {
@@ -241,8 +241,8 @@
   .profile-settings__row {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
-    gap: var(--space-xs) var(--space-sm);
-    padding: var(--space-sm);
+    gap: var(--space-1) var(--space-2);
+    padding: var(--space-2);
     border-bottom: 1px solid var(--line);
     align-items: center;
   }
@@ -260,21 +260,21 @@
   .profile-settings__name {
     display: flex;
     align-items: baseline;
-    gap: var(--space-xs);
+    gap: var(--space-1);
     flex-wrap: wrap;
     min-width: 0;
   }
 
   .profile-settings__id {
     font-family: var(--font-mono);
-    font-size: var(--font-size-xs);
+    font-size: var(--text-xs);
     color: var(--fg-muted);
   }
 
   .profile-settings__badge {
-    font-size: var(--font-size-xs);
+    font-size: var(--text-xs);
     font-weight: 600;
-    padding: 0 var(--space-xs);
+    padding: 0 var(--space-1);
     border-radius: var(--radius-sm);
     background-color: var(--line);
     color: var(--fg-muted);
@@ -282,9 +282,9 @@
 
   /* Told in words, so the mark does not rest on its colour. */
   .profile-settings__unsaved {
-    font-size: var(--font-size-xs);
+    font-size: var(--text-xs);
     font-weight: 600;
-    padding: 0 var(--space-xs);
+    padding: 0 var(--space-1);
     border: var(--line-width) solid currentColor;
     border-radius: var(--radius-sm);
     color: var(--st-approval);
@@ -294,13 +294,13 @@
     grid-column: 2;
     grid-row: 1 / span 3;
     display: flex;
-    gap: var(--space-sm);
+    gap: var(--space-2);
     align-items: center;
   }
 
   .profile-settings__details {
     font: inherit;
-    font-size: var(--font-size-sm);
+    font-size: var(--text-md);
     background: none;
     border: none;
     padding: 0;
@@ -309,21 +309,21 @@
   }
 
   .profile-settings__saving {
-    font-size: var(--font-size-xs);
+    font-size: var(--text-xs);
     color: var(--fg-muted);
   }
 
   .profile-settings__command {
     grid-column: 1;
     font-family: var(--font-mono);
-    font-size: var(--font-size-sm);
+    font-size: var(--text-md);
     color: var(--fg-muted);
     overflow-wrap: anywhere;
   }
 
   .profile-settings__status {
     grid-column: 1;
-    font-size: var(--font-size-sm);
+    font-size: var(--text-md);
   }
 
   .profile-settings__status-ok {
@@ -338,24 +338,24 @@
     grid-column: 1 / -1;
     display: flex;
     flex-direction: column;
-    gap: var(--space-xs);
-    padding: var(--space-sm);
+    gap: var(--space-1);
+    padding: var(--space-2);
     border-radius: var(--radius-sm);
     background-color: var(--bg-canvas);
     border: 1px solid var(--st-approval);
-    font-size: var(--font-size-sm);
+    font-size: var(--text-md);
   }
 
   .profile-settings__limits {
     grid-column: 1 / -1;
     display: flex;
     flex-direction: column;
-    gap: var(--space-xs);
-    padding: var(--space-sm);
+    gap: var(--space-1);
+    padding: var(--space-2);
     border-radius: var(--radius-sm);
     background-color: var(--bg-canvas);
     border: 1px solid var(--line);
-    font-size: var(--font-size-sm);
+    font-size: var(--text-md);
   }
 
   .profile-settings__limits-text {
@@ -365,7 +365,7 @@
 
   .profile-settings__limits-sub {
     color: var(--fg-muted);
-    font-size: var(--font-size-xs);
+    font-size: var(--text-xs);
   }
 
   .profile-settings__limits-list {
@@ -382,11 +382,11 @@
   .profile-settings__roles {
     grid-column: 1 / -1;
     margin: 0;
-    padding: var(--space-xs) var(--space-sm);
+    padding: var(--space-1) var(--space-2);
     border-radius: var(--radius-sm);
     background-color: var(--bg-canvas);
     border: 1px solid var(--st-approval);
     color: var(--st-approval);
-    font-size: var(--font-size-sm);
+    font-size: var(--text-md);
   }
 </style>

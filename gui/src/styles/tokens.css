@@ -4,10 +4,7 @@
    selected palette to the root element before the app mounts, and the theme store
    keeps it current afterwards. */
 :root {
-  /* Spacing: the xs/sm/md steps stay only until the floating panels are removed */
-  --space-xs: 0.25rem;
-  --space-sm: 0.5rem;
-  --space-md: 1rem;
+  /* Spacing */
   --space-0_5: 2px;
   --space-1: 4px;
   --space-1_5: 6px;
@@ -40,14 +37,7 @@
   --weight-regular: 400;
   --weight-medium: 500;
   --weight-semibold: 600;
-  --font-size-base: 16px;
-  --font-size-xs: 12px;
-  --font-size-sm: 14px;
-  --font-size-md: 16px;
   --line-height-base: 1.5;
-
-  /* Shadows */
-  --shadow-md: 0 4px 6px rgba(0, 0, 0, 0.1);
 
   /* Radii: smaller the deeper they nest */
   --radius-xs: 3px;
@@ -98,6 +88,7 @@
 
   /* Non-palette values: not part of the theme contract */
   --shadow-modal: 0 4px 12px rgba(0, 0, 0, 0.3);
+  --shadow-card: 0 4px 6px rgba(0, 0, 0, 0.1);
 }
 
 ::selection {

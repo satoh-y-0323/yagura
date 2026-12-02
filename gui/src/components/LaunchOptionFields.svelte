@@ -92,8 +92,8 @@
   }
 
   .launch-option-limit {
-    font-size: var(--font-size-xs);
-    color: var(--color-text-secondary);
+    font-size: var(--text-xs);
+    color: var(--fg-muted);
     overflow-wrap: anywhere;
   }
 </style>

@@ -568,9 +568,9 @@
 
   .plan-board__title {
     margin: 0;
-    font-size: var(--font-size-sm);
+    font-size: var(--text-md);
     font-weight: 600;
-    color: var(--color-text-primary);
+    color: var(--fg-default);
     overflow-wrap: anywhere;
   }
 
@@ -583,46 +583,46 @@
 
   .plan-board__banner {
     margin: 0;
-    padding: var(--space-xs) var(--space-sm);
+    padding: var(--space-1) var(--space-2);
     border-radius: var(--radius-sm);
     background-color: var(--st-approval-tint);
     color: var(--fg-default);
-    font-size: var(--font-size-sm);
+    font-size: var(--text-md);
   }
 
   .plan-board__review {
     margin: 0;
-    padding: var(--space-xs) var(--space-sm);
+    padding: var(--space-1) var(--space-2);
     border-radius: var(--radius-sm);
-    border-left: 3px solid var(--color-border);
-    background-color: var(--color-surface);
+    border-left: 3px solid var(--line);
+    background-color: var(--bg-raised);
     display: flex;
     flex-direction: column;
-    gap: var(--space-xs);
-    font-size: var(--font-size-sm);
+    gap: var(--space-1);
+    font-size: var(--text-md);
   }
 
   .plan-board__review[data-tone='pending'] {
-    border-left-color: var(--color-warning);
+    border-left-color: var(--fg-warning);
   }
 
   .plan-board__review[data-tone='approved'] {
-    border-left-color: var(--color-success);
+    border-left-color: var(--fg-success);
   }
 
   .plan-board__review[data-tone='changed'] {
-    border-left-color: var(--color-primary);
+    border-left-color: var(--accent);
   }
 
   .plan-board__review-title {
     margin: 0;
     font-weight: 600;
-    color: var(--color-text-primary);
+    color: var(--fg-default);
   }
 
   .plan-board__review-detail {
     margin: 0;
-    color: var(--color-text-secondary);
+    color: var(--fg-muted);
   }
 
   .plan-board__review-hint {
@@ -633,43 +633,43 @@
   .plan-board__owner {
     display: flex;
     flex-wrap: wrap;
-    gap: var(--space-xs);
+    gap: var(--space-1);
     align-items: center;
-    font-size: var(--font-size-sm);
+    font-size: var(--text-md);
   }
 
   .plan-board__owner-label {
-    color: var(--color-text-secondary);
+    color: var(--fg-muted);
   }
 
   .plan-board__candidate {
-    padding: 2px var(--space-sm);
-    border: 1px solid var(--color-border);
+    padding: 2px var(--space-2);
+    border: 1px solid var(--line);
     border-radius: var(--radius-sm);
-    background-color: var(--color-surface);
-    color: var(--color-text-primary);
+    background-color: var(--bg-raised);
+    color: var(--fg-default);
     cursor: pointer;
   }
 
   .plan-board__candidate[aria-pressed='true'] {
-    border-color: var(--color-primary);
-    color: var(--color-primary);
+    border-color: var(--accent);
+    color: var(--accent);
   }
 
   .plan-board__refused {
     margin: 0;
-    color: var(--color-error);
-    font-size: var(--font-size-sm);
+    color: var(--danger);
+    font-size: var(--text-md);
   }
 
   .plan-board__muted {
-    color: var(--color-text-secondary);
+    color: var(--fg-muted);
   }
 
   .plan-board__columns {
     flex: 1 1 auto;
     display: flex;
-    gap: var(--space-sm);
+    gap: var(--space-2);
     overflow: auto;
     min-height: 0;
   }
@@ -678,13 +678,13 @@
     flex: 0 0 240px;
     display: flex;
     flex-direction: column;
-    gap: var(--space-xs);
+    gap: var(--space-1);
   }
 
   .plan-board__wave {
     margin: 0;
-    font-size: var(--font-size-xs);
-    color: var(--color-text-secondary);
+    font-size: var(--text-xs);
+    color: var(--fg-muted);
   }
 
   .plan-board__cards {
@@ -693,22 +693,22 @@
     padding: 0;
     display: flex;
     flex-direction: column;
-    gap: var(--space-xs);
+    gap: var(--space-1);
   }
 
   .plan-card {
     display: flex;
     flex-direction: column;
-    gap: var(--space-xs);
-    padding: var(--space-sm);
-    border: 1px solid var(--color-border);
+    gap: var(--space-1);
+    padding: var(--space-2);
+    border: 1px solid var(--line);
     border-radius: var(--radius-sm);
-    background-color: var(--color-background);
-    font-size: var(--font-size-sm);
+    background-color: var(--bg-canvas);
+    font-size: var(--text-md);
   }
 
   .plan-card[data-unassigned='true'] {
-    border-left: 3px solid var(--color-warning);
+    border-left: 3px solid var(--fg-warning);
   }
 
   .plan-card[data-review-mark] {
@@ -717,42 +717,42 @@
 
   .plan-card__mark {
     align-self: flex-start;
-    padding: 0 var(--space-xs);
+    padding: 0 var(--space-1);
     border-radius: var(--radius-sm);
     background-color: var(--st-approval-tint);
     color: var(--fg-default);
     box-shadow: inset 0 0 0 var(--line-width) var(--st-approval);
-    font-size: var(--font-size-xs);
+    font-size: var(--text-xs);
     font-weight: 600;
   }
 
   .plan-card__head {
     display: flex;
-    gap: var(--space-xs);
+    gap: var(--space-1);
     align-items: baseline;
     justify-content: space-between;
   }
 
   .plan-card__title {
     font-weight: 600;
-    color: var(--color-text-primary);
+    color: var(--fg-default);
   }
 
   .plan-card__role,
   .plan-card__source {
-    font-size: var(--font-size-xs);
-    color: var(--color-text-secondary);
+    font-size: var(--text-xs);
+    color: var(--fg-muted);
   }
 
   .plan-card__assignment {
     display: flex;
-    gap: var(--space-xs);
+    gap: var(--space-1);
     justify-content: space-between;
   }
 
   .plan-card__refusal {
-    font-size: var(--font-size-xs);
-    color: var(--color-warning);
+    font-size: var(--text-xs);
+    color: var(--fg-warning);
     overflow-wrap: anywhere;
   }
 
@@ -788,8 +788,8 @@
   .plan-card__writes,
   .plan-card__depends {
     font-family: var(--font-mono);
-    font-size: var(--font-size-xs);
-    color: var(--color-text-secondary);
+    font-size: var(--text-xs);
+    color: var(--fg-muted);
     overflow-wrap: anywhere;
   }
 
@@ -797,47 +797,47 @@
     display: flex;
     flex-direction: column;
     gap: 2px;
-    padding-left: var(--space-xs);
-    border-left: 3px solid var(--color-border);
+    padding-left: var(--space-1);
+    border-left: 3px solid var(--line);
   }
 
   .plan-card__report[data-outcome='succeeded'] {
-    border-left-color: var(--color-success);
+    border-left-color: var(--fg-success);
   }
 
   .plan-card__report[data-outcome='failed'] {
-    border-left-color: var(--color-error);
+    border-left-color: var(--danger);
   }
 
   .plan-card__outcome {
-    font-size: var(--font-size-xs);
+    font-size: var(--text-xs);
     font-weight: 600;
-    color: var(--color-text-secondary);
+    color: var(--fg-muted);
   }
 
   .plan-card__summary {
     margin: 0;
-    color: var(--color-text-primary);
+    color: var(--fg-default);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
   }
 
   .plan-card__path {
     font-family: var(--font-mono);
-    font-size: var(--font-size-xs);
-    color: var(--color-text-secondary);
+    font-size: var(--text-xs);
+    color: var(--fg-muted);
     overflow-wrap: anywhere;
   }
 
   .plan-card__editor {
     display: flex;
     flex-direction: column;
-    gap: var(--space-xs);
+    gap: var(--space-1);
   }
 
   .plan-card__actions {
     display: flex;
-    gap: var(--space-xs);
+    gap: var(--space-1);
   }
 
   /* Icon-only so the three actions always fit one row and a card keeps
@@ -846,7 +846,7 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    padding: var(--space-xs) var(--space-sm);
+    padding: var(--space-1) var(--space-2);
   }
 
   :global(.btn.plan-card__icon-button) svg {

@@ -200,14 +200,14 @@
   .ticket-board {
     display: flex;
     flex-direction: column;
-    gap: var(--space-sm);
+    gap: var(--space-2);
     min-height: 0;
     flex: 1 1 auto;
   }
 
   .ticket-board__picker {
     display: flex;
-    gap: var(--space-sm);
+    gap: var(--space-2);
     align-items: center;
   }
 
@@ -222,24 +222,24 @@
   .ticket-board__note,
   .ticket-board__more {
     margin: 0;
-    font-size: var(--font-size-xs);
-    color: var(--color-text-secondary);
+    font-size: var(--text-xs);
+    color: var(--fg-muted);
   }
 
   .ticket-board__problem {
     margin: 0;
-    padding: var(--space-xs) var(--space-sm);
+    padding: var(--space-1) var(--space-2);
     border-radius: var(--radius-sm);
     background-color: var(--st-approval-tint);
     color: var(--fg-default);
-    font-size: var(--font-size-sm);
+    font-size: var(--text-md);
     overflow-wrap: anywhere;
   }
 
   .ticket-board__columns {
     flex: 1 1 auto;
     display: flex;
-    gap: var(--space-sm);
+    gap: var(--space-2);
     overflow: auto;
     min-height: 0;
   }
@@ -248,7 +248,7 @@
     flex: 0 0 200px;
     display: flex;
     flex-direction: column;
-    gap: var(--space-xs);
+    gap: var(--space-1);
   }
 
   .ticket-board__state {
@@ -256,18 +256,18 @@
     display: flex;
     align-items: center;
     justify-content: flex-start;
-    gap: var(--space-xs);
-    font-size: var(--font-size-xs);
+    gap: var(--space-1);
+    font-size: var(--text-xs);
     font-weight: 600;
-    color: var(--color-text-secondary);
+    color: var(--fg-muted);
     overflow-wrap: anywhere;
   }
 
   .ticket-board__count {
-    padding: 0 var(--space-xs);
+    padding: 0 var(--space-1);
     border-radius: var(--radius-sm);
-    background-color: var(--color-surface);
-    border: 1px solid var(--color-border);
+    background-color: var(--bg-raised);
+    border: 1px solid var(--line);
     font-weight: 400;
     font-variant-numeric: tabular-nums;
   }
@@ -278,45 +278,45 @@
     padding: 0;
     display: flex;
     flex-direction: column;
-    gap: var(--space-xs);
+    gap: var(--space-1);
   }
 
   .ticket-card {
     display: flex;
     flex-direction: column;
-    gap: var(--space-xs);
+    gap: var(--space-1);
     width: 100%;
-    padding: var(--space-sm);
-    border: 1px solid var(--color-border);
+    padding: var(--space-2);
+    border: 1px solid var(--line);
     border-radius: var(--radius-sm);
-    background-color: var(--color-background);
+    background-color: var(--bg-canvas);
     color: inherit;
     font: inherit;
-    font-size: var(--font-size-sm);
+    font-size: var(--text-md);
     text-align: left;
     cursor: pointer;
   }
 
   .ticket-card:hover {
-    border-color: var(--color-text-secondary);
+    border-color: var(--fg-muted);
   }
 
   .ticket-card__head {
     display: flex;
-    gap: var(--space-xs);
+    gap: var(--space-1);
     align-items: baseline;
   }
 
   .ticket-card__number {
     flex: 0 0 auto;
     font-family: var(--font-mono);
-    font-size: var(--font-size-xs);
-    color: var(--color-text-secondary);
+    font-size: var(--text-xs);
+    color: var(--fg-muted);
   }
 
   .ticket-card__title {
     font-weight: 600;
-    color: var(--color-text-primary);
+    color: var(--fg-default);
     overflow-wrap: anywhere;
   }
 
@@ -330,22 +330,22 @@
     overflow: hidden;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
-    font-size: var(--font-size-xs);
-    color: var(--color-text-secondary);
+    font-size: var(--text-xs);
+    color: var(--fg-muted);
   }
 
   .ticket-card__field-name {
     font-weight: 600;
-    color: var(--color-text-primary);
+    color: var(--fg-default);
   }
 
   .ticket-card__meta {
     display: flex;
     flex-wrap: wrap;
-    gap: var(--space-xs);
+    gap: var(--space-1);
     align-items: center;
-    font-size: var(--font-size-xs);
-    color: var(--color-text-secondary);
+    font-size: var(--text-xs);
+    color: var(--fg-muted);
   }
 
   .ticket-board__empty {
@@ -380,8 +380,8 @@
   }
 
   .ticket-card__chip {
-    padding: 0 var(--space-xs);
-    border: 1px solid var(--color-border);
+    padding: 0 var(--space-1);
+    border: 1px solid var(--line);
     border-radius: var(--radius-sm);
   }
 </style>

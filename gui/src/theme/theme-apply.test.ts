@@ -45,6 +45,8 @@ const DERIVED_REQUIRED = [
   '--on-accent',
   '--danger',
   '--on-danger',
+  '--fg-warning',
+  '--fg-success',
   '--st-approval',
   '--st-input',
   '--st-running',
