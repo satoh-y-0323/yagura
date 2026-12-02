@@ -90,6 +90,14 @@ may never reach RustSec. So the script also
   GitHub has reviewed an advisory, the reviewed ranges are used instead of the repository's own,
   which can be looser.
 
+A repository's own range can stay open after its fix. When the range has no upper bound (only `>=`
+or `>`) and the advisory names exactly one patched version, a locked version at or above it is not
+counted as vulnerable, and one line says so (`patched at <version>; range says vulnerable`). A
+patched version that spans several release lines, is missing, empty or unreadable, and a range with
+an upper bound, are decided by the range alone. Whether to replace the repository's ranges with the
+reviewed copy's is also decided by the range alone, so a reviewed copy that says the fix is incomplete
+still applies. This is how the check reads an advisory, not a list of accepted ones (see section 4).
+
 A repository that answers 404 (moved or private) is counted in the `advisories:` line and does not
 fail the check.
 

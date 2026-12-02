@@ -296,15 +296,20 @@ def osv_none(count):
 
 
 def advisory(ghsa, severity, *vulns, withdrawn=None):
+    """Each vuln is (ecosystem, name, range) or (ecosystem, name, range, patched_versions)."""
+
+    def vulnerability(eco, name, rng, *patched):
+        entry = {"package": {"ecosystem": eco, "name": name}, "vulnerable_version_range": rng}
+        if patched:
+            entry["patched_versions"] = patched[0]
+        return entry
+
     return {
         "ghsa_id": ghsa,
         "severity": severity,
         "summary": f"summary of {ghsa}",
         "withdrawn_at": withdrawn,
-        "vulnerabilities": [
-            {"package": {"ecosystem": eco, "name": name}, "vulnerable_version_range": rng}
-            for eco, name, rng in vulns
-        ],
+        "vulnerabilities": [vulnerability(*v) for v in vulns],
     }
 
 
@@ -498,6 +503,86 @@ def test_a_withdrawn_advisory_is_ignored():
     )
     cargo = inventory(("tauri", "2.11.5", "https://github.com/tauri-apps/tauri"))
     assert audit_only("cargo", fetch, cargo=cargo) == 0
+
+
+# A repository advisory may name the version that fixed it while its range has no upper
+# bound; shaped after flatted's published advisory, whose global copy does not exist.
+FLATTED_GHSA = "GHSA-2pmx-fqfh-7m9p"
+FLATTED_GLOBAL_URL = f"{GITHUB}/advisories/{FLATTED_GHSA}"
+
+
+def flatted_fetch(rng, patched, *more_pages):
+    pages = {
+        repo_url("webreflection", "flatted"): [
+            advisory(FLATTED_GHSA, "high", ("npm", "flatted", rng, *patched))
+        ]
+    }
+    for extra in more_pages:
+        pages.update(extra)
+    return FakeFetch(pages)
+
+
+def flatted(version):
+    return inventory(("flatted", version, "WebReflection/flatted"))
+
+
+@pytest.mark.parametrize(
+    ("rng", "global_answer"),
+    [
+        (">= 2.0.2", None),
+        (">= 2.0.2", "forbidden"),
+        ("> 2.0.1", None),
+    ],
+)
+def test_an_unbounded_range_passes_the_version_its_advisory_names_as_patched(rng, global_answer, capsys):
+    extra = {FLATTED_GLOBAL_URL: forbidden(FLATTED_GLOBAL_URL, "59")} if global_answer else {}
+    fetch = flatted_fetch(rng, ("3.5.0",), extra)
+    assert audit_only("npm", fetch, npm=flatted("3.5.0")) == 0
+    out = capsys.readouterr().out
+    lines = [
+        line
+        for line in out.splitlines()
+        if FLATTED_GHSA in line and "flatted" in line and "patched at 3.5.0; range says vulnerable" in line
+    ]
+    assert len(lines) == 1, out
+
+
+def test_a_version_below_the_patched_one_stays_red():
+    fetch = flatted_fetch(">= 2.0.2", ("3.5.0",))
+    assert_failed(audit_only("npm", fetch, npm=flatted("3.4.9")))
+
+
+def test_patched_versions_across_release_lines_leave_the_range_alone():
+    fetch = flatted_fetch(">= 1.0.0", ("1.2.3, 2.0.1",))
+    assert_failed(audit_only("npm", fetch, npm=flatted("2.0.1")))
+
+
+@pytest.mark.parametrize("patched", [(), ("",), (None,), ("TBD",)], ids=["absent", "empty", "null", "unreadable"])
+def test_without_a_single_patched_version_the_range_alone_decides(patched):
+    fetch = flatted_fetch(">= 2.0.2", patched)
+    assert_failed(audit_only("npm", fetch, npm=flatted("3.5.0")))
+
+
+def test_a_range_with_an_upper_bound_keeps_its_own_word():
+    fetch = flatted_fetch(">= 2.0.0, < 3.6.0", ("3.5.0",))
+    assert_failed(audit_only("npm", fetch, npm=flatted("3.5.0")))
+
+
+def test_the_patched_version_does_not_skip_the_reviewed_copy():
+    reviewed = {
+        FLATTED_GLOBAL_URL: {
+            "vulnerabilities": [
+                {
+                    "package": {"ecosystem": "npm", "name": "flatted"},
+                    "vulnerable_version_range": "< 3.5.2",
+                    "first_patched_version": "3.5.2",
+                }
+            ]
+        }
+    }
+    fetch = flatted_fetch(">= 2.0.2", ("3.5.0",), reviewed)
+    assert_failed(audit_only("npm", fetch, npm=flatted("3.5.0")))
+    assert FLATTED_GLOBAL_URL in fetch.urls
 
 
 def test_an_unreadable_repository_is_counted_not_failed(capsys):

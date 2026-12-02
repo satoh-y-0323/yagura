@@ -266,6 +266,28 @@ def in_range(version: str, vulnerable_range: str) -> bool:
     return True
 
 
+_PATCHED_VERSION = re.compile(r"v?[0-9]+(?:\.[0-9]+){0,2}(?:-[0-9A-Za-z.-]+)?")
+
+
+def patched_clears(version: str, vulnerability: dict) -> Optional[str]:
+    """The patched version that clears `version` of a vulnerable range with no upper bound.
+
+    A range written without an upper bound (only `>=` and `>`) can stay open after the
+    advisory's own fix, so the version the advisory names as patched is read as well. Returns
+    None, leaving the range alone, unless the range has no upper bound and the advisory names
+    exactly one readable patched version that `version` has reached."""
+    constraints = _CONSTRAINT.findall(vulnerability.get("vulnerable_version_range") or "")
+    if not constraints or any(op not in (">=", ">") for op, _ in constraints):
+        return None
+    patched = vulnerability.get("patched_versions")
+    # A list of versions spans several release lines; a form _version_key cannot order is
+    # read as 0.0.0, which would clear everything.
+    if not isinstance(patched, str) or _PATCHED_VERSION.fullmatch(patched.strip()) is None:
+        return None
+    patched = patched.strip()
+    return patched if _version_key(version) >= _version_key(patched) else None
+
+
 def _default_fetch(url: str, body: Optional[dict], token: Optional[str]):
     headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
     data = None
@@ -459,13 +481,15 @@ def _reviewed_vulnerabilities(advisory: dict, fetch: Fetch, token: str) -> Optio
 
 def repo_findings(
     github_ecosystem: str, inventory: Inventory, fetch: Fetch, token: str
-) -> Tuple[List[Finding], List[str]]:
-    """Findings from the repositories' own advisories, and the repositories that could not be read."""
+) -> Tuple[List[Finding], List[str], List[str]]:
+    """Findings from the repositories' own advisories, the repositories that could not be read,
+    and one line for each affected version passed because its advisory names it as patched."""
     repos = sorted(inventory.repos)
     with ThreadPoolExecutor(max_workers=REPO_FETCH_WORKERS) as pool:
         pages = list(pool.map(lambda repo: _repo_advisories(repo, fetch, token), repos))
     findings: List[Finding] = []
     unreadable = []
+    passed: Dict[Tuple[str, str, str], str] = {}
     for repo, advisories in zip(repos, pages):
         if advisories is None:
             unreadable.append(f"{repo[0]}/{repo[1]}")
@@ -483,16 +507,23 @@ def repo_findings(
                 name = package.get("name")
                 for version in sorted(inventory.versions.get(name, ())):
                     if in_range(version, vulnerability.get("vulnerable_version_range", "")):
+                        ghsa = advisory.get("ghsa_id", "?")
+                        patched = patched_clears(version, vulnerability)
+                        if patched is not None:
+                            passed[(ghsa, name, version)] = (
+                                f"{ghsa} {name} {version}: patched at {patched}; range says vulnerable"
+                            )
+                            continue
                         findings.append(
                             Finding(
                                 name,
                                 version,
-                                advisory.get("ghsa_id", "?"),
+                                ghsa,
                                 (advisory.get("severity") or "unknown").lower(),
                                 advisory.get("summary") or "",
                             )
                         )
-    return findings, unreadable
+    return findings, unreadable, list(passed.values())
 
 
 def _default_download(url: str) -> bytes:
@@ -537,11 +568,11 @@ def _check_advisories(check_name: str, sources: AdvisorySources) -> str:
         if check_name == "cargo":
             inventory = sources.cargo_inventory()
             findings = osv_findings("crates.io", inventory, sources.fetch)
-            repo_found, unreadable = repo_findings("rust", inventory, sources.fetch, token)
+            repo_found, unreadable, passed = repo_findings("rust", inventory, sources.fetch, token)
         else:
             inventory = sources.npm_inventory()
             findings = []
-            repo_found, unreadable = repo_findings("npm", inventory, sources.fetch, token)
+            repo_found, unreadable, passed = repo_findings("npm", inventory, sources.fetch, token)
     except AdvisoryError as exc:
         print(f"[{check_name}] {exc}", file=sys.stderr)
         return NOT_STARTED
@@ -559,6 +590,8 @@ def _check_advisories(check_name: str, sources: AdvisorySources) -> str:
             f"{finding.version}: {finding.summary}",
             file=sys.stderr if fails else sys.stdout,
         )
+    for line in passed:
+        print(f"[{check_name}] {line}")
     print(
         f"[{check_name}] advisories: {len(inventory.versions)} packages, "
         f"{len(inventory.repos)} GitHub repositories ({len(unreadable)} not readable)"
@@ -817,7 +850,7 @@ def _vendored_advisories(root: Path, sources: AdvisorySources) -> Tuple[str, Lis
     try:
         inventory = vendored_inventory(root)
         findings = osv_findings("crates.io", inventory, sources.fetch)
-        repo_found, unreadable = repo_findings("rust", inventory, sources.fetch, token)
+        repo_found, unreadable, passed = repo_findings("rust", inventory, sources.fetch, token)
     except AdvisoryError as exc:
         return NOT_STARTED, [str(exc)]
     problems = []
@@ -835,6 +868,8 @@ def _vendored_advisories(root: Path, sources: AdvisorySources) -> Tuple[str, Lis
             problems.append(line)
         else:
             print(f"[vendor] {line}")
+    for line in passed:
+        print(f"[vendor] {line}")
     print(
         f"[vendor] advisories: {len(inventory.versions)} vendored crates, "
         f"{len(inventory.repos)} GitHub repositories ({len(unreadable)} not readable)"
