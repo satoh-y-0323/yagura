@@ -4130,9 +4130,8 @@
       readPlansToSettle(plansToSettle({ kind: 'resubscribed' }, planDrafts)),
       shownPlanId === null ? Promise.resolve() : readPlan(shownPlanId),
       refreshOpenFlow(),
-      isBoardShown() && plansTab === 'tickets'
-        ? Promise.all([readTicketWorkspaces(), refreshTicketBoard()])
-        : Promise.resolve(),
+      // Reading the workspaces reads the board they show as well.
+      isBoardShown() && plansTab === 'tickets' ? readTicketWorkspaces() : Promise.resolve(),
       rereadChatAfterResubscribe(),
     ]);
   }
