@@ -355,7 +355,18 @@ def audit_only(check, fetch, rec=None, **kw):
         ("2.0.0-beta.19", ">= 2.0.0-beta.0, <= 2.0.0-beta.19", True),
         ("2.0.0", "<= 2.0.0-beta.19", False),
         ("0.11.6", "<0.11.7", True),
-        ("1.0.0", "", False),
+        ("1.0.0", "", True),
+        ("1.0.0", "   ", True),
+        ("1.0.0", None, True),
+        ("3.5.0", "≤ 3.4.1 ", False),
+        ("3.4.1", "≤ 3.4.1 ", True),
+        ("3.5.0", "≥ 3.0.0", True),
+        ("3.4.5", "<= 3.4.x", True),
+        ("3.0.0", "< 2.0.0beta", True),
+        ("1.5.0", ">= 1.0.0,< 2.0.0", True),
+        ("2.0.0", ">= 1.0.0,< 2.0.0", False),
+        ("3.0.0", ">= 1.0.0 < 2.0.0", True),
+        ("0.0.1", "<= v0.0.0-20260730095252-e6f5ca700c4c", False),
     ],
 )
 def test_in_range_follows_github_range_syntax(version, rng, expected):
@@ -461,7 +472,7 @@ def test_a_rate_limited_reviewed_copy_stops_the_cargo_check():
     assert_failed(audit_only("cargo", fetch, cargo=cargo))
 
 
-def test_npm_keeps_the_high_threshold_of_npm_audit():
+def test_npm_keeps_the_high_threshold_of_npm_audit(capsys):
     medium = FakeFetch(
         {repo_url("vitejs", "vite"): [advisory("GHSA-d", "medium", ("npm", "vite", "<= 8.2.3"))]}
     )
@@ -471,6 +482,14 @@ def test_npm_keeps_the_high_threshold_of_npm_audit():
     npm = inventory(("vite", "8.2.1", "vitejs/vite"))
     assert audit_only("npm", medium, npm=npm) == 0
     assert_failed(audit_only("npm", high, npm=npm))
+    capsys.readouterr()
+
+    unreadable = FakeFetch(
+        {repo_url("vitejs", "vite"): [advisory("GHSA-u", "medium", ("npm", "vite", "<= 8.2.x"))]}
+    )
+    assert_failed(audit_only("npm", unreadable, npm=npm))
+    err = capsys.readouterr()
+    assert any("GHSA-u" in line and "<= 8.2.x" in line for line in (err.out + err.err).splitlines())
 
 
 def test_the_reviewed_ranges_replace_a_repositorys_loose_ones():
@@ -547,9 +566,22 @@ def test_an_unbounded_range_passes_the_version_its_advisory_names_as_patched(rng
     assert len(lines) == 1, out
 
 
-def test_a_version_below_the_patched_one_stays_red():
-    fetch = flatted_fetch(">= 2.0.2", ("3.5.0",))
-    assert_failed(audit_only("npm", fetch, npm=flatted("3.4.9")))
+@pytest.mark.parametrize(
+    ("rng", "patched", "installed"),
+    [
+        (">= 2.0.2", "3.5.0", "3.4.9"),
+        (">= 0", "0", "1.0.0"),
+        (">= 0", "0.0.0", "1.0.0"),
+        (">= 1.0.0", "1.0.0", "1.2.0"),
+        ("> 2.0.1", "2.0.1", "2.5.0"),
+        (">= 1.0.0", "1.5.0", "4.0.0"),
+        (">= 0.38.0", "0.38.5", "0.39.0"),
+        (">= 2.0.2 junk", "3.5.0", "3.5.0"),
+    ],
+)
+def test_the_range_alone_decides_unless_the_patched_version_fixes_the_installed_line(rng, patched, installed):
+    fetch = flatted_fetch(rng, (patched,))
+    assert_failed(audit_only("npm", fetch, npm=flatted(installed)))
 
 
 def test_patched_versions_across_release_lines_leave_the_range_alone():
@@ -868,7 +900,7 @@ def test_a_crate_other_than_the_recorded_one_fails_the_vendor_check(plugin_copy)
     assert_failed(vendor_only(plugin_copy, download=FakeDownload({CRATE_URL: other})))
 
 
-def test_the_plugin_copy_is_checked_against_osv_and_its_repository_advisories(plugin_copy):
+def test_the_plugin_copy_is_checked_against_osv_and_its_repository_advisories(plugin_copy, capsys):
     assert vendor_only(plugin_copy) == 0
 
     def osv(body):
@@ -888,6 +920,20 @@ def test_the_plugin_copy_is_checked_against_osv_and_its_repository_advisories(pl
         ]
     }
     assert_failed(vendor_only(plugin_copy, pages=repo_hit))
+    capsys.readouterr()
+
+    passed_hit = {
+        repo_url("tauri-apps", "plugins-workspace"): [
+            advisory("GHSA-q", "high", ("rust", PLUGIN, ">= 2.0.0", UPSTREAM_VERSION))
+        ]
+    }
+    assert vendor_only(plugin_copy, pages=passed_hit) == 0
+    lines = [
+        line
+        for line in capsys.readouterr().out.splitlines()
+        if line.startswith("[vendor]") and f"patched at {UPSTREAM_VERSION}; range says vulnerable" in line
+    ]
+    assert len(lines) == 1, lines
 
 
 def test_a_newer_stable_upstream_than_the_seen_version_fails_the_vendor_check(plugin_copy):

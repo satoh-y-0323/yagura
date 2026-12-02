@@ -90,11 +90,20 @@ may never reach RustSec. So the script also
   GitHub has reviewed an advisory, the reviewed ranges are used instead of the repository's own,
   which can be looser.
 
+A range is read as comma-separated constraints, each an operator (`>=`, `<=`, `>`, `<`, `=`; `≥`
+and `≤` are read as `>=` and `<=`) and a version such as `1.2.3` or `0.0.0-pre.1`, with surrounding
+whitespace ignored. A range that is missing, blank or not readable that way in full (`<= 3.4.x`,
+`>= 1.0.0 < 2.0.0`, a trailing word) is never taken as not matching: for a locked version of its
+package it fails the check whatever its severity, with one line naming the advisory and the range
+as written.
+
 A repository's own range can stay open after its fix. When the range has no upper bound (only `>=`
-or `>`) and the advisory names exactly one patched version, a locked version at or above it is not
-counted as vulnerable, and one line says so (`patched at <version>; range says vulnerable`). A
-patched version that spans several release lines, is missing, empty or unreadable, and a range with
-an upper bound, are decided by the range alone. Whether to replace the repository's ranges with the
+or `>`) and the advisory names exactly one patched version that is above every lower bound of the
+range, a locked version at or above it on the same release line (the semver caret line: the same
+major, or the same `0.minor` below 1.0.0, or the same `0.0.patch` below 0.1.0) is not counted as vulnerable, and one line says so
+(`patched at <version>; range says vulnerable`). A patched version that spans several release
+lines, is missing, empty or unreadable, or is not above the range's lower bounds, a locked version
+on another release line, and a range with an upper bound, are decided by the range alone. Whether to replace the repository's ranges with the
 reviewed copy's is also decided by the range alone, so a reviewed copy that says the fix is incomplete
 still applies. This is how the check reads an advisory, not a list of accepted ones (see section 4).
 
