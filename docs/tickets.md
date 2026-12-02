@@ -206,7 +206,7 @@ Choose a card to open the ticket's flow in place of the board. **Back** returns 
 flow shows, from the top:
 
 - **Next for you**: the first thing that needs you, a plan to review or a window to go to. It says
-  *Nothing needs you on this ticket* only once every plan of the ticket has been read; while a plan
+  *Nothing needs you on this ticket* only once the ticket itself and every plan of it have been read; while the ticket is being read again, or a plan
   is still being read it says *Reading this ticket's plans…*, and when a plan could not be read it
   says that something may still need you. A window whose status yagura cannot read is not counted
   as needing you: the line says how many windows are unknown and offers each of them.

@@ -259,6 +259,8 @@
       <h3 class="ticket-flow__heading">{text.plansHeading}</h3>
       {#if planStage.empty}
         <p class="ticket-flow__muted">{text.noPlanYet}</p>
+      {:else if planStage.rows.length === 0 && flow?.planReads === 'reading'}
+        <p class="ticket-flow__muted">{text.plansReading}</p>
       {:else}
         <ul class="ticket-flow__rows" data-focus-scope={FLOW_PLANS_SCOPE}>
           {#each planStage.rows as row (row.planId)}

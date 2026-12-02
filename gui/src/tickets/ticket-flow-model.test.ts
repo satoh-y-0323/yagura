@@ -371,25 +371,31 @@ describe('buildTicketFlow next for you', () => {
   );
 
   // Read again, the ticket may name plans the held copy does not, so it is read like a plan not read yet.
-  it.each<[string, string[], [string, FlowPlanRead][], boolean, string]>([
-    ['it names no plan and is not being read', [], [], false, 'nothing'],
-    ['it names no plan and is being read again', [], [], true, 'reading'],
+  it.each<[string, string[], [string, FlowPlanRead][], boolean, string, string, boolean]>([
+    ['it names no plan and is not being read', [], [], false, 'nothing', 'read', true],
+    ['it names no plan and is being read again', [], [], true, 'reading', 'reading', false],
     [
       'its only plan is read with nothing waiting and it is being read again',
       ['p1'],
       [['p1', plan('p1')]],
       true,
       'reading',
+      'reading',
+      false,
     ],
   ])(
     'says nothing needs the user only once the ticket itself is read: %s',
-    async (_label, planIds, reads, ticketReading, noTurn) => {
+    async (_label, planIds, reads, ticketReading, noTurn, planReads, plansEmpty) => {
       const { buildTicketFlow } = await flowModel();
 
       const flow = buildTicketFlow(ticket(planIds), new Map(reads), [], ticketReading);
 
       expect(flow.nextForYou).toBeNull();
       expect(flow.noTurn).toBe(noTurn);
+      expect(flow.planReads).toBe(planReads);
+      expect(flow.stages.find((stage) => stage.kind === 'plans')).toMatchObject({
+        empty: plansEmpty,
+      });
     }
   );
 });

@@ -121,7 +121,9 @@ export function buildTicketFlow(
       planRows.push({ kind: 'plan', planId, plan: read, progress: progressOf(read) });
     }
   }
-  const planReads: FlowPlanReads = reading ? 'reading' : unreadable ? 'unreadable' : 'read';
+  // While the ticket is read again its plan list may be stale, so the plans are not yet known to be read.
+  const planReads: FlowPlanReads =
+    reading || ticketReading ? 'reading' : unreadable ? 'unreadable' : 'read';
   const readable = planRows.flatMap((row) => (row.kind === 'plan' ? [row.plan] : []));
   const taskRows = readable.flatMap((plan) =>
     plan.tasks.map((task): FlowTaskRow => ({ planId: plan.plan_id, taskId: task.task_id, task }))
@@ -168,7 +170,7 @@ export function buildTicketFlow(
         body: ticket.body,
         fields: ticket.fields,
       },
-      { kind: 'plans', empty: ticket.plans.length === 0, rows: planRows },
+      { kind: 'plans', empty: !ticketReading && ticket.plans.length === 0, rows: planRows },
       { kind: 'work', rows: taskRows },
       { kind: 'results', results: ticket.results },
     ],
