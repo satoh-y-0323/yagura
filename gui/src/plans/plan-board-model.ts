@@ -197,7 +197,12 @@ export function selectionAfterPlanReadFailure(
   if (selectedPlanId !== failedPlanId) {
     return selectedPlanId;
   }
-  return commandRejectionCode(error) === 'plan_not_found' ? null : selectedPlanId;
+  return isPlanNotFound(error) ? null : selectedPlanId;
+}
+
+/** Whether a plan command was refused because the daemon no longer has the plan. */
+export function isPlanNotFound(error: unknown): boolean {
+  return commandRejectionCode(error) === 'plan_not_found';
 }
 
 /** Builds the assignment the editor's fields describe; empty text means "not set". */
@@ -283,6 +288,21 @@ export function reviewBannerKind(plan: PlanInfo): ReviewBannerKind {
   }
 }
 
+/** Whether two sets of editor fields read the same, field by field. */
+export function sameEditorFields(left: EditorFields, right: EditorFields): boolean {
+  return (
+    left.profile === right.profile && left.model === right.model && left.effort === right.effort
+  );
+}
+
+/**
+ * Whether `draft` differs from the assignment `task` shows: the one rule for
+ * what is unapplied, read by the approval gate and by every unapplied mark.
+ */
+export function isUnappliedDraft(task: PlanTaskInfo, draft: EditorFields): boolean {
+  return !sameEditorFields(draft, editorFieldsOf(task.resolved.assignment));
+}
+
 /**
  * The tasks, in plan order, whose editor text differs from the assignment they
  * show. Compared by value, so an edit typed back to the shown values, or one
@@ -298,15 +318,7 @@ export function unappliedTaskIds(
       const draft = Object.prototype.hasOwnProperty.call(drafts, task.task_id)
         ? drafts[task.task_id]
         : undefined;
-      if (draft === undefined) {
-        return false;
-      }
-      const shown = editorFieldsOf(task.resolved.assignment);
-      return (
-        draft.profile !== shown.profile ||
-        draft.model !== shown.model ||
-        draft.effort !== shown.effort
-      );
+      return draft !== undefined && isUnappliedDraft(task, draft);
     })
     .map((task) => task.task_id);
 }
@@ -371,4 +383,12 @@ export function withRetainedMarks(
 /** The focus scope of one plan on the board, so a request can name a place inside it. */
 export function planScope(planId: string): string {
   return `plan:${planId}`;
+}
+
+/**
+ * The focus scope of one plan's row in the plan list: its own namespace, so it
+ * never names the same place as the plan's board, {@link planScope}.
+ */
+export function planRowScope(planId: string): string {
+  return `plan-row:${planId}`;
 }

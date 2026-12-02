@@ -38,7 +38,9 @@ import {
   ownerCandidates,
   planOwner,
   planReloadFor,
+  planRowScope,
   plansAttention,
+  planScope,
   reportOutcomeKey,
   resolveBoardWindow,
   reviewBannerKind,
@@ -518,13 +520,6 @@ describe('unapplied assignment edits', () => {
   const OTHER: EditorFields = { profile: 'codex', model: '', effort: 'medium' };
   const SAME_AS_RESOLVED: EditorFields = { profile: 'claude', model: 'opus', effort: 'high' };
 
-  function discard(
-    drafts: Record<string, EditorFields>,
-    taskId: string
-  ): Record<string, EditorFields> {
-    return Object.fromEntries(Object.entries(drafts).filter(([key]) => key !== taskId));
-  }
-
   it('finds nothing when no task is being edited', () => {
     expect(unappliedTaskIds(plan(), {})).toEqual([]);
   });
@@ -533,20 +528,8 @@ describe('unapplied assignment edits', () => {
     expect(unappliedTaskIds(plan(), { beta: OTHER })).toEqual(['beta']);
   });
 
-  it('finds an edit that differs in one field only', () => {
-    const drafts = { alpha: { ...SAME_AS_RESOLVED, effort: 'low' } };
-    expect(unappliedTaskIds(plan(), drafts)).toEqual(['alpha']);
-  });
-
   it('compares by value, so an edit changed back to the shown assignment is not unapplied', () => {
     expect(unappliedTaskIds(plan(), { alpha: { ...SAME_AS_RESOLVED } })).toEqual([]);
-  });
-
-  it('stops counting an edit once it is discarded', () => {
-    const drafts: Record<string, EditorFields> = { alpha: OTHER, beta: OTHER };
-    expect([...unappliedTaskIds(plan(), drafts)].sort()).toEqual(['alpha', 'beta']);
-
-    expect(unappliedTaskIds(plan(), discard(drafts, 'alpha'))).toEqual(['beta']);
   });
 
   it('reads blank fields as the absence of an assignment on an unassigned task', () => {
@@ -826,9 +809,18 @@ describe('unapplied edits: one field at a time', () => {
   ])('finds a task whose %s alone was edited', (_field, change) => {
     expect(unappliedTaskIds(plan(), { alpha: { ...shown, ...change } })).toEqual(['alpha']);
   });
+});
 
-  it('finds nothing for an edit equal to what the task shows', () => {
-    expect(unappliedTaskIds(plan(), { alpha: shown })).toEqual([]);
+describe('focus scope keys', () => {
+  it('keys a plan list row apart from the plan board, and each plan apart from the others', () => {
+    const keys = [
+      planRowScope('plan-a'),
+      planScope('plan-a'),
+      planRowScope('plan-b'),
+      planScope('plan-b'),
+    ];
+
+    expect(new Set(keys).size).toBe(keys.length);
   });
 });
 

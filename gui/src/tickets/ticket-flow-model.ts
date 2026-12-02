@@ -5,10 +5,10 @@
  * reads a push or a finished read calls for. Whether a window needs the user
  * is decided by `needsYou` alone; nothing here calls the daemon.
  */
-import { commandRejectionCode } from '../command-failure-model';
 import type { DisplayLine } from '../display/untrusted-text';
 import type { PlanInfo, PlanSummary, PlanTaskInfo, TicketRef } from '../ipc/plan-boundary';
 import type { Ticket, TicketResult } from '../ipc/ticket-boundary';
+import { isPlanNotFound } from '../plans/plan-board-model';
 import { needsYou, type NeedsYouInput } from '../status-tone';
 
 /** What the flow reads from a window: its id and what deciding "needs you" reads. */
@@ -257,7 +257,7 @@ export function planReadOutcome(
   if (result.ok) {
     return 'keep';
   }
-  return commandRejectionCode(result.error) === 'plan_not_found' ? 'drop' : 'unreadable';
+  return isPlanNotFound(result.error) ? 'drop' : 'unreadable';
 }
 
 /** The flow a read was made for: its ticket, and the generation the flow was opened at. */
