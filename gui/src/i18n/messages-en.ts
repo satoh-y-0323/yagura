@@ -866,7 +866,7 @@ export const messagesEn = {
   },
 
   /**
-   * The plans panel: its tabs, the board's controls and owner banner, the
+   * The Board page's Plans: its tabs, the list and the board, the owner banner, the
    * role table editor, and one label per assignment source. The source keys
    * are the ones `assignmentSourceKey` returns, looked up by that value.
    */
@@ -883,7 +883,6 @@ export const messagesEn = {
     applyNeedsProfile: 'Choose a profile first',
     nothingToReset: 'This task already uses its default',
     nothingToDiscard: 'No assignment changes to discard',
-    noPlanChosen: 'Choose a plan first',
     deletePlanButton: 'Delete plan',
     deletePlanConfirmTitle: (title: DisplayLine): string => `Delete the plan “${title}”?`,
     deletePlanConfirmMessage:
@@ -898,9 +897,6 @@ export const messagesEn = {
     reportSucceeded: 'Succeeded',
     reportFailed: 'Failed',
     reportPathLabel: 'Result file',
-    /** A task card's window: its name and its status word. */
-    windowWithStatus: (name: DisplayLine, status: UiText): string =>
-      `${name}${PART_SEPARATOR}${status}`,
     taskWritesLine: (paths: readonly DisplayLine[]): string => paths.join(', '),
     taskDependsOnLine: (taskIds: readonly DisplayLine[]): string => `← ${taskIds.join(', ')}`,
 
@@ -918,6 +914,16 @@ export const messagesEn = {
     approvePlanButton: 'Approve plan',
     approvePlanBlockedHint: 'Apply or discard your assignment changes before approving the plan.',
     discardAssignmentButton: 'Discard',
+
+    // The Plans tab's list: a row's ticket and the marks told in words beside its title.
+    /** The ticket a plan was made from, with the folder of its workspace when that is listed. */
+    planTicketLine: (ticketNumber: number, folder: DisplayLine | null): string =>
+      folder === null ? `T-${ticketNumber}` : `T-${ticketNumber}${PART_SEPARATOR}${folder}`,
+    planPendingTag: 'Needs review',
+    planUnseenTag: 'Changed',
+    planUnappliedTag: 'Unapplied',
+    noPlansTitle: 'No plans yet',
+    noPlansDetail: 'Plans appear here when an AI in one of your windows makes one.',
     reviewMarkNew: 'New',
     reviewMarkChanged: 'Changed',
 
@@ -972,7 +978,7 @@ export const messagesEn = {
     modelForAliasLabel: (alias: DisplayLine): string => `Model for ${alias}`,
   },
 
-  // The Tickets tab of the plans panel: the board of one repository and one
+  // The Tickets tab of the Board page: the board of one repository and one
   // ticket's details. Read only; agents edit tickets through MCP.
   tickets: {
     workspaceLabel: 'Workspace',
@@ -1315,6 +1321,8 @@ export const messagesEn = {
     settings: 'Settings',
     /** The rail's Settings while an edit in it is not saved: its name and its tooltip alike. */
     settingsUnsaved: 'Settings, unsaved changes',
+    /** The rail's Board while a plan holds an assignment edit not applied yet. */
+    boardUnapplied: 'Board, unapplied changes',
     windowMenu: 'Window menu',
   },
 

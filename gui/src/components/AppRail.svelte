@@ -4,6 +4,7 @@
   import StatusBadge from './StatusBadge.svelte';
   import PlansAttentionMark from './PlansAttentionMark.svelte';
   import type { PlansAttention } from '../plans/plan-board-model';
+  import type { Surface } from '../session/shell-state';
   import IconButton from './IconButton.svelte';
   // The small-size glyph the .ico also uses at 16-32px; the master icon blurs at rail size.
   import appMark from '../../src-tauri/icons/icon-small.svg';
@@ -12,9 +13,9 @@
   keepFocus();
 
   /**
-   * The rail carries navigation only: what the work area shows, which panel
-   * is visible, and the "needs you" count. It owns no IPC and no store: the
-   * count is derived upstream and handed in as a prop.
+   * The rail carries navigation only: what the work area shows, whether the
+   * Chat drawer is open, and the "needs you" count. It owns no IPC and no
+   * store: the count is derived upstream and handed in as a prop.
    */
   export let windowsSummary: WindowStatusSummary;
   /** Names the windows: the work area turns back to them, and the keyboard goes to the current one. */
@@ -23,14 +24,15 @@
   export let chatNeedsUser: boolean;
   export let onChatToggle: () => void;
   export let onPlansToggle: () => void;
-  /** Whether each panel is open, shown as the pressed state of its button. */
-  export let isPlansOpen: boolean;
+  /** Whether the Chat drawer is open, shown as the pressed state of its button. */
   export let isChatOpen: boolean;
+  /** What the work area shows: the windows or one page, told as the current place. */
+  export let surface: Surface;
+  /** Whether a plan holds an assignment edit not applied yet, told on the Board button. */
+  export let hasUnappliedPlans: boolean;
   /** What the Plans button's own badge flags, `null` for nothing. */
   export let plansAttention: PlansAttention;
   export let onSettingsToggle: () => void;
-  /** Whether the work area shows the Settings page in place of the windows. */
-  export let isSettingsOpen: boolean;
   /** Whether an edit in Settings is not saved yet, told on the Settings button. */
   export let hasUnsavedSettings: boolean;
   /** Notifications that came after the list was last opened. */
@@ -61,12 +63,12 @@
 <nav class="app-rail">
   <img class="app-rail__mark" src={appMark} alt="" aria-hidden="true" />
 
-  <!-- The windows and the Settings page take turns in the work area, so one of them is the current place. -->
+  <!-- The windows and the pages take turns in the work area, so one of them is the current place. -->
   <IconButton
     class="app-rail__button"
     label={nav.windows}
     hint={windowsHint}
-    aria-current={isSettingsOpen ? undefined : 'page'}
+    aria-current={surface === 'windows' ? 'page' : undefined}
     on:click={onWindowsSelect}
   >
     <svg class="app-rail__icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
@@ -91,11 +93,12 @@
     {/if}
   </IconButton>
 
+  <!-- The dot is drawn only; the label says the same in words, as the Settings button does. -->
   <IconButton
     class="app-rail__button"
-    label={nav.board}
+    label={hasUnappliedPlans ? nav.boardUnapplied : nav.board}
     hint={plansAttentionText ?? undefined}
-    aria-pressed={isPlansOpen}
+    aria-current={surface === 'board' ? 'page' : undefined}
     on:click={onPlansToggle}
   >
     <svg class="app-rail__icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
@@ -132,6 +135,12 @@
     </svg>
     {#if plansAttention !== null}
       <span class="app-rail__plans-mark"><PlansAttentionMark attention={plansAttention} /></span>
+    {/if}
+    {#if hasUnappliedPlans}
+      <span
+        class="app-rail__badge app-rail__badge--dot app-rail__unsaved app-rail__unapplied"
+        aria-hidden="true"
+      ></span>
     {/if}
   </IconButton>
 
@@ -194,7 +203,7 @@
   <IconButton
     class="app-rail__button"
     label={hasUnsavedSettings ? nav.settingsUnsaved : nav.settings}
-    aria-current={isSettingsOpen ? 'page' : undefined}
+    aria-current={surface === 'settings' ? 'page' : undefined}
     on:click={onSettingsToggle}
   >
     <svg class="app-rail__icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
@@ -259,8 +268,8 @@
     outline-offset: 0;
   }
 
-  /* A panel floats over the work surface rather than replacing it, so an open
-     one is shown pressed, never with the bar that marks the current place. */
+  /* The Chat drawer sits beside the work surface rather than replacing it, so
+     it is shown pressed, never with the bar that marks the current place. */
   :global(.app-rail__button[aria-pressed='true']) {
     background-color: var(--bg-selected);
     color: var(--fg-default);
@@ -308,6 +317,12 @@
   /* An unsaved Settings edit: a bare dot in the colour that asks for the user. */
   .app-rail__unsaved {
     background-color: var(--st-approval);
+  }
+
+  /* The plans' attention mark holds the top corner, so this dot takes the bottom one. */
+  .app-rail__unapplied {
+    top: auto;
+    bottom: var(--space-1);
   }
 
   .app-rail__count {

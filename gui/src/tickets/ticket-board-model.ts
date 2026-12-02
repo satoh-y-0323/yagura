@@ -1,8 +1,8 @@
 /**
  * The ticket board's display logic as pure functions: which lists the board
  * reads, how the columns are laid out from the user's settings, the order
- * inside a column, what a ticket-changed push reads again, and when the plans
- * panel counts as showing the plan board.
+ * inside a column, what a ticket-changed push reads again, and when the Board
+ * page counts as showing the plan board.
  */
 import type { DisplayLine } from '../display/untrusted-text';
 import type { TicketListQuery } from '../ipc/ticket-client';
@@ -14,11 +14,11 @@ import type {
   TicketSummary,
 } from '../ipc/ticket-boundary';
 
-/** The tabs of the plans panel, in the order they are shown. */
+/** The tabs of the Board page, in the order they are shown; `board` is the Plans tab. */
 export type PlansTab = 'tickets' | 'board';
 
-/** Whether the plans panel is open, and which tab it shows. */
-export interface PlansPanelView {
+/** Whether the Board page is shown, and which tab it shows. */
+export interface BoardPageView {
   open: boolean;
   tab: PlansTab;
 }
@@ -134,16 +134,17 @@ export function ticketReloadFor(
 }
 
 /**
- * Whether the plan board has just come into view: the panel's open state and
- * tab went from not showing the Board tab to showing it.
- * @param previous the panel before the change
- * @param next the panel after the change
+ * Whether the plan board has just come into view: the page went from not
+ * showing the Plans tab to showing it, by opening with that tab selected or
+ * by the tab being selected.
+ * @param previous the page before the change
+ * @param next the page after the change
  */
-export function planBoardBecameVisible(previous: PlansPanelView, next: PlansPanelView): boolean {
+export function planBoardBecameVisible(previous: BoardPageView, next: BoardPageView): boolean {
   return !showsPlanBoard(previous) && showsPlanBoard(next);
 }
 
-function showsPlanBoard(view: PlansPanelView): boolean {
+function showsPlanBoard(view: BoardPageView): boolean {
   return view.open && view.tab === 'board';
 }
 

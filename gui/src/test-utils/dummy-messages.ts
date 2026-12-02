@@ -569,6 +569,7 @@ export const dummyMessages = {
     chat: 'DUMMY_nav_chat',
     settings: 'DUMMY_nav_settings',
     settingsUnsaved: 'DUMMY_nav_settingsUnsaved',
+    boardUnapplied: 'DUMMY_nav_boardUnapplied',
     windowMenu: 'DUMMY_nav_windowMenu',
   },
   sidebar: {
@@ -728,7 +729,6 @@ export const dummyMessages = {
     applyNeedsProfile: 'DUMMY_plans_applyNeedsProfile',
     nothingToReset: 'DUMMY_plans_nothingToReset',
     nothingToDiscard: 'DUMMY_plans_nothingToDiscard',
-    noPlanChosen: 'DUMMY_plans_noPlanChosen',
     clearAssignmentButton: 'DUMMY_plans_clearAssignmentButton',
     deletePlanButton: 'DUMMY_plans_deletePlanButton',
     deletePlanConfirmTitle: (title) => `DUMMY_plans_deletePlanConfirmTitle(${title})`,
@@ -743,7 +743,6 @@ export const dummyMessages = {
     reportSucceeded: 'DUMMY_plans_reportSucceeded',
     reportFailed: 'DUMMY_plans_reportFailed',
     reportPathLabel: 'DUMMY_plans_reportPathLabel',
-    windowWithStatus: (name, status) => `DUMMY_plans_windowWithStatus(${name},${status})`,
     taskWritesLine: (paths) => `DUMMY_plans_taskWritesLine(${paths.join(',')})`,
     taskDependsOnLine: (taskIds) => `DUMMY_plans_taskDependsOnLine(${taskIds.join(',')})`,
     reviewPendingTitle: 'DUMMY_plans_reviewPendingTitle',
@@ -755,6 +754,13 @@ export const dummyMessages = {
     approvePlanButton: 'DUMMY_plans_approvePlanButton',
     approvePlanBlockedHint: 'DUMMY_plans_approvePlanBlockedHint',
     discardAssignmentButton: 'DUMMY_plans_discardAssignmentButton',
+    planTicketLine: (ticketNumber, folder) =>
+      `DUMMY_plans_planTicketLine(${ticketNumber},${folder ?? ''})`,
+    planPendingTag: 'DUMMY_plans_planPendingTag',
+    planUnseenTag: 'DUMMY_plans_planUnseenTag',
+    planUnappliedTag: 'DUMMY_plans_planUnappliedTag',
+    noPlansTitle: 'DUMMY_plans_noPlansTitle',
+    noPlansDetail: 'DUMMY_plans_noPlansDetail',
     reviewMarkNew: 'DUMMY_plans_reviewMarkNew',
     reviewMarkChanged: 'DUMMY_plans_reviewMarkChanged',
     plansAttentionBadge: (isPending: boolean, count: number) =>

@@ -386,6 +386,13 @@ export function planScope(planId: string): string {
 }
 
 /**
+ * The focus scope around the Plans tab's list of plans, or around its empty
+ * state while there is no plan: a row's scope sits inside it, so a row that
+ * leaves finds its siblings among the rows only.
+ */
+export const PLAN_LIST_SCOPE = 'plan-list';
+
+/**
  * The focus scope of one plan's row in the plan list: its own namespace, so it
  * never names the same place as the plan's board, {@link planScope}.
  */

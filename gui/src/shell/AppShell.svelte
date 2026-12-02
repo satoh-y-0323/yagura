@@ -13,13 +13,13 @@
   import AlertStrip from '../components/AlertStrip.svelte';
   import AppRail from '../components/AppRail.svelte';
   import ApprovalDialog from '../components/ApprovalDialog.svelte';
+  import BoardPage from '../components/BoardPage.svelte';
   import ChatDrawer from '../components/ChatDrawer.svelte';
   import CommandPicker from '../components/CommandPicker.svelte';
   import ConfirmDialog from '../components/ConfirmDialog.svelte';
   import NoticeAnnouncer from '../components/NoticeAnnouncer.svelte';
   import NoticeCenter from '../components/NoticeCenter.svelte';
   import NoticeLane from '../components/NoticeLane.svelte';
-  import PlansPanel from '../components/PlansPanel.svelte';
   import RenameDialog from '../components/RenameDialog.svelte';
   import RestoreDialog from '../components/RestoreDialog.svelte';
   import SettingsPage from '../components/SettingsPage.svelte';
@@ -162,6 +162,7 @@
     PlanChanged,
     PlanInfo,
     PlanSummary,
+    PlanTaskInfo,
     ReviewMark,
     RoleEntry,
     RoleInfo,
@@ -274,15 +275,29 @@
   import { approvalFactsOf } from '../session/approval-target';
   import type { WithdrawReason } from '../session/approval-types';
   import {
+    PLAN_LIST_SCOPE,
     plansAttention,
     planReloadFor,
+    planRowScope,
     planScope,
     selectionAfterPlanReadFailure,
     reviewMarksOf,
     shouldMarkPlanSeen,
     withRetainedMarks,
+    type EditorFields,
     type PlanReload,
   } from '../plans/plan-board-model';
+  import {
+    discardPlanDraft,
+    emptyPlanDrafts,
+    planDraftsOf,
+    plansWithUnapplied,
+    prunePlanDrafts,
+    putPlanDraft,
+    settlePlanDraft,
+    settleReadPlan,
+    type PlanDrafts,
+  } from '../plans/plan-drafts';
   import {
     buildTicketBoard,
     planBoardBecameVisible,
@@ -301,13 +316,6 @@
     PLAN_REVIEW_GATE_ID,
   } from '../settings/approval-settings-model';
   import { integrationRunName, integrationsNotice } from '../settings/integration-settings-model';
-  import {
-    clampPanelSize,
-    panelMaxSize,
-    createPanelSizeStorage,
-    isResizedByUser,
-    type PanelSize,
-  } from '../plans/panel-size';
   import {
     FIRST_SETTINGS_SECTION,
     settingsSectionScope,
@@ -634,17 +642,6 @@
     },
   };
 
-  // The Plans panel's size similarly lives here, not in the restored session:
-  // it is how this machine shows the panel, kept in ./settings/panel-size
-  // alongside the sidebar's own storage. What is kept is the size the user
-  // chose; the size shown is derived from it for the current window, so a
-  // smaller window never overwrites it.
-  const plansPanelSizeStorage = createPanelSizeStorage('plans');
-  let chosenPlansPanelSize: PanelSize = plansPanelSizeStorage.load();
-  let panelViewport: PanelSize = currentViewport();
-  $: plansPanelSize = clampPanelSize(chosenPlansPanelSize, panelViewport);
-  $: panelMax = panelMaxSize(panelViewport);
-
   // Keep a reference to unsubscribe from session events
   let unsubscribeSession: (() => void) | null = null;
   let framePull: FramePull | null = null;
@@ -667,13 +664,13 @@
   // `chatNeedsUser` is the aggregate badge, held apart from both maps
   // because it has to light up from a push while the panel is closed, which
   // is the one case where no page is read.
-  type PanelId = 'chat' | 'plans' | 'settings';
-  const PANEL_IDS: readonly PanelId[] = ['chat', 'plans', 'settings'];
+  type PanelId = 'chat' | 'board' | 'settings';
+  const PANEL_IDS: readonly PanelId[] = ['chat', 'board', 'settings'];
   /** A page this shell draws in place of the windows; its focus root is the panel of the same name. */
   type DrawnPage = Extract<Page, PanelId>;
   const PANEL_SELECTORS: Readonly<Record<PanelId, string>> = {
     chat: '.chat-drawer',
-    plans: '.plans-panel',
+    board: '.board-page',
     settings: '.settings-page',
   };
   // The panel that last held focus, dropped once focus moves elsewhere: the
@@ -699,26 +696,28 @@
   let unsubscribeChatParticipantsChanged: (() => void) | null = null;
   let unsubscribeChatHistoryCleared: (() => void) | null = null;
 
-  // The plan ledger, open independently of the Chat drawer. Liveness and the
-  // owner candidates are derived by the panel from the window registry, so
-  // nothing here is read again when only the window list moves.
-  let isPlansOpen = false;
-  // The tab the plans panel shows: the last one viewed while the app runs, Tickets at first.
+  // The plan ledger, shown by the Board page. Liveness and the owner
+  // candidates are derived by the page from the window registry, so nothing
+  // here is read again when only the window list moves.
+  // The tab the Board page shows: the last one viewed while the app runs, Tickets at first.
   let plansTab: PlansTab = 'tickets';
-  // Marks the user was shown this time the panel is open; the daemon clears
+  // Marks the user was shown this time the page is open; the daemon clears
   // them as soon as the plan is seen, so they are kept here until it closes.
   let retainedMarks: Readonly<Record<string, ReviewMark>> = {};
-  $: if (!isPlansOpen) {
-    retainedMarks = {};
-    openTicketNumber = null;
-    openTicket = null;
-  }
   // What the board shows: the daemon's plan with the retained marks laid over
   // it, so no writer of `plan` has to remember them.
   $: displayedPlan = plan === null ? null : withRetainedMarks(plan, retainedMarks);
   let planList: PlanSummary[] = [];
   let selectedPlanId: string | null = null;
   let plan: PlanInfo | null = null;
+  // Unapplied assignment edits, keyed by plan and held here so that neither closing the
+  // page nor switching plans loses them or opens the approval gate they hold shut.
+  let planDrafts: PlanDrafts = emptyPlanDrafts();
+  $: unappliedPlanIds = plansWithUnapplied(planDrafts);
+  $: shownPlanDrafts =
+    displayedPlan === null ? {} : planDraftsOf(planDrafts, displayedPlan.plan_id);
+  // Why naming the shown plan's owner failed, `null` while it did not.
+  let ownerAssignmentFailure: UiText | null = null;
   let roles: RoleInfo[] = [];
   // Kept as read so a save does not clear the table's default role.
   let defaultRole: string | null = null;
@@ -737,6 +736,7 @@
 
   // Any page covers the windows, so they stop drawing and take no input under it.
   $: isPageShown = $shell.surface !== 'windows';
+  $: isBoardOpen = $shell.surface === 'board';
   // The Settings page: whether the work area shows it is the shell's `surface`;
   // the section it shows is the last one viewed while the app runs.
   $: isSettingsOpen = $shell.surface === 'settings';
@@ -904,8 +904,8 @@
     const surfaceBefore = get(shell).surface;
     const step = reduceShell(get(shell), event);
     shell.set(step.state);
-    if (surfaceBefore === 'settings' && step.state.surface !== 'settings') {
-      settingsPageClosed();
+    if (step.state.surface !== surfaceBefore && isDrawnPage(surfaceBefore)) {
+      pageClosed(surfaceBefore);
     }
     if (step.state.workMode !== modeBefore) {
       writeWorkMode(
@@ -1404,7 +1404,7 @@
   /** One bare read of the plan list, tolerant of a failed read. */
   async function refreshPlanListOnce(): Promise<void> {
     try {
-      planList = await invokeListPlans();
+      takePlanList(await invokeListPlans());
     } catch (error) {
       console.error('failed to list plans:', error);
     }
@@ -1413,33 +1413,42 @@
   /** Serialized so concurrent pushes cannot pile up `list_plans` reads. */
   const refreshPlanList = serializeRefresh(refreshPlanListOnce);
 
-  /** Closes the Plans panel; focus goes back if the panel held it or focus fell to the body. */
-  function closePlans(): void {
-    const shouldReturnFocus = panelHoldsFocus('.plans-panel') || isFocusOnBody();
-    isPlansOpen = false;
-    restoreFocusFrom('plans', shouldReturnFocus);
+  /** The rail's Board and its shortcut: opens the page at its home, or closes it. */
+  async function toggleBoard(): Promise<void> {
+    if (isBoardShown()) {
+      closePage();
+      return;
+    }
+    const reads = openPage('board');
+    requestScreenView('board');
+    await reads?.all;
   }
 
-  async function togglePlans(): Promise<void> {
-    isPlansOpen = !isPlansOpen;
-    // Pushes are not read while the panel is closed, so opening it reads
-    // everything it shows.
-    if (isPlansOpen) {
-      panelOrigins.set('plans', panelOpening());
-      requestScreenView('plans');
-      void readTicketWorkspaces();
-      await applyPlanReload({ list: true, roles: true, planId: selectedPlanId });
-      if (planBoardBecameVisible({ open: false, tab: plansTab }, { open: true, tab: plansTab })) {
-        notePlanViewed();
-      }
-    } else {
-      closePlans();
+  /**
+   * Reads what the Board page shows: pushes are not read while it is closed.
+   * The page opening with its Plans tab selected is a look at the plan shown.
+   */
+  async function readBoardSources(): Promise<void> {
+    void readTicketWorkspaces();
+    await applyPlanReload({ list: true, roles: true, planId: selectedPlanId });
+    if (
+      planBoardBecameVisible(
+        { open: false, tab: plansTab },
+        { open: isBoardShown(), tab: plansTab }
+      )
+    ) {
+      notePlanViewed();
     }
   }
 
   /** Whether the work area shows the Settings page now, for handlers outside the reactive graph. */
   function isSettingsShown(): boolean {
     return get(shell).surface === 'settings';
+  }
+
+  /** Whether the work area shows the Board page now, for handlers outside the reactive graph. */
+  function isBoardShown(): boolean {
+    return get(shell).surface === 'board';
   }
 
   function isDrawnPage(surface: Surface): surface is DrawnPage {
@@ -1468,41 +1477,30 @@
   }
 
   /**
-   * What the page held goes once it stops being shown, by whichever event:
-   * the one place a switch's failure line is cleared. A window the user chose
-   * takes focus itself, so nothing here moves it.
+   * What `page` held goes once the work area stops showing it, by any event; focus is
+   * not moved here. Unapplied plan edits and unsaved Settings edits stay.
    */
-  function settingsPageClosed(): void {
-    restoreFocusFrom('settings', false);
-    profileUpdateFailure = null;
-    approvalSwitchFailure = null;
-    integrationResults = new Map();
-    integrationsFailure = null;
-    openProfileDetailId = null;
-    profileDetail = null;
-    profileDetailFailure = null;
-    profileCommandFailure = null;
-    modelChoices = new Map();
-    latestChoicesRequestIds.clear();
-  }
-
-  /** The window this machine currently shows the app in, for fitting the Plans panel inside it. */
-  function currentViewport(): PanelSize {
-    return { width: window.innerWidth, height: window.innerHeight };
-  }
-
-  /** Fits a drag of the Plans panel's corner into the window, and remembers it as chosen. */
-  function handlePlansPanelResize(size: PanelSize): void {
-    if (!isResizedByUser(size, plansPanelSize)) {
-      return;
+  function pageClosed(page: DrawnPage): void {
+    forgetPanel(page);
+    switch (page) {
+      case 'settings':
+        profileUpdateFailure = null;
+        approvalSwitchFailure = null;
+        integrationResults = new Map();
+        integrationsFailure = null;
+        openProfileDetailId = null;
+        profileDetail = null;
+        profileDetailFailure = null;
+        profileCommandFailure = null;
+        modelChoices = new Map();
+        latestChoicesRequestIds.clear();
+        return;
+      case 'board':
+        retainedMarks = {};
+        closeTicket();
+        ownerAssignmentFailure = null;
+        return;
     }
-    chosenPlansPanelSize = clampPanelSize(size, panelViewport);
-    plansPanelSizeStorage.save(chosenPlansPanelSize);
-  }
-
-  // A smaller window only changes how the panels are shown, not the size the user chose.
-  function handleWindowResize(): void {
-    panelViewport = currentViewport();
   }
 
   /** The rail's Settings and its shortcut: opens the page at its home, or closes it. */
@@ -1519,19 +1517,28 @@
   /**
    * Shows `page` in the work area in place of the windows and of any other
    * page, and reads what it shows: nothing it shows is pushed while it is
-   * closed. Null when the page was already shown.
+   * closed. Null when the page was already shown. `profiles` is the Settings
+   * page's profile read.
    */
-  function openPage(page: DrawnPage): { profiles: Promise<unknown>; all: Promise<void> } | null {
+  function openPage(page: DrawnPage): { profiles?: Promise<unknown>; all: Promise<void> } | null {
     if (get(shell).surface === page) {
       return null;
     }
-    panelOrigins.set(page, panelOpening());
+    // A page that replaces another opens from where that one was opened: what
+    // was focused inside the other page goes with it.
+    const replaced = shownPage();
+    panelOrigins.set(
+      page,
+      (replaced === null ? undefined : panelOrigins.get(replaced)) ?? panelOpening()
+    );
     dispatchShell({ type: 'openPage', page });
     switch (page) {
       case 'settings': {
         const profiles = loadProfiles();
         return { profiles, all: readSettingsSources(profiles) };
       }
+      case 'board':
+        return { all: readBoardSources() };
     }
   }
 
@@ -1700,14 +1707,12 @@
 
   /**
    * A `plan_changed` push always refreshes the list -- and with it the
-   * plans-attention badge -- even while the panel is closed:
-   * the push only carries a plan id, not the summary fields the badge reads,
-   * so this is not something `isPlansOpen`'s local state can answer without
-   * a read.
+   * plans-attention badge -- even while the Board page is closed: the push
+   * only carries a plan id, not the summary fields the badge reads.
    */
   function applyPlanChanged(payload: PlanChanged): void {
     void refreshPlanList();
-    if (!isPlansOpen) {
+    if (!isBoardShown()) {
       return;
     }
     void applyPlanReload(
@@ -1724,6 +1729,7 @@
     selectedPlanId = planId;
     plan = null;
     retainedMarks = {};
+    ownerAssignmentFailure = null;
     return readPlan(planId).then(() => {
       if (selectedPlanId === planId) {
         notePlanViewed();
@@ -1735,10 +1741,10 @@
    * Tells the daemon the user has looked at the selected plan's marked
    * tasks, but only when opening it is what "seen" means here:
    * a push re-reading the plan is not a look, and neither is a plan read
-   * while another tab of the panel is shown.
+   * while the Tickets tab is shown.
    */
   function notePlanViewed(): void {
-    if (!isPlansOpen || plansTab !== 'board') {
+    if (!isBoardShown() || plansTab !== 'board') {
       return;
     }
     if (plan !== null && shouldMarkPlanSeen('open', plan)) {
@@ -1753,10 +1759,7 @@
     }
     retainedMarks = { ...retainedMarks, ...reviewMarksOf(plan) };
     try {
-      const next = await invokeMarkPlanSeen(planId, plan.version);
-      if (selectedPlanId === planId) {
-        plan = next;
-      }
+      takePlan(await invokeMarkPlanSeen(planId, plan.version));
     } catch (error) {
       console.error('failed to mark the plan seen:', error);
     }
@@ -1773,10 +1776,7 @@
       return;
     }
     try {
-      const next = await invokeApprovePlan(planId, plan.version);
-      if (selectedPlanId === planId) {
-        plan = next;
-      }
+      takePlan(await invokeApprovePlan(planId, plan.version));
     } catch (error) {
       reportOperationFailure(nav.plans, error);
       await readPlan(planId);
@@ -2004,19 +2004,19 @@
   }
 
   /**
-   * Shows one tab of the plans panel. Pressing the Board tab counts as
-   * looking at the plan, even when it was already shown.
+   * Shows one tab of the Board page. Selecting the Plans tab counts as
+   * looking at the plan, even when it was already shown. A ticket open in the
+   * Tickets tab stays open, so going back to that tab finds it.
    */
   function selectPlansTab(tab: PlansTab): void {
-    const previous = { open: isPlansOpen, tab: plansTab };
+    const previous = { open: isBoardShown(), tab: plansTab };
     plansTab = tab;
-    closeTicket();
     if (tab === 'tickets') {
       // Reads the board too, so a workspace that appeared meanwhile is listed.
       void readTicketWorkspaces();
     }
     if (
-      planBoardBecameVisible(previous, { open: isPlansOpen, tab }) ||
+      planBoardBecameVisible(previous, { open: isBoardShown(), tab }) ||
       (previous.tab === 'board' && tab === 'board')
     ) {
       notePlanViewed();
@@ -2099,15 +2099,15 @@
   /** Serialized so concurrent pushes cannot pile up board reads. */
   const refreshTicketBoard = serializeRefresh(readTicketBoardOnce);
 
-  // The plans panel's heading: where a move between its views lands first.
-  const PLANS_HEADING: FocusPlace = { kind: 'heading', scopes: [] };
+  // The Board page's heading: where a move between its views lands first.
+  const BOARD_HEADING: FocusPlace = { kind: 'heading', scopes: [] };
 
   /** Shows a ticket's details with focus on their heading, which is drawn while the ticket is read. */
   function openTicketCard(ticket: number): void {
     openTicketNumber = ticket;
     openTicket = null;
     void readOpenTicket();
-    requestView('plans', { kind: 'heading', scopes: [ticketDetailScope(ticket)] }, null);
+    requestView('board', { kind: 'heading', scopes: [ticketDetailScope(ticket)] }, null);
   }
 
   /** Back from a ticket's details to the board, with focus on the card they were opened from. */
@@ -2120,8 +2120,8 @@
     }
     // A board in hand draws the card at once; otherwise focus moves to it once the board is read.
     requestView(
-      'plans',
-      PLANS_HEADING,
+      'board',
+      BOARD_HEADING,
       { kind: 'home', scopes: [ticketCardScope(workspaceId, ticket)] },
       ticketBoard === null ? refreshTicketBoard() : undefined
     );
@@ -2134,7 +2134,7 @@
 
   /**
    * Reads the open ticket in full; a failed read goes back to the board. That
-   * asks nothing of the focus: the keeper puts it back inside the panel only if
+   * asks nothing of the focus: the keeper puts it back inside the page only if
    * it was in the details, so a user who moved elsewhere meanwhile stays there.
    */
   async function readOpenTicket(): Promise<void> {
@@ -2164,7 +2164,7 @@
     // a look at the plan shown before.
     const read = showPlan(planId);
     selectPlansTab('board');
-    requestView('plans', PLANS_HEADING, { kind: 'heading', scopes: [planScope(planId)] }, read);
+    requestView('board', BOARD_HEADING, { kind: 'heading', scopes: [planScope(planId)] }, read);
   }
 
   /**
@@ -2172,7 +2172,7 @@
    * there is no badge to keep current, and showing the tab reads it again.
    */
   function applyTicketChanged(payload: TicketChanged): void {
-    if (!isPlansOpen || plansTab !== 'tickets') {
+    if (!isBoardShown() || plansTab !== 'tickets') {
       return;
     }
     const reload = ticketReloadFor(
@@ -2214,7 +2214,7 @@
 
   async function readPlanList(): Promise<void> {
     try {
-      planList = await invokeListPlans();
+      takePlanList(await invokeListPlans());
     } catch (error) {
       reportOperationFailure(nav.plans, error);
       return;
@@ -2225,13 +2225,27 @@
     }
   }
 
+  /** A plan list read: the edits of a plan no longer listed end with it. */
+  function takePlanList(list: PlanSummary[]): void {
+    planList = list;
+    planDrafts = prunePlanDrafts(planDrafts, new Set(list.map((entry) => entry.plan_id)));
+  }
+
+  /**
+   * A read of one plan: its edits of a task it no longer has, or now showing
+   * the edited value, end; the board takes it only if it is still selected.
+   */
+  function takePlan(next: PlanInfo): void {
+    planDrafts = settleReadPlan(planDrafts, next);
+    if (selectedPlanId === next.plan_id) {
+      plan = next;
+    }
+  }
+
   /** Reads one plan; the answer is dropped if another plan was selected meanwhile. */
   async function readPlan(planId: string): Promise<void> {
     try {
-      const next = await invokeGetPlan(planId);
-      if (selectedPlanId === planId) {
-        plan = next;
-      }
+      takePlan(await invokeGetPlan(planId));
     } catch (error) {
       const remaining = selectionAfterPlanReadFailure(selectedPlanId, planId, error);
       if (remaining !== selectedPlanId) {
@@ -2255,64 +2269,89 @@
     if (!(await requestConfirmation({ operation: 'delete_plan', planTitle }))) {
       return;
     }
+    const order = planList.map((entry) => entry.plan_id);
     try {
       await invokeDeletePlan(planId);
     } catch (error) {
       reportOperationFailure(nav.plans, error);
       return;
     }
+    // Focus goes to the row after the deleted one, else the one before, else
+    // the empty list's heading; the board shows the plan of that row.
+    const at = order.indexOf(planId);
+    const neighbour = at < 0 ? null : (order[at + 1] ?? order[at - 1] ?? null);
     if (selectedPlanId === planId) {
-      selectedPlanId = null;
-      plan = null;
+      if (neighbour === null) {
+        selectedPlanId = null;
+        plan = null;
+      } else {
+        void showPlan(neighbour);
+      }
     }
-    await readPlanList();
+    const read = readPlanList();
+    requestView(
+      'board',
+      BOARD_HEADING,
+      neighbour === null
+        ? { kind: 'heading', scopes: [PLAN_LIST_SCOPE] }
+        : { kind: 'home', scopes: [PLAN_LIST_SCOPE, planRowScope(neighbour)] },
+      read
+    );
+    await read;
   }
 
-  async function setTaskAssignment(taskId: string, assignment: TaskAssignment): Promise<void> {
-    const planId = selectedPlanId;
-    if (planId === null) {
-      return;
-    }
+  function putPlanEdit(planId: string, task: PlanTaskInfo, fields: EditorFields): void {
+    planDrafts = putPlanDraft(planDrafts, planId, task, fields);
+  }
+
+  function discardPlanEdit(planId: string, taskId: string): void {
+    planDrafts = discardPlanDraft(planDrafts, planId, taskId);
+  }
+
+  /** Applies an assignment; once stored, the edit it was sent from ends unless edited since. */
+  async function setTaskAssignment(
+    planId: string,
+    taskId: string,
+    assignment: TaskAssignment,
+    sent: EditorFields
+  ): Promise<void> {
     try {
       const next = await invokeSetTaskAssignment(planId, taskId, assignment);
-      if (selectedPlanId === planId) {
-        plan = next;
-      }
+      planDrafts = settlePlanDraft(planDrafts, planId, taskId, sent);
+      takePlan(next);
     } catch (error) {
       reportOperationFailure(nav.plans, error);
     }
   }
 
-  async function clearTaskAssignment(taskId: string): Promise<void> {
-    const planId = selectedPlanId;
-    if (planId === null) {
-      return;
-    }
+  /** Puts a task back on its default assignment; its edit ends with it. */
+  async function clearTaskAssignment(planId: string, taskId: string): Promise<void> {
     try {
       const next = await invokeClearTaskAssignment(planId, taskId);
-      if (selectedPlanId === planId) {
-        plan = next;
-      }
+      planDrafts = discardPlanDraft(planDrafts, planId, taskId);
+      takePlan(next);
     } catch (error) {
       reportOperationFailure(nav.plans, error);
     }
   }
 
-  /** Resolves the line to show when the assignment failed, `null` when it was accepted. */
-  async function setPlanOwner(windowId: string): Promise<UiText | null> {
+  /** Names a window the selected plan's owner; a failure shows under the candidates. */
+  async function setPlanOwner(windowId: string): Promise<void> {
     const planId = selectedPlanId;
     if (planId === null) {
-      return plansText.assignOwnerFailed;
+      ownerAssignmentFailure = plansText.assignOwnerFailed;
+      return;
     }
+    let failure: UiText | null = null;
     try {
-      const next = await invokeSetPlanOwner(planId, windowId);
-      if (selectedPlanId === planId) {
-        plan = next;
-      }
-      return null;
+      takePlan(await invokeSetPlanOwner(planId, windowId));
     } catch (error) {
       console.error('failed to assign the plan owner:', error);
-      return commandFailureLine(error, () => plansText.assignOwnerFailed);
+      failure = commandFailureLine(error, () => plansText.assignOwnerFailed);
+    }
+    // An answer for a plan no longer shown, or after the page closed, is not shown.
+    if (selectedPlanId === planId && isBoardShown()) {
+      ownerAssignmentFailure = failure;
     }
   }
 
@@ -2773,7 +2812,7 @@
   type HeldFocusRequest = FocusRequest<PanelId, HTMLElement> | ViewContinuationRequest<PanelId>;
 
   // The newest view of each screen; a continuation of an older one does nothing.
-  const viewGenerations: Record<PanelId, number> = { chat: 0, plans: 0, settings: 0 };
+  const viewGenerations: Record<PanelId, number> = { chat: 0, board: 0, settings: 0 };
 
   function resolveHeldFocus(request: HeldFocusRequest): FocusReturn {
     if (request.kind !== 'view-continuation') {
@@ -3132,7 +3171,7 @@
     tileWindows: handleArrangeWindows,
     toggleNeedsYouFilter,
     toggleChat,
-    togglePlans,
+    togglePlans: toggleBoard,
     toggleSettings,
     toggleNotifications: toggleNoticeCenter,
     toggleSidebarFocus,
@@ -3238,8 +3277,8 @@
     switch (panel) {
       case 'chat':
         return isChatOpen;
-      case 'plans':
-        return isPlansOpen;
+      case 'board':
+        return isBoardShown();
       case 'settings':
         return isSettingsShown();
     }
@@ -3250,9 +3289,7 @@
       case 'chat':
         closeChat();
         return;
-      case 'plans':
-        closePlans();
-        return;
+      case 'board':
       case 'settings':
         closePage();
         return;
@@ -3301,17 +3338,25 @@
     }
   }
 
-  /**
-   * Forgets `panel`, which has just closed, and when `shouldReturnFocus` sends
-   * focus back to where the panel was opened from.
-   */
-  function restoreFocusFrom(panel: PanelId, shouldReturnFocus: boolean): void {
+  /** Forgets `panel`, which has just closed: what it was opened from, and its place in the focus order. */
+  function forgetPanel(
+    panel: PanelId
+  ): { origin: PanelOrigin<PanelId, HTMLElement>; currentWindowId: string | null } | undefined {
     const opened = panelOrigins.get(panel);
     panelOrigins.delete(panel);
     recentPanels = recentPanels.filter((open) => open !== panel);
     if (lastFocusedPanel === panel) {
       lastFocusedPanel = null;
     }
+    return opened;
+  }
+
+  /**
+   * Forgets `panel`, which has just closed, and when `shouldReturnFocus` sends
+   * focus back to where the panel was opened from.
+   */
+  function restoreFocusFrom(panel: PanelId, shouldReturnFocus: boolean): void {
+    const opened = forgetPanel(panel);
     if (shouldReturnFocus) {
       pendingFocus.request({
         kind: 'after-panel',
@@ -4633,7 +4678,6 @@
 <svelte:window
   on:keydown|capture={handleWindowKeydown}
   on:keyup|capture={shortcutDispatcher.handleKeyup}
-  on:resize={handleWindowResize}
   on:focus={() => (appFocused = true)}
   on:blur={() => {
     appFocused = false;
@@ -4665,12 +4709,12 @@
       onWindowsSelect={showWindowsByUser}
       {chatNeedsUser}
       onChatToggle={toggleChat}
-      onPlansToggle={togglePlans}
-      {isPlansOpen}
+      onPlansToggle={toggleBoard}
       {isChatOpen}
+      surface={$shell.surface}
+      hasUnappliedPlans={unappliedPlanIds.size > 0}
       plansAttention={plansAttention(planList)}
       onSettingsToggle={toggleSettings}
-      {isSettingsOpen}
       {hasUnsavedSettings}
       notificationsUnseen={feed.unseen}
       isNotificationsOpen={isNoticeCenterOpen}
@@ -4815,6 +4859,49 @@
             onDiscardDraft={discardSettingsDraft}
             onShowHome={showInSettingsSection}
           />
+        {:else if isBoardOpen}
+          <BoardPage
+            onClose={closePage}
+            activeTab={plansTab}
+            plansAttention={plansAttention(planList)}
+            onSelectTab={selectPlansTab}
+            {planList}
+            {selectedPlanId}
+            plan={displayedPlan}
+            windows={$registry.windows}
+            drafts={shownPlanDrafts}
+            {unappliedPlanIds}
+            {ownerAssignmentFailure}
+            onSelectPlan={selectPlan}
+            onDeletePlan={(planId: string) => void deletePlan(planId)}
+            onPutDraft={putPlanEdit}
+            onDiscardDraft={discardPlanEdit}
+            onSetTaskAssignment={(
+              planId: string,
+              taskId: string,
+              assignment: TaskAssignment,
+              sent: EditorFields
+            ) => void setTaskAssignment(planId, taskId, assignment, sent)}
+            onClearTaskAssignment={(planId: string, taskId: string) =>
+              void clearTaskAssignment(planId, taskId)}
+            onSetPlanOwner={(windowId: string) => void setPlanOwner(windowId)}
+            onApprovePlan={() => void approvePlan()}
+            onGoToWindow={goToListedWindowByUser}
+            profileOptions={offeredProfileOptions}
+            {ticketWorkspaces}
+            selectedTicketWorkspaceId={ticketWorkspaceId}
+            ticketMilestones={ticketOverview?.milestones ?? []}
+            ticketMilestoneFilter={ticketMilestone}
+            {ticketBoard}
+            ticketConfig={ticketOverview?.config ?? null}
+            {openTicketNumber}
+            {openTicket}
+            onSelectTicketWorkspace={selectTicketWorkspace}
+            onSelectTicketMilestone={selectTicketMilestone}
+            onOpenTicket={openTicketCard}
+            onCloseTicket={backToTicketBoard}
+            onOpenTicketPlan={openTicketPlan}
+          />
         {/if}
         <NoticeLane
           lane={feed.lane}
@@ -4849,43 +4936,6 @@
     </div>
   </div>
 </main>
-
-{#if isPlansOpen}
-  <PlansPanel
-    {planList}
-    {selectedPlanId}
-    plan={displayedPlan}
-    windows={$registry.windows}
-    onClose={closePlans}
-    onSelectPlan={selectPlan}
-    onDeletePlan={(planId: string) => void deletePlan(planId)}
-    onSetTaskAssignment={(taskId: string, assignment: TaskAssignment) =>
-      void setTaskAssignment(taskId, assignment)}
-    onClearTaskAssignment={(taskId: string) => void clearTaskAssignment(taskId)}
-    onSetPlanOwner={setPlanOwner}
-    onApprovePlan={() => void approvePlan()}
-    activeTab={plansTab}
-    plansAttention={plansAttention(planList)}
-    onSelectTab={selectPlansTab}
-    {ticketWorkspaces}
-    selectedTicketWorkspaceId={ticketWorkspaceId}
-    ticketMilestones={ticketOverview?.milestones ?? []}
-    ticketMilestoneFilter={ticketMilestone}
-    {ticketBoard}
-    ticketConfig={ticketOverview?.config ?? null}
-    {openTicketNumber}
-    {openTicket}
-    onSelectTicketWorkspace={selectTicketWorkspace}
-    onSelectTicketMilestone={selectTicketMilestone}
-    onOpenTicket={openTicketCard}
-    onCloseTicket={backToTicketBoard}
-    onOpenTicketPlan={openTicketPlan}
-    profileOptions={offeredProfileOptions}
-    size={plansPanelSize}
-    maxSize={panelMax}
-    onResize={handlePlansPanelResize}
-  />
-{/if}
 
 <AddWindowDialog
   bind:this={addWindowDialog}

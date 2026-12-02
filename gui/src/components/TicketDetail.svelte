@@ -1,6 +1,6 @@
 <script lang="ts">
   /**
-   * One ticket's details in the Tickets tab: its description, fields,
+   * One ticket's details in the Board page's Tickets tab: its description, fields,
    * results and the plans made from it.
    *
    * It owns no IPC and offers no edits. Ticket text is written by agents; the
@@ -82,10 +82,10 @@
 
   <!-- Drawn while the ticket is read, so opening a card has a place to land at once. -->
   <div class="ticket-detail__head">
-    <h3 class="ticket-detail__headline" tabindex="-1" data-focus-heading data-focus-home>
+    <h2 class="ticket-detail__headline" tabindex="-1" data-focus-heading data-focus-home>
       <span class="ticket-detail__number">{text.ticketLabel(number)}</span>
       {#if ticket !== null}<span class="ticket-detail__title">{ticket.title}</span>{/if}
-    </h3>
+    </h2>
     {#if ticket !== null}
       <span class="ticket-detail__state">{ticket.displayState}</span>
       {#if ticket.milestone !== null && ticket.displayMilestone !== null}
@@ -98,12 +98,12 @@
 
   {#if ticket !== null}
     <section class="ticket-detail__section">
-      <h4 class="ticket-detail__heading">{text.descriptionHeading}</h4>
+      <h3 class="ticket-detail__heading">{text.descriptionHeading}</h3>
       <p class="ticket-detail__text">{ticket.body}</p>
     </section>
 
     <section class="ticket-detail__section">
-      <h4 class="ticket-detail__heading">{text.fieldsHeading}</h4>
+      <h3 class="ticket-detail__heading">{text.fieldsHeading}</h3>
       {#if fields.length === 0}
         <p class="ticket-detail__muted">{text.noRequiredFields}</p>
       {:else}
@@ -117,7 +117,7 @@
     </section>
 
     <section class="ticket-detail__section">
-      <h4 class="ticket-detail__heading">{text.resultsHeading}</h4>
+      <h3 class="ticket-detail__heading">{text.resultsHeading}</h3>
       {#if ticket.results.length === 0}
         <p class="ticket-detail__muted">{text.noResults}</p>
       {:else}
@@ -133,7 +133,7 @@
     </section>
 
     <section class="ticket-detail__section">
-      <h4 class="ticket-detail__heading">{text.plansHeading}</h4>
+      <h3 class="ticket-detail__heading">{text.plansHeading}</h3>
       {#if ticket.plans.length === 0}
         <p class="ticket-detail__muted">{text.noPlans}</p>
       {:else}

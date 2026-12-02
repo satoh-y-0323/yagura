@@ -1,15 +1,19 @@
 <script lang="ts">
   /**
-   * The Board tab of the plans panel: the plan picker, the owner banner and
-   * nomination, and one column per wave with a card per task.
+   * The Plans tab of the Board page: the list of plans beside the board of
+   * the one selected, with its review banner, owner nomination and one column
+   * per wave with a card per task.
    *
-   * It owns no IPC: the plan and the window list are handed in, and every
-   * change goes back out through the callbacks the shell supplies. Liveness
-   * and the owner candidates come from the window list, not from the plan.
+   * It owns no IPC and no state of its own: the plans, the window list and the
+   * unapplied assignment edits are handed in, and every change goes back out
+   * through the callbacks the shell supplies. Liveness and the owner
+   * candidates come from the window list, not from the plan.
    */
   import type { UiText } from '../display/ui-text';
-  import type { DisplayLine } from '../display/untrusted-text';
+  import type { PlanSummary } from '../ipc/plan-boundary';
+  import type { TicketWorkspace } from '../ipc/ticket-boundary';
   import {
+    PLAN_LIST_SCOPE,
     assignmentFromEditor,
     assignmentLine,
     assignmentSourceKey,
@@ -18,6 +22,7 @@
     isUnassigned,
     ownerCandidates,
     planOwner,
+    planRowScope,
     planScope,
     reportOutcomeKey,
     reviewBannerKind,
@@ -28,11 +33,11 @@
     type TaskCard,
   } from '../plans/plan-board-model';
   import { mappedLaunchOptionValues } from '../profile/launch-profile-choices';
-  import { describeStatus, hints, nav, plans } from '../ui-messages';
+  import { hints, nav, plans } from '../ui-messages';
   import type { ProfileOption } from './add-window-dialog-types';
   import IconButton from './IconButton.svelte';
   import LaunchProfileFields from './LaunchProfileFields.svelte';
-  import { tooltip } from './tooltip';
+  import StatusBadge from './StatusBadge.svelte';
   import { keepFocus } from './focus-keeper';
 
   keepFocus();
@@ -41,54 +46,57 @@
   type TaskView = TaskCard['task'];
   type AssignmentView = ReturnType<typeof assignmentFromEditor>;
 
-  /** The least of a plan-list entry the picker reads. */
-  interface PlanChoice {
-    plan_id: string;
-    title: DisplayLine;
-  }
-
-  export let planList: PlanChoice[];
+  export let planList: PlanSummary[];
   export let selectedPlanId: string | null;
   export let plan: PlanView | null;
   export let windows: readonly BoardWindow[];
+  /** The workspaces with tickets, which name the folder of a plan's ticket. */
+  export let workspaces: readonly TicketWorkspace[];
+  /** The shown plan's unapplied edits by task id; the shell holds them so they outlive the page. */
+  export let drafts: Readonly<Record<string, EditorFields>>;
+  /** The plans holding an unapplied edit, marked on their rows. */
+  export let unappliedPlanIds: ReadonlySet<string>;
+  /** Why naming the owner of the shown plan failed, `null` when it did not. */
+  export let ownerAssignmentFailure: UiText | null;
   export let onSelectPlan: (planId: string) => void;
   export let onDeletePlan: (planId: string) => void;
-  export let onSetTaskAssignment: (taskId: string, assignment: AssignmentView) => void;
-  export let onClearTaskAssignment: (taskId: string) => void;
-  /** Names a window as the owner; resolves the line to show when that failed, `null` when accepted. */
-  export let onSetPlanOwner: (windowId: string) => Promise<UiText | null>;
+  export let onPutDraft: (planId: string, task: TaskView, fields: EditorFields) => void;
+  export let onDiscardDraft: (planId: string, taskId: string) => void;
+  /** Applies `assignment`; `sent` is the editor text it came from, which a success ends. */
+  export let onSetTaskAssignment: (
+    planId: string,
+    taskId: string,
+    assignment: AssignmentView,
+    sent: EditorFields
+  ) => void;
+  export let onClearTaskAssignment: (planId: string, taskId: string) => void;
+  export let onSetPlanOwner: (windowId: string) => void;
   /** Approves the selected plan. */
   export let onApprovePlan: () => void;
+  /** Takes the user to a task's window; the page closes as the window comes forward. */
+  export let onGoToWindow: (windowId: string) => void;
   /** The launch profiles an assignment's profile is chosen from. */
   export let profileOptions: ProfileOption[];
 
-  // Editor text per task, kept only while the same plan is shown: task ids
-  // are unique within one plan, not across plans.
-  let drafts: Record<string, EditorFields> = {};
-  let draftsPlanId: string | null = null;
-  let ownerAssignmentFailure: UiText | null = null;
-
-  const DELETE_BLOCK_ID = 'plan-board-delete-block';
   const APPROVE_BLOCK_ID = 'plan-board-approve-block';
 
-  $: forgetDraftsOnPlanSwitch(plan === null ? null : plan.plan_id);
   $: owner = plan === null ? null : planOwner(plan, windows);
 
-  function forgetDraftsOnPlanSwitch(planId: string | null): void {
-    if (planId === draftsPlanId) {
-      return;
-    }
-    draftsPlanId = planId;
-    drafts = {};
-    ownerAssignmentFailure = null;
+  function draftFor(current: Readonly<Record<string, EditorFields>>, task: TaskView): EditorFields {
+    // A task id is daemon text: an inherited key such as `constructor` is no draft.
+    const draft = Object.prototype.hasOwnProperty.call(current, task.task_id)
+      ? current[task.task_id]
+      : undefined;
+    return draft ?? editorFieldsOf(task.resolved.assignment);
   }
 
-  function draftFor(current: Record<string, EditorFields>, task: TaskView): EditorFields {
-    return current[task.task_id] ?? editorFieldsOf(task.resolved.assignment);
-  }
-
-  function editDraft(task: TaskView, field: keyof EditorFields, value: string): void {
-    drafts = { ...drafts, [task.task_id]: { ...draftFor(drafts, task), [field]: value } };
+  function editDraft(
+    planId: string,
+    task: TaskView,
+    field: keyof EditorFields,
+    value: string
+  ): void {
+    onPutDraft(planId, task, { ...draftFor(drafts, task), [field]: value });
   }
 
   function assignmentOf(fields: EditorFields): AssignmentView {
@@ -96,10 +104,6 @@
       profile: fields.profile,
       ...mappedLaunchOptionValues(profileOptions, fields.profile, fields),
     });
-  }
-
-  function forgetDraft(taskId: string): void {
-    drafts = Object.fromEntries(Object.entries(drafts).filter(([key]) => key !== taskId));
   }
 
   function isPlansKey(key: string): key is keyof typeof plans {
@@ -116,272 +120,444 @@
     return typeof value === 'string' ? value : null;
   }
 
-  async function assignOwner(windowId: string): Promise<void> {
-    ownerAssignmentFailure = await onSetPlanOwner(windowId);
+  function ticketLine(entry: PlanSummary): UiText | null {
+    const ref = entry.ticket_ref;
+    if (ref === null) {
+      return null;
+    }
+    const workspace = workspaces.find((candidate) => candidate.workspace_id === ref.workspace_id);
+    return plans.planTicketLine(ref.number, workspace?.name ?? null);
   }
 
-  function deleteSelectedPlan(): void {
-    if (selectedPlanId !== null) {
-      onDeletePlan(selectedPlanId);
+  function deleteShownPlan(): void {
+    if (plan !== null) {
+      onDeletePlan(plan.plan_id);
     }
   }
 </script>
 
 <div class="plan-board">
-  <div class="plan-board__picker">
-    <select
-      class="plan-board__select"
-      aria-label={nav.plans}
-      value={selectedPlanId}
-      on:change={(event) => onSelectPlan(event.currentTarget.value)}
-    >
+  {#if planList.length === 0}
+    <div class="plan-board__empty" data-focus-scope={PLAN_LIST_SCOPE}>
+      <h2 class="plan-board__empty-title" tabindex="-1" data-focus-heading>
+        {plans.noPlansTitle}
+      </h2>
+      <p class="plan-board__empty-detail">{plans.noPlansDetail}</p>
+    </div>
+  {:else}
+    <ul class="plan-board__list" data-focus-scope={PLAN_LIST_SCOPE} aria-label={nav.plans}>
       {#each planList as entry (entry.plan_id)}
-        <option value={entry.plan_id}>{entry.title}</option>
-      {/each}
-    </select>
-    <button
-      type="button"
-      class="btn btn-danger"
-      aria-disabled={selectedPlanId === null ? 'true' : undefined}
-      aria-describedby={selectedPlanId === null ? DELETE_BLOCK_ID : undefined}
-      use:tooltip={selectedPlanId === null
-        ? { text: plans.noPlanChosen, announcedElsewhere: true }
-        : undefined}
-      on:click={deleteSelectedPlan}>{plans.deletePlanButton}</button
-    >
-    {#if selectedPlanId === null}
-      <span id={DELETE_BLOCK_ID} hidden>{plans.noPlanChosen}</span>
-    {/if}
-  </div>
-
-  {#if plan !== null}
-    <div class="plan-board__plan" data-focus-scope={planScope(plan.plan_id)}>
-      <h3 class="plan-board__title" tabindex="-1" data-focus-heading data-focus-home>
-        {plan.title}
-      </h3>
-      {#if reviewBannerKind(plan) === 'pending'}
-        <div class="plan-board__review" data-tone="pending">
-          <p class="plan-board__review-title">{plans.reviewPendingTitle}</p>
-          <p class="plan-board__review-detail">{plans.reviewPendingDetail}</p>
-          <!-- The approved title below carries the same part, so focus follows the approval to it. -->
+        {@const ticket = ticketLine(entry)}
+        <li data-focus-scope={planRowScope(entry.plan_id)}>
           <button
             type="button"
-            class="btn btn-primary"
-            data-focus-part="approve"
-            aria-disabled={unappliedTaskIds(plan, drafts).length > 0 ? 'true' : undefined}
-            aria-describedby={unappliedTaskIds(plan, drafts).length > 0
-              ? APPROVE_BLOCK_ID
-              : undefined}
-            on:click={() => onApprovePlan()}>{plans.approvePlanButton}</button
+            class="plan-row"
+            data-focus-home
+            aria-current={entry.plan_id === selectedPlanId ? 'true' : undefined}
+            on:click={() => onSelectPlan(entry.plan_id)}
           >
-          {#if unappliedTaskIds(plan, drafts).length > 0}
-            <p id={APPROVE_BLOCK_ID} class="plan-board__review-hint">
-              {plans.approvePlanBlockedHint}
-            </p>
-          {/if}
-        </div>
-      {/if}
-      {#if reviewBannerKind(plan) === 'approved'}
-        <div class="plan-board__review" data-tone="approved">
-          <p class="plan-board__review-title" tabindex="-1" data-focus-part="approve">
-            {plans.reviewApprovedTitle}
-          </p>
-          <p class="plan-board__review-detail">{plans.reviewApprovedDetail}</p>
-        </div>
-      {/if}
-      {#if reviewBannerKind(plan) === 'changed'}
-        <div class="plan-board__review" data-tone="changed">
-          <p class="plan-board__review-title">{plans.reviewChangedTitle}</p>
-          <p class="plan-board__review-detail">{plans.reviewChangedDetail}</p>
-        </div>
-      {/if}
+            <span class="plan-row__title">{entry.title}</span>
+            {#if ticket !== null}
+              <span class="plan-row__ticket">{ticket}</span>
+            {/if}
+            {#if entry.review === 'pending' || entry.unseen_changes || unappliedPlanIds.has(entry.plan_id)}
+              <span class="plan-row__marks">
+                {#if entry.review === 'pending'}
+                  <span class="plan-row__mark">{plans.planPendingTag}</span>
+                {/if}
+                {#if entry.unseen_changes}
+                  <span class="plan-row__mark">{plans.planUnseenTag}</span>
+                {/if}
+                {#if unappliedPlanIds.has(entry.plan_id)}
+                  <span class="plan-row__mark">{plans.planUnappliedTag}</span>
+                {/if}
+              </span>
+            {/if}
+          </button>
+        </li>
+      {/each}
+    </ul>
 
-      {#if planOwner(plan, windows).kind === 'none'}
-        <p class="plan-board__banner" role="status">{plans.noOwnerBanner}</p>
-      {/if}
-
-      <div
-        class="plan-board__owner"
-        role="group"
-        aria-label={plans.assignOwnerButton}
-        data-focus-scope="owners"
-      >
-        <span class="plan-board__owner-label">{plans.assignOwnerButton}</span>
-        {#each ownerCandidates(plan, windows) as candidate (candidate.windowId)}
-          <span class="plan-board__candidate-slot" data-focus-scope="owner:{candidate.windowId}">
-            <button
-              type="button"
-              class="plan-board__candidate"
-              data-focus-home
-              aria-pressed={owner !== null &&
-                owner.kind === 'live' &&
-                owner.windowId === candidate.windowId}
-              on:click={() => void assignOwner(candidate.windowId)}>{candidate.displayName}</button
+    <div class="plan-board__detail">
+      {#if plan !== null}
+        {@const planId = plan.plan_id}
+        <div class="plan-board__plan" data-focus-scope={planScope(planId)}>
+          <div class="plan-board__head">
+            <h2 class="plan-board__title" tabindex="-1" data-focus-heading data-focus-home>
+              {plan.title}
+            </h2>
+            <button type="button" class="btn btn-danger" on:click={deleteShownPlan}
+              >{plans.deletePlanButton}</button
             >
-          </span>
-        {:else}
-          <span class="plan-board__muted">{hints.noWindows}</span>
-        {/each}
-      </div>
-      {#if ownerAssignmentFailure !== null}
-        <p class="plan-board__refused" role="alert">{ownerAssignmentFailure}</p>
-      {/if}
+          </div>
+          {#if reviewBannerKind(plan) === 'pending'}
+            <div class="plan-board__review" data-tone="pending">
+              <p class="plan-board__review-title">{plans.reviewPendingTitle}</p>
+              <p class="plan-board__review-detail">{plans.reviewPendingDetail}</p>
+              <!-- The approved title below carries the same part, so focus follows the approval to it. -->
+              <button
+                type="button"
+                class="btn btn-primary"
+                data-focus-part="approve"
+                aria-disabled={unappliedTaskIds(plan, drafts).length > 0 ? 'true' : undefined}
+                aria-describedby={unappliedTaskIds(plan, drafts).length > 0
+                  ? APPROVE_BLOCK_ID
+                  : undefined}
+                on:click={() => onApprovePlan()}>{plans.approvePlanButton}</button
+              >
+              {#if unappliedTaskIds(plan, drafts).length > 0}
+                <p id={APPROVE_BLOCK_ID} class="plan-board__review-hint">
+                  {plans.approvePlanBlockedHint}
+                </p>
+              {/if}
+            </div>
+          {/if}
+          {#if reviewBannerKind(plan) === 'approved'}
+            <div class="plan-board__review" data-tone="approved">
+              <p class="plan-board__review-title" tabindex="-1" data-focus-part="approve">
+                {plans.reviewApprovedTitle}
+              </p>
+              <p class="plan-board__review-detail">{plans.reviewApprovedDetail}</p>
+            </div>
+          {/if}
+          {#if reviewBannerKind(plan) === 'changed'}
+            <div class="plan-board__review" data-tone="changed">
+              <p class="plan-board__review-title">{plans.reviewChangedTitle}</p>
+              <p class="plan-board__review-detail">{plans.reviewChangedDetail}</p>
+            </div>
+          {/if}
 
-      <div class="plan-board__columns">
-        {#each buildWaveColumns(plan, windows) as column (column.wave)}
-          <section class="plan-board__column">
-            <h4 class="plan-board__wave">{column.wave + 1}</h4>
-            <ul class="plan-board__cards">
-              {#each column.cards as card (card.task.task_id)}
-                {@const fields = draftFor(drafts, card.task)}
-                {@const refusal = taskOpenRefusal(card.task, profileOptions)}
-                <li
-                  class="plan-card"
-                  data-focus-scope="task:{card.task.task_id}"
-                  data-unassigned={isUnassigned(card.task.resolved)}
-                  data-review-mark={card.task.review_mark}
+          {#if planOwner(plan, windows).kind === 'none'}
+            <p class="plan-board__banner" role="status">{plans.noOwnerBanner}</p>
+          {/if}
+
+          <div
+            class="plan-board__owner"
+            role="group"
+            aria-label={plans.assignOwnerButton}
+            data-focus-scope="owners"
+          >
+            <span class="plan-board__owner-label">{plans.assignOwnerButton}</span>
+            {#each ownerCandidates(plan, windows) as candidate (candidate.windowId)}
+              <span
+                class="plan-board__candidate-slot"
+                data-focus-scope="owner:{candidate.windowId}"
+              >
+                <button
+                  type="button"
+                  class="plan-board__candidate"
+                  data-focus-home
+                  aria-pressed={owner !== null &&
+                    owner.kind === 'live' &&
+                    owner.windowId === candidate.windowId}
+                  on:click={() => onSetPlanOwner(candidate.windowId)}
+                  >{candidate.displayName}</button
                 >
-                  {#if card.task.review_mark === 'new'}
-                    <span class="plan-card__mark" data-mark="new">{plans.reviewMarkNew}</span>
-                  {:else if card.task.review_mark === 'changed'}
-                    <span class="plan-card__mark" data-mark="changed"
-                      >{plans.reviewMarkChanged}</span
+              </span>
+            {:else}
+              <span class="plan-board__muted">{hints.noWindows}</span>
+            {/each}
+          </div>
+          {#if ownerAssignmentFailure !== null}
+            <p class="plan-board__refused" role="alert">{ownerAssignmentFailure}</p>
+          {/if}
+
+          <div class="plan-board__columns">
+            {#each buildWaveColumns(plan, windows) as column (column.wave)}
+              <section class="plan-board__column">
+                <h3 class="plan-board__wave">{column.wave + 1}</h3>
+                <ul class="plan-board__cards">
+                  {#each column.cards as card (card.task.task_id)}
+                    {@const fields = draftFor(drafts, card.task)}
+                    {@const refusal = taskOpenRefusal(card.task, profileOptions)}
+                    <li
+                      class="plan-card"
+                      data-focus-scope="task:{card.task.task_id}"
+                      data-unassigned={isUnassigned(card.task.resolved)}
+                      data-review-mark={card.task.review_mark}
                     >
-                  {/if}
-                  <div class="plan-card__head">
-                    <!-- The card's home: a key pressed on its title changes nothing. -->
-                    <span class="plan-card__title" tabindex="-1" data-focus-home
-                      >{card.task.title}</span
-                    >
-                    {#if card.task.role !== null}
-                      <span class="plan-card__role">{card.task.role}</span>
-                    {/if}
-                  </div>
-                  <div class="plan-card__assignment">
-                    <span>{assignmentLine(card.task.resolved.assignment)}</span>
-                    <span class="plan-card__source" data-source={card.task.resolved.source}
-                      >{plansLabel(assignmentSourceKey(card.task.resolved.source))}</span
-                    >
-                  </div>
-                  {#if refusal !== null}
-                    <div class="plan-card__refusal">{refusal}</div>
-                  {/if}
-                  {#if card.task.writes.length > 0}
-                    <div class="plan-card__writes">{plans.taskWritesLine(card.task.writes)}</div>
-                  {/if}
-                  {#if card.task.depends_on.length > 0}
-                    <div class="plan-card__depends">
-                      {plans.taskDependsOnLine(card.task.depends_on)}
-                    </div>
-                  {/if}
-                  {#if card.window.kind === 'live'}
-                    <div class="plan-card__window">
-                      {plans.windowWithStatus(
-                        card.window.displayName,
-                        describeStatus(card.window.detected.status)
-                      )}
-                    </div>
-                  {:else if card.task.window_id !== null}
-                    <div class="plan-card__window plan-board__muted">—</div>
-                  {/if}
-                  {#if card.task.report !== null}
-                    <div class="plan-card__report" data-outcome={card.task.report.outcome}>
-                      <span class="plan-card__outcome"
-                        >{plansLabel(reportOutcomeKey(card.task.report.outcome))}</span
-                      >
-                      <p class="plan-card__summary">{card.task.report.summary}</p>
-                      {#if card.task.report.path !== null}
-                        <div class="plan-card__path">
-                          {plans.reportPathLabel}: {card.task.report.path}
+                      {#if card.task.review_mark === 'new'}
+                        <span class="plan-card__mark" data-mark="new">{plans.reviewMarkNew}</span>
+                      {:else if card.task.review_mark === 'changed'}
+                        <span class="plan-card__mark" data-mark="changed"
+                          >{plans.reviewMarkChanged}</span
+                        >
+                      {/if}
+                      <div class="plan-card__head">
+                        <!-- The card's home: a key pressed on its title changes nothing. -->
+                        <span class="plan-card__title" tabindex="-1" data-focus-home
+                          >{card.task.title}</span
+                        >
+                        {#if card.task.role !== null}
+                          <span class="plan-card__role">{card.task.role}</span>
+                        {/if}
+                      </div>
+                      <div class="plan-card__assignment">
+                        <span>{assignmentLine(card.task.resolved.assignment)}</span>
+                        <span class="plan-card__source" data-source={card.task.resolved.source}
+                          >{plansLabel(assignmentSourceKey(card.task.resolved.source))}</span
+                        >
+                      </div>
+                      {#if refusal !== null}
+                        <div class="plan-card__refusal">{refusal}</div>
+                      {/if}
+                      {#if card.task.writes.length > 0}
+                        <div class="plan-card__writes">
+                          {plans.taskWritesLine(card.task.writes)}
                         </div>
                       {/if}
-                    </div>
-                  {/if}
-                  <div class="plan-card__editor">
-                    <LaunchProfileFields
-                      {profileOptions}
-                      profileValue={fields.profile}
-                      onProfileChange={(value: string) => editDraft(card.task, 'profile', value)}
-                      modelValue={fields.model}
-                      onModelChange={(value: string) => editDraft(card.task, 'model', value)}
-                      effortValue={fields.effort}
-                      onEffortChange={(value: string) => editDraft(card.task, 'effort', value)}
-                      customOptionLabel={plans.sourceUnassigned}
-                    />
-                    <div class="plan-card__actions">
-                      <IconButton
-                        class="btn btn-primary plan-card__icon-button"
-                        label={plans.applyAssignmentButton}
-                        data-focus-part="assign"
-                        disabledReason={fields.profile === '' ? plans.applyNeedsProfile : undefined}
-                        on:click={() => {
-                          onSetTaskAssignment(card.task.task_id, assignmentOf(fields));
-                          forgetDraft(card.task.task_id);
-                        }}
-                      >
-                        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-                          <path d="M20 6 9 17l-5-5" />
-                        </svg>
-                      </IconButton>
-                      <IconButton
-                        class="btn btn-secondary plan-card__icon-button"
-                        label={plans.clearAssignmentButton}
-                        data-focus-part="clear"
-                        disabledReason={card.task.user === null ? plans.nothingToReset : undefined}
-                        on:click={() => {
-                          onClearTaskAssignment(card.task.task_id);
-                          forgetDraft(card.task.task_id);
-                        }}
-                      >
-                        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-                          <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
-                          <path d="M3 3v5h5" />
-                        </svg>
-                      </IconButton>
-                      <IconButton
-                        class="btn btn-secondary plan-card__icon-button"
-                        label={plans.discardAssignmentButton}
-                        data-focus-part="discard"
-                        disabledReason={unappliedTaskIds(plan, drafts).includes(card.task.task_id)
-                          ? undefined
-                          : plans.nothingToDiscard}
-                        on:click={() => forgetDraft(card.task.task_id)}
-                      >
-                        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-                          <path d="M18 6 6 18" />
-                          <path d="m6 6 12 12" />
-                        </svg>
-                      </IconButton>
-                    </div>
-                  </div>
-                </li>
-              {/each}
-            </ul>
-          </section>
-        {/each}
-      </div>
+                      {#if card.task.depends_on.length > 0}
+                        <div class="plan-card__depends">
+                          {plans.taskDependsOnLine(card.task.depends_on)}
+                        </div>
+                      {/if}
+                      {#if card.window.kind === 'live'}
+                        {@const windowId = card.window.windowId}
+                        <button
+                          type="button"
+                          class="plan-card__window"
+                          on:click={() => onGoToWindow(windowId)}
+                        >
+                          <StatusBadge status={card.window.detected.status} variant="icon" />
+                          <span class="plan-card__window-name">{card.window.displayName}</span>
+                        </button>
+                      {:else if card.task.window_id !== null}
+                        <div class="plan-card__no-window plan-board__muted">—</div>
+                      {/if}
+                      {#if card.task.report !== null}
+                        <div class="plan-card__report" data-outcome={card.task.report.outcome}>
+                          <span class="plan-card__outcome"
+                            >{plansLabel(reportOutcomeKey(card.task.report.outcome))}</span
+                          >
+                          <p class="plan-card__summary">{card.task.report.summary}</p>
+                          {#if card.task.report.path !== null}
+                            <div class="plan-card__path">
+                              {plans.reportPathLabel}: {card.task.report.path}
+                            </div>
+                          {/if}
+                        </div>
+                      {/if}
+                      <div class="plan-card__editor">
+                        <LaunchProfileFields
+                          {profileOptions}
+                          profileValue={fields.profile}
+                          onProfileChange={(value: string) =>
+                            editDraft(planId, card.task, 'profile', value)}
+                          modelValue={fields.model}
+                          onModelChange={(value: string) =>
+                            editDraft(planId, card.task, 'model', value)}
+                          effortValue={fields.effort}
+                          onEffortChange={(value: string) =>
+                            editDraft(planId, card.task, 'effort', value)}
+                          customOptionLabel={plans.sourceUnassigned}
+                        />
+                        <div class="plan-card__actions">
+                          <IconButton
+                            class="btn btn-primary plan-card__icon-button"
+                            label={plans.applyAssignmentButton}
+                            data-focus-part="assign"
+                            disabledReason={fields.profile === ''
+                              ? plans.applyNeedsProfile
+                              : undefined}
+                            on:click={() =>
+                              onSetTaskAssignment(
+                                planId,
+                                card.task.task_id,
+                                assignmentOf(fields),
+                                fields
+                              )}
+                          >
+                            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                              <path d="M20 6 9 17l-5-5" />
+                            </svg>
+                          </IconButton>
+                          <IconButton
+                            class="btn btn-secondary plan-card__icon-button"
+                            label={plans.clearAssignmentButton}
+                            data-focus-part="clear"
+                            disabledReason={card.task.user === null
+                              ? plans.nothingToReset
+                              : undefined}
+                            on:click={() => onClearTaskAssignment(planId, card.task.task_id)}
+                          >
+                            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                              <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+                              <path d="M3 3v5h5" />
+                            </svg>
+                          </IconButton>
+                          <IconButton
+                            class="btn btn-secondary plan-card__icon-button"
+                            label={plans.discardAssignmentButton}
+                            data-focus-part="discard"
+                            disabledReason={unappliedTaskIds(plan, drafts).includes(
+                              card.task.task_id
+                            )
+                              ? undefined
+                              : plans.nothingToDiscard}
+                            on:click={() => onDiscardDraft(planId, card.task.task_id)}
+                          >
+                            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                              <path d="M18 6 6 18" />
+                              <path d="m6 6 12 12" />
+                            </svg>
+                          </IconButton>
+                        </div>
+                      </div>
+                    </li>
+                  {/each}
+                </ul>
+              </section>
+            {/each}
+          </div>
+        </div>
+      {/if}
     </div>
   {/if}
 </div>
 
 <style>
+  /* The list beside the board; a narrow page stacks the list above it. */
   .plan-board {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: 240px minmax(0, 1fr);
+    gap: var(--space-4);
+  }
+
+  .plan-board__empty {
+    grid-column: 1 / -1;
     display: flex;
     flex-direction: column;
-    gap: var(--space-sm);
+    gap: var(--space-1);
+    max-width: 480px;
+    padding: var(--space-6) 0;
+  }
+
+  .plan-board__empty-title {
+    margin: 0;
+    font-size: var(--text-lg);
+    font-weight: var(--weight-semibold);
+    color: var(--fg-default);
+  }
+
+  .plan-board__empty-detail {
+    margin: 0;
+    font-size: var(--text-sm);
+    color: var(--fg-muted);
+  }
+
+  .plan-board__list {
     min-height: 0;
-    flex: 1 1 auto;
-  }
-
-  .plan-board__picker {
     display: flex;
-    gap: var(--space-sm);
-    align-items: center;
+    flex-direction: column;
+    gap: var(--space-0_5);
+    margin: 0;
+    padding: 0;
+    overflow-y: auto;
+    list-style: none;
   }
 
-  .plan-board__select {
-    flex: 1 1 auto;
+  .plan-row {
+    position: relative;
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-0_5);
+    padding: var(--space-1_5) var(--space-2);
+    border: none;
+    border-radius: var(--radius-sm);
+    background: none;
+    color: var(--fg-default);
+    font: inherit;
+    font-size: var(--text-sm);
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .plan-row:hover {
+    background-color: var(--bg-hover);
+  }
+
+  .plan-row:focus-visible {
+    outline: var(--line-width-strong) solid var(--ring);
+    outline-offset: -2px;
+  }
+
+  .plan-row[aria-current='true'] {
+    background-color: var(--bg-selected);
+  }
+
+  /* The line beside the row tells the plan shown without relying on its fill. */
+  .plan-row[aria-current='true']::before {
+    content: '';
+    position: absolute;
+    top: var(--space-1_5);
+    bottom: var(--space-1_5);
+    left: 0;
+    width: var(--line-width-strong);
+    border-radius: var(--line-width-strong);
+    background-color: var(--accent);
+  }
+
+  .plan-row__title {
+    font-weight: var(--weight-semibold);
+    overflow-wrap: anywhere;
+  }
+
+  .plan-row__ticket {
+    font-size: var(--text-xs);
+    color: var(--fg-muted);
+    overflow-wrap: anywhere;
+  }
+
+  .plan-row__marks {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1);
+  }
+
+  /* Told in words, so a mark does not rest on its colour. */
+  .plan-row__mark {
+    padding: 0 var(--space-1);
+    border: var(--line-width) solid currentColor;
+    border-radius: var(--radius-sm);
+    color: var(--st-approval);
+    font-size: var(--text-2xs);
+    font-weight: var(--weight-semibold);
+  }
+
+  .plan-board__detail {
     min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    overflow: auto;
+  }
+
+  .plan-board__head {
+    display: flex;
+    gap: var(--space-3);
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  @container (inline-size < 640px) {
+    .plan-board {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: auto minmax(0, 1fr);
+    }
+
+    .plan-board__list {
+      max-height: 30vh;
+    }
+  }
+
+  @media (forced-colors: active) {
+    .plan-row[aria-current='true']::before {
+      background-color: Highlight;
+    }
   }
 
   /* The plan's scope only names it for focus; its parts lay out as the board's own. */
@@ -577,6 +753,35 @@
   .plan-card__refusal {
     font-size: var(--font-size-xs);
     color: var(--color-warning);
+    overflow-wrap: anywhere;
+  }
+
+  .plan-card__window {
+    align-self: flex-start;
+    display: inline-flex;
+    gap: var(--space-1);
+    align-items: center;
+    max-width: 100%;
+    padding: var(--space-0_5) var(--space-1);
+    border: var(--line-width) solid var(--line);
+    border-radius: var(--radius-sm);
+    background: none;
+    color: var(--fg-default);
+    font: inherit;
+    font-size: var(--text-xs);
+    cursor: pointer;
+  }
+
+  .plan-card__window:hover {
+    background-color: var(--bg-hover);
+  }
+
+  .plan-card__window:focus-visible {
+    outline: var(--line-width-strong) solid var(--ring);
+    outline-offset: 2px;
+  }
+
+  .plan-card__window-name {
     overflow-wrap: anywhere;
   }
 

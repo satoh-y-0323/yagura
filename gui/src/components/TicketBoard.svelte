@@ -1,6 +1,6 @@
 <script lang="ts">
   /**
-   * The Tickets tab's board: the workspace and milestone pickers, and one
+   * The Board page's Tickets tab: the workspace and milestone pickers, and one
    * column per ticket state with a card per ticket.
    *
    * It owns no IPC and offers no edits: the shell reads the board and hands
@@ -81,10 +81,10 @@
       <div class="ticket-board__columns">
         {#each columns as column (column.state)}
           <section class="ticket-board__column" data-configured={column.configured}>
-            <h3 class="ticket-board__state">
+            <h2 class="ticket-board__state">
               <span>{column.displayState}</span>
               <span class="ticket-board__count">{column.tickets.length}</span>
-            </h3>
+            </h2>
             <ul class="ticket-board__cards">
               {#each column.tickets as summary (summary.number)}
                 <li data-focus-scope={ticketCardScope(selectedWorkspaceId, summary.number)}>
