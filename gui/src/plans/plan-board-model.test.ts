@@ -591,6 +591,7 @@ describe('the plans flag on the rail', () => {
       task_count: 1,
       review: null,
       unseen_changes: false,
+      ticket_ref: null,
       ...overrides,
     };
   }

@@ -823,3 +823,52 @@ describe('the ticket a plan was made from', () => {
     }
   });
 });
+
+describe('the ticket a plan summary row was made from', () => {
+  function rowWith(ticketRef: unknown): unknown {
+    return { plans: [planSummaryWire({ ticket_ref: ticketRef })] };
+  }
+
+  it('reads a row without a ticket_ref key, as the daemon sends a plan made from no ticket, as none', () => {
+    const [row] = narrowPlanList({ plans: [planSummaryWire()] });
+    expect(row?.ticket_ref).toBeNull();
+  });
+
+  it('reads a null ticket_ref as none', () => {
+    const [row] = narrowPlanList(rowWith(null));
+    expect(row?.ticket_ref).toBeNull();
+  });
+
+  it('keeps the workspace and the number of the ticket together', () => {
+    const [row, other] = narrowPlanList({
+      plans: [
+        planSummaryWire({ ticket_ref: { workspace_id: 3, number: 12 } }),
+        planSummaryWire({ plan_id: 'p-def456', ticket_ref: { workspace_id: 4, number: 0 } }),
+      ],
+    });
+    expect(row?.ticket_ref).toEqual({ workspace_id: 3, number: 12 });
+    expect(other?.ticket_ref).toEqual({ workspace_id: 4, number: 0 });
+  });
+
+  it('rejects a ticket_ref missing its workspace or its number rather than passing half of it on', () => {
+    for (const ticketRef of [{ number: 12 }, { workspace_id: 3 }, {}, 12, 'T-12']) {
+      expect(() => narrowPlanList(rowWith(ticketRef))).toThrow(BoundaryError);
+    }
+  });
+
+  it('rejects a workspace or a number that is not an integer, and a negative number', () => {
+    const broken = [
+      { workspace_id: 3.5, number: 12 },
+      { workspace_id: '3', number: 12 },
+      { workspace_id: null, number: 12 },
+      { workspace_id: 3, number: 1.5 },
+      { workspace_id: 3, number: '12' },
+      { workspace_id: 3, number: 'T-12' },
+      { workspace_id: 3, number: null },
+      { workspace_id: 3, number: -1 },
+    ];
+    for (const ticketRef of broken) {
+      expect(() => narrowPlanList(rowWith(ticketRef))).toThrow(BoundaryError);
+    }
+  });
+});
