@@ -602,12 +602,12 @@ describe('createPendingFocus against the browser restoring focus after a modal c
 });
 
 describe('resolveFocusRequest: after-panel, where focus goes when a panel closes', () => {
-  type Panel = 'chat' | 'plans' | 'settings';
+  type Panel = 'chat' | 'board' | 'settings';
   interface Element {
     id: string;
   }
 
-  const insidePlans: Element = { id: 'plans-row' };
+  const insideBoard: Element = { id: 'board-row' };
   const insideChat: Element = { id: 'chat-input' };
 
   /**
@@ -627,7 +627,7 @@ describe('resolveFocusRequest: after-panel, where focus goes when a panel closes
     hasTerminal?: (windowId: string) => boolean;
     emptyStateShown?: boolean;
   }): PanelReturn<Panel, Element> {
-    const usable = options.usable ?? [insidePlans, insideChat];
+    const usable = options.usable ?? [insideBoard, insideChat];
     const current = options.current === undefined ? CURRENT : options.current;
     return resolveFocusRequest<Panel, Element>(
       {
@@ -652,19 +652,19 @@ describe('resolveFocusRequest: after-panel, where focus goes when a panel closes
     it('goes back to that element while its panel is still open and the element is in the DOM', () => {
       expect(
         decide({
-          origin: { kind: 'panel', panel: 'plans', element: insidePlans },
-          closing: 'settings',
-          open: ['plans', 'settings', 'chat'],
-          recentPanels: ['settings', 'chat', 'plans'],
+          origin: { kind: 'panel', panel: 'board', element: insideBoard },
+          closing: 'chat',
+          open: ['board', 'chat'],
+          recentPanels: ['chat', 'board'],
         })
-      ).toEqual({ kind: 'element', element: insidePlans });
+      ).toEqual({ kind: 'element', element: insideBoard });
     });
 
     it('goes back to the element even when there is no current window', () => {
       expect(
         decide({
           origin: { kind: 'panel', panel: 'chat', element: insideChat },
-          closing: 'plans',
+          closing: 'board',
           open: ['chat'],
           recentPanels: [],
           current: null,
@@ -675,22 +675,22 @@ describe('resolveFocusRequest: after-panel, where focus goes when a panel closes
     it('does not go back to an element of a panel that has closed since; the most recent other open panel takes over', () => {
       expect(
         decide({
-          origin: { kind: 'panel', panel: 'plans', element: insidePlans },
-          closing: 'settings',
-          open: ['settings', 'chat'],
-          recentPanels: ['settings', 'chat'],
+          origin: { kind: 'panel', panel: 'board', element: insideBoard },
+          closing: 'chat',
+          open: ['chat', 'settings'],
+          recentPanels: ['chat', 'settings'],
         })
-      ).toEqual({ kind: 'panel', panel: 'chat' });
+      ).toEqual({ kind: 'panel', panel: 'settings' });
     });
 
     it('does not go back to an element that has left the DOM', () => {
       expect(
         decide({
-          origin: { kind: 'panel', panel: 'plans', element: insidePlans },
-          closing: 'settings',
-          open: ['plans', 'settings'],
+          origin: { kind: 'panel', panel: 'board', element: insideBoard },
+          closing: 'chat',
+          open: ['board', 'chat'],
           usable: [insideChat],
-          recentPanels: ['settings'],
+          recentPanels: ['chat'],
         })
       ).toEqual(toTerminalOf(CURRENT));
     });
@@ -698,10 +698,10 @@ describe('resolveFocusRequest: after-panel, where focus goes when a panel closes
     it('treats an origin inside the closing panel itself as not another panel', () => {
       expect(
         decide({
-          origin: { kind: 'panel', panel: 'plans', element: insidePlans },
-          closing: 'plans',
-          open: ['plans', 'chat'],
-          recentPanels: ['plans', 'chat'],
+          origin: { kind: 'panel', panel: 'board', element: insideBoard },
+          closing: 'board',
+          open: ['board', 'chat'],
+          recentPanels: ['board', 'chat'],
         })
       ).toEqual({ kind: 'panel', panel: 'chat' });
     });
@@ -715,9 +715,9 @@ describe('resolveFocusRequest: after-panel, where focus goes when a panel closes
       expect(
         decide({
           origin: { kind: 'carried' },
-          closing: 'plans',
-          open: ['plans', 'chat'],
-          recentPanels: ['plans', 'chat'],
+          closing: 'board',
+          open: ['board', 'chat'],
+          recentPanels: ['board', 'chat'],
           current,
         })
       ).toEqual(expected);
@@ -729,33 +729,33 @@ describe('resolveFocusRequest: after-panel, where focus goes when a panel closes
       expect(
         decide({
           origin: { kind: 'other' },
-          closing: 'plans',
-          open: ['plans', 'chat', 'settings'],
-          recentPanels: ['plans', 'chat', 'settings'],
+          closing: 'board',
+          open: ['board', 'chat'],
+          recentPanels: ['board', 'chat'],
         })
       ).toEqual({ kind: 'panel', panel: 'chat' });
       expect(
         decide({
           origin: { kind: 'other' },
           closing: 'chat',
-          open: ['chat', 'settings', 'plans'],
-          recentPanels: ['settings', 'chat', 'plans'],
+          open: ['chat', 'settings'],
+          recentPanels: ['settings', 'chat'],
         })
       ).toEqual({ kind: 'panel', panel: 'settings' });
     });
 
     it.each<[string, Panel[]]>([
       ['the focus order is empty', []],
-      ['the focus order holds only the closing panel', ['plans']],
+      ['the focus order holds only the closing panel', ['board']],
     ])(
       'falls back to the current window terminal, else the start of the sidebar, when %s',
       (_label, recentPanels) => {
-        const open: Panel[] = ['plans', 'chat'];
-        expect(decide({ origin: { kind: 'other' }, closing: 'plans', open, recentPanels })).toEqual(
+        const open: Panel[] = ['board', 'chat'];
+        expect(decide({ origin: { kind: 'other' }, closing: 'board', open, recentPanels })).toEqual(
           toTerminalOf(CURRENT)
         );
         expect(
-          decide({ origin: { kind: 'other' }, closing: 'plans', open, recentPanels, current: null })
+          decide({ origin: { kind: 'other' }, closing: 'board', open, recentPanels, current: null })
         ).toEqual(TO_SIDEBAR_START);
       }
     );
@@ -764,9 +764,9 @@ describe('resolveFocusRequest: after-panel, where focus goes when a panel closes
       expect(
         decide({
           origin: { kind: 'other' },
-          closing: 'plans',
-          open: ['plans'],
-          recentPanels: ['plans'],
+          closing: 'board',
+          open: ['board'],
+          recentPanels: ['board'],
           current: OTHER,
           openedWith: CURRENT.windowId,
         })
@@ -777,9 +777,9 @@ describe('resolveFocusRequest: after-panel, where focus goes when a panel closes
       expect(
         decide({
           origin: { kind: 'other' },
-          closing: 'plans',
-          open: ['plans'],
-          recentPanels: ['plans'],
+          closing: 'board',
+          open: ['board'],
+          recentPanels: ['board'],
           hasTerminal: (windowId: string) => windowId !== CURRENT.windowId,
         })
       ).toEqual(TO_SIDEBAR_START);
