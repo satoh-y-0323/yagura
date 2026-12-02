@@ -90,12 +90,31 @@ may never reach RustSec. So the script also
   GitHub has reviewed an advisory, the reviewed ranges are used instead of the repository's own,
   which can be looser.
 
-A range is read as comma-separated constraints, each an operator (`>=`, `<=`, `>`, `<`, `=`; `≥`
-and `≤` are read as `>=` and `<=`) and a version such as `1.2.3` or `0.0.0-pre.1`, with surrounding
-whitespace ignored. A range that is missing, blank or not readable that way in full (`<= 3.4.x`,
-`>= 1.0.0 < 2.0.0`, a trailing word) is never taken as not matching: for a locked version of its
-package it fails the check whatever its severity, with one line naming the advisory and the range
-as written.
+A range is read as comma-separated groups, all of which must hold. A group is either constraints
+separated by spaces, all of which must hold, each an operator (`>=`, `<=`, `>`, `<`, `=`; `≥` and
+`≤` are read as `>=` and `<=`) and a version such as `1.2.3` or `0.0.0-pre.1` (`>= 1.11.0 <= 1.15.1`),
+or a bare version, read as `=` it (`0.41.1`); surrounding whitespace is ignored. A range that is
+missing, blank, not readable that way in full (`<= 3.4.x`, `2.0.0-beta.4+`, a trailing word), or
+that no version satisfies when read that way (`< 1.1.22, >= 2.0.0 < 2.1.8` lists ranges meant as
+"or") is never taken as not matching: for a locked version of its package it fails the check
+whatever its severity, with one line naming the advisory and the range as written.
+
+Such a range is read instead through `range-readings.json` next to the script, which records a
+person's reading of it. Each entry is
+
+```json
+{"ghsa_id": "GHSA-…", "package": "…", "range": "<the range exactly as the advisory writes it>",
+ "reading": ["<range>", "…"], "reason": "<why it reads that way>"}
+```
+
+An entry is used only when its `ghsa_id`, `package` and `range` all equal the advisory's, byte for
+byte; when the advisory's text changes, the range is unreadable again until someone reads it anew.
+Each `reading` item must be a range the grammar above reads; the locked version is vulnerable when
+it is in any of them, and an empty list means no version is. The locked version is still compared,
+and each comparison prints one line (`read as <reading> (range-readings.json)`). A file that cannot
+be read, is not JSON, or holds an entry with a missing or wrongly typed key, a `reading` item the
+grammar cannot read, or the same `ghsa_id`, `package` and `range` twice is not trusted at all: the
+`cargo`, `npm` and `vendor` advisory checks do not start.
 
 A repository's own range can stay open after its fix. When the range has no upper bound (only `>=`
 or `>`) and the advisory names exactly one patched version that is above every lower bound of the
@@ -118,7 +137,11 @@ rely on it.
 
 1. Fix it first: `npm audit fix` in `gui/` (never `--force` without deciding on the major
    upgrade), or a version bump of the affected crate. Run the GUI gates afterwards.
-2. If it cannot be fixed, **push only when every remaining failure has been accepted by the user
+2. If the failure is a range that is not readable, read the advisory and record the reading in
+   `range-readings.json` (§3), copying the range exactly as the advisory writes it and saying why
+   in `reason`. Write only what the advisory's text supports. This file records how a range reads;
+   it is not an accept list: a locked version inside the reading still fails.
+3. If it cannot be fixed, **push only when every remaining failure has been accepted by the user
    and the reason is written in the unit's record.** Nothing in the repository records accepted
    advisories yet; that mechanism is to be decided when the first one is needed.
 

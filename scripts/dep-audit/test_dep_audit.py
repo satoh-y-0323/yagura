@@ -28,6 +28,7 @@ No test here starts a real cargo or npm process.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -365,8 +366,22 @@ def audit_only(check, fetch, rec=None, **kw):
         ("3.0.0", "< 2.0.0beta", True),
         ("1.5.0", ">= 1.0.0,< 2.0.0", True),
         ("2.0.0", ">= 1.0.0,< 2.0.0", False),
-        ("3.0.0", ">= 1.0.0 < 2.0.0", True),
+        ("1.5.0", ">= 1.0.0 < 2.0.0", True),
+        ("3.0.0", ">= 1.0.0 < 2.0.0", False),
+        ("1.12.0", ">= 1.11.0 <= 1.15.1", True),
+        ("1.15.1", ">= 1.11.0 <= 1.15.1", True),
+        ("1.16.0", ">= 1.11.0 <= 1.15.1", False),
+        ("1.10.0", ">= 1.11.0 <= 1.15.1", False),
+        ("1.12.0", ">=1.11.0 <=1.15.1", True),
+        ("1.16.0", ">=1.11.0 <=1.15.1", False),
+        ("1.12.0", ">= 1.11.0 <= 1.15.1, < 1.12.0", False),
+        ("0.41.1", "0.41.1", True),
+        ("0.41.2", "0.41.1", False),
+        ("0.41.0", "0.41.1", False),
+        ("3.0.0", ">= 1.0.0 junk", True),
         ("0.0.1", "<= v0.0.0-20260730095252-e6f5ca700c4c", False),
+        ("1.1.21", "< 1.1.22, >= 2.0.0 < 2.1.8", True),
+        ("1.5.0", "< 1.1.22, >= 2.0.0 < 2.1.8", True),
     ],
 )
 def test_in_range_follows_github_range_syntax(version, rng, expected):
@@ -490,6 +505,107 @@ def test_npm_keeps_the_high_threshold_of_npm_audit(capsys):
     assert_failed(audit_only("npm", unreadable, npm=npm))
     err = capsys.readouterr()
     assert any("GHSA-u" in line and "<= 8.2.x" in line for line in (err.out + err.err).splitlines())
+
+
+# A reading in range-readings.json is a person's reading of a range the grammar cannot read.
+# The tests name the readings file `AdvisorySources.range_readings` (a Path); the implementation
+# must read it from that attribute (default: scripts/dep-audit/range-readings.json).
+UNREADABLE = "affects 8.x"
+
+
+def readings_entry(ghsa="GHSA-r", package="vite", rng=UNREADABLE, reading=("<= 8.2.3",), reason="why"):
+    return {"ghsa_id": ghsa, "package": package, "range": rng, "reading": list(reading), "reason": reason}
+
+
+def audit_with_readings(tmp_path, entries, version, *, ghsa="GHSA-r", rng=UNREADABLE, raw_text=None):
+    path = tmp_path / "range-readings.json"
+    path.write_text(raw_text if raw_text is not None else json.dumps(entries), encoding="utf-8")
+    fetch = FakeFetch(
+        {repo_url("vitejs", "vite"): [advisory(ghsa, "high", ("npm", "vite", rng))]}
+    )
+    sources = sources_with(fetch, npm=inventory(("vite", version, "vitejs/vite")))
+    sources.range_readings = path
+    return run_main(["--only", "npm"], Recorder(), sources=sources)
+
+
+@pytest.mark.parametrize(
+    ("reading", "installed", "hit"),
+    [
+        (("<= 8.2.3",), "8.2.1", True),
+        (("<= 8.2.3",), "9.0.0", False),
+        (("< 1.0.0", ">= 8.0.0, < 8.3.0"), "8.2.1", True),
+        (("< 1.0.0", ">= 8.0.0, < 8.3.0"), "9.0.0", False),
+        ((), "8.2.1", False),
+    ],
+    ids=["inside", "outside", "or-second-group", "or-outside", "empty-hits-nothing"],
+)
+def test_a_reading_of_an_unreadable_range_still_compares_the_installed_version(
+    tmp_path, capsys, reading, installed, hit
+):
+    rc = audit_with_readings(tmp_path, [readings_entry(reading=reading)], installed)
+    out = capsys.readouterr()
+    lines = (out.out + out.err).splitlines()
+    assert not any("GHSA-r" in line and "not readable" in line for line in lines), lines
+    assert any(
+        "GHSA-r" in line and "read as" in line and "range-readings.json" in line for line in out.out.splitlines()
+    ), out.out
+    if hit:
+        assert_failed(rc)
+    else:
+        assert rc == 0
+
+
+@pytest.mark.parametrize(
+    "mismatch",
+    [
+        {"rng": "affects 8.y"},
+        {"rng": UNREADABLE + " "},
+        {"ghsa": "GHSA-other"},
+        {"package": "vitest"},
+    ],
+    ids=["range-one-char", "range-trailing-space", "ghsa", "package"],
+)
+def test_a_reading_that_does_not_match_exactly_leaves_the_range_unreadable_and_red(tmp_path, capsys, mismatch):
+    entry = readings_entry(
+        ghsa=mismatch.get("ghsa", "GHSA-r"),
+        package=mismatch.get("package", "vite"),
+        rng=mismatch.get("rng", UNREADABLE),
+        reading=(),
+    )
+    # The installed version is outside any reading, so only a wrongly used reading would pass.
+    assert_failed(audit_with_readings(tmp_path, [entry], "9.0.0"))
+    err = capsys.readouterr()
+    assert any("GHSA-r" in l and "not readable" in l for l in (err.out + err.err).splitlines())
+
+
+def _broken(entry_edit):
+    entry = readings_entry(reading=())
+    entry_edit(entry)
+    return [readings_entry(reading=()), entry]
+
+
+@pytest.mark.parametrize(
+    "entries",
+    [
+        _broken(lambda e: e.pop("range")),
+        _broken(lambda e: e.pop("reading")),
+        _broken(lambda e: e.pop("ghsa_id")),
+        _broken(lambda e: e.update(reading="<= 8.2.3")),
+        _broken(lambda e: e.update(reading=["<= 8.2.x"])),
+        _broken(lambda e: e.update(reading=[None])),
+        _broken(lambda e: e.update(package=7)),
+        {"ghsa_id": "GHSA-r"},
+    ],
+    ids=["no-range", "no-reading", "no-ghsa", "reading-not-list", "reading-unparseable", "reading-null",
+         "package-type", "not-a-list"],
+)
+def test_a_broken_readings_file_fails_the_check_even_when_another_entry_matches(tmp_path, entries):
+    # The first entry matches and would pass 9.0.0; the file as a whole must not be trusted.
+    assert_failed(audit_with_readings(tmp_path, entries, "9.0.0"))
+
+
+def test_a_readings_file_that_is_not_json_fails_the_check(tmp_path):
+    assert_failed(audit_with_readings(tmp_path, None, "9.0.0", raw_text="[{"))
 
 
 def test_the_reviewed_ranges_replace_a_repositorys_loose_ones():

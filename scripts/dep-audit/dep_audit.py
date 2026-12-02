@@ -246,14 +246,36 @@ def _version_key(version: str) -> Tuple:
 
 _PATCHED_VERSION = re.compile(r"v?[0-9]+(?:\.[0-9]+){0,2}(?:-[0-9A-Za-z.-]+)?")
 _RANGE_PART = re.compile(r"(>=|<=|>|<|=)\s*(" + _PATCHED_VERSION.pattern + r")")
+_RANGE_GROUP = re.compile(_RANGE_PART.pattern + r"(?:\s+" + _RANGE_PART.pattern + r")*")
+
+
+def _admits_a_version(constraints: List[Tuple[str, str]]) -> bool:
+    """Whether some version satisfies every constraint at once."""
+    lower: Optional[Tuple[Tuple, bool]] = None
+    upper: Optional[Tuple[Tuple, bool]] = None
+    for op, bound in constraints:
+        key = _version_key(bound)
+        if op in (">=", ">", "="):
+            strict = op == ">"
+            if lower is None or key > lower[0] or (key == lower[0] and strict):
+                lower = (key, strict)
+        if op in ("<=", "<", "="):
+            strict = op == "<"
+            if upper is None or key < upper[0] or (key == upper[0] and strict):
+                upper = (key, strict)
+    if lower is None or upper is None:
+        return True
+    return lower[0] < upper[0] or (lower[0] == upper[0] and not lower[1] and not upper[1])
 
 
 def parse_range(text: object) -> Optional[List[Tuple[str, str]]]:
     """The `(operator, version)` constraints of a GitHub `vulnerable_version_range`.
 
-    U+2264 and U+2265 are read as `<=` and `>=`, and the constraints are separated by commas.
-    Returns None when the text is not a string, is blank, or any part of it is not one
-    constraint on a version of the form a patched version takes; nothing is left unread."""
+    U+2264 and U+2265 are read as `<=` and `>=`. The constraints are separated by commas or,
+    within one comma-separated group, by spaces, and all of them must hold; a group that is a
+    bare version is read as `=` it. Returns None when the text is not a string, is blank, any
+    group is not of that form on versions of the form a patched version takes, or no version
+    satisfies all the constraints; nothing is left unread."""
     if not isinstance(text, str):
         return None
     text = text.replace("≤", "<=").replace("≥", ">=").strip()
@@ -261,10 +283,18 @@ def parse_range(text: object) -> Optional[List[Tuple[str, str]]]:
         return None
     constraints = []
     for part in text.split(","):
-        match = _RANGE_PART.fullmatch(part.strip())
-        if match is None:
+        group = part.strip()
+        if _PATCHED_VERSION.fullmatch(group):
+            constraints.append(("=", group))
+            continue
+        if _RANGE_GROUP.fullmatch(group) is None:
             return None
-        constraints.append((match.group(1), match.group(2)))
+        constraints.extend((m.group(1), m.group(2)) for m in _RANGE_PART.finditer(group))
+    # A maintainer never writes a range that holds no version, so reading one that way means
+    # the text says something else (`< 1.1.22, >= 2.0.0 < 2.1.8` lists ranges joined by "or");
+    # it is left unread rather than passing every version.
+    if not _admits_a_version(constraints):
+        return None
     return constraints
 
 
@@ -483,6 +513,69 @@ def _repo_advisories(repo: Tuple[str, str], fetch: Fetch, token: str) -> Optiona
     return advisories
 
 
+RANGE_READINGS = Path(__file__).resolve().parent / "range-readings.json"
+
+_READING_FIELDS = ("ghsa_id", "package", "range", "reading", "reason")
+
+
+@dataclass
+class RangeReadings:
+    """People's readings of advisory ranges the grammar cannot read, from one file.
+
+    Each reading is keyed by the advisory, the package and the range's exact text, and is a
+    list of ranges the grammar reads, any of which matching means vulnerable."""
+
+    source: str
+    readings: Dict[Tuple[str, str, str], List[str]]
+
+
+def _reading_problem(entry: object) -> Optional[str]:
+    if not isinstance(entry, dict):
+        return "not an object"
+    for name in _READING_FIELDS:
+        if name not in entry:
+            return f"no {name!r}"
+    for name in ("ghsa_id", "package", "range", "reason"):
+        if not isinstance(entry[name], str) or not entry[name]:
+            return f"{name!r} is not a non-empty string"
+    reading = entry["reading"]
+    if not isinstance(reading, list):
+        return "'reading' is not a list"
+    for item in reading:
+        if parse_range(item) is None:
+            return f"'reading' holds {item!r}, which is not a readable range"
+    return None
+
+
+def load_range_readings(path: Path) -> RangeReadings:
+    """Reads and checks every entry of a readings file.
+
+    Raises AdvisoryError when the file cannot be read, is not JSON, or any entry is malformed
+    or repeats another's advisory, package and range; then no entry of it is trusted."""
+    try:
+        entries = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise AdvisoryError(f"{path.name}: cannot be read: {exc}") from exc
+    if not isinstance(entries, list):
+        raise AdvisoryError(f"{path.name}: not a list of readings")
+    readings: Dict[Tuple[str, str, str], List[str]] = {}
+    for index, entry in enumerate(entries):
+        problem = _reading_problem(entry)
+        if problem is None:
+            key = (entry["ghsa_id"], entry["package"], entry["range"])
+            if key in readings:
+                problem = "repeats an earlier entry's ghsa_id, package and range"
+            else:
+                readings[key] = list(entry["reading"])
+        if problem is not None:
+            raise AdvisoryError(f"{path.name}: entry {index}: {problem}")
+    return RangeReadings(path.name, readings)
+
+
+def _describe_reading(reading: List[str]) -> str:
+    return " or ".join(repr(item) for item in reading) if reading else "no version"
+
+
 def _hits(vulnerability: dict, github_ecosystem: str, inventory: Inventory) -> bool:
     package = vulnerability.get("package") or {}
     if package.get("ecosystem") != github_ecosystem:
@@ -529,13 +622,17 @@ class RepoAdvisories(NamedTuple):
     passed: List[str]
     # One line per installed version whose advisory's range cannot be read; always fails.
     unreadable_ranges: List[str]
+    # One line per installed version compared against a person's reading of its range.
+    read_as: List[str]
 
 
 def repo_findings(
-    github_ecosystem: str, inventory: Inventory, fetch: Fetch, token: str
+    github_ecosystem: str, inventory: Inventory, fetch: Fetch, token: str, readings: RangeReadings
 ) -> RepoAdvisories:
     """Matches the published advisories of every repository in `inventory` against its versions.
 
+    A range the grammar cannot read is compared through the reading `readings` holds for its
+    exact text, and is unreadable without one.
     Raises AdvisoryError when an advisory source cannot be read for a reason other than the
     repository or the reviewed copy being absent."""
     repos = sorted(inventory.repos)
@@ -545,6 +642,7 @@ def repo_findings(
     unreadable_repos = []
     passed: Dict[Tuple[str, str, str], str] = {}
     unreadable_ranges: Dict[Tuple[str, str, str], str] = {}
+    read_as: Dict[Tuple[str, str, str], str] = {}
     for repo, advisories in zip(repos, pages):
         if advisories is None:
             unreadable_repos.append(f"{repo[0]}/{repo[1]}")
@@ -562,14 +660,27 @@ def repo_findings(
                 name = package.get("name")
                 raw = vulnerability.get("vulnerable_version_range")
                 readable = parse_range(raw) is not None
+                ghsa = advisory.get("ghsa_id", "?")
+                reading = (
+                    readings.readings.get((ghsa, name, raw))
+                    if not readable and isinstance(raw, str)
+                    else None
+                )
                 for version in sorted(inventory.versions.get(name, ())):
-                    ghsa = advisory.get("ghsa_id", "?")
-                    if not readable:
+                    if not readable and reading is None:
                         unreadable_ranges[(ghsa, name, version)] = (
                             f"{ghsa} {name} {version}: vulnerable range {raw!r} is not readable"
                         )
                         continue
-                    if in_range(version, raw):
+                    if reading is not None:
+                        read_as[(ghsa, name, version)] = (
+                            f"{ghsa} {name} {version}: vulnerable range {raw!r} read as "
+                            f"{_describe_reading(reading)} ({readings.source})"
+                        )
+                        hit = any(in_range(version, item) for item in reading)
+                    else:
+                        hit = in_range(version, raw)
+                    if hit:
                         patched = patched_clears(version, vulnerability)
                         if patched is not None:
                             passed[(ghsa, name, version)] = (
@@ -586,7 +697,11 @@ def repo_findings(
                             )
                         )
     return RepoAdvisories(
-        findings, unreadable_repos, list(passed.values()), list(unreadable_ranges.values())
+        findings,
+        unreadable_repos,
+        list(passed.values()),
+        list(unreadable_ranges.values()),
+        list(read_as.values()),
     )
 
 
@@ -608,6 +723,8 @@ class AdvisorySources:
     notification_copy_root: Path = REPO_ROOT
     # The bytes at a URL; raises OSError (urllib's errors included) when they cannot be fetched.
     download: Callable[[str], bytes] = _default_download
+    # The file of people's readings of advisory ranges the grammar cannot read.
+    range_readings: Path = RANGE_READINGS
 
 
 def _default_sources() -> AdvisorySources:
@@ -629,14 +746,15 @@ def _check_advisories(check_name: str, sources: AdvisorySources) -> str:
         )
         return NOT_STARTED
     try:
+        readings = load_range_readings(sources.range_readings)
         if check_name == "cargo":
             inventory = sources.cargo_inventory()
             findings = osv_findings("crates.io", inventory, sources.fetch)
-            repo = repo_findings("rust", inventory, sources.fetch, token)
+            repo = repo_findings("rust", inventory, sources.fetch, token, readings)
         else:
             inventory = sources.npm_inventory()
             findings = []
-            repo = repo_findings("npm", inventory, sources.fetch, token)
+            repo = repo_findings("npm", inventory, sources.fetch, token, readings)
     except AdvisoryError as exc:
         print(f"[{check_name}] {exc}", file=sys.stderr)
         return NOT_STARTED
@@ -668,7 +786,7 @@ def _report_advisories(
             failing.append(line)
         else:
             print(f"[{check_name}] {line}")
-    for line in repo.passed:
+    for line in repo.passed + repo.read_as:
         print(f"[{check_name}] {line}")
     print(
         f"[{check_name}] advisories: {len(inventory.versions)} {packages}, "
@@ -926,9 +1044,10 @@ def _vendored_advisories(root: Path, sources: AdvisorySources) -> Tuple[str, Lis
     if token is None:
         return NOT_STARTED, ["no GitHub token: set GITHUB_TOKEN, or sign in with `gh auth login`"]
     try:
+        readings = load_range_readings(sources.range_readings)
         inventory = vendored_inventory(root)
         findings = osv_findings("crates.io", inventory, sources.fetch)
-        repo = repo_findings("rust", inventory, sources.fetch, token)
+        repo = repo_findings("rust", inventory, sources.fetch, token, readings)
     except AdvisoryError as exc:
         return NOT_STARTED, [str(exc)]
     problems = _report_advisories("vendor", findings, repo, inventory, "vendored crates")
