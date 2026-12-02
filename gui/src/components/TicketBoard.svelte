@@ -4,16 +4,24 @@
    * column per ticket state with a card per ticket.
    *
    * It owns no IPC and offers no edits: the shell reads the board and hands
-   * it in. Ticket text is written by agents; the boundary prepares every part
-   * drawn here.
+   * it in. Whether a card needs the user is `ticketNeedsYou`'s to say. Ticket
+   * text is written by agents; the boundary prepares every part drawn here.
    */
+  import type { UiText } from '../display/ui-text';
+  import type { PlanSummary } from '../ipc/plan-boundary';
   import type { TicketMilestone, TicketWorkspace } from '../ipc/ticket-boundary';
+  import type { ActionId } from '../keymap/key-binding';
+  import { chordText } from '../keymap/key-chord';
+  import type { KeyboardPlatform } from '../keymap/keyboard-platform';
+  import type { Keys } from '../keymap/keymap-model';
   import {
     ticketCardScope,
     type TicketBoard,
     type TicketColumn,
   } from '../tickets/ticket-board-model';
+  import { ticketNeedsYou, type FlowWindow } from '../tickets/ticket-flow-model';
   import { tickets as text } from '../ui-messages';
+  import Icon from './Icon.svelte';
   import { keepFocus } from './focus-keeper';
 
   keepFocus();
@@ -25,9 +33,19 @@
   export let milestoneFilter: string | null;
   /** `null` until the selected workspace has been read. */
   export let board: TicketBoard | null;
+  /** Every plan as listed, which says whether a card needs the user. */
+  export let planList: readonly PlanSummary[];
+  export let windows: readonly FlowWindow[];
+  /** The effective keys, so the key an empty board shows is the one that works. */
+  export let keys: Keys;
+  export let platform: KeyboardPlatform;
   export let onSelectWorkspace: (workspaceId: number) => void;
   export let onSelectMilestone: (milestone: string | null) => void;
   export let onOpenTicket: (ticket: number) => void;
+  /** Opens the go-to-window picker, offered by an empty board while a window is open. */
+  export let onGoToWindow: () => void;
+  /** Opens the new window form, offered by an empty board while no window is open. */
+  export let onNewWindow: () => void;
 
   // An option value cannot be null, and no milestone name is empty.
   const ALL_MILESTONES = '';
@@ -35,12 +53,42 @@
   let columns: TicketColumn[];
   $: columns = board !== null && board.kind === 'ready' ? board.columns : [];
   $: ticketCount = columns.reduce((total, column) => total + column.tickets.length, 0);
+  // A narrowed board with no ticket is still a board; only a workspace without any is empty.
+  $: isEmpty =
+    workspaces.length === 0 ||
+    (board !== null && board.kind === 'ready' && milestoneFilter === null && ticketCount === 0);
+  $: emptyAction = windows.length > 0 ? windowPicker(keys) : newWindowForm(keys);
+
+  interface EmptyAction {
+    label: UiText;
+    key: UiText | null;
+    run: () => void;
+  }
+
+  function keyLabel(currentKeys: Keys, action: ActionId): UiText | null {
+    const chord = currentKeys[action];
+    return chord === null ? null : chordText(chord, platform);
+  }
+
+  function windowPicker(currentKeys: Keys): EmptyAction {
+    return {
+      label: text.goToWindowButton,
+      key: keyLabel(currentKeys, 'open-window-picker'),
+      run: onGoToWindow,
+    };
+  }
+
+  function newWindowForm(currentKeys: Keys): EmptyAction {
+    return {
+      label: text.newWindowButton,
+      key: keyLabel(currentKeys, 'open-window-form'),
+      run: onNewWindow,
+    };
+  }
 </script>
 
 <div class="ticket-board">
-  {#if workspaces.length === 0}
-    <p class="ticket-board__muted">{text.noWorkspaces}</p>
-  {:else}
+  {#if workspaces.length > 0}
     <div class="ticket-board__picker">
       <select
         class="ticket-board__select ticket-board__workspace"
@@ -76,7 +124,7 @@
       <p class="ticket-board__problem" role="status">
         {text.unconfigured(board.reason)}
       </p>
-    {:else if board !== null && selectedWorkspaceId !== null}
+    {:else if board !== null && selectedWorkspaceId !== null && !isEmpty}
       <p class="ticket-board__note">{text.boardNote(ticketCount, milestones.length)}</p>
       <div class="ticket-board__columns">
         {#each columns as column (column.state)}
@@ -98,6 +146,11 @@
                       <span class="ticket-card__number">{text.ticketLabel(summary.number)}</span>
                       <span class="ticket-card__title">{summary.title}</span>
                     </span>
+                    {#if ticketNeedsYou({ workspace_id: selectedWorkspaceId, number: summary.number }, planList, windows)}
+                      <span class="ticket-card__needs-you"
+                        ><Icon name="shield-exclamation-point" size="xs" />{text.needsYouMark}</span
+                      >
+                    {/if}
                     {#each summary.fields as field (field.name)}
                       <span class="ticket-card__field"
                         ><span class="ticket-card__field-name">{field.displayName}</span>: {field.value}</span
@@ -125,6 +178,22 @@
       </div>
     {/if}
   {/if}
+  {#if isEmpty}
+    <!-- No message for an AI is made here: the user asks in a window, in their own words. -->
+    <div class="work-state ticket-board__empty">
+      <span class="work-state__icon"><Icon name="ticket" size="xl" /></span>
+      <h2 class="work-state__title">{text.emptyTitle}</h2>
+      <p class="work-state__body">{text.emptyDetail}</p>
+      <button
+        type="button"
+        class="btn btn-secondary ticket-board__empty-action"
+        on:click={emptyAction.run}
+      >
+        {emptyAction.label}
+        {#if emptyAction.key !== null}<kbd class="key-hint">{emptyAction.key}</kbd>{/if}
+      </button>
+    </div>
+  {/if}
 </div>
 
 <style>
@@ -151,7 +220,6 @@
   }
 
   .ticket-board__note,
-  .ticket-board__muted,
   .ticket-board__more {
     margin: 0;
     font-size: var(--font-size-xs);
@@ -278,6 +346,37 @@
     align-items: center;
     font-size: var(--font-size-xs);
     color: var(--color-text-secondary);
+  }
+
+  .ticket-board__empty {
+    align-self: center;
+    width: min(440px, 100%);
+    margin-block: var(--space-6);
+  }
+
+  .ticket-board__empty-action {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+  }
+
+  /* An icon and a word, so the mark never rests on its colour alone. */
+  .ticket-card__needs-you {
+    display: inline-flex;
+    align-self: flex-start;
+    align-items: center;
+    gap: var(--space-1);
+    padding: 0 var(--space-1_5);
+    border: var(--line-width) solid var(--st-approval);
+    border-radius: var(--radius-sm);
+    background-color: var(--st-approval-tint);
+    color: var(--fg-default);
+    font-size: var(--text-xs);
+    font-weight: var(--weight-semibold);
+  }
+
+  .ticket-card__needs-you :global(svg) {
+    color: var(--st-approval);
   }
 
   .ticket-card__chip {

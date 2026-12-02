@@ -17,6 +17,7 @@
   import type { WindowActions } from '../session/window-actions';
   import type { WindowEntry, WindowRegistry } from '../stores/window-registry';
   import type { ThemeStore } from '../theme/theme-store';
+  import type { WindowTicketChip } from '../tickets/ticket-flow-model';
   import { keepFocus } from '../components/focus-keeper';
 
   keepFocus();
@@ -36,6 +37,10 @@
   /** The work area element, for tiling's measurement. */
   export let element: HTMLElement | undefined = undefined;
   export let onRename: (entry: WindowEntry) => void;
+  /** The ticket badge of each owner window's header, by window id. */
+  export let ticketChips: ReadonlyMap<string, WindowTicketChip>;
+  /** Opens a badge's ticket in the Board. */
+  export let onOpenTicketChip: (chip: WindowTicketChip) => void;
   /** Called once a press on a window has been released; see `FloatWindow`. */
   export let onPressed: (entry: WindowEntry, pressOnControl: boolean) => void;
   /** The card standing in for the window Focus showed, `null` while there is none. */
@@ -84,6 +89,8 @@
         isVisible={isWindowVisibleFor(workView, item.entry, windows)}
         isCurrent={item.entry.windowId === currentWindowId}
         onRename={() => onRename(item.entry)}
+        ticketChip={ticketChips.get(item.entry.windowId) ?? null}
+        {onOpenTicketChip}
         onPressed={(pressOnControl: boolean) => onPressed(item.entry, pressOnControl)}
       />
     {/each}

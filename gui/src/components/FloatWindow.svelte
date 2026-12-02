@@ -28,6 +28,7 @@
   import { bindPalette } from '../theme/theme-apply';
   import { resolveWindowPaletteFromState } from '../theme/theme-resolve';
   import type { ThemeStore } from '../theme/theme-store';
+  import type { WindowTicketChip } from '../tickets/ticket-flow-model';
   import { describePaneNotice } from '../ui-messages';
   import Icon from './Icon.svelte';
   import { isPressOnControl, pointerDrag, type PointerDragOptions } from './pointer-drag';
@@ -63,6 +64,9 @@
   export let fillsArea = false;
   /** Callback to open the rename dialog for this window. */
   export let onRename: (() => void) | undefined = undefined;
+  /** The ticket badge of the header, `null` when the window owns no plan made from a ticket. */
+  export let ticketChip: WindowTicketChip | null = null;
+  export let onOpenTicketChip: ((chip: WindowTicketChip) => void) | undefined = undefined;
   /**
    * Called once a press on the window has been released; `pressOnControl` says
    * whether it landed on a control that owns its focus. Not called for a
@@ -222,6 +226,8 @@
         {actions}
         {themeStore}
         {onRename}
+        {ticketChip}
+        {onOpenTicketChip}
         variant={fillsArea ? 'focus' : 'canvas'}
       />
     </div>

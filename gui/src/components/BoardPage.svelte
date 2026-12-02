@@ -12,11 +12,11 @@
   import PlansAttentionMark from './PlansAttentionMark.svelte';
   import PlanBoard from './PlanBoard.svelte';
   import TicketBoard from './TicketBoard.svelte';
-  import TicketDetail from './TicketDetail.svelte';
+  import TicketFlow from './TicketFlow.svelte';
   import { keepFocus, provideFocusRoot } from './focus-keeper';
   import { closeOnEscape } from './panel-focus';
   import type { UiText } from '../display/ui-text';
-  import type { PlanSummary } from '../ipc/plan-boundary';
+  import type { PlanSummary, TicketRef } from '../ipc/plan-boundary';
   import type { TicketWorkspace } from '../ipc/ticket-boundary';
   import type { PlansAttention } from '../plans/plan-board-model';
   import type { PlansTab } from '../tickets/ticket-board-model';
@@ -24,7 +24,7 @@
 
   type BoardProps = ComponentProps<typeof PlanBoard>;
   type TicketBoardProps = ComponentProps<typeof TicketBoard>;
-  type TicketDetailProps = ComponentProps<typeof TicketDetail>;
+  type TicketFlowProps = ComponentProps<typeof TicketFlow>;
 
   export let onClose: () => void;
   export let activeTab: PlansTab;
@@ -54,15 +54,23 @@
   export let ticketMilestones: TicketBoardProps['milestones'];
   export let ticketMilestoneFilter: TicketBoardProps['milestoneFilter'];
   export let ticketBoard: TicketBoardProps['board'];
-  export let ticketConfig: TicketDetailProps['config'];
-  /** The ticket whose details replace the board, `null` while the board is shown. */
-  export let openTicketNumber: number | null;
-  export let openTicket: TicketDetailProps['ticket'];
+  export let ticketConfig: TicketFlowProps['config'];
+  export let keys: TicketBoardProps['keys'];
+  export let platform: TicketBoardProps['platform'];
+  /**
+   * The ticket whose flow replaces the board in the Tickets tab, `null` while the
+   * board is shown. Selecting the other tab leaves it open.
+   */
+  export let openFlow: TicketRef | null;
+  export let openTicket: TicketFlowProps['ticket'];
+  export let flowPlans: TicketFlowProps['plans'];
   export let onSelectTicketWorkspace: TicketBoardProps['onSelectWorkspace'];
   export let onSelectTicketMilestone: TicketBoardProps['onSelectMilestone'];
   export let onOpenTicket: TicketBoardProps['onOpenTicket'];
-  export let onCloseTicket: TicketDetailProps['onBack'];
-  export let onOpenTicketPlan: TicketDetailProps['onOpenPlan'];
+  export let onGoToWindowPicker: TicketBoardProps['onGoToWindow'];
+  export let onNewWindow: TicketBoardProps['onNewWindow'];
+  export let onCloseTicket: TicketFlowProps['onBack'];
+  export let onReviewTicketPlan: TicketFlowProps['onReviewPlan'];
 
   const HEADING_ID = 'board-page-heading';
   const PANEL_ID = 'board-page-panel';
@@ -81,11 +89,9 @@
   let tabButtons: (HTMLButtonElement | undefined)[] = [];
 
   $: stopTab = rovingTab ?? activeTab;
-  // A panel with nothing to focus is a stop itself, so its text is reached.
-  $: isPanelBare =
-    activeTab === 'board'
-      ? planList.length === 0
-      : openTicketNumber === null && ticketWorkspaces.length === 0;
+  // A panel with nothing to focus is a stop itself, so its text is reached. The
+  // Tickets tab always offers a picker or the empty board's button.
+  $: isPanelBare = activeTab === 'board' && planList.length === 0;
 
   function moveTabFocus(event: KeyboardEvent): void {
     const at = TABS.findIndex((entry) => entry.tab === stopTab);
@@ -172,26 +178,35 @@
     tabindex={isPanelBare ? 0 : undefined}
   >
     {#if activeTab === 'tickets'}
-      {#if openTicketNumber === null}
+      {#if openFlow === null}
         <TicketBoard
           workspaces={ticketWorkspaces}
           selectedWorkspaceId={selectedTicketWorkspaceId}
           milestones={ticketMilestones}
           milestoneFilter={ticketMilestoneFilter}
           board={ticketBoard}
+          {planList}
+          {windows}
+          {keys}
+          {platform}
           onSelectWorkspace={onSelectTicketWorkspace}
           onSelectMilestone={onSelectTicketMilestone}
           {onOpenTicket}
+          onGoToWindow={onGoToWindowPicker}
+          {onNewWindow}
         />
       {:else}
-        <TicketDetail
-          number={openTicketNumber}
+        <TicketFlow
+          workspaceId={openFlow.workspace_id}
+          number={openFlow.number}
           ticket={openTicket}
+          plans={flowPlans}
+          {windows}
           config={ticketConfig}
           milestones={ticketMilestones}
-          {planList}
           onBack={onCloseTicket}
-          onOpenPlan={onOpenTicketPlan}
+          onReviewPlan={onReviewTicketPlan}
+          {onGoToWindow}
         />
       {/if}
     {:else}

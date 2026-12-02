@@ -984,7 +984,13 @@ export const messagesEn = {
     workspaceLabel: 'Workspace',
     milestoneLabel: 'Milestone',
     allMilestones: 'All milestones',
-    noWorkspaces: 'No workspace has tickets yet. Agents add them through MCP.',
+    emptyTitle: 'No tickets yet',
+    emptyDetail:
+      'Ask an AI in one of your windows to create a ticket. It appears here with its plans and progress.',
+    goToWindowButton: 'Go to window…',
+    newWindowButton: 'New window',
+    /** The mark of a card whose plan waits for approval or whose owner window needs the user. */
+    needsYouMark: 'Needs you',
     boardNote: (ticketCount: number, milestoneCount: number): string => {
       const tickets = ticketCount === 1 ? '1 ticket' : `${ticketCount} tickets`;
       const milestones =
@@ -1016,7 +1022,31 @@ export const messagesEn = {
     resultsHeading: 'Results',
     noResults: 'No results recorded yet.',
     plansHeading: 'Plans',
-    noPlans: 'No plans were made from this ticket.',
+    ticketHeading: 'Ticket',
+    workHeading: 'Work',
+    noPlanYet: 'No plan yet. Ask the AI that created this ticket to plan it in its window.',
+    noWork: 'No tasks yet.',
+    nextForYouLabel: 'Next for you',
+    nothingNeedsYou: 'Nothing needs you on this ticket',
+    unknownWindows: (count: number): string =>
+      count === 1 ? "1 window's status is unknown" : `${count} windows' statuses are unknown`,
+    reviewPlanButton: 'Review plan',
+    goToNamedWindow: (name: DisplayLine): string => `Go to ${name}`,
+    noOwner: 'No owner',
+    reviewPending: 'Waiting for your approval',
+    reviewApproved: 'Approved',
+    planProgress: (tasks: number, succeeded: number, failed: number): string =>
+      `${tasks === 1 ? '1 task' : `${tasks} tasks`}${PART_SEPARATOR}${succeeded} succeeded${PART_SEPARATOR}${failed} failed`,
+    planUnreadable: "Couldn't read this plan",
+    /** The ticket badge in an owner window's header: the ticket and the title of the plan made from it. */
+    windowTicketChip: (ticketNumber: number, planTitle: DisplayLine): string =>
+      `T-${ticketNumber}${PART_SEPARATOR}${planTitle}`,
+    windowTicketOthers: (count: number): string => `+${count}`,
+    /** The badge's description: what pressing it does, and the other tickets the "+N" counts. */
+    windowTicketChipDescription: (others: number): string =>
+      others === 0
+        ? 'Opens this ticket in the Board.'
+        : `Opens this ticket in the Board. This window also owns plans of ${others === 1 ? '1 other ticket' : `${others} other tickets`}.`,
   },
 
   settings: {

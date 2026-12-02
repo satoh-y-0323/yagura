@@ -5,9 +5,9 @@
  * reads a push or a finished read calls for. Whether a window needs the user
  * is decided by `needsYou` alone; nothing here calls the daemon.
  */
-import type { DisplayLine } from '../display/untrusted-text';
+import type { DisplayBlock, DisplayLine } from '../display/untrusted-text';
 import type { PlanInfo, PlanSummary, PlanTaskInfo, TicketRef } from '../ipc/plan-boundary';
-import type { Ticket, TicketResult } from '../ipc/ticket-boundary';
+import type { Ticket, TicketFieldValue, TicketResult } from '../ipc/ticket-boundary';
 import { isPlanNotFound } from '../plans/plan-board-model';
 import { needsYou, type NeedsYouInput } from '../status-tone';
 
@@ -44,8 +44,13 @@ export type TicketFlowStage =
       kind: 'ticket';
       number: number;
       title: DisplayLine;
+      /** The state as the settings name it, matched against the fields each state requires. */
+      state: string;
       displayState: DisplayLine;
+      milestone: string | null;
       displayMilestone: DisplayLine | null;
+      body: DisplayBlock;
+      fields: TicketFieldValue[];
     }
   /** `empty` while the ticket has no plan yet. */
   | { kind: 'plans'; empty: boolean; rows: FlowPlanRow[] }
@@ -113,8 +118,12 @@ export function buildTicketFlow(
         kind: 'ticket',
         number: ticket.number,
         title: ticket.title,
+        state: ticket.state,
         displayState: ticket.displayState,
+        milestone: ticket.milestone,
         displayMilestone: ticket.displayMilestone,
+        body: ticket.body,
+        fields: ticket.fields,
       },
       { kind: 'plans', empty: ticket.plans.length === 0, rows: planRows },
       { kind: 'work', rows: taskRows },
@@ -192,6 +201,11 @@ export function ownerTicketChip(
   return chosen === null
     ? null
     : { ref: chosen.ref, planId: chosen.planId, others: tickets.size - 1 };
+}
+
+/** An owner window's ticket badge as its header draws it: the chosen plan's title beside the ticket. */
+export interface WindowTicketChip extends OwnerTicketChip {
+  planTitle: DisplayLine;
 }
 
 /** A push or a finished read that the open flow may have to answer with reads. */

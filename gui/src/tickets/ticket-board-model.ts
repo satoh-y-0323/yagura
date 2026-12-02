@@ -200,7 +200,27 @@ export function ticketCardScope(workspaceId: number, ticket: number): string {
   return `ticket:${String(workspaceId)}:${String(ticket)}`;
 }
 
-/** The focus scope of a ticket's details, so a request can name its heading. */
-export function ticketDetailScope(ticket: number): string {
-  return `ticket-detail:${String(ticket)}`;
+/**
+ * The focus scope of a ticket's flow, so a request can name its heading;
+ * keyed like its card, since a number is unique only within its workspace.
+ */
+export function ticketFlowScope(workspaceId: number, ticket: number): string {
+  return `ticket-flow:${String(workspaceId)}:${String(ticket)}`;
+}
+
+/**
+ * The focus scopes holding the Plans and the Work rows of a ticket's flow, so
+ * a row that a push removes hands focus to a row of its own stage.
+ */
+export const FLOW_PLANS_SCOPE = 'flow-plans';
+export const FLOW_WORK_SCOPE = 'flow-work';
+
+/** The focus scope of one plan's row in a ticket's flow. */
+export function flowPlanScope(planId: string): string {
+  return `flow-plan:${planId}`;
+}
+
+/** The focus scope of one task's row in a ticket's flow; task ids are unique only within a plan. */
+export function flowTaskScope(planId: string, taskId: string): string {
+  return `flow-task:${planId}:${taskId}`;
 }

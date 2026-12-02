@@ -167,6 +167,7 @@
     RoleEntry,
     RoleInfo,
     TaskAssignment,
+    TicketRef,
   } from '../ipc/plan-boundary';
   import {
     invokeApprovePlan,
@@ -303,11 +304,21 @@
     planBoardBecameVisible,
     ticketCardScope,
     ticketColumnQueries,
-    ticketDetailScope,
+    ticketFlowScope,
     ticketReloadFor,
     type PlansTab,
     type TicketBoard,
   } from '../tickets/ticket-board-model';
+  import {
+    acceptsFlowRead,
+    flowReloadFor,
+    ownerTicketChip,
+    planReadOutcome,
+    type FlowEvent,
+    type FlowGeneration,
+    type FlowPlanRead,
+    type WindowTicketChip,
+  } from '../tickets/ticket-flow-model';
   import {
     approvalSettingsNotice,
     approvalSwitchBlock,
@@ -724,14 +735,22 @@
   let unsubscribePlanChanged: (() => void) | null = null;
 
   // The Tickets tab: read only, so all it keeps is what was last read for
-  // the workspace and milestone chosen, and the ticket whose details are open.
+  // the workspace and milestone chosen, and the ticket whose flow is open.
   let ticketWorkspaces: TicketWorkspace[] = [];
   let ticketWorkspaceId: number | null = null;
   let ticketMilestone: string | null = null;
   let ticketOverview: TicketList | null = null;
   let ticketBoard: TicketBoard | null = null;
-  let openTicketNumber: number | null = null;
+  // The open flow and the generation it was opened at; a read made for an
+  // earlier one is refused (`acceptsFlowRead`).
+  let openFlow: FlowGeneration | null = null;
   let openTicket: Ticket | null = null;
+  let flowPlans: ReadonlyMap<string, FlowPlanRead> = new Map();
+  // Advanced each time a flow closes, by any event, the page closing included.
+  let flowGeneration = 0;
+  let openFlowRef: TicketRef | null;
+  $: openFlowRef =
+    openFlow === null ? null : { workspace_id: openFlow.workspaceId, number: openFlow.number };
   let unsubscribeTicketChanged: (() => void) | null = null;
 
   // Any page covers the windows, so they stop drawing and take no input under it.
@@ -1497,7 +1516,8 @@
         return;
       case 'board':
         retainedMarks = {};
-        closeTicket();
+        // Advances the flow's read generation too, so a read still under way is dropped.
+        closeFlow();
         ownerAssignmentFailure = null;
         return;
     }
@@ -1711,6 +1731,7 @@
    * only carries a plan id, not the summary fields the badge reads.
    */
   function applyPlanChanged(payload: PlanChanged): void {
+    applyFlowEvent({ kind: 'plan_changed', plan_id: payload.plan_id });
     void refreshPlanList();
     if (!isBoardShown()) {
       return;
@@ -2046,7 +2067,7 @@
     ticketMilestone = null;
     ticketOverview = null;
     ticketBoard = null;
-    closeTicket();
+    closeFlow();
     void refreshTicketBoard();
   }
 
@@ -2089,10 +2110,6 @@
       if (ticketWorkspaceId === workspaceId) {
         reportOperationFailure(plansText.ticketsTab, error);
       }
-      return;
-    }
-    if (openTicketNumber !== null) {
-      await readOpenTicket();
     }
   }
 
@@ -2102,63 +2119,166 @@
   // The Board page's heading: where a move between its views lands first.
   const BOARD_HEADING: FocusPlace = { kind: 'heading', scopes: [] };
 
-  /** Shows a ticket's details with focus on their heading, which is drawn while the ticket is read. */
+  /** Opens a ticket's flow with focus on its heading, which is drawn while the ticket is read. */
   function openTicketCard(ticket: number): void {
-    openTicketNumber = ticket;
-    openTicket = null;
-    void readOpenTicket();
-    requestView('board', { kind: 'heading', scopes: [ticketDetailScope(ticket)] }, null);
+    const workspaceId = ticketWorkspaceId;
+    if (workspaceId === null) {
+      return;
+    }
+    void openTicketFlow(workspaceId, ticket);
+    requestView('board', { kind: 'heading', scopes: [ticketFlowScope(workspaceId, ticket)] }, null);
   }
 
-  /** Back from a ticket's details to the board, with focus on the card they were opened from. */
+  /** Back from a ticket's flow to the board, with focus on the card it was opened from. */
   function backToTicketBoard(): void {
-    const ticket = openTicketNumber;
-    const workspaceId = ticketWorkspaceId;
-    closeTicket();
-    if (ticket === null || workspaceId === null) {
+    const flow = openFlow;
+    closeFlow();
+    if (flow === null) {
       return;
     }
     // A board in hand draws the card at once; otherwise focus moves to it once the board is read.
     requestView(
       'board',
       BOARD_HEADING,
-      { kind: 'home', scopes: [ticketCardScope(workspaceId, ticket)] },
+      { kind: 'home', scopes: [ticketCardScope(flow.workspaceId, flow.number)] },
       ticketBoard === null ? refreshTicketBoard() : undefined
     );
   }
 
-  function closeTicket(): void {
-    openTicketNumber = null;
+  /** Opens the flow of a ticket of the workspace shown; settles once the ticket's read is over. */
+  function openTicketFlow(workspaceId: number, ticket: number): Promise<void> {
+    closeFlow();
+    const flow: FlowGeneration = { workspaceId, number: ticket, generation: flowGeneration };
+    openFlow = flow;
+    return readFlowTicket(flow);
+  }
+
+  function closeFlow(): void {
+    flowGeneration += 1;
+    openFlow = null;
     openTicket = null;
+    flowPlans = new Map();
   }
 
   /**
-   * Reads the open ticket in full; a failed read goes back to the board. That
-   * asks nothing of the focus: the keeper puts it back inside the page only if
-   * it was in the details, so a user who moved elsewhere meanwhile stays there.
+   * Reads the open flow's ticket, then the plans `flowReloadFor` names. A failed
+   * read goes back to the board. That asks nothing of the focus: the keeper puts
+   * it back inside the page only if it was in the flow, so a user who moved
+   * elsewhere meanwhile stays there.
    */
-  async function readOpenTicket(): Promise<void> {
-    const workspaceId = ticketWorkspaceId;
-    const ticket = openTicketNumber;
-    if (workspaceId === null || ticket === null) {
+  async function readFlowTicket(flow: FlowGeneration): Promise<void> {
+    let ticket: Ticket;
+    try {
+      ticket = await invokeGetTicket(flow.workspaceId, flow.number);
+    } catch (error) {
+      if (acceptsFlowRead(openFlow, flow)) {
+        reportOperationFailure(plansText.ticketsTab, error);
+        closeFlow();
+      }
       return;
     }
-    const isStillOpen = (): boolean =>
-      ticketWorkspaceId === workspaceId && openTicketNumber === ticket;
-    try {
-      const next = await invokeGetTicket(workspaceId, ticket);
-      if (isStillOpen()) {
-        openTicket = next;
-      }
-    } catch (error) {
-      if (isStillOpen()) {
-        reportOperationFailure(plansText.ticketsTab, error);
-        closeTicket();
-      }
+    if (!acceptsFlowRead(openFlow, flow)) {
+      return;
+    }
+    openTicket = ticket;
+    await answerFlowEvent(flow, {
+      kind: 'ticket_read',
+      plans: ticket.plans.map((entry) => entry.planId),
+    });
+  }
+
+  /** A push the open flow may answer with reads; nothing while no flow is open. */
+  function applyFlowEvent(event: FlowEvent): void {
+    if (openFlow !== null) {
+      void answerFlowEvent(openFlow, event);
     }
   }
 
-  /** Takes the user from a ticket's details to one of its plans on the Board tab. */
+  /** Carries out what `flowReloadFor` asks of `event`: the plans it drops, then its reads side by side. */
+  async function answerFlowEvent(flow: FlowGeneration, event: FlowEvent): Promise<void> {
+    const reload = flowReloadFor(
+      event,
+      { workspace_id: flow.workspaceId, number: flow.number },
+      new Set(flowPlans.keys())
+    );
+    if (reload.dropPlans.length > 0) {
+      const next = new Map(flowPlans);
+      for (const planId of reload.dropPlans) {
+        next.delete(planId);
+      }
+      flowPlans = next;
+    }
+    await Promise.all([
+      reload.readTicket ? readFlowTicket(flow) : Promise.resolve(),
+      ...reload.readPlans.map((planId) => readFlowPlan(flow, planId)),
+    ]);
+  }
+
+  /** Reads one of the flow's plans; the Plans tab takes the read too. */
+  async function readFlowPlan(flow: FlowGeneration, planId: string): Promise<void> {
+    let held: FlowPlanRead | null;
+    try {
+      const read = await invokeGetPlan(planId);
+      takePlan(read);
+      held = planReadOutcome({ ok: true }) === 'keep' ? read : null;
+    } catch (error) {
+      held = planReadOutcome({ ok: false, error }) === 'unreadable' ? 'unreadable' : null;
+    }
+    if (!acceptsFlowRead(openFlow, flow)) {
+      return;
+    }
+    const next = new Map(flowPlans);
+    if (held === null) {
+      next.delete(planId);
+    } else {
+      next.set(planId, held);
+    }
+    flowPlans = next;
+  }
+
+  /**
+   * An owner window's ticket badge: the Board opens on its Tickets tab with the
+   * ticket's workspace chosen and the ticket's flow open, focus on its heading
+   * once the ticket is read. The ticket is the one the plan names, never one
+   * worked out again from the window's folder.
+   */
+  function openTicketFromChip(chip: WindowTicketChip): void {
+    const ref = chip.ref;
+    if (isBoardShown()) {
+      if (plansTab !== 'tickets') {
+        selectPlansTab('tickets');
+      }
+    } else {
+      // Chosen before the page opens, so its opening is not counted as a look at a plan.
+      plansTab = 'tickets';
+      openPage('board');
+    }
+    if (ticketWorkspaceId !== ref.workspace_id) {
+      selectTicketWorkspace(ref.workspace_id);
+    }
+    const read = openTicketFlow(ref.workspace_id, ref.number);
+    requestView(
+      'board',
+      BOARD_HEADING,
+      { kind: 'heading', scopes: [ticketFlowScope(ref.workspace_id, ref.number)] },
+      read
+    );
+  }
+
+  // Each owner window's ticket badge, from the plan list alone.
+  let windowTicketChips: ReadonlyMap<string, WindowTicketChip>;
+  $: windowTicketChips = new Map(
+    $registry.windows.flatMap((entry): [string, WindowTicketChip][] => {
+      const chip = ownerTicketChip(entry.windowId, planList);
+      const planTitle =
+        chip === null ? undefined : planList.find((row) => row.plan_id === chip.planId)?.title;
+      return chip === null || planTitle === undefined
+        ? []
+        : [[entry.windowId, { ...chip, planTitle }]];
+    })
+  );
+
+  /** Takes the user from a ticket's flow to one of its plans on the Plans tab; the flow stays open. */
   function openTicketPlan(planId: string): void {
     // Selected first, so the Board tab coming into view is never counted as
     // a look at the plan shown before.
@@ -2168,10 +2288,13 @@
   }
 
   /**
-   * A `ticket_changed` push is read only while the Tickets tab is shown:
-   * there is no badge to keep current, and showing the tab reads it again.
+   * A `ticket_changed` push reaches the open flow whichever tab is shown, so
+   * going back to it finds it current. The board is read only while the
+   * Tickets tab is shown: there is no badge to keep current, and showing the
+   * tab reads it again.
    */
   function applyTicketChanged(payload: TicketChanged): void {
+    applyFlowEvent({ kind: 'ticket_changed', workspace_id: payload.workspace_id });
     if (!isBoardShown() || plansTab !== 'tickets') {
       return;
     }
@@ -4788,6 +4911,8 @@
             {themeStore}
             trackArea={trackFloatArea}
             onRename={handleRenameWindow}
+            ticketChips={windowTicketChips}
+            onOpenTicketChip={openTicketFromChip}
             onPressed={(entry: WindowEntry, pressOnControl: boolean) =>
               activateWindow({ byUser: true, target: entry.windowId, pressOnControl })}
             exitedCard={$shell.exitedCard}
@@ -4894,13 +5019,18 @@
             ticketMilestoneFilter={ticketMilestone}
             {ticketBoard}
             ticketConfig={ticketOverview?.config ?? null}
-            {openTicketNumber}
+            keys={$keymapStore.keys}
+            platform={keyboardPlatform}
+            openFlow={openFlowRef}
             {openTicket}
+            {flowPlans}
             onSelectTicketWorkspace={selectTicketWorkspace}
             onSelectTicketMilestone={selectTicketMilestone}
             onOpenTicket={openTicketCard}
+            onGoToWindowPicker={() => void runAction('open-window-picker')}
+            onNewWindow={openAddDialog}
             onCloseTicket={backToTicketBoard}
-            onOpenTicketPlan={openTicketPlan}
+            onReviewTicketPlan={openTicketPlan}
           />
         {/if}
         <NoticeLane
