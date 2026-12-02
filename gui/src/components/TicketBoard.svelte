@@ -76,7 +76,7 @@
       <p class="ticket-board__problem" role="status">
         {text.unconfigured(board.reason)}
       </p>
-    {:else if board !== null}
+    {:else if board !== null && selectedWorkspaceId !== null}
       <p class="ticket-board__note">{text.boardNote(ticketCount, milestones.length)}</p>
       <div class="ticket-board__columns">
         {#each columns as column (column.state)}
@@ -87,7 +87,7 @@
             </h3>
             <ul class="ticket-board__cards">
               {#each column.tickets as summary (summary.number)}
-                <li data-focus-scope={ticketCardScope(summary.number)}>
+                <li data-focus-scope={ticketCardScope(selectedWorkspaceId, summary.number)}>
                   <button
                     type="button"
                     class="ticket-card"

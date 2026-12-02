@@ -191,11 +191,12 @@ function compareText(left: string, right: string): number {
 }
 
 /**
- * The focus scope of a ticket's card, keyed by its number so a card moved
- * within its column keeps it.
+ * The focus scope of a ticket's card, keyed by its workspace and number so a
+ * card moved within its column keeps it and a card of another workspace with
+ * the same number never takes it.
  */
-export function ticketCardScope(ticket: number): string {
-  return `ticket:${String(ticket)}`;
+export function ticketCardScope(workspaceId: number, ticket: number): string {
+  return `ticket:${String(workspaceId)}:${String(ticket)}`;
 }
 
 /** The focus scope of a ticket's details, so a request can name its heading. */

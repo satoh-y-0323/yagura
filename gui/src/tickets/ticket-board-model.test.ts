@@ -16,7 +16,12 @@ import type {
   TicketSummary,
 } from '../ipc/ticket-boundary';
 
-import { buildTicketBoard, ticketColumnQueries, ticketReloadFor } from './ticket-board-model';
+import {
+  buildTicketBoard,
+  ticketCardScope,
+  ticketColumnQueries,
+  ticketReloadFor,
+} from './ticket-board-model';
 
 function summary(number: number, state: string, milestone: string | null = null): TicketSummary {
   return {
@@ -264,5 +269,13 @@ describe('ticketReloadFor', () => {
       workspaces: true,
       board: false,
     });
+  });
+});
+
+describe('ticketCardScope', () => {
+  it('is the workspace and the number, so the same number in two workspaces differs', () => {
+    expect(ticketCardScope(2, 12)).toBe('ticket:2:12');
+    expect(ticketCardScope(2, 12)).not.toBe(ticketCardScope(3, 12));
+    expect(ticketCardScope(2, 12)).not.toBe(ticketCardScope(2, 13));
   });
 });

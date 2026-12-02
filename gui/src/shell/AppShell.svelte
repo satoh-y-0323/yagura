@@ -2113,15 +2113,16 @@
   /** Back from a ticket's details to the board, with focus on the card they were opened from. */
   function backToTicketBoard(): void {
     const ticket = openTicketNumber;
+    const workspaceId = ticketWorkspaceId;
     closeTicket();
-    if (ticket === null) {
+    if (ticket === null || workspaceId === null) {
       return;
     }
     // A board in hand draws the card at once; otherwise focus moves to it once the board is read.
     requestView(
       'plans',
       PLANS_HEADING,
-      { kind: 'home', scopes: [ticketCardScope(ticket)] },
+      { kind: 'home', scopes: [ticketCardScope(workspaceId, ticket)] },
       ticketBoard === null ? refreshTicketBoard() : undefined
     );
   }
