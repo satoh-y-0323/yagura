@@ -15,6 +15,7 @@ import {
   emptyPlanDrafts,
   isUnappliedDraft,
   planDraftsOf,
+  plansToSettle,
   plansWithUnapplied,
   prunePlanDrafts,
   putPlanDraft,
@@ -205,5 +206,20 @@ describe('the plans with unapplied edits', () => {
 
     expect(planIds(drafts)).toEqual(['plan-a', 'plan-c']);
     expect(planIds(emptyPlanDrafts())).toEqual([]);
+  });
+});
+
+describe('the plans to read so that their drafts meet the current value', () => {
+  let drafts = putPlanDraft(emptyPlanDrafts(), 'plan-a', ALPHA, CODEX);
+  drafts = putPlanDraft(drafts, 'plan-b', BETA, GROK);
+
+  it.each<[string, Parameters<typeof plansToSettle>[0], string[]]>([
+    ['a change of a plan holding drafts', { kind: 'plan-changed', planId: 'plan-a' }, ['plan-a']],
+    ['a change of a plan holding none', { kind: 'plan-changed', planId: 'plan-c' }, []],
+    ['a saved role table', { kind: 'roles-saved' }, ['plan-a', 'plan-b']],
+    ['a registration that may have missed pushes', { kind: 'resubscribed' }, ['plan-a', 'plan-b']],
+    ['a change of the window list', { kind: 'window-list-changed' }, []],
+  ])('reads, after %s, the listed plans in draft order', (_case, event, expected) => {
+    expect(plansToSettle(event, drafts)).toEqual(expected);
   });
 });

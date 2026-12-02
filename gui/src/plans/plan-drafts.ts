@@ -2,12 +2,19 @@
  * Unapplied assignment edits, held outside the plans page so that closing the
  * page, switching tabs or switching plans keeps them. Keyed by plan and task,
  * so the same task id in two plans never mixes. A draft exists only while it
- * differs from what its task shows ({@link isUnappliedDraft}), so the approval
- * gate and the unapplied marks read one rule. The shell holds the drafts as
- * one immutable value. No IPC, no DOM.
+ * differs from its task in the plan as last read ({@link isUnappliedDraft}), so
+ * the approval gate and the unapplied marks read one rule; a plan holding
+ * drafts is read again whenever the shell learns it may have changed
+ * ({@link plansToSettle}). The shell holds the drafts as one immutable value.
+ * No IPC, no DOM.
  */
 import type { PlanInfo, PlanTaskInfo } from '../ipc/plan-boundary';
-import { isUnappliedDraft, sameEditorFields, type EditorFields } from './plan-board-model';
+import {
+  isUnappliedDraft,
+  sameEditorFields,
+  type EditorFields,
+  type PlanBoardEvent,
+} from './plan-board-model';
 
 export { isUnappliedDraft };
 
@@ -133,4 +140,26 @@ export function planDraftsOf(
 /** The plans holding an unapplied edit, for the plan list's rows and the Rail's mark. */
 export function plansWithUnapplied(drafts: PlanDrafts): ReadonlySet<string> {
   return new Set(drafts.byPlan.keys());
+}
+
+/**
+ * What may have changed a plan's current value, as far as its drafts go: a
+ * board event, or a registration after which pushes may have been missed.
+ */
+export type PlanDraftEvent = PlanBoardEvent | { kind: 'resubscribed' };
+
+/**
+ * The plans holding drafts that `event` may have changed, in draft order; the
+ * shell reads each so that a draft now matching the current value ends.
+ */
+export function plansToSettle(event: PlanDraftEvent, drafts: PlanDrafts): string[] {
+  switch (event.kind) {
+    case 'plan-changed':
+      return drafts.byPlan.has(event.planId) ? [event.planId] : [];
+    case 'roles-saved':
+    case 'resubscribed':
+      return [...drafts.byPlan.keys()];
+    case 'window-list-changed':
+      return [];
+  }
 }

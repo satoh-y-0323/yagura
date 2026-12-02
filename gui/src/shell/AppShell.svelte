@@ -288,10 +288,12 @@
     type EditorFields,
     type PlanReload,
   } from '../plans/plan-board-model';
+  import { createRequestLanes } from '../plans/plan-request-lane';
   import {
     discardPlanDraft,
     emptyPlanDrafts,
     planDraftsOf,
+    plansToSettle,
     plansWithUnapplied,
     prunePlanDrafts,
     putPlanDraft,
@@ -724,6 +726,9 @@
   // Unapplied assignment edits, keyed by plan and held here so that neither closing the
   // page nor switching plans loses them or opens the approval gate they hold shut.
   let planDrafts: PlanDrafts = emptyPlanDrafts();
+  // Every request whose answer reaches `takePlan` goes through here, one at a
+  // time per plan, so an older answer never lands over a newer one.
+  const planRequests = createRequestLanes(invokeGetPlan);
   $: unappliedPlanIds = plansWithUnapplied(planDrafts);
   $: shownPlanDrafts =
     displayedPlan === null ? {} : planDraftsOf(planDrafts, displayedPlan.plan_id);
@@ -1733,6 +1738,10 @@
   function applyPlanChanged(payload: PlanChanged): void {
     applyFlowEvent({ kind: 'plan_changed', plan_id: payload.plan_id });
     void refreshPlanList();
+    // Issued in this same turn as the flow's and the board's reads, so the lane folds them into one.
+    void readPlansToSettle(
+      plansToSettle({ kind: 'plan-changed', planId: payload.plan_id }, planDrafts)
+    );
     if (!isBoardShown()) {
       return;
     }
@@ -1779,11 +1788,18 @@
       return;
     }
     retainedMarks = { ...retainedMarks, ...reviewMarksOf(plan) };
-    try {
-      takePlan(await invokeMarkPlanSeen(planId, plan.version));
-    } catch (error) {
-      console.error('failed to mark the plan seen:', error);
-    }
+    const version = plan.version;
+    await planRequests.write(
+      planId,
+      () => invokeMarkPlanSeen(planId, version),
+      (settled) => {
+        if (settled.ok) {
+          takePlan(settled.value);
+        } else {
+          console.error('failed to mark the plan seen:', settled.error);
+        }
+      }
+    );
   }
 
   /**
@@ -1796,10 +1812,22 @@
     if (planId === null || plan === null) {
       return;
     }
-    try {
-      takePlan(await invokeApprovePlan(planId, plan.version));
-    } catch (error) {
-      reportOperationFailure(nav.plans, error);
+    const version = plan.version;
+    let refused = false;
+    await planRequests.write(
+      planId,
+      () => invokeApprovePlan(planId, version),
+      (settled) => {
+        if (settled.ok) {
+          takePlan(settled.value);
+        } else {
+          reportOperationFailure(nav.plans, settled.error);
+          refused = true;
+        }
+      }
+    );
+    // Queued only once the approval is over: an apply never waits on its own lane.
+    if (refused) {
       await readPlan(planId);
     }
   }
@@ -1849,9 +1877,12 @@
     }
     settleSentDraft(rolesDraftKey(), sent);
     settleRolesDraft();
-    // The table decides which assignment each task resolves to, so the
-    // shown plan is stale as well.
-    await applyPlanReload(planReloadFor({ kind: 'roles-saved' }, selectedPlanId));
+    // The table decides which assignment each task resolves to, so the shown
+    // plan and every plan holding drafts are stale as well; a plan in both is read once.
+    await Promise.all([
+      applyPlanReload(planReloadFor({ kind: 'roles-saved' }, selectedPlanId)),
+      readPlansToSettle(plansToSettle({ kind: 'roles-saved' }, planDrafts)),
+    ]);
   }
 
   async function readRoles(): Promise<void> {
@@ -2215,20 +2246,20 @@
   }
 
   /** Reads one of the flow's plans; the Plans tab takes the read too. */
-  async function readFlowPlan(flow: FlowGeneration, planId: string): Promise<void> {
-    let held: FlowPlanRead;
-    try {
-      const read = await invokeGetPlan(planId);
-      takePlan(read);
-      held = read;
-    } catch (error) {
-      // A plan leaves the map only through `dropPlans`; a gone one stays as 'gone'.
-      held = planReadOutcome({ ok: false, error }) === 'gone' ? 'gone' : 'unreadable';
-    }
-    if (!acceptsFlowRead(openFlow, flow)) {
-      return;
-    }
-    flowPlans = new Map(flowPlans).set(planId, held);
+  function readFlowPlan(flow: FlowGeneration, planId: string): Promise<void> {
+    return planRequests.read(planId, (settled) => {
+      let held: FlowPlanRead;
+      if (settled.ok) {
+        takePlan(settled.value);
+        held = settled.value;
+      } else {
+        // A plan leaves the map only through `dropPlans`; a gone one stays as 'gone'.
+        held = planReadOutcome(settled) === 'gone' ? 'gone' : 'unreadable';
+      }
+      if (acceptsFlowRead(openFlow, flow)) {
+        flowPlans = new Map(flowPlans).set(planId, held);
+      }
+    });
   }
 
   /**
@@ -2361,19 +2392,26 @@
   }
 
   /** Reads one plan; the answer is dropped if another plan was selected meanwhile. */
-  async function readPlan(planId: string): Promise<void> {
-    try {
-      takePlan(await invokeGetPlan(planId));
-    } catch (error) {
-      const remaining = selectionAfterPlanReadFailure(selectedPlanId, planId, error);
+  function readPlan(planId: string): Promise<void> {
+    return planRequests.read(planId, (settled) => {
+      if (settled.ok) {
+        takePlan(settled.value);
+        return;
+      }
+      const remaining = selectionAfterPlanReadFailure(selectedPlanId, planId, settled.error);
       if (remaining !== selectedPlanId) {
         selectedPlanId = remaining;
         plan = null;
         void readPlanList();
       } else if (remaining === planId) {
-        reportOperationFailure(nav.plans, error);
+        reportOperationFailure(nav.plans, settled.error);
       }
-    }
+    });
+  }
+
+  /** Reads the plans `plansToSettle` named, so each draft meets its plan's current value. */
+  async function readPlansToSettle(planIds: readonly string[]): Promise<void> {
+    await Promise.all(planIds.map((planId) => readPlan(planId)));
   }
 
   async function deletePlan(planId: string): Promise<void> {
@@ -2433,24 +2471,34 @@
     assignment: TaskAssignment,
     sent: EditorFields
   ): Promise<void> {
-    try {
-      const next = await invokeSetTaskAssignment(planId, taskId, assignment);
-      planDrafts = settlePlanDraft(planDrafts, planId, taskId, sent);
-      takePlan(next);
-    } catch (error) {
-      reportOperationFailure(nav.plans, error);
-    }
+    await planRequests.write(
+      planId,
+      () => invokeSetTaskAssignment(planId, taskId, assignment),
+      (settled) => {
+        if (settled.ok) {
+          planDrafts = settlePlanDraft(planDrafts, planId, taskId, sent);
+          takePlan(settled.value);
+        } else {
+          reportOperationFailure(nav.plans, settled.error);
+        }
+      }
+    );
   }
 
   /** Puts a task back on its default assignment; its edit ends with it. */
   async function clearTaskAssignment(planId: string, taskId: string): Promise<void> {
-    try {
-      const next = await invokeClearTaskAssignment(planId, taskId);
-      planDrafts = discardPlanDraft(planDrafts, planId, taskId);
-      takePlan(next);
-    } catch (error) {
-      reportOperationFailure(nav.plans, error);
-    }
+    await planRequests.write(
+      planId,
+      () => invokeClearTaskAssignment(planId, taskId),
+      (settled) => {
+        if (settled.ok) {
+          planDrafts = discardPlanDraft(planDrafts, planId, taskId);
+          takePlan(settled.value);
+        } else {
+          reportOperationFailure(nav.plans, settled.error);
+        }
+      }
+    );
   }
 
   /** Names a window the selected plan's owner; a failure shows under the candidates. */
@@ -2460,17 +2508,23 @@
       ownerAssignmentFailure = plansText.assignOwnerFailed;
       return;
     }
-    let failure: UiText | null = null;
-    try {
-      takePlan(await invokeSetPlanOwner(planId, windowId));
-    } catch (error) {
-      console.error('failed to assign the plan owner:', error);
-      failure = commandFailureLine(error, () => plansText.assignOwnerFailed);
-    }
-    // An answer for a plan no longer shown, or after the page closed, is not shown.
-    if (selectedPlanId === planId && isBoardShown()) {
-      ownerAssignmentFailure = failure;
-    }
+    await planRequests.write(
+      planId,
+      () => invokeSetPlanOwner(planId, windowId),
+      (settled) => {
+        let failure: UiText | null = null;
+        if (settled.ok) {
+          takePlan(settled.value);
+        } else {
+          console.error('failed to assign the plan owner:', settled.error);
+          failure = commandFailureLine(settled.error, () => plansText.assignOwnerFailed);
+        }
+        // An answer for a plan no longer shown, or after the page closed, is not shown.
+        if (selectedPlanId === planId && isBoardShown()) {
+          ownerAssignmentFailure = failure;
+        }
+      }
+    );
   }
 
   /**
