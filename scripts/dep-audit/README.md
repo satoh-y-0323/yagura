@@ -90,14 +90,17 @@ may never reach RustSec. So the script also
   GitHub has reviewed an advisory, the reviewed ranges are used instead of the repository's own,
   which can be looser.
 
-A range is read as comma-separated groups, all of which must hold. A group is either constraints
-separated by spaces, all of which must hold, each an operator (`>=`, `<=`, `>`, `<`, `=`; `≥` and
-`≤` are read as `>=` and `<=`) and a version such as `1.2.3` or `0.0.0-pre.1` (`>= 1.11.0 <= 1.15.1`),
-or a bare version, read as `=` it (`0.41.1`); surrounding whitespace is ignored. A range that is
-missing, blank, not readable that way in full (`<= 3.4.x`, `2.0.0-beta.4+`, a trailing word), or
-that no version satisfies when read that way (`< 1.1.22, >= 2.0.0 < 2.1.8` lists ranges meant as
-"or") is never taken as not matching: for a locked version of its package it fails the check
-whatever its severity, with one line naming the advisory and the range as written.
+A range is read as comma-separated groups, all of which must hold. A group is either one
+constraint, an operator (`>=`, `<=`, `>`, `<`, `=`; `≥` and `≤` are read as `>=` and `<=`) and a
+version such as `1.2.3` or `0.0.0-pre.1`, or a bare version, read as `=` it (`0.41.1`); surrounding
+whitespace is ignored. A range that is a single group may also hold constraints separated by
+spaces, all of which must hold (`>= 1.11.0 <= 1.15.1`). A range that is missing, blank, not
+readable that way in full (`<= 3.4.x`, `2.0.0-beta.4+`, a trailing word), that has two or more
+groups one of which holds two or more constraints (`< 1.1.22, >= 2.0.0 < 2.1.8` may list ranges
+meant as "or", and reading the spaces as "and" there would miss versions), or that no version
+satisfies when read that way (`< 1.0.0, >= 2.0.0`) is never taken as not matching: for a locked
+version of its package it fails the check whatever its severity, with one line naming the
+advisory and the range as written.
 
 Such a range is read instead through `range-readings.json` next to the script, which records a
 person's reading of it. Each entry is

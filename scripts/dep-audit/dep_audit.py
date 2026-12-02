@@ -272,27 +272,34 @@ def parse_range(text: object) -> Optional[List[Tuple[str, str]]]:
     """The `(operator, version)` constraints of a GitHub `vulnerable_version_range`.
 
     U+2264 and U+2265 are read as `<=` and `>=`. The constraints are separated by commas or,
-    within one comma-separated group, by spaces, and all of them must hold; a group that is a
-    bare version is read as `=` it. Returns None when the text is not a string, is blank, any
-    group is not of that form on versions of the form a patched version takes, or no version
-    satisfies all the constraints; nothing is left unread."""
+    when the range is a single comma-separated group, by spaces, and all of them must hold; a
+    group that is a bare version is read as `=` it. Returns None when the text is not a string,
+    is blank, any group is not of that form on versions of the form a patched version takes,
+    the range has two or more groups and one of them holds two or more constraints, or no
+    version satisfies all the constraints; nothing is left unread."""
     if not isinstance(text, str):
         return None
     text = text.replace("≤", "<=").replace("≥", ">=").strip()
     if not text:
         return None
     constraints = []
-    for part in text.split(","):
+    groups = text.split(",")
+    for part in groups:
         group = part.strip()
         if _PATCHED_VERSION.fullmatch(group):
             constraints.append(("=", group))
             continue
         if _RANGE_GROUP.fullmatch(group) is None:
             return None
-        constraints.extend((m.group(1), m.group(2)) for m in _RANGE_PART.finditer(group))
+        found = [(m.group(1), m.group(2)) for m in _RANGE_PART.finditer(group)]
+        # Beside other groups, a space-joined group may be one range of several joined by "or"
+        # (`< 5.0.0, >= 2.0.0 < 3.0.0`); reading it as "and" would narrow the range and miss
+        # versions, so only a range that is a single group reads spaces as "and".
+        if len(groups) > 1 and len(found) > 1:
+            return None
+        constraints.extend(found)
     # A maintainer never writes a range that holds no version, so reading one that way means
-    # the text says something else (`< 1.1.22, >= 2.0.0 < 2.1.8` lists ranges joined by "or");
-    # it is left unread rather than passing every version.
+    # the text says something else; it is left unread rather than passing every version.
     if not _admits_a_version(constraints):
         return None
     return constraints

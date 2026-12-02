@@ -34,6 +34,6 @@
     "package": "smallvec",
     "range": "none",
     "reading": [],
-    "reason": "The range is \"none\" and names no affected version; the patched version 2.0.0-alpha.12 is on the 2.x line, outside 1.x."
+    "reason": "The advisory itself states: \"The vulnerability was not present in any published version of this crate\"; its range is \"none\" and names no affected version."
   }
 ]

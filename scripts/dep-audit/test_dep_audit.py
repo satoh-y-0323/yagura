@@ -362,6 +362,7 @@ def audit_only(check, fetch, rec=None, **kw):
         ("3.5.0", "≤ 3.4.1 ", False),
         ("3.4.1", "≤ 3.4.1 ", True),
         ("3.5.0", "≥ 3.0.0", True),
+        ("2.0.0", "≥ 3.0.0", False),
         ("3.4.5", "<= 3.4.x", True),
         ("3.0.0", "< 2.0.0beta", True),
         ("1.5.0", ">= 1.0.0,< 2.0.0", True),
@@ -374,7 +375,11 @@ def audit_only(check, fetch, rec=None, **kw):
         ("1.10.0", ">= 1.11.0 <= 1.15.1", False),
         ("1.12.0", ">=1.11.0 <=1.15.1", True),
         ("1.16.0", ">=1.11.0 <=1.15.1", False),
-        ("1.12.0", ">= 1.11.0 <= 1.15.1, < 1.12.0", False),
+        ("1.12.0", ">= 1.11.0 <= 1.15.1, < 1.12.0", True),
+        ("1.5.0", "< 5.0.0, >= 2.0.0 < 3.0.0", True),
+        ("1.0.0", "> 1.0.0, <= 1.0.0", True),
+        ("2.0.0", ">= 2.0.0, < 2.0.0", True),
+        ("1.0.1", ">= 1.0.0, <= 1.0.0", False),
         ("0.41.1", "0.41.1", True),
         ("0.41.2", "0.41.1", False),
         ("0.41.0", "0.41.1", False),
@@ -517,9 +522,13 @@ def readings_entry(ghsa="GHSA-r", package="vite", rng=UNREADABLE, reading=("<= 8
     return {"ghsa_id": ghsa, "package": package, "range": rng, "reading": list(reading), "reason": reason}
 
 
-def audit_with_readings(tmp_path, entries, version, *, ghsa="GHSA-r", rng=UNREADABLE, raw_text=None):
-    path = tmp_path / "range-readings.json"
-    path.write_text(raw_text if raw_text is not None else json.dumps(entries), encoding="utf-8")
+def audit_with_readings(
+    tmp_path, entries, version, *, ghsa="GHSA-r", rng=UNREADABLE, raw_text=None, readings_path=None
+):
+    path = readings_path
+    if path is None:
+        path = tmp_path / "range-readings.json"
+        path.write_text(raw_text if raw_text is not None else json.dumps(entries), encoding="utf-8")
     fetch = FakeFetch(
         {repo_url("vitejs", "vite"): [advisory(ghsa, "high", ("npm", "vite", rng))]}
     )
@@ -579,7 +588,8 @@ def test_a_reading_that_does_not_match_exactly_leaves_the_range_unreadable_and_r
 
 
 def _broken(entry_edit):
-    entry = readings_entry(reading=())
+    # Another advisory than the matching entry's, so only the edit can make the file untrusted.
+    entry = readings_entry(ghsa="GHSA-other", reading=())
     entry_edit(entry)
     return [readings_entry(reading=()), entry]
 
@@ -594,18 +604,31 @@ def _broken(entry_edit):
         _broken(lambda e: e.update(reading=["<= 8.2.x"])),
         _broken(lambda e: e.update(reading=[None])),
         _broken(lambda e: e.update(package=7)),
+        _broken(lambda e: e.pop("reason")),
+        _broken(lambda e: e.update(ghsa_id="")),
+        [readings_entry(reading=()), readings_entry(reading=())],
+        [readings_entry(reading=()), "GHSA-r"],
         {"ghsa_id": "GHSA-r"},
     ],
     ids=["no-range", "no-reading", "no-ghsa", "reading-not-list", "reading-unparseable", "reading-null",
-         "package-type", "not-a-list"],
+         "package-type", "no-reason", "empty-ghsa", "repeated", "entry-not-an-object", "not-a-list"],
 )
 def test_a_broken_readings_file_fails_the_check_even_when_another_entry_matches(tmp_path, entries):
     # The first entry matches and would pass 9.0.0; the file as a whole must not be trusted.
     assert_failed(audit_with_readings(tmp_path, entries, "9.0.0"))
 
 
-def test_a_readings_file_that_is_not_json_fails_the_check(tmp_path):
-    assert_failed(audit_with_readings(tmp_path, None, "9.0.0", raw_text="[{"))
+@pytest.mark.parametrize("unreadable", ["not-json", "missing"])
+def test_a_readings_file_that_cannot_be_read_fails_the_check(tmp_path, capsys, unreadable):
+    if unreadable == "not-json":
+        rc = audit_with_readings(tmp_path, None, "9.0.0", raw_text="[{")
+    else:
+        rc = audit_with_readings(
+            tmp_path, [], "9.0.0", readings_path=tmp_path / "absent" / "range-readings.json"
+        )
+    assert_failed(rc)
+    err = capsys.readouterr().err
+    assert any(line.startswith("[npm] range-readings.json:") for line in err.splitlines()), err
 
 
 def test_the_reviewed_ranges_replace_a_repositorys_loose_ones():
