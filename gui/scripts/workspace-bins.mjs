@@ -103,8 +103,44 @@ export function buildBinPackages(tool, { release }) {
       `cargo ${args.join(' ')} failed; see the cargo output above for the reason. If a running ` +
         'yagura-daemon holds one of these executables (os error 5 or 32 on Windows), first close ' +
         'any yagura GUI of that instance (an open GUI starts the daemon again; for the dev run, ' +
-        'stop `npm run dev`), then stop the daemon with `yagura-daemon --shutdown` and re-run, ' +
-        'or rebuild it in place with scripts/stash-rebuild.'
+        'stop `npm run dev`), then stop the daemon with `yagura-daemon --shutdown` and re-run. ' +
+        'scripts/stash-rebuild rebuilds in place only into the default target, never a dev run.'
     );
   }
+}
+
+/** The spellings that start the dev run with a named instance, one per shell. */
+const NAMED_DEV_RUN_SPELLINGS = [
+  "PowerShell: $env:YAGURA_INSTANCE = 'dev'; npm run dev",
+  'cmd.exe: set "YAGURA_INSTANCE=dev" && npm run dev',
+  'bash: YAGURA_INSTANCE=dev npm run dev',
+];
+
+/**
+ * Why `npm run dev` must not start from `env`, or `null` if it may. Inside a yagura window it would
+ * start the instance that window belongs to: `YAGURA_WINDOW_INSTANCE` names a named instance's
+ * window, and `YAGURA_MCP_BRIDGE` without it marks a default instance's window (or one from a
+ * daemon that sets no instance mark). An empty value counts as unset. Pass `process.env` itself,
+ * not a spread copy: on Windows only `process.env` looks names up case-insensitively.
+ */
+export function devRunRefusal(env) {
+  const windowInstance = env.YAGURA_WINDOW_INSTANCE || null;
+  const instance = env.YAGURA_INSTANCE || null;
+  let windowDescription;
+  if (windowInstance !== null) {
+    if (instance !== windowInstance) {
+      return null;
+    }
+    windowDescription = `instance ${windowInstance}`;
+  } else if (env.YAGURA_MCP_BRIDGE && instance === null) {
+    windowDescription = 'default instance';
+  } else {
+    return null;
+  }
+  // A reminder against a forgotten instance name, not a gate: the window's user can edit both.
+  return (
+    `this runs inside a yagura window of the ${windowDescription}, and the dev run would start ` +
+    'that same instance. Start it again with a different instance name in YAGURA_INSTANCE: ' +
+    `${NAMED_DEV_RUN_SPELLINGS.join(' / ')}.`
+  );
 }

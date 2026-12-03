@@ -3,12 +3,19 @@
 // the GUI and the binaries prepare-dev.mjs builds beside it are written by this entry point alone.
 import {
   cargoTargetDirectory,
+  devRunRefusal,
   devRunTargetDirectory,
+  exitWith,
   refuseArguments,
   runTauri,
 } from './workspace-bins.mjs';
 
 const TOOL = 'dev';
+
+const refusal = devRunRefusal(process.env);
+if (refusal !== null) {
+  exitWith(TOOL, refusal);
+}
 
 // `tauri dev --release` still tells beforeDevCommand it is a debug run, so the preparation could not
 // build the profile the GUI runs from; the dev run is debug only.

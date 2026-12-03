@@ -8,7 +8,7 @@ export default defineConfig({
   },
   test: {
     environment: 'node',
-    include: ['src/**/*.test.ts'],
+    include: ['src/**/*.test.ts', 'scripts/**/*.test.ts'],
     passWithNoTests: true,
     // Vitest disables CSS processing by default and its `?raw` detection is
     // not query-aware, so `tokens.css?raw` gets emptied out before Vite's
