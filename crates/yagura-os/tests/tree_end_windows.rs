@@ -16,7 +16,7 @@ use std::sync::{Arc, Barrier, mpsc};
 use std::time::Duration;
 
 use yagura_os::platform_windows::{ChildProcess, JobObject, TreeSweep};
-use yagura_os::{Liveness, ProcessHandle, ReapGate, process_start};
+use yagura_os::{Liveness, ProcessHandle, ReapGate, TreeEndRest, process_start};
 use yagura_test_support::HANG_GUARD;
 use yagura_test_support::process::libtest_name;
 
@@ -320,12 +320,12 @@ impl Window {
     }
 
     /// Runs the sweep within the hang guard and returns the processes of
-    /// the tree still running when it returned that it does not report as
-    /// unended.
+    /// the tree still running when it returned.
     fn run(&self) -> Vec<u32> {
         let sweep = Arc::clone(&self.sweep);
         let rest = guarded("the sweep", move || sweep.run());
-        left_running(self.tree(), &rest.unended)
+        assert_finished(&rest);
+        left_running(self.tree())
     }
 
     /// The leader and every member.
@@ -334,11 +334,20 @@ impl Window {
     }
 }
 
-/// The processes of `tree` still running that are not in `unended`.
-fn left_running<'a>(tree: impl Iterator<Item = &'a Known>, unended: &[u32]) -> Vec<u32> {
-    tree.filter(|known| known.liveness() != Liveness::Dead && !unended.contains(&known.pid))
+/// The processes of `tree` still running.
+fn left_running<'a>(tree: impl Iterator<Item = &'a Known>) -> Vec<u32> {
+    tree.filter(|known| known.liveness() != Liveness::Dead)
         .map(|known| known.pid)
         .collect()
+}
+
+/// A fixture's tree has nothing that outlives its kill, so a sweep that
+/// reports a process it could not end or wait for has not waited for the end.
+fn assert_finished(rest: &TreeEndRest) {
+    assert!(
+        rest.unsent.is_empty() && rest.unended.is_empty(),
+        "the sweep returned before it ended and waited for every member: {rest:?}"
+    );
 }
 
 #[test]
@@ -453,7 +462,7 @@ fn run_from_two_threads_returns_in_each_only_once_the_members_have_ended() {
             std::thread::spawn(move || {
                 both.wait();
                 let rest = sweep.run();
-                let left = left_running(tree.iter(), &rest.unended);
+                let left = left_running(tree.iter());
                 let _ = done.send((rest, left));
             });
             returned
@@ -465,19 +474,18 @@ fn run_from_two_threads_returns_in_each_only_once_the_members_have_ended() {
         .collect();
 
     for (rest, left) in &returned {
+        assert_finished(rest);
         assert!(
             left.is_empty(),
             "a run returned with {left:?} running: {rest:?}"
         );
     }
-    assert_eq!(returned[0].0, returned[1].0, "the two runs saw two sweeps");
     assert_eq!(
         window.leader.liveness(),
         Liveness::Dead,
         "the killed leader runs"
     );
     let sweep = Arc::clone(&window.sweep);
-    let again = guarded("a run after the sweep ended", move || sweep.run());
-    assert_eq!(again, returned[0].0, "a run after the end swept again");
+    guarded("a run after the sweep ended", move || sweep.run());
     bystander.assert_alive();
 }

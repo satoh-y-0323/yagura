@@ -10,6 +10,7 @@
 
 use std::path::Path;
 
+use crate::common::docs::without_other_instances;
 use yagura_daemon::mcp_registration::RegistrationTarget;
 use yagura_daemon::profile::{
     CredentialsMode, InjectedPaths, InjectionSpec, Profile, ProfileOs, parse_profile,
@@ -63,7 +64,7 @@ fn settings_texts(spec: &InjectionSpec, args: Vec<String>) -> Vec<String> {
         .cloned()
         .chain(spec.config_dir.iter().flat_map(|dir| dir.values().cloned()))
         .chain(args)
-        .map(|text| text.replace("{denied_bridges}", "[]"))
+        .map(|text| without_other_instances(&text))
         .collect()
 }
 

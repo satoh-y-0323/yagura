@@ -243,7 +243,7 @@ async fn async_main(
         ),
     };
 
-    init_logging(&namespace, create_log_file);
+    init_logging(&namespace);
     match descriptor_limit {
         Some(Ok(soft)) => tracing::info!("descriptor limit: {soft}"),
         Some(Err(error)) => {
@@ -1461,12 +1461,45 @@ async fn read_one_daemon_message(client: &mut ClientConnection) -> Option<Daemon
 /// falls back to stderr); a file *restriction* failure is not, since the file
 /// stays usable, so it is surfaced as a warning through the file-backed
 /// subscriber once installed.
-///
-/// `open` is [`create_log_file`] for the daemon itself and
-/// [`open_existing_log_file`] for a client-side command.
-fn init_logging(namespace: &yagura_os::InstanceNamespace, open: LogFileOpener) {
+fn init_logging(namespace: &yagura_os::InstanceNamespace) {
+    match create_log_file(namespace) {
+        Ok(opened) => install_file_logging(opened),
+        Err(reason) => install_logging(
+            tracing_subscriber::fmt::writer::BoxMakeWriter::new(std::io::stderr),
+            false,
+            Some(format!(
+                "{reason}; daemon logs are only visible on stderr for this run"
+            )),
+        ),
+    }
+}
+
+/// Logs a client-side command into its instance's log, or nowhere when that
+/// log cannot be opened (missing, refused or unopenable): the client creates
+/// nothing, and its stderr belongs to the CLI running it as a hook.
+fn init_client_logging(namespace: &yagura_os::InstanceNamespace) {
+    if let Ok(opened) = open_existing_log_file(namespace) {
+        install_file_logging(opened);
+    }
+}
+
+fn install_file_logging((file, restrict_warning): (std::fs::File, Option<String>)) {
+    install_logging(
+        tracing_subscriber::fmt::writer::BoxMakeWriter::new(std::sync::Mutex::new(file)),
+        true,
+        restrict_warning
+            .map(|reason| format!("{reason}; the log file may not be owner-restricted")),
+    );
+}
+
+/// Installs the one subscriber, writing to `writer` (without ANSI colours when
+/// `plain`), then emits `warning` through it.
+fn install_logging(
+    writer: tracing_subscriber::fmt::writer::BoxMakeWriter,
+    plain: bool,
+    warning: Option<String>,
+) {
     use tracing_subscriber::Layer as _;
-    use tracing_subscriber::fmt::writer::BoxMakeWriter;
     use tracing_subscriber::layer::SubscriberExt as _;
     use tracing_subscriber::util::SubscriberInitExt as _;
 
@@ -1474,24 +1507,6 @@ fn init_logging(namespace: &yagura_os::InstanceNamespace, open: LogFileOpener) {
         .ok()
         .and_then(|value| parse_level(&value))
         .unwrap_or(tracing::Level::INFO);
-
-    // The branches choose only where the lines go and in what form; the one
-    // layer below filters both the same way.
-    let (writer, plain, warning) = match open(namespace) {
-        Ok((file, restrict_warning)) => (
-            BoxMakeWriter::new(std::sync::Mutex::new(file)),
-            true,
-            restrict_warning
-                .map(|reason| format!("{reason}; the log file may not be owner-restricted")),
-        ),
-        Err(reason) => (
-            BoxMakeWriter::new(std::io::stderr),
-            false,
-            Some(format!(
-                "{reason}; daemon logs are only visible on stderr for this run"
-            )),
-        ),
-    };
     let layer = tracing_subscriber::fmt::layer().with_writer(writer);
     let layer = if plain { layer.with_ansi(false) } else { layer };
     let _ = tracing_subscriber::registry()
@@ -1499,15 +1514,6 @@ fn init_logging(namespace: &yagura_os::InstanceNamespace, open: LogFileOpener) {
         .try_init();
     if let Some(warning) = warning {
         tracing::warn!("{warning}");
-    }
-}
-
-/// Logs a client-side command into its instance's log, or nowhere when the
-/// instance's daemon never made one: the client creates nothing, and its
-/// stderr belongs to the CLI running it as a hook.
-fn init_client_logging(namespace: &yagura_os::InstanceNamespace) {
-    if log_place(namespace).is_ok_and(|(_, dir)| dir.is_dir()) {
-        init_logging(namespace, open_existing_log_file);
     }
 }
 
@@ -1534,9 +1540,6 @@ fn parse_level(value: &str) -> Option<tracing::Level> {
 /// The opened log file and an optional restriction-failure reason, or why no
 /// log file could be opened.
 type LogFileOpen = Result<(std::fs::File, Option<String>), String>;
-
-/// One of the two ways [`init_logging`] opens the log file.
-type LogFileOpener = fn(&yagura_os::InstanceNamespace) -> LogFileOpen;
 
 /// Opens the daemon's log file (see [`init_logging`] for the resolved path),
 /// creating its directory when missing.

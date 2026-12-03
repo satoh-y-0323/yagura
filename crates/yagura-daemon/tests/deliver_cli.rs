@@ -540,18 +540,24 @@ async fn report_session_reads_all_of_a_large_stdin() {
     assert_eq!(setup.entry(&id).session_id().as_deref(), Some("early-1"));
 }
 
-#[tokio::test]
-async fn neither_stdin_nor_the_session_value_is_logged_by_the_command() {
-    let setup = Setup::start(|_| {}).await;
-    let id = setup.window().await;
-    // A client command only appends to a log its instance's daemon has made.
-    let instance = unique_instance();
+/// Makes `instance`'s log directory under `setup`'s state base, as its daemon would: a
+/// client command only appends to a log its instance's daemon has made.
+fn make_log_dir(setup: &Setup, instance: &str) -> PathBuf {
     let state_base = redirected_state_base(&setup.bases);
-    let namespace = yagura_os::resolve_instance_from(Some(std::ffi::OsStr::new(&instance)))
+    let namespace = yagura_os::resolve_instance_from(Some(std::ffi::OsStr::new(instance)))
         .expect("a valid instance name");
     let log_dir = yagura_daemon::config::log_dir(&state_base, &namespace);
     std::fs::create_dir_all(&log_dir).expect("create the instance's log directory");
     yagura_os::secure_owned_dir(&state_base, &log_dir).expect("narrow the log directory");
+    log_dir
+}
+
+#[tokio::test]
+async fn neither_stdin_nor_the_session_value_is_logged_by_the_command() {
+    let setup = Setup::start(|_| {}).await;
+    let id = setup.window().await;
+    let instance = unique_instance();
+    make_log_dir(&setup, &instance);
     let stdin =
         br#"{"session_id":"LOGPROBE-SESSION-1","prompt":"LOGPROBE-PROMPT-SECRET"}"#.to_vec();
     let output = report_as(&setup, &id, "/session_id", stdin, &instance).await;
@@ -578,6 +584,25 @@ async fn neither_stdin_nor_the_session_value_is_logged_by_the_command() {
             path.display()
         );
     }
+}
+
+#[tokio::test]
+async fn a_door_whose_log_cannot_be_opened_prints_nothing_on_stderr() {
+    let setup = Setup::start(|_| {}).await;
+    let id = setup.window().await;
+    let instance = unique_instance();
+    // The log is a directory, so the door finds its instance's log place but cannot open it.
+    std::fs::create_dir(make_log_dir(&setup, &instance).join("daemon.log"))
+        .expect("put a directory where the log goes");
+    let stdin = br#"{"session_id":"unlogged-1"}"#.to_vec();
+    let output = report_as(&setup, &id, "/session_id", stdin, &instance).await;
+    assert_eq!(output.status.code(), Some(0), "{}", err(&output));
+    assert!(
+        output.stdout.is_empty() && output.stderr.is_empty(),
+        "a hook's output is its CLI's: {}",
+        err(&output)
+    );
+    assert_eq!(setup.entry(&id).session_id().as_deref(), Some("unlogged-1"));
 }
 
 fn collect_files(dir: &Path, found: &mut Vec<PathBuf>) {

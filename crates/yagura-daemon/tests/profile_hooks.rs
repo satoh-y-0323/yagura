@@ -15,7 +15,7 @@ use crate::common;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use common::docs::read_doc_verbatim;
+use common::docs::{read_doc_verbatim, without_other_instances};
 use common::{Harness, empty_lookup, launch_args_logged_in, read_response, send, write_profile};
 use yagura_daemon::DaemonConfig;
 use yagura_daemon::profile::{ProfileOs, parse_profile};
@@ -122,21 +122,20 @@ fn shipped_table(id: &str, name: &str) -> toml::Table {
     };
     // The texts as the profile resolves them (its time placeholders filled), not as written,
     // for a launch with no other instance to turn off.
-    let no_other_instance = |text: &str| text.replace("{denied_bridges}", "[]");
     if let (Some(spec), "hooks") = (&profile.hooks, name) {
         table.insert(
             "args".to_string(),
             toml::Value::Array(
                 spec.args
                     .iter()
-                    .map(|arg| toml::Value::String(no_other_instance(arg)))
+                    .map(|arg| toml::Value::String(without_other_instances(arg)))
                     .collect(),
             ),
         );
         if let Some(content) = &spec.config_file {
             table.insert(
                 "config_file".to_string(),
-                toml::Value::String(no_other_instance(content)),
+                toml::Value::String(without_other_instances(content)),
             );
         }
     }

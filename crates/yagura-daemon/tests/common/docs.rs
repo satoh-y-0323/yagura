@@ -24,3 +24,10 @@ pub fn read_doc_verbatim(rel_from_manifest: &str) -> String {
     std::fs::read_to_string(&path)
         .unwrap_or_else(|e| panic!("contract violation: cannot read {}: {e}", path.display()))
 }
+
+/// `text` from a shipped profile's `[hooks]` table as a launch with no other
+/// instance's bridge to turn off fills it: `{denied_bridges}` as the empty array.
+#[must_use]
+pub fn without_other_instances(text: &str) -> String {
+    text.replace("{denied_bridges}", "[]")
+}

@@ -297,16 +297,20 @@ pub fn instance_dir(base: &Path, namespace: &InstanceNamespace) -> PathBuf {
 /// [`instance_dir`]: a directory counts only when resolving the identifier its
 /// name carries composes that very name again, so an entry no instance of
 /// this host would create (another app's, a rejected identifier, another
-/// case) is never listed. The order is unspecified.
+/// case) is never listed. The order is unspecified. An entry that cannot be
+/// read, or whose type cannot be, is skipped so it costs only itself.
 ///
 /// # Errors
 ///
-/// Returns the I/O error when `base` or one of its entries cannot be read.
+/// Returns the I/O error when `base` itself cannot be read.
 pub fn list_instances(base: &Path) -> std::io::Result<Vec<InstanceNamespace>> {
     let mut instances = Vec::new();
     for entry in std::fs::read_dir(base)? {
-        let entry = entry?;
-        if !entry.file_type()?.is_dir() {
+        let Ok(entry) = entry else {
+            continue;
+        };
+        // `DirEntry::file_type` does not follow a link, so a link is never a directory here.
+        if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
             continue;
         }
         if let Some(namespace) = entry.file_name().to_str().and_then(namespace_of_dir_name) {

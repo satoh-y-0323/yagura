@@ -653,33 +653,30 @@ impl InjectionSpec {
     /// that spells the name out injects one this crate cannot read back.
     #[must_use]
     pub fn names_server(&self) -> bool {
-        self.args
-            .iter()
-            .chain(self.config_file.as_ref())
-            .chain(self.config_dir.iter().flat_map(BTreeMap::values))
-            .any(|text| text.contains(MCP_SERVER_PLACEHOLDER))
+        self.spells(MCP_SERVER_PLACEHOLDER)
     }
 
     /// Whether the table hands the window's credentials file to its CLI: it
     /// spells `{credentials_file}` in `args`, `config_file` or `config_dir`.
     #[must_use]
     pub fn spells_credentials_file(&self) -> bool {
-        self.args
-            .iter()
-            .chain(self.config_file.as_ref())
-            .chain(self.config_dir.iter().flat_map(BTreeMap::values))
-            .any(|text| text.contains(CREDENTIALS_FILE_PLACEHOLDER))
+        self.spells(CREDENTIALS_FILE_PLACEHOLDER)
     }
 
     /// Whether the table takes the bridges a launch turns off: it spells
     /// `{denied_bridges}` in `args`, `config_file` or `config_dir`.
     #[must_use]
     pub fn spells_denied_bridges(&self) -> bool {
+        self.spells(DENIED_BRIDGES_PLACEHOLDER)
+    }
+
+    /// Whether `placeholder` appears in `args`, `config_file` or `config_dir`.
+    fn spells(&self, placeholder: &str) -> bool {
         self.args
             .iter()
             .chain(self.config_file.as_ref())
             .chain(self.config_dir.iter().flat_map(BTreeMap::values))
-            .any(|text| text.contains(DENIED_BRIDGES_PLACEHOLDER))
+            .any(|text| text.contains(placeholder))
     }
 }
 

@@ -9,7 +9,7 @@
 //! vendor, so nothing in these fixtures names one.
 
 use yagura_daemon::mcp_registration::{McpRegistrationSpec, RegistrationTarget, StatusPlan};
-use yagura_daemon::profile::{Profile, ProfileParseError, parse_profile};
+use yagura_daemon::profile::{InjectionSpecError, Profile, ProfileParseError, parse_profile};
 
 const HEADER: &str =
     "schema = 1\ndisplay_name = \"Neutral Cli\"\n\n[command]\ndefault = [\"neutral-cli\"]\n\n";
@@ -113,6 +113,18 @@ fn strings(items: &[&str]) -> Vec<String> {
 fn default_target() -> RegistrationTarget {
     RegistrationTarget::for_instance(None)
 }
+
+/// `JSON_TABLE` with a `deny` table drawing each server as `item`.
+fn denying(item: &str) -> String {
+    format!("{JSON_TABLE}\n[mcp_registration.deny]\nitem = '{item}'\n")
+}
+
+/// A `[hooks]` table whose settings turn off the bridges `{denied_bridges}` names.
+const DENYING_HOOKS: &str = r#"[hooks]
+config_file = '{"deniedMcpServers":{denied_bridges}}'
+args = ["--settings", "{hooks_config_file}"]
+
+"#;
 
 fn assert_rejected(id: &str, table: &str) {
     let result = parse(id, table);
@@ -328,6 +340,46 @@ fn a_placeholder_the_mechanism_does_not_render_is_rejected() {
             "args = [\"mcp\", \"get\", \"{server}\", \"--json\"]",
             "args = [\"mcp\", \"get\", \"{nope}\", \"--json\"]",
         ),
+    );
+    assert_rejected(
+        "unknown-in-deny",
+        &denying(r#"{"serverName":"{server}","x":"{nope}"}"#),
+    );
+}
+
+#[test]
+fn a_deny_item_that_does_not_draw_each_server_as_one_json_value_is_rejected() {
+    let spec = spec_of("deny-named", &denying(r#"{"serverName":"{server}"}"#));
+    let deny = spec
+        .deny()
+        .expect("a deny table naming {server} in one JSON value");
+    assert_eq!(
+        deny.render(&strings(&["a", "b"])),
+        r#"[{"serverName":"a"},{"serverName":"b"}]"#
+    );
+
+    assert_rejected("deny-no-server", &denying(r#"{"serverName":"yagura"}"#));
+    assert_rejected("deny-not-json", &denying(r#"{"serverName":{server}}"#));
+}
+
+#[test]
+fn denied_bridges_in_a_profile_without_a_deny_table_is_rejected() {
+    let with_deny = format!("{DENYING_HOOKS}{}", denying(r#""{server}""#));
+    parse("denied-with-deny", &with_deny)
+        .unwrap_or_else(|err| panic!("a deny table draws {{denied_bridges}}: {err:?}"));
+
+    let result = parse(
+        "denied-without-deny",
+        &format!("{DENYING_HOOKS}{JSON_TABLE}"),
+    );
+    assert!(
+        matches!(
+            result,
+            Err(ProfileParseError::InvalidHooks(
+                InjectionSpecError::DeniedBridgesNeedDeny
+            ))
+        ),
+        "with no deny table nothing could fill {{denied_bridges}}, got {result:?}"
     );
 }
 
