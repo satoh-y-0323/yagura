@@ -720,7 +720,7 @@ impl Default for DaemonConfig {
 
 /// Composes the daemon's log directory: `<state_base>/<namespace>/logs`.
 ///
-/// A pure function, so `main.rs`'s `open_log_file` (the sole caller) can be
+/// A pure function, so `main.rs`'s log opening can be
 /// exercised from a test without touching the filesystem itself.
 #[must_use]
 pub fn log_dir(state_base: &Path, namespace: &InstanceNamespace) -> PathBuf {

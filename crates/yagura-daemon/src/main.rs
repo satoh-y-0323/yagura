@@ -150,13 +150,24 @@ fn print_answer(args: &[String], name: &str) -> ExitCode {
 fn ignore_unreadable_hook(error: &cli::CliError) {
     // No instance means no log to put the warning in.
     if let Ok(namespace) = cli::resolve_instance_id(std::env::var_os("YAGURA_INSTANCE")) {
-        init_logging(&namespace);
+        init_client_logging(&namespace);
         tracing::warn!(
             "a window's command line was ignored and its input read to the end: {}",
             error.without_values()
         );
     }
     let _ = drain_hook_stdin().recv_timeout(HOOK_STDIN_DRAIN_GRACE);
+}
+
+/// Sets up a client-side command: logging into the instance's existing log and
+/// the endpoint resolved without creating it, so a command addressed to an
+/// instance that never started leaves nothing behind.
+fn client_endpoint(ipc: &PlatformIpc, namespace: &yagura_os::InstanceNamespace) -> Result<String> {
+    init_client_logging(namespace);
+    let user = ipc
+        .current_user_id()
+        .context("failed to resolve the current user identifier")?;
+    Ok(yagura_os::default_endpoint(&user, namespace))
 }
 
 async fn async_main(
@@ -171,30 +182,12 @@ async fn async_main(
     let namespace = cli::resolve_instance_id(std::env::var_os("YAGURA_INSTANCE"))
         .context("failed to resolve YAGURA_INSTANCE")?;
 
-    init_logging(&namespace);
-    match descriptor_limit {
-        Some(Ok(soft)) => tracing::info!("descriptor limit: {soft}"),
-        Some(Err(error)) => {
-            tracing::warn!("the descriptor limit could not be read to raise it: {error}");
-        }
-        None => {}
-    }
-
     let ipc = PlatformIpc::default();
-    // Fail-closed on a platform whose identity support is not implemented:
-    // without the daemon's own identifier neither the endpoint protection nor
-    // the peer check can be built, so startup stops here.
-    let daemon_sid = ipc
-        .current_user_id()
-        .context("failed to resolve the current user identifier")?;
-    // Owning: the daemon's bind path, which may create the Unix runtime
-    // directory. Clients (gui / mcp) use the non-owning
-    // `yagura_os::default_endpoint` instead.
-    let endpoint = yagura_os::default_endpoint_owning(&daemon_sid, &namespace);
 
     // Every client-side command is resolved before anything else: neither may
     // enter the multi-instance-prevention sequence below, where an
-    // already-running daemon would make this process exit successfully.
+    // already-running daemon would make this process exit successfully. Only
+    // `Run` below may create the instance's directories.
     let (
         detection_name,
         detection_dir_arg,
@@ -204,15 +197,20 @@ async fn async_main(
         roles_arg,
         tickets_arg,
     ) = match command {
-        CliCommand::Shutdown => return send_shutdown(&ipc, &endpoint).await.map(succeeded),
+        CliCommand::Shutdown => {
+            let endpoint = client_endpoint(&ipc, &namespace)?;
+            return send_shutdown(&ipc, &endpoint).await.map(succeeded);
+        }
         door @ (CliCommand::EmitStatus { .. }
         | CliCommand::DeliverContext { .. }
         | CliCommand::DeliverTake { .. }
         | CliCommand::DeliverWait { .. }
         | CliCommand::ReportSession { .. }) => {
+            let endpoint = client_endpoint(&ipc, &namespace)?;
             return run_hook(&ipc, &endpoint, door, credentials).await;
         }
         CliCommand::Hook { profile, event } => {
+            let endpoint = client_endpoint(&ipc, &namespace)?;
             return run_hook_event(&ipc, &endpoint, (&profile, &event), credentials).await;
         }
         // Run by `main` before anything else.
@@ -244,6 +242,24 @@ async fn async_main(
             tickets_arg,
         ),
     };
+
+    init_logging(&namespace, create_log_file);
+    match descriptor_limit {
+        Some(Ok(soft)) => tracing::info!("descriptor limit: {soft}"),
+        Some(Err(error)) => {
+            tracing::warn!("the descriptor limit could not be read to raise it: {error}");
+        }
+        None => {}
+    }
+    // Fail-closed on a platform whose identity support is not implemented:
+    // without the daemon's own identifier neither the endpoint protection nor
+    // the peer check can be built, so startup stops here.
+    let daemon_sid = ipc
+        .current_user_id()
+        .context("failed to resolve the current user identifier")?;
+    // Owning: the daemon's bind path, which may create the Unix runtime
+    // directory. Clients use the non-owning `yagura_os::default_endpoint`.
+    let endpoint = yagura_os::default_endpoint_owning(&daemon_sid, &namespace);
 
     // This check sits here, inside the `Run` continuation and before the
     // endpoint is bound, because it guards a resource (the session store) only `Run` opens;
@@ -1445,7 +1461,10 @@ async fn read_one_daemon_message(client: &mut ClientConnection) -> Option<Daemon
 /// falls back to stderr); a file *restriction* failure is not, since the file
 /// stays usable, so it is surfaced as a warning through the file-backed
 /// subscriber once installed.
-fn init_logging(namespace: &yagura_os::InstanceNamespace) {
+///
+/// `open` is [`create_log_file`] for the daemon itself and
+/// [`open_existing_log_file`] for a client-side command.
+fn init_logging(namespace: &yagura_os::InstanceNamespace, open: LogFileOpener) {
     use tracing_subscriber::Layer as _;
     use tracing_subscriber::fmt::writer::BoxMakeWriter;
     use tracing_subscriber::layer::SubscriberExt as _;
@@ -1458,7 +1477,7 @@ fn init_logging(namespace: &yagura_os::InstanceNamespace) {
 
     // The branches choose only where the lines go and in what form; the one
     // layer below filters both the same way.
-    let (writer, plain, warning) = match open_log_file(namespace) {
+    let (writer, plain, warning) = match open(namespace) {
         Ok((file, restrict_warning)) => (
             BoxMakeWriter::new(std::sync::Mutex::new(file)),
             true,
@@ -1483,6 +1502,15 @@ fn init_logging(namespace: &yagura_os::InstanceNamespace) {
     }
 }
 
+/// Logs a client-side command into its instance's log, or nowhere when the
+/// instance's daemon never made one: the client creates nothing, and its
+/// stderr belongs to the CLI running it as a hook.
+fn init_client_logging(namespace: &yagura_os::InstanceNamespace) {
+    if log_place(namespace).is_ok_and(|(_, dir)| dir.is_dir()) {
+        init_logging(namespace, open_existing_log_file);
+    }
+}
+
 /// The daemon's own targets log at `level`; rmcp is held to `ERROR` whatever
 /// `level` is, because its `DEBUG`/`INFO`/`WARN` events carry tool arguments,
 /// tool results, notifications and received frames verbatim.
@@ -1503,7 +1531,15 @@ fn parse_level(value: &str) -> Option<tracing::Level> {
     }
 }
 
-/// Opens the daemon's log file (see [`init_logging`] for the resolved path).
+/// The opened log file and an optional restriction-failure reason, or why no
+/// log file could be opened.
+type LogFileOpen = Result<(std::fs::File, Option<String>), String>;
+
+/// One of the two ways [`init_logging`] opens the log file.
+type LogFileOpener = fn(&yagura_os::InstanceNamespace) -> LogFileOpen;
+
+/// Opens the daemon's log file (see [`init_logging`] for the resolved path),
+/// creating its directory when missing.
 ///
 /// Returns the opened file together with an optional restriction-failure
 /// reason: unlike a directory or file-open failure (`Err`, fatal --
@@ -1515,21 +1551,9 @@ fn parse_level(value: &str) -> Option<tracing::Level> {
 /// A symlinked log-directory component makes `secure_owned_dir` return `Err`
 /// here, so a pre-planted symlink degrades the daemon to stderr-only logging
 /// rather than letting it write into the link's target.
-fn open_log_file(
-    namespace: &yagura_os::InstanceNamespace,
-) -> Result<(std::fs::File, Option<String>), String> {
-    let base = yagura_os::default_state_base_dir()
-        .ok_or_else(|| "failed to resolve the log directory".to_string())?;
-    let dir = log_dir(&base, namespace);
-    let path = dir.join(LOG_FILE_NAME);
-    // Unlike the session database, the log directory has no explicit-path
-    // override, so it is narrowed to owner-only unconditionally.
-    yagura_os::secure_owned_dir(&base, &dir).map_err(|reason| {
-        format!(
-            "failed to prepare the log directory {}: {reason}",
-            dir.display()
-        )
-    })?;
+fn create_log_file(namespace: &yagura_os::InstanceNamespace) -> LogFileOpen {
+    let (base, dir) = log_place(namespace)?;
+    secure_log_dir(&base, &dir)?;
     // `secure_owned_dir` narrows an existing directory but only creates one
     // on Unix, so Windows needs this to reach a first-run log.
     std::fs::create_dir_all(&dir).map_err(|err| {
@@ -1538,7 +1562,42 @@ fn open_log_file(
             dir.display()
         )
     })?;
+    open_log_in(&dir)
+}
 
+/// Opens the log file of an instance whose daemon already made its log
+/// directory, as [`create_log_file`] does but never creating that directory:
+/// without it the error names no path.
+fn open_existing_log_file(namespace: &yagura_os::InstanceNamespace) -> LogFileOpen {
+    let (base, dir) = log_place(namespace)?;
+    if !dir.is_dir() {
+        return Err("the instance has no log directory".to_string());
+    }
+    secure_log_dir(&base, &dir)?;
+    open_log_in(&dir)
+}
+
+/// The state base directory and the instance's log directory under it.
+fn log_place(namespace: &yagura_os::InstanceNamespace) -> Result<(PathBuf, PathBuf), String> {
+    let base = yagura_os::default_state_base_dir()
+        .ok_or_else(|| "failed to resolve the log directory".to_string())?;
+    let dir = log_dir(&base, namespace);
+    Ok((base, dir))
+}
+
+fn secure_log_dir(base: &Path, dir: &Path) -> Result<(), String> {
+    // Unlike the session database, the log directory has no explicit-path
+    // override, so it is narrowed to owner-only unconditionally.
+    yagura_os::secure_owned_dir(base, dir).map_err(|reason| {
+        format!(
+            "failed to prepare the log directory {}: {reason}",
+            dir.display()
+        )
+    })
+}
+
+fn open_log_in(dir: &Path) -> LogFileOpen {
+    let path = dir.join(LOG_FILE_NAME);
     let mut options = std::fs::OpenOptions::new();
     options.create(true).append(true);
     #[cfg(unix)]

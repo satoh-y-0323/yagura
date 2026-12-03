@@ -29,7 +29,7 @@ use std::time::Duration;
 
 use yagura_daemon::DaemonConfig;
 use yagura_daemon::inbox::Parcel;
-use yagura_test_support::paths::{TempDir, redirect_base_dirs};
+use yagura_test_support::paths::{TempDir, redirect_base_dirs, redirected_state_base};
 
 use common::bins::echo_child_path;
 use common::{Harness, VALID_TOKEN, approver_base_config, detection_config, unique_temp_dir};
@@ -86,11 +86,15 @@ impl Setup {
 
     /// Spawns the door `command` so that its connection reaches this daemon through a relay
     /// of the test's own, under an instance of the relay's.
-    async fn spawn_command(&self, mut command: Command) -> Child {
-        let instance = unique_instance();
-        let accept = claim_endpoint(&instance).await;
+    async fn spawn_command(&self, command: Command) -> Child {
+        self.spawn_command_as(command, &unique_instance()).await
+    }
+
+    /// [`Self::spawn_command`] under the relay's instance `instance`.
+    async fn spawn_command_as(&self, mut command: Command, instance: &str) -> Child {
+        let accept = claim_endpoint(instance).await;
         let child = command
-            .env("YAGURA_INSTANCE", &instance)
+            .env("YAGURA_INSTANCE", instance)
             .spawn()
             .expect("spawn the yagura-daemon binary");
         let relay = relay_spawned_door(&self.h, accept, child.id(), Printed::Forward).await;
@@ -450,12 +454,23 @@ async fn a_take_door_goes_on_once_its_input_has_ended_without_waiting_for_eof() 
 /// Runs `--report-session pointer` with `stdin` written from a thread of its own, so a
 /// child that stopped reading shows up as a failed write.
 async fn report(setup: &Setup, id: &str, pointer: &str, stdin: Vec<u8>) -> Output {
+    report_as(setup, id, pointer, stdin, &unique_instance()).await
+}
+
+/// [`report`] with the door under the relay's instance `instance`.
+async fn report_as(
+    setup: &Setup,
+    id: &str,
+    pointer: &str,
+    stdin: Vec<u8>,
+    instance: &str,
+) -> Output {
     let mut command = setup.command(&["--report-session", pointer], Some(id), Some(VALID_TOKEN));
     command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let mut child = setup.spawn_command(command).await;
+    let mut child = setup.spawn_command_as(command, instance).await;
     let mut pipe = child.stdin.take().expect("stdin");
     let writer = std::thread::spawn(move || pipe.write_all(&stdin).and_then(|()| pipe.flush()));
     let output = setup.finish(child).await;
@@ -529,9 +544,17 @@ async fn report_session_reads_all_of_a_large_stdin() {
 async fn neither_stdin_nor_the_session_value_is_logged_by_the_command() {
     let setup = Setup::start(|_| {}).await;
     let id = setup.window().await;
+    // A client command only appends to a log its instance's daemon has made.
+    let instance = unique_instance();
+    let state_base = redirected_state_base(&setup.bases);
+    let namespace = yagura_os::resolve_instance_from(Some(std::ffi::OsStr::new(&instance)))
+        .expect("a valid instance name");
+    let log_dir = yagura_daemon::config::log_dir(&state_base, &namespace);
+    std::fs::create_dir_all(&log_dir).expect("create the instance's log directory");
+    yagura_os::secure_owned_dir(&state_base, &log_dir).expect("narrow the log directory");
     let stdin =
         br#"{"session_id":"LOGPROBE-SESSION-1","prompt":"LOGPROBE-PROMPT-SECRET"}"#.to_vec();
-    let output = report(&setup, &id, "/session_id", stdin).await;
+    let output = report_as(&setup, &id, "/session_id", stdin, &instance).await;
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(
         setup.entry(&id).session_id().as_deref(),

@@ -330,8 +330,9 @@ impl Drop for TempDir {
     }
 }
 
-/// The directory under `root` that [`redirect_base_dirs`] makes the state
-/// base: `LOCALAPPDATA` on Windows, `XDG_STATE_HOME` elsewhere.
+/// The directory under `root` that [`redirect_base_dirs`] hands as the state
+/// variable: `LOCALAPPDATA` on Windows, `XDG_STATE_HOME` elsewhere. macOS
+/// does not resolve its state base from it; see [`redirected_state_base`].
 ///
 /// # Panics
 ///
@@ -339,6 +340,22 @@ impl Drop for TempDir {
 #[must_use]
 pub fn redirected_state_home(root: &TempDir) -> PathBuf {
     root.make_dir(if cfg!(windows) { "local" } else { "state" })
+}
+
+/// The state base a process given [`redirect_base_dirs`] resolves, derived
+/// the way the daemon derives it.
+///
+/// # Panics
+///
+/// Panics if a directory under `root` cannot be created or the base does not
+/// resolve.
+#[must_use]
+pub fn redirected_state_base(root: &TempDir) -> PathBuf {
+    yagura_os::state_base_dir_from(
+        Some(redirected_state_home(root).as_os_str()),
+        Some(root.make_dir("home").as_os_str()),
+    )
+    .expect("the redirected state base must resolve")
 }
 
 /// Points every base directory a spawned yagura process resolves its data,

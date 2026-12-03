@@ -22,13 +22,13 @@
 
 use crate::common::bins;
 use std::ffi::{OsStr, OsString};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use yagura_daemon::cli::{self, DetectionDirResolution, ProfilesDirResolution};
 use yagura_daemon::{config, store};
 use yagura_os::InstanceNamespace;
-use yagura_test_support::paths::TempDir;
+use yagura_test_support::paths::{TempDir, redirect_base_dirs, redirect_temp_dir};
 
 /// The default instance's namespace.
 fn default_namespace() -> InstanceNamespace {
@@ -191,15 +191,60 @@ fn scoped_store_override_path(tree: &TempDir) -> PathBuf {
     tree.make_dir("store-override").join("override.db")
 }
 
+/// A `yagura-daemon` command under the scoped instance whose base directories (and, on
+/// Unix, `TMPDIR`) all point into `tree`, so anything it creates is visible there.
+fn scoped_daemon_command(tree: &TempDir, store_override: &Path) -> Command {
+    let mut command = Command::new(bins::daemon_exe());
+    redirect_base_dirs(&mut command, tree);
+    redirect_temp_dir(&mut command, tree);
+    command
+        .env("YAGURA_INSTANCE", SCOPED_INSTANCE_ID)
+        .env("YAGURA_STORE_DB", store_override);
+    command
+}
+
+/// Every entry under `root`, at any depth, whose name carries the scoped instance's
+/// identifier.
+fn scoped_instance_entries(root: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(dir) = pending.pop() {
+        for entry in std::fs::read_dir(&dir).expect("read a redirected base directory") {
+            let entry = entry.expect("read a redirected base directory entry");
+            let path = entry.path();
+            if entry
+                .file_name()
+                .to_string_lossy()
+                .contains(SCOPED_INSTANCE_ID)
+            {
+                found.push(path.clone());
+            }
+            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                pending.push(path);
+            }
+        }
+    }
+    found
+}
+
+/// A client command does nothing on the instance's behalf, so it must leave no log
+/// directory, data directory or IPC endpoint directory of that instance behind.
+fn assert_no_scoped_instance_entries(tree: &TempDir, command: &str, stderr: &str) {
+    let leaked = scoped_instance_entries(tree.path());
+    assert!(
+        leaked.is_empty(),
+        "{command} must create nothing for the instance it addresses, found: {leaked:#?}; \
+         full stderr: {stderr}"
+    );
+}
+
 #[test]
 fn shutdown_is_not_refused_for_a_store_override_with_a_named_instance() {
     let tree = TempDir::new("yagura-cli-test", "daemon-shutdown-store-override");
     let store_override = scoped_store_override_path(&tree);
 
-    let output = Command::new(bins::daemon_exe())
+    let output = scoped_daemon_command(&tree, &store_override)
         .arg("--shutdown")
-        .env("YAGURA_INSTANCE", SCOPED_INSTANCE_ID)
-        .env("YAGURA_STORE_DB", &store_override)
         .output()
         .expect("failed to spawn the yagura-daemon binary for --shutdown");
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -214,6 +259,7 @@ fn shutdown_is_not_refused_for_a_store_override_with_a_named_instance() {
          since it never opens the store -- refusing it would make a named instance whose \
          environment also carries YAGURA_STORE_DB impossible to stop; full stderr: {stderr}"
     );
+    assert_no_scoped_instance_entries(&tree, "--shutdown", &stderr);
 }
 
 #[test]
@@ -221,20 +267,22 @@ fn emit_status_is_not_refused_for_a_store_override_with_a_named_instance() {
     let tree = TempDir::new("yagura-cli-test", "daemon-emit-status-store-override");
     let store_override = scoped_store_override_path(&tree);
 
-    let output = Command::new(bins::daemon_exe())
+    let output = scoped_daemon_command(&tree, &store_override)
         .args(["--emit-status", "idle"])
-        .env("YAGURA_INSTANCE", SCOPED_INSTANCE_ID)
-        .env("YAGURA_STORE_DB", &store_override)
+        // A window's credentials: without them --emit-status is a hook outside any
+        // window and ends before resolving anything for the instance.
+        .env(yagura_protocol::WINDOW_ID_ENV, "scoped-window")
+        .env(yagura_protocol::STATUS_TOKEN_ENV, "scoped-token")
         .output()
         .expect("failed to spawn the yagura-daemon binary for --emit-status");
     let stderr = String::from_utf8_lossy(&output.stderr);
 
     // Same non-assertion on the exit code as --shutdown above: --emit-status also fails
-    // regardless (no daemon listening, and YAGURA_STATUS_TOKEN is deliberately left unset
-    // here), so only the wording distinguishes the reason.
+    // regardless (no daemon listening), so only the wording distinguishes the reason.
     assert!(
         !stderr.contains(STORE_OVERRIDE_REJECTION_WORDING),
         "--emit-status must never be refused for a store-override \
          conflict, for the same reason --shutdown must not be; full stderr: {stderr}"
     );
+    assert_no_scoped_instance_entries(&tree, "--emit-status", &stderr);
 }

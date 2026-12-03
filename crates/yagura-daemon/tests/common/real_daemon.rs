@@ -22,7 +22,9 @@ use yagura_daemon::terminal_identity::launcher_terminal_names;
 use yagura_protocol::{ClientMessage, DaemonMessage};
 use yagura_test_support::HANG_GUARD;
 use yagura_test_support::ipc::{Connection, InstanceEndpoint, connect_with_retry};
-use yagura_test_support::paths::{TempDir, redirect_base_dirs, redirected_state_home};
+use yagura_test_support::paths::{
+    TempDir, redirect_base_dirs, redirected_state_base, redirected_state_home,
+};
 
 use super::bins::env_probe_path;
 use super::{read_response, send, write_profile};
@@ -88,12 +90,7 @@ impl Sandbox {
 
     /// The instance's state root, derived the way the daemon derives it.
     pub fn state_root(&self) -> PathBuf {
-        let base = yagura_os::state_base_dir_from(
-            Some(self.state_home.as_os_str()),
-            Some(self.tree.make_dir("home").as_os_str()),
-        )
-        .expect("the redirected state base must resolve");
-        yagura_os::instance_dir(&base, &self.namespace())
+        yagura_os::instance_dir(&redirected_state_base(&self.tree), &self.namespace())
     }
 
     /// The instance's report directory, derived the way the daemon derives it.
