@@ -27,6 +27,7 @@ use common::{
     write_profile,
 };
 use yagura_daemon::DaemonConfig;
+use yagura_daemon::child_env::ChildBaseEnv;
 use yagura_daemon::profile::ProfileOs;
 use yagura_daemon::store;
 use yagura_protocol::{ClientMessage, DaemonMessage, DeliveryState, PlanInfo, PlanTaskSpec};
@@ -81,6 +82,38 @@ fn env_probe_profile_source(display_name: &str, var_name: &str, env_table: &str)
 /// The profile's own `WSLENV` base a merge test checks survives the daemon's
 /// own additions.
 const WSLENV_BASE_TABLE: &str = "\n[env]\nWSLENV = \"FOO/l\"\n";
+
+/// The variable naming the instance of the daemon that opened the window.
+const WINDOW_INSTANCE_VAR: &str = "YAGURA_WINDOW_INSTANCE";
+
+/// Writes one `env_probe` profile for [`WINDOW_INSTANCE_VAR`] per credentials
+/// mode; returns each profile id with its mode.
+fn write_window_instance_probes(profiles_dir: &Path) -> [(&'static str, &'static str); 2] {
+    let probes = [
+        ("window-instance-env", "env"),
+        ("window-instance-launch", "launch"),
+    ];
+    for (id, mode) in probes {
+        let table = format!("\n[credentials]\nmode = \"{mode}\"\n");
+        write_profile(
+            profiles_dir,
+            id,
+            &env_probe_profile_source("Env Probe", WINDOW_INSTANCE_VAR, &table),
+        );
+    }
+    probes
+}
+
+/// A base environment holding `pairs`, standing in for what the daemon
+/// inherited without touching this test process's own environment.
+fn inherited_env(pairs: &[(&str, &str)]) -> ChildBaseEnv {
+    ChildBaseEnv::from_pairs(
+        pairs
+            .iter()
+            .map(|(name, value)| ((*name).into(), (*value).into()))
+            .collect(),
+    )
+}
 
 fn probe_is_executable(path: &Path) -> bool {
     path.is_file()
@@ -264,14 +297,41 @@ async fn open_window_from_profile_leaves_the_mcp_bridge_variable_unset_when_no_b
         "env-probe",
         &env_probe_profile_source("Env Probe", yagura_protocol::MCP_BRIDGE_ENV, ""),
     );
-    let config = mcp_daemon_config(profiles_dir, &mcp_dir, None);
+    let probes = write_window_instance_probes(&profiles_dir);
+    let mut config = mcp_daemon_config(profiles_dir, &mcp_dir, None);
+    config.instance_id = None;
+    config.child_base_env = inherited_env(&[
+        (
+            yagura_protocol::MCP_BRIDGE_ENV,
+            "/another-daemon/yagura-mcp",
+        ),
+        (WINDOW_INSTANCE_VAR, "another-instance"),
+    ]);
     let h = Harness::start("mcp-inject-bridge-absent", config).await;
     let mut client = h.connect().await;
 
     let window_id =
         expect_window_opened(call_open_window_from_profile(&mut client, "env-probe").await);
-    let needle = format!("<<{} unset>>", yagura_protocol::MCP_BRIDGE_ENV);
-    h.wait_for_scrollback(&window_id, needle.as_bytes()).await;
+    let mut reported = vec![(
+        format!("env window's {}", yagura_protocol::MCP_BRIDGE_ENV),
+        harness_reported_value(&h, &window_id, yagura_protocol::MCP_BRIDGE_ENV).await,
+    )];
+    for (profile, mode) in probes {
+        let window_id =
+            expect_window_opened(call_open_window_from_profile(&mut client, profile).await);
+        reported.push((
+            format!("{mode} window's {WINDOW_INSTANCE_VAR}"),
+            harness_reported_value(&h, &window_id, WINDOW_INSTANCE_VAR).await,
+        ));
+    }
+    let unset: Vec<(String, Option<String>)> = reported
+        .iter()
+        .map(|(what, _)| (what.clone(), None))
+        .collect();
+    assert_eq!(
+        reported, unset,
+        "a default-instance daemon with no bridge must pass neither inherited variable on"
+    );
 }
 
 // =============================================================================
@@ -292,7 +352,9 @@ async fn open_window_from_profile_extends_the_childs_wslenv_with_the_mcp_channel
         &env_probe_profile_source("Env Probe", "WSLENV", WSLENV_BASE_TABLE),
     );
     let bridge = tree.make_dir("bridge").join("yagura-mcp.exe");
-    let config = mcp_daemon_config(profiles_dir, &mcp_dir, Some(bridge));
+    let mut config = mcp_daemon_config(profiles_dir, &mcp_dir, Some(bridge));
+    // A named instance, so the window carries the instance mark it must not forward.
+    config.instance_id = Some("t-wslenv".to_string());
     let h = Harness::start("mcp-inject-wslenv-with-bridge", config).await;
     let mut client = h.connect().await;
 
@@ -313,6 +375,11 @@ async fn open_window_from_profile_extends_the_childs_wslenv_with_the_mcp_channel
             "the child's WSLENV ({value:?}) must contain {expected:?}"
         );
     }
+    assert!(
+        !value.contains(WINDOW_INSTANCE_VAR),
+        "the child's WSLENV ({value:?}) must not forward {WINDOW_INSTANCE_VAR}: it names \
+         an instance of this host"
+    );
 }
 
 #[cfg(windows)]
@@ -489,9 +556,11 @@ async fn open_window_from_profile_names_the_injected_mcp_server_after_the_named_
         "argv-probe",
         &argv_probe_profile_source("Argv Probe", table),
     );
+    let probes = write_window_instance_probes(&profiles_dir);
     let bridge = tree.make_dir("bridge").join("yagura-mcp.exe");
     let mut config = mcp_daemon_config(profiles_dir, &mcp_dir, Some(bridge));
     config.instance_id = Some("t-named".to_string());
+    config.child_base_env = inherited_env(&[(WINDOW_INSTANCE_VAR, "another-instance")]);
     let registered =
         yagura_daemon::mcp_registration::RegistrationTarget::for_instance(Some("t-named"))
             .server()
@@ -519,6 +588,25 @@ async fn open_window_from_profile_names_the_injected_mcp_server_after_the_named_
     assert!(
         json["mcpServers"].get(&registered).is_some(),
         "the settings file must key mcpServers by {registered:?}; got {written:?}"
+    );
+
+    let mut reported = Vec::new();
+    for (profile, mode) in probes {
+        let window_id =
+            expect_window_opened(call_open_window_from_profile(&mut client, profile).await);
+        reported.push((
+            mode,
+            harness_reported_value(&h, &window_id, WINDOW_INSTANCE_VAR).await,
+        ));
+    }
+    let own: Vec<(&str, Option<String>)> = probes
+        .iter()
+        .map(|(_, mode)| (*mode, Some("t-named".to_string())))
+        .collect();
+    assert_eq!(
+        reported, own,
+        "a named instance's windows must carry the daemon's own id in \
+         {WINDOW_INSTANCE_VAR}, over the inherited one"
     );
 }
 
@@ -874,14 +962,36 @@ fn has_report(text: &str, name: &str) -> bool {
 /// `Some(true)` when an `env_probe` report says `name` is set, `Some(false)`
 /// when unset, `None` before the report is complete.
 fn reported_set(text: &str, name: &str) -> Option<bool> {
+    reported_value(text, name).map(|value| value.is_some())
+}
+
+/// `Some(Some(value))` when an `env_probe` report says `name` is set to
+/// `value`, `Some(None)` when unset, `None` before the report is complete.
+fn reported_value(text: &str, name: &str) -> Option<Option<String>> {
     let marker = format!("<<{name}");
     let rest = &text[text.rfind(&marker)? + marker.len()..];
     if rest.starts_with(" unset>>") {
-        Some(false)
-    } else if rest.starts_with('=') && rest.contains(">>") {
-        Some(true)
+        Some(None)
     } else {
-        None
+        let (value, _) = rest.strip_prefix('=')?.split_once(">>")?;
+        Some(Some(value.to_string()))
+    }
+}
+
+/// What the in-process daemon's `env_probe` window `window_id` reports for
+/// `name`: its value, or `None` when unset.
+async fn harness_reported_value(h: &Harness, window_id: &str, name: &str) -> Option<String> {
+    let deadline = tokio::time::Instant::now() + yagura_test_support::HANG_GUARD;
+    loop {
+        let text = h.flattened_scrollback(window_id);
+        if let Some(value) = reported_value(&text, name) {
+            return value;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "timed out waiting for the {name} report; scrollback: {text:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
     }
 }
 
@@ -960,19 +1070,7 @@ async fn harness_received_names(
     let mut received = std::collections::BTreeSet::new();
     for (id, name) in probes {
         let window_id = expect_window_opened(call_open_window_from_profile(client, id).await);
-        let deadline = tokio::time::Instant::now() + yagura_test_support::HANG_GUARD;
-        let set = loop {
-            let text = h.flattened_scrollback(&window_id);
-            if let Some(set) = reported_set(&text, name) {
-                break set;
-            }
-            assert!(
-                tokio::time::Instant::now() < deadline,
-                "timed out waiting for the {name} report; scrollback: {text:?}"
-            );
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        };
-        if set {
+        if harness_reported_value(h, &window_id, name).await.is_some() {
             received.insert((*name).to_string());
         }
     }

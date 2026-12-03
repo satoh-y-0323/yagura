@@ -328,6 +328,12 @@ pub const STATUS_TOKEN_ENV: &str = "YAGURA_STATUS_TOKEN";
 /// The environment variable naming the yagura instance a process belongs to.
 pub const INSTANCE_ENV: &str = "YAGURA_INSTANCE";
 
+/// The environment variable naming the instance of the daemon that opened a
+/// window, set in that window's process for development scripts to read. It
+/// is never used to resolve an endpoint, and is not one of
+/// [`MCP_CHANNEL_ENV_VARS`].
+pub const WINDOW_INSTANCE_ENV: &str = "YAGURA_WINDOW_INSTANCE";
+
 /// The environment variable carrying the path of the MCP bridge executable
 /// to a window's process, so a CLI's MCP configuration can start the bridge
 /// without naming a path of its own.
