@@ -2,6 +2,7 @@
 
 use std::fs::File;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -327,6 +328,56 @@ impl Drop for TempDir {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.path);
     }
+}
+
+/// The directory under `root` that [`redirect_base_dirs`] makes the state
+/// base: `LOCALAPPDATA` on Windows, `XDG_STATE_HOME` elsewhere.
+///
+/// # Panics
+///
+/// Panics if the directory cannot be created.
+#[must_use]
+pub fn redirected_state_home(root: &TempDir) -> PathBuf {
+    root.make_dir(if cfg!(windows) { "local" } else { "state" })
+}
+
+/// Points every base directory a spawned yagura process resolves its data,
+/// state and config roots from into `root`, so nothing it creates lands in the
+/// user's real profile. Set on `command` only; this process's environment is
+/// untouched.
+///
+/// # Panics
+///
+/// Panics if a directory under `root` cannot be created.
+pub fn redirect_base_dirs<'a>(command: &'a mut Command, root: &TempDir) -> &'a mut Command {
+    if cfg!(windows) {
+        command
+            .env("LOCALAPPDATA", redirected_state_home(root))
+            .env("APPDATA", root.make_dir("roaming"))
+    } else {
+        command
+            .env("XDG_DATA_HOME", root.make_dir("data"))
+            .env("XDG_STATE_HOME", redirected_state_home(root))
+            .env("XDG_CONFIG_HOME", root.make_dir("config"))
+            .env("HOME", root.make_dir("home"))
+    }
+}
+
+/// Points the Unix temporary directory (`TMPDIR`), where a yagura process
+/// creates the parent of an IPC endpoint when `XDG_RUNTIME_DIR` is unset, into
+/// `root`. A no-op on Windows, whose endpoints are named pipes.
+///
+/// Not for a child that must reach an endpoint the test itself resolved from
+/// its own environment: the two would then name different paths.
+///
+/// # Panics
+///
+/// Panics if the directory cannot be created.
+pub fn redirect_temp_dir<'a>(command: &'a mut Command, root: &TempDir) -> &'a mut Command {
+    if cfg!(unix) {
+        command.env("TMPDIR", root.make_dir("tmp"));
+    }
+    command
 }
 
 /// Bounded-origin scratch directory for Unix socket-path fixtures:

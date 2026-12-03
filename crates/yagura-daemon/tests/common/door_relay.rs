@@ -26,7 +26,7 @@ use tokio::task::JoinHandle;
 
 use yagura_test_support::HANG_GUARD;
 use yagura_test_support::ipc::Connection;
-use yagura_test_support::paths::TempDir;
+use yagura_test_support::paths::{TempDir, redirect_base_dirs};
 
 use super::{Harness, VALID_TOKEN, bins};
 
@@ -71,17 +71,7 @@ pub(crate) fn door_command(
         .env_remove(STATUS_TOKEN_VAR)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    if cfg!(windows) {
-        command
-            .env("LOCALAPPDATA", bases.make_dir("local"))
-            .env("APPDATA", bases.make_dir("roaming"));
-    } else {
-        command
-            .env("XDG_DATA_HOME", bases.make_dir("data"))
-            .env("XDG_STATE_HOME", bases.make_dir("state"))
-            .env("XDG_CONFIG_HOME", bases.make_dir("config"))
-            .env("HOME", bases.make_dir("home"));
-    }
+    redirect_base_dirs(&mut command, bases);
     if let Some((window_id, token)) = window {
         command
             .env(WINDOW_ID_VAR, window_id)

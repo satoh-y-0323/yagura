@@ -29,7 +29,7 @@ use std::time::Duration;
 
 use yagura_daemon::DaemonConfig;
 use yagura_daemon::inbox::Parcel;
-use yagura_test_support::paths::TempDir;
+use yagura_test_support::paths::{TempDir, redirect_base_dirs};
 
 use common::bins::echo_child_path;
 use common::{Harness, VALID_TOKEN, approver_base_config, detection_config, unique_temp_dir};
@@ -159,17 +159,7 @@ fn door_command(
         .env_remove("YAGURA_STORE_DB")
         .env_remove(WINDOW_ID_VAR)
         .env_remove(STATUS_TOKEN_VAR);
-    if cfg!(windows) {
-        command
-            .env("LOCALAPPDATA", bases.make_dir("local"))
-            .env("APPDATA", bases.make_dir("roaming"));
-    } else {
-        command
-            .env("XDG_DATA_HOME", bases.make_dir("data"))
-            .env("XDG_STATE_HOME", bases.make_dir("state"))
-            .env("XDG_CONFIG_HOME", bases.make_dir("config"))
-            .env("HOME", bases.make_dir("home"));
-    }
+    redirect_base_dirs(&mut command, bases);
     if let Some(window_id) = window_id {
         command.env(WINDOW_ID_VAR, window_id);
     }

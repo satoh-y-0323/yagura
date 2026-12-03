@@ -22,7 +22,7 @@ use yagura_daemon::terminal_identity::launcher_terminal_names;
 use yagura_protocol::{ClientMessage, DaemonMessage};
 use yagura_test_support::HANG_GUARD;
 use yagura_test_support::ipc::{Connection, InstanceEndpoint, connect_with_retry};
-use yagura_test_support::paths::TempDir;
+use yagura_test_support::paths::{TempDir, redirect_base_dirs, redirected_state_home};
 
 use super::bins::env_probe_path;
 use super::{read_response, send, write_profile};
@@ -65,7 +65,7 @@ pub struct Sandbox {
 impl Sandbox {
     pub fn new(tag: &str) -> Self {
         let tree = TempDir::new("yagura-cli-test", tag);
-        let state_home = tree.make_dir("state");
+        let state_home = redirected_state_home(&tree);
         let profiles_dir = tree.make_dir("profiles");
         let instance = format!(
             "cp{:x}{}",
@@ -163,7 +163,6 @@ impl Sandbox {
         explicit_profiles: bool,
         args: &[&str],
     ) -> Child {
-        let home = self.tree.make_dir("home");
         let mut command = Command::new(bin);
         if explicit_profiles {
             command.arg("--profiles-dir").arg(&self.profiles_dir);
@@ -206,15 +205,7 @@ impl Sandbox {
         )
         .expect("write the sandbox playbook");
         command.env("YAGURA_PLAYBOOK", playbook);
-        if cfg!(windows) {
-            command.env("LOCALAPPDATA", &self.state_home);
-        } else {
-            command
-                .env("XDG_STATE_HOME", &self.state_home)
-                .env("XDG_DATA_HOME", self.tree.make_dir("data"))
-                .env("XDG_CONFIG_HOME", self.tree.make_dir("config"))
-                .env("HOME", home);
-        }
+        redirect_base_dirs(&mut command, &self.tree);
         // The terminal running the tests is not the launch under test.
         let runner_env: Vec<OsString> = std::env::vars_os().map(|(name, _)| name).collect();
         for name in launcher_terminal_names(runner_env.iter().map(OsString::as_os_str)) {

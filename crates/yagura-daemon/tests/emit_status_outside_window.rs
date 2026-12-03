@@ -18,7 +18,7 @@ use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use yagura_test_support::ipc::InstanceEndpoint;
-use yagura_test_support::paths::TempDir;
+use yagura_test_support::paths::{TempDir, redirect_base_dirs, redirect_temp_dir};
 
 const WINDOW_ID_VAR: &str = "YAGURA_WINDOW_ID";
 const STATUS_TOKEN_VAR: &str = "YAGURA_STATUS_TOKEN";
@@ -42,17 +42,8 @@ fn emit_status(window_id: Option<&str>, token: Option<&str>) -> Output {
         .env_remove(WINDOW_ID_VAR)
         .env_remove(STATUS_TOKEN_VAR)
         .stdin(Stdio::null());
-    if cfg!(windows) {
-        command
-            .env("LOCALAPPDATA", bases.make_dir("local"))
-            .env("APPDATA", bases.make_dir("roaming"));
-    } else {
-        command
-            .env("XDG_DATA_HOME", bases.make_dir("data"))
-            .env("XDG_STATE_HOME", bases.make_dir("state"))
-            .env("XDG_CONFIG_HOME", bases.make_dir("config"))
-            .env("HOME", bases.make_dir("home"));
-    }
+    redirect_base_dirs(&mut command, &bases);
+    redirect_temp_dir(&mut command, &bases);
     if let Some(window_id) = window_id {
         command.env(WINDOW_ID_VAR, window_id);
     }
@@ -147,17 +138,8 @@ fn launch_overlay(extra: &[&str], window_id: Option<&str>, token: Option<&str>) 
         .env_remove(WINDOW_ID_VAR)
         .env_remove(STATUS_TOKEN_VAR)
         .stdin(Stdio::null());
-    if cfg!(windows) {
-        command
-            .env("LOCALAPPDATA", bases.make_dir("local"))
-            .env("APPDATA", bases.make_dir("roaming"));
-    } else {
-        command
-            .env("XDG_DATA_HOME", bases.make_dir("data"))
-            .env("XDG_STATE_HOME", bases.make_dir("state"))
-            .env("XDG_CONFIG_HOME", bases.make_dir("config"))
-            .env("HOME", bases.make_dir("home"));
-    }
+    redirect_base_dirs(&mut command, &bases);
+    redirect_temp_dir(&mut command, &bases);
     if let Some(window_id) = window_id {
         command.env(WINDOW_ID_VAR, window_id);
     }
