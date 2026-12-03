@@ -340,18 +340,18 @@ fn walk(
 #[test]
 fn a_windows_parent_created_after_its_child_is_not_its_parent() {
     use yagura_os::window_lineage::{LineageEnd, windows_link_holds};
-    assert!(windows_link_holds(100, 200));
+    assert!(windows_link_holds(100, None, 200));
     assert!(
-        windows_link_holds(200, 200),
+        windows_link_holds(200, None, 200),
         "an equal creation time was refused"
     );
-    assert!(!windows_link_holds(201, 200));
+    assert!(!windows_link_holds(201, None, 200));
     // Raw 64-bit values, not their decimal strings: "10" sorts before "9".
-    assert!(!windows_link_holds(10, 9));
-    assert!(windows_link_holds(9, 10));
+    assert!(!windows_link_holds(10, None, 9));
+    assert!(windows_link_holds(9, None, 10));
     let high = 1_u64 << 60;
-    assert!(windows_link_holds(high, high + 1));
-    assert!(!windows_link_holds(high + 1, high));
+    assert!(windows_link_holds(high, None, high + 1));
+    assert!(!windows_link_holds(high + 1, None, high));
 
     // The walk: a creator created after its child stops it, unstacked.
     let mut later = CreatorScript::default().with(31, 200, 21).with(21, 201, 0);
@@ -379,6 +379,135 @@ fn a_windows_parent_created_after_its_child_is_not_its_parent() {
             step(21, &high.to_string())
         ]
     );
+}
+
+/// Windows: a creator that has ended created nothing after its end, so a
+/// child created after it is another process's that took the id.
+#[test]
+fn a_windows_link_counts_only_children_created_within_the_creators_life() {
+    use yagura_os::window_lineage::windows_link_holds;
+    assert!(windows_link_holds(100, Some(300), 200));
+    assert!(
+        windows_link_holds(100, Some(200), 200),
+        "a child created as its creator ended was refused"
+    );
+    assert!(!windows_link_holds(100, Some(199), 200));
+    assert!(!windows_link_holds(201, Some(300), 200));
+    // Raw 64-bit values, not their decimal strings: "10" sorts before "9".
+    assert!(!windows_link_holds(1, Some(9), 10));
+    let high = 1_u64 << 60;
+    assert!(windows_link_holds(high, Some(high + 2), high + 1));
+    assert!(!windows_link_holds(high, Some(high + 1), high + 2));
+}
+
+/// The edges a sweep counts members by: a child read under a parent counts
+/// only while that parent is still the process read, and a session counts
+/// only while its leader is; with the leader gone, neither edge counts.
+#[test]
+fn window_members_count_an_edge_only_while_its_end_is_still_the_process_read() {
+    use yagura_os::window_lineage::{ProcessRow, window_members};
+
+    let row = |pid, ppid, sid| ProcessRow {
+        pid,
+        ppid,
+        sid: Some(sid),
+    };
+    let leader = 100;
+    let rows = [
+        row(leader, 1, leader),
+        // The leader's child.
+        row(101, leader, leader),
+        // A child of 101 in a session of its own: reached only through 101.
+        row(102, 101, 102),
+        // A child of 101 in the leader's session.
+        row(103, 101, leader),
+        // Handed to init, still in the leader's session.
+        row(104, 1, leader),
+        // Another window.
+        row(300, 1, 300),
+        row(301, 300, 300),
+    ];
+    let outside = [300, 301];
+    // The Unix edge holds while its parent end is still the process read.
+    let unix_edges =
+        |still_same: fn(u32) -> bool| move |parent: u32, _child: u32| still_same(parent);
+
+    let all = window_members(&rows, leader, unix_edges(|_| true));
+    for pid in [101, 102, 103, 104] {
+        assert!(all.contains(&pid), "{pid} is the window's: {all:?}");
+    }
+    for pid in outside {
+        assert!(!all.contains(&pid), "{pid} is not the window's: {all:?}");
+    }
+
+    let parent_replaced = window_members(&rows, leader, unix_edges(|pid| pid != 101));
+    assert!(
+        !parent_replaced.contains(&102),
+        "102 was counted through a parent that is no longer the process read: \
+         {parent_replaced:?}"
+    );
+    assert!(
+        parent_replaced.contains(&103),
+        "103 is in the leader's session: {parent_replaced:?}"
+    );
+
+    let leader_gone = window_members(&rows, leader, unix_edges(|pid| pid != 100));
+    for pid in [101, 102, 103, 104, 300, 301] {
+        assert!(
+            !leader_gone.contains(&pid),
+            "{pid} was counted though the leader is gone: {leader_gone:?}"
+        );
+    }
+}
+
+/// Windows rows have no session: members are the leader's descendants by
+/// creator, each edge judged by the creator's life, so neither a child the
+/// creator's id made after the creator ended nor anything below it counts.
+#[test]
+fn window_members_follow_windows_creators_only_within_each_creators_life() {
+    use std::collections::HashMap;
+    use yagura_os::window_lineage::{ProcessRow, window_members, windows_link_holds};
+
+    // (pid, creator, created, ended)
+    let read: [(u32, u32, u64, Option<u64>); 11] = [
+        (10, 4, 100, Some(500)),
+        // Created as the leader started, and as it ended.
+        (11, 10, 100, None),
+        (12, 10, 500, None),
+        // A member that ended, and its child from before its end.
+        (13, 10, 200, Some(300)),
+        (14, 13, 250, None),
+        // Created under 13's id after 13 ended, and that one's child.
+        (15, 13, 400, None),
+        (16, 15, 450, None),
+        // Created under the leader's id after it ended.
+        (17, 10, 600, None),
+        // Names the leader's id as its creator but is older than the leader.
+        (18, 10, 90, None),
+        // Another window.
+        (20, 4, 50, None),
+        (21, 20, 60, None),
+    ];
+    let rows: Vec<ProcessRow> = read
+        .iter()
+        .map(|&(pid, ppid, _, _)| ProcessRow {
+            pid,
+            ppid,
+            sid: None,
+        })
+        .collect();
+    let life: HashMap<u32, (u64, Option<u64>)> = read
+        .iter()
+        .map(|&(pid, _, created, ended)| (pid, (created, ended)))
+        .collect();
+    let edge = |parent: u32, child: u32| {
+        let (created, ended) = life[&parent];
+        windows_link_holds(created, ended, life[&child].0)
+    };
+
+    let mut members = window_members(&rows, 10, edge);
+    members.sort_unstable();
+    assert_eq!(members, [11, 12, 13, 14]);
 }
 
 /// Windows: how the walk up the creators ends. Whatever cannot be read ends

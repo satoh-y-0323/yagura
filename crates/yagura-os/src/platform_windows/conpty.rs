@@ -270,6 +270,13 @@ impl PtyKiller {
         gate.signal_unless_reaped(|| self.0.kill())
             .unwrap_or(Ok(()))
     }
+
+    /// The sweep of the child's whole tree, which from now on is the one
+    /// way the child is killed: `group` is the job it runs in.
+    #[must_use]
+    pub fn into_sweep(self, group: crate::ProcessGroup) -> super::TreeSweep {
+        super::TreeSweep::new(self.0, group)
+    }
 }
 
 /// Starts `command` on a new pseudoconsole: attached to it and inside a job

@@ -171,6 +171,59 @@ impl ProcessHandle {
         self.0.liveness()
     }
 
+    /// Opens the process `pid` as it is now, with its creation time (raw
+    /// 100 ns ticks) and the id of the process that created it read through
+    /// the one handle; `None` when no process has that id or it has already
+    /// exited.
+    ///
+    /// # Errors
+    ///
+    /// Returns the operating system's error when the process cannot be
+    /// opened or read.
+    #[cfg(windows)]
+    pub(crate) fn open_reading(pid: u32) -> io::Result<Option<OpenedProcess>> {
+        platform::Handle::open_reading(pid).map(|opened| {
+            opened.map(|(handle, created, creator)| OpenedProcess {
+                handle: Self(handle),
+                created,
+                creator,
+            })
+        })
+    }
+
+    /// A handle on the process `handle` refers to, which this takes over.
+    #[cfg(windows)]
+    pub(crate) fn adopt(handle: std::os::windows::io::OwnedHandle) -> Self {
+        Self(platform::Handle::adopt(handle))
+    }
+
+    /// The process's creation time, raw 100 ns ticks.
+    ///
+    /// # Errors
+    ///
+    /// Returns the operating system's error when it cannot be read.
+    #[cfg(windows)]
+    pub(crate) fn created_ticks(&self) -> io::Result<u64> {
+        self.0.created_ticks()
+    }
+
+    /// When the process ended, raw 100 ns ticks; `None` while it runs.
+    ///
+    /// # Errors
+    ///
+    /// Returns the operating system's error when it cannot be read.
+    #[cfg(windows)]
+    pub(crate) fn exited_ticks(&self) -> io::Result<Option<u64>> {
+        self.0.exited_ticks()
+    }
+
+    /// The raw handle, for waiting on several processes at once. It is valid
+    /// for as long as `self` is.
+    #[cfg(windows)]
+    pub(crate) fn raw_handle(&self) -> windows::Win32::Foundation::HANDLE {
+        self.0.raw_handle()
+    }
+
     /// Blocks until the process has exited. Reaps nothing.
     ///
     /// # Errors
@@ -210,6 +263,15 @@ impl ProcessHandle {
     pub fn watch_exit(&self) -> io::Result<ExitWatch> {
         self.0.watch().map(ExitWatch)
     }
+}
+
+/// A process opened by [`ProcessHandle::open_reading`] and what was read
+/// through its handle.
+#[cfg(windows)]
+pub(crate) struct OpenedProcess {
+    pub(crate) handle: ProcessHandle,
+    pub(crate) created: u64,
+    pub(crate) creator: u32,
 }
 
 /// A watch of one process's end, made by [`ProcessHandle::watch_exit`].
@@ -281,6 +343,12 @@ mod platform {
     }
 
     fn created_ticks(handle: &OwnedHandle) -> io::Result<u64> {
+        times(handle).map(|(creation, _)| creation)
+    }
+
+    /// The process's creation time and exit time, raw ticks. The exit time
+    /// means something only for a process that has exited.
+    fn times(handle: &OwnedHandle) -> io::Result<(u64, u64)> {
         let mut creation = FILETIME::default();
         let mut exit = FILETIME::default();
         let mut kernel = FILETIME::default();
@@ -297,7 +365,9 @@ mod platform {
             )
         }
         .map_err(|error| win32_error_to_io(&error))?;
-        Ok(u64::from(creation.dwHighDateTime) << 32 | u64::from(creation.dwLowDateTime))
+        let ticks =
+            |time: FILETIME| u64::from(time.dwHighDateTime) << 32 | u64::from(time.dwLowDateTime);
+        Ok((ticks(creation), ticks(exit)))
     }
 
     fn wait_for(handle: &OwnedHandle) -> io::Result<()> {
@@ -343,6 +413,11 @@ mod platform {
         Ok(Some((created_ticks(&handle)?, creator_of(&handle)?)))
     }
 
+    /// What a handle that waits on, ends and reads a process is opened with.
+    const FULL_ACCESS: PROCESS_ACCESS_RIGHTS = PROCESS_ACCESS_RIGHTS(
+        PROCESS_SYNCHRONIZE.0 | PROCESS_QUERY_LIMITED_INFORMATION.0 | PROCESS_TERMINATE.0,
+    );
+
     fn pss_result(code: u32) -> io::Result<()> {
         if code == ERROR_SUCCESS.0 {
             Ok(())
@@ -387,10 +462,40 @@ mod platform {
     }
 
     impl Handle {
+        pub(super) fn open_reading(pid: u32) -> io::Result<Option<(Self, u64, u32)>> {
+            let Some(handle) = open_process(pid, FULL_ACCESS)? else {
+                return Ok(None);
+            };
+            if liveness_of(&handle) == Liveness::Dead {
+                return Ok(None);
+            }
+            let created = created_ticks(&handle)?;
+            let creator = creator_of(&handle)?;
+            Ok(Some((Self(handle), created, creator)))
+        }
+
+        pub(super) fn adopt(handle: OwnedHandle) -> Self {
+            Self(handle)
+        }
+
+        pub(super) fn created_ticks(&self) -> io::Result<u64> {
+            created_ticks(&self.0)
+        }
+
+        pub(super) fn exited_ticks(&self) -> io::Result<Option<u64>> {
+            match liveness_of(&self.0) {
+                Liveness::Alive => Ok(None),
+                Liveness::Dead => times(&self.0).map(|(_, exit)| Some(exit)),
+                Liveness::Unknown => Err(io::Error::last_os_error()),
+            }
+        }
+
+        pub(super) fn raw_handle(&self) -> HANDLE {
+            raw(&self.0)
+        }
+
         pub(super) fn open(pid: u32, start: &str) -> io::Result<Option<Self>> {
-            let access =
-                PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE;
-            let Some(handle) = open_process(pid, access)? else {
+            let Some(handle) = open_process(pid, FULL_ACCESS)? else {
                 return Ok(None);
             };
             if created(&handle)? != start || liveness_of(&handle) == Liveness::Dead {

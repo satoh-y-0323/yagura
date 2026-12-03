@@ -468,7 +468,7 @@ impl Watcher {
         }
     }
 
-    fn sweep(&self, prior: os::PriorMembers) -> os::TreeEndRest {
+    fn sweep(&self, prior: os::PriorMembers) -> yagura_os::TreeEndRest {
         let sweep = os::TreeEnd::owned(self.leader, Arc::clone(&self.gate))
             .prior_members(prior)
             .exit_watch_slots(self.slots);
@@ -477,15 +477,17 @@ impl Watcher {
             Some(dir) => sweep.cgroup(dir.clone()),
             None => sweep,
         };
-        sweep.run(&mut Plain).unwrap_or_else(|_| os::TreeEndRest {
-            unsent: vec![self.leader],
-            ..os::TreeEndRest::default()
-        })
+        sweep
+            .run(&mut Plain)
+            .unwrap_or_else(|_| yagura_os::TreeEndRest {
+                unsent: vec![self.leader],
+                ..yagura_os::TreeEndRest::default()
+            })
     }
 
     /// Reaps what ended, tells the holder the sweep is over and, with the
     /// holder gone, removes its files under the lock the watcher holds.
-    fn finish(mut self, rest: &os::TreeEndRest) {
+    fn finish(mut self, rest: &yagura_os::TreeEndRest) {
         self.tell_leader_exit();
         if self.leader_told {
             let _ = os::reap_exited_child(self.leader, &self.gate);

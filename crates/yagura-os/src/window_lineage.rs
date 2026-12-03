@@ -6,6 +6,8 @@
 //! its session while it runs. Whatever cannot be read, or reads in a way
 //! that does not reach the anchor, is not a member.
 
+use std::collections::HashSet;
+
 use crate::{Liveness, ProcessStart};
 
 /// The most parent links above the peer at which the anchor is looked for.
@@ -177,7 +179,7 @@ impl<R: CreatorReads + ?Sized> LinkReads for Creators<'_, R> {
         child: &Self::Reading,
         parent: &Self::Reading,
     ) -> Result<(), LineageEnd> {
-        if windows_link_holds(parent.0, child.0) {
+        if windows_link_holds(parent.0, None, child.0) {
             Ok(())
         } else {
             Err(LineageEnd::Inverted)
@@ -358,14 +360,71 @@ pub fn judge_lineage(
     })
 }
 
-/// Windows: whether a process created at `parent_created` can be the creator
-/// of one created at `child_created` (raw creation ticks). A process keeps
-/// its creator's id after the creator exits, so a "creator" created after
-/// the child is another process that took the id; an equal time is let
-/// through.
+/// Windows: whether a process created at `parent_created` and, if it has
+/// ended, ended at `parent_exited` can be the creator of one created at
+/// `child_created` (raw ticks). A process keeps its creator's id after the
+/// creator exits, so a "creator" created after the child, or one that ended
+/// before the child was created, is another process that took the id; an
+/// equal time is let through.
 #[must_use]
-pub fn windows_link_holds(parent_created: u64, child_created: u64) -> bool {
-    parent_created <= child_created
+pub fn windows_link_holds(
+    parent_created: u64,
+    parent_exited: Option<u64>,
+    child_created: u64,
+) -> bool {
+    parent_created <= child_created && parent_exited.is_none_or(|exited| child_created <= exited)
+}
+
+/// One process as read for a sweep: the edges its window membership is told
+/// by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProcessRow {
+    /// Its id.
+    pub pid: u32,
+    /// The id of its parent (Unix) or creator (Windows).
+    pub ppid: u32,
+    /// Its session on Unix; `None` where there are no sessions (Windows).
+    pub sid: Option<u32>,
+}
+
+/// The processes in `rows` that belong to `leader`'s window, the leader
+/// apart: those in its session, and the children of a member. An edge from a
+/// parent to a child counts only while `edge_holds(parent, child)` says so:
+/// it is asked after the reading, for each child a parent is read to have,
+/// and for each session member as a child of the leader, so a child read
+/// under an id that has since passed to another process is not taken for a
+/// member.
+pub fn window_members(
+    rows: &[ProcessRow],
+    leader: u32,
+    edge_holds: impl Fn(u32, u32) -> bool,
+) -> Vec<u32> {
+    let mut members: Vec<u32> = rows
+        .iter()
+        .filter(|row| {
+            row.pid != leader
+                && row.sid.is_some_and(|sid| in_leader_session(sid, leader))
+                && edge_holds(leader, row.pid)
+        })
+        .map(|row| row.pid)
+        .collect();
+    let mut seen: HashSet<u32> = members.iter().copied().chain([leader]).collect();
+    let mut parents: Vec<u32> = members.iter().copied().chain([leader]).collect();
+    while let Some(parent) = parents.pop() {
+        let children: Vec<u32> = rows
+            .iter()
+            .filter(|row| {
+                row.ppid == parent && !seen.contains(&row.pid) && edge_holds(parent, row.pid)
+            })
+            .map(|row| row.pid)
+            .collect();
+        for child in children {
+            seen.insert(child);
+            members.push(child);
+            parents.push(child);
+        }
+    }
+    members
 }
 
 /// Unix: whether the parent read between two readings of the child, each

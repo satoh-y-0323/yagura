@@ -43,6 +43,7 @@ mod process_identity;
 pub mod program;
 pub mod pty;
 mod reap_gate;
+mod tree_sweep;
 #[cfg(windows)]
 pub mod webview;
 pub mod window_lineage;
@@ -62,6 +63,7 @@ pub use process_identity::{
     ExitWatch, Liveness, ProcessHandle, ProcessStart, process_liveness, process_start,
 };
 pub use reap_gate::ReapGate;
+pub use tree_sweep::TreeEndRest;
 
 /// Failure of an operating-system operation behind this boundary.
 #[derive(Debug, thiserror::Error)]
@@ -1251,9 +1253,8 @@ pub type ProcessGroup = platform_unix::UnixProcessGroup;
 #[cfg(not(windows))]
 pub const PROCESS_GROUP_TERM_GRACE: Duration = Duration::from_millis(250);
 
-/// How long the owner of a window's tree waits, from its first `SIGKILL`,
-/// for the processes it signalled to end. Only a process that a `SIGKILL`
-/// does not end (one stuck in the kernel) keeps it waiting that long; it is
+/// How long the owner of a window's tree waits, from its first kill round,
+/// for the processes it ended to end. Only a process that ending does not
+/// bring down (one stuck in the kernel) keeps it waiting that long; it is
 /// then left and reported instead.
-#[cfg(not(windows))]
 pub const TREE_END_LIMIT: Duration = Duration::from_secs(5);

@@ -11,12 +11,14 @@ use std::time::Duration;
 use tokio::sync::{Notify, Semaphore, mpsc, oneshot};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
+#[cfg(windows)]
+use yagura_os::platform_windows::TreeSweep;
 use yagura_os::pty::{EnvOp, PtyCommand, PtyControl, PtySize};
 #[cfg(windows)]
-use yagura_os::pty::{PtyKiller, PtySpawn, PtySpawnError};
+use yagura_os::pty::{PtySpawn, PtySpawnError};
 use yagura_os::{IpcTransport, PlatformIpc};
 #[cfg(windows)]
-use yagura_os::{ProcessGroup, ReapGate};
+use yagura_os::{ReapGate, TreeEndRest};
 use yagura_protocol::holder::{
     HolderEnvOp, HolderFault, HolderFrame, HolderLaunch, HolderSpawnFailure, MAX_HELLO_DEADLINE_MS,
 };
@@ -270,8 +272,7 @@ pub(crate) enum Event {
 /// The child and the handles to reach it.
 #[cfg(windows)]
 struct Child {
-    killer: PtyKiller,
-    group: Arc<ProcessGroup>,
+    sweep: Arc<TreeSweep>,
     pid: u32,
     start: Option<String>,
     gate: Arc<ReapGate>,
@@ -284,25 +285,27 @@ struct Child {
 #[cfg(windows)]
 impl Child {
     /// Kills before letting go of the input: on Windows closing the input is
-    /// itself a kill, and the explicit kill is to decide the exit code.
+    /// itself a kill, and the explicit kill is to decide the exit code. The
+    /// kill goes through the sweep, which reads the tree first, whatever
+    /// `tree` is.
     fn terminate(&mut self, tree: bool) {
-        if !self.gate.is_reaped() {
-            let _ = self.killer.kill(&self.gate);
-            if !self.force_kill_scheduled {
-                self.force_kill_scheduled = true;
-                yagura_os::schedule_force_kill(
-                    self.pid,
-                    TERMINATE_ESCALATION_GRACE,
-                    Arc::clone(&self.gate),
-                );
-            }
+        if let Err(error) = self.sweep.kill_leader(&self.gate) {
+            crate::log(format_args!("cannot kill the child: {error}"));
+        }
+        if !self.gate.is_reaped() && !self.force_kill_scheduled {
+            self.force_kill_scheduled = true;
+            yagura_os::schedule_force_kill(
+                self.pid,
+                TERMINATE_ESCALATION_GRACE,
+                Arc::clone(&self.gate),
+            );
         }
         if tree && !self.tree_end_started {
             self.tree_end_started = true;
-            // Ending the tree waits out the escalation grace, which the core
-            // must not do; the exit monitor waits for this same call.
-            let group = Arc::clone(&self.group);
-            let started = spawn_thread("holder-tree", move || end_tree(&group));
+            // The rounds wait for the tree to end, which the core must not
+            // do; the exit monitor waits for this same call.
+            let sweep = Arc::clone(&self.sweep);
+            let started = spawn_thread("holder-tree", move || log_sweep(&sweep.run()));
             if let Err(error) = started {
                 crate::log(format_args!("cannot start the tree-ending thread: {error}"));
             }
@@ -336,22 +339,15 @@ impl Child {
     }
 }
 
-/// Ends the child's process tree, escalating as the group does. Blocks until
-/// the signals are sent, and so until any other caller's call has finished.
+/// Tells the log what ending the child's process tree could not finish.
 #[cfg(windows)]
-fn end_tree(group: &ProcessGroup) {
-    if let Err(error) = group.terminate() {
+fn log_sweep(rest: &TreeEndRest) {
+    let left = rest.unsent.len() + rest.unended.len() + rest.unwaited;
+    if left > 0 {
         crate::log(format_args!(
-            "failed to end the child's process tree: {error}"
+            "{left} of the child's tree could not be ended or waited for"
         ));
     }
-}
-
-/// Ends the tree of the exited child. Its end is the end of the output that
-/// follows.
-#[cfg(windows)]
-fn end_tree_after_exit(group: &ProcessGroup) {
-    end_tree(group);
 }
 
 /// Fixes where the child's output ends, once its whole tree has died.
@@ -517,7 +513,7 @@ fn spawn_child(
             None
         }
     };
-    let group = Arc::new(group);
+    let sweep = Arc::new(killer.into_sweep(group));
     let control = Arc::new(control);
     let gate = Arc::new(ReapGate::new());
     let (terminal, threads) = terminal::terminal(
@@ -530,20 +526,22 @@ fn spawn_child(
     let started = start_terminal_threads(threads, &terminal, reader, shared).and_then(|()| {
         spawn_thread("holder-exit", {
             let shared = Arc::clone(shared);
-            let group = Arc::clone(&group);
+            let sweep = Arc::clone(&sweep);
             let gate = Arc::clone(&gate);
             let control = Arc::clone(&control);
             move || {
                 // The monitor is the child's only waiter, and each step
                 // starts on the one before: the exit, known without
-                // reaping so the leader's id keeps holding its group;
-                // the tree's end; the end of its output; the reap.
+                // reaping so the leader's id keeps holding its group; the
+                // tree read if no close has read it, then ended; the end of
+                // its output; the reap.
                 if let Err(error) = child.wait_for_exit() {
                     crate::log(format_args!("cannot wait for the child's exit: {error}"));
                 }
                 shared.child_ended.store(true, Ordering::SeqCst);
                 shared.core_wake.notify_one();
-                end_tree_after_exit(&group);
+                sweep.read_first();
+                log_sweep(&sweep.run());
                 end_output(&control, &shared);
                 let code = gate.reap_with(|| child.wait().ok());
                 *shared.exit() = Some(code);
@@ -556,8 +554,7 @@ fn spawn_child(
         SpawnError::other(format!("cannot start the holder's threads: {error}"))
     })?;
     Ok(Child {
-        killer,
-        group,
+        sweep,
         pid,
         start,
         gate,
@@ -1737,7 +1734,7 @@ mod watcher_link {
     fn sweep_in_place(_leader: u32, _start: Option<&str>, _shared: &Shared) {}
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    fn log_rest(rest: std::io::Result<os::TreeEndRest>) {
+    fn log_rest(rest: std::io::Result<yagura_os::TreeEndRest>) {
         match rest {
             Ok(rest) => {
                 let left = rest.unsent.len() + rest.unended.len() + rest.unwaited;

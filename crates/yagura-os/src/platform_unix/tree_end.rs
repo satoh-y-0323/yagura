@@ -19,18 +19,16 @@
 //! On Linux the owner's entry keeps no such set: an orphaned member comes to
 //! the owner, a subreaper, and is read as its child.
 
-use std::collections::HashSet;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crate::ReapGate;
 use crate::process_identity::{ProcessHandle, ProcessStart, process_facts};
-use crate::window_lineage::in_leader_session;
-
-/// The `SIGKILL` rounds that signal something new a sweep runs at most: what
-/// stops a tree that keeps growing as fast as it is ended.
-const KILL_ROUNDS: usize = 64;
+use crate::tree_sweep::{KILL_ROUNDS, RoundLimits, TreeEndRest, note_unsent};
+use crate::window_lineage::{ProcessRow, window_members};
 
 /// What a sweep signals.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -69,69 +67,6 @@ pub trait TreeEndHooks {
 
     /// A process the owner was waiting for has ended.
     fn ended(&mut self, _pid: u32) {}
-}
-
-/// What a sweep could not finish.
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub struct TreeEndRest {
-    /// Processes a send to failed. A process group or cgroup whose send
-    /// failed is listed by the leader's id.
-    pub unsent: Vec<u32>,
-    /// Processes signalled with `SIGKILL` that had not ended when the
-    /// owner's wait reached its limit.
-    pub unended: Vec<u32>,
-    /// Processes signalled with `SIGKILL` whose end the owner could not wait
-    /// for.
-    pub unwaited: usize,
-}
-
-/// One process as read for a sweep: the edges its window membership is told
-/// by.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ProcessRow {
-    pub pid: u32,
-    pub ppid: u32,
-    pub sid: u32,
-}
-
-/// The processes in `rows` that belong to `leader`'s window: those in its
-/// session, and the children of a member. An edge counts only while its far
-/// end is still the process the rows were read from: `still_same(pid)` is
-/// asked, after the reading, for the leader and for every parent an edge
-/// goes through, so a child read under an id that has since passed to
-/// another process is not taken for a member. With the leader no longer the
-/// same, nothing is.
-pub fn window_members(
-    rows: &[ProcessRow],
-    leader: u32,
-    still_same: impl Fn(u32) -> bool,
-) -> Vec<u32> {
-    if !still_same(leader) {
-        return Vec::new();
-    }
-    let mut members: Vec<u32> = rows
-        .iter()
-        .filter(|row| row.pid != leader && in_leader_session(row.sid, leader))
-        .map(|row| row.pid)
-        .collect();
-    let mut seen: HashSet<u32> = members.iter().copied().chain([leader]).collect();
-    let mut parents: Vec<u32> = members.iter().copied().chain([leader]).collect();
-    while let Some(parent) = parents.pop() {
-        let children: Vec<u32> = rows
-            .iter()
-            .filter(|row| row.ppid == parent && !seen.contains(&row.pid))
-            .map(|row| row.pid)
-            .collect();
-        if children.is_empty() || (parent != leader && !still_same(parent)) {
-            continue;
-        }
-        for child in children {
-            seen.insert(child);
-            members.push(child);
-            parents.push(child);
-        }
-    }
-    members
 }
 
 /// The members of a window read before its sweep began, by id and start:
@@ -280,6 +215,14 @@ impl TreeEnd {
         self
     }
 
+    fn limits(&self) -> RoundLimits {
+        RoundLimits {
+            grace: self.grace,
+            limit: self.limit,
+            rounds: self.rounds,
+        }
+    }
+
     /// Runs the sweep, every send passing through `hooks`, and returns what
     /// it could not finish.
     ///
@@ -297,12 +240,6 @@ impl TreeEnd {
 
 /// A process the sweep has read: its id and its start.
 type Member = (u32, ProcessStart);
-
-fn note_unsent(rest: &mut TreeEndRest, pid: u32) {
-    if !rest.unsent.contains(&pid) {
-        rest.unsent.push(pid);
-    }
-}
 
 /// How a send to one process turned out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -378,7 +315,7 @@ fn read_rows() -> io::Result<Vec<(ProcessRow, ProcessStart)>> {
         let row = ProcessRow {
             pid,
             ppid: facts.ppid,
-            sid: facts.sid,
+            sid: Some(facts.sid),
         };
         rows.push((row, facts.start));
     }
@@ -396,12 +333,16 @@ fn read_members(leader: u32, leader_same: impl Fn() -> bool) -> io::Result<Vec<M
     let read = read_rows()?;
     let rows: Vec<ProcessRow> = read.iter().map(|(row, _)| *row).collect();
     let start_of = |pid: u32| read.iter().find(|(row, _)| row.pid == pid).map(|(_, s)| s);
-    let members = window_members(&rows, leader, |pid| {
-        if pid == leader {
-            leader_same()
-        } else {
-            start_of(pid).is_some_and(|start| still_runs(pid, start))
-        }
+    // Asked once per parent, though an edge is asked for every child.
+    let same: RefCell<HashMap<u32, bool>> = RefCell::new(HashMap::new());
+    let members = window_members(&rows, leader, |parent, _child| {
+        *same.borrow_mut().entry(parent).or_insert_with(|| {
+            if parent == leader {
+                leader_same()
+            } else {
+                start_of(parent).is_some_and(|start| still_runs(parent, start))
+            }
+        })
     });
     Ok(members
         .into_iter()
@@ -484,65 +425,6 @@ fn run_not_parent<H: TreeEndHooks + ?Sized>(
     Ok(rest)
 }
 
-/// How the owner's wait turned out.
-enum Waited {
-    /// Some processes ended.
-    Ended,
-    /// Nothing is left that can be waited for.
-    Nothing,
-    /// The limit has passed.
-    TimedOut,
-}
-
-/// The owner's side of a sweep, as each platform waits.
-trait OwnerRounds {
-    /// Sends `SIGTERM`; whether a send went out.
-    fn term_round(&mut self) -> io::Result<bool>;
-    /// Reads the tree, watches and signals with `SIGKILL` what it has not
-    /// signalled yet, and returns how many new processes it signalled.
-    fn kill_round(&mut self) -> io::Result<usize>;
-    fn wait(&mut self, deadline: Option<Instant>) -> io::Result<Waited>;
-    /// Records what the owner still waits for as not ended.
-    fn leave_pending_unended(&mut self);
-    /// Records what is left pending as not waited for.
-    fn leave_pending_unwaited(&mut self);
-}
-
-/// The owner's rounds: after `SIGTERM` and the grace period, signals until
-/// a round finds nothing new, waits for an end and reads again; closes once
-/// nothing is left to wait for, at the limit, or after `rounds` rounds that
-/// signalled something new.
-fn run_owner(owner: &mut impl OwnerRounds, sweep: &TreeEnd) -> io::Result<()> {
-    if owner.term_round()? && !sweep.grace.is_zero() {
-        std::thread::sleep(sweep.grace);
-    }
-    let deadline = Instant::now().checked_add(sweep.limit);
-    let mut rounds = 0;
-    loop {
-        if owner.kill_round()? > 0 {
-            rounds += 1;
-            if rounds >= sweep.rounds {
-                owner.leave_pending_unwaited();
-                return Ok(());
-            }
-            continue;
-        }
-        match owner.wait(deadline)? {
-            Waited::Ended => {}
-            Waited::Nothing => {
-                owner.leave_pending_unwaited();
-                return Ok(());
-            }
-            Waited::TimedOut => {
-                owner.leave_pending_unended();
-                owner.kill_round()?;
-                owner.leave_pending_unwaited();
-                return Ok(());
-            }
-        }
-    }
-}
-
 /// The leader's process group id, unless signalling it would reach this
 /// process itself.
 fn leader_group(leader: u32) -> Option<libc::pid_t> {
@@ -566,8 +448,8 @@ mod owned {
     use std::time::Instant;
 
     use super::{
-        Member, SignalTarget, TreeEnd, TreeEndHooks, TreeEndRest, Waited, group_error,
-        leader_group, note_unsent,
+        Member, SignalTarget, TreeEnd, TreeEndHooks, TreeEndRest, group_error, leader_group,
+        note_unsent,
     };
     use crate::ReapGate;
     use crate::platform_unix::exit_watch::{
@@ -576,6 +458,7 @@ mod owned {
     use crate::platform_unix::process_group::send_signal;
     use crate::platform_unix::user_manager::{kill_cgroup, pidfd_open};
     use crate::process_identity::{process_facts, process_start};
+    use crate::tree_sweep::Waited;
 
     /// `deadline`'s distance as a poll timeout: `-1` for none, rounded up to
     /// whole milliseconds; `None` once it has passed.
@@ -735,11 +618,11 @@ mod owned {
             cgroup_events: None,
             signals,
         };
-        super::run_owner(&mut owner, sweep)?;
+        crate::tree_sweep::run_owner(&mut owner, &sweep.limits())?;
         Ok(owner.rest)
     }
 
-    impl<H: TreeEndHooks + ?Sized> super::OwnerRounds for Owner<'_, H> {
+    impl<H: TreeEndHooks + ?Sized> crate::tree_sweep::OwnerRounds for Owner<'_, H> {
         /// Whether a send went out.
         fn term_round(&mut self) -> io::Result<bool> {
             let leader = self.leader;
@@ -1099,13 +982,14 @@ mod owned {
     use std::time::Instant;
 
     use super::{
-        Known, Member, Sent, SignalTarget, TreeEnd, TreeEndHooks, TreeEndRest, Waited, group_error,
+        Known, Member, Sent, SignalTarget, TreeEnd, TreeEndHooks, TreeEndRest, group_error,
         leader_group, note_unsent, read_members, send_identified,
     };
     use crate::ReapGate;
     use crate::platform_unix::exit_watch::{ExitQueue, has_exited, signal_child};
     use crate::platform_unix::process_group::send_signal;
     use crate::process_identity::process_facts;
+    use crate::tree_sweep::Waited;
 
     struct Owner<'a, H: TreeEndHooks + ?Sized> {
         leader: u32,
@@ -1139,11 +1023,11 @@ mod owned {
             pending: Vec::new(),
             leader_signalled: false,
         };
-        super::run_owner(&mut owner, sweep)?;
+        crate::tree_sweep::run_owner(&mut owner, &sweep.limits())?;
         Ok(owner.rest)
     }
 
-    impl<H: TreeEndHooks + ?Sized> super::OwnerRounds for Owner<'_, H> {
+    impl<H: TreeEndHooks + ?Sized> crate::tree_sweep::OwnerRounds for Owner<'_, H> {
         /// Whether a send went out.
         fn term_round(&mut self) -> io::Result<bool> {
             let mut sent = false;

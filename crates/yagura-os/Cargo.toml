@@ -51,6 +51,9 @@ zbus.workspace = true
 # persistent variables in the registry.
 # `Win32_System_Diagnostics_ProcessSnapshotting` reads, through one process
 # handle, the id of the process that created it (a window's lineage).
+# `Win32_System_Diagnostics_ToolHelp` lists every process with the id of the
+# one that created it, which a window's sweep follows down from its leader
+# (`platform_windows::TreeSweep`).
 # `Win32_UI_Shell` / `Win32_UI_WindowsAndMessaging` subclass the GUI's main
 # window (`webview::keep_lone_alt_out_of_menu_mode`).
 # `Win32_Graphics_Gdi` for RegisterClassExW / WNDCLASSEXW (the GUI's
@@ -65,6 +68,7 @@ windows = { workspace = true, features = [
     "Win32_System_Registry",
     "Win32_System_Environment",
     "Win32_System_Diagnostics_ProcessSnapshotting",
+    "Win32_System_Diagnostics_ToolHelp",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
     "Win32_Graphics_Gdi",

@@ -16,11 +16,13 @@ mod endpoint_lock;
 pub(crate) mod gui_presence;
 mod job;
 mod spawn;
+mod tree_end;
 
 pub use child::ChildProcess;
 pub(crate) use command_line::win32_error_to_io;
 pub use job::JobObject;
 pub(crate) use spawn::spawn_captured;
+pub use tree_end::TreeSweep;
 
 use std::ffi::OsStr;
 use std::ffi::OsString;

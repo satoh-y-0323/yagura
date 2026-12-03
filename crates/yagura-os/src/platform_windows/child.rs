@@ -13,6 +13,14 @@ use windows::Win32::System::Threading::{
 use super::command_line::win32_error_to_io;
 use crate::ProcessStart;
 
+impl From<std::process::Child> for ChildProcess {
+    /// Takes over the process handle of a child started with `std`.
+    fn from(child: std::process::Child) -> Self {
+        let pid = child.id();
+        Self::new(OwnedHandle::from(child), pid)
+    }
+}
+
 /// A child process started by this crate's spawn function.
 ///
 /// Waiting and killing both take `&self` and may run at the same time from
@@ -30,6 +38,12 @@ impl ChildProcess {
             handle: Arc::new(handle),
             pid,
         }
+    }
+
+    /// A new handle on the child's process, which keeps the process id from
+    /// being reused for as long as it lives.
+    pub(crate) fn duplicate_handle(&self) -> io::Result<OwnedHandle> {
+        self.handle.try_clone()
     }
 
     fn raw(&self) -> HANDLE {

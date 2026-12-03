@@ -34,6 +34,8 @@ mod reap_gate;
 mod spawn_fd_inheritance;
 #[cfg(unix)]
 mod tree_end_unix;
+#[cfg(windows)]
+mod tree_end_windows;
 #[cfg(target_os = "linux")]
 mod user_manager_linux;
 mod window_lineage;

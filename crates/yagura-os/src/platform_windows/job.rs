@@ -25,7 +25,13 @@ pub struct JobObject {
 }
 
 impl JobObject {
-    pub(crate) fn new() -> Result<Self, OsError> {
+    /// Creates a job object that ends its processes when closed.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`OsError::Security`] when the operating system refuses to
+    /// create the job or set its limit.
+    pub fn new() -> Result<Self, OsError> {
         // SAFETY: CreateJobObjectW returns an owned handle or an error; the
         // handle is closed on the failure path below and otherwise owned by
         // the returned value.

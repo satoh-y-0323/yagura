@@ -776,10 +776,7 @@ impl yagura_os::platform_unix::TreeEndHooks for Recording {
 /// Sweeps the tree of `leader_pid` from outside it, as a non-parent entry
 /// does, holding back the send to `hold`; what the sweep left and every send
 /// it made.
-fn sweep_from_outside(
-    leader_pid: u32,
-    hold: u32,
-) -> (yagura_os::platform_unix::TreeEndRest, Vec<(char, u32)>) {
+fn sweep_from_outside(leader_pid: u32, hold: u32) -> (yagura_os::TreeEndRest, Vec<(char, u32)>) {
     use yagura_os::platform_unix::TreeEnd;
 
     let start = yagura_os::process_start(leader_pid).unwrap().unwrap();
@@ -892,57 +889,4 @@ fn a_non_parent_sweep_ends_a_member_read_at_its_start_that_outlives_the_leader()
         .expect("the leader outlived the non-parent sweep")
         .unwrap();
     outsiders.assert_untouched(&targets);
-}
-
-/// The edges a sweep counts members by: a child read under a parent counts
-/// only while that parent is still the process read, and a session counts
-/// only while its leader is; with the leader gone, neither edge counts.
-#[test]
-fn window_members_count_an_edge_only_while_its_end_is_still_the_process_read() {
-    use yagura_os::platform_unix::{ProcessRow, window_members};
-
-    let row = |pid, ppid, sid| ProcessRow { pid, ppid, sid };
-    let leader = 100;
-    let rows = [
-        row(leader, 1, leader),
-        // The leader's child.
-        row(101, leader, leader),
-        // A child of 101 in a session of its own: reached only through 101.
-        row(102, 101, 102),
-        // A child of 101 in the leader's session.
-        row(103, 101, leader),
-        // Handed to init, still in the leader's session.
-        row(104, 1, leader),
-        // Another window.
-        row(300, 1, 300),
-        row(301, 300, 300),
-    ];
-    let outside = [300, 301];
-
-    let all = window_members(&rows, leader, |_| true);
-    for pid in [101, 102, 103, 104] {
-        assert!(all.contains(&pid), "{pid} is the window's: {all:?}");
-    }
-    for pid in outside {
-        assert!(!all.contains(&pid), "{pid} is not the window's: {all:?}");
-    }
-
-    let parent_replaced = window_members(&rows, leader, |pid| pid != 101);
-    assert!(
-        !parent_replaced.contains(&102),
-        "102 was counted through a parent that is no longer the process read: \
-         {parent_replaced:?}"
-    );
-    assert!(
-        parent_replaced.contains(&103),
-        "103 is in the leader's session: {parent_replaced:?}"
-    );
-
-    let leader_gone = window_members(&rows, leader, |pid| pid != leader);
-    for pid in [101, 102, 103, 104, 300, 301] {
-        assert!(
-            !leader_gone.contains(&pid),
-            "{pid} was counted though the leader is gone: {leader_gone:?}"
-        );
-    }
 }

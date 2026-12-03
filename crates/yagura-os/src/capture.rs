@@ -12,6 +12,11 @@
 //! exactly the case a caller's own [`CaptureLimits::timeout`] -- not this
 //! module -- bounds the wait against.
 //!
+//! On Windows the teardown also follows the tree by creators from the child,
+//! so a descendant that broke away from the job is ended too when the child
+//! was read as its creator, once the tree begins to end or in a later round.
+//! One whose creator had already ended before then is out of reach.
+//!
 //! stderr is always piped and read on a thread of its own, so a child that
 //! writes a lot to it never blocks on a full pipe; stdout alone decides the
 //! outcome, and stderr is returned alongside it, capped at
@@ -208,7 +213,10 @@ pub struct CapturedChild {
     child: Option<OsChild>,
     stdout: Option<OsStdout>,
     stderr: Option<OsStderr>,
+    #[cfg(not(windows))]
     group: Option<ProcessGroup>,
+    #[cfg(windows)]
+    sweep: Option<std::sync::Arc<crate::platform_windows::TreeSweep>>,
 }
 
 impl std::fmt::Debug for CapturedChild {
@@ -230,11 +238,18 @@ impl CapturedChild {
         if let (Some(pipe), Some(payload)) = (pipes.stdin, stdin) {
             write_stdin(pipe, payload);
         }
+        #[cfg(windows)]
+        let sweep = Some(std::sync::Arc::new(
+            crate::platform_windows::TreeSweep::new(child.clone(), group),
+        ));
         Self {
             child: Some(child),
             stdout: pipes.stdout,
             stderr: pipes.stderr,
+            #[cfg(not(windows))]
             group: Some(group),
+            #[cfg(windows)]
+            sweep,
         }
     }
 
@@ -471,12 +486,36 @@ impl CapturedChild {
     }
 
     /// Ends the whole descendant tree by dropping the [`ProcessGroup`] the
-    /// child was placed in at spawn time -- a job object's kill-on-close
-    /// limit terminates every member on Windows, and the process group's
-    /// `Drop` sends `SIGKILL` to it on Unix. A no-op when already called once.
+    /// child was placed in at spawn time: the process group's `Drop` sends
+    /// `SIGKILL` to it. A no-op when already called once.
+    #[cfg(not(windows))]
     fn end_tree(&mut self) {
         if let Some(group) = self.group.take() {
             drop(group);
+        }
+    }
+
+    /// Ends the whole descendant tree. The tree is read, and the job ended,
+    /// before this returns; the rounds that end what is outside the job and
+    /// wait for it run on a thread of their own, so this waits for none of
+    /// them. A no-op when already called once.
+    #[cfg(windows)]
+    fn end_tree(&mut self) {
+        let Some(sweep) = self.sweep.take() else {
+            return;
+        };
+        sweep.read_first();
+        if let Err(error) = sweep.end_job() {
+            tracing::warn!(%error, "cannot end the captured child's job");
+        }
+        let rounds = std::sync::Arc::clone(&sweep);
+        let started = thread::Builder::new()
+            .name("capture-tree".to_owned())
+            .spawn(move || {
+                rounds.run();
+            });
+        if let Err(error) = started {
+            tracing::warn!(%error, "cannot start the thread that ends the captured child's tree");
         }
     }
 }
