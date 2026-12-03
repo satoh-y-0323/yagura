@@ -10,9 +10,10 @@
 //!
 //! `yagura-os` owns identifier validation and namespace composition
 //! (`crates/yagura-os/tests/instance.rs`) and `yagura-daemon` its own dispatch
-//! (`crates/yagura-daemon/tests/instance_resolution.rs`). The relay's logic is
-//! private to its `main.rs`, so every property here is measured from outside
-//! the compiled binary.
+//! (`crates/yagura-daemon/tests/instance_resolution.rs`). Which endpoint the
+//! relay picks is measured on its library function without binding anything;
+//! that the compiled relay dials it, and refuses invalid values, is measured
+//! from outside the binary.
 //!
 //! ## Safety: never touching a real daemon
 //!
@@ -26,11 +27,12 @@
 //!   exclusively, so the relay can never reach anything else listening under
 //!   it; a failed bind panics instead of falling through.
 //! - Named instances use identifiers reserved for this file.
-//! - Only [`default_instance_is_reached_when_yagura_instance_is_unset`] binds
-//!   the default instance's endpoint, after the same bind-first guarantee.
+//! - No case binds or dials the default instance's endpoint: the default is
+//!   measured on the resolution function alone.
 //! - The two refusal cases bind nothing: the relay must refuse before it
 //!   computes an endpoint to dial.
 
+use std::ffi::OsStr;
 use std::path::PathBuf;
 use std::process::Stdio as StdStdio;
 
@@ -40,9 +42,7 @@ use yagura_test_support::paths::TempDir;
 
 use crate::common;
 
-use common::{
-    FakeDaemon, RelayProcess, initialize_line, spawn_relay, spawn_relay_without_instance,
-};
+use common::{FakeDaemon, RelayProcess, initialize_line, spawn_relay};
 
 /// Path of the `yagura-mcp` binary cargo built for this test run.
 fn mcp_bin() -> PathBuf {
@@ -82,15 +82,38 @@ async fn assert_reaches(daemon: &mut FakeDaemon, relay: &mut RelayProcess) {
     );
 }
 
-// --- Connects to the same endpoint as today when unset, and to a different
-//     one when named -----------------------------------------------------
+/// Any user identifier serves: both sides of each comparison receive it.
+const RESOLUTION_USER_ID: &str = "relay-endpoint-test-user";
 
-#[tokio::test]
-async fn default_instance_is_reached_when_yagura_instance_is_unset() {
-    let mut daemon = FakeDaemon::bind_namespace(&default_namespace()).await;
-    let mut relay = spawn_relay_without_instance(&[]);
-    assert_reaches(&mut daemon, &mut relay).await;
+// --- Resolves the default instance's endpoint when unset, and the named
+//     instance's when named; nothing is bound ------------------------------
+
+#[test]
+fn relay_endpoint_is_the_default_instances_when_yagura_instance_is_unset() {
+    let endpoint = yagura_mcp::resolve_endpoint(None, RESOLUTION_USER_ID)
+        .expect("an unset YAGURA_INSTANCE must resolve to the default instance");
+    assert_eq!(
+        endpoint,
+        yagura_os::default_endpoint(RESOLUTION_USER_ID, &default_namespace())
+    );
 }
+
+#[test]
+fn relay_endpoint_is_the_named_instances_when_yagura_instance_is_a_valid_identifier() {
+    let endpoint = yagura_mcp::resolve_endpoint(
+        Some(OsStr::new(SCOPED_INSTANCE_ID_NAMED)),
+        RESOLUTION_USER_ID,
+    )
+    .expect("a valid YAGURA_INSTANCE must resolve");
+    let named = yagura_os::resolve_instance_from(Some(OsStr::new(SCOPED_INSTANCE_ID_NAMED)))
+        .expect("the reserved identifier must be valid");
+    assert_eq!(
+        endpoint,
+        yagura_os::default_endpoint(RESOLUTION_USER_ID, &named)
+    );
+}
+
+// --- The compiled relay dials the endpoint the function resolves ----------
 
 #[tokio::test]
 async fn named_instance_is_reached_when_yagura_instance_is_a_valid_identifier() {

@@ -34,11 +34,6 @@ pub fn spawn_relay(instance: &str, env: &[(&str, &str)], args: &[&OsStr]) -> Rel
     RelayProcess::spawn(Path::new(env!("CARGO_BIN_EXE_yagura-mcp")), &all, args)
 }
 
-/// Starts the relay with no instance variable at all.
-pub fn spawn_relay_without_instance(env: &[(&str, &str)]) -> RelayProcess {
-    RelayProcess::spawn(Path::new(env!("CARGO_BIN_EXE_yagura-mcp")), env, &[])
-}
-
 trait Stream: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> Stream for T {}
 

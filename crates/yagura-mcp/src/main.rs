@@ -8,21 +8,11 @@
 use std::process::ExitCode;
 
 use yagura_mcp::relay::{self, RelayEnd};
-use yagura_os::{PeerAuth, PlatformIpc, default_endpoint, resolve_instance_from};
+use yagura_mcp::resolve_endpoint;
+use yagura_os::{PeerAuth, PlatformIpc};
 use yagura_protocol::{INSTANCE_ENV, declaration_arg, process_window_credentials};
 
 fn main() -> ExitCode {
-    // Resolved before anything derived from it: the endpoint name carries the
-    // namespace. A rejected identifier stops the relay here rather than
-    // letting it fall back to the default instance's daemon. The store-path
-    // override conflict is not checked: this binary never opens the store.
-    let namespace = match resolve_instance_from(std::env::var_os(INSTANCE_ENV).as_deref()) {
-        Ok(namespace) => namespace,
-        Err(err) => {
-            eprintln!("yagura-mcp: failed to resolve {INSTANCE_ENV}: {err}");
-            return ExitCode::FAILURE;
-        }
-    };
     // Fail-closed: without the user identifier there is no endpoint name to
     // reach the daemon on, so the relay stops rather than guessing one.
     let user_id = match PlatformIpc::default().current_user_id() {
@@ -32,9 +22,16 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    // The relay is a client, so it never creates the Unix runtime directory;
-    // only the daemon does.
-    let endpoint = default_endpoint(&user_id, &namespace);
+    // A rejected identifier stops the relay here rather than letting it fall
+    // back to the default instance's daemon. The relay is a client, so it
+    // never creates the Unix runtime directory; only the daemon does.
+    let endpoint = match resolve_endpoint(std::env::var_os(INSTANCE_ENV).as_deref(), &user_id) {
+        Ok(endpoint) => endpoint,
+        Err(err) => {
+            eprintln!("yagura-mcp: failed to resolve {INSTANCE_ENV}: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
     // The same decision the hook doors make: a partial or empty environment
     // pair is no claim, and `--credentials <path>` names the window otherwise.
     // `--profile <id>` names the profile whose registration or launch started
