@@ -1417,6 +1417,68 @@ fn warn_left_on(reason: &str) {
     );
 }
 
+/// What a window launch needs to name, in its `[hooks]`, the bridges of the
+/// other instances its CLI must not start ([`denied_bridges`]).
+pub(super) struct DenyScan {
+    pub(super) deny: mcp_registration::DenySpec,
+    /// The registration the window's own injection is named for; it stays on.
+    pub(super) keep: String,
+    /// Bounds how many launches read the host's files at once.
+    pub(super) permits: Arc<Semaphore>,
+}
+
+/// The JSON array, drawn by `scan.deny`, of the bridges of every instance of
+/// this host but `scan.keep`: the instances under
+/// [`DaemonConfig::data_base_dir`] and the default one. Names alone: the CLI
+/// turns a server off by its name, whatever it is registered to run.
+///
+/// The instances that cannot be listed in time are left out with a warning,
+/// and the window still opens; a missing base directory holds none.
+pub(super) async fn denied_bridges(config: &DaemonConfig, scan: DenyScan) -> String {
+    let instances = match config.data_base_dir.clone() {
+        Some(base) => list_instances_within(config, base, &scan.permits)
+            .await
+            .unwrap_or_else(|reason| {
+                tracing::warn!(
+                    reason,
+                    "could not list this host's instances; the window turns off only the \
+                     default instance's bridge besides its own"
+                );
+                Vec::new()
+            }),
+        None => Vec::new(),
+    };
+    scan.deny.render(&mcp_registration::other_instance_bridges(
+        &instances, &scan.keep,
+    ))
+}
+
+/// [`yagura_os::list_instances`] off the async runtime, taking a slot of
+/// `permits` for as long as the read runs, both within
+/// `config.mcp_listing_timeout`.
+async fn list_instances_within(
+    config: &DaemonConfig,
+    base: PathBuf,
+    permits: &Arc<Semaphore>,
+) -> Result<Vec<yagura_os::InstanceNamespace>, &'static str> {
+    let deadline = Instant::now() + config.mcp_listing_timeout;
+    let Ok(Ok(slot)) = tokio::time::timeout_at(deadline, Arc::clone(permits).acquire_owned()).await
+    else {
+        return Err("no slot to read them in");
+    };
+    let read = tokio::task::spawn_blocking(move || {
+        let _slot = slot;
+        yagura_os::list_instances(&base)
+    });
+    match tokio::time::timeout_at(deadline, read).await {
+        Ok(Ok(Ok(instances))) => Ok(instances),
+        Ok(Ok(Err(err))) if err.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Ok(Ok(Err(_))) => Err("the base directory could not be read"),
+        Ok(Err(_)) => Err("the read stopped"),
+        Err(_) => Err("the read did not finish in time"),
+    }
+}
+
 /// What a window launch reads to tell whether the CLI's own settings already
 /// name the server its `[mcp]` injection adds ([`mcp_injection_conflicts`]).
 pub(super) struct AbsentRead {

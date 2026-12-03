@@ -55,13 +55,15 @@ fn json_objects(texts: impl IntoIterator<Item = String>) -> Vec<serde_json::Valu
         .collect()
 }
 
-/// Every settings text a table hands its CLI: the file, the directory's files, the args.
+/// Every settings text a table hands its CLI: the file, the directory's files, the args,
+/// as a launch with no other instance's bridge to turn off renders them.
 fn settings_texts(spec: &InjectionSpec, args: Vec<String>) -> Vec<String> {
     spec.config_file
         .iter()
         .cloned()
         .chain(spec.config_dir.iter().flat_map(|dir| dir.values().cloned()))
         .chain(args)
+        .map(|text| text.replace("{denied_bridges}", "[]"))
         .collect()
 }
 

@@ -96,6 +96,15 @@ impl RegistrationTarget {
         }
     }
 
+    /// Whether `name` is the bridge of an instance other than the one named
+    /// `keep`: one [`RegistrationTarget::is_bridge_server`] accepts, but not
+    /// `keep`. The one name rule every way of finding the other instances'
+    /// bridges applies.
+    #[must_use]
+    pub fn is_other_bridge_server(name: &str, keep: &str) -> bool {
+        name != keep && Self::is_bridge_server(name)
+    }
+
     /// The registration name.
     #[must_use]
     pub fn server(&self) -> &str {
@@ -865,12 +874,56 @@ fn other_bridge_names<'a>(
         .filter_map(|(name, item)| {
             let registered = item.pointer(command)?.as_str()?;
             let file_name = registered.rsplit(['/', '\\']).next().unwrap_or(registered);
-            (name != keep
-                && RegistrationTarget::is_bridge_server(name)
+            (RegistrationTarget::is_other_bridge_server(name, keep)
                 && file_name.eq_ignore_ascii_case(bridge_file_name))
             .then(|| name.to_string())
         })
         .collect()
+}
+
+/// The registration names of every instance in `instances` and of the
+/// default one (whether or not its directory exists) other than `keep`,
+/// sorted and without repeats. Decided by name alone, by
+/// [`RegistrationTarget::is_other_bridge_server`]; what a name is registered
+/// to run is never read.
+#[must_use]
+pub fn other_instance_bridges(
+    instances: &[yagura_os::InstanceNamespace],
+    keep: &str,
+) -> Vec<String> {
+    let mut names: Vec<String> = std::iter::once(RegistrationTarget::for_instance(None))
+        .chain(
+            instances
+                .iter()
+                .map(|namespace| RegistrationTarget::for_instance(namespace.id())),
+        )
+        .map(|target| target.server)
+        .filter(|name| RegistrationTarget::is_other_bridge_server(name, keep))
+        .collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// A validated `[mcp_registration.deny]` table: how the CLI's settings spell
+/// one server it must not start, so a launch can turn the other instances'
+/// bridges off by name.
+#[derive(Debug, Clone)]
+pub struct DenySpec {
+    /// One JSON value naming its server by `{server}`.
+    item: String,
+}
+
+impl DenySpec {
+    /// `servers` as a JSON array, each drawn by the profile's `item`.
+    #[must_use]
+    pub fn render(&self, servers: &[String]) -> String {
+        let items: Vec<String> = servers
+            .iter()
+            .map(|server| self.item.replace(SERVER_PLACEHOLDER, server))
+            .collect();
+        format!("[{}]", items.join(","))
+    }
 }
 
 /// Whether every string `value` holds is free of placeholders outside
@@ -906,6 +959,7 @@ pub struct McpRegistrationSpec {
     toml_set: Option<TomlSetSpec>,
     json_entry: Option<JsonEntrySpec>,
     list: Option<ListSpec>,
+    deny: Option<DenySpec>,
     /// The argv the registration has the CLI run as its server, as
     /// templates ([`server_argv_template`]).
     server_argv: Vec<String>,
@@ -952,6 +1006,13 @@ impl McpRegistrationSpec {
     #[must_use]
     pub fn list(&self) -> Option<&ListSpec> {
         self.list.as_ref()
+    }
+
+    /// The `deny` table, when this row says how the CLI's settings turn one
+    /// server off by name.
+    #[must_use]
+    pub fn deny(&self) -> Option<&DenySpec> {
+        self.deny.as_ref()
     }
 
     /// Whether this row owns settings-file entries of its own on `os` (a
@@ -1718,6 +1779,14 @@ struct RawMcpRegistrationTable {
     json_entry: Option<RawJsonEntries>,
     #[serde(default)]
     list: Option<RawList>,
+    #[serde(default)]
+    deny: Option<RawDeny>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawDeny {
+    item: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1932,6 +2001,7 @@ fn build_spec(
         return Err(invalid());
     }
     let list = raw.list.map(build_list).transpose()?;
+    let deny = raw.deny.map(build_deny).transpose()?;
     let server_argv = server_argv_template(commands.as_ref(), json_entry.as_ref());
     // One line joins the arguments by spaces: it cannot tell an argument
     // holding one from two, nor compare a bridge's path as a path.
@@ -1959,6 +2029,7 @@ fn build_spec(
         toml_set,
         json_entry,
         list,
+        deny,
         server_argv,
     })
 }
@@ -2058,6 +2129,21 @@ fn build_list(raw: RawList) -> Result<ListSpec, McpRegistrationError> {
         command: raw.command,
         disable: raw.disable,
     })
+}
+
+/// Validates `deny`: an `item` naming its server by `{server}` and no other
+/// placeholder, that is one JSON value once a server is named in it. A name
+/// is `[a-z0-9-]` alone (`yagura_os::validate_instance_id`), so no name can
+/// break the value another name keeps.
+fn build_deny(raw: RawDeny) -> Result<DenySpec, McpRegistrationError> {
+    let named = raw.item.replace(SERVER_PLACEHOLDER, DEFAULT_SERVER);
+    if !raw.item.contains(SERVER_PLACEHOLDER)
+        || profile::contains_placeholder_outside(&raw.item, &[SERVER_PLACEHOLDER])
+        || serde_json::from_str::<JsonValue>(&named).is_err()
+    {
+        return Err(McpRegistrationError::InvalidShape);
+    }
+    Ok(DenySpec { item: raw.item })
 }
 
 /// Validates `json_entry`: every file safe and home-relative with at least one

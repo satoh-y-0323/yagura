@@ -582,6 +582,8 @@ async fn async_main(
     // it never overwrites, or reads as, the default instance's own.
     config.instance_id = namespace.id().map(str::to_string);
     config.home_dir = home_dir;
+    let data_base_dir = yagura_os::default_data_base_dir();
+    config.data_base_dir = data_base_dir.clone();
     config.registration_cwd =
         yagura_os::default_state_base_dir().map(|base| registration_cwd(&base, &namespace));
     // Armed before the registry takes its copy, so every clone shares it.
@@ -598,7 +600,6 @@ async fn async_main(
 
     // The store is wired before any window can be opened or taken back.
     let explicit_db_path = config.store_db_path.clone();
-    let data_base_dir = yagura_os::default_data_base_dir();
     let store_db_path = store::resolve_db_path(
         explicit_db_path.clone(),
         env_store_db.clone(),

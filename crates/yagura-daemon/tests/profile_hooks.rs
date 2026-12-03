@@ -12,7 +12,7 @@
 
 use crate::common;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use common::docs::read_doc_verbatim;
@@ -120,16 +120,23 @@ fn shipped_table(id: &str, name: &str) -> toml::Table {
         Some(toml::Value::Table(table)) => table,
         other => panic!("{id} must ship a [{name}] table, got {other:?}"),
     };
-    // The texts as the profile resolves them (its time placeholders filled), not as written.
+    // The texts as the profile resolves them (its time placeholders filled), not as written,
+    // for a launch with no other instance to turn off.
+    let no_other_instance = |text: &str| text.replace("{denied_bridges}", "[]");
     if let (Some(spec), "hooks") = (&profile.hooks, name) {
         table.insert(
             "args".to_string(),
-            toml::Value::Array(spec.args.iter().cloned().map(toml::Value::String).collect()),
+            toml::Value::Array(
+                spec.args
+                    .iter()
+                    .map(|arg| toml::Value::String(no_other_instance(arg)))
+                    .collect(),
+            ),
         );
         if let Some(content) = &spec.config_file {
             table.insert(
                 "config_file".to_string(),
-                toml::Value::String(content.clone()),
+                toml::Value::String(no_other_instance(content)),
             );
         }
     }
@@ -158,9 +165,14 @@ fn hooks_by_event(document: &str) -> BTreeMap<String, Vec<serde_json::Value>> {
         .as_object()
         .expect("a top-level hooks object");
     assert_eq!(
-        value.as_object().unwrap().len(),
-        1,
-        "only the hooks key: {value}"
+        value
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect::<BTreeSet<_>>(),
+        BTreeSet::from(["deniedMcpServers", "hooks"]),
+        "exactly the hooks and the denied servers keys: {value}"
     );
     let mut out = BTreeMap::new();
     for (event, groups) in hooks {
@@ -504,5 +516,184 @@ fn profiles_without_a_hooks_table_keep_none() {
     assert!(
         root.get("hooks").is_none(),
         "{id} must not ship a [hooks] table"
+    );
+}
+
+// =============================================================================
+// The bridges of the other instances a launch turns off
+// =============================================================================
+
+/// What a window's launch handed its CLI after `--settings`, for a `hook_child` profile
+/// carrying `tables`, opened on a daemon of instance `instance_id` whose data base
+/// directory is `data_base`: the settings file's content when `from_file`, else the
+/// argument itself.
+pub(crate) async fn settings_handed_at_launch(
+    label: &str,
+    tables: &str,
+    instance_id: Option<&str>,
+    data_base: &Path,
+    from_file: bool,
+) -> String {
+    let tree = TempDir::new("yagura-cli-test", label);
+    let profiles_dir = tree.make_dir("profiles");
+    let config_dir = tree.make_dir("mcp");
+    let logs = tree.make_dir("logs");
+    write_profile(
+        &profiles_dir,
+        "hook-child",
+        &hook_child_profile_source(&logs, tables),
+    );
+    let config = DaemonConfig {
+        instance_id: instance_id.map(str::to_string),
+        data_base_dir: Some(data_base.to_path_buf()),
+        ..daemon_config(profiles_dir, Some(&config_dir))
+    };
+    let h = Harness::start(label, config).await;
+    let mut client = h.connect().await;
+    send(
+        &mut client,
+        &ClientMessage::OpenWindowFromProfile {
+            profile: "hook-child".to_string(),
+            cwd: None,
+            name: None,
+            model: None,
+            effort: None,
+            on_name_taken: Default::default(),
+        },
+    )
+    .await;
+    match read_response(&mut client).await {
+        DaemonMessage::WindowOpened { .. } => {}
+        other => panic!("expected window_opened, got {other:?}"),
+    }
+    let args = launch_args_logged_in(&logs).await;
+    let at = args
+        .iter()
+        .position(|arg| arg == "--settings")
+        .unwrap_or_else(|| panic!("the window was not handed --settings; argv: {args:?}"));
+    let settings = if from_file {
+        std::fs::read_to_string(&args[at + 1])
+            .unwrap_or_else(|err| panic!("the settings file must exist: {err}"))
+    } else {
+        args[at + 1].clone()
+    };
+    h.registry.terminate_all().await;
+    settings
+}
+
+/// The name `instance_dir` gives `id`'s instance (`None`: the default one) under `base`.
+pub(crate) fn make_instance_dir(base: &Path, id: Option<&str>) {
+    let namespace = yagura_os::resolve_instance_from(id.map(std::ffi::OsStr::new))
+        .expect("the identifier must resolve");
+    std::fs::create_dir(yagura_os::instance_dir(base, &namespace)).unwrap();
+}
+
+/// The names `document` turns off, sorted, each checked to be one element of the
+/// `{"serverName": <name>}` form.
+pub(crate) fn denied_server_names(document: &serde_json::Value) -> Vec<String> {
+    let mut names: Vec<String> = document["deniedMcpServers"]
+        .as_array()
+        .unwrap_or_else(|| panic!("deniedMcpServers must be an array: {document}"))
+        .iter()
+        .map(|item| {
+            let object = item
+                .as_object()
+                .unwrap_or_else(|| panic!("each denied item is an object: {item}"));
+            assert_eq!(object.len(), 1, "an item names one server only: {item}");
+            object["serverName"]
+                .as_str()
+                .unwrap_or_else(|| panic!("serverName is a string: {item}"))
+                .to_string()
+        })
+        .collect();
+    names.sort();
+    names
+}
+
+/// A launch-mode profile whose settings file holds its hooks and the bridges it turns
+/// off, each one written the way the profile's `deny` table spells it.
+const DENYING_TABLES: &str = r#"
+[credentials]
+mode = "launch"
+
+[hooks]
+config_file = '{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"probe Stop"}]}]},"deniedMcpServers":{denied_bridges}}'
+args = ["--settings", "{hooks_config_file}"]
+
+[mcp_registration]
+add = ["mcp", "add", "{server}", "{env_args}", "--", "{bridge}"]
+remove = ["mcp", "remove", "{server}"]
+env_arg = ["--env", "{env}"]
+
+[mcp_registration.status]
+args = ["mcp", "get", "{server}"]
+format = "lines"
+command = "Command:"
+absent = "No MCP server named"
+
+[mcp_registration.deny]
+item = '{"serverName":"{server}"}'
+"#;
+
+fn denying_hooks() -> serde_json::Value {
+    serde_json::json!({"Stop": [{"hooks": [{"type": "command", "command": "probe Stop"}]}]})
+}
+
+#[tokio::test]
+async fn a_launch_turns_off_every_other_instances_bridge_by_name_keeping_its_hooks() {
+    let tree = TempDir::new("yagura-cli-test", "profile-hooks-deny-others");
+    let base = tree.make_dir("data");
+    make_instance_dir(&base, Some("tmp-other"));
+    make_instance_dir(&base, Some("tmp-keep"));
+    let default_dir = yagura_os::instance_dir(
+        Path::new(""),
+        &yagura_os::resolve_instance_from(None).unwrap(),
+    );
+    let default_name = default_dir.to_str().unwrap();
+    for name in [format!("{default_name}-Bad"), "other-app".to_string()] {
+        std::fs::create_dir(base.join(name)).unwrap();
+    }
+
+    let written = settings_handed_at_launch(
+        "profile-hooks-deny-others",
+        DENYING_TABLES,
+        Some("tmp-keep"),
+        &base,
+        true,
+    )
+    .await;
+
+    let document: serde_json::Value = serde_json::from_str(&written)
+        .unwrap_or_else(|err| panic!("the settings must be one JSON document: {err}: {written}"));
+    assert_eq!(document["hooks"], denying_hooks(), "{document}");
+    assert_eq!(
+        document.as_object().unwrap().len(),
+        2,
+        "the hooks and the denied servers only: {document}"
+    );
+    assert_eq!(
+        denied_server_names(&document),
+        ["yagura", "yagura-tmp-other"],
+        "the default instance's name always, the other instance's, never the window's own \
+         nor a name no instance directory carries"
+    );
+}
+
+#[tokio::test]
+async fn with_no_other_instance_the_settings_stay_one_json_document() {
+    let tree = TempDir::new("yagura-cli-test", "profile-hooks-deny-none");
+    let base = tree.make_dir("data");
+
+    let written =
+        settings_handed_at_launch("profile-hooks-deny-none", DENYING_TABLES, None, &base, true)
+            .await;
+
+    let document: serde_json::Value = serde_json::from_str(&written)
+        .unwrap_or_else(|err| panic!("the settings must be one JSON document: {err}: {written}"));
+    assert_eq!(document["hooks"], denying_hooks(), "{document}");
+    assert_eq!(
+        document["deniedMcpServers"],
+        serde_json::json!([]),
+        "the default instance's own window turns nothing off: {document}"
     );
 }

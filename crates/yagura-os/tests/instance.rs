@@ -586,3 +586,67 @@ mod gui_key {
         }
     }
 }
+
+// ---------------------------------------------------------------------
+// The instances whose directories sit under a base directory.
+// ---------------------------------------------------------------------
+
+mod listing {
+    use std::ffi::OsStr;
+    use std::path::Path;
+
+    use yagura_test_support::paths::TempDir;
+
+    fn named(id: &str) -> yagura_os::InstanceNamespace {
+        yagura_os::resolve_instance_from(Some(OsStr::new(id))).expect("the identifier must resolve")
+    }
+
+    /// The directory name `instance_dir` composes for `namespace`.
+    fn dir_name(namespace: &yagura_os::InstanceNamespace) -> String {
+        yagura_os::instance_dir(Path::new(""), namespace)
+            .to_str()
+            .expect("an instance directory name is ASCII")
+            .to_owned()
+    }
+
+    fn sorted(
+        mut namespaces: Vec<yagura_os::InstanceNamespace>,
+    ) -> Vec<yagura_os::InstanceNamespace> {
+        namespaces.sort_by(|a, b| a.id().cmp(&b.id()));
+        namespaces
+    }
+
+    /// Entries no `instance_dir` composes: an identifier the rules reject, the
+    /// prefix without its separator or in another case, and another app's.
+    fn not_instance_names(default_name: &str) -> Vec<String> {
+        vec![
+            format!("{default_name}-"),
+            format!("{default_name}--dev"),
+            format!("{default_name}-Bad"),
+            format!("{default_name}-a.b"),
+            format!("{default_name}-abcdefghijklmnopq"),
+            format!("{default_name}dev"),
+            format!("{}-up", default_name.to_ascii_uppercase()),
+            "other-app".to_owned(),
+        ]
+    }
+
+    #[test]
+    fn only_entries_named_as_an_instance_directory_are_listed() {
+        let tree = TempDir::new("yagura-os-test", "instance-listing");
+        let base = tree.path();
+        let instances = vec![super::default_namespace(), named("dev"), named("tmp-a")];
+        for namespace in &instances {
+            std::fs::create_dir(yagura_os::instance_dir(base, namespace)).unwrap();
+        }
+        let default_name = dir_name(&super::default_namespace());
+        for name in not_instance_names(&default_name) {
+            std::fs::create_dir(base.join(name)).unwrap();
+        }
+        tree.write_file("notes.txt", "not a directory");
+
+        let listed = yagura_os::list_instances(base).expect("the base directory is readable");
+
+        assert_eq!(sorted(listed), sorted(instances));
+    }
+}

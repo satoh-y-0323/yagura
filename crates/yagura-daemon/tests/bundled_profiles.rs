@@ -124,6 +124,59 @@ fn wsl_claude_code_ships_the_mcp_json_directly_in_its_args() {
     assert_eq!(mcp_server_command(json), "${YAGURA_MCP_BRIDGE}");
 }
 
+/// The tables of the shipped profile `id` a Claude Code launch builds its settings from,
+/// as TOML: the credentials, the hooks with their timeouts, and the registration rows.
+fn shipped_launch_settings_tables(id: &str) -> String {
+    let source = read_doc_verbatim(&format!("../../profiles/{id}.toml"));
+    let root: toml::Table = source.parse().expect("bundled profile is TOML");
+    let mut tables = toml::Table::new();
+    for name in ["credentials", "hooks", "hook_timeout", "mcp_registration"] {
+        let table = root
+            .get(name)
+            .unwrap_or_else(|| panic!("{id} must ship a [{name}] table"));
+        tables.insert(name.to_string(), table.clone());
+    }
+    format!("\n{}", toml::to_string(&tables).unwrap())
+}
+
+/// The Claude Code profiles hand their CLI one `--settings` document, so the bridges of
+/// the other instances are turned off in the same document as the hooks: the CLI takes
+/// the last `--settings` only.
+#[tokio::test]
+async fn claude_code_launches_turn_off_the_other_instances_bridges_beside_their_hooks() {
+    for (id, from_file) in [("claude-code", true), ("wsl-claude-code", false)] {
+        let label = format!("bundled-deny-{id}");
+        let tree = yagura_test_support::paths::TempDir::new("yagura-cli-test", &label);
+        let base = tree.make_dir("data");
+        crate::profile_hooks::make_instance_dir(&base, Some("tmp-other"));
+        crate::profile_hooks::make_instance_dir(&base, Some("tmp-keep"));
+
+        let written = crate::profile_hooks::settings_handed_at_launch(
+            &label,
+            &shipped_launch_settings_tables(id),
+            Some("tmp-keep"),
+            &base,
+            from_file,
+        )
+        .await;
+
+        let document: serde_json::Value = serde_json::from_str(&written).unwrap_or_else(|err| {
+            panic!("{id}: the settings must be one JSON document: {err}: {written}")
+        });
+        assert!(
+            document["hooks"]
+                .as_object()
+                .is_some_and(|hooks| !hooks.is_empty()),
+            "{id}: the hooks stay in the document: {document}"
+        );
+        assert_eq!(
+            crate::profile_hooks::denied_server_names(&document),
+            ["yagura", "yagura-tmp-other"],
+            "{id}: the bridges of every instance but the window's own: {document}"
+        );
+    }
+}
+
 #[test]
 fn codex_cli_ships_bridge_toml_and_env_names_toml_placeholders() {
     let profile = parse_repo_profile("codex-cli");
@@ -896,7 +949,7 @@ fn hooks_injection_text(spec: &yagura_daemon::profile::InjectionSpec) -> String 
 const HOOK_REGISTRATION_TEXT_SHA256: &[(&str, &str)] = &[
     (
         "claude-code",
-        "283e7e1326367cb0b4af9a3630ee6972a0b437986e44b079002e5f9e8dd227d6",
+        "7ba102a548675bbdd43787f750fb3af73cb87eaef19bd3b1cf495f447a0ab4e8",
     ),
     (
         "codex-cli",
@@ -916,7 +969,7 @@ const HOOK_REGISTRATION_TEXT_SHA256: &[(&str, &str)] = &[
     ),
     (
         "wsl-claude-code",
-        "bb3116aa73f739d9cb1c2b94859a7abb58627f1eb4c3d199e8e37090297d5ce2",
+        "4644a972cf41797f5dcf85d1e570e3685ef7d98a480a39c4f63071ec49ad6f18",
     ),
     (
         "wsl-codex-cli",

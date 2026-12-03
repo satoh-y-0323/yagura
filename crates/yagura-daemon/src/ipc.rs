@@ -533,6 +533,10 @@ struct PlannedOpen {
     /// How the launch turns the other instances' bridge registrations off,
     /// read right before spawn; `None` when the profile cannot say.
     bridge_scan: Option<mcp_registration::BridgeScan>,
+    /// How the launch names, in its `[hooks]`, the other instances' bridges
+    /// its CLI must not start, read right before spawn; `None` when its
+    /// `[hooks]` name none.
+    bridge_deny: Option<mcp_registration::DenyScan>,
     /// What the profile cannot do on this host
     /// ([`crate::profile::shim_limits`]).
     limits: Vec<yagura_protocol::ProfileLimit>,
@@ -3097,6 +3101,19 @@ impl IpcServer {
                     permits: Arc::clone(&self.mcp_launch_listings),
                 },
             );
+        let bridge_deny = launch
+            .bridge_deny
+            .filter(|_| {
+                launch
+                    .hooks
+                    .as_ref()
+                    .is_some_and(crate::profile::InjectionSpec::spells_denied_bridges)
+            })
+            .map(|deny| mcp_registration::DenyScan {
+                deny,
+                keep: target.server().to_string(),
+                permits: Arc::clone(&self.mcp_launch_listings),
+            });
         let hooks_gate = launch
             .hooks_registration
             .filter(|registration| registration.owns_entries(self.config.host_os))
@@ -3140,6 +3157,7 @@ impl IpcServer {
             launch_overlay: launch.launch_overlay,
             hook_timeouts: launch.hook_timeouts,
             bridge_scan,
+            bridge_deny,
             limits: launch.limits,
             chat: Arc::clone(&self.chat),
         };
@@ -6184,6 +6202,19 @@ async fn open_planned(
             reason,
             "the MCP bridge was left out of this launch; the window opens without it"
         );
+    }
+    // Read only for a window whose `[hooks]` are still in its launch.
+    if let Some(scan) = planned.bridge_deny.take()
+        && planned
+            .profile_injections
+            .iter()
+            .any(|injection| injection.kind() == crate::window::InjectionKind::Hooks)
+    {
+        let denied = mcp_registration::denied_bridges(config, scan).await;
+        planned.profile_injections = std::mem::take(&mut planned.profile_injections)
+            .into_iter()
+            .map(|injection| injection.with_denied_bridges(&denied))
+            .collect();
     }
     // A CLI the daemon converts paths for runs in another environment.
     let runs_in_guest = planned.host_paths.is_some();

@@ -293,6 +293,41 @@ pub fn instance_dir(base: &Path, namespace: &InstanceNamespace) -> PathBuf {
     base.join(&namespace.dir_name)
 }
 
+/// The instances whose directories sit directly under `base`, the inverse of
+/// [`instance_dir`]: a directory counts only when resolving the identifier its
+/// name carries composes that very name again, so an entry no instance of
+/// this host would create (another app's, a rejected identifier, another
+/// case) is never listed. The order is unspecified.
+///
+/// # Errors
+///
+/// Returns the I/O error when `base` or one of its entries cannot be read.
+pub fn list_instances(base: &Path) -> std::io::Result<Vec<InstanceNamespace>> {
+    let mut instances = Vec::new();
+    for entry in std::fs::read_dir(base)? {
+        let entry = entry?;
+        if !entry.file_type()?.is_dir() {
+            continue;
+        }
+        if let Some(namespace) = entry.file_name().to_str().and_then(namespace_of_dir_name) {
+            instances.push(namespace);
+        }
+    }
+    Ok(instances)
+}
+
+/// The namespace whose [`instance_dir`] is named `dir_name`, if any.
+fn namespace_of_dir_name(dir_name: &str) -> Option<InstanceNamespace> {
+    let id = if dir_name == DEFAULT_DIR_NAME {
+        None
+    } else {
+        Some(dir_name.strip_prefix(DEFAULT_DIR_NAME)?.strip_prefix('-')?)
+    };
+    resolve_instance_from(id.map(OsStr::new))
+        .ok()
+        .filter(|namespace| namespace.dir_name == dir_name)
+}
+
 /// The directory this instance owns under `base`, a directory of a Linux
 /// guest spelled with `separator` (`/` as the guest names it, `\` in the
 /// UNC path a Windows host names it by): `<base>/yagura` or

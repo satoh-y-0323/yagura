@@ -350,6 +350,14 @@ pub struct DaemonConfig {
     /// `yagura_os::InstanceNamespace::id`. Defaults to `None`.
     pub instance_id: Option<String>,
 
+    /// The base directory every instance of this host keeps its data
+    /// directory under (`yagura_os::list_instances`): a launch whose
+    /// `[hooks]` name the bridges they turn off reads the other instances'
+    /// names from it. `None` lists none, so only the default instance's name
+    /// is turned off. Set by `main.rs` from `yagura_os::default_data_base_dir`.
+    /// Defaults to `None`.
+    pub data_base_dir: Option<PathBuf>,
+
     /// The base a host-form `status.file` is resolved against. `None` means
     /// no usable home was found: a host settings-file read then reports
     /// [`crate::mcp_registration::StatusObservation::Exited`] with no exit
@@ -692,6 +700,7 @@ impl Default for DaemonConfig {
             model_choices_timeout: Duration::from_secs(DEFAULT_MODEL_CHOICES_TIMEOUT_SECS),
             model_choices_max_output_bytes: DEFAULT_MODEL_CHOICES_MAX_OUTPUT_BYTES,
             instance_id: None,
+            data_base_dir: None,
             home_dir: None,
             registration_cwd: None,
             mcp_registration_timeout: Duration::from_secs(DEFAULT_MCP_REGISTRATION_TIMEOUT_SECS),
