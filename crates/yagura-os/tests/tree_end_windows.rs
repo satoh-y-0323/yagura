@@ -345,7 +345,7 @@ fn left_running<'a>(tree: impl Iterator<Item = &'a Known>) -> Vec<u32> {
 /// reports a process it could not end or wait for has not waited for the end.
 fn assert_finished(rest: &TreeEndRest) {
     assert!(
-        rest.unsent.is_empty() && rest.unended.is_empty(),
+        rest.unsent.is_empty() && rest.unended.is_empty() && rest.unwaited == 0,
         "the sweep returned before it ended and waited for every member: {rest:?}"
     );
 }
