@@ -41,7 +41,7 @@ fn table_with_hooks_file(hooks_file: &str) -> String {
          [[mcp_registration.json_entry]]\n\
          file = \"{SETTINGS_FILE}\"\n\
          [mcp_registration.json_entry.entries]\n\
-         \"/mcpServers/{{server}}\" = {{ command = \"{{bridge}}\", args = [], env = \"{{env_refs}}\" }}\n\
+         \"/mcpServers/{{server}}\" = {{ command = \"{{bridge}}\", args = [\"--for-instance\", \"{{server}}\"], env = \"{{env_refs}}\" }}\n\
          \n\
          [[mcp_registration.json_entry]]\n\
          file = \"{hooks_file}\"\n\
@@ -193,7 +193,7 @@ const CONTROL_TABLE: &str = "[mcp_registration.status]\n\
     [mcp_registration.json_entry]\n\
     file = \".neutral/control.json\"\n\
     [mcp_registration.json_entry.entries]\n\
-    \"/mcpServers/{server}\" = { command = \"{bridge}\", args = [], env = \"{env_refs}\" }\n";
+    \"/mcpServers/{server}\" = { command = \"{bridge}\", args = [\"--for-instance\", \"{server}\"], env = \"{env_refs}\" }\n";
 
 #[tokio::test]
 async fn a_server_named_file_with_an_unkeyed_entry_is_accepted_and_listed_by_its_own_name() {

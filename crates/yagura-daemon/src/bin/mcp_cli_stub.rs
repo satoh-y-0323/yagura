@@ -11,15 +11,15 @@
 //!   registers `<name>` against `<cmd> <arg>...`. Any `K=V`-shaped token
 //!   before `--` is captured as an environment entry for the registration;
 //!   the flag spelling in front of it (`--env`, `-e`, ...) is never
-//!   inspected, mirroring how that flag's own spelling varies by CLI in a
-//!   profile's `env_arg`. Exits `0` on success, or `1` with an "already
-//!   exists" line on stderr when `<name>` is already registered and
-//!   `MCP_CLI_STUB_ON_DUPLICATE` is not `"overwrite"`.
+//!   inspected, since that flag's spelling varies by CLI. Exits `0` on
+//!   success, or `1` with an "already exists" line on stderr when `<name>`
+//!   is already registered and `MCP_CLI_STUB_ON_DUPLICATE` is not
+//!   `"overwrite"`.
 //! - `mcp_cli_stub mcp remove <name>`: unregisters `<name>`. Exits `1` with
 //!   a "not found" line on stderr when it was never registered.
 //! - `mcp_cli_stub mcp get <name> [--json]`: with `--json`, writes
-//!   `{"transport":{"command":..,"args":[..]},"tool_timeout_sec":<float, if
-//!   set>}` to stdout; without it, writes the line form (`  Scope: ...` /
+//!   `{"transport":{"command":..,"args":[..],"env_vars":[..]},"tool_timeout_sec":<float>}`
+//!   (`env_vars` and `tool_timeout_sec` only when set) to stdout; without it, writes the line form (`  Scope: ...` /
 //!   `  Command: ...` / `  Args: ...`). An unregistered name writes nothing
 //!   to stdout, `No MCP server named '<name>' found.` to stderr, and exits
 //!   `1` (the shape the real CLIs use).
@@ -56,8 +56,8 @@
 //!   rewrites `[mcp_servers.<name>]` there from scratch -- dropping any
 //!   hand-written sibling key, the way a real `mcp add` can -- `mcp remove`
 //!   deletes that whole table,
-//!   and `mcp get --json` reads `tool_timeout_sec` back from it when
-//!   present. Left unset, `add` never touches a TOML file at all: the state
+//!   and `mcp get --json` reads `tool_timeout_sec` and `env_vars` back from
+//!   it when present. Left unset, `add` never touches a TOML file at all: the state
 //!   a `toml_set` step with no table to edit needs.
 //! - `MCP_CLI_STUB_JSON_CONFIG_PATH`: a path to a JSON settings file
 //!   (`{"mcpServers":{"<name>":{"command":..,"args":[..]}}}`), written by
@@ -391,10 +391,14 @@ fn run_get(args: &[String]) -> io::Result<i32> {
         let mut body = serde_json::json!({
             "transport": { "command": registration.command, "args": registration.args },
         });
-        if let Some(path) = toml_table_path()
-            && let Some(tool_timeout_sec) = read_tool_timeout_sec(&path?, name)?
-        {
-            body["tool_timeout_sec"] = serde_json::json!(tool_timeout_sec);
+        if let Some(path) = toml_table_path() {
+            let set = read_toml_server(&path?, name)?;
+            if let Some(tool_timeout_sec) = set.tool_timeout_sec {
+                body["tool_timeout_sec"] = serde_json::json!(tool_timeout_sec);
+            }
+            if let Some(env_vars) = set.env_vars {
+                body["transport"]["env_vars"] = serde_json::json!(env_vars);
+            }
         }
         println!("{body}");
     } else {
@@ -513,20 +517,38 @@ fn remove_toml_table(path: &Path, name: &str) -> io::Result<()> {
     fs::write(path, document.to_string())
 }
 
-fn read_tool_timeout_sec(path: &Path, name: &str) -> io::Result<Option<f64>> {
+/// The keys of `[mcp_servers.<name>]` that `mcp get --json` reports.
+#[derive(Default)]
+struct TomlServer {
+    tool_timeout_sec: Option<f64>,
+    env_vars: Option<Vec<String>>,
+}
+
+fn read_toml_server(path: &Path, name: &str) -> io::Result<TomlServer> {
     let document = match fs::read_to_string(path) {
         Ok(source) => source
             .parse::<toml_edit::Document>()
             .map_err(io::Error::other)?,
-        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(TomlServer::default()),
         Err(err) => return Err(err),
     };
-    let value = document
-        .get("mcp_servers")
-        .and_then(|item| item.get(name))
-        .and_then(|item| item.get("tool_timeout_sec"))
-        .and_then(toml_edit::Item::as_value);
-    Ok(value.and_then(toml_value_as_f64))
+    let server = document.get("mcp_servers").and_then(|item| item.get(name));
+    let value = |key: &str| {
+        server
+            .and_then(|item| item.get(key))
+            .and_then(toml_edit::Item::as_value)
+    };
+    Ok(TomlServer {
+        tool_timeout_sec: value("tool_timeout_sec").and_then(toml_value_as_f64),
+        env_vars: value("env_vars")
+            .and_then(toml_edit::Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| item.as_str().map(str::to_string))
+                    .collect()
+            }),
+    })
 }
 
 fn toml_value_as_f64(value: &toml_edit::Value) -> Option<f64> {

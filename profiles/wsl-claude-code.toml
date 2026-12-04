@@ -109,10 +109,8 @@ state_base = ["wsl", "-e", "sh", "-c", 'b="${XDG_STATE_HOME:-$HOME/.local/state}
 # because they have nothing to do with launching the CLI itself.
 [mcp_registration]
 group = "WSL"
-add = ["mcp", "add", "--scope", "user", "{env_args}", "{server}", "--", "{bridge}", "--profile", "wsl-claude-code"]
+add = ["mcp", "add", "--scope", "user", "{server}", "--", "{bridge}", "--for-instance", "{server}", "--profile", "wsl-claude-code"]
 remove = ["mcp", "remove", "--scope", "user", "{server}"]
-env_arg = ["--env={env}"]
-env_forward = { name = "WSLENV", separator = ":" }
 
 [mcp_registration.status]
 args = ["mcp", "get", "{server}"]

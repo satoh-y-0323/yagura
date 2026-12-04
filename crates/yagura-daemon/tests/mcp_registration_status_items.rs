@@ -19,12 +19,12 @@ fn profile_source(status_keys: &str) -> String {
 }
 
 /// [`profile_source`] whose `add` passes `bridge_args` (TOML array elements, each
-/// followed by a comma) after the bridge.
+/// followed by a comma) after the bridge and its server.
 fn profile_source_with_args(bridge_args: &str, status_keys: &str) -> String {
     format!(
         "schema = 1\ndisplay_name = \"Neutral Cli\"\n\n[command]\ndefault = [\"neutral-cli\"]\n\n\
          [mcp_registration]\n\
-         add = [\"mcp\", \"add\", \"{{server}}\", \"--\", \"{{bridge}}\", {bridge_args}]\n\
+         add = [\"mcp\", \"add\", \"{{server}}\", \"--\", \"{{bridge}}\", \"--for-instance\", \"{{server}}\", {bridge_args}]\n\
          remove = [\"mcp\", \"remove\", \"{{server}}\"]\n\n\
          [mcp_registration.status]\n\
          args = [\"mcp\", \"list\", \"--json\"]\n\
@@ -70,21 +70,21 @@ fn the_element_named_for_the_server_decides_registered_or_differs() {
     let spec = spec(FLAT);
     let other = json!({ "name": "other", "command": "/somewhere/else", "args": [] });
 
-    let same = json!([other, { "name": "yagura", "command": BRIDGE, "args": [] }]);
+    let same = json!([other, { "name": "yagura", "command": BRIDGE, "args": ["--for-instance", "yagura"] }]);
     assert_eq!(
         derive(&spec, None, &same).state,
         RegistrationState::Registered
     );
 
-    let moved = json!([{ "name": "yagura", "command": "/old/yagura-mcp", "args": [] }, other]);
+    let moved = json!([{ "name": "yagura", "command": "/old/yagura-mcp", "args": ["--for-instance", "yagura"] }, other]);
     let derived = derive(&spec, None, &moved);
     assert_eq!(derived.state, RegistrationState::Differs, "{derived:?}");
     assert_eq!(derived.differs_in, vec!["command".to_string()]);
 
     // A named instance is matched under its own server name, not `yagura`.
     let two = json!([
-        { "name": "yagura", "command": "/old/yagura-mcp", "args": [] },
-        { "name": "yagura-dev", "command": BRIDGE, "args": [] },
+        { "name": "yagura", "command": "/old/yagura-mcp", "args": ["--for-instance", "yagura"] },
+        { "name": "yagura-dev", "command": BRIDGE, "args": ["--for-instance", "yagura-dev"] },
     ]);
     assert_eq!(
         derive(&spec, Some("dev"), &two).state,
@@ -120,7 +120,7 @@ fn command_and_args_pointers_are_read_from_the_element() {
         "items = \"/servers\"\nname = \"/id\"\ncommand = \"/spec/command\"\nargs_pointer = \"/spec/args\"",
     );
     let bare = json!({ "servers": [
-        { "id": "yagura", "spec": { "command": BRIDGE, "args": [] } },
+        { "id": "yagura", "spec": { "command": BRIDGE, "args": ["--for-instance", "yagura"] } },
     ], "command": "/decoy", "spec": { "command": "/decoy" } });
     assert_eq!(
         derive(&spec, None, &bare).state,
@@ -128,7 +128,7 @@ fn command_and_args_pointers_are_read_from_the_element() {
     );
 
     let leftover = json!({ "servers": [
-        { "id": "yagura", "spec": { "command": BRIDGE, "args": ["--flag"] } },
+        { "id": "yagura", "spec": { "command": BRIDGE, "args": ["--for-instance", "yagura", "--flag"] } },
     ]});
     let derived = derive(&spec, None, &leftover);
     assert_eq!(derived.state, RegistrationState::Differs, "{derived:?}");
@@ -139,7 +139,7 @@ fn command_and_args_pointers_are_read_from_the_element() {
         "items = \"/servers\"\nname = \"/id\"\ncommand = \"/spec/command\"\nargs_pointer = \"/spec/args\"",
     ));
     let named = json!({ "servers": [
-        { "id": "yagura", "spec": { "command": BRIDGE, "args": ["--profile", "neutral-cli"] } },
+        { "id": "yagura", "spec": { "command": BRIDGE, "args": ["--for-instance", "yagura", "--profile", "neutral-cli"] } },
     ]});
     assert_eq!(
         derive(&naming, None, &named).state,

@@ -965,7 +965,7 @@ const HOOK_REGISTRATION_TEXT_SHA256: &[(&str, &str)] = &[
     ),
     (
         "muse-code",
-        "4ebfd0a9fc6e6e8f82b2fd493e04244b95cbaa6ad9929a434bb1ce15f5d9d33c",
+        "f959a01b3efa3c1c77578fe5ae9ae80d67c53db8e9fcbc5fc50bb4566e7cd0ce",
     ),
     (
         "wsl-claude-code",
@@ -1370,9 +1370,9 @@ fn status_output(status: &toml::Table, toml_set: Option<&toml::Table>, argv: &[S
     document.to_string()
 }
 
-/// A registration made before the bridge named its profile reads as differing, so the
-/// Integrations row asks for an Update; the one the daemon registers now reads as
-/// registered.
+/// A registration made before the bridge named its profile, or before it named its
+/// server, reads as differing, so the Integrations row asks for an Update; the one the
+/// daemon registers now reads as registered.
 #[test]
 fn an_older_registration_of_each_bundled_profile_reads_as_differing() {
     let target = RegistrationTarget::for_instance(None);
@@ -1420,6 +1420,22 @@ fn an_older_registration_of_each_bundled_profile_reads_as_differing() {
             older.state,
             RegistrationState::Differs,
             "{id}: a registration without the profile's id reads as differing: {older:?}"
+        );
+        let server = target.server();
+        let Some(named_at) = registered
+            .windows(2)
+            .position(|pair| pair == ["--for-instance", server])
+        else {
+            panic!("{id}: the registration tells the bridge its server, got {registered:?}");
+        };
+        let mut unnamed = registered.clone();
+        unnamed.drain(named_at..named_at + 2);
+        let unnamed = derive(&unnamed);
+        assert_eq!(
+            unnamed.state,
+            RegistrationState::Differs,
+            "{id}: a registration that does not tell the bridge its server reads as differing, \
+             so Update rewrites it: {unnamed:?}"
         );
         checked.push(id);
     }

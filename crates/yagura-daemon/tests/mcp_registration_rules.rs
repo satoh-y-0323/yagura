@@ -22,9 +22,8 @@ const HEADER: &str =
     "schema = 1\ndisplay_name = \"Neutral Cli\"\n\n[command]\ndefault = [\"neutral-cli\"]\n\n";
 
 const JSON_TABLE: &str = r#"[mcp_registration]
-add = ["mcp", "add", "{server}", "{env_args}", "--", "{bridge}"]
+add = ["mcp", "add", "{server}", "--", "{bridge}", "--for-instance", "{server}"]
 remove = ["mcp", "remove", "{server}"]
-env_arg = ["--env", "{env}"]
 
 [mcp_registration.status]
 args = ["mcp", "get", "{server}", "--json"]
@@ -41,9 +40,8 @@ confirm = { tool_timeout_sec = "/tool_timeout_sec" }
 "#;
 
 const LINES_TABLE: &str = r#"[mcp_registration]
-add = ["mcp", "add", "--scope", "user", "{server}", "{env_args}", "--", "{bridge}"]
+add = ["mcp", "add", "--scope", "user", "{server}", "--", "{bridge}", "--for-instance", "{server}"]
 remove = ["mcp", "remove", "--scope", "user", "{server}"]
-env_arg = ["-e", "{env}"]
 
 [mcp_registration.status]
 args = ["mcp", "get", "{server}"]
@@ -54,9 +52,8 @@ absent = "No MCP server named"
 "#;
 
 const FILE_TABLE: &str = r#"[mcp_registration]
-add = ["mcp", "add", "{server}", "{env_args}", "{bridge}"]
+add = ["mcp", "add", "{server}", "{bridge}", "--for-instance", "{server}"]
 remove = ["mcp", "remove", "{server}"]
-env_arg = ["--env", "{env}"]
 
 [mcp_registration.status]
 file = ".neutral/mcp_config.json"
@@ -69,10 +66,8 @@ convert = ["wsl", "-e", "wslpath", "-u", "{path}"]
 
 [mcp_registration]
 group = "WSL"
-add = ["mcp", "add", "{server}", "{env_args}", "--", "{bridge}"]
+add = ["mcp", "add", "{server}", "--", "{bridge}", "--for-instance", "{server}"]
 remove = ["mcp", "remove", "{server}"]
-env_arg = ["--env", "{env}"]
-env_forward = { name = "WSLENV", separator = ":" }
 files = { read = ["wsl", "-e", "sh", "-c", "[ -e \"$HOME/$1\" ] || exit 3; cat \"$HOME/$1\"", "sh", "{file}"], replace = ["wsl", "-e", "sh", "-c", "cat > \"$HOME/$1\"", "sh", "{file}"], absent_exit = 3 }
 
 [mcp_registration.status]
@@ -87,10 +82,8 @@ convert = ["wsl", "-e", "wslpath", "-u", "{path}"]
 
 [mcp_registration]
 group = "WSL"
-add = ["mcp", "add", "{server}", "{env_args}", "{bridge}"]
+add = ["mcp", "add", "{server}", "{bridge}", "--for-instance", "{server}"]
 remove = ["mcp", "remove", "{server}"]
-env_arg = ["--env", "{env}"]
-env_forward = { name = "WSLENV", separator = ":" }
 files = { read = ["wsl", "-e", "sh", "-c", "[ -e \"$HOME/$1\" ] || exit 3; cat \"$HOME/$1\"", "sh", "{file}"], absent_exit = 3 }
 
 [mcp_registration.status]
@@ -99,9 +92,9 @@ format = "json"
 command = "/mcpServers/{server}/command"
 "#;
 
-/// A table whose CLI has no flag to set an environment variable.
-const NO_ENV_ARG_TABLE: &str = r#"[mcp_registration]
-add = ["mcp", "add", "{server}", "{env_args}", "{bridge}"]
+/// A table that does not tell the bridge which instance's registration it is.
+const NO_FOR_INSTANCE_TABLE: &str = r#"[mcp_registration]
+add = ["mcp", "add", "{server}", "{bridge}"]
 remove = ["mcp", "remove", "{server}"]
 
 [mcp_registration.status]
@@ -142,6 +135,11 @@ fn exited(code: i32, stdout: &str, stderr: &str) -> StatusObservation {
         stdout: stdout.as_bytes().to_vec(),
         stderr: stderr.as_bytes().to_vec(),
     }
+}
+
+/// The arguments [`JSON_TABLE`] registers after the bridge for the default instance.
+fn registered_args() -> serde_json::Value {
+    json!(["--for-instance", "yagura"])
 }
 
 /// A JSON status document as the host CLI prints it for a registered server.
@@ -212,26 +210,19 @@ fn assert_unknown_with_a_fixed_reason(derived: &DerivedStatus, leaked: &[&str], 
 }
 
 // ---------------------------------------------------------------------
-// The name and environment an instance registers under
+// The name an instance registers under
 // ---------------------------------------------------------------------
 
 #[test]
-fn the_default_instance_registers_as_yagura_with_no_environment() {
-    let target = default_target();
-    assert_eq!(target.server(), "yagura");
-    assert!(target.env().is_empty());
+fn the_default_instance_registers_as_yagura() {
+    assert_eq!(default_target().server(), "yagura");
 }
 
 #[test]
-fn a_named_instance_registers_under_its_own_name_and_carries_it_in_the_environment() {
+fn a_named_instance_registers_under_its_own_name() {
     // A shared name would overwrite the user's own registration and reach the
     // default daemon.
-    let target = dev_target();
-    assert_eq!(target.server(), "yagura-dev");
-    assert_eq!(
-        target.env(),
-        &[("YAGURA_INSTANCE".to_string(), "dev".to_string())][..]
-    );
+    assert_eq!(dev_target().server(), "yagura-dev");
 }
 
 // ---------------------------------------------------------------------
@@ -239,91 +230,113 @@ fn a_named_instance_registers_under_its_own_name_and_carries_it_in_the_environme
 // ---------------------------------------------------------------------
 
 #[test]
-fn env_args_vanishes_as_a_whole_element_when_there_is_no_environment() {
-    let spec = spec_of(JSON_TABLE);
-    let argv: Vec<String> = spec
-        .render_add(&default_target(), BRIDGE)
-        .expect("default instance");
-    assert_eq!(argv, strings(&["mcp", "add", "yagura", "--", BRIDGE]));
+fn the_bridge_is_told_its_server_and_no_environment_rides_on_the_command() {
+    // The window's own variables reach the bridge; a pinned instance would
+    // name this instance in another instance's window.
+    let cases = [
+        (
+            JSON_TABLE,
+            BRIDGE,
+            &[
+                "mcp",
+                "add",
+                "{server}",
+                "--",
+                "{bridge}",
+                "--for-instance",
+                "{server}",
+            ][..],
+        ),
+        (
+            LINES_TABLE,
+            BRIDGE,
+            &[
+                "mcp",
+                "add",
+                "--scope",
+                "user",
+                "{server}",
+                "--",
+                "{bridge}",
+                "--for-instance",
+                "{server}",
+            ][..],
+        ),
+        (
+            FOREIGN_TABLE,
+            PROBED_BRIDGE,
+            &[
+                "mcp",
+                "add",
+                "{server}",
+                "--",
+                "{bridge}",
+                "--for-instance",
+                "{server}",
+            ][..],
+        ),
+    ];
+    for (table, bridge, template) in cases {
+        let spec = spec_of(table);
+        for target in [default_target(), dev_target()] {
+            let argv = spec
+                .render_add(&target, bridge)
+                .unwrap_or_else(|err| panic!("{} must render add: {err}", target.server()));
+            let expected: Vec<String> = template
+                .iter()
+                .map(|element| match *element {
+                    "{server}" => target.server().to_string(),
+                    "{bridge}" => bridge.to_string(),
+                    other => other.to_string(),
+                })
+                .collect();
+            assert_eq!(argv, expected, "{}", target.server());
+        }
+    }
 }
 
 #[test]
-fn env_args_expands_env_arg_once_per_variable() {
-    let spec = spec_of(JSON_TABLE);
-    let argv: Vec<String> = spec.render_add(&dev_target(), BRIDGE).expect("dev");
-    assert_eq!(
-        argv,
-        strings(&[
-            "mcp",
-            "add",
-            "yagura-dev",
-            "--env",
-            "YAGURA_INSTANCE=dev",
-            "--",
-            BRIDGE
-        ])
-    );
-
-    let lines = spec_of(LINES_TABLE);
-    let argv: Vec<String> = lines.render_add(&dev_target(), BRIDGE).expect("dev");
-    assert_eq!(
-        argv,
-        strings(&[
-            "mcp",
-            "add",
-            "--scope",
-            "user",
-            "yagura-dev",
-            "-e",
-            "YAGURA_INSTANCE=dev",
-            "--",
-            BRIDGE
-        ])
-    );
-}
-
-#[test]
-fn env_forward_adds_the_variable_names_only_for_a_named_instance() {
-    // Without the names listed, the other environment does not hand the
-    // variable to the bridge it starts.
-    let spec = spec_of(FOREIGN_TABLE);
-    let named: Vec<String> = spec.render_add(&dev_target(), PROBED_BRIDGE).expect("dev");
-    assert_eq!(
-        named,
-        strings(&[
-            "mcp",
-            "add",
-            "yagura-dev",
-            "--env",
-            "YAGURA_INSTANCE=dev",
-            "--env",
-            "WSLENV=YAGURA_INSTANCE",
-            "--",
-            PROBED_BRIDGE
-        ])
-    );
-    let default: Vec<String> = spec
-        .render_add(&default_target(), PROBED_BRIDGE)
-        .expect("default instance");
-    assert_eq!(
-        default,
-        strings(&["mcp", "add", "yagura", "--", PROBED_BRIDGE])
-    );
-}
-
-#[test]
-fn a_named_instance_cannot_be_carried_by_a_table_without_env_arg() {
-    let spec = spec_of(NO_ENV_ARG_TABLE);
-    let result = spec.render_add(&dev_target(), BRIDGE);
-    assert!(
-        matches!(result, Err(RenderError::InstanceNotCarried)),
-        "registering a named instance without its variable would reach the default daemon, \
-         got {result:?}"
-    );
-    let default: Vec<String> = spec
-        .render_add(&default_target(), BRIDGE)
-        .expect("the default instance needs no variable");
-    assert_eq!(default, strings(&["mcp", "add", "yagura", BRIDGE]));
+fn a_registration_that_does_not_tell_the_bridge_its_server_is_refused() {
+    // Without `--for-instance {server}` after the bridge, a bridge started in
+    // another instance's window cannot tell that the registration is not that
+    // window's.
+    let tables = [
+        NO_FOR_INSTANCE_TABLE.to_string(),
+        NO_FOR_INSTANCE_TABLE.replace(
+            r#""{bridge}"]"#,
+            r#""{bridge}", "--for-instance", "yagura"]"#,
+        ),
+        NO_FOR_INSTANCE_TABLE.replace(
+            r#""{bridge}"]"#,
+            r#""{bridge}", "{server}", "--for-instance"]"#,
+        ),
+        NO_FOR_INSTANCE_TABLE.replace(
+            r#""{bridge}"]"#,
+            r#""{bridge}", "--for-instance", "x", "{server}"]"#,
+        ),
+        NO_FOR_INSTANCE_TABLE.replace(
+            r#""{server}", "{bridge}"]"#,
+            r#""--for-instance", "{server}", "{bridge}"]"#,
+        ),
+    ];
+    for table in &tables {
+        // The profile still loads, so its windows still open.
+        let spec = spec_of(table);
+        let result = spec.render_add(&dev_target(), BRIDGE);
+        assert!(
+            matches!(result, Err(RenderError::InstanceNotCarried)),
+            "a named registration whose bridge is not told its server must be refused, got {result:?}
+{table}"
+        );
+        // The default instance's bridge, inheriting a named window's
+        // YAGURA_INSTANCE, would otherwise serve beside that window's own.
+        let result = spec.render_add(&default_target(), BRIDGE);
+        assert!(
+            matches!(result, Err(RenderError::InstanceNotCarried)),
+            "a default registration whose bridge is not told its server must be refused, got {result:?}
+{table}"
+        );
+    }
 }
 
 #[test]
@@ -362,7 +375,11 @@ fn remove_and_the_probe_render_their_placeholders() {
 fn a_matching_json_status_is_registered() {
     let derived = derive(
         JSON_TABLE,
-        &exited(0, &json_status(BRIDGE, json!([]), json!(86400.0)), ""),
+        &exited(
+            0,
+            &json_status(BRIDGE, registered_args(), json!(86400.0)),
+            "",
+        ),
         BRIDGE,
         Platform::Windows,
     );
@@ -376,7 +393,7 @@ fn a_different_bridge_differs_in_command_and_leftover_args_in_the_arguments() {
         JSON_TABLE,
         &exited(
             0,
-            &json_status(r"D:\old\yagura-mcp.exe", json!([]), json!(86400.0)),
+            &json_status(r"D:\old\yagura-mcp.exe", registered_args(), json!(86400.0)),
             "",
         ),
         BRIDGE,
@@ -410,7 +427,7 @@ fn a_confirm_value_that_is_off_or_missing_differs_in_that_key() {
     for timeout in [json!(60.0), json!(null)] {
         let derived = derive(
             JSON_TABLE,
-            &exited(0, &json_status(BRIDGE, json!([]), timeout), ""),
+            &exited(0, &json_status(BRIDGE, registered_args(), timeout), ""),
             BRIDGE,
             Platform::Windows,
         );
@@ -425,7 +442,7 @@ fn every_differing_part_is_named() {
         JSON_TABLE,
         &exited(
             0,
-            &json_status(r"D:\old\yagura-mcp.exe", json!([]), json!(60)),
+            &json_status(r"D:\old\yagura-mcp.exe", registered_args(), json!(60)),
             "",
         ),
         BRIDGE,
@@ -440,7 +457,11 @@ fn every_differing_part_is_named() {
 fn an_integer_confirm_value_matches_a_float_reported_by_the_cli() {
     let derived = derive(
         JSON_TABLE,
-        &exited(0, &json_status(BRIDGE, json!([]), json!(86400.0)), ""),
+        &exited(
+            0,
+            &json_status(BRIDGE, registered_args(), json!(86400.0)),
+            "",
+        ),
         BRIDGE,
         Platform::Windows,
     );
@@ -476,8 +497,8 @@ fn a_matching_lines_status_is_registered() {
 /// registration does.
 fn json_table_naming_the_profile() -> String {
     JSON_TABLE.replace(
-        r#""--", "{bridge}"]"#,
-        r#""--", "{bridge}", "--profile", "neutral-cli"]"#,
+        r#""--", "{bridge}", "#,
+        r#""--", "{bridge}", "--profile", "neutral-cli", "#,
     )
 }
 
@@ -486,8 +507,8 @@ fn json_table_naming_the_profile() -> String {
 fn lines_table_with(args: &str) -> String {
     LINES_TABLE
         .replace(
-            r#""--", "{bridge}"]"#,
-            &format!(r#""--", "{{bridge}}", {args}]"#),
+            r#""--", "{bridge}", "#,
+            &format!(r#""--", "{{bridge}}", {args}, "#),
         )
         .replace(
             "command = \"Command:\"\n",
@@ -507,20 +528,36 @@ fn registered_arguments_are_compared_with_the_ones_add_renders_element_by_elemen
         )
     };
 
-    let same = status(BRIDGE, json!(["--profile", "neutral-cli"]));
+    let same = status(
+        BRIDGE,
+        json!(["--profile", "neutral-cli", "--for-instance", "yagura"]),
+    );
     assert_state(&same, RegistrationState::Registered, "the same arguments");
     assert!(same.differs_in.is_empty(), "{same:?}");
 
     for (context, args) in [
         ("an older registration without them", json!([])),
-        ("another profile", json!(["--profile", "other-cli"])),
+        (
+            "a registration that does not name its server",
+            json!(["--profile", "neutral-cli"]),
+        ),
+        (
+            "another profile",
+            json!(["--profile", "other-cli", "--for-instance", "yagura"]),
+        ),
         (
             "one more argument",
-            json!(["--profile", "neutral-cli", "--x"]),
+            json!([
+                "--profile",
+                "neutral-cli",
+                "--for-instance",
+                "yagura",
+                "--x"
+            ]),
         ),
         (
             "the same elements in another order",
-            json!(["neutral-cli", "--profile"]),
+            json!(["neutral-cli", "--profile", "--for-instance", "yagura"]),
         ),
     ] {
         assert_differs_in_the_arguments_only(&status(BRIDGE, args), context);
@@ -528,7 +565,7 @@ fn registered_arguments_are_compared_with_the_ones_add_renders_element_by_elemen
 
     let moved = status(
         r"D:\old\yagura-mcp.exe",
-        json!(["--profile", "neutral-cli"]),
+        json!(["--profile", "neutral-cli", "--for-instance", "yagura"]),
     );
     assert_state(&moved, RegistrationState::Differs, "another bridge");
     assert_eq!(moved.differs_in, strings(&["command"]));
@@ -538,8 +575,8 @@ fn registered_arguments_are_compared_with_the_ones_add_renders_element_by_elemen
 fn a_bridge_rendered_into_the_arguments_is_compared_as_a_path() {
     // The CLI is registered to run a shell that runs the bridge.
     let table = JSON_TABLE.replace(
-        r#""--", "{bridge}"]"#,
-        r#""--", "bash", "-c", "exec \"$0\" \"$@\"", "{bridge}", "--profile", "neutral-cli"]"#,
+        r#""--", "{bridge}", "#,
+        r#""--", "bash", "-c", "exec \"$0\" \"$@\"", "{bridge}", "--profile", "neutral-cli", "#,
     );
     let status = |args: serde_json::Value| {
         derive(
@@ -556,7 +593,9 @@ fn a_bridge_rendered_into_the_arguments_is_compared_as_a_path() {
         script,
         "c:/tools/YAGURA/yagura-mcp.exe",
         "--profile",
-        "neutral-cli"
+        "neutral-cli",
+        "--for-instance",
+        "yagura"
     ]));
     assert_state(
         &same,
@@ -569,7 +608,9 @@ fn a_bridge_rendered_into_the_arguments_is_compared_as_a_path() {
         script,
         r"D:\old\yagura-mcp.exe",
         "--profile",
-        "neutral-cli"
+        "neutral-cli",
+        "--for-instance",
+        "yagura"
     ]));
     assert_state(
         &moved,
@@ -600,14 +641,24 @@ fn a_lines_status_compares_the_arguments_line_with_the_rendered_arguments_joined
     };
 
     assert_state(
-        &status("--profile neutral-cli"),
+        &status("--profile neutral-cli --for-instance yagura"),
         RegistrationState::Registered,
         "the same arguments",
     );
     for (context, args) in [
         ("an older registration without them", ""),
-        ("another profile", "--profile other-cli"),
-        ("one more argument", "--profile neutral-cli --x"),
+        (
+            "a registration that does not name its server",
+            "--profile neutral-cli",
+        ),
+        (
+            "another profile",
+            "--profile other-cli --for-instance yagura",
+        ),
+        (
+            "one more argument",
+            "--profile neutral-cli --for-instance yagura --x",
+        ),
     ] {
         assert_differs_in_the_arguments_only(&status(args), context);
     }
@@ -979,7 +1030,11 @@ fn the_read_tool_s_absent_exit_is_not_registered_and_other_failures_keep_their_r
 fn a_windows_host_path_compares_across_separators_and_case() {
     let observed = exited(
         0,
-        &json_status("c:/tools/YAGURA/Yagura-MCP.exe", json!([]), json!(86400)),
+        &json_status(
+            "c:/tools/YAGURA/Yagura-MCP.exe",
+            registered_args(),
+            json!(86400),
+        ),
         "",
     );
     let windows = derive(JSON_TABLE, &observed, BRIDGE, Platform::Windows);
@@ -1134,8 +1189,8 @@ command = \"/mcpServers/{server}/command\"\n";
 
 /// The bridge entry a command-less registration needs: it names `{bridge}`
 /// and its pointer ends in `{server}`.
-const BRIDGE_ENTRY: &str =
-    "\"/mcpServers/{server}\" = { command = \"{bridge}\", args = [], env = \"{env_refs}\" }\n";
+const BRIDGE_ENTRY: &str = "\"/mcpServers/{server}\" = { command = \"{bridge}\", args = [\"--for-instance\", \
+     \"{server}\"], env = \"{env_refs}\" }\n";
 
 /// A command-less table: `head` goes under `[mcp_registration]`, `elements`
 /// after the status table.
@@ -1192,17 +1247,6 @@ fn add_and_remove_may_both_be_omitted_when_a_bridge_entry_ends_in_the_server() {
         (
             "remove alone",
             commandless("remove = [\"mcp\", \"remove\", \"{server}\"]", &bridge_only),
-        ),
-        (
-            "env_arg without commands",
-            commandless("env_arg = [\"--env\", \"{env}\"]", &bridge_only),
-        ),
-        (
-            "env_forward without commands",
-            commandless(
-                "env_forward = { name = \"WSLENV\", separator = \":\" }",
-                &bridge_only,
-            ),
         ),
         (
             "no entry names the bridge",

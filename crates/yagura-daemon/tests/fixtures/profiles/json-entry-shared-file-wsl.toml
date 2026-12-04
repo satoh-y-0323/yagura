@@ -19,10 +19,8 @@ absent_exit = 3
 
 [mcp_registration]
 group = "WSL"
-add = ["mcp", "add", "{env_args}", "{server}", "--", "{bridge}", "--profile", "json-entry-shared-file-wsl"]
+add = ["mcp", "add", "{server}", "--", "{bridge}", "--for-instance", "{server}", "--profile", "json-entry-shared-file-wsl"]
 remove = ["mcp", "remove", "{server}"]
-env_arg = ["--env={env}"]
-env_forward = { name = "WSLENV", separator = ":" }
 
 [mcp_registration.status]
 file = ".example-cli/mcp.json"

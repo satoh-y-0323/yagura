@@ -620,9 +620,8 @@ config_file = '{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"probe St
 args = ["--settings", "{hooks_config_file}"]
 
 [mcp_registration]
-add = ["mcp", "add", "{server}", "{env_args}", "--", "{bridge}"]
+add = ["mcp", "add", "{server}", "--", "{bridge}", "--for-instance", "{server}"]
 remove = ["mcp", "remove", "{server}"]
-env_arg = ["--env", "{env}"]
 
 [mcp_registration.status]
 args = ["mcp", "get", "{server}"]

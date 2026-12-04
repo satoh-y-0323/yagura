@@ -252,25 +252,38 @@ fn the_registered_hooks_call_the_profiles_hook_door_for_the_instance() {
 }
 
 #[test]
-fn registration_carries_the_instance_blocks_other_instances_and_warns_about_trust() {
+fn registration_names_its_server_to_the_bridge_blocks_other_instances_and_warns_about_trust() {
     for id in IDS {
         let spec = parse_profile(id, &shipped_source(id))
             .unwrap_or_else(|err| panic!("{id} must parse: {err}"))
             .mcp_registration
             .unwrap_or_else(|| panic!("{id} must carry a [mcp_registration] table"));
-        let dev = RegistrationTarget::for_instance(Some("dev"));
-
-        let add = spec.render_add(&dev, "BRIDGE").unwrap();
-        assert_eq!(add[..2], ["mcp", "add"], "{id}: {add:?}");
-        assert!(
-            add.iter().any(|arg| arg == "--env=YAGURA_INSTANCE=dev"),
-            "{id}: the instance must reach the bridge as one --env argument: {add:?}"
-        );
-        assert_eq!(
-            add[add.len() - 5..],
-            ["yagura-dev", "--", "BRIDGE", "--profile", id],
-            "{id}"
-        );
+        for target in [
+            RegistrationTarget::for_instance(None),
+            RegistrationTarget::for_instance(Some("dev")),
+        ] {
+            let server = target.server();
+            let add = spec
+                .render_add(&target, "BRIDGE")
+                .unwrap_or_else(|err| panic!("{id} must render add for {server}: {err}"));
+            assert_eq!(
+                add[..5],
+                ["mcp", "add", server, "--", "BRIDGE"],
+                "{id}: no environment rides on the command: {add:?}"
+            );
+            let bridge_args = &add[5..];
+            assert!(
+                bridge_args
+                    .windows(2)
+                    .any(|pair| pair == ["--for-instance", server]),
+                "{id}: the bridge must be told which instance's registration it is: {add:?}"
+            );
+            assert!(
+                bridge_args.windows(2).any(|pair| pair == ["--profile", id]),
+                "{id}: {add:?}"
+            );
+            assert_eq!(bridge_args.len(), 4, "{id}: {add:?}");
+        }
         assert_eq!(
             spec.list()
                 .expect("a list table")

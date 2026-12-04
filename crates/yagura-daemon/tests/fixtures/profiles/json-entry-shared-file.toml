@@ -11,9 +11,8 @@ max_bytes = 10000
 wake = "none"
 
 [mcp_registration]
-add = ["mcp", "add", "{env_args}", "{server}", "--", "{bridge}", "--profile", "json-entry-shared-file"]
+add = ["mcp", "add", "{server}", "--", "{bridge}", "--for-instance", "{server}", "--profile", "json-entry-shared-file"]
 remove = ["mcp", "remove", "{server}"]
-env_arg = ["--env={env}"]
 
 [mcp_registration.status]
 file = ".example-cli/mcp.json"

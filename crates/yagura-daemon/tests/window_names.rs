@@ -639,9 +639,9 @@ fn foreign_registration_table(group: &str) -> String {
     format!(
         "[host_paths]\nconvert = [\"wsl\", \"-e\", \"wslpath\", \"-u\", \"{{path}}\"]\n\n\
          [mcp_registration]\ngroup = \"{}\"\n\
-         add = [\"mcp\", \"add\", \"{{server}}\", \"{{env_args}}\", \"--\", \"{{bridge}}\"]\n\
-         remove = [\"mcp\", \"remove\", \"{{server}}\"]\n\
-         env_arg = [\"--env\", \"{{env}}\"]\n\n\
+         add = [\"mcp\", \"add\", \"{{server}}\", \"--\", \"{{bridge}}\", \"--for-instance\", \
+         \"{{server}}\"]\n\
+         remove = [\"mcp\", \"remove\", \"{{server}}\"]\n\n\
          [mcp_registration.status]\n\
          args = [\"mcp\", \"get\", \"{{server}}\", \"--json\"]\n\
          format = \"json\"\ncommand = \"/transport/command\"\n",

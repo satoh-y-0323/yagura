@@ -87,10 +87,8 @@ home = ["wsl", "-e", "sh", "-c", 'wslpath -w "$HOME"']
 # the CLI's own output, so no file tool is needed.
 [mcp_registration]
 group = "WSL"
-add = ["mcp", "add", "--timeout", "86400000", "{env_args}", "{server}", "--", "{bridge}", "--profile", "wsl-copilot-cli"]
+add = ["mcp", "add", "--timeout", "86400000", "{server}", "--", "{bridge}", "--for-instance", "{server}", "--profile", "wsl-copilot-cli"]
 remove = ["mcp", "remove", "{server}"]
-env_arg = ["--env={env}"]
-env_forward = { name = "WSLENV", separator = ":" }
 
 [mcp_registration.status]
 args = ["mcp", "get", "{server}", "--json"]

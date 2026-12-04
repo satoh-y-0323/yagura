@@ -2612,10 +2612,9 @@ fn file_tools_profile(host_tools: &str, files: &str) -> String {
          [command]\ndefault = [\"wsl\", \"cli\"]\n\n\
          [host_paths]\nconvert = [\"wsl\", \"-e\", \"wslpath\", \"-u\", \"{{path}}\"]\n{host_tools}\n\
          [mcp_registration]\ngroup = \"WSL\"\n\
-         add = [\"mcp\", \"add\", \"{{server}}\", \"{{env_args}}\", \"{{bridge}}\"]\n\
-         remove = [\"mcp\", \"remove\", \"{{server}}\"]\n\
-         env_arg = [\"--env\", \"{{env}}\"]\n\
-         env_forward = {{ name = \"WSLENV\", separator = \":\" }}\n{files}\n\
+         add = [\"mcp\", \"add\", \"{{server}}\", \"{{bridge}}\", \"--for-instance\", \
+         \"{{server}}\"]\n\
+         remove = [\"mcp\", \"remove\", \"{{server}}\"]\n{files}\n\
          [mcp_registration.status]\nfile = \".neutral/mcp_config.json\"\nformat = \"json\"\n\
          command = \"/mcpServers/{{server}}/command\"\n"
     )

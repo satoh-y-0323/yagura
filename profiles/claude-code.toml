@@ -85,12 +85,10 @@ wake_stream = "stderr"
 wake_exit = 2
 launch_prompt = ["--", "{prompt}"]
 
-# Claude Code reports its own registrations as `Prefix: value` lines and
-# accepts an environment pair per `-e`.
+# Claude Code reports its own registrations as `Prefix: value` lines.
 [mcp_registration]
-add = ["mcp", "add", "--scope", "user", "{env_args}", "{server}", "--", "{bridge}", "--profile", "claude-code"]
+add = ["mcp", "add", "--scope", "user", "{server}", "--", "{bridge}", "--for-instance", "{server}", "--profile", "claude-code"]
 remove = ["mcp", "remove", "--scope", "user", "{server}"]
-env_arg = ["--env={env}"]
 
 [mcp_registration.status]
 args = ["mcp", "get", "{server}"]

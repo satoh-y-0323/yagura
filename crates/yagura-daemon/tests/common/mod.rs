@@ -2696,9 +2696,8 @@ pub fn mcp_cli_stub_profile_source(display_name: &str, fixture: &McpCliStubFixtu
     );
     source.push_str(
         "[mcp_registration]\n\
-         add = [\"mcp\", \"add\", \"{server}\", \"{env_args}\", \"--\", \"{bridge}\"]\n\
-         remove = [\"mcp\", \"remove\", \"{server}\"]\n\
-         env_arg = [\"--env\", \"{env}\"]\n\n\
+         add = [\"mcp\", \"add\", \"{server}\", \"--\", \"{bridge}\", \"--for-instance\", \"{server}\"]\n\
+         remove = [\"mcp\", \"remove\", \"{server}\"]\n\n\
          [mcp_registration.status]\n\
          args = [\"mcp\", \"get\", \"{server}\", \"--json\"]\n\
          format = \"json\"\n\

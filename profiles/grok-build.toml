@@ -72,9 +72,8 @@ launch_context = ["--rules", "{context}"]
 launch_prompt = ["--", "{prompt}"]
 
 [mcp_registration]
-add = ["mcp", "add", "{env_args}", "{server}", "--", "{bridge}", "--profile", "grok-build"]
+add = ["mcp", "add", "{server}", "--", "{bridge}", "--for-instance", "{server}", "--profile", "grok-build"]
 remove = ["mcp", "remove", "{server}"]
-env_arg = ["--env={env}"]
 notice = "While this is registered, Grok Build asks whether to trust every folder it starts in outside your home directory, including sessions you start yourself. Answering yes also lets that folder's own hooks, MCP servers and instructions run."
 
 [mcp_registration.status]

@@ -134,9 +134,8 @@ fn state_env(layout: &Layout) -> (&'static str, String) {
 /// A host row whose status is read in the line form (`Command:` / `Scope:`),
 /// with no settings-file edit.
 const LINES_TABLE: &str = "[mcp_registration]\n\
-add = [\"mcp\", \"add\", \"{server}\", \"{env_args}\", \"--\", \"{bridge}\"]\n\
+add = [\"mcp\", \"add\", \"{server}\", \"--\", \"{bridge}\", \"--for-instance\", \"{server}\"]\n\
 remove = [\"mcp\", \"remove\", \"{server}\"]\n\
-env_arg = [\"--env\", \"{env}\"]\n\
 \n\
 [mcp_registration.status]\n\
 args = [\"mcp\", \"get\", \"{server}\"]\n\
@@ -144,9 +143,9 @@ format = \"lines\"\n\
 command = \"Command:\"\n\
 absent = \"No MCP server named\"\n";
 
-/// [`LINES_TABLE`] with no `env_arg`: a table that cannot carry a named
-/// instance's environment.
-const NO_ENV_ARG_TABLE: &str = "[mcp_registration]\n\
+/// [`LINES_TABLE`] whose bridge is not told which instance's registration it
+/// is: a table that cannot carry a named instance.
+const NO_FOR_INSTANCE_TABLE: &str = "[mcp_registration]\n\
 add = [\"mcp\", \"add\", \"{server}\", \"--\", \"{bridge}\"]\n\
 remove = [\"mcp\", \"remove\", \"{server}\"]\n\
 \n\
@@ -212,10 +211,15 @@ fn lines_profile(layout: &Layout, display_name: &str, extra_env: &[(&str, &str)]
     mcp_cli_stub_profile_with_table(display_name, "", LINES_TABLE, &env)
 }
 
-/// [`NO_ENV_ARG_TABLE`] with the fixture wired in.
-fn no_env_arg_profile(layout: &Layout, display_name: &str) -> String {
+/// [`NO_FOR_INSTANCE_TABLE`] with the fixture wired in.
+fn no_for_instance_profile(layout: &Layout, display_name: &str) -> String {
     let (key, value) = state_env(layout);
-    mcp_cli_stub_profile_with_table(display_name, "", NO_ENV_ARG_TABLE, &[(key, value.as_str())])
+    mcp_cli_stub_profile_with_table(
+        display_name,
+        "",
+        NO_FOR_INSTANCE_TABLE,
+        &[(key, value.as_str())],
+    )
 }
 
 /// A profile with a registration table but no `[command]` this test writes
@@ -239,9 +243,9 @@ fn wsl_files_toml_set_table(home: &str, toml_set_file: &str) -> String {
          \n\
          [mcp_registration]\n\
          group = \"WSL\"\n\
-         add = [\"mcp\", \"add\", \"{{server}}\", \"{{env_args}}\", \"--\", \"{{bridge}}\"]\n\
+         add = [\"mcp\", \"add\", \"{{server}}\", \"--\", \"{{bridge}}\", \"--for-instance\", \
+         \"{{server}}\"]\n\
          remove = [\"mcp\", \"remove\", \"{{server}}\"]\n\
-         env_arg = [\"--env\", \"{{env}}\"]\n\
          files = {{ read = [{stub}, \"file-read\", '{home}/{{file}}'], replace = [{stub}, \
          \"file-replace\", '{home}/{{file}}'], absent_exit = 3 }}\n\
          \n\
@@ -420,7 +424,9 @@ async fn register_runs_one_step_and_reaches_registered() {
             "add",
             "yagura",
             "--",
-            bridge.as_str()
+            bridge.as_str(),
+            "--for-instance",
+            "yagura"
         ]]
     );
     assert_eq!(result.steps[0].exit_code, Some(0));
@@ -439,7 +445,7 @@ async fn register_runs_one_step_and_reaches_registered() {
 }
 
 #[tokio::test]
-async fn register_for_a_named_instance_carries_its_environment_in_that_one_step() {
+async fn register_for_a_named_instance_names_it_to_the_bridge_in_that_one_step() {
     let layout = Layout::new("mcpreg-run-x1-instance");
     let stub = stub_str();
     let bridge = layout.bridge_str();
@@ -465,10 +471,10 @@ async fn register_for_a_named_instance_carries_its_environment_in_that_one_step(
             "mcp",
             "add",
             "yagura-dev",
-            "--env",
-            "YAGURA_INSTANCE=dev",
             "--",
-            bridge.as_str()
+            bridge.as_str(),
+            "--for-instance",
+            "yagura-dev"
         ]]
     );
     assert_eq!(result.status.state, McpRegistrationState::Registered);
@@ -744,7 +750,16 @@ async fn update_removes_then_adds_and_reaches_registered() {
         step_argvs(&result.steps),
         vec![
             vec![stub.as_str(), "mcp", "remove", "yagura"],
-            vec![stub.as_str(), "mcp", "add", "yagura", "--", bridge.as_str()],
+            vec![
+                stub.as_str(),
+                "mcp",
+                "add",
+                "yagura",
+                "--",
+                bridge.as_str(),
+                "--for-instance",
+                "yagura"
+            ],
         ]
     );
     assert!(result.steps.iter().all(|step| step.exit_code == Some(0)));
@@ -850,7 +865,16 @@ fn foreign_register_steps<'a>(
 ) -> Vec<Vec<&'a str>> {
     vec![
         vec![stub, "probe", bridge],
-        vec![stub, "mcp", "add", "yagura", "--", probed],
+        vec![
+            stub,
+            "mcp",
+            "add",
+            "yagura",
+            "--",
+            probed,
+            "--for-instance",
+            "yagura",
+        ],
         vec![stub, "file-read", file_path],
         vec![stub, "file-replace", file_path],
     ]
@@ -997,7 +1021,16 @@ async fn a_foreign_row_edits_its_settings_file_through_its_own_read_and_replace_
         step_argvs(&result.steps),
         vec![
             vec![stub.as_str(), "probe", bridge.as_str()],
-            vec![stub.as_str(), "mcp", "add", "yagura", "--", probed.as_str()],
+            vec![
+                stub.as_str(),
+                "mcp",
+                "add",
+                "yagura",
+                "--",
+                probed.as_str(),
+                "--for-instance",
+                "yagura"
+            ],
             read_argv,
             replace_argv,
         ]
@@ -1066,7 +1099,7 @@ async fn a_foreign_row_fails_the_same_way_a_host_row_does_when_its_table_is_neve
 }
 
 // =============================================================================
-// A row with no `env_arg` cannot carry a named instance's environment;
+// A row whose bridge is not told its server cannot carry a named instance;
 // Register / Update fail before running any step, but Remove still runs.
 // =============================================================================
 
@@ -1078,7 +1111,7 @@ async fn a_row_that_cannot_carry_the_instance_fails_register_and_update_before_a
     write_profile(
         &layout.profiles_dir,
         "india",
-        &no_env_arg_profile(&layout, "India"),
+        &no_for_instance_profile(&layout, "India"),
     );
     let config = DaemonConfig {
         instance_id: Some("dev".to_string()),
@@ -1094,12 +1127,10 @@ async fn a_row_that_cannot_carry_the_instance_fails_register_and_update_before_a
         "no step runs before the instance-carrying check fails: {:?}",
         register_result.steps
     );
-    assert!(
-        register_result
-            .error
-            .as_deref()
-            .expect("register fails")
-            .contains("cannot carry the instance name")
+    assert_eq!(
+        register_result.error,
+        Some(RenderError::InstanceNotCarried.to_string()),
+        "the profile loaded, and its registration is what was refused"
     );
 
     let (_, update_result) =
@@ -1593,8 +1624,8 @@ async fn register_refuses_a_metacharacter_argument_for_a_cmd_shim_before_anythin
             &[("PATH", child_path.as_str())],
         ),
     );
-    // `{server}` and `{env}` carry the instance id into every command the
-    // row runs (add, remove and the status read).
+    // `{server}` carries the instance id into every command the row runs
+    // (add, remove and the status read).
     let config = DaemonConfig {
         instance_id: Some("a&b".to_string()),
         program_lookup: shim_lookup(&bin),
@@ -1654,7 +1685,8 @@ command = \"/mcpServers/{server}/command\"\n\
 file = \".neutral/settings.json\"\n\
 claim = \"/managed_hooks_path\"\n\
 [mcp_registration.json_entry.entries]\n\
-\"/mcpServers/{server}\" = { command = \"{bridge}\", args = [], env = \"{env_refs}\" }\n\
+\"/mcpServers/{server}\" = { command = \"{bridge}\", args = [\"--for-instance\", \"{server}\"], \
+env = \"{env_refs}\" }\n\
 \"/managed_hooks_path\" = \"managed-hooks.json\"\n\
 \n\
 [[mcp_registration.json_entry]]\n\
@@ -1684,17 +1716,16 @@ fn read_home_json(layout: &Layout, file: &str) -> Value {
     serde_json::from_str(&text).unwrap_or_else(|err| panic!("{file} is JSON ({err}): {text}"))
 }
 
-/// What `{env_refs}` writes for an instance: the window's identity as a
-/// reference that is empty outside a window, and the `dev` instance by value.
-fn env_refs(named: bool) -> Value {
-    let mut refs = json!({
+/// What `{env_refs}` writes for every instance: each variable a window passes
+/// to the bridge, as a reference that is empty outside a window. No instance
+/// is written by value, so another instance's window names its own.
+fn env_refs() -> Value {
+    json!({
         "YAGURA_WINDOW_ID": "${YAGURA_WINDOW_ID:-}",
         "YAGURA_STATUS_TOKEN": "${YAGURA_STATUS_TOKEN:-}",
-    });
-    if named {
-        refs["YAGURA_INSTANCE"] = json!("dev");
-    }
-    refs
+        "YAGURA_WINDOW_SERVER": "${YAGURA_WINDOW_SERVER:-}",
+        "YAGURA_INSTANCE": "${YAGURA_INSTANCE:-}",
+    })
 }
 
 fn assert_ran_no_command(result: &RunResult, context: &str) {
@@ -1743,7 +1774,11 @@ async fn register_without_commands_writes_every_entry_with_the_set_for_its_os() 
         let settings = read_home_json(&layout, SETTINGS_FILE);
         assert_eq!(
             settings.pointer("/mcpServers/yagura"),
-            Some(&json!({ "command": bridge, "args": [], "env": env_refs(false) })),
+            Some(&json!({
+                "command": bridge,
+                "args": ["--for-instance", "yagura"],
+                "env": env_refs()
+            })),
             "{os:?}: {settings}"
         );
         assert_eq!(settings.pointer(CLAIM), Some(&json!(OWN_CLAIM_VALUE)));
@@ -1766,7 +1801,8 @@ async fn a_single_json_entry_table_writes_what_a_one_element_array_writes() {
             "[mcp_registration.status]\nfile = \"{file}\"\nformat = \"json\"\n\
              command = \"/{{server}}/command\"\n\n{header}\nfile = \"{file}\"\n\
              [mcp_registration.json_entry.entries]\n\
-             \"{{server}}\" = {{ command = \"{{bridge}}\", env = \"{{env_refs}}\" }}\n"
+             \"{{server}}\" = {{ command = \"{{bridge}}\", args = [\"--for-instance\", \
+             \"{{server}}\"], env = \"{{env_refs}}\" }}\n"
         )
     };
     let single_file = ".neutral/single.json";
@@ -1817,12 +1853,16 @@ async fn a_single_json_entry_table_writes_what_a_one_element_array_writes() {
     // A key without a leading `/` names a top-level entry.
     assert_eq!(
         read_home_json(&layout, single_file).pointer("/yagura"),
-        Some(&json!({ "command": bridge, "env": env_refs(false) }))
+        Some(&json!({
+            "command": bridge,
+            "args": ["--for-instance", "yagura"],
+            "env": env_refs()
+        }))
     );
 }
 
 #[tokio::test]
-async fn a_named_instance_whose_bridge_entry_lacks_env_refs_is_refused_before_any_write() {
+async fn a_named_instance_whose_bridge_entry_is_not_told_its_server_is_refused_before_any_write() {
     let layout = Layout::new("mcpreg-run-cl-no-refs");
     let table = "[mcp_registration.status]\n\
                  file = \".neutral/settings.json\"\n\
@@ -1832,7 +1872,7 @@ async fn a_named_instance_whose_bridge_entry_lacks_env_refs_is_refused_before_an
                  [mcp_registration.json_entry]\n\
                  file = \".neutral/settings.json\"\n\
                  [mcp_registration.json_entry.entries]\n\
-                 \"/mcpServers/{server}\" = { command = \"{bridge}\" }\n";
+                 \"/mcpServers/{server}\" = { command = \"{bridge}\", env = \"{env_refs}\" }\n";
     write_profile(
         &layout.profiles_dir,
         "sierra",
@@ -1951,7 +1991,11 @@ async fn two_instances_keep_the_shared_entries_until_the_last_one_is_removed() {
     let settings = read_home_json(&layout, SETTINGS_FILE);
     assert_eq!(
         settings.pointer("/mcpServers/yagura-dev"),
-        Some(&json!({ "command": bridge, "args": [], "env": env_refs(true) })),
+        Some(&json!({
+            "command": bridge,
+            "args": ["--for-instance", "yagura-dev"],
+            "env": env_refs()
+        })),
         "{settings}"
     );
 

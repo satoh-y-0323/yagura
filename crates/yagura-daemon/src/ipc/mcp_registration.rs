@@ -605,7 +605,7 @@ pub(super) enum Rewrite {
 
 const REASON_CLAIM_HELD: &str = "the claimed entry holds another value";
 const REASON_CLAIM_UNREAD: &str = "the file holding the claim was not read";
-const REASON_TARGET_NOT_CARRIED: &str = "the registration cannot carry this instance";
+const REASON_TARGET_NOT_CARRIED: &str = "the profile's registration does not pass `--for-instance {server}` to the bridge; update the profile first";
 const REASON_NO_WRITE_SLOT: &str = "no slot to write them in";
 const REASON_NOT_WRITTEN: &str = "the entries could not be written";
 const REASON_DOES_NOT_HOLD: &str = "the rewritten entries do not read back as written";
@@ -639,7 +639,7 @@ async fn reconcile_entries(
     let Some(context) = first.context.clone() else {
         return first.ended(Rewrite::Failed(REASON_NOT_WRITTEN));
     };
-    if row.spec.check_target(target).is_err() {
+    if row.spec.check_names_server().is_err() {
         return first.ended(Rewrite::Failed(REASON_TARGET_NOT_CARRIED));
     }
     let Ok(Ok(_slot)) = tokio::time::timeout(config.mcp_listing_timeout, writes.acquire()).await
@@ -1842,12 +1842,12 @@ async fn run_operation(
         action,
         McpRegistrationAction::Register | McpRegistrationAction::Update
     );
-    // Checked before any step runs (a row that cannot carry a named
-    // instance's environment would silently reach the default instance's
-    // daemon), and before anything is written: the claim a registration is
-    // refused over, once for the whole operation.
+    // Checked before any step runs (a bridge not told its server could not
+    // step down in another instance's window), and before anything is
+    // written: the claim a registration is refused over, once for the whole
+    // operation.
     if carries_registration {
-        if let Err(err) = source.spec.check_target(&source.target) {
+        if let Err(err) = source.spec.check_names_server() {
             return (steps, Some(err.to_string()));
         }
         match check_claim(config, source).await {

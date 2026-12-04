@@ -97,9 +97,8 @@ url = "https://learn.chatgpt.com/docs/codex/cli.md"
 # any hand-written key -- including `tool_timeout_sec` -- so it is written
 # back once as a settings-file edit right after add.
 [mcp_registration]
-add = ["mcp", "add", "{env_args}", "{server}", "--", "{bridge}", "--profile", "codex-cli"]
+add = ["mcp", "add", "{server}", "--", "{bridge}", "--for-instance", "{server}", "--profile", "codex-cli"]
 remove = ["mcp", "remove", "{server}"]
-env_arg = ["--env={env}"]
 
 [mcp_registration.status]
 args = ["mcp", "get", "{server}", "--json"]
@@ -109,11 +108,10 @@ args_pointer = "/transport/args"
 absent = "No MCP server named"
 
 # Read for every window this profile opens: the bridge registrations of the
-# other instances are turned off for that window, because the CLI passes the
-# window only the variables its own configuration names, so a registration
-# of another instance would connect it to that instance's daemon as an
-# outside client. `items` points at the array, `name` and `command` at the
-# fields read from each element.
+# other instances are turned off for that window. This is one of two layers:
+# the registration's `env_vars` also hands the window's variables to its
+# bridge, which steps down in another instance's window. `items` points at
+# the array, `name` and `command` at the fields read from each element.
 [mcp_registration.list]
 args = ["mcp", "list", "--json"]
 items = ""
@@ -124,8 +122,8 @@ disable = ["-c", "mcp_servers.{server}.enabled=false"]
 [mcp_registration.toml_set]
 file = ".codex/config.toml"
 table = ["mcp_servers", "{server}"]
-values = { tool_timeout_sec = 86400 }
-confirm = { tool_timeout_sec = "/tool_timeout_sec" }
+values = { tool_timeout_sec = 86400, env_vars = ["YAGURA_WINDOW_SERVER", "YAGURA_INSTANCE", "YAGURA_MCP_BRIDGE"] }
+confirm = { tool_timeout_sec = "/tool_timeout_sec", env_vars = "/transport/env_vars" }
 
 # The trust Codex needs before it runs the `[hooks]` above: one
 # `hooks.state` key per hook, holding the hash Codex itself reports for

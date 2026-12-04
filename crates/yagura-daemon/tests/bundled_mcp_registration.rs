@@ -58,8 +58,6 @@ struct CliForm {
     scope: &'static [&'static str],
     /// Options only `mcp add` takes, after `scope`.
     add_options: &'static [&'static str],
-    /// The flag that carries one `NAME=value` environment pair.
-    env_flag: &'static str,
     /// How the CLI reports a registration's state.
     status: StatusForm,
 }
@@ -90,14 +88,12 @@ impl StatusForm {
 const CLAUDE_FORM: CliForm = CliForm {
     scope: &["--scope", "user"],
     add_options: &[],
-    env_flag: "--env",
     status: StatusForm::Lines,
 };
 
 const CODEX_FORM: CliForm = CliForm {
     scope: &[],
     add_options: &[],
-    env_flag: "--env",
     status: StatusForm::JsonCommandWithTomlSet,
 };
 
@@ -105,14 +101,12 @@ const COPILOT_FORM: CliForm = CliForm {
     scope: &[],
     // Copilot's own 180-second default would end a call before the daemon's deadlines do.
     add_options: &["--timeout", "86400000"],
-    env_flag: "--env",
     status: StatusForm::JsonCommand,
 };
 
 const GROK_FORM: CliForm = CliForm {
     scope: &[],
     add_options: &[],
-    env_flag: "--env",
     status: StatusForm::JsonListWithTomlSet,
 };
 
@@ -323,11 +317,6 @@ fn host_rows_have_no_group_no_probe_and_no_file_tools() {
             "{id} reads host settings files directly, not through a tool"
         );
         assert_eq!(spec.render_file_replace(CODEX_SETTINGS_FILE), None);
-        let raw = raw_registration_table(id);
-        assert!(
-            !raw.contains_key("env_forward"),
-            "{id}'s bridge runs in the same environment as the CLI, so nothing needs forwarding"
-        );
         assert_eq!(
             spec.toml_set().is_some(),
             form.status.edits_toml(),
@@ -337,7 +326,7 @@ fn host_rows_have_no_group_no_probe_and_no_file_tools() {
 }
 
 #[test]
-fn wsl_rows_carry_the_group_the_path_probe_the_env_forward_and_the_read_tool() {
+fn wsl_rows_carry_the_group_the_path_probe_and_the_read_tool() {
     let mut with_file_tools = Vec::new();
     for (id, form, is_wsl) in SHIPPED_ROWS {
         if !*is_wsl {
@@ -353,22 +342,6 @@ fn wsl_rows_carry_the_group_the_path_probe_the_env_forward_and_the_read_tool() {
             spec.render_probe(HOST_BRIDGE),
             Some(strings(&["wsl", "-e", "wslpath", "-u", HOST_BRIDGE])),
             "{id} must convert the bridge path with WSL's own tool, not a daemon-side imitation"
-        );
-
-        let raw = raw_registration_table(id);
-        let forward = match raw.get("env_forward") {
-            Some(toml::Value::Table(forward)) => forward.clone(),
-            other => panic!("{id} must carry env_forward, got {other:?}"),
-        };
-        assert_eq!(
-            forward.get("name").and_then(toml::Value::as_str),
-            Some("WSLENV"),
-            "{id}: a variable reaches a Windows program started from WSL only when WSLENV names it"
-        );
-        assert_eq!(
-            forward.get("separator").and_then(toml::Value::as_str),
-            Some(":"),
-            "{id}: WSLENV separates names with a colon"
         );
 
         // A row that reads no file of its own has no use for the file tools.
@@ -457,24 +430,14 @@ fn wsl_file_tools_run_inside_wsl_and_take_the_file_as_one_positional_argument() 
 // a named one.
 // =============================================================================
 
-/// The canonical `add` for `form`: `mcp add [scope] [--env=pair ...] <server>
-/// -- [wrapper ...] <bridge> --profile <id>`, the wrapper being the profile's
-/// own ([`server_wrapper`]). Every flag precedes the name, as each CLI's usage line has
-/// it, and carries its value in the same argument, since `claude`'s variadic
-/// `-e <value>` would take the name too.
-fn expected_add(
-    form: CliForm,
-    id: &str,
-    server: &str,
-    env_pairs: &[&str],
-    bridge: &str,
-) -> Vec<String> {
+/// The canonical `add` for `form` without the bridge's `--for-instance <server>`:
+/// `mcp add [scope] [options] <server> -- [wrapper ...] <bridge> --profile <id>`, the
+/// wrapper being the profile's own ([`server_wrapper`]). Every flag precedes the name, as
+/// each CLI's usage line has it.
+fn expected_add(form: CliForm, id: &str, server: &str, bridge: &str) -> Vec<String> {
     let mut argv = strings(&["mcp", "add"]);
     argv.extend(strings(form.scope));
     argv.extend(strings(form.add_options));
-    for pair in env_pairs {
-        argv.push(format!("{}={pair}", form.env_flag));
-    }
     argv.push(server.to_string());
     argv.push("--".to_string());
     argv.extend(server_wrapper(id));
@@ -490,51 +453,51 @@ fn expected_remove(form: CliForm, server: &str) -> Vec<String> {
     argv
 }
 
-#[test]
-fn the_default_instance_renders_each_clis_canonical_add_and_remove() {
-    for (id, form, is_wsl) in SHIPPED_ROWS {
-        let spec = shipped_spec(id);
-        let bridge = bridge_for(*is_wsl);
-        let add = spec
-            .render_add(&default_target(), bridge)
-            .unwrap_or_else(|err| panic!("{id} must render add for the default instance: {err}"));
-        assert_eq!(
-            add,
-            expected_add(*form, id, "yagura", &[], bridge),
-            "{id}: the default instance registers as `yagura` with no environment"
-        );
-        assert_eq!(
-            spec.render_remove(&default_target()),
-            expected_remove(*form, "yagura"),
-            "{id}: remove must name the same scope add registered in"
-        );
-    }
+/// `argv` without the one `--for-instance <server>` pair that must follow `bridge`, so
+/// a bridge started in another instance's window can tell the registration is not that
+/// window's.
+fn without_for_instance(argv: &[String], bridge: &str, server: &str, context: &str) -> Vec<String> {
+    let bridge_at = argv
+        .iter()
+        .position(|arg| arg == bridge)
+        .unwrap_or_else(|| panic!("{context}: the bridge is registered: {argv:?}"));
+    let pairs: Vec<usize> = argv
+        .windows(2)
+        .enumerate()
+        .filter(|(_, pair)| pair[0] == "--for-instance" && pair[1] == server)
+        .map(|(at, _)| at)
+        .collect();
+    assert!(
+        pairs.len() == 1 && pairs[0] > bridge_at,
+        "{context}: the bridge must be told `--for-instance {server}` once: {argv:?}"
+    );
+    let mut rest = argv.to_vec();
+    rest.drain(pairs[0]..pairs[0] + 2);
+    rest
 }
 
 #[test]
-fn a_named_instance_carries_its_instance_variable_and_wsl_rows_also_forward_it() {
-    let instance_pair = format!("YAGURA_INSTANCE={INSTANCE}");
-    let server = format!("yagura-{INSTANCE}");
+fn each_instance_renders_each_clis_canonical_add_and_remove() {
     for (id, form, is_wsl) in SHIPPED_ROWS {
         let spec = shipped_spec(id);
         let bridge = bridge_for(*is_wsl);
-        let add = spec
-            .render_add(&named_target(), bridge)
-            .unwrap_or_else(|err| panic!("{id} must be able to carry the instance name: {err}"));
-        let pairs: Vec<&str> = if *is_wsl {
-            vec![instance_pair.as_str(), "WSLENV=YAGURA_INSTANCE"]
-        } else {
-            vec![instance_pair.as_str()]
-        };
-        assert_eq!(
-            add,
-            expected_add(*form, id, &server, &pairs, bridge),
-            "{id}: a named instance must reach its own daemon, not the default one"
-        );
-        assert_eq!(
-            spec.render_remove(&named_target()),
-            expected_remove(*form, &server)
-        );
+        for target in [default_target(), named_target()] {
+            let server = target.server();
+            let add = spec
+                .render_add(&target, bridge)
+                .unwrap_or_else(|err| panic!("{id} must render add for {server}: {err}"));
+            assert_eq!(
+                without_for_instance(&add, bridge, server, id),
+                expected_add(*form, id, server, bridge),
+                "{id}: {server} registers under its own name with no environment, so the \
+                 bridge reads the window's"
+            );
+            assert_eq!(
+                spec.render_remove(&target),
+                expected_remove(*form, server),
+                "{id}: remove must name the same scope add registered in"
+            );
+        }
     }
 }
 
@@ -571,11 +534,12 @@ fn the_settings_file_edit_sets_the_tool_timeout_in_the_servers_own_table() {
         );
         let mut expected = toml::Table::new();
         expected.insert("tool_timeout_sec".to_string(), toml::Value::Integer(86400));
+        expected.insert("env_vars".to_string(), string_array(&codex_env_vars(id)));
         assert_eq!(
             toml_set.values(),
             &expected,
             "{id}: the CLI's own 60-second default would end a call before the daemon's \
-             deadlines do"
+             deadlines do, and the CLI hands its server only the variables named here"
         );
     }
 }
@@ -592,8 +556,41 @@ fn exited(code: i32, stdout: &str, stderr: &str) -> StatusObservation {
     }
 }
 
-/// What `mcp get <server> --json` prints for a server registered for the profile `id`.
-fn json_command_status(id: &str, command: &str, tool_timeout: serde_json::Value) -> String {
+/// The variables a Codex row's registration has the CLI hand its server: what a window
+/// sets for the bridge, and for the WSL row the variable naming what crosses into Windows.
+fn codex_env_vars(id: &str) -> Vec<&'static str> {
+    let mut names = vec![
+        "YAGURA_WINDOW_SERVER",
+        "YAGURA_INSTANCE",
+        "YAGURA_MCP_BRIDGE",
+    ];
+    if id.starts_with("wsl-") {
+        names.push("WSLENV");
+    }
+    names
+}
+
+/// The arguments the shipped row `id` registers after `bridge` for the default instance.
+fn registered_args(id: &str, bridge: &str) -> Vec<String> {
+    let add = shipped_spec(id)
+        .render_add(&default_target(), bridge)
+        .unwrap_or_else(|err| panic!("{id} must render add: {err}"));
+    let at = add
+        .iter()
+        .position(|arg| arg == bridge)
+        .unwrap_or_else(|| panic!("{id}: the bridge is registered: {add:?}"));
+    add[at + 1..].to_vec()
+}
+
+/// What `mcp get <server> --json` prints for a server registered for the profile `id`,
+/// handing the server `env_vars`.
+fn json_command_status(
+    id: &str,
+    command: &str,
+    tool_timeout: serde_json::Value,
+    env_vars: &[&str],
+) -> String {
+    let bridge = bridge_for(id.starts_with("wsl-"));
     json!({
         "name": "yagura",
         "enabled": true,
@@ -601,9 +598,9 @@ fn json_command_status(id: &str, command: &str, tool_timeout: serde_json::Value)
         "transport": {
             "type": "stdio",
             "command": command,
-            "args": ["--profile", id],
+            "args": registered_args(id, bridge),
             "env": null,
-            "env_vars": [],
+            "env_vars": env_vars,
             "cwd": null
         },
         "startup_timeout_sec": null,
@@ -615,9 +612,10 @@ fn json_command_status(id: &str, command: &str, tool_timeout: serde_json::Value)
 /// What `mcp get <server>` prints for a server registered for the profile `id`, line by
 /// line. It exits 0 even when the server cannot be reached.
 fn lines_status(id: &str, scope: &str, command: &str) -> String {
+    let args = registered_args(id, bridge_for(id.starts_with("wsl-"))).join(" ");
     format!(
         "yagura:\n  Scope: {scope}\n  Status: \u{2718} Failed to connect\n  Type: stdio\n  \
-         Command: {command}\n  Args: --profile {id}\n  Environment:\n\nTo remove this server, \
+         Command: {command}\n  Args: {args}\n  Environment:\n\nTo remove this server, \
          run: mcp remove \"yagura\" -s user\n"
     )
 }
@@ -668,7 +666,12 @@ fn the_json_command_form_reads_not_registered_registered_and_differs() {
             RegistrationState::NotRegistered,
         );
 
-        let registered = exited(0, &json_command_status(id, bridge, json!(86400.0)), "");
+        let env_vars = codex_env_vars(id);
+        let registered = exited(
+            0,
+            &json_command_status(id, bridge, json!(86400.0), &env_vars),
+            "",
+        );
         assert_state(
             id,
             "registered, the timeout read back as a float",
@@ -676,12 +679,20 @@ fn the_json_command_form_reads_not_registered_registered_and_differs() {
             RegistrationState::Registered,
         );
 
-        let other_bridge = exited(0, &json_command_status(id, other, json!(86400.0)), "");
+        let other_bridge = exited(
+            0,
+            &json_command_status(id, other, json!(86400.0), &env_vars),
+            "",
+        );
         let derived = derive(id, &other_bridge, bridge);
         assert_state(id, "another bridge", &derived, RegistrationState::Differs);
         assert_eq!(derived.differs_in, strings(&["command"]), "{id}");
 
-        let default_timeout = exited(0, &json_command_status(id, bridge, json!(60.0)), "");
+        let default_timeout = exited(
+            0,
+            &json_command_status(id, bridge, json!(60.0), &env_vars),
+            "",
+        );
         let derived = derive(id, &default_timeout, bridge);
         assert_state(
             id,
@@ -690,6 +701,17 @@ fn the_json_command_form_reads_not_registered_registered_and_differs() {
             RegistrationState::Differs,
         );
         assert_eq!(derived.differs_in, strings(&["tool_timeout_sec"]), "{id}");
+
+        // Without the variables named, the server never sees the window it runs in.
+        let no_env_vars = exited(0, &json_command_status(id, bridge, json!(86400.0), &[]), "");
+        let derived = derive(id, &no_env_vars, bridge);
+        assert_state(
+            id,
+            "no variables handed to the server",
+            &derived,
+            RegistrationState::Differs,
+        );
+        assert_eq!(derived.differs_in, strings(&["env_vars"]), "{id}");
     }
 }
 
@@ -844,20 +866,19 @@ async fn a_placed_profile_without_the_table_is_listed_with_the_shipped_table_and
     let host = row_of(&rows, "codex-cli");
     assert_eq!(host.display_name, "Placed Host Row");
     assert_eq!(host.group, None);
+    let host_add = host.add.as_ref().expect("the host row has an add command");
+    assert_eq!(host_add.program_at, 0);
     assert_eq!(
-        host.add,
-        Some(McpRegistrationCommand {
-            argv: placed_argv(&[
-                "mcp",
-                "add",
-                "yagura",
-                "--",
-                "{bridge}",
-                "--profile",
-                "codex-cli"
-            ]),
-            program_at: 0,
-        }),
+        without_for_instance(&host_add.argv, "{bridge}", "yagura", "codex-cli"),
+        placed_argv(&[
+            "mcp",
+            "add",
+            "yagura",
+            "--",
+            "{bridge}",
+            "--profile",
+            "codex-cli"
+        ]),
         "the shipped table renders after the placed profile's own launch argv"
     );
     assert_eq!(
@@ -872,19 +893,26 @@ async fn a_placed_profile_without_the_table_is_listed_with_the_shipped_table_and
         Some(McpRegistrationTomlSet {
             file: CODEX_SETTINGS_FILE.to_string(),
             table: strings(&["mcp_servers", "yagura"]),
-            values: vec![McpRegistrationTomlValue {
-                key: "tool_timeout_sec".to_string(),
-                value: "86400".to_string(),
-            }],
+            values: vec![
+                McpRegistrationTomlValue {
+                    key: "env_vars".to_string(),
+                    value: string_array(&codex_env_vars("codex-cli")).to_string(),
+                },
+                McpRegistrationTomlValue {
+                    key: "tool_timeout_sec".to_string(),
+                    value: "86400".to_string(),
+                },
+            ],
         })
     );
 
     let wsl = row_of(&rows, "wsl-copilot-cli");
     assert_eq!(wsl.display_name, "Placed Wsl Row");
     assert_eq!(wsl.group.as_deref(), Some("WSL"));
+    let wsl_add = wsl.add.as_ref().expect("the WSL row has an add command");
     assert_eq!(
-        wsl.add.as_ref().map(|add| add.argv.clone()),
-        Some(placed_argv(&[
+        without_for_instance(&wsl_add.argv, "{bridge}", "yagura", "wsl-copilot-cli"),
+        placed_argv(&[
             "mcp",
             "add",
             "--timeout",
@@ -894,7 +922,7 @@ async fn a_placed_profile_without_the_table_is_listed_with_the_shipped_table_and
             "{bridge}",
             "--profile",
             "wsl-copilot-cli"
-        ]))
+        ])
     );
     assert_eq!(wsl.toml_set, None);
 
@@ -1070,6 +1098,28 @@ async fn registering_muse_code_writes_the_bridge_and_window_only_hooks_into_the_
                 .and_then(serde_json::Value::as_str),
             Some(bridge_str.as_str()),
             "{os:?}: {settings}"
+        );
+        let args: Vec<&str> = settings
+            .pointer("/mcpServers/yagura/args")
+            .and_then(serde_json::Value::as_array)
+            .unwrap_or_else(|| panic!("{os:?}: the bridge's arguments: {settings}"))
+            .iter()
+            .map(|arg| arg.as_str().expect("an argument"))
+            .collect();
+        assert!(
+            args.windows(2)
+                .any(|pair| pair == ["--for-instance", "yagura"]),
+            "{os:?}: the bridge is told which instance's registration it is: {args:?}"
+        );
+        assert_eq!(
+            settings.pointer("/mcpServers/yagura/env"),
+            Some(&json!({
+                "YAGURA_WINDOW_ID": "${YAGURA_WINDOW_ID:-}",
+                "YAGURA_STATUS_TOKEN": "${YAGURA_STATUS_TOKEN:-}",
+                "YAGURA_WINDOW_SERVER": "${YAGURA_WINDOW_SERVER:-}",
+                "YAGURA_INSTANCE": "${YAGURA_INSTANCE:-}",
+            })),
+            "{os:?}: every variable is the window's own, none pinned by value: {settings}"
         );
         assert_eq!(
             settings.pointer("/managed_hooks_path"),

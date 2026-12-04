@@ -71,9 +71,8 @@ block = '{"decision":"block","reason":{text}}'
 
 # `copilot mcp get --json` prints one table keyed by the server's name.
 [mcp_registration]
-add = ["mcp", "add", "--timeout", "86400000", "{env_args}", "{server}", "--", "{bridge}", "--profile", "copilot-cli"]
+add = ["mcp", "add", "--timeout", "86400000", "{server}", "--", "{bridge}", "--for-instance", "{server}", "--profile", "copilot-cli"]
 remove = ["mcp", "remove", "{server}"]
-env_arg = ["--env={env}"]
 
 [mcp_registration.status]
 args = ["mcp", "get", "{server}", "--json"]

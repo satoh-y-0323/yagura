@@ -121,6 +121,9 @@ fn registration_config(layout: &Layout, bridge: Option<PathBuf>) -> DaemonConfig
 
 // --- fixture state ------------------------------------------------------------
 
+/// The arguments after the bridge that the default instance's `add` registers.
+const REGISTERED_ARGS: &[&str] = &["--for-instance", "yagura"];
+
 /// Writes the fixture's own registry (`registry.json` in `state_dir`) as if
 /// `mcp add` had registered each `(name, command, args)`.
 fn seed_registry(state_dir: &Path, entries: &[(&str, &str, &[&str])]) {
@@ -172,9 +175,8 @@ fn seed_json_settings(home_dir: &Path, server: &str, command: &str) {
 
 /// A host row whose status is read in the line form (`Command:` / `Scope:`).
 const LINES_TABLE: &str = "[mcp_registration]\n\
-add = [\"mcp\", \"add\", \"{server}\", \"{env_args}\", \"--\", \"{bridge}\"]\n\
+add = [\"mcp\", \"add\", \"{server}\", \"--\", \"{bridge}\", \"--for-instance\", \"{server}\"]\n\
 remove = [\"mcp\", \"remove\", \"{server}\"]\n\
-env_arg = [\"--env\", \"{env}\"]\n\
 \n\
 [mcp_registration.status]\n\
 args = [\"mcp\", \"get\", \"{server}\"]\n\
@@ -188,9 +190,9 @@ absent = \"No MCP server named\"\n";
 fn host_file_table() -> String {
     format!(
         "[mcp_registration]\n\
-         add = [\"mcp\", \"add\", \"{{server}}\", \"{{env_args}}\", \"--\", \"{{bridge}}\"]\n\
+         add = [\"mcp\", \"add\", \"{{server}}\", \"--\", \"{{bridge}}\", \"--for-instance\", \
+         \"{{server}}\"]\n\
          remove = [\"mcp\", \"remove\", \"{{server}}\"]\n\
-         env_arg = [\"--env\", \"{{env}}\"]\n\
          \n\
          [mcp_registration.status]\n\
          file = \"{STUB_JSON_FILE}\"\n\
@@ -200,8 +202,7 @@ fn host_file_table() -> String {
 }
 
 /// A foreign-environment row: the bridge path is turned into that
-/// environment's own path by a probe, and `WSLENV` forwards the instance
-/// variable. Its status is read in the line form.
+/// environment's own path by a probe. Its status is read in the line form.
 fn probed_lines_table() -> String {
     let stub = mcp_cli_stub_toml_literal();
     format!(
@@ -210,10 +211,9 @@ fn probed_lines_table() -> String {
          \n\
          [mcp_registration]\n\
          group = \"WSL\"\n\
-         add = [\"mcp\", \"add\", \"{{server}}\", \"{{env_args}}\", \"--\", \"{{bridge}}\"]\n\
+         add = [\"mcp\", \"add\", \"{{server}}\", \"--\", \"{{bridge}}\", \"--for-instance\", \
+         \"{{server}}\"]\n\
          remove = [\"mcp\", \"remove\", \"{{server}}\"]\n\
-         env_arg = [\"--env\", \"{{env}}\"]\n\
-         env_forward = {{ name = \"WSLENV\", separator = \":\" }}\n\
          \n\
          [mcp_registration.status]\n\
          args = [\"mcp\", \"get\", \"{{server}}\"]\n\
@@ -235,10 +235,10 @@ fn probed_file_table(home: &str) -> String {
          \n\
          [mcp_registration]\n\
          group = \"WSL\"\n\
-         add = [\"mcp\", \"add\", \"{{server}}\", \"{{env_args}}\", \"--\", \"{{bridge}}\"]\n\
+         add = [\"mcp\", \"add\", \"{{server}}\", \"--\", \"{{bridge}}\", \"--for-instance\", \
+         \"{{server}}\"]\n\
          remove = [\"mcp\", \"remove\", \"{{server}}\"]\n\
-         env_arg = [\"--env\", \"{{env}}\"]\n\
-         files = {{ read = [{stub}, \"file-read\", '{home}/{{file}}'], absent_exit = 3 }}\n\
+         files ={{ read = [{stub}, \"file-read\", '{home}/{{file}}'], absent_exit = 3 }}\n\
          \n\
          [mcp_registration.status]\n\
          file = \"{STUB_JSON_FILE}\"\n\
@@ -634,7 +634,19 @@ async fn rows_cover_listed_profiles_with_a_table_in_listing_order_with_full_argv
     assert_eq!(alpha.toml_set, None);
     assert_eq!(
         alpha.add,
-        Some(command(&[&stub, "mcp", "add", "yagura", "--", &bridge], 0)),
+        Some(command(
+            &[
+                &stub,
+                "mcp",
+                "add",
+                "yagura",
+                "--",
+                &bridge,
+                "--for-instance",
+                "yagura"
+            ],
+            0
+        )),
         "a host row's add is rendered with the bridge, after the launch argv"
     );
     assert_eq!(
@@ -661,7 +673,16 @@ async fn rows_cover_listed_profiles_with_a_table_in_listing_order_with_full_argv
     assert_eq!(
         charlie.add,
         Some(command(
-            &[&stub, "mcp", "add", "yagura", "--", "{bridge}"],
+            &[
+                &stub,
+                "mcp",
+                "add",
+                "yagura",
+                "--",
+                "{bridge}",
+                "--for-instance",
+                "yagura"
+            ],
             0
         )),
         "a probed row's bridge is not known before its probe runs, so the listing keeps the \
@@ -681,6 +702,8 @@ async fn rows_cover_listed_profiles_with_a_table_in_listing_order_with_full_argv
                 "yagura",
                 "--",
                 &bridge,
+                "--for-instance",
+                "yagura",
             ],
             2
         )),
@@ -734,7 +757,19 @@ async fn a_row_registered_with_the_same_bridge_is_registered() {
     assert_eq!(status.reason, None);
     assert_eq!(
         status.add,
-        Some(command(&[&stub, "mcp", "add", "yagura", "--", &bridge], 0))
+        Some(command(
+            &[
+                &stub,
+                "mcp",
+                "add",
+                "yagura",
+                "--",
+                &bridge,
+                "--for-instance",
+                "yagura"
+            ],
+            0
+        ))
     );
     assert_eq!(
         status.remove,
@@ -770,7 +805,7 @@ async fn a_row_registered_with_another_bridge_differs_in_its_command() {
 async fn a_settings_value_read_back_as_a_float_compares_by_number_and_a_different_one_differs() {
     let layout = Layout::new("mcpreg-tool-timeout");
     let bridge = layout.bridge_str();
-    seed_registry(&layout.state_dir, &[("yagura", &bridge, &[])]);
+    seed_registry(&layout.state_dir, &[("yagura", &bridge, REGISTERED_ARGS)]);
     let fixture = McpCliStubFixture {
         state_dir: &layout.state_dir,
         toml_table_path: Some(STUB_TOML_FILE),
@@ -818,7 +853,7 @@ async fn owned_entries_differ_under_their_dotted_path_until_the_servers_table_le
                                  'yagura-hook' = { trusted_hash = \"sha256:0\" }\n";
     let layout = Layout::new("mcpreg-owned-entries");
     let bridge = layout.bridge_str();
-    seed_registry(&layout.state_dir, &[("yagura", &bridge, &[])]);
+    seed_registry(&layout.state_dir, &[("yagura", &bridge, REGISTERED_ARGS)]);
     let fixture = McpCliStubFixture {
         state_dir: &layout.state_dir,
         toml_table_path: Some(STUB_TOML_FILE),
@@ -886,7 +921,7 @@ async fn owned_settings_entries_for_another_operating_system_are_not_read_back_o
     );
     let layout = Layout::new("mcpreg-owned-entries-other-os");
     let bridge = layout.bridge_str();
-    seed_registry(&layout.state_dir, &[("yagura", &bridge, &[])]);
+    seed_registry(&layout.state_dir, &[("yagura", &bridge, REGISTERED_ARGS)]);
     let fixture = McpCliStubFixture {
         state_dir: &layout.state_dir,
         toml_table_path: Some(STUB_TOML_FILE),
@@ -1000,7 +1035,7 @@ async fn unreadable_output_is_unknown_with_a_fixed_reason() {
     // The default time limit applies: the child finishes, so only its output decides.
     let layout = Layout::new("mcpreg-unreadable");
     let bridge = layout.bridge_str();
-    seed_registry(&layout.state_dir, &[("yagura", &bridge, &[])]);
+    seed_registry(&layout.state_dir, &[("yagura", &bridge, REGISTERED_ARGS)]);
     let fixture = McpCliStubFixture {
         state_dir: &layout.state_dir,
         toml_table_path: Some(STUB_TOML_FILE),
@@ -1151,7 +1186,19 @@ async fn a_probed_row_compares_against_the_probe_output_exactly_and_pushes_the_p
     assert_eq!(lima.state, McpRegistrationState::Registered, "{lima:?}");
     assert_eq!(
         lima.add,
-        Some(command(&[&stub, "mcp", "add", "yagura", "--", &probed], 0)),
+        Some(command(
+            &[
+                &stub,
+                "mcp",
+                "add",
+                "yagura",
+                "--",
+                &probed,
+                "--for-instance",
+                "yagura"
+            ],
+            0
+        )),
         "the push carries the add argv redrawn with the probe's output"
     );
 
@@ -1425,7 +1472,16 @@ async fn without_a_bridge_rows_are_listed_with_placeholders_and_no_state_is_push
     assert_eq!(
         row_of(&listed.rows, "alpha").add,
         Some(command(
-            &[&stub, "mcp", "add", "yagura", "--", "{bridge}"],
+            &[
+                &stub,
+                "mcp",
+                "add",
+                "yagura",
+                "--",
+                "{bridge}",
+                "--for-instance",
+                "yagura"
+            ],
             0
         ))
     );
@@ -1500,12 +1556,11 @@ async fn without_a_profiles_directory_the_listing_is_unsupported() {
 }
 
 // =============================================================================
-// A named instance registers under its own name and carries its own
-// environment.
+// A named instance registers under its own name and names it to the bridge.
 // =============================================================================
 
 #[tokio::test]
-async fn a_named_instance_renders_its_own_name_and_environment_and_reads_its_own_name() {
+async fn a_named_instance_renders_its_own_name_and_names_it_to_the_bridge_and_reads_its_own_name() {
     let layout = Layout::new("mcpreg-instance");
     let bridge = layout.bridge_str();
     let stub = stub_str();
@@ -1564,10 +1619,10 @@ async fn a_named_instance_renders_its_own_name_and_environment_and_reads_its_own
                 "mcp",
                 "add",
                 "yagura-dev",
-                "--env",
-                "YAGURA_INSTANCE=dev",
                 "--",
                 &bridge,
+                "--for-instance",
+                "yagura-dev",
             ],
             0
         ))
@@ -1584,16 +1639,14 @@ async fn a_named_instance_renders_its_own_name_and_environment_and_reads_its_own
                 "mcp",
                 "add",
                 "yagura-dev",
-                "--env",
-                "YAGURA_INSTANCE=dev",
-                "--env",
-                "WSLENV=YAGURA_INSTANCE",
                 "--",
                 "{bridge}",
+                "--for-instance",
+                "yagura-dev",
             ],
             0
         )),
-        "a row forwarding the environment also carries the forwarded names"
+        "a probed row names its server to the bridge the same way"
     );
 
     assert_eq!(

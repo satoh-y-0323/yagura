@@ -45,33 +45,31 @@ pub enum McpRegistrationError {
 /// Why [`McpRegistrationSpec::render_add`] could not render argv.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum RenderError {
-    /// The target names an instance (its environment is non-empty), but the
-    /// table has no `env_arg` to carry it -- registering would silently
-    /// reach the default instance's daemon instead.
-    #[error("this profile's registration table cannot carry the instance name")]
+    /// The bridge the table registers is not told which instance's
+    /// registration it is (`--for-instance {server}` after the bridge), so a
+    /// bridge started in another instance's window could not step down.
+    #[error(
+        "this profile's registration does not pass `--for-instance {{server}}` to the bridge; update the profile"
+    )]
     InstanceNotCarried,
 }
 
-/// The registration name and environment one instance registers under.
+/// The registration name one instance registers under.
 #[derive(Debug, Clone)]
 pub struct RegistrationTarget {
     server: String,
-    env: Vec<(String, String)>,
 }
 
 impl RegistrationTarget {
     /// The target for `instance_id`: `None` (the default instance) registers
-    /// as `yagura` with no environment; `Some(id)` registers as
-    /// `yagura-<id>` and carries `YAGURA_INSTANCE=<id>` -- so a development
-    /// instance never overwrites, or is overwritten by, the default
-    /// instance's own registration. The name is [`yagura_os::bridge_server_name`].
+    /// as `yagura`, `Some(id)` as `yagura-<id>` -- so a development instance
+    /// never overwrites, or is overwritten by, the default instance's own
+    /// registration. The name is [`yagura_os::bridge_server_name`].
     #[must_use]
     pub fn for_instance(instance_id: Option<&str>) -> Self {
-        let server = yagura_os::bridge_server_name(instance_id);
-        let env = instance_id
-            .map(|id| vec![("YAGURA_INSTANCE".to_string(), id.to_string())])
-            .unwrap_or_default();
-        Self { server, env }
+        Self {
+            server: yagura_os::bridge_server_name(instance_id),
+        }
     }
 
     /// Whether `name` is the bridge of an instance other than the one named
@@ -87,13 +85,6 @@ impl RegistrationTarget {
     #[must_use]
     pub fn server(&self) -> &str {
         &self.server
-    }
-
-    /// The environment variables this instance's bridge needs, in the order
-    /// `render_add` carries them.
-    #[must_use]
-    pub fn env(&self) -> &[(String, String)] {
-        &self.env
     }
 }
 
@@ -138,13 +129,6 @@ struct StatusSpec {
     /// `args`-sourced status only: a substring whose presence in the output
     /// means "not registered".
     absent: Option<String>,
-}
-
-/// A validated `env_forward` table.
-#[derive(Debug, Clone)]
-struct EnvForward {
-    name: String,
-    separator: String,
 }
 
 /// A validated `[mcp_registration.toml_set]` table: an in-place edit made to
@@ -329,8 +313,6 @@ struct BridgeEntry {
     command: String,
     /// The arguments beside `command` (its sibling `args`), as templates.
     args: Vec<String>,
-    /// Whether the entry carries the instance's variables (`{env_refs}`).
-    carries_env: bool,
 }
 
 /// The entry a registration is refused over when it already holds another
@@ -562,15 +544,6 @@ impl JsonEntrySpec {
         self.files.iter().find_map(JsonFileSpec::claim)
     }
 
-    /// Whether a window of a named instance can reach its own bridge through
-    /// the entry the registration writes for it.
-    #[must_use]
-    pub fn carries_instance(&self) -> bool {
-        self.bridge_entry
-            .as_ref()
-            .is_some_and(|entry| entry.carries_env)
-    }
-
     /// The file holding the bridge entries of every instance, as `target`
     /// names it.
     #[must_use]
@@ -663,26 +636,29 @@ fn json_contains(value: &JsonValue, needle: &str) -> bool {
 }
 
 /// The bridge's environment in a registered entry, which every session of the
-/// CLI reads, inside a window or not. A window's identity is a reference that
-/// falls back to empty, so a session outside a window still starts its MCP
-/// servers (an unset plain reference disables them all); the instance is the
-/// value itself, as the command rows carry it.
-fn env_refs(target: &RegistrationTarget) -> JsonValue {
-    let identity = [
+/// CLI reads, inside a window or not: the window's own variables, each a
+/// reference that falls back to empty, so a session outside a window still
+/// starts its MCP servers (an unset plain reference disables them all). The
+/// instance is a reference too: a value would name this instance inside
+/// another instance's window, where the bridge reads it as the window's.
+fn env_refs() -> JsonValue {
+    let names = [
         yagura_protocol::WINDOW_ID_ENV,
         yagura_protocol::STATUS_TOKEN_ENV,
-    ]
-    .map(|name| {
-        (
-            name.to_string(),
-            JsonValue::String(format!("${{{name}:-}}")),
-        )
-    });
-    let instance = target
-        .env()
-        .iter()
-        .map(|(name, value)| (name.clone(), JsonValue::String(value.clone())));
-    JsonValue::Object(identity.into_iter().chain(instance).collect())
+        yagura_protocol::WINDOW_SERVER_ENV,
+        yagura_protocol::INSTANCE_ENV,
+    ];
+    JsonValue::Object(
+        names
+            .into_iter()
+            .map(|name| {
+                (
+                    name.to_string(),
+                    JsonValue::String(format!("${{{name}:-}}")),
+                )
+            })
+            .collect(),
+    )
 }
 
 /// `text` with `{server}`, `{daemon}` and `{bridge}` replaced in one pass, so
@@ -725,7 +701,7 @@ fn render_json(
     lossy: bool,
 ) -> Result<JsonValue, MissingPath> {
     Ok(match value {
-        JsonValue::String(text) if text == ENV_REFS_PLACEHOLDER => env_refs(vars.target),
+        JsonValue::String(text) if text == ENV_REFS_PLACEHOLDER => env_refs(),
         JsonValue::String(text) => JsonValue::String(fill(text, vars, lossy)?),
         JsonValue::Array(items) => JsonValue::Array(
             items
@@ -927,8 +903,6 @@ pub struct McpRegistrationSpec {
     group: Option<String>,
     notice: Option<String>,
     commands: Option<RegistrationCommands>,
-    env_arg: Option<Vec<String>>,
-    env_forward: Option<EnvForward>,
     host_paths: Option<HostPaths>,
     /// The row's own `files` table, or else its profile's `[host_paths]`
     /// file tools: the one way this row reads and writes the CLI's files.
@@ -941,6 +915,9 @@ pub struct McpRegistrationSpec {
     /// The argv the registration has the CLI run as its server, as
     /// templates ([`server_argv_template`]).
     server_argv: Vec<String>,
+    /// Whether the bridge's arguments name the registration to it
+    /// ([`names_server_to_bridge`]).
+    names_server: bool,
 }
 
 /// The CLI's own commands for registering and unregistering a server. A
@@ -1034,22 +1011,18 @@ impl McpRegistrationSpec {
         self.commands.is_some()
     }
 
-    /// Checks that `target`'s registration can carry the instance it names:
-    /// by `env_arg` when the CLI registers through a command, by the
-    /// `{env_refs}` of the bridge entry when it is written to a settings file.
+    /// Checks that the table tells its bridge which instance's registration
+    /// it is: `--for-instance {server}` after the
+    /// bridge in `add`, or among the bridge entry's arguments when the
+    /// registration is written to a settings file. Every instance's
+    /// registration needs it, the default one too: without it the bridge
+    /// takes a named window's instance for its own and serves there.
     ///
     /// # Errors
     ///
-    /// Returns [`RenderError::InstanceNotCarried`] when it cannot.
-    pub fn check_target(&self, target: &RegistrationTarget) -> Result<(), RenderError> {
-        if self.commands.is_some() {
-            return self.render_env_args(target).map(drop);
-        }
-        let carried = self
-            .json_entry
-            .as_ref()
-            .is_some_and(JsonEntrySpec::carries_instance);
-        if target.env().is_empty() || carried {
+    /// Returns [`RenderError::InstanceNotCarried`] when it does not.
+    pub fn check_names_server(&self) -> Result<(), RenderError> {
+        if self.names_server {
             Ok(())
         } else {
             Err(RenderError::InstanceNotCarried)
@@ -1061,26 +1034,18 @@ impl McpRegistrationSpec {
     ///
     /// # Errors
     ///
-    /// Returns [`RenderError::InstanceNotCarried`] when `target` names an
-    /// instance but the table has no `env_arg` to carry its environment.
+    /// Returns [`RenderError::InstanceNotCarried`] when the table does not
+    /// tell the bridge its server ([`Self::check_names_server`]).
     pub fn render_add(
         &self,
         target: &RegistrationTarget,
         bridge: &str,
     ) -> Result<Vec<String>, RenderError> {
-        let Some(commands) = &self.commands else {
+        if self.commands.is_none() {
             return Ok(Vec::new());
-        };
-        let env_args = self.render_env_args(target)?;
-        let mut argv = Vec::with_capacity(commands.add.len());
-        for element in &commands.add {
-            if element == "{env_args}" {
-                argv.extend(env_args.iter().cloned());
-            } else {
-                argv.push(render_element(element, target, bridge));
-            }
         }
-        Ok(argv)
+        self.check_names_server()?;
+        Ok(self.render_add_lossy(target, bridge))
     }
 
     /// The argv the registration of `target` with `bridge` has the CLI run as
@@ -1089,18 +1054,10 @@ impl McpRegistrationSpec {
     fn render_server_argv(&self, target: &RegistrationTarget, bridge: &str) -> Vec<ServerArg> {
         let mut argv = Vec::with_capacity(self.server_argv.len());
         for element in &self.server_argv {
-            if element == "{env_args}" {
-                let env_args = self.render_env_args(target).unwrap_or_default();
-                argv.extend(env_args.into_iter().map(|text| ServerArg {
-                    text,
-                    bridge: false,
-                }));
-            } else {
-                argv.push(ServerArg {
-                    text: render_element(element, target, bridge),
-                    bridge: element == "{bridge}",
-                });
-            }
+            argv.push(ServerArg {
+                text: render_element(element, target, bridge),
+                bridge: element == "{bridge}",
+            });
         }
         argv
     }
@@ -1168,52 +1125,18 @@ impl McpRegistrationSpec {
     }
 
     /// Like [`McpRegistrationSpec::render_add`], but never fails: a table
-    /// that cannot carry `target`'s environment is rendered as if `target`
-    /// carried none, for previewing a row a caller has already decided not
-    /// to run. Running the row still goes through `render_add` and is
-    /// refused there.
+    /// that does not tell its bridge the server is rendered as it stands, for
+    /// previewing a row a caller has already decided not to run. Running the
+    /// row still goes through `render_add` and is refused there.
     #[must_use]
     pub fn render_add_lossy(&self, target: &RegistrationTarget, bridge: &str) -> Vec<String> {
-        match self.render_add(target, bridge) {
-            Ok(argv) => argv,
-            Err(RenderError::InstanceNotCarried) => {
-                let bare = RegistrationTarget {
-                    server: target.server.clone(),
-                    env: Vec::new(),
-                };
-                self.render_add(&bare, bridge).unwrap_or_default()
-            }
-        }
-    }
-
-    /// The environment pairs `{env_args}` expands to: `target`'s own pairs,
-    /// then -- once `target` names an instance and the table has
-    /// `env_forward` -- one more pair carrying the forwarded variable names,
-    /// each rendered through `env_arg`.
-    fn render_env_args(&self, target: &RegistrationTarget) -> Result<Vec<String>, RenderError> {
-        let mut pairs: Vec<(&str, String)> = target
-            .env()
-            .iter()
-            .map(|(name, value)| (name.as_str(), value.clone()))
-            .collect();
-        if !target.env().is_empty()
-            && let Some(forward) = &self.env_forward
-        {
-            let names: Vec<&str> = target.env().iter().map(|(name, _)| name.as_str()).collect();
-            pairs.push((forward.name.as_str(), names.join(&forward.separator)));
-        }
-        if pairs.is_empty() {
-            return Ok(Vec::new());
-        }
-        let Some(env_arg) = &self.env_arg else {
-            return Err(RenderError::InstanceNotCarried);
-        };
-        let mut rendered = Vec::with_capacity(env_arg.len() * pairs.len());
-        for (name, value) in &pairs {
-            let pair = format!("{name}={value}");
-            rendered.extend(substitute_all(env_arg, "{env}", &pair));
-        }
-        Ok(rendered)
+        self.commands.as_ref().map_or_else(Vec::new, |commands| {
+            commands
+                .add
+                .iter()
+                .map(|element| render_element(element, target, bridge))
+                .collect()
+        })
     }
 }
 
@@ -1636,8 +1559,8 @@ fn normalize_windows_path(path: &str) -> String {
 /// back, treating any TOML integer and float as equal to the JSON number
 /// with the same numeric value (a CLI may round-trip an integer setting as
 /// a float). Strings and booleans compare only within their own JSON type.
-/// A TOML array, table or datetime never matches (`toml_set` values are
-/// scalars in every profile this module knows).
+/// A TOML array matches a JSON array of the same length whose elements match
+/// in order. A TOML table or datetime never matches.
 #[must_use]
 pub fn json_value_matches(expected: &toml::Value, actual: &JsonValue) -> bool {
     match expected {
@@ -1645,7 +1568,14 @@ pub fn json_value_matches(expected: &toml::Value, actual: &JsonValue) -> bool {
         toml::Value::Float(n) => actual.as_f64().is_some_and(|actual| actual == *n),
         toml::Value::String(s) => actual.as_str().is_some_and(|actual| actual == s),
         toml::Value::Boolean(b) => actual.as_bool().is_some_and(|actual| actual == *b),
-        toml::Value::Datetime(_) | toml::Value::Array(_) | toml::Value::Table(_) => false,
+        toml::Value::Array(expected) => actual.as_array().is_some_and(|actual| {
+            expected.len() == actual.len()
+                && expected
+                    .iter()
+                    .zip(actual)
+                    .all(|(expected, actual)| json_value_matches(expected, actual))
+        }),
+        toml::Value::Datetime(_) | toml::Value::Table(_) => false,
     }
 }
 
@@ -1745,10 +1675,6 @@ struct RawMcpRegistrationTable {
     #[serde(default)]
     remove: Option<Vec<String>>,
     #[serde(default)]
-    env_arg: Option<Vec<String>>,
-    #[serde(default)]
-    env_forward: Option<RawEnvForward>,
-    #[serde(default)]
     files: Option<RawFiles>,
     status: RawStatusTable,
     #[serde(default)]
@@ -1776,13 +1702,6 @@ struct RawList {
     name: Option<String>,
     command: String,
     disable: Vec<String>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RawEnvForward {
-    name: String,
-    separator: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1923,14 +1842,6 @@ fn build_spec(
         (None, None) => None,
         _ => return Err(invalid()),
     };
-    // Without commands there is no argv for the environment to ride on.
-    if commands.is_none() && (raw.env_arg.is_some() || raw.env_forward.is_some()) {
-        return Err(invalid());
-    }
-    if let Some(env_arg) = &raw.env_arg {
-        validate_args_placeholders(env_arg, &["{env}"])?;
-    }
-
     let host_tools = host_paths.as_ref().and_then(HostPaths::file_tools);
     let files = match raw.files {
         // One way to read the CLI's files, never two that could disagree.
@@ -1981,6 +1892,7 @@ fn build_spec(
     let list = raw.list.map(build_list).transpose()?;
     let deny = raw.deny.map(build_deny).transpose()?;
     let server_argv = server_argv_template(commands.as_ref(), json_entry.as_ref());
+    let names_server = names_server_to_bridge(commands.as_ref(), json_entry.as_ref());
     // One line joins the arguments by spaces: it cannot tell an argument
     // holding one from two, nor compare a bridge's path as a path.
     if status.args_line.is_some()
@@ -1996,11 +1908,6 @@ fn build_spec(
         group: raw.group,
         notice: raw.notice,
         commands,
-        env_arg: raw.env_arg,
-        env_forward: raw.env_forward.map(|forward| EnvForward {
-            name: forward.name,
-            separator: forward.separator,
-        }),
         host_paths,
         files,
         status,
@@ -2009,7 +1916,31 @@ fn build_spec(
         list,
         deny,
         server_argv,
+        names_server,
     })
+}
+
+/// Whether the bridge's arguments hold `--for-instance` directly followed by
+/// `{server}`: in `add` after the element naming the bridge, else in the
+/// bridge entry's arguments.
+fn names_server_to_bridge(
+    commands: Option<&RegistrationCommands>,
+    json_entry: Option<&JsonEntrySpec>,
+) -> bool {
+    let bridge_args: &[String] = match commands {
+        Some(commands) => {
+            let add = &commands.add;
+            add.iter()
+                .position(|element| element.contains("{bridge}"))
+                .map_or(&[], |at| &add[at + 1..])
+        }
+        None => json_entry
+            .and_then(|entry| entry.bridge_entry.as_ref())
+            .map_or(&[], |entry| entry.args.as_slice()),
+    };
+    bridge_args
+        .windows(2)
+        .any(|pair| pair[0] == yagura_protocol::FOR_INSTANCE_FLAG && pair[1] == SERVER_PLACEHOLDER)
 }
 
 /// The argv a registration has the CLI run as its server, as templates: what
@@ -2163,7 +2094,6 @@ fn build_json_entry(raw: RawJsonEntries) -> Result<JsonEntrySpec, McpRegistratio
                 items: items.strip_suffix('/').unwrap_or(items).to_string(),
                 command,
                 args,
-                carries_env: json_contains(value, ENV_REFS_PLACEHOLDER),
             })
         });
     let shared = files
@@ -2397,22 +2327,10 @@ fn build_status(raw: RawStatusTable) -> Result<StatusSpec, McpRegistrationError>
     })
 }
 
-/// Validates `add`'s elements: `{server}` and `{bridge}` anywhere, and
-/// `{env_args}` only as a whole element (spliced into a larger element it
-/// could not be rendered as argv).
+/// Validates `add`'s elements: `{server}` and `{bridge}` anywhere, no other
+/// placeholder.
 fn validate_add_placeholders(add: &[String]) -> Result<(), McpRegistrationError> {
-    for element in add {
-        if element.contains("{env_args}") {
-            if element != "{env_args}" {
-                return Err(McpRegistrationError::InvalidShape);
-            }
-            continue;
-        }
-        if profile::contains_placeholder_outside(element, &["{server}", "{bridge}"]) {
-            return Err(McpRegistrationError::InvalidShape);
-        }
-    }
-    Ok(())
+    validate_args_placeholders(add, &["{server}", "{bridge}"])
 }
 
 /// Validates that every element of `args` carries no placeholder outside

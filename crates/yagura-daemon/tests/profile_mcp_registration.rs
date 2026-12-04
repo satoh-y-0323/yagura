@@ -8,17 +8,20 @@
 //! Profiles here use a neutral CLI name: the mechanism must not know any
 //! vendor, so nothing in these fixtures names one.
 
+use yagura_daemon::DaemonConfig;
 use yagura_daemon::mcp_registration::{McpRegistrationSpec, RegistrationTarget, StatusPlan};
-use yagura_daemon::profile::{InjectionSpecError, Profile, ProfileParseError, parse_profile};
+use yagura_daemon::profile::{
+    InjectionSpecError, Profile, ProfileParseError, list_profiles, parse_profile,
+};
+use yagura_test_support::paths::TempDir;
 
 const HEADER: &str =
     "schema = 1\ndisplay_name = \"Neutral Cli\"\n\n[command]\ndefault = [\"neutral-cli\"]\n\n";
 
 /// A host row whose status is a JSON document, with a settings-file edit.
 const JSON_TABLE: &str = r#"[mcp_registration]
-add = ["mcp", "add", "{server}", "{env_args}", "--", "{bridge}"]
+add = ["mcp", "add", "{server}", "--", "{bridge}", "--for-instance", "{server}"]
 remove = ["mcp", "remove", "{server}"]
-env_arg = ["--env", "{env}"]
 
 [mcp_registration.status]
 args = ["mcp", "get", "{server}", "--json"]
@@ -36,9 +39,8 @@ confirm = { tool_timeout_sec = "/tool_timeout_sec" }
 
 /// A host row whose status is a set of `Prefix: value` lines.
 const LINES_TABLE: &str = r#"[mcp_registration]
-add = ["mcp", "add", "--scope", "user", "{server}", "{env_args}", "--", "{bridge}"]
+add = ["mcp", "add", "--scope", "user", "{server}", "--", "{bridge}", "--for-instance", "{server}"]
 remove = ["mcp", "remove", "--scope", "user", "{server}"]
-env_arg = ["-e", "{env}"]
 
 [mcp_registration.status]
 args = ["mcp", "get", "{server}"]
@@ -50,9 +52,8 @@ absent = "No MCP server named"
 
 /// A host row whose status is read from a JSON settings file, not a command.
 const FILE_TABLE: &str = r#"[mcp_registration]
-add = ["mcp", "add", "{server}", "{env_args}", "{bridge}"]
+add = ["mcp", "add", "{server}", "{bridge}", "--for-instance", "{server}"]
 remove = ["mcp", "remove", "{server}"]
-env_arg = ["--env", "{env}"]
 
 [mcp_registration.status]
 file = ".neutral/mcp_config.json"
@@ -60,18 +61,15 @@ format = "json"
 command = "/mcpServers/{server}/command"
 "#;
 
-/// A row inside another environment: the bridge path comes from a probe,
-/// files are read and written through that environment's own tools, and the
-/// instance variable's name is forwarded.
+/// A row inside another environment: the bridge path comes from a probe, and
+/// files are read and written through that environment's own tools.
 const FOREIGN_TABLE: &str = r#"[host_paths]
 convert = ["wsl", "-e", "wslpath", "-u", "{path}"]
 
 [mcp_registration]
 group = "WSL"
-add = ["mcp", "add", "{server}", "{env_args}", "--", "{bridge}"]
+add = ["mcp", "add", "{server}", "--", "{bridge}", "--for-instance", "{server}"]
 remove = ["mcp", "remove", "{server}"]
-env_arg = ["--env", "{env}"]
-env_forward = { name = "WSLENV", separator = ":" }
 files = { read = ["wsl", "-e", "sh", "-c", "[ -e \"$HOME/$1\" ] || exit 3; cat \"$HOME/$1\"", "sh", "{file}"], replace = ["wsl", "-e", "sh", "-c", "cat > \"$HOME/$1\"", "sh", "{file}"], absent_exit = 3 }
 
 [mcp_registration.status]
@@ -153,7 +151,29 @@ fn a_json_status_table_with_a_settings_edit_is_read_into_the_spec() {
     assert_eq!(spec.group(), None, "a host row names no group");
     assert_eq!(
         spec.render_add(&target, BRIDGE).expect("default instance"),
-        strings(&["mcp", "add", "yagura", "--", BRIDGE])
+        strings(&[
+            "mcp",
+            "add",
+            "yagura",
+            "--",
+            BRIDGE,
+            "--for-instance",
+            "yagura"
+        ])
+    );
+    assert_eq!(
+        spec.render_add(&RegistrationTarget::for_instance(Some("dev")), BRIDGE)
+            .expect("a named instance"),
+        strings(&[
+            "mcp",
+            "add",
+            "yagura-dev",
+            "--",
+            BRIDGE,
+            "--for-instance",
+            "yagura-dev"
+        ]),
+        "a named instance is named to its bridge, with no environment of its own"
     );
     let status: StatusPlan = spec.render_status(&target);
     match status {
@@ -235,10 +255,10 @@ fn a_foreign_environment_table_keeps_its_group_probe_and_file_tools() {
 #[test]
 fn a_foreign_file_table_may_have_a_read_tool_without_a_replace_tool() {
     let table = FILE_TABLE.replace(
-        "env_arg = [\"--env\", \"{env}\"]\n",
-        "env_arg = [\"--env\", \"{env}\"]\ngroup = \"WSL\"\nenv_forward = { name = \
-         \"WSLENV\", separator = \":\" }\nfiles = { read = [\"wsl\", \"-e\", \"sh\", \"-c\", \
-         \"cat \\\"$HOME/$1\\\"\", \"sh\", \"{file}\"], absent_exit = 3 }\n",
+        "remove = [\"mcp\", \"remove\", \"{server}\"]\n",
+        "remove = [\"mcp\", \"remove\", \"{server}\"]\ngroup = \"WSL\"\nfiles = { read = \
+         [\"wsl\", \"-e\", \"sh\", \"-c\", \"cat \\\"$HOME/$1\\\"\", \"sh\", \"{file}\"], \
+         absent_exit = 3 }\n",
     );
     let table = format!(
         "[host_paths]\nconvert = [\"wsl\", \"-e\", \"wslpath\", \"-u\", \"{{path}}\"]\n\n{table}"
@@ -250,12 +270,20 @@ fn a_foreign_file_table_may_have_a_read_tool_without_a_replace_tool() {
 
 #[test]
 fn a_cli_side_environment_reference_passes_through_verbatim() {
-    let table = JSON_TABLE.replace("\"--\", \"{bridge}\"]", "\"${HOME}/bin\", \"{bridge}\"]");
+    let table = JSON_TABLE.replace("\"--\", \"{bridge}\", ", "\"${HOME}/bin\", \"{bridge}\", ");
     let spec = spec_of("dollar-brace", &table);
     assert_eq!(
         spec.render_add(&default_target(), BRIDGE)
             .expect("default instance"),
-        strings(&["mcp", "add", "yagura", "${HOME}/bin", BRIDGE])
+        strings(&[
+            "mcp",
+            "add",
+            "yagura",
+            "${HOME}/bin",
+            BRIDGE,
+            "--for-instance",
+            "yagura"
+        ])
     );
 }
 
@@ -280,7 +308,8 @@ fn a_table_missing_add_remove_or_status_is_rejected() {
     assert_rejected(
         "missing-add",
         &JSON_TABLE.replace(
-            "add = [\"mcp\", \"add\", \"{server}\", \"{env_args}\", \"--\", \"{bridge}\"]\n",
+            "add = [\"mcp\", \"add\", \"{server}\", \"--\", \"{bridge}\", \"--for-instance\", \
+             \"{server}\"]\n",
             "",
         ),
     );
@@ -332,7 +361,7 @@ fn a_pointer_outside_the_json_pointer_syntax_is_rejected() {
 fn a_placeholder_the_mechanism_does_not_render_is_rejected() {
     assert_rejected(
         "unknown-in-add",
-        &JSON_TABLE.replace("\"--\", \"{bridge}\"]", "\"{nope}\", \"{bridge}\"]"),
+        &JSON_TABLE.replace("\"--\", \"{bridge}\", ", "\"{nope}\", \"{bridge}\", "),
     );
     assert_rejected(
         "unknown-in-status",
@@ -383,21 +412,103 @@ fn denied_bridges_in_a_profile_without_a_deny_table_is_rejected() {
     );
 }
 
-#[test]
-fn env_args_written_inside_a_larger_element_is_rejected() {
-    // It replaces a whole element; spliced into text it would render nothing
-    // sensible.
-    assert_rejected(
-        "partial-env-args",
-        &JSON_TABLE.replace("\"{env_args}\", \"--\"", "\"x{env_args}\", \"--\""),
-    );
-}
+/// [`JSON_TABLE`] as a registration table was written while a named instance's
+/// environment rode on the command.
+const ENVIRONMENT_TABLE: &str = r#"[mcp_registration]
+add = ["mcp", "add", "{server}", "{env_args}", "--", "{bridge}"]
+remove = ["mcp", "remove", "{server}"]
+env_arg = ["--env", "{env}"]
+
+[mcp_registration.status]
+args = ["mcp", "get", "{server}", "--json"]
+format = "json"
+command = "/transport/command"
+args_pointer = "/transport/args"
+absent = "No MCP server named"
+"#;
 
 #[test]
-fn env_outside_env_arg_is_rejected() {
-    assert_rejected(
-        "env-in-add",
-        &JSON_TABLE.replace("\"--\", \"{bridge}\"]", "\"{env}\", \"{bridge}\"]"),
+// `profile::list_profiles` is the listing the rejection must reach.
+#[allow(clippy::disallowed_methods)]
+fn a_table_that_still_carries_the_environment_on_the_command_leaves_the_profile_out_with_a_warning()
+{
+    // No key may be kept and silently mean nothing: a table pinning the
+    // instance would keep naming it in another instance's window.
+    let remove = "remove = [\"mcp\", \"remove\", \"{server}\"]\n";
+    for (id, table) in [
+        ("whole-environment-table", ENVIRONMENT_TABLE.to_string()),
+        (
+            "env-arg",
+            JSON_TABLE.replace(
+                remove,
+                &format!("{remove}env_arg = [\"--env\", \"{{env}}\"]\n"),
+            ),
+        ),
+        (
+            "env-forward",
+            FOREIGN_TABLE.replace(
+                remove,
+                &format!("{remove}env_forward = {{ name = \"WSLENV\", separator = \":\" }}\n"),
+            ),
+        ),
+        (
+            "env-args",
+            JSON_TABLE.replace(
+                "\"{server}\", \"--\"",
+                "\"{server}\", \"{env_args}\", \"--\"",
+            ),
+        ),
+        (
+            "partial-env-args",
+            JSON_TABLE.replace(
+                "\"{server}\", \"--\"",
+                "\"{server}\", \"x{env_args}\", \"--\"",
+            ),
+        ),
+        (
+            "env-in-add",
+            JSON_TABLE.replace("\"--\", \"{bridge}\", ", "\"{env}\", \"{bridge}\", "),
+        ),
+    ] {
+        assert_ne!(table, JSON_TABLE, "{id}: the fixture must change the table");
+        assert_ne!(
+            table, FOREIGN_TABLE,
+            "{id}: the fixture must change the table"
+        );
+        assert_rejected(id, &table);
+    }
+
+    let tree = TempDir::new("yagura-registration-environment", "listing");
+    let dir = tree.make_dir("profiles");
+    std::fs::write(dir.join("old-row.toml"), document(ENVIRONMENT_TABLE)).expect("write old row");
+    std::fs::write(dir.join("new-row.toml"), document(JSON_TABLE)).expect("write new row");
+    let config = DaemonConfig {
+        profiles_dir: Some(dir),
+        default_shell: None,
+        detection_dir: None,
+        ..DaemonConfig::default()
+    };
+
+    let listing = list_profiles(&config);
+    let ids: Vec<&str> = listing
+        .profiles
+        .iter()
+        .map(|entry| entry.id.as_str())
+        .collect();
+    assert!(ids.contains(&"new-row"), "{ids:?}");
+    assert!(
+        !ids.contains(&"old-row"),
+        "a table that still pins the instance must leave the profile out: {ids:?}"
+    );
+    assert_eq!(
+        listing
+            .warnings
+            .iter()
+            .filter(|line| line.contains("old-row"))
+            .count(),
+        1,
+        "the profile left out is named once: {:?}",
+        listing.warnings
     );
 }
 
@@ -405,7 +516,7 @@ fn env_outside_env_arg_is_rejected() {
 fn file_outside_the_file_tools_is_rejected() {
     assert_rejected(
         "file-in-add",
-        &JSON_TABLE.replace("\"--\", \"{bridge}\"]", "\"{file}\", \"{bridge}\"]"),
+        &JSON_TABLE.replace("\"--\", \"{bridge}\", ", "\"{file}\", \"{bridge}\", "),
     );
 }
 
@@ -511,17 +622,13 @@ fn an_unknown_key_anywhere_in_the_table_is_rejected() {
         "unknown-files-key",
         &FOREIGN_TABLE.replace("absent_exit = 3 }", "absent_exit = 3, bogus = 1 }"),
     );
-    assert_rejected(
-        "unknown-env-forward-key",
-        &FOREIGN_TABLE.replace("separator = \":\" }", "separator = \":\", bogus = 1 }"),
-    );
 }
 
 #[test]
 fn the_rejection_reads_as_a_fixed_phrase_that_quotes_nothing_from_the_document() {
     let table = JSON_TABLE.replace(
-        "\"--\", \"{bridge}\"]",
-        "\"{nope}\", \"SECRET-TOKEN-VALUE\", \"{bridge}\"]",
+        "\"--\", \"{bridge}\", ",
+        "\"{nope}\", \"SECRET-TOKEN-VALUE\", \"{bridge}\", ",
     );
     let err = parse("secret-row", &table).expect_err("an unknown placeholder must be refused");
     assert!(matches!(err, ProfileParseError::InvalidMcpRegistration(_)));

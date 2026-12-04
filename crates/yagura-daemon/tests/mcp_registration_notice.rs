@@ -19,7 +19,8 @@ use yagura_protocol::{ClientMessage, DaemonMessage, McpRegistrationRow};
 fn table(notice_line: &str) -> String {
     format!(
         "[mcp_registration]\n\
-         add = [\"mcp\", \"add\", \"{{server}}\", \"--\", \"{{bridge}}\"]\n\
+         add = [\"mcp\", \"add\", \"{{server}}\", \"--\", \"{{bridge}}\", \"--for-instance\", \
+         \"{{server}}\"]\n\
          remove = [\"mcp\", \"remove\", \"{{server}}\"]\n\
          {notice_line}\n\
          [mcp_registration.status]\n\

@@ -102,7 +102,7 @@ file = ".config/muse/settings.json"
 claim = "/managed_hooks_path"
 
 [mcp_registration.json_entry.by_os.windows]
-"/mcpServers/{server}" = { transport = "stdio", command = "{bridge}", args = ["--profile", "muse-code"], env = "{env_refs}", mode = "optional", tool_timeout_sec = 86400 }
+"/mcpServers/{server}" = { transport = "stdio", command = "{bridge}", args = ["--for-instance", "{server}", "--profile", "muse-code"], env = "{env_refs}", mode = "optional", tool_timeout_sec = 86400 }
 "/managed_hooks_path" = "yagura-managed-hooks.json"
 "/managed_hooks_env_vars" = ["YAGURA_WINDOW_ID", "YAGURA_STATUS_TOKEN", "YAGURA_INSTANCE"]
 
