@@ -334,6 +334,20 @@ pub const INSTANCE_ENV: &str = "YAGURA_INSTANCE";
 /// [`MCP_CHANNEL_ENV_VARS`].
 pub const WINDOW_INSTANCE_ENV: &str = "YAGURA_WINDOW_INSTANCE";
 
+/// The environment variable marking a window: its value is the registration
+/// name (`yagura` or `yagura-<id>`) of the instance whose daemon opened the
+/// window. Every instance sets it, and it is forwarded into WSL. It is never
+/// used to resolve an endpoint.
+///
+/// The MCP bridge given [`FOR_INSTANCE_FLAG`] reads it only as "inside a
+/// window" and takes the window's instance from [`INSTANCE_ENV`], since a
+/// daemon that predates the mark leaves an outer window's value in place; a
+/// bridge without the flag compares this value with its own registration.
+/// Where a hook door leaves an invalid `--for-instance` for its argument
+/// parsing to reject, the bridge has no later parsing and steps down on an
+/// invalid flag or mark instead; neither falls back to the default instance.
+pub const WINDOW_SERVER_ENV: &str = "YAGURA_WINDOW_SERVER";
+
 /// The environment variable carrying the path of the MCP bridge executable
 /// to a window's process, so a CLI's MCP configuration can start the bridge
 /// without naming a path of its own.

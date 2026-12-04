@@ -253,13 +253,19 @@ pub fn bridge_server_name(instance_id: Option<&str>) -> String {
 /// by an identifier [`validate_instance_id`] accepts.
 #[must_use]
 pub fn is_bridge_server(name: &str) -> bool {
-    match name.strip_prefix(DEFAULT_NAMESPACE) {
-        Some("") => true,
-        Some(rest) => rest
-            .strip_prefix('-')
-            .is_some_and(|id| validate_instance_id(OsStr::new(id)).is_ok()),
-        None => false,
-    }
+    bridge_server_instance(name).is_some()
+}
+
+/// The instance [`bridge_server_name`] composed `name` from, its inverse:
+/// the default instance for `yagura` and the named one for `yagura-<id>`.
+/// [`None`] when `name` is no name [`is_bridge_server`] accepts.
+#[must_use]
+pub fn bridge_server_instance(name: &str) -> Option<InstanceNamespace> {
+    let id = match name.strip_prefix(DEFAULT_NAMESPACE)? {
+        "" => None,
+        rest => Some(rest.strip_prefix('-')?),
+    };
+    resolve_instance_from(id.map(OsStr::new)).ok()
 }
 
 /// Whether a named instance is being asked to use an overridden store path.

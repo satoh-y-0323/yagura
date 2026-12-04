@@ -4,16 +4,16 @@
 // applies to a CLI's MCP server.
 #![allow(clippy::disallowed_methods)]
 
-//! `yagura-mcp`'s side of instance namespacing: which endpoint the relay dials,
-//! and that an invalid or empty `YAGURA_INSTANCE` refuses to start rather than
+//! `yagura-mcp`'s side of instance namespacing: which instance the relay
+//! serves or steps down for, and that an invalid or empty `YAGURA_INSTANCE` refuses to start rather than
 //! falling back to the default instance.
 //!
 //! `yagura-os` owns identifier validation and namespace composition
 //! (`crates/yagura-os/tests/instance.rs`) and `yagura-daemon` its own dispatch
-//! (`crates/yagura-daemon/tests/instance_resolution.rs`). Which endpoint the
-//! relay picks is measured on its library function without binding anything;
-//! that the compiled relay dials it, and refuses invalid values, is measured
-//! from outside the binary.
+//! (`crates/yagura-daemon/tests/instance_resolution.rs`). Which instance the
+//! relay serves is measured on `decide_service` without binding anything; that
+//! the compiled relay dials that instance, steps down, and refuses invalid
+//! values is measured from outside the binary.
 //!
 //! ## Safety: never touching a real daemon
 //!
@@ -28,7 +28,7 @@
 //!   it; a failed bind panics instead of falling through.
 //! - Named instances use identifiers reserved for this file.
 //! - No case binds or dials the default instance's endpoint: the default is
-//!   measured on the resolution function alone.
+//!   measured on `decide_service` alone.
 //! - The two refusal cases bind nothing: the relay must refuse before it
 //!   computes an endpoint to dial.
 
@@ -42,7 +42,8 @@ use yagura_test_support::paths::TempDir;
 
 use crate::common;
 
-use common::{FakeDaemon, RelayProcess, initialize_line, spawn_relay};
+use common::{FakeConn, FakeDaemon, RelayProcess, initialize_line, spawn_relay};
+use yagura_protocol::{FOR_INSTANCE_FLAG, STATUS_TOKEN_ENV, WINDOW_ID_ENV};
 
 /// Path of the `yagura-mcp` binary cargo built for this test run.
 fn mcp_bin() -> PathBuf {
@@ -58,6 +59,14 @@ fn default_namespace() -> InstanceNamespace {
 /// daemon suite's own.
 const SCOPED_INSTANCE_ID_NAMED: &str = "mcpnamedtest";
 const SCOPED_INSTANCE_ID_OVERRIDE: &str = "mcpovertest";
+const SCOPED_INSTANCE_ID_DOWN_WINDOW: &str = "mcpdownwin";
+const SCOPED_INSTANCE_ID_DOWN_FOR: &str = "mcpdownfor";
+const SCOPED_INSTANCE_ID_FOR_BOUND: &str = "mcpforbound";
+const SCOPED_INSTANCE_ID_FOR_UNBOUND: &str = "mcpforunbound";
+
+/// The mark a daemon sets in the windows it opens: the registration name of
+/// its instance.
+const WINDOW_SERVER_ENV: &str = "YAGURA_WINDOW_SERVER";
 
 /// A `YAGURA_INSTANCE` value whose rejection is unambiguous (it holds an
 /// uppercase letter) and recognizable, so the "never echoed" assertions have
@@ -69,7 +78,13 @@ const REJECTED_INSTANCE_CANARY: &str = "BadCanaryXYZ";
 /// that endpoint, and the stand-in's answer comes back on stdout.
 async fn assert_reaches(daemon: &mut FakeDaemon, relay: &mut RelayProcess) {
     relay.send(&initialize_line(1)).await;
-    let mut conn = daemon.accept().await;
+    let conn = daemon.accept().await;
+    assert_carries(conn, relay).await;
+}
+
+/// The rest of [`assert_reaches`] once `initialize` was sent and the relay's
+/// attempt `conn` accepted.
+async fn assert_carries(mut conn: FakeConn, relay: &mut RelayProcess) {
     conn.hello().await;
     conn.welcome("tools-1").await;
     let (request, seq) = conn.request().await;
@@ -82,46 +97,272 @@ async fn assert_reaches(daemon: &mut FakeDaemon, relay: &mut RelayProcess) {
     );
 }
 
-/// Any user identifier serves: both sides of each comparison receive it.
-const RESOLUTION_USER_ID: &str = "relay-endpoint-test-user";
-
-// --- Resolves the default instance's endpoint when unset, and the named
-//     instance's when named; nothing is bound ------------------------------
+// --- Whether the relay serves, and as which instance: one row per rule ----
 
 #[test]
-fn relay_endpoint_is_the_default_instances_when_yagura_instance_is_unset() {
-    let endpoint = yagura_mcp::resolve_endpoint(None, RESOLUTION_USER_ID)
-        .expect("an unset YAGURA_INSTANCE must resolve to the default instance");
-    assert_eq!(
-        endpoint,
-        yagura_os::default_endpoint(RESOLUTION_USER_ID, &default_namespace())
-    );
+fn relay_decides_to_serve_or_step_down_by_its_registration_and_window() {
+    use yagura_mcp::{RelayContext, Service, StepDown, decide_service};
+    use yagura_protocol::ForInstanceArg;
+
+    fn os(value: &str) -> Option<&OsStr> {
+        Some(OsStr::new(value))
+    }
+    fn context<'a>(
+        for_instance: ForInstanceArg<'a>,
+        window_server: Option<&'a OsStr>,
+        instance: Option<&'a OsStr>,
+        bridge: Option<&'a OsStr>,
+        window_credentials: bool,
+    ) -> RelayContext<'a> {
+        RelayContext {
+            for_instance,
+            window_server,
+            instance,
+            bridge,
+            window_credentials,
+        }
+    }
+
+    const OWN: &str = "mcptableown";
+    const OTHER: &str = "mcptableother";
+    const BRIDGE: &str = "/path/to/yagura-mcp";
+    let own = yagura_os::bridge_server_name(Some(OWN));
+    let other = yagura_os::bridge_server_name(Some(OTHER));
+    let default = yagura_os::bridge_server_name(None);
+    let for_own = ForInstanceArg::Named(&own);
+    let for_default = ForInstanceArg::Named(&default);
+    let absent = ForInstanceArg::Absent;
+
+    let serve_own = || {
+        Ok(Service::Serve(
+            yagura_os::resolve_instance_from(os(OWN)).expect("a valid instance id"),
+        ))
+    };
+    let serve_default = || Ok(Service::Serve(default_namespace()));
+    let other_window = |window: &str| {
+        Ok(Service::StepDown(StepDown::OtherInstance {
+            own: own.clone(),
+            window: window.to_owned(),
+        }))
+    };
+    let invalid_for = || Ok(Service::StepDown(StepDown::InvalidForInstance));
+    let invalid_window = || Ok(Service::StepDown(StepDown::InvalidWindow));
+
+    let rows: Vec<(
+        &str,
+        RelayContext<'_>,
+        Result<Service, yagura_os::InstanceIdError>,
+    )> = vec![
+        (
+            "1: a --for-instance that is no registration name",
+            context(
+                ForInstanceArg::Named("not-a-bridge"),
+                None,
+                os(OWN),
+                None,
+                false,
+            ),
+            invalid_for(),
+        ),
+        (
+            "1: a --for-instance naming an invalid instance id",
+            context(
+                ForInstanceArg::Named("yagura-Bad"),
+                None,
+                os(OWN),
+                None,
+                false,
+            ),
+            invalid_for(),
+        ),
+        (
+            "1: --for-instance given twice or without its value",
+            context(ForInstanceArg::Malformed, None, os(OWN), None, false),
+            invalid_for(),
+        ),
+        (
+            "2: no --for-instance and an invalid YAGURA_INSTANCE is refused as today",
+            context(absent, None, os("Bad"), os(BRIDGE), false),
+            Err(yagura_os::resolve_instance_from(os("Bad")).unwrap_err()),
+        ),
+        (
+            "2: no --for-instance and no YAGURA_INSTANCE serves the default instance",
+            context(absent, None, None, None, false),
+            serve_default(),
+        ),
+        (
+            "3: --for-instance alone serves outside a window, whatever YAGURA_INSTANCE says",
+            context(for_own, None, os(OTHER), None, false),
+            serve_own(),
+        ),
+        (
+            "3: empty window variables read as absent",
+            context(for_own, os(""), os(OTHER), os(""), false),
+            serve_own(),
+        ),
+        (
+            "4: the mark and the window's own YAGURA_INSTANCE serve",
+            context(for_own, os(&own), os(OWN), None, false),
+            serve_own(),
+        ),
+        (
+            "4: the mark and another instance's YAGURA_INSTANCE step down",
+            context(for_own, os(&other), os(OTHER), None, false),
+            other_window(&other),
+        ),
+        (
+            "4: a mark inherited from an outer window is not read; YAGURA_INSTANCE matches",
+            context(for_own, os(&other), os(OWN), None, false),
+            serve_own(),
+        ),
+        (
+            "4: a mark that is no registration name is not read; YAGURA_INSTANCE matches",
+            context(for_own, os("tmp-dev"), os(OWN), None, false),
+            serve_own(),
+        ),
+        (
+            "4: the bridge variable without YAGURA_INSTANCE is the default's window",
+            context(for_default, None, None, os(BRIDGE), false),
+            serve_default(),
+        ),
+        (
+            "4: a named registration steps down in the default's window",
+            context(for_own, None, None, os(BRIDGE), false),
+            other_window(&default),
+        ),
+        (
+            "4: window credentials and the window's own YAGURA_INSTANCE serve",
+            context(for_own, None, os(OWN), None, true),
+            serve_own(),
+        ),
+        (
+            "4: window credentials and another instance's YAGURA_INSTANCE step down",
+            context(for_own, None, os(OTHER), None, true),
+            other_window(&other),
+        ),
+        (
+            "4: the bridge variable and an invalid YAGURA_INSTANCE step down",
+            context(for_own, None, os("Bad"), os(BRIDGE), false),
+            invalid_window(),
+        ),
+        (
+            "4: an empty YAGURA_INSTANCE (an unset reference) is the default's window",
+            context(for_default, os(&default), os(""), None, false),
+            serve_default(),
+        ),
+        (
+            "4: an empty YAGURA_INSTANCE steps a named registration down",
+            context(for_own, os(&default), os(""), None, false),
+            other_window(&default),
+        ),
+        (
+            "5: without --for-instance, a mark naming the relay's own instance serves",
+            context(absent, os(&own), os(OWN), None, false),
+            serve_own(),
+        ),
+        (
+            "5: without --for-instance, a mark naming another instance steps down",
+            context(absent, os(&other), os(OWN), None, false),
+            other_window(&other),
+        ),
+        (
+            "5: without --for-instance, a mark that is no registration name steps down",
+            context(absent, os("tmp-dev"), os(OWN), None, false),
+            invalid_window(),
+        ),
+        (
+            "6: neither --for-instance nor the mark serves YAGURA_INSTANCE as today",
+            context(absent, None, os(OWN), os(BRIDGE), true),
+            serve_own(),
+        ),
+        (
+            "6: an empty mark reads as absent",
+            context(absent, os(""), os(OWN), os(BRIDGE), false),
+            serve_own(),
+        ),
+    ];
+    for (rule, context, expected) in rows {
+        assert_eq!(decide_service(&context), expected, "rule {rule}");
+    }
 }
 
-#[test]
-fn relay_endpoint_is_the_named_instances_when_yagura_instance_is_a_valid_identifier() {
-    let endpoint = yagura_mcp::resolve_endpoint(
-        Some(OsStr::new(SCOPED_INSTANCE_ID_NAMED)),
-        RESOLUTION_USER_ID,
-    )
-    .expect("a valid YAGURA_INSTANCE must resolve");
-    let named = yagura_os::resolve_instance_from(Some(OsStr::new(SCOPED_INSTANCE_ID_NAMED)))
-        .expect("the reserved identifier must be valid");
-    assert_eq!(
-        endpoint,
-        yagura_os::default_endpoint(RESOLUTION_USER_ID, &named)
-    );
-}
-
-// --- The compiled relay dials the endpoint the function resolves ----------
+// --- The compiled relay dials the instance it decides to serve -----------
 
 #[tokio::test]
 async fn named_instance_is_reached_when_yagura_instance_is_a_valid_identifier() {
     let mut daemon = FakeDaemon::bind(SCOPED_INSTANCE_ID_NAMED).await;
-    let mut relay = spawn_relay(SCOPED_INSTANCE_ID_NAMED, &[], &[]);
-    // yagura-os's own suite proves the named namespace's endpoint differs from
-    // the default's, so reaching this one shows YAGURA_INSTANCE chose it.
+    // The registration of the window's own instance, started in that window:
+    // it serves.
+    let own = yagura_os::bridge_server_name(Some(SCOPED_INSTANCE_ID_NAMED));
+    let mut relay = spawn_relay(
+        SCOPED_INSTANCE_ID_NAMED,
+        &[(WINDOW_SERVER_ENV, own.as_str())],
+        &[OsStr::new(FOR_INSTANCE_FLAG), OsStr::new(&own)],
+    );
     assert_reaches(&mut daemon, &mut relay).await;
+}
+
+// --- A relay registered for another instance steps down in a window, and a
+//     relay registered for an instance reaches that instance's daemon ------
+
+#[tokio::test]
+async fn relay_for_another_instance_steps_down_in_a_window_without_dialing() {
+    let mut window_daemon = FakeDaemon::bind(SCOPED_INSTANCE_ID_DOWN_WINDOW).await;
+    let mut for_daemon = FakeDaemon::bind(SCOPED_INSTANCE_ID_DOWN_FOR).await;
+    let window = yagura_os::bridge_server_name(Some(SCOPED_INSTANCE_ID_DOWN_WINDOW));
+    let other = yagura_os::bridge_server_name(Some(SCOPED_INSTANCE_ID_DOWN_FOR));
+    // Window credentials make a relay dial at start, so a relay that does not
+    // step down shows itself without any line on its stdin.
+    let mut relay = spawn_relay(
+        SCOPED_INSTANCE_ID_DOWN_WINDOW,
+        &[
+            (WINDOW_SERVER_ENV, window.as_str()),
+            (WINDOW_ID_ENV, "window-of-another-instance"),
+            (STATUS_TOKEN_ENV, "token-of-another-instance"),
+        ],
+        &[OsStr::new(FOR_INSTANCE_FLAG), OsStr::new(&other)],
+    );
+
+    let status = tokio::select! {
+        status = relay.exited() => status,
+        _ = window_daemon.accept() => {
+            panic!("the relay registered for {other} dialed the window's instance {window}")
+        }
+        _ = for_daemon.accept() => {
+            panic!("the relay registered for {other} served inside a window of {window}")
+        }
+    };
+    assert!(
+        !status.success(),
+        "stepping down is a failed start for the CLI, got {status:?}"
+    );
+    let stderr = relay.stderr_text().await;
+    assert!(!stderr.is_empty(), "the relay says why it stepped down");
+    assert_eq!(
+        relay.next_line_or_closed().await,
+        None,
+        "a relay stepping down answers nothing on stdout"
+    );
+}
+
+#[tokio::test]
+async fn relay_reaches_the_instance_named_by_for_instance_not_yagura_instance() {
+    let mut daemon = FakeDaemon::bind(SCOPED_INSTANCE_ID_FOR_BOUND).await;
+    let named = yagura_os::bridge_server_name(Some(SCOPED_INSTANCE_ID_FOR_BOUND));
+    let mut relay = spawn_relay(
+        SCOPED_INSTANCE_ID_FOR_UNBOUND,
+        &[],
+        &[OsStr::new(FOR_INSTANCE_FLAG), OsStr::new(&named)],
+    );
+    relay.send(&initialize_line(1)).await;
+
+    let conn = tokio::select! {
+        conn = daemon.accept() => conn,
+        line = relay.next_line_or_closed() => panic!(
+            "the relay answered before reaching {named}'s daemon: {line:?}"
+        ),
+    };
+    assert_carries(conn, &mut relay).await;
 }
 
 // --- The relay never opens the store, so the daemon's store-override

@@ -8,30 +8,14 @@
 use std::process::ExitCode;
 
 use yagura_mcp::relay::{self, RelayEnd};
-use yagura_mcp::resolve_endpoint;
-use yagura_os::{PeerAuth, PlatformIpc};
-use yagura_protocol::{INSTANCE_ENV, declaration_arg, process_window_credentials};
+use yagura_mcp::{RelayContext, Service, decide_service};
+use yagura_os::{PeerAuth, PlatformIpc, default_endpoint};
+use yagura_protocol::{
+    INSTANCE_ENV, MCP_BRIDGE_ENV, WINDOW_SERVER_ENV, declaration_arg, for_instance_arg,
+    process_window_credentials,
+};
 
 fn main() -> ExitCode {
-    // Fail-closed: without the user identifier there is no endpoint name to
-    // reach the daemon on, so the relay stops rather than guessing one.
-    let user_id = match PlatformIpc::default().current_user_id() {
-        Ok(user_id) => user_id,
-        Err(err) => {
-            eprintln!("yagura-mcp: failed to resolve the current user identifier: {err}");
-            return ExitCode::FAILURE;
-        }
-    };
-    // A rejected identifier stops the relay here rather than letting it fall
-    // back to the default instance's daemon. The relay is a client, so it
-    // never creates the Unix runtime directory; only the daemon does.
-    let endpoint = match resolve_endpoint(std::env::var_os(INSTANCE_ENV).as_deref(), &user_id) {
-        Ok(endpoint) => endpoint,
-        Err(err) => {
-            eprintln!("yagura-mcp: failed to resolve {INSTANCE_ENV}: {err}");
-            return ExitCode::FAILURE;
-        }
-    };
     // The same decision the hook doors make: a partial or empty environment
     // pair is no claim, and `--credentials <path>` names the window otherwise.
     // `--profile <id>` names the profile whose registration or launch started
@@ -39,6 +23,44 @@ fn main() -> ExitCode {
     let args = yagura_protocol::process_args();
     let window = process_window_credentials(&args);
     let declaration = declaration_arg(&args);
+
+    let window_server = std::env::var_os(WINDOW_SERVER_ENV);
+    let instance = std::env::var_os(INSTANCE_ENV);
+    let bridge = std::env::var_os(MCP_BRIDGE_ENV);
+    let context = RelayContext {
+        for_instance: for_instance_arg(&args),
+        window_server: window_server.as_deref(),
+        instance: instance.as_deref(),
+        bridge: bridge.as_deref(),
+        window_credentials: window.is_some(),
+    };
+    // A rejected identifier stops the relay here rather than letting it fall
+    // back to the default instance's daemon. Stepping down happens before the
+    // runtime exists, so the relay neither reads stdin nor dials a daemon.
+    let namespace = match decide_service(&context) {
+        Ok(Service::Serve(namespace)) => namespace,
+        Ok(Service::StepDown(reason)) => {
+            eprintln!("yagura-mcp: stepping down: {reason}");
+            return ExitCode::FAILURE;
+        }
+        Err(err) => {
+            eprintln!("yagura-mcp: failed to resolve {INSTANCE_ENV}: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+    // Fail-closed: without the user identifier there is no endpoint name to
+    // reach the daemon on, so the relay stops rather than guessing one. The
+    // relay is a client, so it never creates the Unix runtime directory; only
+    // the daemon does.
+    let user_id = match PlatformIpc::default().current_user_id() {
+        Ok(user_id) => user_id,
+        Err(err) => {
+            eprintln!("yagura-mcp: failed to resolve the current user identifier: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+    // The instance that decided the service is the one reached.
+    let endpoint = default_endpoint(&user_id, &namespace);
 
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
