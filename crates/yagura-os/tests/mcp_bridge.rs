@@ -2,7 +2,7 @@
 
 //! Integration test: the `yagura-os` building blocks the MCP bridge channel
 //! needs: sibling-executable resolution with its containment check, plain
-//! path conversion, and `WSLENV` merging.
+//! path conversion, `WSLENV` merging, and whether Linux runs under WSL.
 //!
 //! None of the functions under test spawn a process or translate a path for
 //! WSL: path translation is left to WSL itself via `WSLENV`'s `/p` flag, so
@@ -157,7 +157,7 @@ fn to_plain_path_leaves_a_prefixless_path_unchanged() {
 
 #[test]
 fn merge_wslenv_builds_from_a_none_base() {
-    let result = merge_wslenv(None, &["YAGURA_WINDOW_ID", "YAGURA_STATUS_TOKEN"]);
+    let result = merge_wslenv(None, &["YAGURA_WINDOW_ID", "YAGURA_STATUS_TOKEN"], &[]);
 
     assert_eq!(
         result, "YAGURA_WINDOW_ID:YAGURA_STATUS_TOKEN",
@@ -167,7 +167,7 @@ fn merge_wslenv_builds_from_a_none_base() {
 
 #[test]
 fn merge_wslenv_builds_from_an_empty_base() {
-    let result = merge_wslenv(Some(""), &["YAGURA_WINDOW_ID"]);
+    let result = merge_wslenv(Some(""), &["YAGURA_WINDOW_ID"], &[]);
 
     assert_eq!(
         result, "YAGURA_WINDOW_ID",
@@ -177,7 +177,7 @@ fn merge_wslenv_builds_from_an_empty_base() {
 
 #[test]
 fn merge_wslenv_preserves_existing_items_and_their_order() {
-    let result = merge_wslenv(Some("A:B/p"), &["C"]);
+    let result = merge_wslenv(Some("A:B/p"), &["C"], &[]);
 
     assert_eq!(
         result, "A:B/p:C",
@@ -190,7 +190,7 @@ fn merge_wslenv_skips_a_name_already_present_ignoring_case_and_flags() {
     // "A" and "b" are already present. "a/p" duplicates "A" once case is
     // ignored; "B/p" duplicates "b" once its own trailing flag and case are
     // both ignored; only "C" is genuinely new.
-    let result = merge_wslenv(Some("A:b"), &["a/p", "B/p", "C"]);
+    let result = merge_wslenv(Some("A:b"), &["a/p", "B/p", "C"], &[]);
 
     assert_eq!(
         result, "A:b:C",
@@ -201,12 +201,95 @@ fn merge_wslenv_skips_a_name_already_present_ignoring_case_and_flags() {
 
 #[test]
 fn merge_wslenv_drops_empty_items_from_the_base() {
-    let result = merge_wslenv(Some("A::B"), &[]);
+    let result = merge_wslenv(Some("A::B"), &[], &[]);
 
     assert_eq!(
         result, "A:B",
         "an empty item inside the base must be dropped rather than kept as a bare colon"
     );
+}
+
+#[test]
+fn merge_wslenv_drops_the_replaced_names_from_the_base_before_adding_its_own() {
+    // The window marks, spelled here rather than taken from yagura-protocol,
+    // which yagura-os does not depend on.
+    let window_marks = [
+        "YAGURA_WINDOW_ID",
+        "YAGURA_STATUS_TOKEN",
+        "YAGURA_INSTANCE",
+        "YAGURA_MCP_BRIDGE",
+        "YAGURA_WINDOW_SERVER",
+        "YAGURA_WINDOW_HOST",
+    ];
+
+    let result = merge_wslenv(
+        Some("YAGURA_WINDOW_ID:USERPROFILE/p:yagura_mcp_bridge"),
+        &["YAGURA_MCP_BRIDGE/p"],
+        &window_marks,
+    );
+
+    assert_eq!(
+        result, "USERPROFILE/p:YAGURA_MCP_BRIDGE/p",
+        "a base item naming a replaced name must be dropped whatever its case and flags, \
+         so the given spelling is the one added, while the other items keep their order"
+    );
+}
+
+// ---------------------------------------------------------------------
+// Whether this Linux runs under WSL
+// ---------------------------------------------------------------------
+
+#[test]
+fn is_wsl_holds_on_either_the_kernel_release_or_the_distro_name() {
+    let distro = |value: &'static str| Some(OsStr::new(value));
+    let rows: [(&str, Option<&str>, Option<&OsStr>, bool); 9] = [
+        (
+            "a WSL 2 kernel release",
+            Some("6.18.58.1-microsoft-standard-WSL2"),
+            None,
+            true,
+        ),
+        (
+            "a capitalized Microsoft kernel release",
+            Some("4.4.0-19041-Microsoft"),
+            None,
+            true,
+        ),
+        ("the distro name alone", None, distro("Ubuntu"), true),
+        (
+            "the distro name beside an ordinary kernel release",
+            Some("6.8.0-45-generic"),
+            distro("Ubuntu"),
+            true,
+        ),
+        (
+            "both signs",
+            Some("6.18.58.1-microsoft-standard-WSL2"),
+            distro("Ubuntu"),
+            true,
+        ),
+        ("neither sign", None, None, false),
+        (
+            "an ordinary kernel release",
+            Some("6.8.0-45-generic"),
+            None,
+            false,
+        ),
+        (
+            "an empty distro name beside an ordinary kernel release",
+            Some("6.8.0-45-generic"),
+            distro(""),
+            false,
+        ),
+        ("an empty distro name alone", None, distro(""), false),
+    ];
+    for (case, kernel_release, distro_name, expected) in rows {
+        assert_eq!(
+            yagura_os::is_wsl(kernel_release, distro_name),
+            expected,
+            "{case}: kernel release {kernel_release:?}, distro name {distro_name:?}"
+        );
+    }
 }
 
 // ---------------------------------------------------------------------

@@ -1,7 +1,8 @@
 //! Building blocks the MCP bridge channel needs from the operating
 //! system: resolving the bridge executable next to another one, turning a
-//! canonicalized path back into a form safe to hand to a child process, and
-//! extending the `WSLENV` value a window's environment carries.
+//! canonicalized path back into a form safe to hand to a child process,
+//! telling a program's file name on either side, and extending the `WSLENV`
+//! value a window's environment carries.
 //!
 //! WSL translation of the path itself is not one of these functions: WSL
 //! does that at the boundary through the `/p` flag on a forwarded `WSLENV`
@@ -38,6 +39,31 @@ pub fn resolve_sibling_executable(dir: &Path, name: &str, platform: Platform) ->
     Some(candidate)
 }
 
+/// The suffix a Windows executable's file name carries.
+const WINDOWS_EXE_SUFFIX: &str = ".exe";
+
+/// `file_name` without a trailing `.exe` (ignoring ASCII case): the name an
+/// executable has on either side, whichever side's file name was given.
+#[must_use]
+pub fn executable_stem(file_name: &str) -> &str {
+    let Some(split) = file_name.len().checked_sub(WINDOWS_EXE_SUFFIX.len()) else {
+        return file_name;
+    };
+    match (file_name.get(..split), file_name.get(split..)) {
+        (Some(stem), Some(suffix)) if suffix.eq_ignore_ascii_case(WINDOWS_EXE_SUFFIX) => stem,
+        _ => file_name,
+    }
+}
+
+/// Whether `file_name` is the executable named `name` in the form of either
+/// side: `name` itself or `name` with `.exe`, ignoring ASCII case. A Windows
+/// and a WSL install of the same program share one CLI configuration, so
+/// either form may be registered there.
+#[must_use]
+pub fn is_executable_on_either_side(file_name: &str, name: &str) -> bool {
+    executable_stem(file_name).eq_ignore_ascii_case(name)
+}
+
 /// Turns a canonicalized path back into a form safe to hand to a child
 /// process: the Windows extended-length prefix (`\\?\`) that
 /// [`Path::canonicalize`] adds ahead of a drive letter is stripped.
@@ -61,20 +87,30 @@ pub fn to_plain_path(path: &Path) -> Option<PathBuf> {
 }
 
 /// Builds the value a child's `WSLENV` should carry: `base`'s own items
-/// (colon-separated, in order, empty items dropped), followed by every name
-/// in `names` that is not already present.
+/// (colon-separated, in order, empty items dropped) except those naming one of
+/// `replaced`, followed by every name in `names` that is not already present.
 ///
-/// Presence is judged ignoring ASCII case and any trailing `/flags` suffix
-/// (`WSLENV`'s own syntax), so `A/p` and `a` count as the same name; whichever
-/// spelling appeared first is the one kept, never rewritten.
+/// Names are compared ignoring ASCII case and any trailing `/flags` suffix
+/// (`WSLENV`'s own syntax), so `A/p` and `a` count as the same name. A base
+/// item naming one of `replaced` is dropped whatever its spelling, so the
+/// caller's own spelling and flags are the ones a replaced name crosses with;
+/// any other name keeps whichever spelling appeared first, never rewritten.
 #[must_use]
-pub fn merge_wslenv(base: Option<&str>, names: &[&str]) -> String {
+pub fn merge_wslenv(base: Option<&str>, names: &[&str], replaced: &[&str]) -> String {
+    let replaced: Vec<String> = replaced
+        .iter()
+        .map(|name| canonical_wslenv_name(name))
+        .collect();
     let mut items: Vec<String> = Vec::new();
     let mut seen: Vec<String> = Vec::new();
 
     if let Some(base) = base {
         for item in base.split(':').filter(|item| !item.is_empty()) {
-            seen.push(canonical_wslenv_name(item));
+            let canonical = canonical_wslenv_name(item);
+            if replaced.contains(&canonical) {
+                continue;
+            }
+            seen.push(canonical);
             items.push(item.to_string());
         }
     }

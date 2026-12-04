@@ -61,6 +61,13 @@ type ClientConnection = <PlatformIpc as IpcTransport>::ClientConnection;
 /// Stands in for a startup-log field the OS would not tell us.
 const UNKNOWN_LOG_FIELD: &str = "unknown";
 
+/// Whether this process runs in a window whose daemon is not one of this
+/// side's, by the window's side mark.
+fn window_of_unreachable_side() -> bool {
+    let mark = std::env::var_os(yagura_protocol::WINDOW_HOST_ENV);
+    yagura_os::window_side(mark.as_deref(), yagura_os::program::Platform::host()).is_unreachable()
+}
+
 fn main() -> Result<ExitCode> {
     let args = yagura_protocol::process_args();
     // The overlay door is no hook door: none of its failures may look like the
@@ -72,10 +79,13 @@ fn main() -> Result<ExitCode> {
     // arguments only a newer copy knows, so it is decided on the raw arguments,
     // before they are parsed and before logging is set up: such a hook stays
     // silent and leaves no trace. So does another instance's hook inside a window:
-    // registered hooks run in every session of the CLI.
+    // registered hooks run in every session of the CLI. A window of the other
+    // side's daemon is judged first, by its side alone: credentials found there
+    // belong to a window no daemon of this side knows.
     let credentials = process_window_credentials(&args);
     if cli::names_hook_door(&args)
-        && (credentials.is_none()
+        && (window_of_unreachable_side()
+            || credentials.is_none()
             || cli::names_another_instance(&args, std::env::var_os("YAGURA_INSTANCE")))
     {
         // The CLI writes its input to the hook; a hook that leaves it unread
@@ -550,6 +560,7 @@ async fn async_main(
         }
     };
     config.mcp_bridge = resolve_mcp_bridge(config.host_os.platform());
+    config.wsl_guest = yagura_os::host_is_wsl();
     config.holder_exe = resolve_holder_exe();
     // One spelling of the holders directory for every launch: a holder's
     // endpoint name is derived from it.

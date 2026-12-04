@@ -48,6 +48,7 @@ mod tree_sweep;
 pub mod webview;
 pub mod window_lineage;
 mod windows_command_line;
+pub mod wsl;
 
 pub use capture::{
     CaptureEnv, CaptureLimits, CaptureOutcome, CapturedChild, MarkerOutcome, spawn_captured,
@@ -59,12 +60,16 @@ pub use instance::{
     bridge_server_name, guest_instance_dir, instance_dir, is_bridge_server, list_instances,
     resolve_instance_from, resolve_startup_env, store_override_conflicts, validate_instance_id,
 };
-pub use mcp_bridge::{merge_wslenv, resolve_sibling_executable, to_plain_path};
+pub use mcp_bridge::{
+    executable_stem, is_executable_on_either_side, merge_wslenv, resolve_sibling_executable,
+    to_plain_path,
+};
 pub use process_identity::{
     ExitWatch, Liveness, ProcessHandle, ProcessStart, process_liveness, process_start,
 };
 pub use reap_gate::ReapGate;
 pub use tree_sweep::TreeEndRest;
+pub use wsl::{WindowSide, WslSide, host_is_wsl, is_wsl, side_mark, window_side};
 
 /// Failure of an operating-system operation behind this boundary.
 #[derive(Debug, thiserror::Error)]

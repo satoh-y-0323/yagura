@@ -96,7 +96,10 @@ pub(crate) fn lock_recover<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> 
 pub enum CaptureChildEnv {
     /// The daemon's own environment, then [`ChildBaseEnv`], then `overlay`
     /// (a later entry for a name given more than once wins). Unlike a
-    /// window's child, nothing is read from the Windows registry.
+    /// window's child, nothing is read from the Windows registry. The side
+    /// mark ([`yagura_protocol::WINDOW_HOST_ENV`]) the daemon inherited is
+    /// left out: this daemon never sets it outside a window, so it is an
+    /// outer window's, whose daemon may be of the other side.
     Based {
         /// The daemon-wide base environment (see [`DaemonConfig::child_base_env`]).
         base: ChildBaseEnv,
@@ -150,23 +153,21 @@ pub async fn spawn_one_shot(
     stdin: Option<Vec<u8>>,
 ) -> std::io::Result<yagura_os::CapturedChild> {
     tokio::task::spawn_blocking(move || {
-        let (vars, replace): (Vec<(OsString, OsString)>, bool) = match env {
-            CaptureChildEnv::Based { base, overlay } => {
-                let mut vars: Vec<(OsString, OsString)> = base
-                    .iter()
-                    .map(|(name, value)| (name.to_os_string(), value.to_os_string()))
-                    .collect();
-                vars.extend(overlay);
-                (vars, false)
-            }
-            CaptureChildEnv::Replaced(vars) => (vars, true),
+        let vars = match env {
+            CaptureChildEnv::Based { base, overlay } => one_shot_env(
+                std::env::vars_os().collect(),
+                &base,
+                overlay,
+                &[yagura_protocol::WINDOW_HOST_ENV],
+            ),
+            CaptureChildEnv::Replaced(vars) => vars,
         };
-        let capture_env = if replace {
-            yagura_os::CaptureEnv::Replace(&vars)
-        } else {
-            yagura_os::CaptureEnv::Inherit(&vars)
-        };
-        yagura_os::spawn_captured(&argv, cwd.as_deref(), capture_env, stdin)
+        yagura_os::spawn_captured(
+            &argv,
+            cwd.as_deref(),
+            yagura_os::CaptureEnv::Replace(&vars),
+            stdin,
+        )
     })
     .await
     .unwrap_or_else(|_join_error| {
@@ -174,6 +175,39 @@ pub async fn spawn_one_shot(
             "the one-shot capture spawn task panicked",
         ))
     })
+}
+
+/// The environment of a [`CaptureChildEnv::Based`] child: `inherited` without
+/// the names in `removed`, then `base`, then `overlay`, a later entry for a
+/// name given more than once winning. Names are compared as the host
+/// compares them (without regard to case on Windows).
+fn one_shot_env(
+    inherited: Vec<(OsString, OsString)>,
+    base: &ChildBaseEnv,
+    overlay: Vec<(OsString, OsString)>,
+    removed: &[&str],
+) -> Vec<(OsString, OsString)> {
+    let ignores_case =
+        yagura_os::program::Platform::host() == yagura_os::program::Platform::Windows;
+    let is_removed = |name: &OsString| {
+        removed.iter().any(|removed| {
+            if ignores_case {
+                name.eq_ignore_ascii_case(removed)
+            } else {
+                name == removed
+            }
+        })
+    };
+    let mut vars: Vec<(OsString, OsString)> = inherited
+        .into_iter()
+        .filter(|(name, _)| !is_removed(name))
+        .collect();
+    vars.extend(
+        base.iter()
+            .map(|(name, value)| (name.to_os_string(), value.to_os_string())),
+    );
+    vars.extend(overlay);
+    vars
 }
 
 /// The write end of a window's child input, which teardown can hand back
@@ -979,5 +1013,43 @@ mod tests {
         assert!(input.contains_cell(79, 23));
         assert!(!input.contains_cell(80, 0));
         assert!(!input.contains_cell(0, 24));
+    }
+
+    #[test]
+    fn a_one_shot_child_drops_the_inherited_side_mark_and_layers_the_rest_as_before() {
+        let pair = |name: &str, value: &str| (OsString::from(name), OsString::from(value));
+        let inherited = vec![
+            pair(yagura_protocol::WINDOW_HOST_ENV, "windows"),
+            pair(yagura_protocol::WINDOW_SERVER_ENV, "yagura-outer"),
+            pair("ONLY_INHERITED", "inherited"),
+            pair("IN_BASE", "inherited"),
+            pair("IN_OVERLAY", "inherited"),
+        ];
+        let base =
+            ChildBaseEnv::from_pairs(vec![pair("IN_BASE", "base"), pair("IN_OVERLAY", "base")]);
+        let overlay = vec![pair("IN_OVERLAY", "overlay")];
+
+        let vars: Vec<(OsString, OsString)> = one_shot_env(
+            inherited,
+            &base,
+            overlay,
+            &[yagura_protocol::WINDOW_HOST_ENV],
+        );
+
+        let value = |name: &str| {
+            vars.iter()
+                .rev()
+                .find(|(key, _)| key == name)
+                .map(|(_, value)| value.to_string_lossy().into_owned())
+        };
+        assert_eq!(value(yagura_protocol::WINDOW_HOST_ENV), None, "{vars:?}");
+        assert_eq!(
+            value(yagura_protocol::WINDOW_SERVER_ENV).as_deref(),
+            Some("yagura-outer"),
+            "only the side mark is dropped"
+        );
+        assert_eq!(value("ONLY_INHERITED").as_deref(), Some("inherited"));
+        assert_eq!(value("IN_BASE").as_deref(), Some("base"));
+        assert_eq!(value("IN_OVERLAY").as_deref(), Some("overlay"));
     }
 }

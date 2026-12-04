@@ -6,9 +6,10 @@
 
 use std::ffi::OsStr;
 
+use yagura_os::program::Platform;
 use yagura_os::{
-    InstanceIdError, InstanceNamespace, bridge_server_instance, bridge_server_name,
-    is_bridge_server, resolve_instance_from,
+    InstanceIdError, InstanceNamespace, WindowSide, bridge_server_instance, bridge_server_name,
+    is_bridge_server, resolve_instance_from, side_mark, window_side,
 };
 use yagura_protocol::ForInstanceArg;
 
@@ -30,6 +31,8 @@ pub struct RelayContext<'a> {
     /// Whether it holds window credentials
     /// ([`yagura_protocol::process_window_credentials`] gave some).
     pub window_credentials: bool,
+    /// `YAGURA_WINDOW_HOST`: the side of the window's daemon.
+    pub window_host: Option<&'a OsStr>,
 }
 
 /// Whether the relay serves, and as which instance.
@@ -51,6 +54,12 @@ pub enum StepDown {
     /// The relay runs in a window whose instance cannot be read: an invalid
     /// `YAGURA_INSTANCE` or `YAGURA_WINDOW_SERVER`.
     InvalidWindow,
+    /// The window belongs to a daemon of the other side, which this relay
+    /// cannot reach, or its side mark names neither side.
+    OtherSide {
+        /// The window's side, when its mark names one.
+        window: Option<Platform>,
+    },
     /// The relay is another instance's registration than the window's.
     OtherInstance {
         /// The relay's own registration name.
@@ -69,6 +78,18 @@ impl std::fmt::Display for StepDown {
             Self::InvalidWindow => {
                 f.write_str("the instance of the window this relay runs in cannot be read")
             }
+            Self::OtherSide {
+                window: Some(window),
+            } => write!(
+                f,
+                "this relay runs on the {} side, but the window belongs to a daemon of the {} side",
+                side_mark(Platform::host()),
+                side_mark(*window)
+            ),
+            Self::OtherSide { window: None } => f.write_str(
+                "the side mark of the window this relay runs in names neither side, so its \
+                 daemon cannot be reached",
+            ),
             Self::OtherInstance { own, window } => write!(
                 f,
                 "this relay is the registration {own}, but the window belongs to {window}"
@@ -81,8 +102,9 @@ impl std::fmt::Display for StepDown {
 /// any daemon. In order:
 ///
 /// 1. A malformed `--for-instance`, or one naming no registration, steps down.
-/// 2. The own instance comes from `--for-instance`, or else from
-///    `YAGURA_INSTANCE`.
+/// 2. A side mark naming the other side, or neither side, steps down: the
+///    window's daemon is not one this relay can reach. The own instance comes
+///    from `--for-instance`, or else from `YAGURA_INSTANCE`.
 /// 3. With `--for-instance` and none of the mark, the bridge variable and
 ///    window credentials, the relay is outside a window and serves.
 /// 4. With `--for-instance` inside a window, the window's registration name is
@@ -104,13 +126,28 @@ impl std::fmt::Display for StepDown {
 /// rejected identifier never falls back to the default instance.
 pub fn decide_service(context: &RelayContext<'_>) -> Result<Service, InstanceIdError> {
     let has_for_instance = !matches!(context.for_instance, ForInstanceArg::Absent);
-    let own = match context.for_instance {
+    let registered = match context.for_instance {
         ForInstanceArg::Named(name) => match bridge_server_instance(name) {
-            Some(own) => own,
+            Some(own) => Some(own),
             None => return Ok(Service::StepDown(StepDown::InvalidForInstance)),
         },
         ForInstanceArg::Malformed => return Ok(Service::StepDown(StepDown::InvalidForInstance)),
-        ForInstanceArg::Absent => resolve_instance_from(context.instance)?,
+        ForInstanceArg::Absent => None,
+    };
+    match window_side(context.window_host, Platform::host()) {
+        WindowSide::Other(window) => {
+            return Ok(Service::StepDown(StepDown::OtherSide {
+                window: Some(window),
+            }));
+        }
+        WindowSide::Unreadable => {
+            return Ok(Service::StepDown(StepDown::OtherSide { window: None }));
+        }
+        WindowSide::Absent | WindowSide::Own => {}
+    }
+    let own = match registered {
+        Some(own) => own,
+        None => resolve_instance_from(context.instance)?,
     };
     let window_server = present(context.window_server);
     let window = if has_for_instance {

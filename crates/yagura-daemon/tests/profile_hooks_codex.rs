@@ -1106,10 +1106,23 @@ async fn a_named_instance_window_disables_only_the_default_bridge_registration()
         .to_string();
     let bridge_name = layout.bridge.file_name().unwrap().to_str().unwrap();
     let bridge_path = |dir: &str| format!("{dir}/{bridge_name}");
+    let other_side_bridge_name = match bridge_name.len().checked_sub(".exe".len()) {
+        Some(stem) if bridge_name[stem..].eq_ignore_ascii_case(".exe") => {
+            bridge_name[..stem].to_string()
+        }
+        _ => format!("{bridge_name}.exe"),
+    };
+    let other_side_name = RegistrationTarget::for_instance(Some("otherside"))
+        .server()
+        .to_string();
     let registry = serde_json::json!({
         default_name.as_str(): { "command": bridge_path("/default"), "args": [] },
         own_name.as_str(): { "command": bridge_path("/work"), "args": [] },
         "my-own-tool": { "command": "/tools/my-own-tool", "args": [] },
+        other_side_name.as_str(): {
+            "command": format!("/otherside/{other_side_bridge_name}"),
+            "args": [],
+        },
     });
     std::fs::write(layout.state_dir.join("registry.json"), registry.to_string())
         .expect("seed registry");
@@ -1120,8 +1133,9 @@ async fn a_named_instance_window_disables_only_the_default_bridge_registration()
 
     assert_eq!(
         disabled_servers(&launch),
-        vec![default_name],
-        "only the bridge registration of another instance is disabled: {launch:?}"
+        vec![default_name, other_side_name],
+        "only the bridge registrations of other instances are disabled, the other side's \
+         form of the bridge included: {launch:?}"
     );
 }
 

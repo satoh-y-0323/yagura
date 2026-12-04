@@ -129,6 +129,11 @@ function registrationInstance(name) {
   return id !== '' ? { id } : null;
 }
 
+/** The side mark a daemon of this side gives its windows. */
+function ownSideMark() {
+  return process.platform === 'win32' ? 'windows' : 'unix';
+}
+
 /**
  * Why `npm run dev` must not start from `env`, or `null` if it may. Inside a yagura window it would
  * start the instance that window belongs to: `YAGURA_WINDOW_SERVER` names that instance's
@@ -137,11 +142,17 @@ function registrationInstance(name) {
  * is refused whether or not that id is valid, since the GUI and the daemon judge the id. A mark of
  * neither registration shape (`yagura`, `yagura-<id>`), or no mark beside `YAGURA_INSTANCE`,
  * cannot tell the window's instance, so it is not judged: `YAGURA_INSTANCE` is the instance the
- * dev run would start, not the window's. An empty value counts as unset. Pass
- * `process.env` itself, not a spread copy: on Windows only `process.env` looks names up
- * case-insensitively.
+ * dev run would start, not the window's. A window whose `YAGURA_WINDOW_HOST` names the other side's
+ * daemon (Windows against WSL's Linux), or neither side, is not judged either: its instance is not
+ * one this side's dev run can start. The side spellings (`windows`, `unix`) are the ones the doc of
+ * yagura-protocol's `WINDOW_HOST_ENV` names. An empty value counts as unset. Pass `process.env`
+ * itself, not a spread copy: on Windows only `process.env` looks names up case-insensitively.
  */
 export function devRunRefusal(env) {
+  const side = env.YAGURA_WINDOW_HOST || null;
+  if (side !== null && side !== ownSideMark()) {
+    return null;
+  }
   const mark = env.YAGURA_WINDOW_SERVER || null;
   const instance = env.YAGURA_INSTANCE || null;
   let windowDescription;

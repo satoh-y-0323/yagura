@@ -6447,7 +6447,8 @@ async fn wake_place(
 
 /// Whether the launch overlay of the window `planned` opens is made, `None`
 /// when its profile declares none. A CLI the daemon runs directly sees the
-/// daemon's own environment, so its overlay is made here from it and handed
+/// environment a window's child inherits, so its overlay is made here from
+/// that ([`crate::window::inherited_child_var`]) and handed
 /// to the CLI in the profile's variable, before the window's row and record
 /// are written. One in another environment is handed its overlay by its
 /// launch statement through the overlay door, so it is not made yet.
@@ -6462,12 +6463,7 @@ fn overlay_at_open(
         return Some(OverlayFact::Pending);
     }
     let env = |name: &str| {
-        config
-            .child_base_env
-            .get(std::ffi::OsStr::new(name))
-            .map(std::ffi::OsStr::to_os_string)
-            .or_else(|| std::env::var_os(name))
-            .and_then(|value| value.into_string().ok())
+        crate::window::inherited_child_var(config, name).and_then(|value| value.into_string().ok())
     };
     let facts = crate::launch_overlay::host_facts(
         spec,

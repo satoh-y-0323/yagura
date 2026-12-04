@@ -44,7 +44,9 @@ use yagura_test_support::window_env::AMBIENT_WINDOW_ENV;
 use crate::common;
 
 use common::{FakeConn, FakeDaemon, RelayProcess, initialize_line, spawn_relay};
-use yagura_protocol::{FOR_INSTANCE_FLAG, STATUS_TOKEN_ENV, WINDOW_ID_ENV, WINDOW_SERVER_ENV};
+use yagura_protocol::{
+    FOR_INSTANCE_FLAG, STATUS_TOKEN_ENV, WINDOW_HOST_ENV, WINDOW_ID_ENV, WINDOW_SERVER_ENV,
+};
 
 /// Path of the `yagura-mcp` binary cargo built for this test run.
 fn mcp_bin() -> PathBuf {
@@ -99,6 +101,7 @@ async fn assert_carries(mut conn: FakeConn, relay: &mut RelayProcess) {
 #[test]
 fn relay_decides_to_serve_or_step_down_by_its_registration_and_window() {
     use yagura_mcp::{RelayContext, Service, StepDown, decide_service};
+    use yagura_os::program::Platform;
     use yagura_protocol::ForInstanceArg;
 
     fn os(value: &str) -> Option<&OsStr> {
@@ -117,6 +120,13 @@ fn relay_decides_to_serve_or_step_down_by_its_registration_and_window() {
             instance,
             bridge,
             window_credentials,
+            window_host: None,
+        }
+    }
+    fn on_side<'a>(context: RelayContext<'a>, window_host: &'a str) -> RelayContext<'a> {
+        RelayContext {
+            window_host: Some(OsStr::new(window_host)),
+            ..context
         }
     }
 
@@ -144,6 +154,17 @@ fn relay_decides_to_serve_or_step_down_by_its_registration_and_window() {
     };
     let invalid_for = || Ok(Service::StepDown(StepDown::InvalidForInstance));
     let invalid_window = || Ok(Service::StepDown(StepDown::InvalidWindow));
+    let own_side = Platform::host();
+    let (own_side_mark, other_side, other_side_mark) = match own_side {
+        Platform::Windows => ("windows", Platform::Unix, "unix"),
+        Platform::Unix => ("unix", Platform::Windows, "windows"),
+    };
+    let other_side_window = || {
+        Ok(Service::StepDown(StepDown::OtherSide {
+            window: Some(other_side),
+        }))
+    };
+    let unreadable_side = || Ok(Service::StepDown(StepDown::OtherSide { window: None }));
 
     let rows: Vec<(
         &str,
@@ -176,6 +197,90 @@ fn relay_decides_to_serve_or_step_down_by_its_registration_and_window() {
             "1: --for-instance given twice or without its value",
             context(ForInstanceArg::Malformed, None, os(OWN), None, false),
             invalid_for(),
+        ),
+        (
+            "1 before 2: a malformed --for-instance in the other side's window",
+            on_side(
+                context(ForInstanceArg::Malformed, os(&own), os(OWN), None, true),
+                other_side_mark,
+            ),
+            invalid_for(),
+        ),
+        (
+            "2: the other side's window steps down though everything names the own instance",
+            on_side(
+                context(for_own, os(&own), os(OWN), os(BRIDGE), true),
+                other_side_mark,
+            ),
+            other_side_window(),
+        ),
+        (
+            "2: the other side's window steps down a relay without --for-instance",
+            on_side(
+                context(absent, os(&own), os(OWN), os(BRIDGE), true),
+                other_side_mark,
+            ),
+            other_side_window(),
+        ),
+        (
+            "2: the other side's default-instance window steps the default registration down",
+            on_side(
+                context(for_default, os(&default), None, os(BRIDGE), false),
+                other_side_mark,
+            ),
+            other_side_window(),
+        ),
+        (
+            "2 before 3: the side mark alone is the other side's window",
+            on_side(
+                context(for_own, None, os(OTHER), None, false),
+                other_side_mark,
+            ),
+            other_side_window(),
+        ),
+        (
+            "2 before the instance: an invalid YAGURA_INSTANCE in the other side's window",
+            on_side(
+                context(absent, None, os("Bad"), os(BRIDGE), false),
+                other_side_mark,
+            ),
+            other_side_window(),
+        ),
+        (
+            "2: a side mark that names neither side steps down",
+            on_side(context(for_own, os(&own), os(OWN), None, true), "linux"),
+            unreadable_side(),
+        ),
+        (
+            "2: a side mark that names neither side steps down without --for-instance",
+            on_side(context(absent, os(&own), os(OWN), None, false), "win32"),
+            unreadable_side(),
+        ),
+        (
+            "2: the own side's window goes on to the rows below and serves",
+            on_side(
+                context(for_own, os(&own), os(OWN), None, true),
+                own_side_mark,
+            ),
+            serve_own(),
+        ),
+        (
+            "2: the own side's window goes on to the rows below and steps down there",
+            on_side(
+                context(absent, os(&other), os(OWN), None, false),
+                own_side_mark,
+            ),
+            other_window(&other),
+        ),
+        (
+            "2: an empty side mark reads as absent",
+            on_side(context(for_own, os(&own), os(OWN), None, true), ""),
+            serve_own(),
+        ),
+        (
+            "2: an empty side mark reads as absent outside a window",
+            on_side(context(for_own, None, os(OTHER), None, false), ""),
+            serve_own(),
         ),
         (
             "2: no --for-instance and an invalid YAGURA_INSTANCE is refused as today",
@@ -340,6 +445,48 @@ async fn relay_for_another_instance_steps_down_in_a_window_without_dialing() {
         None,
         "a relay stepping down answers nothing on stdout"
     );
+
+    // The window's own registration, its mark and credentials all match, but
+    // the window belongs to the daemon of the other side: no daemon of this
+    // side is the window's, so the relay dials none.
+    let other_side = other_side_spelling();
+    let mut relay = spawn_relay(
+        SCOPED_INSTANCE_ID_DOWN_WINDOW,
+        &[
+            (WINDOW_SERVER_ENV, window.as_str()),
+            (WINDOW_ID_ENV, "window-of-the-other-side"),
+            (STATUS_TOKEN_ENV, "token-of-the-other-side"),
+            (WINDOW_HOST_ENV, other_side),
+        ],
+        &[OsStr::new(FOR_INSTANCE_FLAG), OsStr::new(&window)],
+    );
+    let status = tokio::select! {
+        status = relay.exited() => status,
+        _ = window_daemon.accept() => {
+            panic!("the relay {window} dialed its instance from a window of the {other_side} side")
+        }
+        _ = for_daemon.accept() => {
+            panic!("the relay {window} dialed {other} from a window of the {other_side} side")
+        }
+    };
+    assert!(
+        !status.success(),
+        "stepping down in the other side's window is a failed start, got {status:?}"
+    );
+    assert!(
+        !relay.stderr_text().await.is_empty(),
+        "the relay says why it stepped down"
+    );
+    assert_eq!(
+        relay.next_line_or_closed().await,
+        None,
+        "a relay stepping down answers nothing on stdout"
+    );
+}
+
+/// The side mark of the daemons of the side this test does not run on.
+fn other_side_spelling() -> &'static str {
+    if cfg!(windows) { "unix" } else { "windows" }
 }
 
 #[tokio::test]

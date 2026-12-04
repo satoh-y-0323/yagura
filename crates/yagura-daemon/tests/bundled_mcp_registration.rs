@@ -583,6 +583,7 @@ fn codex_env_vars(id: &str) -> Vec<&'static str> {
         "YAGURA_WINDOW_SERVER",
         "YAGURA_INSTANCE",
         "YAGURA_MCP_BRIDGE",
+        "YAGURA_WINDOW_HOST",
     ];
     if id.starts_with("wsl-") {
         names.push("WSLENV");

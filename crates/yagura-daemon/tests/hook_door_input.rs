@@ -462,4 +462,14 @@ fn a_status_for_another_instance_sends_nothing_to_the_daemon() {
          listening; {}",
         describe(&sent)
     );
+
+    let other_side = if cfg!(windows) { "unix" } else { "windows" };
+    let mut door = door_command(&args, &instance, &bases, in_window);
+    door.env(yagura_protocol::WINDOW_HOST_ENV, other_side);
+    let (skipped, written) = run_with_input(door, br#"{"session_id":"s-1"}"#.to_vec());
+    assert!(written.is_ok(), "{written:?}");
+    assert_silent_success(
+        &skipped,
+        &format!("a status from this instance's hook in a window of the {other_side} side"),
+    );
 }

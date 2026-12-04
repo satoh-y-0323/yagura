@@ -780,9 +780,12 @@ impl ListSpec {
     /// The names, in the order the listing holds them, of the registered
     /// servers that are yagura's bridge for some instance other than the one
     /// named `keep`: the name is one [`yagura_os::is_bridge_server`]
-    /// accepts and the registered command's file name is `bridge_file_name`.
-    /// A server of the user's own, or a bridge-named one that runs something
-    /// else, is never in the result.
+    /// accepts and the registered command's file name is the bridge
+    /// `bridge_file_name` names in the form of either side of WSL
+    /// ([`yagura_os::is_executable_on_either_side`]), since a Windows and a
+    /// WSL install register into the same CLI configuration. A server of the
+    /// user's own, or a bridge-named one that runs something else, is never in
+    /// the result.
     ///
     /// `None` when `stdout` is not the declared shape: not UTF-8, not JSON,
     /// or `items` does not point at an array (at a table, when the names are
@@ -817,21 +820,23 @@ impl ListSpec {
 /// The names, in order, of the servers in `named` that are yagura's bridge
 /// for some instance other than `keep`: the name is one
 /// [`yagura_os::is_bridge_server`] accepts and the command found at
-/// the JSON Pointer `command` inside the server ends in `bridge_file_name`. A
-/// server of the user's own, or a bridge-named one that runs something else,
-/// is never in the result.
+/// the JSON Pointer `command` inside the server ends in the bridge
+/// `bridge_file_name` names, with or without `.exe`. A server of the user's
+/// own, or a bridge-named one that runs something else, is never in the
+/// result.
 fn other_bridge_names<'a>(
     named: impl Iterator<Item = (&'a str, &'a JsonValue)>,
     command: &str,
     bridge_file_name: &str,
     keep: &str,
 ) -> Vec<String> {
+    let bridge = yagura_os::executable_stem(bridge_file_name);
     named
         .filter_map(|(name, item)| {
             let registered = item.pointer(command)?.as_str()?;
             let file_name = registered.rsplit(['/', '\\']).next().unwrap_or(registered);
             (RegistrationTarget::is_other_bridge_server(name, keep)
-                && file_name.eq_ignore_ascii_case(bridge_file_name))
+                && yagura_os::is_executable_on_either_side(file_name, bridge))
             .then(|| name.to_string())
         })
         .collect()

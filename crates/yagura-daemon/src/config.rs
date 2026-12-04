@@ -226,6 +226,13 @@ pub struct DaemonConfig {
     /// profile's operating-system-specific argv keys applies.
     pub host_os: ProfileOs,
 
+    /// Whether this daemon runs on Linux under WSL, read once by `main.rs` at
+    /// start-up ([`yagura_os::host_is_wsl`]). With [`DaemonConfig::host_os`]
+    /// it decides which window marks a window's `WSLENV` carries
+    /// ([`yagura_os::WslSide`]). Defaults to `false`: the default
+    /// configuration never reads the host, so it is the same wherever it runs.
+    pub wsl_guest: bool,
+
     /// The executable-resolution environment (`PATH`, extra bin
     /// directories, the Windows command interpreter), read from the process
     /// environment exactly once at daemon start-up (`main.rs`) and
@@ -677,6 +684,7 @@ impl Default for DaemonConfig {
             roles_path: None,
             tickets_path: None,
             host_os: ProfileOs::host(),
+            wsl_guest: false,
             program_lookup: ProgramLookup {
                 path_dirs: Vec::new(),
                 extra_bin_dirs: Vec::new(),

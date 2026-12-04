@@ -1319,8 +1319,9 @@ pub(super) struct BridgeScan {
     /// needs no model or effort.
     pub(super) launch_argv: Vec<String>,
     pub(super) env: Vec<(OsString, OsString)>,
-    /// The file name of this daemon's bridge, which a registration's command
-    /// must end in to count as a bridge.
+    /// The file name of this daemon's bridge. A registration counts as a
+    /// bridge when its command ends in this bridge in the form of either side
+    /// of WSL ([`mcp_registration::ListSpec::other_bridges`]).
     pub(super) bridge_file_name: String,
     /// The registration the window's own injection is named for; it stays on.
     pub(super) keep: String,

@@ -11,8 +11,8 @@ use yagura_mcp::relay::{self, RelayEnd};
 use yagura_mcp::{RelayContext, Service, decide_service};
 use yagura_os::{PeerAuth, PlatformIpc, default_endpoint};
 use yagura_protocol::{
-    INSTANCE_ENV, MCP_BRIDGE_ENV, WINDOW_SERVER_ENV, declaration_arg, for_instance_arg,
-    process_window_credentials,
+    INSTANCE_ENV, MCP_BRIDGE_ENV, WINDOW_HOST_ENV, WINDOW_SERVER_ENV, declaration_arg,
+    for_instance_arg, process_window_credentials,
 };
 
 fn main() -> ExitCode {
@@ -27,12 +27,14 @@ fn main() -> ExitCode {
     let window_server = std::env::var_os(WINDOW_SERVER_ENV);
     let instance = std::env::var_os(INSTANCE_ENV);
     let bridge = std::env::var_os(MCP_BRIDGE_ENV);
+    let window_host = std::env::var_os(WINDOW_HOST_ENV);
     let context = RelayContext {
         for_instance: for_instance_arg(&args),
         window_server: window_server.as_deref(),
         instance: instance.as_deref(),
         bridge: bridge.as_deref(),
         window_credentials: window.is_some(),
+        window_host: window_host.as_deref(),
     };
     // A rejected identifier stops the relay here rather than letting it fall
     // back to the default instance's daemon. Stepping down happens before the

@@ -108,10 +108,12 @@ args_pointer = "/transport/args"
 absent = "No MCP server named"
 
 # Read for every window this profile opens: the bridge registrations of the
-# other instances are turned off for that window. This is one of two layers:
+# other instances, including a bridge of the other side of WSL (with or
+# without `.exe`), are turned off for that window. This is one of two layers:
 # the registration's `env_vars` also hands the window's variables to its
-# bridge, which steps down in another instance's window. `items` points at
-# the array, `name` and `command` at the fields read from each element.
+# bridge, which steps down in another instance's or the other side's window.
+# `items` points at the array, `name` and `command` at the fields read from
+# each element.
 [mcp_registration.list]
 args = ["mcp", "list", "--json"]
 items = ""
@@ -122,7 +124,7 @@ disable = ["-c", "mcp_servers.{server}.enabled=false"]
 [mcp_registration.toml_set]
 file = ".codex/config.toml"
 table = ["mcp_servers", "{server}"]
-values = { tool_timeout_sec = 86400, env_vars = ["YAGURA_WINDOW_SERVER", "YAGURA_INSTANCE", "YAGURA_MCP_BRIDGE"] }
+values = { tool_timeout_sec = 86400, env_vars = ["YAGURA_WINDOW_SERVER", "YAGURA_INSTANCE", "YAGURA_MCP_BRIDGE", "YAGURA_WINDOW_HOST"] }
 confirm = { tool_timeout_sec = "/tool_timeout_sec", env_vars = "/transport/env_vars" }
 
 # The trust Codex needs before it runs the `[hooks]` above: one

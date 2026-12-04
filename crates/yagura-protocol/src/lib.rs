@@ -346,6 +346,11 @@ pub const WINDOW_SERVER_ENV: &str = "YAGURA_WINDOW_SERVER";
 
 /// The environment variable marking a window's side: its value names the
 /// side (Windows or Unix) of the daemon that opened the window.
+///
+/// A relay or a hook door reaches only a daemon of its own side, so in a
+/// window whose mark names the other side, or neither side, the relay steps
+/// down and the door stays silent before any instance name is compared. The
+/// spellings (`windows`, `unix`) are `yagura_os::side_mark`'s.
 pub const WINDOW_HOST_ENV: &str = "YAGURA_WINDOW_HOST";
 
 /// The environment variable carrying the path of the MCP bridge executable

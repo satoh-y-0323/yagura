@@ -21,9 +21,9 @@ use tokio::sync::{Mutex as AsyncMutex, Notify, broadcast, mpsc, oneshot, watch};
 use yagura_os::program;
 use yagura_protocol::{
     DaemonPush, DefaultPalettes, DetectedStatus, INSTANCE_ENV, MCP_BRIDGE_ENV, OnNameTaken,
-    Palette, RoomRef, STATUS_TOKEN_ENV, StatusBoot, TaskReportMark, UnknownReason, WINDOW_ID_ENV,
-    WINDOW_NAME_MAX_BYTES, WINDOW_SERVER_ENV, WindowInfo, WindowMark, WindowNameError,
-    WindowStatus, WithdrawOutcome, settle_window_name, validate_window_name,
+    Palette, RoomRef, STATUS_TOKEN_ENV, StatusBoot, TaskReportMark, UnknownReason, WINDOW_HOST_ENV,
+    WINDOW_ID_ENV, WINDOW_NAME_MAX_BYTES, WINDOW_SERVER_ENV, WindowInfo, WindowMark,
+    WindowNameError, WindowStatus, WithdrawOutcome, settle_window_name, validate_window_name,
     validate_window_vendor, window_mark, window_marks_apart,
 };
 
@@ -3813,16 +3813,19 @@ impl std::fmt::Debug for WindowRegistry {
 /// without auth cannot authenticate status events -- and only when
 /// `carries_credentials`: a `launch` window gets them in a file instead), the MCP bridge path when
 /// one was resolved, the daemon's own registration name as
-/// [`WINDOW_SERVER_ENV`] for every instance, the report directory in front of
-/// `PATH` when one was prepared, and the profile's own `[env]` table (whose
-/// `PATH` wins).
+/// [`WINDOW_SERVER_ENV`] and its side as [`WINDOW_HOST_ENV`] for every
+/// instance, the report directory in front of `PATH` when one was prepared,
+/// and the profile's own `[env]` table (whose `PATH` wins).
 ///
-/// On a Windows host, `WSLENV` is replaced by one value naming every
-/// variable above, so they also cross into a WSL child; the profile's own
-/// `WSLENV` (or, without one, the daemon's) is kept as its base rather than
-/// passed a second time. The bridge path is forwarded with `/p` so WSL
-/// translates it at the boundary. The instance name is only forwarded, never
-/// set: a child inherits it from the daemon like any other variable.
+/// Across a WSL boundary ([`yagura_os::WslSide`]), `WSLENV` is replaced by one
+/// value built on the profile's own `WSLENV`, else the one the child inherits
+/// ([`inherited_child_var`]). Every window mark the base names is dropped
+/// first, so only the marks this daemon decides cross: on a Windows host every
+/// variable above, the bridge path with `/p` so WSL translates it at the
+/// boundary; under WSL's Linux the side mark alone, since a Windows program
+/// started from the window is never one of this daemon's parts. The instance
+/// name is only forwarded, never set: a child inherits it from the daemon like
+/// any other variable.
 fn child_environment(
     config: &DaemonConfig,
     status_token: &StatusToken,
@@ -3851,6 +3854,11 @@ fn child_environment(
         yagura_os::bridge_server_name(config.instance_id.as_deref()),
     ));
     forwarded.push(WINDOW_SERVER_ENV.to_string());
+    env.push((
+        WINDOW_HOST_ENV.to_string(),
+        yagura_os::side_mark(config.host_os.platform()).to_string(),
+    ));
+    forwarded.push(WINDOW_HOST_ENV.to_string());
     if let Some(path) = config
         .report_dir
         .as_deref()
@@ -3859,26 +3867,30 @@ fn child_environment(
         env.push((PATH_ENV.to_string(), path));
     }
 
-    let forwards_across_wsl = config.host_os.platform() == program::Platform::Windows;
+    let wsl_side = yagura_os::WslSide::of(config.host_os, config.wsl_guest);
+    let crosses_wsl = wsl_side != yagura_os::WslSide::None;
     let mut profile_wslenv: Option<String> = None;
     for (key, value) in extra_profile_env {
-        if forwards_across_wsl && key.eq_ignore_ascii_case(WSLENV) {
+        if crosses_wsl && key.eq_ignore_ascii_case(WSLENV) {
             profile_wslenv = Some(value.clone());
         } else {
             env.push((key.clone(), value.clone()));
         }
     }
 
-    if forwards_across_wsl {
-        let base = profile_wslenv
-            .clone()
-            .or_else(|| std::env::var_os(WSLENV).and_then(|value| value.into_string().ok()));
-        let names: Vec<&str> = forwarded.iter().map(String::as_str).collect();
-        let merged = yagura_os::merge_wslenv(base.as_deref(), &names);
-        if profile_wslenv.is_some() || !merged.is_empty() {
-            env.push((WSLENV.to_string(), merged));
-        }
-    }
+    let names: Vec<&str> = match wsl_side {
+        yagura_os::WslSide::WindowsHost => forwarded.iter().map(String::as_str).collect(),
+        yagura_os::WslSide::LinuxGuest => vec![WINDOW_HOST_ENV],
+        yagura_os::WslSide::None => return env,
+    };
+    let base = profile_wslenv
+        .or_else(|| inherited_child_var(config, WSLENV).and_then(|value| value.into_string().ok()));
+    let merged = yagura_os::merge_wslenv(
+        base.as_deref(),
+        &names,
+        &yagura_protocol::WINDOW_MARK_ENV_VARS,
+    );
+    env.push((WSLENV.to_string(), merged));
     env
 }
 
@@ -3925,11 +3937,7 @@ fn env_refs_names(
     let has_wslenv = child_env
         .iter()
         .any(|(key, _)| key.eq_ignore_ascii_case(WSLENV))
-        || config
-            .child_base_env
-            .get(std::ffi::OsStr::new(WSLENV))
-            .is_some()
-        || std::env::var_os(WSLENV).is_some();
+        || inherited_child_var(config, WSLENV).is_some();
     if has_wslenv {
         names.push(WSLENV);
     }
@@ -3944,16 +3952,22 @@ const PATH_ENV: &str = "PATH";
 /// Makes cmd skip the working directory when it looks a program up by name.
 const NO_CWD_PROGRAM_SEARCH_ENV: &str = "NoDefaultCurrentDirectoryInExePath";
 
-/// The `PATH` a child receives before this daemon adds to it: the base
-/// environment's, else the PTY layer's default. On Windows that default is
-/// built from the registry, not the daemon's own `PATH`, so it is asked for
-/// rather than read from this process.
+/// The `PATH` a child receives before this daemon adds to it.
 fn inherited_child_path(config: &DaemonConfig) -> Option<std::ffi::OsString> {
+    inherited_child_var(config, PATH_ENV)
+}
+
+/// The value `name` has in a window's child before its own variables are set
+/// on it: the base environment's, else the PTY layer's default. On Windows
+/// that default includes the registry's persistent variables, not only the
+/// daemon's own, so it is asked for rather than read from this process.
+pub(crate) fn inherited_child_var(config: &DaemonConfig, name: &str) -> Option<std::ffi::OsString> {
+    let name = std::ffi::OsStr::new(name);
     config
         .child_base_env
-        .get(std::ffi::OsStr::new(PATH_ENV))
+        .get(name)
         .map(std::ffi::OsStr::to_os_string)
-        .or_else(|| yagura_os::pty::default_env_var(std::ffi::OsStr::new(PATH_ENV)))
+        .or_else(|| yagura_os::pty::default_env_var(name))
 }
 
 /// `dir` followed by `inherited` kept verbatim. `None` when the result cannot
@@ -5193,11 +5207,105 @@ mod tests {
             .split(':')
             .map(|item| item.split('/').next().unwrap_or(item))
             .collect();
-        for name in [WINDOW_ID_ENV, STATUS_TOKEN_ENV] {
+        for name in [
+            WINDOW_ID_ENV,
+            STATUS_TOKEN_ENV,
+            yagura_protocol::WINDOW_HOST_ENV,
+        ] {
             assert!(
                 forwarded.contains(&name),
                 "WSLENV ({wslenv:?}) must forward {name}"
             );
+        }
+        assert_eq!(
+            env_value(&env, yagura_protocol::WINDOW_HOST_ENV),
+            Some("windows"),
+            "a Windows host marks its window's side"
+        );
+
+        let with_bridge = DaemonConfig {
+            mcp_bridge: Some(PathBuf::from(r"C:\yagura\yagura-mcp.exe")),
+            ..config
+        };
+        let profile_env = [(WSLENV.to_string(), MCP_BRIDGE_ENV.to_string())];
+        let env = child_environment(&with_bridge, &token, "w1-test", &profile_env, true);
+        let wslenv = only_wslenv(&env);
+        let items: Vec<&str> = wslenv.split(':').collect();
+        let bridge_path = format!("{MCP_BRIDGE_ENV}/p");
+        assert!(
+            items.contains(&bridge_path.as_str()) && !items.contains(&MCP_BRIDGE_ENV),
+            "the daemon's flag wins over the profile's for its own mark: {wslenv:?}"
+        );
+    }
+
+    #[test]
+    fn a_wsl_guest_child_forwards_only_its_side_mark_over_the_users_wslenv() {
+        let marks_and_user = "USERPROFILE/p:YAGURA_WINDOW_ID:YAGURA_INSTANCE:\
+                              YAGURA_MCP_BRIDGE/p:YAGURA_WINDOW_SERVER:YAGURA_WINDOW_HOST";
+        let guest = DaemonConfig {
+            host_os: crate::profile::ProfileOs::Linux,
+            wsl_guest: true,
+            instance_id: Some("work".to_string()),
+            mcp_bridge: Some(PathBuf::from("/opt/yagura/yagura-mcp")),
+            ..DaemonConfig::default()
+        };
+        let token = StatusToken::from_override("0123456789abcdef0123456789abcdef")
+            .expect("the override is a well-formed token");
+
+        let from_profile = child_environment(
+            &guest,
+            &token,
+            "w1-test",
+            &[(WSLENV.to_string(), marks_and_user.to_string())],
+            true,
+        );
+        let from_base = child_environment(
+            &DaemonConfig {
+                child_base_env: crate::child_env::ChildBaseEnv::from_pairs(vec![(
+                    WSLENV.into(),
+                    marks_and_user.into(),
+                )]),
+                ..guest.clone()
+            },
+            &token,
+            "w1-test",
+            &[],
+            true,
+        );
+
+        for (base, env) in [
+            ("the profile's WSLENV", &from_profile),
+            ("the inherited WSLENV", &from_base),
+        ] {
+            assert_eq!(
+                only_wslenv(env),
+                "USERPROFILE/p:YAGURA_WINDOW_HOST",
+                "over {base}, the user's names stay in order and the only mark is the side's"
+            );
+            assert_eq!(
+                env_value(env, yagura_protocol::WINDOW_HOST_ENV),
+                Some("unix"),
+                "over {base}, a Linux window marks its side"
+            );
+        }
+    }
+
+    fn env_value<'a>(env: &'a [(String, String)], name: &str) -> Option<&'a str> {
+        env.iter()
+            .rev()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value.as_str())
+    }
+
+    fn only_wslenv(env: &[(String, String)]) -> &str {
+        let found: Vec<&str> = env
+            .iter()
+            .filter(|(key, _)| key.eq_ignore_ascii_case(WSLENV))
+            .map(|(_, value)| value.as_str())
+            .collect();
+        match found.as_slice() {
+            [one] => one,
+            other => panic!("the child must get exactly one WSLENV, got {other:?}"),
         }
     }
 }
