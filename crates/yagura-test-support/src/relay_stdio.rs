@@ -9,8 +9,9 @@ use std::path::Path;
 use std::process::{ExitStatus, Stdio};
 
 use serde_json::Value;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
+use tokio::task::JoinHandle;
 
 use yagura_protocol::relay::RELAY_ERROR_CODE;
 
@@ -79,11 +80,13 @@ fn leading_word(text: &str) -> String {
 /// are applied, so no ambient value of the test runner's shell (such as a
 /// developer's `YAGURA_INSTANCE=dev`) changes which daemon it dials or which
 /// window it names.
-const CLEARED_ENV: [&str; 4] = [
+const CLEARED_ENV: [&str; 6] = [
     "YAGURA_INSTANCE",
     "YAGURA_STORE_DB",
     "YAGURA_WINDOW_ID",
     "YAGURA_STATUS_TOKEN",
+    "YAGURA_WINDOW_SERVER",
+    "YAGURA_MCP_BRIDGE",
 ];
 
 /// A relay process with its stdin and stdout piped to the test. Killed on
@@ -92,6 +95,9 @@ pub struct RelayProcess {
     child: Child,
     stdin: Option<ChildStdin>,
     stdout: BufReader<ChildStdout>,
+    // Reads stderr to its end from the start, so a relay writing to it never
+    // blocks on a full pipe.
+    stderr: Option<JoinHandle<Vec<u8>>>,
 }
 
 impl RelayProcess {
@@ -116,17 +122,25 @@ impl RelayProcess {
             .envs(env.iter().copied())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .kill_on_drop(true);
         let mut child = command
             .spawn()
             .unwrap_or_else(|err| panic!("failed to start the relay {}: {err}", bin.display()));
         let stdin = child.stdin.take().expect("the relay's stdin is piped");
         let stdout = child.stdout.take().expect("the relay's stdout is piped");
+        let mut stderr = child.stderr.take().expect("the relay's stderr is piped");
+        let stderr = tokio::spawn(async move {
+            let mut collected = Vec::new();
+            // A read error ends the collection with what was read so far.
+            let _ = stderr.read_to_end(&mut collected).await;
+            collected
+        });
         Self {
             child,
             stdin: Some(stdin),
             stdout: BufReader::new(stdout),
+            stderr: Some(stderr),
         }
     }
 
@@ -229,5 +243,25 @@ impl RelayProcess {
             .await
             .unwrap_or_else(|_| panic!("the relay did not end within {HANG_GUARD:?}"))
             .expect("wait for the relay")
+    }
+
+    /// Everything the relay wrote to stderr, read lossily as UTF-8. Call it
+    /// after [`Self::exited`]: it waits for stderr to end, which a running
+    /// relay does not do.
+    ///
+    /// # Panics
+    ///
+    /// Panics if stderr has not ended within [`HANG_GUARD`], if the reading
+    /// task failed, or on a second call.
+    pub async fn stderr_text(&mut self) -> String {
+        let task = self
+            .stderr
+            .take()
+            .expect("the relay's stderr is taken once");
+        let bytes = tokio::time::timeout(HANG_GUARD, task)
+            .await
+            .unwrap_or_else(|_| panic!("the relay's stderr did not end within {HANG_GUARD:?}"))
+            .expect("read the relay's stderr");
+        String::from_utf8_lossy(&bytes).into_owned()
     }
 }

@@ -236,6 +236,32 @@ pub fn validate_instance_id(candidate: &OsStr) -> Result<&str, InstanceIdError> 
     Ok(id)
 }
 
+/// The name an instance's MCP bridge registers under in a CLI's settings:
+/// `yagura` for the default instance (`None`) and `yagura-<id>` for a named
+/// one. `instance_id` is not validated here; [`is_bridge_server`] accepts the
+/// result exactly when it passes [`validate_instance_id`].
+#[must_use]
+pub fn bridge_server_name(instance_id: Option<&str>) -> String {
+    match instance_id {
+        None => DEFAULT_NAMESPACE.to_owned(),
+        Some(id) => format!("{DEFAULT_NAMESPACE}-{id}"),
+    }
+}
+
+/// Whether `name` is one [`bridge_server_name`] composes from the default
+/// instance or a valid instance identifier: `yagura`, or `yagura-` followed
+/// by an identifier [`validate_instance_id`] accepts.
+#[must_use]
+pub fn is_bridge_server(name: &str) -> bool {
+    match name.strip_prefix(DEFAULT_NAMESPACE) {
+        Some("") => true,
+        Some(rest) => rest
+            .strip_prefix('-')
+            .is_some_and(|id| validate_instance_id(OsStr::new(id)).is_ok()),
+        None => false,
+    }
+}
+
 /// Whether a named instance is being asked to use an overridden store path.
 ///
 /// **This rejection is a yagura application policy, not an operating-system

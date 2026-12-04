@@ -52,10 +52,6 @@ pub enum RenderError {
     InstanceNotCarried,
 }
 
-/// The name the default instance registers under, and the prefix of every
-/// named instance's.
-const DEFAULT_SERVER: &str = "yagura";
-
 /// The registration name and environment one instance registers under.
 #[derive(Debug, Clone)]
 pub struct RegistrationTarget {
@@ -68,41 +64,23 @@ impl RegistrationTarget {
     /// as `yagura` with no environment; `Some(id)` registers as
     /// `yagura-<id>` and carries `YAGURA_INSTANCE=<id>` -- so a development
     /// instance never overwrites, or is overwritten by, the default
-    /// instance's own registration.
+    /// instance's own registration. The name is [`yagura_os::bridge_server_name`].
     #[must_use]
     pub fn for_instance(instance_id: Option<&str>) -> Self {
-        match instance_id {
-            None => Self {
-                server: DEFAULT_SERVER.to_string(),
-                env: Vec::new(),
-            },
-            Some(id) => Self {
-                server: format!("{DEFAULT_SERVER}-{id}"),
-                env: vec![("YAGURA_INSTANCE".to_string(), id.to_string())],
-            },
-        }
-    }
-
-    /// Whether `name` is one [`RegistrationTarget::for_instance`] can produce:
-    /// `yagura`, or `yagura-` followed by a valid instance identifier.
-    #[must_use]
-    pub fn is_bridge_server(name: &str) -> bool {
-        match name.strip_prefix(DEFAULT_SERVER) {
-            Some("") => true,
-            Some(rest) => rest.strip_prefix('-').is_some_and(|id| {
-                yagura_os::validate_instance_id(std::ffi::OsStr::new(id)).is_ok()
-            }),
-            None => false,
-        }
+        let server = yagura_os::bridge_server_name(instance_id);
+        let env = instance_id
+            .map(|id| vec![("YAGURA_INSTANCE".to_string(), id.to_string())])
+            .unwrap_or_default();
+        Self { server, env }
     }
 
     /// Whether `name` is the bridge of an instance other than the one named
-    /// `keep`: one [`RegistrationTarget::is_bridge_server`] accepts, but not
-    /// `keep`. The one name rule every way of finding the other instances'
-    /// bridges applies.
+    /// `keep`: one [`yagura_os::is_bridge_server`] accepts, but not `keep`.
+    /// The one name rule every way of finding the other instances' bridges
+    /// applies.
     #[must_use]
     pub fn is_other_bridge_server(name: &str, keep: &str) -> bool {
-        name != keep && Self::is_bridge_server(name)
+        name != keep && yagura_os::is_bridge_server(name)
     }
 
     /// The registration name.
@@ -823,7 +801,7 @@ impl ListSpec {
 
     /// The names, in the order the listing holds them, of the registered
     /// servers that are yagura's bridge for some instance other than the one
-    /// named `keep`: the name is one [`RegistrationTarget::is_bridge_server`]
+    /// named `keep`: the name is one [`yagura_os::is_bridge_server`]
     /// accepts and the registered command's file name is `bridge_file_name`.
     /// A server of the user's own, or a bridge-named one that runs something
     /// else, is never in the result.
@@ -860,7 +838,7 @@ impl ListSpec {
 
 /// The names, in order, of the servers in `named` that are yagura's bridge
 /// for some instance other than `keep`: the name is one
-/// [`RegistrationTarget::is_bridge_server`] accepts and the command found at
+/// [`yagura_os::is_bridge_server`] accepts and the command found at
 /// the JSON Pointer `command` inside the server ends in `bridge_file_name`. A
 /// server of the user's own, or a bridge-named one that runs something else,
 /// is never in the result.
@@ -2136,7 +2114,9 @@ fn build_list(raw: RawList) -> Result<ListSpec, McpRegistrationError> {
 /// is `[a-z0-9-]` alone (`yagura_os::validate_instance_id`), so no name can
 /// break the value another name keeps.
 fn build_deny(raw: RawDeny) -> Result<DenySpec, McpRegistrationError> {
-    let named = raw.item.replace(SERVER_PLACEHOLDER, DEFAULT_SERVER);
+    let named = raw
+        .item
+        .replace(SERVER_PLACEHOLDER, &yagura_os::bridge_server_name(None));
     if !raw.item.contains(SERVER_PLACEHOLDER)
         || profile::contains_placeholder_outside(&raw.item, &[SERVER_PLACEHOLDER])
         || serde_json::from_str::<JsonValue>(&named).is_err()
@@ -2206,7 +2186,10 @@ fn build_json_file(raw: RawJsonEntry) -> Result<JsonFileSpec, McpRegistrationErr
     // Instance ids are restricted to `[a-z0-9-]`, so a template that is safe
     // with the default server name stays safe for every instance.
     if profile::contains_placeholder_outside(&raw.file, &[SERVER_PLACEHOLDER])
-        || !is_safe_relative_home_path(&raw.file.replace(SERVER_PLACEHOLDER, DEFAULT_SERVER))
+        || !is_safe_relative_home_path(
+            &raw.file
+                .replace(SERVER_PLACEHOLDER, &yagura_os::bridge_server_name(None)),
+        )
     {
         return Err(invalid());
     }

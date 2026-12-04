@@ -22,10 +22,12 @@ use std::time::Duration;
 
 use thiserror::Error;
 use yagura_os::{InstanceIdError, InstanceNamespace};
-use yagura_protocol::{CREDENTIALS_FLAG, WindowStatus, is_valid_source};
+use yagura_protocol::{
+    CREDENTIALS_FLAG, FOR_INSTANCE_FLAG, ForInstanceArg, WindowStatus, for_instance_arg,
+    is_valid_source,
+};
 
 use crate::detector::definition::is_valid_detection_name;
-use crate::mcp_registration::RegistrationTarget;
 use crate::profile::validate_profile_id;
 use crate::profile_hook_events::{HookEffect, is_hook_event_name, parse_window_status};
 
@@ -232,9 +234,6 @@ fn door_time_left(hook_timeout_sec: Option<u64>, elapsed: Duration) -> Option<Du
     hook_timeout_sec.map(|seconds| Duration::from_secs(seconds).saturating_sub(elapsed))
 }
 
-/// The hook-door flag naming the registration a hook file was written for.
-const FOR_INSTANCE_FLAG: &str = "--for-instance";
-
 /// The flag of the overlay door ([`CliCommand::LaunchOverlay`]).
 pub const LAUNCH_OVERLAY_FLAG: &str = "--launch-overlay";
 
@@ -248,7 +247,7 @@ pub fn names_overlay_door(args: &[String]) -> bool {
 
 /// Whether a hook door's single `--for-instance` names a registration other
 /// than the one `instance_id` (the window's `YAGURA_INSTANCE`) registers under,
-/// following [`RegistrationTarget::for_instance`]. Every instance's registered
+/// following [`yagura_os::bridge_server_name`]. Every instance's registered
 /// hook runs in every session of the CLI, so this is decided on the raw
 /// arguments, before [`parse_args`]: a copy of the binary older than the hook
 /// file stays silent in another instance's window. A `YAGURA_INSTANCE` that
@@ -256,19 +255,14 @@ pub fn names_overlay_door(args: &[String]) -> bool {
 /// value is not decided here, so that [`parse_args`] rejects it.
 #[must_use]
 pub fn names_another_instance(args: &[String], instance_id: Option<OsString>) -> bool {
-    let mut values = args
-        .iter()
-        .enumerate()
-        .filter(|(_, arg)| *arg == FOR_INSTANCE_FLAG)
-        .map(|(at, _)| args.get(at + 1));
-    let (Some(Some(named)), None) = (values.next(), values.next()) else {
+    let ForInstanceArg::Named(named) = for_instance_arg(args) else {
         return false;
     };
-    if !RegistrationTarget::is_bridge_server(named) {
+    if !yagura_os::is_bridge_server(named) {
         return false;
     }
     !resolve_instance_id(instance_id)
-        .is_ok_and(|own| RegistrationTarget::for_instance(own.id()).server() == named)
+        .is_ok_and(|own| yagura_os::bridge_server_name(own.id()) == named)
 }
 
 /// Why a command line was rejected.
@@ -438,7 +432,7 @@ pub fn parse_args(args: &[String]) -> Result<CliCommand, CliError> {
                 if for_instance {
                     return Err(CliError::RepeatedArgument(FOR_INSTANCE_FLAG.to_string()));
                 }
-                if !RegistrationTarget::is_bridge_server(value) {
+                if !yagura_os::is_bridge_server(value) {
                     return Err(invalid(FOR_INSTANCE_FLAG, value));
                 }
                 for_instance = true;

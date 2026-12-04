@@ -403,12 +403,49 @@ pub fn declaration_arg(args: &[String]) -> Option<Declaration> {
     })
 }
 
-fn single_flag_value<'a>(args: &'a [String], flag: &str) -> Option<&'a String> {
-    let mut values = args
-        .iter()
+/// The argument of a hook door and of the MCP bridge that names the
+/// registration (`yagura` or `yagura-<id>`) the command was written for.
+pub const FOR_INSTANCE_FLAG: &str = "--for-instance";
+
+/// What `args` (the command line without the program name) say through
+/// [`FOR_INSTANCE_FLAG`]. Only the shape of the arguments is read here; whether
+/// the value names a registration is the caller's to judge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ForInstanceArg<'a> {
+    /// The flag is not given.
+    Absent,
+    /// The flag is given once, followed by this value (which may be empty).
+    Named(&'a str),
+    /// The flag is given more than once, or is the last argument.
+    Malformed,
+}
+
+/// Reads [`FOR_INSTANCE_FLAG`] from `args` (the command line without the
+/// program name); see [`ForInstanceArg`].
+#[must_use]
+pub fn for_instance_arg(args: &[String]) -> ForInstanceArg<'_> {
+    let mut values = flag_values(args, FOR_INSTANCE_FLAG);
+    match (values.next(), values.next()) {
+        (None, _) => ForInstanceArg::Absent,
+        (Some(Some(value)), None) => ForInstanceArg::Named(value),
+        _ => ForInstanceArg::Malformed,
+    }
+}
+
+/// The argument after each occurrence of `flag` in `args`; `None` for an
+/// occurrence that is the last argument.
+fn flag_values<'a>(
+    args: &'a [String],
+    flag: &'a str,
+) -> impl Iterator<Item = Option<&'a String>> + 'a {
+    args.iter()
         .enumerate()
-        .filter(|(_, arg)| *arg == flag)
-        .map(|(at, _)| args.get(at + 1));
+        .filter(move |(_, arg)| *arg == flag)
+        .map(move |(at, _)| args.get(at + 1))
+}
+
+fn single_flag_value<'a>(args: &'a [String], flag: &'a str) -> Option<&'a String> {
+    let mut values = flag_values(args, flag);
     match (values.next(), values.next()) {
         (Some(Some(value)), None) if !value.is_empty() => Some(value),
         _ => None,
