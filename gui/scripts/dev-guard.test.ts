@@ -4,6 +4,8 @@ import { devRunRefusal } from './workspace-bins.mjs';
 type Env = Record<string, string | undefined>;
 
 const WINDOW = 'tmp-work';
+const WINDOW_SERVER = 'yagura-tmp-work';
+const DEFAULT_SERVER = 'yagura';
 const OTHER = 'tmp-dev';
 const BRIDGE = 'C:/yagura/yagura-mcp.exe';
 
@@ -14,7 +16,7 @@ function refusal(env: Env): string | null {
 describe('devRunRefusal', () => {
   it('refuses to start the window instance again and names it', () => {
     const reason = refusal({
-      YAGURA_WINDOW_INSTANCE: WINDOW,
+      YAGURA_WINDOW_SERVER: WINDOW_SERVER,
       YAGURA_INSTANCE: WINDOW,
       YAGURA_MCP_BRIDGE: BRIDGE,
     });
@@ -24,32 +26,69 @@ describe('devRunRefusal', () => {
 
   it('lets a named window start a differently named instance', () => {
     expect(
-      refusal({ YAGURA_WINDOW_INSTANCE: WINDOW, YAGURA_INSTANCE: OTHER, YAGURA_MCP_BRIDGE: BRIDGE })
+      refusal({
+        YAGURA_WINDOW_SERVER: WINDOW_SERVER,
+        YAGURA_INSTANCE: OTHER,
+        YAGURA_MCP_BRIDGE: BRIDGE,
+      })
     ).toBeNull();
   });
 
   it('lets a named window start the default instance', () => {
-    expect(refusal({ YAGURA_WINDOW_INSTANCE: WINDOW, YAGURA_MCP_BRIDGE: BRIDGE })).toBeNull();
+    expect(refusal({ YAGURA_WINDOW_SERVER: WINDOW_SERVER, YAGURA_MCP_BRIDGE: BRIDGE })).toBeNull();
     expect(
-      refusal({ YAGURA_WINDOW_INSTANCE: WINDOW, YAGURA_INSTANCE: '', YAGURA_MCP_BRIDGE: BRIDGE })
+      refusal({
+        YAGURA_WINDOW_SERVER: WINDOW_SERVER,
+        YAGURA_INSTANCE: '',
+        YAGURA_MCP_BRIDGE: BRIDGE,
+      })
+    ).toBeNull();
+  });
+
+  it('refuses the default instance inside a window the default instance marks', () => {
+    expect(typeof refusal({ YAGURA_WINDOW_SERVER: DEFAULT_SERVER })).toBe('string');
+    expect(
+      typeof refusal({
+        YAGURA_WINDOW_SERVER: DEFAULT_SERVER,
+        YAGURA_INSTANCE: '',
+        YAGURA_MCP_BRIDGE: BRIDGE,
+      })
+    ).toBe('string');
+  });
+
+  it('lets the default instance window start a named instance', () => {
+    expect(
+      refusal({
+        YAGURA_WINDOW_SERVER: DEFAULT_SERVER,
+        YAGURA_INSTANCE: OTHER,
+        YAGURA_MCP_BRIDGE: BRIDGE,
+      })
     ).toBeNull();
   });
 
   it('refuses the default instance inside a window that carries no instance mark', () => {
     expect(typeof refusal({ YAGURA_MCP_BRIDGE: BRIDGE })).toBe('string');
     expect(typeof refusal({ YAGURA_MCP_BRIDGE: BRIDGE, YAGURA_INSTANCE: '' })).toBe('string');
-    expect(typeof refusal({ YAGURA_WINDOW_INSTANCE: '', YAGURA_MCP_BRIDGE: BRIDGE })).toBe(
-      'string'
-    );
+    expect(typeof refusal({ YAGURA_WINDOW_SERVER: '', YAGURA_MCP_BRIDGE: BRIDGE })).toBe('string');
   });
 
-  it('lets a window without an instance mark start a named instance', () => {
+  it('does not judge a window without an instance mark that names an instance', () => {
     expect(refusal({ YAGURA_MCP_BRIDGE: BRIDGE, YAGURA_INSTANCE: OTHER })).toBeNull();
+    expect(refusal({ YAGURA_MCP_BRIDGE: BRIDGE, YAGURA_INSTANCE: WINDOW })).toBeNull();
+  });
+
+  it('does not judge a window whose mark is no registration name', () => {
+    for (const mark of [WINDOW, 'yagura-', 'yagura-Tmp-Work', 'yagura-tmp-work-']) {
+      expect(refusal({ YAGURA_WINDOW_SERVER: mark, YAGURA_MCP_BRIDGE: BRIDGE })).toBeNull();
+      expect(
+        refusal({ YAGURA_WINDOW_SERVER: mark, YAGURA_INSTANCE: WINDOW, YAGURA_MCP_BRIDGE: BRIDGE })
+      ).toBeNull();
+    }
   });
 
   it('does not refuse outside a window', () => {
     expect(refusal({})).toBeNull();
     expect(refusal({ YAGURA_INSTANCE: OTHER })).toBeNull();
-    expect(refusal({ YAGURA_WINDOW_INSTANCE: '', YAGURA_MCP_BRIDGE: '' })).toBeNull();
+    expect(refusal({ YAGURA_WINDOW_SERVER: '', YAGURA_MCP_BRIDGE: '' })).toBeNull();
   });
 });

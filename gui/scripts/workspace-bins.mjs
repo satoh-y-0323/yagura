@@ -117,21 +117,39 @@ const NAMED_DEV_RUN_SPELLINGS = [
 ];
 
 /**
+ * The instance a registration name (`yagura` or `yagura-<id>`) belongs to: `{ id: null }` for the
+ * default instance, `{ id }` for a named one, or `null` when `name` has neither shape. The id is
+ * not validated here: the caller only compares it with `YAGURA_INSTANCE`, which the GUI and the
+ * daemon validate before starting anything.
+ */
+function registrationInstance(name) {
+  if (name === 'yagura') {
+    return { id: null };
+  }
+  const id = name.startsWith('yagura-') ? name.slice('yagura-'.length) : '';
+  return id !== '' ? { id } : null;
+}
+
+/**
  * Why `npm run dev` must not start from `env`, or `null` if it may. Inside a yagura window it would
- * start the instance that window belongs to: `YAGURA_WINDOW_INSTANCE` names a named instance's
- * window, and `YAGURA_MCP_BRIDGE` without it marks a default instance's window (or one from a
- * daemon that sets no instance mark). An empty value counts as unset. Pass `process.env` itself,
- * not a spread copy: on Windows only `process.env` looks names up case-insensitively.
+ * start the instance that window belongs to: `YAGURA_WINDOW_SERVER` names that instance's
+ * registration, and `YAGURA_MCP_BRIDGE` without it or `YAGURA_INSTANCE` marks a default instance's
+ * window from a daemon that sets no mark. A mark that is no registration name, or no mark beside
+ * `YAGURA_INSTANCE`, cannot tell the window's instance, so it is not judged: `YAGURA_INSTANCE` is
+ * the instance the dev run would start, not the window's. An empty value counts as unset. Pass
+ * `process.env` itself, not a spread copy: on Windows only `process.env` looks names up
+ * case-insensitively.
  */
 export function devRunRefusal(env) {
-  const windowInstance = env.YAGURA_WINDOW_INSTANCE || null;
+  const mark = env.YAGURA_WINDOW_SERVER || null;
   const instance = env.YAGURA_INSTANCE || null;
   let windowDescription;
-  if (windowInstance !== null) {
-    if (instance !== windowInstance) {
+  if (mark !== null) {
+    const marked = registrationInstance(mark);
+    if (marked === null || marked.id !== instance) {
       return null;
     }
-    windowDescription = `instance ${windowInstance}`;
+    windowDescription = marked.id === null ? 'default instance' : `instance ${marked.id}`;
   } else if (env.YAGURA_MCP_BRIDGE && instance === null) {
     windowDescription = 'default instance';
   } else {

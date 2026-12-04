@@ -83,22 +83,23 @@ fn env_probe_profile_source(display_name: &str, var_name: &str, env_table: &str)
 /// own additions.
 const WSLENV_BASE_TABLE: &str = "\n[env]\nWSLENV = \"FOO/l\"\n";
 
-/// The variable naming the instance of the daemon that opened the window.
-const WINDOW_INSTANCE_VAR: &str = "YAGURA_WINDOW_INSTANCE";
+/// The variable naming the registration of the instance whose daemon opened
+/// the window.
+const WINDOW_SERVER_VAR: &str = yagura_protocol::WINDOW_SERVER_ENV;
 
-/// Writes one `env_probe` profile for [`WINDOW_INSTANCE_VAR`] per credentials
+/// Writes one `env_probe` profile for [`WINDOW_SERVER_VAR`] per credentials
 /// mode; returns each profile id with its mode.
-fn write_window_instance_probes(profiles_dir: &Path) -> [(&'static str, &'static str); 2] {
+fn write_window_server_probes(profiles_dir: &Path) -> [(&'static str, &'static str); 2] {
     let probes = [
-        ("window-instance-env", "env"),
-        ("window-instance-launch", "launch"),
+        ("window-server-env", "env"),
+        ("window-server-launch", "launch"),
     ];
     for (id, mode) in probes {
         let table = format!("\n[credentials]\nmode = \"{mode}\"\n");
         write_profile(
             profiles_dir,
             id,
-            &env_probe_profile_source("Env Probe", WINDOW_INSTANCE_VAR, &table),
+            &env_probe_profile_source("Env Probe", WINDOW_SERVER_VAR, &table),
         );
     }
     probes
@@ -297,7 +298,7 @@ async fn open_window_from_profile_leaves_the_mcp_bridge_variable_unset_when_no_b
         "env-probe",
         &env_probe_profile_source("Env Probe", yagura_protocol::MCP_BRIDGE_ENV, ""),
     );
-    let probes = write_window_instance_probes(&profiles_dir);
+    let probes = write_window_server_probes(&profiles_dir);
     let mut config = mcp_daemon_config(profiles_dir, &mcp_dir, None);
     config.instance_id = None;
     config.child_base_env = inherited_env(&[
@@ -305,7 +306,7 @@ async fn open_window_from_profile_leaves_the_mcp_bridge_variable_unset_when_no_b
             yagura_protocol::MCP_BRIDGE_ENV,
             "/another-daemon/yagura-mcp",
         ),
-        (WINDOW_INSTANCE_VAR, "another-instance"),
+        (WINDOW_SERVER_VAR, "yagura-another-instance"),
     ]);
     let h = Harness::start("mcp-inject-bridge-absent", config).await;
     let mut client = h.connect().await;
@@ -320,17 +321,28 @@ async fn open_window_from_profile_leaves_the_mcp_bridge_variable_unset_when_no_b
         let window_id =
             expect_window_opened(call_open_window_from_profile(&mut client, profile).await);
         reported.push((
-            format!("{mode} window's {WINDOW_INSTANCE_VAR}"),
-            harness_reported_value(&h, &window_id, WINDOW_INSTANCE_VAR).await,
+            format!("{mode} window's {WINDOW_SERVER_VAR}"),
+            harness_reported_value(&h, &window_id, WINDOW_SERVER_VAR).await,
         ));
     }
-    let unset: Vec<(String, Option<String>)> = reported
-        .iter()
-        .map(|(what, _)| (what.clone(), None))
-        .collect();
+    let expected = vec![
+        (
+            format!("env window's {}", yagura_protocol::MCP_BRIDGE_ENV),
+            None,
+        ),
+        (
+            format!("env window's {WINDOW_SERVER_VAR}"),
+            Some("yagura".to_string()),
+        ),
+        (
+            format!("launch window's {WINDOW_SERVER_VAR}"),
+            Some("yagura".to_string()),
+        ),
+    ];
     assert_eq!(
-        reported, unset,
-        "a default-instance daemon with no bridge must pass neither inherited variable on"
+        reported, expected,
+        "a default-instance daemon with no bridge must drop the inherited bridge path and \
+         name its own registration in {WINDOW_SERVER_VAR} over the inherited one"
     );
 }
 
@@ -353,7 +365,6 @@ async fn open_window_from_profile_extends_the_childs_wslenv_with_the_mcp_channel
     );
     let bridge = tree.make_dir("bridge").join("yagura-mcp.exe");
     let mut config = mcp_daemon_config(profiles_dir, &mcp_dir, Some(bridge));
-    // A named instance, so the window carries the instance mark it must not forward.
     config.instance_id = Some("t-wslenv".to_string());
     let h = Harness::start("mcp-inject-wslenv-with-bridge", config).await;
     let mut client = h.connect().await;
@@ -369,17 +380,13 @@ async fn open_window_from_profile_extends_the_childs_wslenv_with_the_mcp_channel
         "YAGURA_WINDOW_ID",
         "YAGURA_STATUS_TOKEN",
         "YAGURA_MCP_BRIDGE/p",
+        WINDOW_SERVER_VAR,
     ] {
         assert!(
             value.contains(expected),
             "the child's WSLENV ({value:?}) must contain {expected:?}"
         );
     }
-    assert!(
-        !value.contains(WINDOW_INSTANCE_VAR),
-        "the child's WSLENV ({value:?}) must not forward {WINDOW_INSTANCE_VAR}: it names \
-         an instance of this host"
-    );
 }
 
 #[cfg(windows)]
@@ -404,7 +411,12 @@ async fn open_window_from_profile_extends_wslenv_without_the_bridge_flag_when_no
     let text = String::from_utf8_lossy(&h.scrollback(&window_id)).into_owned();
     let value = extract_sentinel_value(&text, "WSLENV")
         .expect("the child must report a WSLENV value, not unset");
-    for expected in ["FOO/l", "YAGURA_WINDOW_ID", "YAGURA_STATUS_TOKEN"] {
+    for expected in [
+        "FOO/l",
+        "YAGURA_WINDOW_ID",
+        "YAGURA_STATUS_TOKEN",
+        WINDOW_SERVER_VAR,
+    ] {
         assert!(
             value.contains(expected),
             "the child's WSLENV ({value:?}) must contain {expected:?}"
@@ -556,11 +568,11 @@ async fn open_window_from_profile_names_the_injected_mcp_server_after_the_named_
         "argv-probe",
         &argv_probe_profile_source("Argv Probe", table),
     );
-    let probes = write_window_instance_probes(&profiles_dir);
+    let probes = write_window_server_probes(&profiles_dir);
     let bridge = tree.make_dir("bridge").join("yagura-mcp.exe");
     let mut config = mcp_daemon_config(profiles_dir, &mcp_dir, Some(bridge));
     config.instance_id = Some("t-named".to_string());
-    config.child_base_env = inherited_env(&[(WINDOW_INSTANCE_VAR, "another-instance")]);
+    config.child_base_env = inherited_env(&[(WINDOW_SERVER_VAR, "yagura-another-instance")]);
     let registered =
         yagura_daemon::mcp_registration::RegistrationTarget::for_instance(Some("t-named"))
             .server()
@@ -596,17 +608,17 @@ async fn open_window_from_profile_names_the_injected_mcp_server_after_the_named_
             expect_window_opened(call_open_window_from_profile(&mut client, profile).await);
         reported.push((
             mode,
-            harness_reported_value(&h, &window_id, WINDOW_INSTANCE_VAR).await,
+            harness_reported_value(&h, &window_id, WINDOW_SERVER_VAR).await,
         ));
     }
     let own: Vec<(&str, Option<String>)> = probes
         .iter()
-        .map(|(_, mode)| (*mode, Some("t-named".to_string())))
+        .map(|(_, mode)| (*mode, Some("yagura-t-named".to_string())))
         .collect();
     assert_eq!(
         reported, own,
-        "a named instance's windows must carry the daemon's own id in \
-         {WINDOW_INSTANCE_VAR}, over the inherited one"
+        "a named instance's windows must carry the daemon's own registration name in \
+         {WINDOW_SERVER_VAR}, over the inherited one"
     );
 }
 

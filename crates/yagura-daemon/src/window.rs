@@ -22,7 +22,7 @@ use yagura_os::program;
 use yagura_protocol::{
     DaemonPush, DefaultPalettes, DetectedStatus, INSTANCE_ENV, MCP_BRIDGE_ENV, OnNameTaken,
     Palette, RoomRef, STATUS_TOKEN_ENV, StatusBoot, TaskReportMark, UnknownReason, WINDOW_ID_ENV,
-    WINDOW_INSTANCE_ENV, WINDOW_NAME_MAX_BYTES, WindowInfo, WindowMark, WindowNameError,
+    WINDOW_NAME_MAX_BYTES, WINDOW_SERVER_ENV, WindowInfo, WindowMark, WindowNameError,
     WindowStatus, WithdrawOutcome, settle_window_name, validate_window_name,
     validate_window_vendor, window_mark, window_marks_apart,
 };
@@ -3820,10 +3820,10 @@ impl std::fmt::Debug for WindowRegistry {
 /// its own identity (only when its token is verifiable -- a window id
 /// without auth cannot authenticate status events -- and only when
 /// `carries_credentials`: a `launch` window gets them in a file instead), the MCP bridge path when
-/// one was resolved, the daemon's own instance id as [`WINDOW_INSTANCE_ENV`]
-/// when it is a named instance (never forwarded across WSL), the report
-/// directory in front of `PATH` when one was
-/// prepared, and the profile's own `[env]` table (whose `PATH` wins).
+/// one was resolved, the daemon's own registration name as
+/// [`WINDOW_SERVER_ENV`] for every instance, the report directory in front of
+/// `PATH` when one was prepared, and the profile's own `[env]` table (whose
+/// `PATH` wins).
 ///
 /// On a Windows host, `WSLENV` is replaced by one value naming every
 /// variable above, so they also cross into a WSL child; the profile's own
@@ -3854,9 +3854,11 @@ fn child_environment(
         ));
         forwarded.push(format!("{MCP_BRIDGE_ENV}/p"));
     }
-    if let Some(instance) = config.instance_id.as_deref() {
-        env.push((WINDOW_INSTANCE_ENV.to_string(), instance.to_string()));
-    }
+    env.push((
+        WINDOW_SERVER_ENV.to_string(),
+        yagura_os::bridge_server_name(config.instance_id.as_deref()),
+    ));
+    forwarded.push(WINDOW_SERVER_ENV.to_string());
     if let Some(path) = config
         .report_dir
         .as_deref()
@@ -3890,8 +3892,8 @@ fn child_environment(
 
 /// The daemon-owned variables a window's child must not inherit because this
 /// daemon does not set them: the identity pair of a `launch` window, the
-/// bridge path when none was resolved, and the window's instance mark for the
-/// default instance. A value from another daemon would point the child at it.
+/// bridge path when none was resolved. A value from another daemon would point
+/// the child at it.
 fn daemon_owned_removed_env(config: &DaemonConfig, launched: bool) -> Vec<&'static str> {
     let mut removed = Vec::new();
     if launched {
@@ -3899,9 +3901,6 @@ fn daemon_owned_removed_env(config: &DaemonConfig, launched: bool) -> Vec<&'stat
     }
     if config.mcp_bridge.is_none() {
         removed.push(MCP_BRIDGE_ENV);
-    }
-    if config.instance_id.is_none() {
-        removed.push(WINDOW_INSTANCE_ENV);
     }
     removed
 }

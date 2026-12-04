@@ -328,16 +328,12 @@ pub const STATUS_TOKEN_ENV: &str = "YAGURA_STATUS_TOKEN";
 /// The environment variable naming the yagura instance a process belongs to.
 pub const INSTANCE_ENV: &str = "YAGURA_INSTANCE";
 
-/// The environment variable naming the instance of the daemon that opened a
-/// window, set in that window's process for development scripts to read. It
-/// is never used to resolve an endpoint, and is not one of
-/// [`MCP_CHANNEL_ENV_VARS`].
-pub const WINDOW_INSTANCE_ENV: &str = "YAGURA_WINDOW_INSTANCE";
-
 /// The environment variable marking a window: its value is the registration
 /// name (`yagura` or `yagura-<id>`) of the instance whose daemon opened the
-/// window. Every instance sets it, and it is forwarded into WSL. It is never
-/// used to resolve an endpoint.
+/// window. The daemon of every instance, the default one included, sets it in
+/// each window's process over any inherited value, and on a Windows host
+/// forwards it into WSL through `WSLENV`. It is never used to resolve an
+/// endpoint, and is not one of [`MCP_CHANNEL_ENV_VARS`].
 ///
 /// The MCP bridge given [`FOR_INSTANCE_FLAG`] reads it only as "inside a
 /// window" and takes the window's instance from [`INSTANCE_ENV`], since a
