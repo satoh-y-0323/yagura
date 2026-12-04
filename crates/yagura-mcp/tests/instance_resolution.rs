@@ -43,7 +43,7 @@ use yagura_test_support::paths::TempDir;
 use crate::common;
 
 use common::{FakeConn, FakeDaemon, RelayProcess, initialize_line, spawn_relay};
-use yagura_protocol::{FOR_INSTANCE_FLAG, STATUS_TOKEN_ENV, WINDOW_ID_ENV};
+use yagura_protocol::{FOR_INSTANCE_FLAG, STATUS_TOKEN_ENV, WINDOW_ID_ENV, WINDOW_SERVER_ENV};
 
 /// Path of the `yagura-mcp` binary cargo built for this test run.
 fn mcp_bin() -> PathBuf {
@@ -63,10 +63,6 @@ const SCOPED_INSTANCE_ID_DOWN_WINDOW: &str = "mcpdownwin";
 const SCOPED_INSTANCE_ID_DOWN_FOR: &str = "mcpdownfor";
 const SCOPED_INSTANCE_ID_FOR_BOUND: &str = "mcpforbound";
 const SCOPED_INSTANCE_ID_FOR_UNBOUND: &str = "mcpforunbound";
-
-/// The mark a daemon sets in the windows it opens: the registration name of
-/// its instance.
-const WINDOW_SERVER_ENV: &str = "YAGURA_WINDOW_SERVER";
 
 /// A `YAGURA_INSTANCE` value whose rejection is unambiguous (it holds an
 /// uppercase letter) and recognizable, so the "never echoed" assertions have
@@ -289,7 +285,7 @@ fn relay_decides_to_serve_or_step_down_by_its_registration_and_window() {
 // --- The compiled relay dials the instance it decides to serve -----------
 
 #[tokio::test]
-async fn named_instance_is_reached_when_yagura_instance_is_a_valid_identifier() {
+async fn the_windows_own_registration_serves_and_reaches_its_instance() {
     let mut daemon = FakeDaemon::bind(SCOPED_INSTANCE_ID_NAMED).await;
     // The registration of the window's own instance, started in that window:
     // it serves.

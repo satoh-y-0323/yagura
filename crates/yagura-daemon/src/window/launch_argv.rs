@@ -44,54 +44,8 @@ pub(super) fn spawn_argv(
     env_refs: &[&str],
     drop_credentialed: bool,
 ) -> Result<SpawnArgv, WindowOpenError> {
-    let mut kept: Vec<PreparedInjection> = Vec::with_capacity(injections.len());
-    for injection in injections {
-        if drop_credentialed && matches!(injection.kind, InjectionKind::Hooks | InjectionKind::Mcp)
-        {
-            tracing::warn!(
-                "dropped the {} injection: the window has no credentials file",
-                injection.kind.label()
-            );
-            continue;
-        }
-        // Filled before the shim check, which judges the argument as spawned.
-        let filled = PreparedInjection {
-            kind: injection.kind,
-            args: injection
-                .args
-                .iter()
-                .map(|arg| crate::profile::fill_env_refs(arg, env_refs))
-                .collect(),
-        };
-        // Judged once the hooks are known, so settings that would not ride
-        // anyway are not reported as dropped.
-        let args = if is_deny_settings(filled.kind) {
-            filled.args
-        } else {
-            injection_args_for(resolution, &filled).to_vec()
-        };
-        kept.push(PreparedInjection {
-            kind: filled.kind,
-            args,
-        });
-    }
-    let hooks_injected = kept
-        .iter()
-        .any(|injection| injection.kind == InjectionKind::Hooks && !injection.args.is_empty());
-    let kept: Vec<PreparedInjection> = kept
-        .into_iter()
-        .filter(|injection| !(hooks_injected && is_deny_settings(injection.kind)))
-        .map(|injection| {
-            if !is_deny_settings(injection.kind) {
-                return injection;
-            }
-            let args = injection_args_for(resolution, &injection).to_vec();
-            PreparedInjection {
-                kind: injection.kind,
-                args,
-            }
-        })
-        .collect();
+    let (kept, hooks_injected) =
+        kept_injections(resolution, injections, env_refs, drop_credentialed);
 
     let assemble = |with_bridges: bool| {
         let mut full = command.to_vec();
@@ -150,6 +104,67 @@ pub(super) fn spawn_argv(
     })
 }
 
+/// The `injections` that ride on a launch, as they are spawned, and whether
+/// any `[hooks]` argument is among them: credentialed ones dropped when
+/// `drop_credentialed`, `{env_refs}` filled, those a shim would reinterpret
+/// left out, and the deny table's settings only without hooks.
+fn kept_injections(
+    resolution: &Resolution,
+    injections: &[PreparedInjection],
+    env_refs: &[&str],
+    drop_credentialed: bool,
+) -> (Vec<PreparedInjection>, bool) {
+    let mut kept: Vec<PreparedInjection> = Vec::with_capacity(injections.len());
+    for injection in injections {
+        if drop_credentialed && matches!(injection.kind, InjectionKind::Hooks | InjectionKind::Mcp)
+        {
+            tracing::warn!(
+                "dropped the {} injection: the window has no credentials file",
+                injection.kind.label()
+            );
+            continue;
+        }
+        // Filled before the shim check, which judges the argument as spawned.
+        let filled = PreparedInjection {
+            kind: injection.kind,
+            args: injection
+                .args
+                .iter()
+                .map(|arg| crate::profile::fill_env_refs(arg, env_refs))
+                .collect(),
+        };
+        // Judged once the hooks are known, so settings that would not ride
+        // anyway are not reported as dropped.
+        let args = if is_deny_settings(filled.kind) {
+            filled.args
+        } else {
+            injection_args_for(resolution, &filled).to_vec()
+        };
+        kept.push(PreparedInjection {
+            kind: filled.kind,
+            args,
+        });
+    }
+    let hooks_injected = kept
+        .iter()
+        .any(|injection| injection.kind == InjectionKind::Hooks && !injection.args.is_empty());
+    let kept: Vec<PreparedInjection> = kept
+        .into_iter()
+        .filter(|injection| !(hooks_injected && is_deny_settings(injection.kind)))
+        .map(|injection| {
+            if !is_deny_settings(injection.kind) {
+                return injection;
+            }
+            let args = injection_args_for(resolution, &injection).to_vec();
+            PreparedInjection {
+                kind: injection.kind,
+                args,
+            }
+        })
+        .collect();
+    (kept, hooks_injected)
+}
+
 fn is_deny_settings(kind: InjectionKind) -> bool {
     matches!(
         kind,
@@ -163,7 +178,10 @@ fn is_deny_settings(kind: InjectionKind) -> bool {
 /// The arguments in `kept` that turn the other instances' bridges off, taken
 /// as one group.
 struct BridgesOff {
-    /// How many bridges they turn off.
+    /// How many bridges they turn off: a listing's count when one is among
+    /// them, since that is what a refusal asks to remove, else the most any
+    /// one table turns off. Each table names the same other instances, so
+    /// the counts are not added up.
     servers: usize,
     /// Whether a launch too long to start with them is refused rather than
     /// opened without them: a listing's names are the CLI's own registrations,
@@ -182,9 +200,13 @@ fn bridges_off(kept: &[PreparedInjection]) -> Option<BridgesOff> {
             }),
             _ => None,
         })
-        .reduce(|group, next| BridgesOff {
-            servers: group.servers + next.servers,
-            refuses: group.refuses || next.refuses,
+        .reduce(|group, next| match (group.refuses, next.refuses) {
+            (true, false) => group,
+            (false, true) => next,
+            _ => BridgesOff {
+                servers: group.servers.max(next.servers),
+                refuses: group.refuses,
+            },
         })
 }
 
@@ -392,6 +414,27 @@ mod tests {
                 "the reason names {number}: {reason}"
             );
         }
+
+        // Settings beside the listing turn the same instances off again.
+        let settings = PreparedInjection {
+            kind: InjectionKind::BridgesOff {
+                layer: DisableLayer::DenySettings,
+                servers: SERVERS.len(),
+            },
+            args: strings(&["--settings", "deny.json"]),
+        };
+        let (reason, numbers) = refused(spawn_argv(
+            &command,
+            &direct(),
+            Platform::Windows,
+            &[bridges_off(DisableLayer::List), settings],
+            &[],
+            false,
+        ));
+        assert!(
+            numbers.contains(&SERVERS.len()) && !numbers.contains(&(2 * SERVERS.len())),
+            "each other instance is counted once: {reason}"
+        );
     }
 
     #[test]

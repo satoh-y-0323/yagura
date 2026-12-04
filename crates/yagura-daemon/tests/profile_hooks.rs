@@ -21,6 +21,8 @@ use yagura_daemon::DaemonConfig;
 use yagura_daemon::profile::{ProfileOs, parse_profile};
 use yagura_os::program::ProgramLookup;
 use yagura_protocol::{ClientMessage, DaemonMessage, ProfileInfo};
+#[cfg(windows)]
+use yagura_test_support::command_line::unquoted_line_chars;
 use yagura_test_support::ipc::Connection;
 use yagura_test_support::paths::TempDir;
 use yagura_test_support::process::{
@@ -929,27 +931,6 @@ async fn a_launch_turns_off_every_other_instances_bridge_by_its_arguments_withou
 /// instances' bridges off with, beside `tmp-other`'s.
 #[cfg(windows)]
 const TURN_OFF_WORDS: [&str; 4] = ["--turn-off", "yagura", "--turn-off", "yagura-tmp-other"];
-
-/// The length of the command line `words` start with when none of them needs quotes:
-/// each word's UTF-16 length, and one space between two words.
-#[cfg(windows)]
-fn unquoted_line_chars(words: &[String]) -> usize {
-    for word in words {
-        assert!(
-            !word.is_empty()
-                && !word
-                    .chars()
-                    .any(|c| matches!(c, ' ' | '\t' | '\n' | '\x0b' | '"')),
-            "the length is added up for words that need no quotes: {word:?}"
-        );
-    }
-    words
-        .iter()
-        .map(|word| word.encode_utf16().count())
-        .sum::<usize>()
-        + words.len()
-        - 1
-}
 
 /// Padding that brings the command line of `written` (with `program` started in place of
 /// its first word, and the turn-off arguments after it) to `target` characters: short

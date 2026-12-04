@@ -238,7 +238,7 @@ fn probed_file_table(home: &str) -> String {
          add = [\"mcp\", \"add\", \"{{server}}\", \"--\", \"{{bridge}}\", \"--for-instance\", \
          \"{{server}}\"]\n\
          remove = [\"mcp\", \"remove\", \"{{server}}\"]\n\
-         files ={{ read = [{stub}, \"file-read\", '{home}/{{file}}'], absent_exit = 3 }}\n\
+         files = {{ read = [{stub}, \"file-read\", '{home}/{{file}}'], absent_exit = 3 }}\n\
          \n\
          [mcp_registration.status]\n\
          file = \"{STUB_JSON_FILE}\"\n\

@@ -24,6 +24,14 @@ describe('devRunRefusal', () => {
     expect(reason).toContain(WINDOW);
   });
 
+  it('refuses a mark whose id is YAGURA_INSTANCE without judging the id', () => {
+    for (const id of ['Tmp-Work', 'tmp-work-', 'a b']) {
+      const reason = refusal({ YAGURA_WINDOW_SERVER: `yagura-${id}`, YAGURA_INSTANCE: id });
+      expect(typeof reason).toBe('string');
+      expect(reason).toContain(id);
+    }
+  });
+
   it('lets a named window start a differently named instance', () => {
     expect(
       refusal({
@@ -77,7 +85,7 @@ describe('devRunRefusal', () => {
     expect(refusal({ YAGURA_MCP_BRIDGE: BRIDGE, YAGURA_INSTANCE: WINDOW })).toBeNull();
   });
 
-  it('does not judge a window whose mark is no registration name', () => {
+  it('does not judge a window whose mark is no registration name or names another id', () => {
     for (const mark of [WINDOW, 'yagura-', 'yagura-Tmp-Work', 'yagura-tmp-work-']) {
       expect(refusal({ YAGURA_WINDOW_SERVER: mark, YAGURA_MCP_BRIDGE: BRIDGE })).toBeNull();
       expect(

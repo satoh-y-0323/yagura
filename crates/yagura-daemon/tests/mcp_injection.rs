@@ -387,6 +387,10 @@ async fn open_window_from_profile_extends_the_childs_wslenv_with_the_mcp_channel
             "the child's WSLENV ({value:?}) must contain {expected:?}"
         );
     }
+    assert!(
+        value.split(':').any(|element| element == WINDOW_SERVER_VAR),
+        "the child's WSLENV ({value:?}) must forward {WINDOW_SERVER_VAR} as written, with no flag"
+    );
 }
 
 #[cfg(windows)]
@@ -422,6 +426,10 @@ async fn open_window_from_profile_extends_wslenv_without_the_bridge_flag_when_no
             "the child's WSLENV ({value:?}) must contain {expected:?}"
         );
     }
+    assert!(
+        value.split(':').any(|element| element == WINDOW_SERVER_VAR),
+        "the child's WSLENV ({value:?}) must forward {WINDOW_SERVER_VAR} as written, with no flag"
+    );
     assert!(
         !value.contains("YAGURA_MCP_BRIDGE"),
         "with no bridge configured, WSLENV ({value:?}) must not carry the bridge flag"

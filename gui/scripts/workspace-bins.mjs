@@ -119,8 +119,7 @@ const NAMED_DEV_RUN_SPELLINGS = [
 /**
  * The instance a registration name (`yagura` or `yagura-<id>`) belongs to: `{ id: null }` for the
  * default instance, `{ id }` for a named one, or `null` when `name` has neither shape. The id is
- * not validated here: the caller only compares it with `YAGURA_INSTANCE`, which the GUI and the
- * daemon validate before starting anything.
+ * taken as written, not validated: the GUI and the daemon judge whether an id is valid.
  */
 function registrationInstance(name) {
   if (name === 'yagura') {
@@ -134,9 +133,11 @@ function registrationInstance(name) {
  * Why `npm run dev` must not start from `env`, or `null` if it may. Inside a yagura window it would
  * start the instance that window belongs to: `YAGURA_WINDOW_SERVER` names that instance's
  * registration, and `YAGURA_MCP_BRIDGE` without it or `YAGURA_INSTANCE` marks a default instance's
- * window from a daemon that sets no mark. A mark that is no registration name, or no mark beside
- * `YAGURA_INSTANCE`, cannot tell the window's instance, so it is not judged: `YAGURA_INSTANCE` is
- * the instance the dev run would start, not the window's. An empty value counts as unset. Pass
+ * window from a daemon that sets no mark. A mark whose id is the same string as `YAGURA_INSTANCE`
+ * is refused whether or not that id is valid, since the GUI and the daemon judge the id. A mark of
+ * neither registration shape (`yagura`, `yagura-<id>`), or no mark beside `YAGURA_INSTANCE`,
+ * cannot tell the window's instance, so it is not judged: `YAGURA_INSTANCE` is the instance the
+ * dev run would start, not the window's. An empty value counts as unset. Pass
  * `process.env` itself, not a spread copy: on Windows only `process.env` looks names up
  * case-insensitively.
  */

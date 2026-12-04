@@ -42,15 +42,17 @@ pub enum McpRegistrationError {
     InvalidShape,
 }
 
+/// What [`RenderError::InstanceNotCarried`] reads as, also the reason a
+/// rewrite of the registration's entries gives for the same refusal.
+pub(crate) const INSTANCE_NOT_CARRIED: &str = "this profile's registration does not pass      `--for-instance {server}` to the bridge; update the profile";
+
 /// Why [`McpRegistrationSpec::render_add`] could not render argv.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum RenderError {
     /// The bridge the table registers is not told which instance's
     /// registration it is (`--for-instance {server}` after the bridge), so a
     /// bridge started in another instance's window could not step down.
-    #[error(
-        "this profile's registration does not pass `--for-instance {{server}}` to the bridge; update the profile"
-    )]
+    #[error("{}", INSTANCE_NOT_CARRIED)]
     InstanceNotCarried,
 }
 

@@ -605,7 +605,6 @@ pub(super) enum Rewrite {
 
 const REASON_CLAIM_HELD: &str = "the claimed entry holds another value";
 const REASON_CLAIM_UNREAD: &str = "the file holding the claim was not read";
-const REASON_TARGET_NOT_CARRIED: &str = "the profile's registration does not pass `--for-instance {server}` to the bridge; update the profile first";
 const REASON_NO_WRITE_SLOT: &str = "no slot to write them in";
 const REASON_NOT_WRITTEN: &str = "the entries could not be written";
 const REASON_DOES_NOT_HOLD: &str = "the rewritten entries do not read back as written";
@@ -640,7 +639,7 @@ async fn reconcile_entries(
         return first.ended(Rewrite::Failed(REASON_NOT_WRITTEN));
     };
     if row.spec.check_names_server().is_err() {
-        return first.ended(Rewrite::Failed(REASON_TARGET_NOT_CARRIED));
+        return first.ended(Rewrite::Failed(mcp_registration::INSTANCE_NOT_CARRIED));
     }
     let Ok(Ok(_slot)) = tokio::time::timeout(config.mcp_listing_timeout, writes.acquire()).await
     else {

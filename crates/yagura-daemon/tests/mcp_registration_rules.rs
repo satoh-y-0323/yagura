@@ -1087,7 +1087,7 @@ fn numbers_compare_as_numbers_across_integer_and_float() {
 }
 
 #[test]
-fn strings_and_booleans_compare_within_their_own_type() {
+fn strings_booleans_and_arrays_compare_within_their_own_type() {
     assert!(json_value_matches(
         &toml::Value::String("a".to_string()),
         &json!("a")
@@ -1105,6 +1105,18 @@ fn strings_and_booleans_compare_within_their_own_type() {
         &toml::Value::Boolean(true),
         &json!("true")
     ));
+    let names = |names: &[&str]| {
+        toml::Value::Array(
+            names
+                .iter()
+                .map(|name| toml::Value::String((*name).to_string()))
+                .collect(),
+        )
+    };
+    assert!(json_value_matches(&names(&["A", "B"]), &json!(["A", "B"])));
+    assert!(!json_value_matches(&names(&["A", "B"]), &json!(["A", "C"])));
+    assert!(!json_value_matches(&names(&["A", "B"]), &json!(["B", "A"])));
+    assert!(!json_value_matches(&names(&["A"]), &json!("A")));
 }
 
 // ---------------------------------------------------------------------

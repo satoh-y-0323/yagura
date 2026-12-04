@@ -25,6 +25,7 @@ use yagura_os::program::{
     Platform, ProgramLookup, Rejected, Resolution, into_spawn_argv, is_available, resolve_program,
     windows_comspec_from, windows_extra_bin_dirs_from,
 };
+use yagura_test_support::command_line::unquoted_line_chars;
 
 /// cmd.exe metacharacters a `CmdShim` resolution must reject in the shim path
 /// or in any trailing argument (the same set as `program.rs`'s own).
@@ -1213,26 +1214,6 @@ fn from_env_matches_from_vars_fed_the_process_environment() {
 // Whether a Windows start takes the command line a spawn argv makes
 // ---------------------------------------------------------------------
 
-/// The length of the command line `words` start with when none of them needs quotes,
-/// added up here: each word's UTF-16 length, and one space between two words.
-fn unquoted_line_chars(words: &[String]) -> usize {
-    for word in words {
-        assert!(
-            !word.is_empty()
-                && !word
-                    .chars()
-                    .any(|c| matches!(c, ' ' | '\t' | '\n' | '\x0b' | '"')),
-            "the length is added up for words that need no quotes: {word:?}"
-        );
-    }
-    words
-        .iter()
-        .map(|word| word.encode_utf16().count())
-        .sum::<usize>()
-        + words.len()
-        - 1
-}
-
 /// The spawn argv of `program` and one padding word under `resolution`, whose command
 /// line is `target` characters.
 fn spawn_argv_of_length(resolution: &Resolution, program: &str, target: usize) -> Vec<String> {
@@ -1292,6 +1273,22 @@ fn windows_a_bare_name_not_found_is_judged_on_its_line_as_written() {
         windows_start_length(&Resolution::NotFound, &over, Platform::Windows),
         StartLength::TooLong {
             chars: 32_767,
+            limit: 32_766
+        }
+    );
+
+    // Quoted, a word's backslashes double only before a quote and at its end:
+    // `"a b\\"` is 7, `"c\\\"d"` is 8 and `"e\\f g"` is 8.
+    let quoted = [
+        "q".repeat(40_000),
+        r"a b\".to_string(),
+        r#"c\"d"#.to_string(),
+        r"e\\f g".to_string(),
+    ];
+    assert_eq!(
+        windows_start_length(&Resolution::NotFound, &quoted, Platform::Windows),
+        StartLength::TooLong {
+            chars: 40_000 + 7 + 8 + 8 + 3,
             limit: 32_766
         }
     );

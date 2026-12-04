@@ -409,10 +409,59 @@ args = ["--turn-off", "{server}"]"#,
         "deny-args-no-server",
         &deny_table(r#"args = ["--turn-off", "yagura"]"#),
     );
+
+    let item = r#"item = '{"serverName":"{server}"}'"#;
+    let args = r#"args = ["--turn-off", "{server}"]"#;
+    let list = r#"
+[mcp_registration.list]
+args = ["mcp", "list", "--json"]
+items = ""
+name = "/name"
+command = "/transport/command"
+disable = ["-c", "mcp_servers.{server}.enabled=false"]
+"#;
+    parse("list-beside-item", &format!("{}{list}", deny_table(item)))
+        .unwrap_or_else(|err| panic!("a list beside an item deny table is read: {err:?}"));
+    assert_rejected("list-beside-args", &format!("{}{list}", deny_table(args)));
+
+    let without_hooks = |arg: &str| format!("without_hooks = [\"--settings\", '{arg}']");
+    parse(
+        "without-hooks-beside-item",
+        &deny_table(&format!(
+            "{item}
+{}",
+            without_hooks(r#"{"deniedMcpServers":{denied_bridges}}"#)
+        )),
+    )
+    .unwrap_or_else(|err| panic!("without_hooks beside an item is read: {err:?}"));
+    assert_rejected(
+        "without-hooks-beside-args",
+        &deny_table(&format!(
+            "{args}
+{}",
+            without_hooks(r#"{"deniedMcpServers":{denied_bridges}}"#)
+        )),
+    );
+    assert_rejected(
+        "without-hooks-no-denied-bridges",
+        &deny_table(&format!(
+            "{item}
+{}",
+            without_hooks(r#"{"deniedMcpServers":[]}"#)
+        )),
+    );
+    assert_rejected(
+        "without-hooks-other-placeholder",
+        &deny_table(&format!(
+            "{item}
+{}",
+            without_hooks(r#"{"deniedMcpServers":{denied_bridges},"x":"{server}"}"#)
+        )),
+    );
 }
 
 #[test]
-fn denied_bridges_in_a_profile_without_a_deny_table_is_rejected() {
+fn hooks_and_the_deny_table_must_agree_on_denied_bridges() {
     let with_deny = format!("{DENYING_HOOKS}{}", denying(r#""{server}""#));
     parse("denied-with-deny", &with_deny)
         .unwrap_or_else(|err| panic!("a deny table draws {{denied_bridges}}: {err:?}"));
@@ -429,6 +478,54 @@ fn denied_bridges_in_a_profile_without_a_deny_table_is_rejected() {
             ))
         ),
         "with no deny table nothing could fill {{denied_bridges}}, got {result:?}"
+    );
+
+    let result = parse(
+        "denied-beside-args-deny",
+        &format!(
+            "{DENYING_HOOKS}{JSON_TABLE}
+[mcp_registration.deny]
+args = [\"--turn-off\", \"{{server}}\"]
+"
+        ),
+    );
+    assert!(
+        matches!(
+            result,
+            Err(ProfileParseError::InvalidHooks(
+                InjectionSpecError::DeniedBridgesNeedDeny
+            ))
+        ),
+        "an args deny table draws no {{denied_bridges}}, got {result:?}"
+    );
+
+    let unspelling_hooks = r#"[hooks]
+config_file = '{"hooks":{}}'
+args = ["--settings", "{hooks_config_file}"]
+
+"#;
+    let without_hooks = format!(
+        "{}without_hooks = [\"--settings\", '{{\"deniedMcpServers\":{{denied_bridges}}}}']
+",
+        denying(r#""{server}""#)
+    );
+    parse(
+        "unspelt-without-without-hooks",
+        &format!("{unspelling_hooks}{}", denying(r#""{server}""#)),
+    )
+    .unwrap_or_else(|err| panic!("hooks need not spell bridges no without_hooks needs: {err:?}"));
+    let result = parse(
+        "unspelt-beside-without-hooks",
+        &format!("{unspelling_hooks}{without_hooks}"),
+    );
+    assert!(
+        matches!(
+            result,
+            Err(ProfileParseError::InvalidHooks(
+                InjectionSpecError::DeniedBridgesUnspelt
+            ))
+        ),
+        "hooks that stay must turn off the bridges without_hooks would, got {result:?}"
     );
 }
 
