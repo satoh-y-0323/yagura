@@ -81,15 +81,12 @@ command = "/{server}/command"
 args_pointer = "/{server}/args"
 absent = "not found"
 
-# Read for every window this profile opens: the bridge registrations of the
-# other instances are turned off for that window, so it shows no yagura but
-# the one that opened it. `items` points at a table keyed by the server's
-# name, so no `name` pointer is given.
-[mcp_registration.list]
-args = ["mcp", "list", "--json"]
-items = "/mcpServers"
-command = "/command"
-disable = ["--disable-mcp-server", "{server}"]
+# Every window this profile opens turns off, by name, the bridge of every
+# other instance of this host, wherever it is registered (a folder's
+# `.mcp.json` too). This layer is for bridges older than `--for-instance`;
+# a newer bridge steps down by itself in another instance's window.
+[mcp_registration.deny]
+args = ["--disable-mcp-server", "{server}"]
 
 # What each hook does is this table: the hooks above all call the `--hook`
 # door. `agentStop` hands what waits over as a block, once per stop that is

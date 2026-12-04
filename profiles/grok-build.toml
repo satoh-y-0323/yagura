@@ -84,15 +84,14 @@ name = "/name"
 command = "/command"
 args_pointer = "/args"
 
-# Every grok session sees every registered server; a window turns off the
-# ones of other instances. A denied server's tools still show by name in
+# Every grok session sees every registered server; a window refuses, by name,
+# the tools of every other instance of this host. `--deny` does not stop the
+# server from starting: this layer only keeps a bridge older than
+# `--for-instance` from being called, and a newer bridge steps down by itself
+# in another instance's window. A denied server's tools still show by name in
 # `search_tool` but cannot be called (1.0.70).
-[mcp_registration.list]
-args = ["mcp", "list", "--json"]
-items = ""
-name = "/name"
-command = "/command"
-disable = ["--deny", "MCPTool({server}__*)"]
+[mcp_registration.deny]
+args = ["--deny", "MCPTool({server}__*)"]
 
 # `tool_timeout_sec` keeps a long `wait_for_status` from being cut off.
 [mcp_registration.toml_set]

@@ -284,11 +284,18 @@ fn registration_names_its_server_to_the_bridge_blocks_other_instances_and_warns_
             );
             assert_eq!(bridge_args.len(), 4, "{id}: {add:?}");
         }
+        let deny = spec
+            .deny()
+            .unwrap_or_else(|| panic!("{id}: a deny table turns the other instances off"));
         assert_eq!(
-            spec.list()
-                .expect("a list table")
-                .render_disable(&["yagura-dev".to_string()]),
-            ["--deny", "MCPTool(yagura-dev__*)"]
+            deny.render_args(&["yagura".to_string(), "yagura-dev".to_string()]),
+            [
+                "--deny",
+                "MCPTool(yagura__*)",
+                "--deny",
+                "MCPTool(yagura-dev__*)"
+            ],
+            "{id}: each other instance's tools are refused by name"
         );
         let notice = spec.notice().expect("a notice");
         assert!(

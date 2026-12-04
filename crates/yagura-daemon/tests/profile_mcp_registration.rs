@@ -377,7 +377,7 @@ fn a_placeholder_the_mechanism_does_not_render_is_rejected() {
 }
 
 #[test]
-fn a_deny_item_that_does_not_draw_each_server_as_one_json_value_is_rejected() {
+fn a_deny_table_that_does_not_draw_each_server_by_one_item_or_one_args_list_is_rejected() {
     let spec = spec_of("deny-named", &denying(r#"{"serverName":"{server}"}"#));
     let deny = spec
         .deny()
@@ -389,6 +389,26 @@ fn a_deny_item_that_does_not_draw_each_server_as_one_json_value_is_rejected() {
 
     assert_rejected("deny-no-server", &denying(r#"{"serverName":"yagura"}"#));
     assert_rejected("deny-not-json", &denying(r#"{"serverName":{server}}"#));
+
+    let deny_table = |body: &str| format!("{JSON_TABLE}\n[mcp_registration.deny]\n{body}\n");
+    parse(
+        "deny-args",
+        &deny_table(r#"args = ["--turn-off", "{server}"]"#),
+    )
+    .unwrap_or_else(|err| panic!("an args list naming {{server}} is a deny table: {err:?}"));
+
+    assert_rejected(
+        "deny-item-and-args",
+        &deny_table(
+            r#"item = '{"serverName":"{server}"}'
+args = ["--turn-off", "{server}"]"#,
+        ),
+    );
+    assert_rejected("deny-neither", &deny_table(""));
+    assert_rejected(
+        "deny-args-no-server",
+        &deny_table(r#"args = ["--turn-off", "yagura"]"#),
+    );
 }
 
 #[test]

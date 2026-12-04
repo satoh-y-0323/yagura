@@ -533,6 +533,38 @@ pub(crate) async fn settings_handed_at_launch(
     data_base: &Path,
     from_file: bool,
 ) -> String {
+    let window = open_hook_child_window(label, tables, instance_id, data_base).await;
+    let h = window.h;
+    let args = window.args;
+    let at = args
+        .iter()
+        .position(|arg| arg == "--settings")
+        .unwrap_or_else(|| panic!("the window was not handed --settings; argv: {args:?}"));
+    let settings = if from_file {
+        std::fs::read_to_string(&args[at + 1])
+            .unwrap_or_else(|err| panic!("the settings file must exist: {err}"))
+    } else {
+        args[at + 1].clone()
+    };
+    h.registry.terminate_all().await;
+    settings
+}
+
+/// A window opened from a `hook_child` profile carrying `tables`, on a daemon of instance
+/// `instance_id` whose data base directory is `data_base`, with the argv its child logged.
+struct HookChildWindow {
+    _tree: TempDir,
+    h: Harness,
+    logs: PathBuf,
+    args: Vec<String>,
+}
+
+async fn open_hook_child_window(
+    label: &str,
+    tables: &str,
+    instance_id: Option<&str>,
+    data_base: &Path,
+) -> HookChildWindow {
     let tree = TempDir::new("yagura-cli-test", label);
     let profiles_dir = tree.make_dir("profiles");
     let config_dir = tree.make_dir("mcp");
@@ -566,18 +598,12 @@ pub(crate) async fn settings_handed_at_launch(
         other => panic!("expected window_opened, got {other:?}"),
     }
     let args = launch_args_logged_in(&logs).await;
-    let at = args
-        .iter()
-        .position(|arg| arg == "--settings")
-        .unwrap_or_else(|| panic!("the window was not handed --settings; argv: {args:?}"));
-    let settings = if from_file {
-        std::fs::read_to_string(&args[at + 1])
-            .unwrap_or_else(|err| panic!("the settings file must exist: {err}"))
-    } else {
-        args[at + 1].clone()
-    };
-    h.registry.terminate_all().await;
-    settings
+    HookChildWindow {
+        _tree: tree,
+        h,
+        logs,
+        args,
+    }
 }
 
 /// The name `instance_dir` gives `id`'s instance (`None`: the default one) under `base`.
@@ -694,4 +720,121 @@ async fn with_no_other_instance_the_settings_stay_one_json_document() {
         serde_json::json!([]),
         "the default instance's own window turns nothing off: {document}"
     );
+}
+
+/// A profile whose CLI turns a server off by a launch argument, one pair per server.
+const DENYING_ARGS_TABLES: &str = r#"
+[mcp_registration]
+add = ["mcp", "add", "{server}", "--", "{bridge}", "--for-instance", "{server}"]
+remove = ["mcp", "remove", "{server}"]
+
+[mcp_registration.status]
+args = ["mcp", "get", "{server}"]
+format = "lines"
+command = "Command:"
+absent = "No MCP server named"
+
+[mcp_registration.deny]
+args = ["--turn-off", "{server}"]
+"#;
+
+/// How many times the `hook_child` CLI logged a start under `logs`.
+fn starts_logged_in(logs: &Path) -> usize {
+    std::fs::read_to_string(logs.join("events.jsonl"))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter(|line| line["event"] == "argv")
+        .count()
+}
+
+#[tokio::test]
+async fn a_launch_turns_off_every_other_instances_bridge_by_its_arguments_without_running_the_cli()
+{
+    let tree = TempDir::new("yagura-cli-test", "profile-hooks-deny-args");
+    let base = tree.make_dir("data");
+    make_instance_dir(&base, Some("tmp-other"));
+    make_instance_dir(&base, Some("tmp-keep"));
+    let default_dir = yagura_os::instance_dir(
+        Path::new(""),
+        &yagura_os::resolve_instance_from(None).unwrap(),
+    );
+    let default_name = default_dir.to_str().unwrap();
+    for name in [format!("{default_name}-Bad"), "other-app".to_string()] {
+        std::fs::create_dir(base.join(name)).unwrap();
+    }
+
+    let window = open_hook_child_window(
+        "profile-hooks-deny-args",
+        DENYING_ARGS_TABLES,
+        Some("tmp-keep"),
+        &base,
+    )
+    .await;
+    let starts = starts_logged_in(&window.logs);
+    window.h.registry.terminate_all().await;
+
+    let mut turned_off: Vec<&str> = window
+        .args
+        .windows(2)
+        .filter(|pair| pair[0] == "--turn-off")
+        .map(|pair| pair[1].as_str())
+        .collect();
+    turned_off.sort_unstable();
+    assert_eq!(
+        turned_off,
+        ["yagura", "yagura-tmp-other"],
+        "one argument pair per other instance, from the instances alone: {:?}",
+        window.args
+    );
+    assert_eq!(
+        window
+            .args
+            .iter()
+            .filter(|arg| *arg == "--turn-off")
+            .count(),
+        2,
+        "{:?}",
+        window.args
+    );
+    assert_eq!(
+        starts, 1,
+        "the CLI starts only as the window, never to list its registrations"
+    );
+}
+
+#[test]
+fn a_launch_too_long_for_its_start_drops_every_deny_argument_but_refuses_a_listed_one() {
+    use yagura_daemon::mcp_registration::{DisableLayer, LaunchLength, launch_length_verdict};
+
+    let within = 1_000;
+    let over_a_shim = 9_000;
+    let over_any = 40_000;
+    let rows = [
+        (DisableLayer::DenyArgs, within, false, LaunchLength::Keep),
+        (DisableLayer::DenyArgs, within, true, LaunchLength::Keep),
+        (
+            DisableLayer::DenyArgs,
+            over_a_shim,
+            false,
+            LaunchLength::Keep,
+        ),
+        (
+            DisableLayer::DenyArgs,
+            over_a_shim,
+            true,
+            LaunchLength::Omit,
+        ),
+        (DisableLayer::DenyArgs, over_any, false, LaunchLength::Omit),
+        (DisableLayer::List, within, false, LaunchLength::Keep),
+        (DisableLayer::List, over_a_shim, true, LaunchLength::Refuse),
+        (DisableLayer::List, over_any, false, LaunchLength::Refuse),
+    ];
+    for (layer, length, through_shim, expected) in rows {
+        assert_eq!(
+            launch_length_verdict(layer, length, through_shim),
+            expected,
+            "{layer:?}, {length} characters, through a shim: {through_shim}"
+        );
+    }
 }

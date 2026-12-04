@@ -533,9 +533,9 @@ struct PlannedOpen {
     /// How the launch turns the other instances' bridge registrations off,
     /// read right before spawn; `None` when the profile cannot say.
     bridge_scan: Option<mcp_registration::BridgeScan>,
-    /// How the launch names, in its `[hooks]`, the other instances' bridges
-    /// its CLI must not start, read right before spawn; `None` when its
-    /// `[hooks]` name none.
+    /// How the launch names, in its `[hooks]` or its arguments, the other
+    /// instances' bridges its CLI must not start, read right before spawn;
+    /// `None` when it names none.
     bridge_deny: Option<mcp_registration::DenyScan>,
     /// What the profile cannot do on this host
     /// ([`crate::profile::shim_limits`]).
@@ -3103,11 +3103,12 @@ impl IpcServer {
             );
         let bridge_deny = launch
             .bridge_deny
-            .filter(|_| {
-                launch
-                    .hooks
-                    .as_ref()
-                    .is_some_and(crate::profile::InjectionSpec::spells_denied_bridges)
+            .filter(|deny| {
+                !deny.draws_settings()
+                    || launch
+                        .hooks
+                        .as_ref()
+                        .is_some_and(crate::profile::InjectionSpec::spells_denied_bridges)
             })
             .map(|deny| mcp_registration::DenyScan {
                 deny,
@@ -6203,18 +6204,23 @@ async fn open_planned(
             "the MCP bridge was left out of this launch; the window opens without it"
         );
     }
-    // Read only for a window whose `[hooks]` are still in its launch.
-    if let Some(scan) = planned.bridge_deny.take()
-        && planned
-            .profile_injections
-            .iter()
-            .any(|injection| injection.kind() == crate::window::InjectionKind::Hooks)
-    {
-        let denied = mcp_registration::denied_bridges(config, scan).await;
-        planned.profile_injections = std::mem::take(&mut planned.profile_injections)
-            .into_iter()
-            .map(|injection| injection.with_denied_bridges(&denied))
-            .collect();
+    let mut deny_by_args = None;
+    match planned.bridge_deny.take() {
+        Some(scan) if !scan.deny.draws_settings() => deny_by_args = Some(scan),
+        // Read only for a window whose `[hooks]` are still in its launch.
+        Some(scan)
+            if planned
+                .profile_injections
+                .iter()
+                .any(|injection| injection.kind() == crate::window::InjectionKind::Hooks) =>
+        {
+            let denied = mcp_registration::denied_bridges(config, scan).await;
+            planned.profile_injections = std::mem::take(&mut planned.profile_injections)
+                .into_iter()
+                .map(|injection| injection.with_denied_bridges(&denied))
+                .collect();
+        }
+        _ => {}
     }
     // A CLI the daemon converts paths for runs in another environment.
     let runs_in_guest = planned.host_paths.is_some();
@@ -6272,20 +6278,34 @@ async fn open_planned(
         let window_cwd = window_cwd_of(config, &planned.request).await?;
         mcp_registration::disable_other_bridges(config, scan, window_cwd).await
     };
+    let deny_bridges = async { mcp_registration::denied_bridge_args(config, deny_by_args?).await };
     // The answers ride on the hooks: a window whose `[hooks]` were left out
     // has nothing to read them, and no wake record.
     let state_base = state_base.filter(|_| hooks_in_argv);
     if !hooks_in_argv {
         answers = crate::wake_file::HookAnswers::default();
     }
-    // Both run the CLI's environment's tools as the window opens, so they
-    // run side by side.
-    let (disable, wake) = tokio::join!(
+    // They run the CLI's environment's tools or read the host's files as
+    // the window opens, so they run side by side.
+    let (disable, deny, wake) = tokio::join!(
         disable_bridges,
+        deny_bridges,
         wake_place(config, &planned.launch.profile, state_base)
     );
-    if let Some(disable) = disable {
-        insert_before_launch_prompt(&mut planned.injections, disable);
+    for turned_off in [disable, deny].into_iter().flatten() {
+        let fitted = mcp_registration::fit_launch_length(
+            config,
+            &planned.request.command,
+            &planned.injections,
+            turned_off,
+        )
+        .await
+        .map_err(|reason| {
+            WindowOpenError::SpawnFailed(format!("{reason}; the window is not opened"))
+        })?;
+        if let Some(injection) = fitted {
+            insert_before_launch_prompt(&mut planned.injections, injection);
+        }
     }
     answers.wake = wake;
     let provenance = WindowProvenance {

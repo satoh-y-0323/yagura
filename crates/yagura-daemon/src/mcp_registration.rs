@@ -859,25 +859,131 @@ pub fn other_instance_bridges(
     names
 }
 
-/// A validated `[mcp_registration.deny]` table: how the CLI's settings spell
-/// one server it must not start, so a launch can turn the other instances'
-/// bridges off by name.
+/// A validated `[mcp_registration.deny]` table: how the CLI spells one server
+/// it must not start, so a launch can turn the other instances' bridges off
+/// by name.
 #[derive(Debug, Clone)]
 pub struct DenySpec {
-    /// One JSON value naming its server by `{server}`.
-    item: String,
+    form: DenyForm,
+}
+
+/// Where a deny table names each server.
+#[derive(Debug, Clone)]
+enum DenyForm {
+    /// One JSON value naming its server by `{server}`, for the launch's
+    /// `[hooks]` settings (`{denied_bridges}`).
+    Item(String),
+    /// Launch arguments naming their server by `{server}`, drawn once per
+    /// server.
+    Args(Vec<String>),
 }
 
 impl DenySpec {
-    /// `servers` as a JSON array, each drawn by the profile's `item`.
+    /// `servers` as a JSON array, each drawn by the profile's `item`. An
+    /// `args` table spells nothing in settings, so it draws `[]`.
     #[must_use]
     pub fn render(&self, servers: &[String]) -> String {
+        let DenyForm::Item(item) = &self.form else {
+            return "[]".to_string();
+        };
         let items: Vec<String> = servers
             .iter()
-            .map(|server| self.item.replace(SERVER_PLACEHOLDER, server))
+            .map(|server| item.replace(SERVER_PLACEHOLDER, server))
             .collect();
         format!("[{}]", items.join(","))
     }
+
+    /// The launch arguments that turn `servers` off, in order, each drawn by
+    /// the profile's `args`. Empty for an `item` table.
+    #[must_use]
+    pub fn render_args(&self, servers: &[String]) -> Vec<String> {
+        let DenyForm::Args(args) = &self.form else {
+            return Vec::new();
+        };
+        servers
+            .iter()
+            .flat_map(|server| substitute_all(args, SERVER_PLACEHOLDER, server))
+            .collect()
+    }
+
+    /// Whether the table names each server in the launch's settings
+    /// (`item`) rather than in its arguments (`args`).
+    #[must_use]
+    pub fn draws_settings(&self) -> bool {
+        matches!(self.form, DenyForm::Item(_))
+    }
+}
+
+/// Which layer turns the other instances' bridges off in a launch's
+/// arguments, as far as [`launch_length_verdict`] is concerned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DisableLayer {
+    /// `[mcp_registration.deny]` `args`: names from the host's instances,
+    /// which grow with every data directory left behind.
+    DenyArgs,
+    /// `[mcp_registration.list]` `disable`: names from the CLI's own
+    /// registrations.
+    List,
+}
+
+/// What a launch does with the arguments that turn the other instances'
+/// bridges off ([`launch_length_verdict`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LaunchLength {
+    /// The launch fits: the arguments stay.
+    Keep,
+    /// The launch would not fit: every one of the arguments is left out, and
+    /// the window opens without them.
+    Omit,
+    /// The launch would not fit: the window is not opened.
+    Refuse,
+}
+
+/// The longest command line `CreateProcess` starts, in characters.
+const CREATE_PROCESS_MAX_CHARS: usize = 32_767;
+/// The longest command line the command interpreter reads, which a `.cmd` /
+/// `.bat` program is started through, in characters.
+const SHIM_MAX_CHARS: usize = 8_191;
+
+/// What a launch whose whole command line is `command_line_chars` long, with
+/// the other instances' bridges turned off by `layer`, does with those
+/// arguments; `through_shim` when its program is a `.cmd` / `.bat` file.
+///
+/// A deny table's arguments are left out whole, never in part: its bridges
+/// step down by themselves too, and a window must not fail to open over data
+/// directories left behind. A listing's names are the CLI's own
+/// registrations, which left-behind directories do not grow, so a launch too
+/// long with them is refused rather than opened with those bridges on. The
+/// rule is the same for every CLI.
+#[must_use]
+pub fn launch_length_verdict(
+    layer: DisableLayer,
+    command_line_chars: usize,
+    through_shim: bool,
+) -> LaunchLength {
+    let limit = if through_shim {
+        SHIM_MAX_CHARS
+    } else {
+        CREATE_PROCESS_MAX_CHARS
+    };
+    match (command_line_chars > limit, layer) {
+        (false, _) => LaunchLength::Keep,
+        (true, DisableLayer::DenyArgs) => LaunchLength::Omit,
+        (true, DisableLayer::List) => LaunchLength::Refuse,
+    }
+}
+
+/// The length, in UTF-16 units, of the command line `argv` is started with
+/// on Windows, counted as if every argument were quoted and every quote in
+/// it escaped, so the count is never short of the real one.
+#[must_use]
+pub fn command_line_chars(argv: &[String]) -> usize {
+    argv.iter()
+        .map(|arg| {
+            let escapes = arg.chars().filter(|c| matches!(c, '"' | '\\')).count();
+            arg.encode_utf16().count() + escapes + 3
+        })
+        .sum()
 }
 
 /// Whether every string `value` holds is free of placeholders outside
@@ -963,8 +1069,8 @@ impl McpRegistrationSpec {
         self.list.as_ref()
     }
 
-    /// The `deny` table, when this row says how the CLI's settings turn one
-    /// server off by name.
+    /// The `deny` table, when this row says how the CLI turns one server off
+    /// by name, in its settings or its launch arguments.
     #[must_use]
     pub fn deny(&self) -> Option<&DenySpec> {
         self.deny.as_ref()
@@ -1690,7 +1796,10 @@ struct RawMcpRegistrationTable {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawDeny {
-    item: String,
+    #[serde(default)]
+    item: Option<String>,
+    #[serde(default)]
+    args: Option<Vec<String>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1891,6 +2000,12 @@ fn build_spec(
     }
     let list = raw.list.map(build_list).transpose()?;
     let deny = raw.deny.map(build_deny).transpose()?;
+    // Both would turn the same bridges off in the launch's arguments, by two
+    // sources of names that disagree, and the listing would run the CLI the
+    // deny table exists to spare.
+    if list.is_some() && deny.as_ref().is_some_and(|deny| !deny.draws_settings()) {
+        return Err(invalid());
+    }
     let server_argv = server_argv_template(commands.as_ref(), json_entry.as_ref());
     let names_server = names_server_to_bridge(commands.as_ref(), json_entry.as_ref());
     // One line joins the arguments by spaces: it cannot tell an argument
@@ -2040,21 +2155,35 @@ fn build_list(raw: RawList) -> Result<ListSpec, McpRegistrationError> {
     })
 }
 
-/// Validates `deny`: an `item` naming its server by `{server}` and no other
-/// placeholder, that is one JSON value once a server is named in it. A name
-/// is `[a-z0-9-]` alone (`yagura_os::validate_instance_id`), so no name can
-/// break the value another name keeps.
+/// Validates `deny`: exactly one of `item` and `args`. An `item` names its
+/// server by `{server}` and no other placeholder, and is one JSON value once
+/// a server is named in it. A name is `[a-z0-9-]` alone
+/// (`yagura_os::validate_instance_id`), so no name can break the value
+/// another name keeps. `args` name their server by `{server}` and no other
+/// placeholder.
 fn build_deny(raw: RawDeny) -> Result<DenySpec, McpRegistrationError> {
-    let named = raw
-        .item
-        .replace(SERVER_PLACEHOLDER, &yagura_os::bridge_server_name(None));
-    if !raw.item.contains(SERVER_PLACEHOLDER)
-        || profile::contains_placeholder_outside(&raw.item, &[SERVER_PLACEHOLDER])
-        || serde_json::from_str::<JsonValue>(&named).is_err()
-    {
-        return Err(McpRegistrationError::InvalidShape);
-    }
-    Ok(DenySpec { item: raw.item })
+    let invalid = || McpRegistrationError::InvalidShape;
+    let form = match (raw.item, raw.args) {
+        (Some(item), None) => {
+            let named = item.replace(SERVER_PLACEHOLDER, &yagura_os::bridge_server_name(None));
+            if !item.contains(SERVER_PLACEHOLDER)
+                || profile::contains_placeholder_outside(&item, &[SERVER_PLACEHOLDER])
+                || serde_json::from_str::<JsonValue>(&named).is_err()
+            {
+                return Err(invalid());
+            }
+            DenyForm::Item(item)
+        }
+        (None, Some(args)) => {
+            validate_args_placeholders(&args, &[SERVER_PLACEHOLDER])?;
+            if !args.iter().any(|arg| arg.contains(SERVER_PLACEHOLDER)) {
+                return Err(invalid());
+            }
+            DenyForm::Args(args)
+        }
+        _ => return Err(invalid()),
+    };
+    Ok(DenySpec { form })
 }
 
 /// Validates `json_entry`: every file safe and home-relative with at least one

@@ -502,6 +502,26 @@ fn each_instance_renders_each_clis_canonical_add_and_remove() {
 }
 
 #[test]
+fn copilot_turns_every_other_instances_server_off_by_name_at_launch() {
+    for id in ["copilot-cli", "wsl-copilot-cli"] {
+        let spec = shipped_spec(id);
+        let deny = spec
+            .deny()
+            .unwrap_or_else(|| panic!("{id}: a deny table turns the other instances off"));
+        assert_eq!(
+            deny.render_args(&strings(&["yagura", "yagura-dev"])),
+            strings(&[
+                "--disable-mcp-server",
+                "yagura",
+                "--disable-mcp-server",
+                "yagura-dev",
+            ]),
+            "{id}: each other instance's server is turned off by its own name"
+        );
+    }
+}
+
+#[test]
 fn each_row_reads_its_status_the_way_its_cli_reports_it() {
     for (id, form, _is_wsl) in SHIPPED_ROWS {
         let spec = shipped_spec(id);
@@ -1367,7 +1387,7 @@ async fn registering_wsl_grok_build_reads_back_registered_and_removing_reads_bac
 // Grok Build: without this instance's own key nothing is rewritten
 // =============================================================================
 
-/// Marks the status read's argv, so its runs are told apart from the listing scan's.
+/// Marks the status read's argv, so its runs are told apart from the window's own start.
 const STATUS_READ_MARK: &str = "--status-read";
 
 struct GrokScene {
@@ -1404,16 +1424,6 @@ async fn grok_scene(tag: &str) -> GrokScene {
     status.insert(
         "args".into(),
         string_array(&["mcp", "list", "--json", STATUS_READ_MARK]),
-    );
-    let listing_args = registration
-        .get("list")
-        .and_then(|list| list.get("args"))
-        .cloned()
-        .expect("a listing scan");
-    assert_ne!(
-        listing_args,
-        string_array(&["mcp", "list", "--json", STATUS_READ_MARK]),
-        "the listing scan must run another argv than the status read"
     );
     profile
         .get_mut("env")

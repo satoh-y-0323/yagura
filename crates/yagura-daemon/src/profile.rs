@@ -562,8 +562,8 @@ pub struct ProfileLaunch {
     /// them off. `None` when the profile declares none.
     pub bridge_listing: Option<crate::mcp_registration::ListSpec>,
     /// The profile's `[mcp_registration.deny]` table: how this launch's
-    /// `[hooks]` spell each bridge of another instance they turn off. `None`
-    /// when the profile declares none.
+    /// `[hooks]` or arguments spell each bridge of another instance they turn
+    /// off. `None` when the profile declares none.
     pub bridge_deny: Option<crate::mcp_registration::DenySpec>,
     /// The profile's `[host_paths]` table: how the daemon-side paths an
     /// injection names are converted before they reach the argv. `None` when
@@ -857,8 +857,8 @@ pub enum InjectionSpecError {
     #[error("the answers table is not usable")]
     InvalidAnswers,
     /// `{denied_bridges}` is spelt by a profile without an
-    /// `[mcp_registration.deny]` table to draw its items.
-    #[error("{{denied_bridges}} needs an [mcp_registration.deny] table")]
+    /// `[mcp_registration.deny]` `item` to draw its items.
+    #[error("{{denied_bridges}} needs an [mcp_registration.deny] item")]
     DeniedBridgesNeedDeny,
 }
 
@@ -1320,7 +1320,8 @@ pub fn parse_profile(id: &str, source: &str) -> Result<Profile, ProfileParseErro
             .map_err(ProfileParseError::InvalidMcpRegistration)?;
     let denies = mcp_registration
         .as_ref()
-        .is_some_and(|registration| registration.deny().is_some());
+        .and_then(crate::mcp_registration::McpRegistrationSpec::deny)
+        .is_some_and(crate::mcp_registration::DenySpec::draws_settings);
     let written = [
         RawByOs::split(raw.credentials.take()),
         RawByOs::split(raw.mcp.take()),
@@ -1639,7 +1640,7 @@ fn fill_hook_timeouts(
 
 /// Validates the `[credentials]`, `[mcp]` and `[hooks]` tables one launch
 /// uses, with the times of `[hook_timeout]` put into the `[hooks]` texts.
-/// `denies`: the profile has an `[mcp_registration.deny]` table, which
+/// `denies`: the profile has an `[mcp_registration.deny]` `item`, which
 /// `{denied_bridges}` needs.
 fn parse_launch_tables(
     credentials: Option<&toml::Value>,
@@ -2821,7 +2822,7 @@ pub fn shim_limits(profile: &Profile, config: &DaemonConfig) -> Vec<ProfileLimit
 }
 
 /// Whether `argv`'s program resolves to a Windows `.cmd` / `.bat` file.
-fn resolves_to_shim(argv: &[String], config: &DaemonConfig) -> bool {
+pub(crate) fn resolves_to_shim(argv: &[String], config: &DaemonConfig) -> bool {
     let predicate = is_executable_predicate(config);
     matches!(
         program::resolve_program(
