@@ -24,3 +24,4 @@ pub mod process;
 pub mod relay_stdio;
 pub mod scan;
 pub mod view;
+pub mod window_env;

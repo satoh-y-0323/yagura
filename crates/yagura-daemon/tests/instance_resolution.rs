@@ -29,6 +29,7 @@ use yagura_daemon::cli::{self, DetectionDirResolution, ProfilesDirResolution};
 use yagura_daemon::{config, store};
 use yagura_os::InstanceNamespace;
 use yagura_test_support::paths::{TempDir, redirect_base_dirs, redirect_temp_dir};
+use yagura_test_support::window_env::AMBIENT_WINDOW_ENV;
 
 /// The default instance's namespace.
 fn default_namespace() -> InstanceNamespace {
@@ -195,6 +196,9 @@ fn scoped_store_override_path(tree: &TempDir) -> PathBuf {
 /// Unix, `TMPDIR`) all point into `tree`, so anything it creates is visible there.
 fn scoped_daemon_command(tree: &TempDir, store_override: &Path) -> Command {
     let mut command = Command::new(bins::daemon_exe());
+    for name in AMBIENT_WINDOW_ENV {
+        command.env_remove(name);
+    }
     redirect_base_dirs(&mut command, tree);
     redirect_temp_dir(&mut command, tree);
     command

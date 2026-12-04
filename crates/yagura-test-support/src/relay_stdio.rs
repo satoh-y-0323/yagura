@@ -16,6 +16,7 @@ use tokio::task::JoinHandle;
 use yagura_protocol::relay::RELAY_ERROR_CODE;
 
 use crate::HANG_GUARD;
+use crate::window_env::AMBIENT_WINDOW_ENV;
 
 /// The word and the text of an error a relay or a daemon wrote itself to a
 /// `tools/call`: a result with `isError: true` and one text content that
@@ -76,19 +77,6 @@ fn leading_word(text: &str) -> String {
     text.split(':').next().unwrap_or_default().to_string()
 }
 
-/// Variables removed from every relay's environment before the test's own
-/// are applied, so no ambient value of the test runner's shell (such as a
-/// developer's `YAGURA_INSTANCE=dev`) changes which daemon it dials or which
-/// window it names.
-const CLEARED_ENV: [&str; 6] = [
-    "YAGURA_INSTANCE",
-    "YAGURA_STORE_DB",
-    "YAGURA_WINDOW_ID",
-    "YAGURA_STATUS_TOKEN",
-    "YAGURA_WINDOW_SERVER",
-    "YAGURA_MCP_BRIDGE",
-];
-
 /// A relay process with its stdin and stdout piped to the test. Killed on
 /// drop, so a failing assertion never leaves it running.
 pub struct RelayProcess {
@@ -101,7 +89,7 @@ pub struct RelayProcess {
 }
 
 impl RelayProcess {
-    /// Starts the relay executable `bin` with [`CLEARED_ENV`] removed, then
+    /// Starts the relay executable `bin` with [`AMBIENT_WINDOW_ENV`] removed, then
     /// `env` set and `args` on its command line. The test's own environment
     /// is not changed.
     ///
@@ -115,7 +103,7 @@ impl RelayProcess {
     pub fn spawn(bin: &Path, env: &[(&str, &str)], args: &[&OsStr]) -> Self {
         let mut command = Command::new(bin);
         command.args(args);
-        for name in CLEARED_ENV {
+        for name in AMBIENT_WINDOW_ENV {
             command.env_remove(name);
         }
         command

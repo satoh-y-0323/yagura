@@ -19,6 +19,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use yagura_test_support::ipc::InstanceEndpoint;
 use yagura_test_support::paths::{TempDir, redirect_base_dirs, redirect_temp_dir};
+use yagura_test_support::window_env::AMBIENT_WINDOW_ENV;
 
 const WINDOW_ID_VAR: &str = "YAGURA_WINDOW_ID";
 const STATUS_TOKEN_VAR: &str = "YAGURA_STATUS_TOKEN";
@@ -35,12 +36,12 @@ fn emit_status(window_id: Option<&str>, token: Option<&str>) -> Output {
     let _endpoint = InstanceEndpoint::new(&instance);
     let bases = TempDir::new("yagura-emit", "bases");
     let mut command = Command::new(bins::daemon_exe());
+    for name in AMBIENT_WINDOW_ENV {
+        command.env_remove(name);
+    }
     command
         .args(["--emit-status", "running", "--source", "hook"])
         .env("YAGURA_INSTANCE", &instance)
-        .env_remove("YAGURA_STORE_DB")
-        .env_remove(WINDOW_ID_VAR)
-        .env_remove(STATUS_TOKEN_VAR)
         .stdin(Stdio::null());
     redirect_base_dirs(&mut command, &bases);
     redirect_temp_dir(&mut command, &bases);
@@ -130,13 +131,13 @@ fn launch_overlay(extra: &[&str], window_id: Option<&str>, token: Option<&str>) 
     let _endpoint = InstanceEndpoint::new(&instance);
     let bases = TempDir::new("yagura-emit", "overlay-bases");
     let mut command = Command::new(bins::daemon_exe());
+    for name in AMBIENT_WINDOW_ENV {
+        command.env_remove(name);
+    }
     command
         .arg("--launch-overlay")
         .args(extra)
         .env("YAGURA_INSTANCE", &instance)
-        .env_remove("YAGURA_STORE_DB")
-        .env_remove(WINDOW_ID_VAR)
-        .env_remove(STATUS_TOKEN_VAR)
         .stdin(Stdio::null());
     redirect_base_dirs(&mut command, &bases);
     redirect_temp_dir(&mut command, &bases);

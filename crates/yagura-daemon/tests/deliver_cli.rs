@@ -30,6 +30,7 @@ use std::time::Duration;
 use yagura_daemon::DaemonConfig;
 use yagura_daemon::inbox::Parcel;
 use yagura_test_support::paths::{TempDir, redirect_base_dirs, redirected_state_base};
+use yagura_test_support::window_env::AMBIENT_WINDOW_ENV;
 
 use common::bins::echo_child_path;
 use common::{Harness, VALID_TOKEN, approver_base_config, detection_config, unique_temp_dir};
@@ -156,13 +157,13 @@ fn door_command(
     token: Option<&str>,
 ) -> Command {
     let mut command = Command::new(bins::daemon_exe());
+    for name in AMBIENT_WINDOW_ENV {
+        command.env_remove(name);
+    }
     command
         .args(args)
         .env("YAGURA_INSTANCE", instance)
-        .env("YAGURA_LOG", "trace")
-        .env_remove("YAGURA_STORE_DB")
-        .env_remove(WINDOW_ID_VAR)
-        .env_remove(STATUS_TOKEN_VAR);
+        .env("YAGURA_LOG", "trace");
     redirect_base_dirs(&mut command, bases);
     if let Some(window_id) = window_id {
         command.env(WINDOW_ID_VAR, window_id);

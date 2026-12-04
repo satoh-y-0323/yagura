@@ -344,10 +344,25 @@ pub const INSTANCE_ENV: &str = "YAGURA_INSTANCE";
 /// invalid flag or mark instead; neither falls back to the default instance.
 pub const WINDOW_SERVER_ENV: &str = "YAGURA_WINDOW_SERVER";
 
+/// The environment variable marking a window's side: its value names the
+/// side (Windows or Unix) of the daemon that opened the window.
+pub const WINDOW_HOST_ENV: &str = "YAGURA_WINDOW_HOST";
+
 /// The environment variable carrying the path of the MCP bridge executable
 /// to a window's process, so a CLI's MCP configuration can start the bridge
 /// without naming a path of its own.
 pub const MCP_BRIDGE_ENV: &str = "YAGURA_MCP_BRIDGE";
+
+/// Every mark a daemon sets in, or lets pass to, a window's process. A new
+/// mark of a window belongs here.
+pub const WINDOW_MARK_ENV_VARS: [&str; 6] = [
+    WINDOW_ID_ENV,
+    STATUS_TOKEN_ENV,
+    INSTANCE_ENV,
+    MCP_BRIDGE_ENV,
+    WINDOW_SERVER_ENV,
+    WINDOW_HOST_ENV,
+];
 
 /// The environment variables the MCP bridge reads to reach its window's
 /// daemon and identify itself as that window, in this order.

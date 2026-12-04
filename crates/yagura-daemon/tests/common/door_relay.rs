@@ -27,6 +27,7 @@ use tokio::task::JoinHandle;
 use yagura_test_support::HANG_GUARD;
 use yagura_test_support::ipc::Connection;
 use yagura_test_support::paths::{TempDir, redirect_base_dirs};
+use yagura_test_support::window_env::AMBIENT_WINDOW_ENV;
 
 use super::{Harness, VALID_TOKEN, bins};
 
@@ -63,12 +64,12 @@ pub(crate) fn door_command(
     window: Option<(&str, &str)>,
 ) -> Command {
     let mut command = Command::new(bins::daemon_exe());
+    for name in AMBIENT_WINDOW_ENV {
+        command.env_remove(name);
+    }
     command
         .args(args)
         .env("YAGURA_INSTANCE", instance)
-        .env_remove("YAGURA_STORE_DB")
-        .env_remove(WINDOW_ID_VAR)
-        .env_remove(STATUS_TOKEN_VAR)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     redirect_base_dirs(&mut command, bases);
