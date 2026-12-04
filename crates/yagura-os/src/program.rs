@@ -484,16 +484,64 @@ fn needs_call_prefix(shim_argument: &str, trailing: &[String]) -> bool {
         && trailing.iter().any(|arg| windows_arg_needs_quoting(arg))
 }
 
-/// Whether `arg` needs Windows argv quoting: empty, or containing a space,
-/// tab, newline or quote character. Mirrors the quoting decision of the spawn
-/// layer's own command-line builder (which cannot pass a pre-quoted string
-/// through unescaped), so this predicate agrees with what will actually be
-/// quoted.
+/// Whether `arg` is quoted on the command line a Windows start is handed:
+/// the decision of the one builder of that line
+/// ([`crate::windows_command_line::needs_quoting`]).
 fn windows_arg_needs_quoting(arg: &str) -> bool {
-    arg.is_empty()
-        || arg
-            .chars()
-            .any(|c| matches!(c, ' ' | '\t' | '\n' | '\x0b' | '"'))
+    crate::windows_command_line::needs_quoting(&arg.encode_utf16().collect::<Vec<u16>>())
+}
+
+/// Whether a Windows start takes the command line a spawn argv makes
+/// ([`windows_start_length`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StartLength {
+    /// The line is within the limit of what starts it.
+    Fits,
+    /// The line is longer than what starts it takes.
+    TooLong {
+        /// The line's length, in UTF-16 units without its terminating NUL.
+        chars: usize,
+        /// The longest line taken, in the same units.
+        limit: usize,
+    },
+}
+
+/// Whether the command line of `spawn_argv` (what [`into_spawn_argv`] built
+/// for `resolution`) is short enough for its start.
+///
+/// The line is the one `CreateProcessW` is handed, built by the same
+/// function. [`Platform::Unix`] always fits. A [`Resolution::CmdShim`] line,
+/// the interpreter's own path and flags included, is measured against what
+/// the interpreter reads; every other one against what `CreateProcessW`
+/// starts. A bare name that was [`Resolution::NotFound`] is measured as
+/// written: the path the child's own `PATH` resolves it to at the start can
+/// make the started line longer than this.
+#[must_use]
+pub fn windows_start_length(
+    resolution: &Resolution,
+    spawn_argv: &[String],
+    platform: Platform,
+) -> StartLength {
+    if platform == Platform::Unix {
+        return StartLength::Fits;
+    }
+    let limit = match resolution {
+        Resolution::CmdShim { .. } => crate::windows_command_line::CMD_LINE_MAX,
+        Resolution::Direct(_) | Resolution::NotFound => {
+            crate::windows_command_line::CREATE_PROCESS_LINE_MAX
+        }
+    };
+    let chars = crate::windows_command_line::command_line(
+        spawn_argv
+            .iter()
+            .map(|word| word.encode_utf16().collect::<Vec<u16>>()),
+    )
+    .len();
+    if chars > limit {
+        StartLength::TooLong { chars, limit }
+    } else {
+        StartLength::Fits
+    }
 }
 
 /// The filesystem-backed [`resolve_program`] predicate.

@@ -63,8 +63,9 @@ pub(crate) fn to_wide_nul(value: &OsStr) -> io::Result<Vec<u16>> {
     Ok(wide)
 }
 
-/// The command line for `application` followed by `args`, NUL-terminated,
-/// quoted so the child's C runtime splits it back into exactly these words.
+/// The command line for `application` followed by `args`, NUL-terminated:
+/// the line [`crate::windows_command_line::command_line`] builds, which is
+/// also the line a launch's length is judged by.
 ///
 /// # Errors
 ///
@@ -73,53 +74,16 @@ pub(crate) fn command_line<A: AsRef<OsStr>>(
     application: &Path,
     args: &[A],
 ) -> io::Result<Vec<u16>> {
-    let mut line = Vec::new();
-    append_quoted(application.as_os_str(), &mut line)?;
-    for arg in args {
-        line.push(u16::from(b' '));
-        append_quoted(arg.as_ref(), &mut line)?;
-    }
-    line.push(0);
-    Ok(line)
-}
-
-/// Appends `arg` by the `CommandLineToArgvW` rules: quoted only when empty or
-/// holding whitespace or a quote, with backslashes doubled before a quote and
-/// at the end of a quoted word.
-fn append_quoted(arg: &OsStr, line: &mut Vec<u16>) -> io::Result<()> {
-    let wide: Vec<u16> = arg.encode_wide().collect();
-    if wide.contains(&0) {
+    let words: Vec<Vec<u16>> = std::iter::once(application.as_os_str())
+        .chain(args.iter().map(AsRef::as_ref))
+        .map(|word| word.encode_wide().collect())
+        .collect();
+    if words.iter().any(|word| word.contains(&0)) {
         return Err(invalid_input("a spawn argument contains a NUL character"));
     }
-    let quote = u16::from(b'"');
-    let backslash = u16::from(b'\\');
-    let needs_quoting = wide.is_empty()
-        || wide
-            .iter()
-            .any(|&unit| b" \t\n\x0b\"".map(u16::from).contains(&unit));
-    if !needs_quoting {
-        line.extend_from_slice(&wide);
-        return Ok(());
-    }
-    line.push(quote);
-    let mut backslashes = 0usize;
-    for &unit in &wide {
-        if unit == backslash {
-            backslashes += 1;
-            continue;
-        }
-        let repeat = if unit == quote {
-            backslashes * 2 + 1
-        } else {
-            backslashes
-        };
-        line.extend(std::iter::repeat_n(backslash, repeat));
-        line.push(unit);
-        backslashes = 0;
-    }
-    line.extend(std::iter::repeat_n(backslash, backslashes * 2));
-    line.push(quote);
-    Ok(())
+    let mut line = crate::windows_command_line::command_line(&words);
+    line.push(0);
+    Ok(line)
 }
 
 /// A child's environment: one entry per name, names compared without regard

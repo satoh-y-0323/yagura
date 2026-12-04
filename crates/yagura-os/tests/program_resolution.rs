@@ -1208,3 +1208,112 @@ fn from_env_matches_from_vars_fed_the_process_environment() {
     assert_eq!(from_vars.extra_bin_dirs, from_env.extra_bin_dirs);
     assert_eq!(from_vars.windows_comspec, from_env.windows_comspec);
 }
+
+// ---------------------------------------------------------------------
+// Whether a Windows start takes the command line a spawn argv makes
+// ---------------------------------------------------------------------
+
+/// The length of the command line `words` start with when none of them needs quotes,
+/// added up here: each word's UTF-16 length, and one space between two words.
+fn unquoted_line_chars(words: &[String]) -> usize {
+    for word in words {
+        assert!(
+            !word.is_empty()
+                && !word
+                    .chars()
+                    .any(|c| matches!(c, ' ' | '\t' | '\n' | '\x0b' | '"')),
+            "the length is added up for words that need no quotes: {word:?}"
+        );
+    }
+    words
+        .iter()
+        .map(|word| word.encode_utf16().count())
+        .sum::<usize>()
+        + words.len()
+        - 1
+}
+
+/// The spawn argv of `program` and one padding word under `resolution`, whose command
+/// line is `target` characters.
+fn spawn_argv_of_length(resolution: &Resolution, program: &str, target: usize) -> Vec<String> {
+    let spawn = |pad: &str| {
+        into_spawn_argv(
+            resolution,
+            &[program.to_string(), pad.to_string()],
+            Platform::Windows,
+        )
+    };
+    let pad = "p".repeat(1 + target - unquoted_line_chars(&spawn("p")));
+    let argv = spawn(&pad);
+    assert_eq!(unquoted_line_chars(&argv), target);
+    argv
+}
+
+#[test]
+fn windows_a_shim_start_takes_an_outer_line_up_to_the_interpreters_limit() {
+    use yagura_os::program::{StartLength, windows_start_length};
+
+    let resolution = Resolution::CmdShim {
+        comspec: PathBuf::from(r"C:\Windows\System32\cmd.exe"),
+        shim: PathBuf::from(r"C:\npm\cli.cmd"),
+    };
+    let fits = spawn_argv_of_length(&resolution, "cli", 8_191);
+    assert_eq!(
+        fits[..3],
+        [r"C:\Windows\System32\cmd.exe", "/d", "/c"],
+        "the outer line starts with the interpreter"
+    );
+    assert_eq!(
+        windows_start_length(&resolution, &fits, Platform::Windows),
+        StartLength::Fits
+    );
+    let over = spawn_argv_of_length(&resolution, "cli", 8_192);
+    assert_eq!(
+        windows_start_length(&resolution, &over, Platform::Windows),
+        StartLength::TooLong {
+            chars: 8_192,
+            limit: 8_191
+        }
+    );
+}
+
+#[test]
+fn windows_a_bare_name_not_found_is_judged_on_its_line_as_written() {
+    use yagura_os::program::{StartLength, windows_start_length};
+
+    let fits = spawn_argv_of_length(&Resolution::NotFound, "cli", 32_766);
+    assert_eq!(fits[0], "cli");
+    assert_eq!(
+        windows_start_length(&Resolution::NotFound, &fits, Platform::Windows),
+        StartLength::Fits
+    );
+    let over = spawn_argv_of_length(&Resolution::NotFound, "cli", 32_767);
+    assert_eq!(
+        windows_start_length(&Resolution::NotFound, &over, Platform::Windows),
+        StartLength::TooLong {
+            chars: 32_767,
+            limit: 32_766
+        }
+    );
+}
+
+#[test]
+fn unix_a_start_takes_a_command_line_of_any_length() {
+    use yagura_os::program::{StartLength, windows_start_length};
+
+    let argv = vec!["cli".to_string(), "u".repeat(100_000)];
+    for resolution in [
+        Resolution::Direct(PathBuf::from("/usr/bin/cli")),
+        Resolution::CmdShim {
+            comspec: PathBuf::from(r"C:\Windows\System32\cmd.exe"),
+            shim: PathBuf::from(r"C:\npm\cli.cmd"),
+        },
+        Resolution::NotFound,
+    ] {
+        assert_eq!(
+            windows_start_length(&resolution, &argv, Platform::Unix),
+            StartLength::Fits,
+            "{resolution:?}"
+        );
+    }
+}

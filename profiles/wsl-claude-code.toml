@@ -125,6 +125,10 @@ absent = "No MCP server named"
 # bridges this way.
 [mcp_registration.deny]
 item = '{"serverName":"{server}"}'
+# Settings of their own carrying the same names, for a window whose `[hooks]`
+# did not make it into the launch. A `.cmd` shim never takes them: the
+# command interpreter would read their `"`.
+without_hooks = ["--settings", '{"deniedMcpServers":{denied_bridges}}']
 
 # What each `--hook` door above does. A subagent's hooks carry `agent_id`: the
 # daemon reports their running and waiting for approval, and does nothing else

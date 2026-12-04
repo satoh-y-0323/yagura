@@ -52,6 +52,7 @@ use crate::window_table::{
 };
 use crate::workspace::{self, WorkspaceKey, resolve_key_blocking};
 
+mod launch_argv;
 mod status_gate;
 pub(crate) mod task_report;
 
@@ -482,7 +483,9 @@ pub struct LaunchIdentity {
 }
 
 /// Which profile table an injection comes from. Only what tells them apart
-/// in a log line lives here; the rules each table follows are shared.
+/// in a log line lives here, and for the arguments that turn the other
+/// instances' bridges off, the layer whose rule decides what a launch too
+/// long to start with them does; the rules each table follows are shared.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InjectionKind {
     /// The `[mcp]` table: points the CLI at the daemon's MCP bridge.
@@ -501,6 +504,15 @@ pub enum InjectionKind {
     /// The `[delivery]` table's `launch_context`: hands a chat participant
     /// the room's introduction at start-up.
     LaunchContext,
+    /// The `[mcp_registration]` table's `list` or `deny`: turns the other
+    /// instances' bridges off for this window.
+    BridgesOff {
+        /// The table the arguments come from, whose rule decides what a
+        /// launch too long to start with them does.
+        layer: crate::mcp_registration::DisableLayer,
+        /// How many bridges the arguments turn off.
+        servers: usize,
+    },
 }
 
 impl InjectionKind {
@@ -514,6 +526,7 @@ impl InjectionKind {
             Self::LaunchOnly => "launch-only arguments",
             Self::LaunchPrompt => "launch prompt",
             Self::LaunchContext => "launch context",
+            Self::BridgesOff { .. } => "other instances' bridges off",
         }
     }
 }
@@ -2609,34 +2622,19 @@ impl WindowRegistry {
             !launched,
         );
         let env_refs = env_refs_names(&self.config, status_token, &child_env, !launched);
-        let mut full_argv = argv.to_vec();
-        let mut hooks_injected = false;
-        for injection in injections {
-            // Without its credentials file a `launch` window's hooks and bridge
-            // could not claim the window, and its environment holds nothing.
-            if launched
-                && !has_credentials_file
-                && matches!(injection.kind, InjectionKind::Hooks | InjectionKind::Mcp)
-            {
-                tracing::warn!(
-                    "dropped the {} injection: the window has no credentials file",
-                    injection.kind.label()
-                );
-                continue;
-            }
-            // Filled before the shim check, which judges the argument as spawned.
-            let filled = PreparedInjection {
-                kind: injection.kind,
-                args: injection
-                    .args
-                    .iter()
-                    .map(|arg| crate::profile::fill_env_refs(arg, &env_refs))
-                    .collect(),
-            };
-            let args = injection_args_for(resolution, &filled);
-            hooks_injected |= filled.kind == InjectionKind::Hooks && !args.is_empty();
-            full_argv.extend_from_slice(args);
-        }
+        // Without its credentials file a `launch` window's hooks and bridge
+        // could not claim the window, and its environment holds nothing.
+        let launch_argv::SpawnArgv {
+            argv: spawn_argv,
+            hooks_injected,
+        } = launch_argv::spawn_argv(
+            argv,
+            resolution,
+            platform,
+            injections,
+            &env_refs,
+            launched && !has_credentials_file,
+        )?;
         // The hooks name the daemon bare, and cmd looks in the working
         // directory before PATH unless told not to. A profile's own value wins.
         if hooks_injected
@@ -2651,12 +2649,6 @@ impl WindowRegistry {
             .iter()
             .map(|(key, value)| (key.as_str(), value.as_str()))
             .collect();
-        // `into_spawn_argv` (yagura-os) owns the CmdShim expansion in full,
-        // including the `call` prefix cmd.exe's `/C` preprocessing sometimes
-        // needs: this OS boundary does no Windows-specific reconstruction of
-        // its own. The injections are already part of `full_argv`, so that
-        // decision sees them too.
-        let spawn_argv = program::into_spawn_argv(resolution, &full_argv, platform);
         let spawn_argv: Vec<&str> = spawn_argv.iter().map(String::as_str).collect();
         let hooks = hooks.settle(hooks_injected);
         let settled = settled(hooks);

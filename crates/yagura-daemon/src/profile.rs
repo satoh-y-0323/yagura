@@ -87,7 +87,7 @@ const CREDENTIALS_FILE_PLACEHOLDER: &str = "{credentials_file}";
 /// Where a `[hooks]` table's texts take the JSON array of the other
 /// instances' bridges a launch turns off, each drawn by the profile's
 /// `[mcp_registration.deny]` table; spellable only by a profile that has one.
-const DENIED_BRIDGES_PLACEHOLDER: &str = "{denied_bridges}";
+pub(crate) const DENIED_BRIDGES_PLACEHOLDER: &str = "{denied_bridges}";
 
 /// A `[command]` element that is exactly this stands for the window's overlay
 /// door: the daemon's own path, converted for the CLI as a registration's
@@ -860,6 +860,12 @@ pub enum InjectionSpecError {
     /// `[mcp_registration.deny]` `item` to draw its items.
     #[error("{{denied_bridges}} needs an [mcp_registration.deny] item")]
     DeniedBridgesNeedDeny,
+    /// A profile whose `[mcp_registration.deny]` has `without_hooks` has a
+    /// `[hooks]` table that does not spell `{denied_bridges}`.
+    #[error(
+        "[mcp_registration.deny] without_hooks needs the [hooks] table to spell {{denied_bridges}}"
+    )]
+    DeniedBridgesUnspelt,
 }
 
 /// The schema version [`ProfileParseError::UnsupportedSchema`] rejected.
@@ -1318,10 +1324,13 @@ pub fn parse_profile(id: &str, source: &str) -> Result<Profile, ProfileParseErro
     let mcp_registration =
         crate::mcp_registration::parse_mcp_registration(raw.mcp_registration, host_paths.as_ref())
             .map_err(ProfileParseError::InvalidMcpRegistration)?;
-    let denies = mcp_registration
+    let deny = mcp_registration
         .as_ref()
-        .and_then(crate::mcp_registration::McpRegistrationSpec::deny)
-        .is_some_and(crate::mcp_registration::DenySpec::draws_settings);
+        .and_then(crate::mcp_registration::McpRegistrationSpec::deny);
+    let denies = DenyTables {
+        item: deny.is_some_and(crate::mcp_registration::DenySpec::draws_settings),
+        without_hooks: deny.is_some_and(crate::mcp_registration::DenySpec::carries_without_hooks),
+    };
     let written = [
         RawByOs::split(raw.credentials.take()),
         RawByOs::split(raw.mcp.take()),
@@ -1638,16 +1647,25 @@ fn fill_hook_timeouts(
     Ok(())
 }
 
+/// What a profile's `[mcp_registration.deny]` table holds, as far as its
+/// `[hooks]` tables are concerned.
+#[derive(Clone, Copy)]
+struct DenyTables {
+    /// An `item`, which `{denied_bridges}` needs.
+    item: bool,
+    /// `without_hooks`, which stands in only for hooks that carry the same
+    /// names themselves.
+    without_hooks: bool,
+}
+
 /// Validates the `[credentials]`, `[mcp]` and `[hooks]` tables one launch
 /// uses, with the times of `[hook_timeout]` put into the `[hooks]` texts.
-/// `denies`: the profile has an `[mcp_registration.deny]` `item`, which
-/// `{denied_bridges}` needs.
 fn parse_launch_tables(
     credentials: Option<&toml::Value>,
     mcp: Option<&toml::Value>,
     hooks: Option<&toml::Value>,
     timeouts: &HookTimeouts,
-    denies: bool,
+    denies: DenyTables,
 ) -> Result<LaunchTables, ProfileParseError> {
     let decode = |raw: Option<&toml::Value>| {
         raw.cloned()
@@ -1671,13 +1689,19 @@ fn parse_launch_tables(
             CredentialsError::FileNeedsLaunch,
         ));
     }
-    if !denies
-        && hooks
-            .as_ref()
-            .is_some_and(|raw| spells(raw, DENIED_BRIDGES_PLACEHOLDER))
-    {
+    let spells_denied = hooks
+        .as_ref()
+        .map(|raw| spells(raw, DENIED_BRIDGES_PLACEHOLDER));
+    if !denies.item && spells_denied == Some(true) {
         return Err(ProfileParseError::InvalidHooks(
             InjectionSpecError::DeniedBridgesNeedDeny,
+        ));
+    }
+    // A launch whose hooks stay carries no `without_hooks`, so hooks that
+    // name no bridge would leave every other instance's on.
+    if denies.without_hooks && spells_denied == Some(false) {
+        return Err(ProfileParseError::InvalidHooks(
+            InjectionSpecError::DeniedBridgesUnspelt,
         ));
     }
     Ok(LaunchTables {
@@ -2822,7 +2846,7 @@ pub fn shim_limits(profile: &Profile, config: &DaemonConfig) -> Vec<ProfileLimit
 }
 
 /// Whether `argv`'s program resolves to a Windows `.cmd` / `.bat` file.
-pub(crate) fn resolves_to_shim(argv: &[String], config: &DaemonConfig) -> bool {
+fn resolves_to_shim(argv: &[String], config: &DaemonConfig) -> bool {
     let predicate = is_executable_predicate(config);
     matches!(
         program::resolve_program(

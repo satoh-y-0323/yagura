@@ -47,6 +47,7 @@ mod tree_sweep;
 #[cfg(windows)]
 pub mod webview;
 pub mod window_lineage;
+mod windows_command_line;
 
 pub use capture::{
     CaptureEnv, CaptureLimits, CaptureOutcome, CapturedChild, MarkerOutcome, spawn_captured,

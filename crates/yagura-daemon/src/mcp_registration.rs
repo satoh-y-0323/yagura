@@ -871,8 +871,13 @@ pub struct DenySpec {
 #[derive(Debug, Clone)]
 enum DenyForm {
     /// One JSON value naming its server by `{server}`, for the launch's
-    /// `[hooks]` settings (`{denied_bridges}`).
-    Item(String),
+    /// `[hooks]` settings (`{denied_bridges}`), and the launch arguments that
+    /// carry the same array in settings of their own (`without_hooks`) for a
+    /// launch those hooks are not in.
+    Item {
+        item: String,
+        without_hooks: Option<Vec<String>>,
+    },
     /// Launch arguments naming their server by `{server}`, drawn once per
     /// server.
     Args(Vec<String>),
@@ -883,7 +888,7 @@ impl DenySpec {
     /// `args` table spells nothing in settings, so it draws `[]`.
     #[must_use]
     pub fn render(&self, servers: &[String]) -> String {
-        let DenyForm::Item(item) = &self.form else {
+        let DenyForm::Item { item, .. } = &self.form else {
             return "[]".to_string();
         };
         let items: Vec<String> = servers
@@ -910,80 +915,56 @@ impl DenySpec {
     /// (`item`) rather than in its arguments (`args`).
     #[must_use]
     pub fn draws_settings(&self) -> bool {
-        matches!(self.form, DenyForm::Item(_))
+        matches!(self.form, DenyForm::Item { .. })
+    }
+
+    /// The `without_hooks` launch arguments with `servers` drawn into their
+    /// `{denied_bridges}` by [`Self::render`]. Empty without that key.
+    #[must_use]
+    pub fn render_without_hooks(&self, servers: &[String]) -> Vec<String> {
+        let DenyForm::Item {
+            without_hooks: Some(args),
+            ..
+        } = &self.form
+        else {
+            return Vec::new();
+        };
+        substitute_all(
+            args,
+            profile::DENIED_BRIDGES_PLACEHOLDER,
+            &self.render(servers),
+        )
+    }
+
+    /// Whether the table carries its names in settings of their own for a
+    /// launch whose `[hooks]` do not (`without_hooks`).
+    #[must_use]
+    pub fn carries_without_hooks(&self) -> bool {
+        matches!(
+            self.form,
+            DenyForm::Item {
+                without_hooks: Some(_),
+                ..
+            }
+        )
     }
 }
 
-/// Which layer turns the other instances' bridges off in a launch's
-/// arguments, as far as [`launch_length_verdict`] is concerned.
+/// Which layer turns the other instances' bridges off at a launch. The
+/// launch's spawn argv carries them as one group of arguments, kept whole or
+/// left out whole by what its start takes: a deny table's are left out, a
+/// listing's refuse the launch (`window::launch_argv`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DisableLayer {
     /// `[mcp_registration.deny]` `args`: names from the host's instances,
     /// which grow with every data directory left behind.
     DenyArgs,
+    /// `[mcp_registration.deny]` `without_hooks`: the same names in settings
+    /// of their own, for a launch whose `[hooks]` did not carry them.
+    DenySettings,
     /// `[mcp_registration.list]` `disable`: names from the CLI's own
     /// registrations.
     List,
-}
-
-/// What a launch does with the arguments that turn the other instances'
-/// bridges off ([`launch_length_verdict`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LaunchLength {
-    /// The launch fits: the arguments stay.
-    Keep,
-    /// The launch would not fit: every one of the arguments is left out, and
-    /// the window opens without them.
-    Omit,
-    /// The launch would not fit: the window is not opened.
-    Refuse,
-}
-
-/// The longest command line `CreateProcess` starts, in characters.
-const CREATE_PROCESS_MAX_CHARS: usize = 32_767;
-/// The longest command line the command interpreter reads, which a `.cmd` /
-/// `.bat` program is started through, in characters.
-const SHIM_MAX_CHARS: usize = 8_191;
-
-/// What a launch whose whole command line is `command_line_chars` long, with
-/// the other instances' bridges turned off by `layer`, does with those
-/// arguments; `through_shim` when its program is a `.cmd` / `.bat` file.
-///
-/// A deny table's arguments are left out whole, never in part: its bridges
-/// step down by themselves too, and a window must not fail to open over data
-/// directories left behind. A listing's names are the CLI's own
-/// registrations, which left-behind directories do not grow, so a launch too
-/// long with them is refused rather than opened with those bridges on. The
-/// rule is the same for every CLI.
-#[must_use]
-pub fn launch_length_verdict(
-    layer: DisableLayer,
-    command_line_chars: usize,
-    through_shim: bool,
-) -> LaunchLength {
-    let limit = if through_shim {
-        SHIM_MAX_CHARS
-    } else {
-        CREATE_PROCESS_MAX_CHARS
-    };
-    match (command_line_chars > limit, layer) {
-        (false, _) => LaunchLength::Keep,
-        (true, DisableLayer::DenyArgs) => LaunchLength::Omit,
-        (true, DisableLayer::List) => LaunchLength::Refuse,
-    }
-}
-
-/// The length, in UTF-16 units, of the command line `argv` is started with
-/// on Windows, counted as if every argument were quoted and every quote in
-/// it escaped, so the count is never short of the real one.
-#[must_use]
-pub fn command_line_chars(argv: &[String]) -> usize {
-    argv.iter()
-        .map(|arg| {
-            let escapes = arg.chars().filter(|c| matches!(c, '"' | '\\')).count();
-            arg.encode_utf16().count() + escapes + 3
-        })
-        .sum()
 }
 
 /// Whether every string `value` holds is free of placeholders outside
@@ -1800,6 +1781,8 @@ struct RawDeny {
     item: Option<String>,
     #[serde(default)]
     args: Option<Vec<String>>,
+    #[serde(default)]
+    without_hooks: Option<Vec<String>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -2159,8 +2142,9 @@ fn build_list(raw: RawList) -> Result<ListSpec, McpRegistrationError> {
 /// server by `{server}` and no other placeholder, and is one JSON value once
 /// a server is named in it. A name is `[a-z0-9-]` alone
 /// (`yagura_os::validate_instance_id`), so no name can break the value
-/// another name keeps. `args` name their server by `{server}` and no other
-/// placeholder.
+/// another name keeps. `without_hooks`, only beside an `item`, spells the
+/// drawn array by `{denied_bridges}` and no other placeholder. `args` name
+/// their server by `{server}` and no other placeholder.
 fn build_deny(raw: RawDeny) -> Result<DenySpec, McpRegistrationError> {
     let invalid = || McpRegistrationError::InvalidShape;
     let form = match (raw.item, raw.args) {
@@ -2172,9 +2156,21 @@ fn build_deny(raw: RawDeny) -> Result<DenySpec, McpRegistrationError> {
             {
                 return Err(invalid());
             }
-            DenyForm::Item(item)
+            if let Some(args) = &raw.without_hooks {
+                validate_args_placeholders(args, &[profile::DENIED_BRIDGES_PLACEHOLDER])?;
+                if !args
+                    .iter()
+                    .any(|arg| arg.contains(profile::DENIED_BRIDGES_PLACEHOLDER))
+                {
+                    return Err(invalid());
+                }
+            }
+            DenyForm::Item {
+                item,
+                without_hooks: raw.without_hooks,
+            }
         }
-        (None, Some(args)) => {
+        (None, Some(args)) if raw.without_hooks.is_none() => {
             validate_args_placeholders(&args, &[SERVER_PLACEHOLDER])?;
             if !args.iter().any(|arg| arg.contains(SERVER_PLACEHOLDER)) {
                 return Err(invalid());

@@ -19,6 +19,7 @@ use common::docs::{read_doc_verbatim, without_other_instances};
 use common::{Harness, empty_lookup, launch_args_logged_in, read_response, send, write_profile};
 use yagura_daemon::DaemonConfig;
 use yagura_daemon::profile::{ProfileOs, parse_profile};
+use yagura_os::program::ProgramLookup;
 use yagura_protocol::{ClientMessage, DaemonMessage, ProfileInfo};
 use yagura_test_support::ipc::Connection;
 use yagura_test_support::paths::TempDir;
@@ -399,11 +400,39 @@ fn the_hooks_that_answer_at_once_are_not_asynchronous() {
     }
 }
 
-/// A profile running `hook_child`, which logs its argv under `logs` and stays alive (a
-/// launch window's settings go with its child), followed by `tables`.
-fn hook_child_profile_source(logs: &Path, tables: &str) -> String {
-    let command = [
-        env!("CARGO_BIN_EXE_hook_child").to_string(),
+/// The extra arguments a launch's command ends with, drawn from the command written
+/// before them.
+type Padding = Box<dyn Fn(&[String]) -> Vec<String> + Send + Sync>;
+
+/// How a `hook_child` window is launched besides its profile's tables.
+struct LaunchSetup {
+    /// The command's `argv[0]` as the profile writes it.
+    program: String,
+    /// The arguments the command ends with.
+    padding: Padding,
+    /// Where the daemon looks a bare program name up.
+    program_lookup: ProgramLookup,
+    /// The name of the daemon's settings directory under the test's tree.
+    config_dir_name: &'static str,
+}
+
+impl LaunchSetup {
+    /// The built `hook_child` by its full path, nothing after its own arguments.
+    fn built() -> Self {
+        Self {
+            program: env!("CARGO_BIN_EXE_hook_child").to_string(),
+            padding: Box::new(|_| Vec::new()),
+            program_lookup: empty_lookup(),
+            config_dir_name: "mcp",
+        }
+    }
+}
+
+/// The command of a profile running `hook_child` as `setup` writes it, which logs its
+/// argv under `logs` and stays alive (a launch window's settings go with its child).
+fn hook_child_command(setup: &LaunchSetup, logs: &Path) -> Vec<String> {
+    let mut command = vec![
+        setup.program.clone(),
         COMPOSER_MARKER.to_string(),
         COMPOSER_SEPARATOR.to_string(),
         COMPOSER_CONTINUATION_PREFIX.to_string(),
@@ -411,11 +440,19 @@ fn hook_child_profile_source(logs: &Path, tables: &str) -> String {
         "-".to_string(),
         "--log".to_string(),
         logs.display().to_string(),
-    ]
-    .iter()
-    .map(|element| format!("'{element}'"))
-    .collect::<Vec<_>>()
-    .join(", ");
+    ];
+    let padding = (setup.padding)(&command);
+    command.extend(padding);
+    command
+}
+
+/// A profile whose command is `command`, followed by `tables`.
+fn hook_child_profile_source(command: &[String], tables: &str) -> String {
+    let command = command
+        .iter()
+        .map(|element| format!("'{element}'"))
+        .collect::<Vec<_>>()
+        .join(", ");
     format!(
         "schema = 1\ndisplay_name = \"Hook Child\"\n\n[command]\ndefault = [{command}]\n{tables}"
     )
@@ -450,7 +487,10 @@ async fn the_shipped_claude_code_hooks_table_is_written_out_when_a_window_opens(
     write_profile(
         &profiles_dir,
         "hook-child",
-        &hook_child_profile_source(&logs, &format!("\n{}", toml::to_string(&root).unwrap())),
+        &hook_child_profile_source(
+            &hook_child_command(&LaunchSetup::built(), &logs),
+            &format!("\n{}", toml::to_string(&root).unwrap()),
+        ),
     );
     let h = Harness::start(
         "profile-hooks-shipped-live",
@@ -533,9 +573,35 @@ pub(crate) async fn settings_handed_at_launch(
     data_base: &Path,
     from_file: bool,
 ) -> String {
-    let window = open_hook_child_window(label, tables, instance_id, data_base).await;
+    settings_handed_with(
+        label,
+        tables,
+        instance_id,
+        data_base,
+        from_file,
+        LaunchSetup::built(),
+    )
+    .await
+}
+
+/// [`settings_handed_at_launch`] for a window launched as `setup` says. The CLI reads
+/// the last `--settings` only, so the launch must hand it exactly one.
+async fn settings_handed_with(
+    label: &str,
+    tables: &str,
+    instance_id: Option<&str>,
+    data_base: &Path,
+    from_file: bool,
+    setup: LaunchSetup,
+) -> String {
+    let window = open_hook_child_window(label, tables, instance_id, data_base, setup).await;
     let h = window.h;
     let args = window.args;
+    assert_eq!(
+        args.iter().filter(|arg| *arg == "--settings").count(),
+        1,
+        "the CLI reads the last --settings only, so the launch hands exactly one: {args:?}"
+    );
     let at = args
         .iter()
         .position(|arg| arg == "--settings")
@@ -550,12 +616,17 @@ pub(crate) async fn settings_handed_at_launch(
     settings
 }
 
-/// A window opened from a `hook_child` profile carrying `tables`, on a daemon of instance
-/// `instance_id` whose data base directory is `data_base`, with the argv its child logged.
+/// A window opened from a `hook_child` profile carrying `tables`, launched as a
+/// [`LaunchSetup`] says, on a daemon of instance `instance_id` whose data base directory
+/// is `data_base`, with the argv its child logged.
 struct HookChildWindow {
     _tree: TempDir,
     h: Harness,
     logs: PathBuf,
+    /// The command the profile wrote.
+    // Read only by the Windows launch-length test.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    command: Vec<String>,
     args: Vec<String>,
 }
 
@@ -564,19 +635,22 @@ async fn open_hook_child_window(
     tables: &str,
     instance_id: Option<&str>,
     data_base: &Path,
+    setup: LaunchSetup,
 ) -> HookChildWindow {
     let tree = TempDir::new("yagura-cli-test", label);
     let profiles_dir = tree.make_dir("profiles");
-    let config_dir = tree.make_dir("mcp");
+    let config_dir = tree.make_dir(setup.config_dir_name);
     let logs = tree.make_dir("logs");
+    let command = hook_child_command(&setup, &logs);
     write_profile(
         &profiles_dir,
         "hook-child",
-        &hook_child_profile_source(&logs, tables),
+        &hook_child_profile_source(&command, tables),
     );
     let config = DaemonConfig {
         instance_id: instance_id.map(str::to_string),
         data_base_dir: Some(data_base.to_path_buf()),
+        program_lookup: setup.program_lookup,
         ..daemon_config(profiles_dir, Some(&config_dir))
     };
     let h = Harness::start(label, config).await;
@@ -602,6 +676,7 @@ async fn open_hook_child_window(
         _tree: tree,
         h,
         logs,
+        command,
         args,
     }
 }
@@ -636,7 +711,8 @@ pub(crate) fn denied_server_names(document: &serde_json::Value) -> Vec<String> {
 }
 
 /// A launch-mode profile whose settings file holds its hooks and the bridges it turns
-/// off, each one written the way the profile's `deny` table spells it.
+/// off, each one written the way the profile's `deny` table spells it; a launch its
+/// hooks are left out of carries the bridges in settings of their own.
 const DENYING_TABLES: &str = r#"
 [credentials]
 mode = "launch"
@@ -657,6 +733,7 @@ absent = "No MCP server named"
 
 [mcp_registration.deny]
 item = '{"serverName":"{server}"}'
+without_hooks = ["--settings", '{"deniedMcpServers":{denied_bridges}}']
 "#;
 
 fn denying_hooks() -> serde_json::Value {
@@ -722,6 +799,50 @@ async fn with_no_other_instance_the_settings_stay_one_json_document() {
     );
 }
 
+#[tokio::test]
+async fn a_launch_its_hooks_are_left_out_of_still_turns_off_every_other_instances_bridge() {
+    let tree = TempDir::new("yagura-cli-test", "profile-hooks-deny-without-hooks");
+    let base = tree.make_dir("data");
+    make_instance_dir(&base, Some("tmp-other"));
+    make_instance_dir(&base, Some("tmp-keep"));
+    // Hooks that name the credentials file make a launch-credentials window, and a
+    // settings directory whose path holds a quote leaves that file no usable name, so the
+    // hooks are planned and then left out of the launch.
+    let tables = DENYING_TABLES.replace("probe Stop", "probe {credentials_file} Stop");
+    let setup = LaunchSetup {
+        config_dir_name: "mcp'quoted",
+        ..LaunchSetup::built()
+    };
+
+    let handed = settings_handed_with(
+        "profile-hooks-deny-without-hooks",
+        &tables,
+        Some("tmp-keep"),
+        &base,
+        false,
+        setup,
+    )
+    .await;
+
+    let document: serde_json::Value = serde_json::from_str(&handed)
+        .unwrap_or_else(|err| panic!("the settings must be one JSON document: {err}: {handed}"));
+    assert_eq!(
+        document
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        ["deniedMcpServers"],
+        "the hooks are left out, the denied servers are not: {document}"
+    );
+    assert_eq!(
+        denied_server_names(&document),
+        ["yagura", "yagura-tmp-other"],
+        "the default instance's name always, the other instance's, never the window's own"
+    );
+}
+
 /// A profile whose CLI turns a server off by a launch argument, one pair per server.
 const DENYING_ARGS_TABLES: &str = r#"
 [mcp_registration]
@@ -769,6 +890,7 @@ async fn a_launch_turns_off_every_other_instances_bridge_by_its_arguments_withou
         DENYING_ARGS_TABLES,
         Some("tmp-keep"),
         &base,
+        LaunchSetup::built(),
     )
     .await;
     let starts = starts_logged_in(&window.logs);
@@ -803,38 +925,150 @@ async fn a_launch_turns_off_every_other_instances_bridge_by_its_arguments_withou
     );
 }
 
-#[test]
-fn a_launch_too_long_for_its_start_drops_every_deny_argument_but_refuses_a_listed_one() {
-    use yagura_daemon::mcp_registration::{DisableLayer, LaunchLength, launch_length_verdict};
+/// The arguments a `DENYING_ARGS_TABLES` launch of instance `tmp-keep` turns the other
+/// instances' bridges off with, beside `tmp-other`'s.
+#[cfg(windows)]
+const TURN_OFF_WORDS: [&str; 4] = ["--turn-off", "yagura", "--turn-off", "yagura-tmp-other"];
 
-    let within = 1_000;
-    let over_a_shim = 9_000;
-    let over_any = 40_000;
-    let rows = [
-        (DisableLayer::DenyArgs, within, false, LaunchLength::Keep),
-        (DisableLayer::DenyArgs, within, true, LaunchLength::Keep),
-        (
-            DisableLayer::DenyArgs,
-            over_a_shim,
-            false,
-            LaunchLength::Keep,
-        ),
-        (
-            DisableLayer::DenyArgs,
-            over_a_shim,
-            true,
-            LaunchLength::Omit,
-        ),
-        (DisableLayer::DenyArgs, over_any, false, LaunchLength::Omit),
-        (DisableLayer::List, within, false, LaunchLength::Keep),
-        (DisableLayer::List, over_a_shim, true, LaunchLength::Refuse),
-        (DisableLayer::List, over_any, false, LaunchLength::Refuse),
-    ];
-    for (layer, length, through_shim, expected) in rows {
-        assert_eq!(
-            launch_length_verdict(layer, length, through_shim),
-            expected,
-            "{layer:?}, {length} characters, through a shim: {through_shim}"
+/// The length of the command line `words` start with when none of them needs quotes:
+/// each word's UTF-16 length, and one space between two words.
+#[cfg(windows)]
+fn unquoted_line_chars(words: &[String]) -> usize {
+    for word in words {
+        assert!(
+            !word.is_empty()
+                && !word
+                    .chars()
+                    .any(|c| matches!(c, ' ' | '\t' | '\n' | '\x0b' | '"')),
+            "the length is added up for words that need no quotes: {word:?}"
         );
     }
+    words
+        .iter()
+        .map(|word| word.encode_utf16().count())
+        .sum::<usize>()
+        + words.len()
+        - 1
+}
+
+/// Padding that brings the command line of `written` (with `program` started in place of
+/// its first word, and the turn-off arguments after it) to `target` characters: short
+/// words, and one that makes up the rest.
+#[cfg(windows)]
+fn padding_to(target: usize, program: String) -> Padding {
+    Box::new(move |written: &[String]| {
+        let mut words: Vec<String> = std::iter::once(program.clone())
+            .chain(written[1..].iter().cloned())
+            .collect();
+        words.extend(TURN_OFF_WORDS.map(str::to_string));
+        let rest = target - unquoted_line_chars(&words);
+        // Each short word takes 31 characters with its space; the last one at least 2.
+        let short = (rest - 2) / 31;
+        let mut padding: Vec<String> = (0..short).map(|i| format!("pad{i:027}")).collect();
+        padding.push("x".repeat(rest - short * 31 - 1));
+        padding
+    })
+}
+
+/// A launch of `DENYING_ARGS_TABLES` whose command line, with the arguments that turn the
+/// other instances' bridges off, is `target` characters long: the window, and the
+/// `program` the start names first.
+#[cfg(windows)]
+async fn open_launch_of_length(label: &str, target: usize) -> (HookChildWindow, TempDir) {
+    let tree = TempDir::new("yagura-cli-test", label);
+    let base = tree.make_dir("data");
+    make_instance_dir(&base, Some("tmp-other"));
+    make_instance_dir(&base, Some("tmp-keep"));
+    let bin_dir = Path::new(env!("CARGO_BIN_EXE_hook_child"))
+        .parent()
+        .expect("the built fixture has a directory")
+        .to_path_buf();
+    let program = bin_dir
+        .join("hook_child.exe")
+        .to_string_lossy()
+        .into_owned();
+    let setup = LaunchSetup {
+        program: "hook_child".to_string(),
+        padding: padding_to(target, program.clone()),
+        program_lookup: ProgramLookup {
+            path_dirs: vec![bin_dir],
+            extra_bin_dirs: Vec::new(),
+            windows_comspec: None,
+        },
+        ..LaunchSetup::built()
+    };
+    let window =
+        open_hook_child_window(label, DENYING_ARGS_TABLES, Some("tmp-keep"), &base, setup).await;
+    let started: Vec<String> = std::iter::once(program)
+        .chain(window.command[1..].iter().cloned())
+        .chain(TURN_OFF_WORDS.map(str::to_string))
+        .collect();
+    assert_eq!(
+        unquoted_line_chars(&started),
+        target,
+        "the launch is set up to start with a command line of {target} characters"
+    );
+    (window, tree)
+}
+
+/// The padding `command` ends with: what follows the fixture's log directory.
+#[cfg(windows)]
+fn padding_of(command: &[String]) -> &[String] {
+    let log = command
+        .iter()
+        .position(|word| word == "--log")
+        .expect("the fixture's command names its log directory");
+    &command[log + 2..]
+}
+
+/// Whether `args` carries `padding` whole and in order.
+#[cfg(windows)]
+fn carries_padding(args: &[String], padding: &[String]) -> bool {
+    args.windows(padding.len()).any(|run| run == padding)
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn a_launch_keeps_its_turn_off_arguments_exactly_while_its_start_takes_them() {
+    let (window, _tree) = open_launch_of_length("profile-hooks-length-fits", 32_766).await;
+    window.h.registry.terminate_all().await;
+    let padding = padding_of(&window.command);
+    let mut turned_off: Vec<&str> = window
+        .args
+        .windows(2)
+        .filter(|pair| pair[0] == "--turn-off")
+        .map(|pair| pair[1].as_str())
+        .collect();
+    turned_off.sort_unstable();
+    assert_eq!(
+        turned_off,
+        ["yagura", "yagura-tmp-other"],
+        "a command line of 32766 characters starts, so the arguments stay"
+    );
+    assert_eq!(
+        window
+            .args
+            .iter()
+            .filter(|arg| *arg == "--turn-off")
+            .count(),
+        2
+    );
+    assert!(
+        carries_padding(&window.args, padding),
+        "the command reaches the CLI whole"
+    );
+
+    let (window, _tree) = open_launch_of_length("profile-hooks-length-over", 32_767).await;
+    window.h.registry.terminate_all().await;
+    let padding = padding_of(&window.command);
+    assert!(
+        !window.args.iter().any(|arg| arg == "--turn-off"),
+        "a command line of 32767 characters does not start, so the arguments are left out \
+         and the window opens: {} arguments",
+        window.args.len()
+    );
+    assert!(
+        carries_padding(&window.args, padding),
+        "the command reaches the CLI whole"
+    );
 }

@@ -1329,13 +1329,29 @@ pub(super) struct BridgeScan {
     pub(super) permits: Arc<Semaphore>,
 }
 
-/// Launch arguments that turn the other instances' bridges off, before
-/// [`fit_launch_length`] judges them.
+/// Launch arguments that turn the other instances' bridges off. Whether the
+/// launch keeps them is judged on the spawn argv they end up in
+/// (`window::launch_argv`).
 pub(super) struct TurnedOff {
     layer: mcp_registration::DisableLayer,
     args: Vec<String>,
     /// How many bridges `args` turn off.
     servers: usize,
+}
+
+impl TurnedOff {
+    /// The arguments as the injection that carries them to the spawn.
+    pub(super) fn into_injection(self) -> CliInjection {
+        CliInjection {
+            kind: InjectionKind::BridgesOff {
+                layer: self.layer,
+                servers: self.servers,
+            },
+            args: self.args,
+            config_file: None,
+            config_dir: None,
+        }
+    }
 }
 
 /// Reads the CLI's registrations and returns the launch arguments that turn
@@ -1427,7 +1443,7 @@ fn warn_left_on(reason: &str) {
 
 /// What a window launch needs to name, in its `[hooks]` or its arguments,
 /// the bridges of the other instances its CLI must not start
-/// ([`denied_bridges`], [`denied_bridge_args`]).
+/// ([`denied_bridges`]).
 pub(super) struct DenyScan {
     pub(super) deny: mcp_registration::DenySpec,
     /// The registration the window's own injection is named for; it stays on.
@@ -1436,32 +1452,59 @@ pub(super) struct DenyScan {
     pub(super) permits: Arc<Semaphore>,
 }
 
-/// The JSON array, drawn by `scan.deny`, of the bridges of every instance of
-/// this host but `scan.keep`: the instances under
+/// The bridges of every instance of this host but `scan.keep`, read once
+/// for every place a launch names them: the instances under
 /// [`DaemonConfig::data_base_dir`] and the default one. Names alone: the CLI
 /// turns a server off by its name, whatever it is registered to run.
 ///
 /// The instances that cannot be listed in time are left out with a warning,
 /// and the window still opens; a missing base directory holds none.
-pub(super) async fn denied_bridges(config: &DaemonConfig, scan: DenyScan) -> String {
+pub(super) async fn denied_bridges(config: &DaemonConfig, scan: DenyScan) -> DeniedBridges {
     let names = other_instance_bridges_of_host(config, &scan).await;
-    scan.deny.render(&names)
+    DeniedBridges {
+        deny: scan.deny,
+        names,
+    }
 }
 
-/// The launch arguments, drawn by `scan.deny`'s `args`, that turn off the
-/// bridges of every instance of this host but `scan.keep`, found the way
-/// [`denied_bridges`] finds them: the CLI is never run to list its
-/// registrations. `None` when there is nothing to turn off.
-pub(super) async fn denied_bridge_args(config: &DaemonConfig, scan: DenyScan) -> Option<TurnedOff> {
-    let names = other_instance_bridges_of_host(config, &scan).await;
-    if names.is_empty() {
-        return None;
+/// The other instances' bridges a launch turns off by name
+/// ([`denied_bridges`]).
+pub(super) struct DeniedBridges {
+    deny: mcp_registration::DenySpec,
+    names: Vec<String>,
+}
+
+impl DeniedBridges {
+    /// The JSON array, drawn by the deny table's `item`, a `[hooks]` table's
+    /// `{denied_bridges}` takes.
+    pub(super) fn in_settings(&self) -> String {
+        self.deny.render(&self.names)
     }
-    Some(TurnedOff {
-        layer: mcp_registration::DisableLayer::DenyArgs,
-        args: scan.deny.render_args(&names),
-        servers: names.len(),
-    })
+
+    /// The launch arguments that turn the bridges off apart from the
+    /// launch's `[hooks]`: the deny table's `args`, or its `without_hooks`.
+    /// `None` when there is nothing to turn off or no such arguments.
+    pub(super) fn turned_off(&self) -> Option<TurnedOff> {
+        if self.names.is_empty() {
+            return None;
+        }
+        let (layer, args) = if self.deny.draws_settings() {
+            (
+                mcp_registration::DisableLayer::DenySettings,
+                self.deny.render_without_hooks(&self.names),
+            )
+        } else {
+            (
+                mcp_registration::DisableLayer::DenyArgs,
+                self.deny.render_args(&self.names),
+            )
+        };
+        (!args.is_empty()).then_some(TurnedOff {
+            layer,
+            args,
+            servers: self.names.len(),
+        })
+    }
 }
 
 /// The registration names of every instance of this host but `scan.keep`
@@ -1481,68 +1524,6 @@ async fn other_instance_bridges_of_host(config: &DaemonConfig, scan: &DenyScan) 
         None => Vec::new(),
     };
     mcp_registration::other_instance_bridges(&instances, &scan.keep)
-}
-
-/// `turned_off` as the injection a launch of `argv` followed by `injections`
-/// takes, judged by [`mcp_registration::launch_length_verdict`]: `Ok(None)`
-/// when its arguments are left out (with a warning), `Err` with the reason
-/// when the window must not open.
-pub(super) async fn fit_launch_length(
-    config: &DaemonConfig,
-    argv: &[String],
-    injections: &[CliInjection],
-    turned_off: TurnedOff,
-) -> Result<Option<CliInjection>, String> {
-    let injection = |args| CliInjection {
-        kind: InjectionKind::Mcp,
-        args,
-        config_file: None,
-        config_dir: None,
-    };
-    // The limits are those of a Windows start; other hosts take command
-    // lines far longer than any of these launches.
-    if config.host_os != profile::ProfileOs::Windows {
-        return Ok(Some(injection(turned_off.args)));
-    }
-    let whole: Vec<String> = argv
-        .iter()
-        .chain(
-            injections
-                .iter()
-                .flat_map(|injection| injection.args.iter()),
-        )
-        .chain(turned_off.args.iter())
-        .cloned()
-        .collect();
-    let chars = mcp_registration::command_line_chars(&whole);
-    // Resolving the program probes the filesystem.
-    let shim_config = config.clone();
-    let shim_argv = argv.to_vec();
-    let through_shim =
-        tokio::task::spawn_blocking(move || profile::resolves_to_shim(&shim_argv, &shim_config))
-            .await
-            // Unreachable in practice (the probe does not panic); the
-            // shorter limit keeps the judgment on the safe side.
-            .unwrap_or(true);
-    match mcp_registration::launch_length_verdict(turned_off.layer, chars, through_shim) {
-        mcp_registration::LaunchLength::Keep => Ok(Some(injection(turned_off.args))),
-        mcp_registration::LaunchLength::Omit => {
-            tracing::warn!(
-                servers = turned_off.servers,
-                chars,
-                through_shim,
-                "the launch would be too long to start with every other instance's bridge \
-                 turned off by name; the window opens without those arguments"
-            );
-            Ok(None)
-        }
-        mcp_registration::LaunchLength::Refuse => Err(format!(
-            "the launch would be too long to start with the {} other instances' bridge \
-             registrations of this CLI turned off ({chars} characters); remove the \
-             registrations no longer used",
-            turned_off.servers
-        )),
-    }
 }
 
 /// [`yagura_os::list_instances`] off the async runtime, taking a slot of

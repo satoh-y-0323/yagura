@@ -3105,6 +3105,7 @@ impl IpcServer {
             .bridge_deny
             .filter(|deny| {
                 !deny.draws_settings()
+                    || deny.carries_without_hooks()
                     || launch
                         .hooks
                         .as_ref()
@@ -6205,20 +6206,26 @@ async fn open_planned(
         );
     }
     let mut deny_by_args = None;
+    let mut deny_in_settings = None;
     match planned.bridge_deny.take() {
         Some(scan) if !scan.deny.draws_settings() => deny_by_args = Some(scan),
-        // Read only for a window whose `[hooks]` are still in its launch.
+        // The settings of their own are made whatever the hooks are now:
+        // whether they ride is decided on the spawn argv, after every place
+        // the hooks can still be left out.
         Some(scan)
-            if planned
-                .profile_injections
-                .iter()
-                .any(|injection| injection.kind() == crate::window::InjectionKind::Hooks) =>
+            if scan.deny.carries_without_hooks()
+                || planned
+                    .profile_injections
+                    .iter()
+                    .any(|injection| injection.kind() == crate::window::InjectionKind::Hooks) =>
         {
             let denied = mcp_registration::denied_bridges(config, scan).await;
+            let in_settings = denied.in_settings();
             planned.profile_injections = std::mem::take(&mut planned.profile_injections)
                 .into_iter()
-                .map(|injection| injection.with_denied_bridges(&denied))
+                .map(|injection| injection.with_denied_bridges(&in_settings))
                 .collect();
+            deny_in_settings = denied.turned_off();
         }
         _ => {}
     }
@@ -6278,7 +6285,11 @@ async fn open_planned(
         let window_cwd = window_cwd_of(config, &planned.request).await?;
         mcp_registration::disable_other_bridges(config, scan, window_cwd).await
     };
-    let deny_bridges = async { mcp_registration::denied_bridge_args(config, deny_by_args?).await };
+    let deny_bridges = async {
+        mcp_registration::denied_bridges(config, deny_by_args?)
+            .await
+            .turned_off()
+    };
     // The answers ride on the hooks: a window whose `[hooks]` were left out
     // has nothing to read them, and no wake record.
     let state_base = state_base.filter(|_| hooks_in_argv);
@@ -6292,20 +6303,9 @@ async fn open_planned(
         deny_bridges,
         wake_place(config, &planned.launch.profile, state_base)
     );
-    for turned_off in [disable, deny].into_iter().flatten() {
-        let fitted = mcp_registration::fit_launch_length(
-            config,
-            &planned.request.command,
-            &planned.injections,
-            turned_off,
-        )
-        .await
-        .map_err(|reason| {
-            WindowOpenError::SpawnFailed(format!("{reason}; the window is not opened"))
-        })?;
-        if let Some(injection) = fitted {
-            insert_before_launch_prompt(&mut planned.injections, injection);
-        }
+    // Whether the launch can start with them is judged on its spawn argv.
+    for turned_off in [disable, deny, deny_in_settings].into_iter().flatten() {
+        insert_before_launch_prompt(&mut planned.injections, turned_off.into_injection());
     }
     answers.wake = wake;
     let provenance = WindowProvenance {
