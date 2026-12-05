@@ -23,7 +23,6 @@ import { invokeListMcpRegistrations } from './mcp-registration-client';
 import { invokeListModelChoices } from './model-client';
 import { invokeListPlans } from './plan-client';
 import { invokeGetProfileDetail } from './profile-detail-client';
-import { invokeListTicketWorkspaces } from './ticket-client';
 import {
   invokeClearWindowSelection,
   invokeCloseWindow,
@@ -844,7 +843,6 @@ describe('a daemon command refusal reaches the caller as the one failure error',
   it.each<[string, () => Promise<unknown>]>([
     ['session client', () => invokeListWindows()],
     ['plan client', () => invokeListPlans()],
-    ['ticket client', () => invokeListTicketWorkspaces()],
     ['model client', () => invokeListModelChoices('claude-code', 1)],
     ['profile-detail client', () => invokeGetProfileDetail('claude-code')],
     ['MCP-registration client', () => invokeListMcpRegistrations(1)],

@@ -804,32 +804,12 @@ describe('a refusal says which part of the reply was wrong', () => {
   });
 });
 
-describe('the ticket a plan was made from', () => {
-  it('keeps the ticket number the daemon reported', () => {
-    expect(narrowPlanInfo(planInfoWire({ ticket: 12 })).ticket).toBe(12);
-  });
-
-  it('reads a plan without a ticket key, as an older daemon sends it, as made from no ticket', () => {
-    expect(narrowPlanInfo(planInfoWire()).ticket).toBeNull();
-  });
-
-  it('reads a null ticket as made from no ticket', () => {
-    expect(narrowPlanInfo(planInfoWire({ ticket: null })).ticket).toBeNull();
-  });
-
-  it('rejects a ticket that is not a non-negative integer rather than passing it on', () => {
-    for (const ticket of [-1, 1.5, '12', 'T-12', true]) {
-      expect(() => narrowPlanInfo(planInfoWire({ ticket }))).toThrow(BoundaryError);
-    }
-  });
-});
-
-describe('the ticket a plan summary row was made from', () => {
+describe('the ticket reference a plan summary row was made with', () => {
   function rowWith(ticketRef: unknown): unknown {
     return { plans: [planSummaryWire({ ticket_ref: ticketRef })] };
   }
 
-  it('reads a row without a ticket_ref key, as the daemon sends a plan made from no ticket, as none', () => {
+  it('reads a row without a ticket_ref key, as the daemon sends a plan with no reference, as none', () => {
     const [row] = narrowPlanList({ plans: [planSummaryWire()] });
     expect(row?.ticket_ref).toBeNull();
   });
@@ -839,36 +819,35 @@ describe('the ticket a plan summary row was made from', () => {
     expect(row?.ticket_ref).toBeNull();
   });
 
-  it('keeps the workspace and the number of the ticket together', () => {
+  it('keeps the reference the daemon reported as the same text', () => {
     const [row, other] = narrowPlanList({
       plans: [
-        planSummaryWire({ ticket_ref: { workspace_id: 3, number: 12 } }),
-        planSummaryWire({ plan_id: 'p-def456', ticket_ref: { workspace_id: 4, number: 0 } }),
+        planSummaryWire({ ticket_ref: 'ABC-12' }),
+        planSummaryWire({ plan_id: 'p-def456', ticket_ref: 'owner/repo#7' }),
       ],
     });
-    expect(row?.ticket_ref).toEqual({ workspace_id: 3, number: 12 });
-    expect(other?.ticket_ref).toEqual({ workspace_id: 4, number: 0 });
+    expect(row?.ticket_ref).toBe('ABC-12');
+    expect(other?.ticket_ref).toBe('owner/repo#7');
   });
 
-  it('rejects a ticket_ref missing its workspace or its number rather than passing half of it on', () => {
-    for (const ticketRef of [{ number: 12 }, { workspace_id: 3 }, {}, 12, 'T-12']) {
-      expect(() => narrowPlanList(rowWith(ticketRef))).toThrow(BoundaryError);
-    }
-  });
-
-  it('rejects a workspace or a number that is not an integer, and a negative number', () => {
-    const broken = [
-      { workspace_id: 3.5, number: 12 },
-      { workspace_id: '3', number: 12 },
-      { workspace_id: null, number: 12 },
-      { workspace_id: 3, number: 1.5 },
-      { workspace_id: 3, number: '12' },
-      { workspace_id: 3, number: 'T-12' },
-      { workspace_id: 3, number: null },
-      { workspace_id: 3, number: -1 },
-    ];
+  it('rejects a ticket_ref that is not text rather than passing it on', () => {
+    const broken: unknown[] = [12, true, ['ABC-12'], { workspace_id: 3, number: 12 }];
     for (const ticketRef of broken) {
       expect(() => narrowPlanList(rowWith(ticketRef))).toThrow(BoundaryError);
     }
+  });
+
+  it('writes out the invisible characters the daemon lets through, as it does for a title', () => {
+    const [joiner, tag] = narrowPlanList({
+      plans: [
+        planSummaryWire({ ticket_ref: ['ABC', String.fromCodePoint(0x200d), '12'].join('') }),
+        planSummaryWire({
+          plan_id: 'p-def456',
+          ticket_ref: `ABC${String.fromCodePoint(0xe0041)}12`,
+        }),
+      ],
+    }).map((row) => row.ticket_ref);
+    expect(joiner).toBe('ABC\\u{200D}12');
+    expect(tag).toBe('ABC\\u{E0041}12');
   });
 });

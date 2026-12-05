@@ -42,7 +42,6 @@ export const SESSION_EVENT = {
   chatParticipantsChanged: 'session://chat-participants-changed',
   chatHistoryCleared: 'session://chat-history-cleared',
   planChanged: 'session://plan-changed',
-  ticketChanged: 'session://ticket-changed',
   modelChoices: 'session://model-choices',
   daemonRecovery: 'session://daemon-recovery',
   daemonCompatibility: 'session://daemon-compatibility',

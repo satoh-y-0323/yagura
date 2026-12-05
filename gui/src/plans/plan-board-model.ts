@@ -344,6 +344,27 @@ export function shouldMarkPlanSeen(trigger: PlanReadTrigger, plan: PlanInfo): bo
   return trigger === 'open' && hasReviewMark(plan);
 }
 
+/**
+ * Whether the Board has just come into view: it was closed and is open now.
+ * Only a Board that was closed becomes visible; one already open does not.
+ * @param wasOpen whether the Board was open before the change
+ * @param isOpen whether the Board is open after it
+ */
+export function planBoardBecameVisible(wasOpen: boolean, isOpen: boolean): boolean {
+  return !wasOpen && isOpen;
+}
+
+/**
+ * Whether reading the plan a badge opened should tell the daemon the user has
+ * seen it. Only that plan counts: `loaded` is whatever the board holds now, and
+ * a plan shown before the badge was pressed is not a look.
+ * @param badgePlanId the plan the badge names
+ * @param loaded the plan the board holds, `null` for none
+ */
+export function shouldMarkPlanSeenFromBadge(badgePlanId: string, loaded: PlanInfo | null): boolean {
+  return loaded !== null && loaded.plan_id === badgePlanId && hasReviewMark(loaded);
+}
+
 /** The mark each marked task of `plan` carries, keyed by task id. */
 export function reviewMarksOf(plan: PlanInfo): Readonly<Record<string, ReviewMark>> {
   const marks: Record<string, ReviewMark> = {};

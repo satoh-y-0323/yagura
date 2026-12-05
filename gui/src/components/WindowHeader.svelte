@@ -7,7 +7,7 @@
    * The header of one window, the same in Focus and on the Canvas: where the
    * window belongs, its name, its status, its marks and its operations.
    * Display only; every operation goes through `WindowControls`, and the
-   * ticket badge through the callback it is handed.
+   * reference badge through the callback it is handed.
    *
    * The marks are icons, so what each means -- with the vendor and the
    * working directory, which are not shown as text -- is the header's
@@ -22,9 +22,9 @@
     describeUnknownReasonSuffix,
     describeWindowHeader,
     hints,
-    tickets,
+    plans,
   } from '../ui-messages';
-  import type { WindowTicketChip } from '../tickets/ticket-flow-model';
+  import { badgeReference, type WindowTicketChip } from '../plans/owner-ticket-chip';
   import Icon from './Icon.svelte';
   import IconButton from './IconButton.svelte';
   import { mcpMarkOf } from './mcp-mark';
@@ -48,9 +48,9 @@
   export let variant: 'focus' | 'canvas';
   /** Callback to open the rename dialog for this window. */
   export let onRename: (() => void) | undefined = undefined;
-  /** The ticket a plan this window owns was made from, `null` when it owns none. */
+  /** The reference of a plan this window owns, `null` when it owns none with one. */
   export let ticketChip: WindowTicketChip | null = null;
-  /** Opens the chip's ticket in the Board. */
+  /** Opens the chip's plan in the Board. */
   export let onOpenTicketChip: ((chip: WindowTicketChip) => void) | undefined = undefined;
 
   const instance = instanceCount++;
@@ -113,19 +113,21 @@
   {#if ticketChip !== null && onOpenTicketChip !== undefined}
     {@const chip = ticketChip}
     {@const open = onOpenTicketChip}
+    {@const ref = badgeReference(chip.ref)}
     <!-- A window control: pressing it leaves the keyboard where it was rather than in the terminal. -->
     <button
       type="button"
       class="window-header__ticket"
       data-window-control
-      use:tooltip={{ text: tickets.windowTicketChipDescription(chip.others) }}
+      use:tooltip={{ text: plans.windowBadgeDescription(chip.others) }}
       on:click={() => open(chip)}
     >
-      <span class="window-header__ticket-text"
-        >{tickets.windowTicketChip(chip.ref.number, chip.planTitle)}</span
+      <span class="window-header__ticket-ref"
+        >{ref.text}{#if ref.cut}…{/if}</span
       >
+      <span class="window-header__ticket-title">{plans.windowBadgeTitle(chip.planTitle)}</span>
       {#if chip.others > 0}
-        <span class="window-header__ticket-others">{tickets.windowTicketOthers(chip.others)}</span>
+        <span class="window-header__ticket-others">{plans.windowBadgeOthers(chip.others)}</span>
       {/if}
     </button>
   {/if}
@@ -230,12 +232,11 @@
     color: var(--fg-muted);
   }
 
-  /* The plan's title gives way first; the ticket and "+N" stay whole. */
+  /* The plan's title gives way first; the reference (at most 18 characters) and "+N" stay whole. */
   .window-header__ticket {
     display: inline-flex;
     flex: 0 1 auto;
     align-items: center;
-    gap: var(--space-1);
     min-width: 0;
     max-width: 40%;
     padding: 0 var(--space-1_5);
@@ -258,14 +259,22 @@
     outline-offset: 1px;
   }
 
-  .window-header__ticket-text {
+  .window-header__ticket-ref {
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+
+  .window-header__ticket-title {
+    flex: 0 1 auto;
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
-    white-space: nowrap;
+    white-space: pre;
   }
 
   .window-header__ticket-others {
     flex: 0 0 auto;
+    margin-inline-start: var(--space-1);
     font-variant-numeric: tabular-nums;
   }
 

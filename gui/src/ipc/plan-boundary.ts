@@ -18,7 +18,6 @@ import {
   readOptionalString,
   readOwnField,
   requireArray,
-  requireInteger,
   requireNonNegativeInteger,
   requireRecord,
   requireString,
@@ -134,8 +133,6 @@ export interface PlanInfo {
   review: PlanReview | null;
   /** The stored revision, echoed back when approving or marking the plan seen. */
   version: number;
-  /** The number of the ticket the plan was made from, `null` when it was made from none. */
-  ticket: number | null;
 }
 
 /** One row of the `list_plans` result. */
@@ -149,14 +146,8 @@ export interface PlanSummary {
   review: PlanReview | null;
   /** Whether an approved plan has changes the user has not looked at yet. */
   unseen_changes: boolean;
-  /** The ticket the plan was made from, `null` when it was made from none. */
-  ticket_ref: TicketRef | null;
-}
-
-/** A ticket named by its workspace and its number within that workspace. */
-export interface TicketRef {
-  workspace_id: number;
-  number: number;
+  /** The reference of the outside ticket the plan was made from, `null` when it has none. */
+  ticket_ref: DisplayLine | null;
 }
 
 /** One row of the role-to-assignment table, as it is saved. */
@@ -211,7 +202,6 @@ export function narrowPlanInfo(value: unknown): PlanInfo {
     roles_warning: readOptionalString(record, 'roles_warning', context),
     review: readOptionalClosed(record, 'review', context, PLAN_REVIEW_VALUES),
     version: readVersion(record, context),
-    ticket: readOptionalTicket(record, context),
   };
 }
 
@@ -235,7 +225,7 @@ export function narrowPlanList(value: unknown): PlanSummary[] {
       task_count: requireNonNegativeInteger(row, 'task_count', plansContext),
       review: readOptionalClosed(row, 'review', plansContext, PLAN_REVIEW_VALUES),
       unseen_changes: readFlag(row, 'unseen_changes', plansContext),
-      ticket_ref: readOptionalTicketRef(row, plansContext),
+      ticket_ref: readOptionalReference(row, plansContext),
     };
   });
 }
@@ -386,26 +376,12 @@ function readVersion(record: UntrustedRecord, context: string): number {
     : requireNonNegativeInteger(record, 'version', context);
 }
 
-/** Reads a plan's ticket number; a core omits the key for a plan made from no ticket. */
-function readOptionalTicket(record: UntrustedRecord, context: string): number | null {
-  const value = readOwnField(record, 'ticket');
+/** Reads a summary row's reference; a core omits the key for a plan made from no ticket. */
+function readOptionalReference(record: UntrustedRecord, context: string): DisplayLine | null {
+  const value = readOwnField(record, 'ticket_ref');
   return value === null || value === undefined
     ? null
-    : requireNonNegativeInteger(record, 'ticket', context);
-}
-
-/** Reads a summary row's ticket reference; a core omits the key for a plan made from no ticket. */
-function readOptionalTicketRef(record: UntrustedRecord, context: string): TicketRef | null {
-  const value = readOwnField(record, 'ticket_ref');
-  if (value === null || value === undefined) {
-    return null;
-  }
-  const refContext = `${context}.ticket_ref`;
-  const ref = requireRecord(value, refContext);
-  return {
-    workspace_id: requireInteger(ref, 'workspace_id', refContext),
-    number: requireNonNegativeInteger(ref, 'number', refContext),
-  };
+    : sanitizeForDisplay(requireString(record, 'ticket_ref', context));
 }
 
 /**

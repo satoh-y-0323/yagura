@@ -230,7 +230,7 @@ const PICKER_ACTION_KEYWORDS: Readonly<Record<keyof typeof KEYBOARD_ACTION_NAMES
   toggleSidebarFocus: 'navigator list',
   toggleNeedsYouFilter: 'waiting attention',
   toggleChat: 'room messages',
-  togglePlans: 'plans tickets',
+  togglePlans: 'plans',
   toggleSettings: 'preferences options keyboard theme',
   toggleNotifications: 'bell alerts',
 };
@@ -871,8 +871,6 @@ export const messagesEn = {
    * are the ones `assignmentSourceKey` returns, looked up by that value.
    */
   plans: {
-    ticketsTab: 'Tickets',
-    plansTab: 'Plans',
     noOwnerBanner:
       'No open window owns this plan, so no agent can update it. Assign a window to take it over.',
     // The button that names the plan's owner and opens the windows that can take it over.
@@ -917,10 +915,15 @@ export const messagesEn = {
     approvePlanBlockedHint: 'Apply or discard your assignment changes before approving the plan.',
     discardAssignmentButton: 'Discard',
 
-    // The Plans tab's list: a row's ticket and the marks told in words beside its title.
-    /** The ticket a plan was made from, with the folder of its workspace when that is listed. */
-    planTicketLine: (ticketNumber: number, folder: DisplayLine | null): string =>
-      folder === null ? `T-${ticketNumber}` : `T-${ticketNumber}${PART_SEPARATOR}${folder}`,
+    // The plan list: the marks told in words beside a title, and the badge in an owner window's header.
+    /** The badge's title part, drawn after the reference: the part that gives way first when the header is narrow. */
+    windowBadgeTitle: (planTitle: DisplayLine): string => `${PART_SEPARATOR}${planTitle}`,
+    windowBadgeOthers: (count: number): string => `+${count}`,
+    /** The badge's description: what pressing it does, and the other references the "+N" counts. */
+    windowBadgeDescription: (others: number): string =>
+      others === 0
+        ? 'Opens this plan in the Board.'
+        : `Opens this plan in the Board. This window also owns plans of ${others === 1 ? '1 other reference' : `${others} other references`}.`,
     planPendingTag: 'Needs review',
     planUnseenTag: 'Changed',
     planUnappliedTag: 'Unapplied',
@@ -978,78 +981,6 @@ export const messagesEn = {
     resetToShippedLabel: 'Reset to the shipped value',
     alreadyShippedValue: 'Already the shipped value',
     modelForAliasLabel: (alias: DisplayLine): string => `Model for ${alias}`,
-  },
-
-  // The Tickets tab of the Board page: the board of one repository and one
-  // ticket's details. Read only; agents edit tickets through MCP.
-  tickets: {
-    workspaceLabel: 'Workspace',
-    milestoneLabel: 'Milestone',
-    allMilestones: 'All milestones',
-    emptyTitle: 'No tickets yet',
-    emptyDetail:
-      'Ask an AI in one of your windows to create a ticket. It appears here with its plans and progress.',
-    goToWindowButton: 'Go to window…',
-    newWindowButton: 'New window',
-    /** The mark of a card whose plan waits for approval or whose owner window needs the user. */
-    needsYouMark: 'Needs you',
-    boardNote: (ticketCount: number, milestoneCount: number): string => {
-      const tickets = ticketCount === 1 ? '1 ticket' : `${ticketCount} tickets`;
-      const milestones =
-        milestoneCount === 0
-          ? ''
-          : milestoneCount === 1
-            ? ' in 1 milestone'
-            : ` in ${milestoneCount} milestones`;
-      return `Edited by agents through MCP. ${tickets}${milestones}.`;
-    },
-    unconfigured: (reason: DisplayLine | null): string =>
-      reason === null
-        ? 'The ticket settings could not be read.'
-        : `The ticket settings could not be read: ${reason}`,
-    ticketLabel: (ticketNumber: number): string => `T-${ticketNumber}`,
-    /** A workspace as the picker lists it: its name, then where it is. */
-    workspaceOption: (name: DisplayLine, path: DisplayLine): string =>
-      `${name}${PART_SEPARATOR}${path}`,
-    /** A milestone named with its title, as the picker and a ticket's chip show it. */
-    milestoneWithTitle: (name: DisplayLine, title: DisplayLine): string =>
-      `${name}${PART_SEPARATOR}${title}`,
-    columnTruncated: 'More tickets than shown.',
-    planCount: (count: number): string => (count === 1 ? '1 plan' : `${count} plans`),
-    backButton: 'Back',
-    noRequiredFields: 'None required in this state.',
-    fieldNotSet: 'Not set',
-    resultsHeading: 'Results',
-    noResults: 'No results recorded yet.',
-    plansHeading: 'Plans',
-    ticketHeading: 'Ticket',
-    workHeading: 'Work',
-    noPlanYet: 'No plan yet. Ask the AI that created this ticket to plan it in its window.',
-    noWork: 'No tasks yet.',
-    workUnreadable: 'No tasks in the plans that could be read.',
-    plansReading: "Reading this ticket's plans…",
-    nextForYouLabel: 'Next for you',
-    nothingNeedsYou: 'Nothing needs you on this ticket',
-    nextForYouUnreadable: "Couldn't read every plan, so something may still need you",
-    unknownWindows: (count: number): string =>
-      count === 1 ? "1 window's status is unknown" : `${count} windows' statuses are unknown`,
-    reviewPlanButton: 'Review plan',
-    goToNamedWindow: (name: DisplayLine): string => `Go to ${name}`,
-    noOwner: 'No owner',
-    reviewPending: 'Waiting for your approval',
-    reviewApproved: 'Approved',
-    planProgress: (tasks: number, succeeded: number, failed: number): string =>
-      `${tasks === 1 ? '1 task' : `${tasks} tasks`}${PART_SEPARATOR}${succeeded} succeeded${PART_SEPARATOR}${failed} failed`,
-    planUnreadable: "Couldn't read this plan",
-    /** The ticket badge in an owner window's header: the ticket and the title of the plan made from it. */
-    windowTicketChip: (ticketNumber: number, planTitle: DisplayLine): string =>
-      `T-${ticketNumber}${PART_SEPARATOR}${planTitle}`,
-    windowTicketOthers: (count: number): string => `+${count}`,
-    /** The badge's description: what pressing it does, and the other tickets the "+N" counts. */
-    windowTicketChipDescription: (others: number): string =>
-      others === 0
-        ? 'Opens this ticket in the Board.'
-        : `Opens this ticket in the Board. This window also owns plans of ${others === 1 ? '1 other ticket' : `${others} other tickets`}.`,
   },
 
   settings: {

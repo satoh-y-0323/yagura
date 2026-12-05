@@ -238,17 +238,6 @@ export const ICON_SHAPES = {
     { tag: 'rect', attrs: { x: '8', y: '8', width: '14', height: '14', rx: '2', ry: '2' } },
     { tag: 'path', attrs: { d: 'M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2' } },
   ],
-  ticket: [
-    {
-      tag: 'path',
-      attrs: {
-        d: 'M2 9a3 3 0 0 1 0 6v2a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-2a3 3 0 0 1 0-6V7a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2Z',
-      },
-    },
-    { tag: 'path', attrs: { d: 'M13 5v2' } },
-    { tag: 'path', attrs: { d: 'M13 17v2' } },
-    { tag: 'path', attrs: { d: 'M13 11v2' } },
-  ],
 } as const satisfies Record<string, readonly IconShape[]>;
 
 /** The icons the app can draw; the union keeps a misspelt name from compiling. */

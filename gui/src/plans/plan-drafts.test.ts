@@ -61,7 +61,6 @@ function plan(planId: string, tasks: PlanTaskInfo[]): PlanInfo {
     roles_warning: null,
     review: 'pending',
     version: 0,
-    ticket: null,
   };
 }
 

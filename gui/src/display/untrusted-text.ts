@@ -32,8 +32,7 @@ export const MAX_DISPLAY_FIELD_CHARS = 4096;
 
 /**
  * Longest text of several lines the daemon sends kept for display, in code
- * points: a ticket's body (`TICKET_BODY_MAX_BYTES`) and what an integration
- * step printed (`STEP_OUTPUT_MAX_BYTES`). A UTF-8 cap in bytes is never more
+ * points: what an integration step printed (`STEP_OUTPUT_MAX_BYTES`). A UTF-8 cap in bytes is never more
  * code points than this.
  */
 export const MAX_BLOCK_TEXT_CHARS = 16 * 1024;
@@ -88,10 +87,9 @@ const WRITTEN_OUT_FORM = /\\u\{[0-9A-F]{4,6}\}/g;
 
 const NO_CONTROLS: ReadonlySet<string> = new Set();
 const APPROVAL_BODY_KEPT_CONTROLS: ReadonlySet<string> = new Set(['\n']);
-// The controls the daemon lets through: `validate_chat_body` for chat, the ticket
-// rules and `sanitize_output` for tickets and integration output.
+// The controls the daemon lets through: `validate_chat_body` for chat and
+// `sanitize_output` for integration output.
 const CHAT_BODY_KEPT_CONTROLS: ReadonlySet<string> = new Set(['\n', '\r']);
-const TICKET_TEXT_KEPT_CONTROLS: ReadonlySet<string> = new Set(['\n', '\t']);
 const OUTPUT_KEPT_CONTROLS: ReadonlySet<string> = new Set(['\n', '\t']);
 
 const VARIATION_SELECTOR_TEXT = 0xfe0e;
@@ -426,21 +424,6 @@ export function formatChatBody(value: string): DisplayBlock {
     value,
     MAX_DISPLAY_FIELD_CHARS,
     CHAT_BODY_KEPT_CONTROLS,
-    shapesEmoji
-  ) as DisplayBlock;
-}
-
-/**
- * Prepares a ticket's body, a result, or other ticket text of several lines,
- * by the chat body's rule except that tabs stay instead of carriage returns.
- * Capped at {@link MAX_BLOCK_TEXT_CHARS} code points before escaping.
- * @param value the text to display
- */
-export function formatTicketText(value: string): DisplayBlock {
-  return formatMultilineText(
-    value,
-    MAX_BLOCK_TEXT_CHARS,
-    TICKET_TEXT_KEPT_CONTROLS,
     shapesEmoji
   ) as DisplayBlock;
 }

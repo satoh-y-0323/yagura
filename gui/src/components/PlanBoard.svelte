@@ -1,6 +1,6 @@
 <script lang="ts">
   /**
-   * The Plans tab of the Board page: the list of plans beside the board of
+   * The plans on the Board page: the list of plans beside the board of
    * the one selected, with its review banner, owner nomination and one column
    * per wave with a card per task.
    *
@@ -11,7 +11,6 @@
    */
   import type { UiText } from '../display/ui-text';
   import type { PlanSummary } from '../ipc/plan-boundary';
-  import type { TicketWorkspace } from '../ipc/ticket-boundary';
   import {
     PLAN_LIST_SCOPE,
     assignmentFromEditor,
@@ -38,6 +37,7 @@
   import Icon from './Icon.svelte';
   import IconButton from './IconButton.svelte';
   import LaunchProfileFields from './LaunchProfileFields.svelte';
+  import { tooltip } from './tooltip';
   import PopupMenu from './PopupMenu.svelte';
   import StatusBadge from './StatusBadge.svelte';
   import { keepFocus } from './focus-keeper';
@@ -53,8 +53,6 @@
   export let selectedPlanId: string | null;
   export let plan: PlanView | null;
   export let windows: readonly BoardWindow[];
-  /** The workspaces with tickets, which name the folder of a plan's ticket. */
-  export let workspaces: readonly TicketWorkspace[];
   /** The shown plan's unapplied edits by task id; the shell holds them so they outlive the page. */
   export let drafts: Readonly<Record<string, EditorFields>>;
   /** The plans holding an unapplied edit, marked on their rows. */
@@ -152,15 +150,6 @@
     return typeof value === 'string' ? value : null;
   }
 
-  function ticketLine(entry: PlanSummary): UiText | null {
-    const ref = entry.ticket_ref;
-    if (ref === null) {
-      return null;
-    }
-    const workspace = workspaces.find((candidate) => candidate.workspace_id === ref.workspace_id);
-    return plans.planTicketLine(ref.number, workspace?.name ?? null);
-  }
-
   function deleteShownPlan(): void {
     if (plan !== null) {
       onDeletePlan(plan.plan_id);
@@ -183,7 +172,6 @@
       aria-label={nav.plans}
     >
       {#each planList as entry (entry.plan_id)}
-        {@const ticket = ticketLine(entry)}
         <li data-focus-scope={planRowScope(entry.plan_id)}>
           <button
             type="button"
@@ -193,8 +181,10 @@
             on:click={() => onSelectPlan(entry.plan_id)}
           >
             <span class="plan-row__title">{entry.title}</span>
-            {#if ticket !== null}
-              <span class="plan-row__ticket">{ticket}</span>
+            {#if entry.ticket_ref !== null}
+              <span class="plan-row__ticket" use:tooltip={{ text: entry.ticket_ref }}
+                >{entry.ticket_ref}</span
+              >
             {/if}
             {#if entry.review === 'pending' || entry.unseen_changes || unappliedPlanIds.has(entry.plan_id)}
               <span class="plan-row__marks">
@@ -558,10 +548,13 @@
     overflow-wrap: anywhere;
   }
 
+  /* The reference as the outside tracker wrote it; the tooltip carries the whole of a long one. */
   .plan-row__ticket {
     font-size: var(--text-xs);
     color: var(--fg-muted);
-    overflow-wrap: anywhere;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .plan-row__marks {

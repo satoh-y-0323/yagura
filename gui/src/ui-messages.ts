@@ -112,11 +112,8 @@ export const sidebar = messages.sidebar;
 /** The Chat drawer's text: its chrome, its chips, its banner and its badge. */
 export const chat = messages.chat;
 
-/** The Board page's text: its tabs, the Plans list and board, owner banner and role editor. */
+/** The Board page's text: the Plans list and board, owner banner and role editor. */
 export const plans = messages.plans;
-
-/** The Board page's Tickets tab: the ticket board and one ticket's details. */
-export const tickets = messages.tickets;
 
 /** The Settings page's text: its sections and the Profiles section's rows. */
 export const settings = messages.settings;
