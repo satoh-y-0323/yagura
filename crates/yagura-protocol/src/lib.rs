@@ -909,20 +909,7 @@ pub fn is_forbidden_label_char(ch: char) -> bool {
 /// Returns the first violation found, checked in the order empty ->
 /// too long -> forbidden character -> no visible character -> blank edge.
 pub fn validate_window_name(name: &str) -> Result<(), WindowNameError> {
-    validate_label(name, |ch| is_forbidden_label_char(ch) || ch == '"')?;
-    if !has_visible_char(name) {
-        return Err(WindowNameError::NoVisibleChar);
-    }
-    let first = name.char_indices().next();
-    let last = name.char_indices().next_back();
-    match [first, last]
-        .into_iter()
-        .flatten()
-        .find(|&(_, ch)| is_blank_looking(ch))
-    {
-        Some((at, ch)) => Err(WindowNameError::SurroundingBlank { at, ch }),
-        None => Ok(()),
-    }
+    validate_visible_label(name, |ch| is_forbidden_label_char(ch) || ch == '"')
 }
 
 /// Settles a saved name for use as a new window name: strips the blank
@@ -1025,33 +1012,19 @@ pub enum TicketRefError {
 /// assert_eq!(validate_ticket_ref(""), Err(TicketRefError::Empty));
 /// ```
 pub fn validate_ticket_ref(reference: &str) -> Result<(), TicketRefError> {
-    if reference.is_empty() {
-        return Err(TicketRefError::Empty);
-    }
-    if reference.len() > WINDOW_NAME_MAX_BYTES {
-        return Err(TicketRefError::TooLong {
-            max: WINDOW_NAME_MAX_BYTES,
-            actual: reference.len(),
-        });
-    }
-    if let Some((at, _)) = reference
-        .char_indices()
-        .find(|&(_, ch)| is_forbidden_label_char(ch))
-    {
-        return Err(TicketRefError::ForbiddenChar { at });
-    }
-    if !has_visible_char(reference) {
-        return Err(TicketRefError::NoVisibleChar);
-    }
-    let first = reference.char_indices().next();
-    let last = reference.char_indices().next_back();
-    match [first, last]
-        .into_iter()
-        .flatten()
-        .find(|&(_, ch)| is_blank_looking(ch))
-    {
-        Some((at, _)) => Err(TicketRefError::SurroundingBlank { at }),
-        None => Ok(()),
+    validate_visible_label(reference, is_forbidden_label_char).map_err(TicketRefError::from)
+}
+
+impl From<WindowNameError> for TicketRefError {
+    /// Drops the offending character, which a reference's error never carries.
+    fn from(error: WindowNameError) -> Self {
+        match error {
+            WindowNameError::Empty => Self::Empty,
+            WindowNameError::TooLong { max, actual } => Self::TooLong { max, actual },
+            WindowNameError::ForbiddenChar { at, .. } => Self::ForbiddenChar { at },
+            WindowNameError::NoVisibleChar => Self::NoVisibleChar,
+            WindowNameError::SurroundingBlank { at, .. } => Self::SurroundingBlank { at },
+        }
     }
 }
 
@@ -1149,6 +1122,28 @@ pub fn validate_launch_option_value(value: &str) -> Result<(), LaunchOptionValue
             at,
             code: ch as u32,
         }),
+        None => Ok(()),
+    }
+}
+
+/// The whole display-label rule, in its order: [`validate_label`], then at
+/// least one visible character, then no blank character at either end.
+fn validate_visible_label(
+    label: &str,
+    is_forbidden: fn(char) -> bool,
+) -> Result<(), WindowNameError> {
+    validate_label(label, is_forbidden)?;
+    if !has_visible_char(label) {
+        return Err(WindowNameError::NoVisibleChar);
+    }
+    let first = label.char_indices().next();
+    let last = label.char_indices().next_back();
+    match [first, last]
+        .into_iter()
+        .flatten()
+        .find(|&(_, ch)| is_blank_looking(ch))
+    {
+        Some((at, ch)) => Err(WindowNameError::SurroundingBlank { at, ch }),
         None => Ok(()),
     }
 }

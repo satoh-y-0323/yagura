@@ -1,6 +1,6 @@
 /**
  * Unapplied assignment edits, held outside the plans page so that closing the
- * page, switching tabs or switching plans keeps them. Keyed by plan and task,
+ * page or switching plans keeps them. Keyed by plan and task,
  * so the same task id in two plans never mixes. A draft exists only while it
  * differs from its task in the plan as last read ({@link isUnappliedDraft}), so
  * the approval gate and the unapplied marks read one rule; a plan holding

@@ -268,7 +268,7 @@
   import {
     PLAN_LIST_SCOPE,
     plansAttention,
-    planBoardBecameVisible,
+    boardOpeningCountsAsLook,
     planReloadFor,
     planRowScope,
     planScope,
@@ -1439,7 +1439,7 @@
    */
   async function readBoardSources(): Promise<void> {
     await applyPlanReload({ list: true, roles: true, planId: selectedPlanId });
-    if (badgeOpeningPlanId === null && planBoardBecameVisible(false, isBoardShown())) {
+    if (boardOpeningCountsAsLook(badgeOpeningPlanId, isBoardShown())) {
       notePlanViewed();
     }
   }
@@ -1675,15 +1675,20 @@
 
   /** Selects `planId` and reads it; settles once the read is over, whether or not it succeeded. */
   function showPlan(planId: string): Promise<void> {
-    selectedPlanId = planId;
-    plan = null;
-    retainedMarks = {};
-    ownerAssignmentFailure = null;
+    selectPlanToRead(planId);
     return readPlan(planId).then(() => {
       if (selectedPlanId === planId) {
         notePlanViewed();
       }
     });
+  }
+
+  /** Selects `planId` and clears what belonged to the plan shown before. */
+  function selectPlanToRead(planId: string): void {
+    selectedPlanId = planId;
+    plan = null;
+    retainedMarks = {};
+    ownerAssignmentFailure = null;
   }
 
   /**
@@ -1985,19 +1990,19 @@
   function openPlanFromBadge(chip: WindowTicketChip): void {
     const planId = chip.planId;
     badgeOpeningPlanId = planId;
-    selectedPlanId = planId;
-    plan = null;
-    retainedMarks = {};
-    ownerAssignmentFailure = null;
+    selectPlanToRead(planId);
     const opened = isBoardShown() ? null : openPage('board');
     const read = Promise.all([readPlan(planId), opened?.all]).then(() => {
       if (badgeOpeningPlanId === planId) {
         badgeOpeningPlanId = null;
       }
       if (
-        selectedPlanId === planId &&
-        isBoardShown() &&
-        shouldMarkPlanSeenFromBadge(planId, plan)
+        shouldMarkPlanSeenFromBadge({
+          badgePlanId: planId,
+          selectedPlanId,
+          boardShown: isBoardShown(),
+          loaded: plan,
+        })
       ) {
         void markPlanSeen();
       }
@@ -2727,8 +2732,8 @@
       });
   }
 
-  // A screen opened from the rail or a shortcut: its home (the chat input, the
-  // tab shown), else its heading.
+  // A screen opened from the rail or a shortcut: its home (the chat input), else
+  // its heading.
   function requestScreenView(screen: PanelId): void {
     requestView(screen, { kind: 'heading', scopes: [] }, { kind: 'home', scopes: [] });
   }

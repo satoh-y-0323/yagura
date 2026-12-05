@@ -95,3 +95,31 @@ describe('ownerTicketChip', () => {
     expect(chip).toMatchObject({ ref: 'ABC-9', others: 0 });
   });
 });
+
+describe('badgeReference', () => {
+  async function badge(ref: string) {
+    const { badgeReference } = await chipModel();
+    return badgeReference(sanitizeForDisplay(ref));
+  }
+
+  it('keeps a reference of at most 18 units whole', async () => {
+    expect(await badge('ABC-3')).toEqual({ text: 'ABC-3', cut: false });
+    expect(await badge('a'.repeat(18))).toEqual({ text: 'a'.repeat(18), cut: false });
+  });
+
+  it('cuts a longer reference to its first 18 units and says so', async () => {
+    expect(await badge('a'.repeat(19))).toEqual({ text: 'a'.repeat(18), cut: true });
+    expect(await badge('a'.repeat(200))).toEqual({ text: 'a'.repeat(18), cut: true });
+  });
+
+  it('does not split a surrogate pair at the cut', async () => {
+    expect(await badge('a'.repeat(17) + '\u{1F600}')).toEqual({ text: 'a'.repeat(17), cut: true });
+  });
+
+  it('does not split a written-out character at the cut', async () => {
+    // U+E0041 is drawn written out as \u{E0041}, nine units; the second one
+    // would end at unit 19.
+    const result = await badge('a\u{E0041}\u{E0041}');
+    expect(result).toEqual({ text: 'a\\u{E0041}', cut: true });
+  });
+});

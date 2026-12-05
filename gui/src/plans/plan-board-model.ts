@@ -345,24 +345,45 @@ export function shouldMarkPlanSeen(trigger: PlanReadTrigger, plan: PlanInfo): bo
 }
 
 /**
- * Whether the Board has just come into view: it was closed and is open now.
- * Only a Board that was closed becomes visible; one already open does not.
- * @param wasOpen whether the Board was open before the change
- * @param isOpen whether the Board is open after it
+ * Whether the Board page coming into view counts as a look at the plan it
+ * shows. A badge opening the page does not: the badge counts its own plan once
+ * that is read.
+ * @param badgeOpeningPlanId the plan a badge is opening, `null` when none is
+ * @param boardShown whether the Board is in view
  */
-export function planBoardBecameVisible(wasOpen: boolean, isOpen: boolean): boolean {
-  return !wasOpen && isOpen;
+export function boardOpeningCountsAsLook(
+  badgeOpeningPlanId: string | null,
+  boardShown: boolean
+): boolean {
+  return badgeOpeningPlanId === null && boardShown;
+}
+
+/** What is known when the plan a badge opened has been read. */
+export interface BadgeReadState {
+  /** The plan the badge names. */
+  badgePlanId: string;
+  /** The plan selected now. */
+  selectedPlanId: string | null;
+  /** Whether the Board is in view. */
+  boardShown: boolean;
+  /** The plan the board holds, `null` for none. */
+  loaded: PlanInfo | null;
 }
 
 /**
  * Whether reading the plan a badge opened should tell the daemon the user has
- * seen it. Only that plan counts: `loaded` is whatever the board holds now, and
- * a plan shown before the badge was pressed is not a look.
- * @param badgePlanId the plan the badge names
- * @param loaded the plan the board holds, `null` for none
+ * seen it. Only that plan counts, and only while it is still the selected one
+ * on a Board in view: a plan shown before the badge was pressed is not a look.
  */
-export function shouldMarkPlanSeenFromBadge(badgePlanId: string, loaded: PlanInfo | null): boolean {
-  return loaded !== null && loaded.plan_id === badgePlanId && hasReviewMark(loaded);
+export function shouldMarkPlanSeenFromBadge(state: BadgeReadState): boolean {
+  const { badgePlanId, selectedPlanId, boardShown, loaded } = state;
+  return (
+    selectedPlanId === badgePlanId &&
+    boardShown &&
+    loaded !== null &&
+    loaded.plan_id === badgePlanId &&
+    hasReviewMark(loaded)
+  );
 }
 
 /** The mark each marked task of `plan` carries, keyed by task id. */
@@ -407,7 +428,7 @@ export function planScope(planId: string): string {
 }
 
 /**
- * The focus scope around the Plans tab's list of plans, or around its empty
+ * The focus scope around the Board's list of plans, or around its empty
  * state while there is no plan: a row's scope sits inside it, so a row that
  * leaves finds its siblings among the rows only.
  */

@@ -1,5 +1,5 @@
 <script lang="ts">
-  /** The mark that flags plans needing the user; shared by the rail and the Plans tab. */
+  /** The mark that flags plans needing the user; shared by the rail and the Board page heading. */
   import type { PlansAttention } from '../plans/plan-board-model';
   import { plans } from '../ui-messages';
   import { tooltip } from './tooltip';

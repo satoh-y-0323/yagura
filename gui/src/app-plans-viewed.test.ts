@@ -48,38 +48,48 @@ function plan(planId: string, marked: boolean): PlanInfo {
   };
 }
 
-describe('planBoardBecameVisible', () => {
-  it('counts the Board page opening', async () => {
-    const { planBoardBecameVisible } = await boardModel();
-    expect(planBoardBecameVisible(false, true)).toBe(true);
+describe('boardOpeningCountsAsLook', () => {
+  it('counts the Board page coming into view when no badge is opening it', async () => {
+    const { boardOpeningCountsAsLook } = await boardModel();
+    expect(boardOpeningCountsAsLook(null, true)).toBe(true);
   });
 
-  it('does not count a page that stays open or one that stays closed', async () => {
-    const { planBoardBecameVisible } = await boardModel();
-    expect(planBoardBecameVisible(true, true)).toBe(false);
-    expect(planBoardBecameVisible(false, false)).toBe(false);
-  });
-
-  it('does not count the page closing', async () => {
-    const { planBoardBecameVisible } = await boardModel();
-    expect(planBoardBecameVisible(true, false)).toBe(false);
+  it('does not count the Board page while a badge is opening it, nor a Board out of view', async () => {
+    const { boardOpeningCountsAsLook } = await boardModel();
+    expect(boardOpeningCountsAsLook('a', true)).toBe(false);
+    expect(boardOpeningCountsAsLook(null, false)).toBe(false);
   });
 });
 
 describe('shouldMarkPlanSeenFromBadge', () => {
+  const read = (overrides: Record<string, unknown> = {}) => ({
+    badgePlanId: 'a',
+    selectedPlanId: 'a' as string | null,
+    boardShown: true,
+    loaded: plan('a', true) as PlanInfo | null,
+    ...overrides,
+  });
+
   it('counts the badge plan once it is read when it carries a review mark', async () => {
     const { shouldMarkPlanSeenFromBadge } = await boardModel();
-    expect(shouldMarkPlanSeenFromBadge('a', plan('a', true))).toBe(true);
+    expect(shouldMarkPlanSeenFromBadge(read())).toBe(true);
   });
 
   it('has nothing to tell the daemon about a badge plan with no review mark', async () => {
     const { shouldMarkPlanSeenFromBadge } = await boardModel();
-    expect(shouldMarkPlanSeenFromBadge('a', plan('a', false))).toBe(false);
+    expect(shouldMarkPlanSeenFromBadge(read({ loaded: plan('a', false) }))).toBe(false);
   });
 
   it('does not count the plan shown before the badge plan, however marked, while the badge plan is unread', async () => {
     const { shouldMarkPlanSeenFromBadge } = await boardModel();
-    expect(shouldMarkPlanSeenFromBadge('a', plan('b', true))).toBe(false);
-    expect(shouldMarkPlanSeenFromBadge('a', null)).toBe(false);
+    expect(shouldMarkPlanSeenFromBadge(read({ loaded: plan('b', true) }))).toBe(false);
+    expect(shouldMarkPlanSeenFromBadge(read({ loaded: null }))).toBe(false);
+  });
+
+  it('does not count once another plan is selected or the Board is out of view', async () => {
+    const { shouldMarkPlanSeenFromBadge } = await boardModel();
+    expect(shouldMarkPlanSeenFromBadge(read({ selectedPlanId: 'b' }))).toBe(false);
+    expect(shouldMarkPlanSeenFromBadge(read({ selectedPlanId: null }))).toBe(false);
+    expect(shouldMarkPlanSeenFromBadge(read({ boardShown: false }))).toBe(false);
   });
 });
