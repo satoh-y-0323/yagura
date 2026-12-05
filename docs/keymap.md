@@ -171,13 +171,13 @@ The Board is a page like Settings, and the rules above hold for it with these di
 - The operations on the current window do nothing, and say **No window on screen**. Those that
   arrange the canvas say **Close Board to arrange windows**.
 - Choosing a window closes the page and goes to that window in every way listed for Settings,
-  and so does a window's name in a ticket's flow or on a task card.
+  and so does a window's name on a task card.
 - `Esc` in the page, its **✕**, the **Board** button in the rail and `toggle-plans` close it.
   Closing a notification bar card and `toggle-sidebar-focus` leave it open and bring focus back
-  into it, to the place in the page you were last in, else to the selected tab.
+  into it, to the place in the page you were last in.
 - A window that an AI opens, or that ends, does not close the page. The page keeps what you
   changed in a plan's assignments until you apply or discard it (see
-  [Plans](plans.md#the-plans-tab)).
+  [Plans](plans.md#the-board-page)).
 
 ### Unsaved Changes in Settings
 
@@ -212,15 +212,11 @@ while the app runs: quitting yagura loses them without asking.
 - **Notification settings** in the Notifications list opens Settings at the heading of the
   **Notifications** section. **How to install** on a notice opens the **Profiles** section at its
   heading, and then the row of that profile with its details open.
-- Opening the Board from the rail or `toggle-plans` puts focus on its selected tab (**Tickets** the
-  first time). In the tabs, the left and right arrow keys, `Home` and `End` move focus between them
-  without choosing; `Enter` or `Space` chooses the focused tab. `Tab` out of the tabs and back
-  lands on the chosen tab again.
-- Opening a ticket on the Board puts focus on the ticket's heading, number and title together.
-  **Back** returns to the card you opened it from. **Review plan** in a ticket's flow opens the
-  Plans tab at that plan's heading. A ticket badge in a window's header opens the Board at that
-  ticket's heading.
-- Choosing a plan in the Plans list leaves focus on its row. When you delete a plan, focus goes to
+- Opening the Board from the rail or `toggle-plans` puts focus on the page's heading. The Board has
+  no tabs: the plan list and the chosen plan are shown together.
+- A badge in an owner window's header opens the Board with that plan chosen and puts focus on the
+  plan's heading.
+- Choosing a plan in the plan list leaves focus on its row. When you delete a plan, focus goes to
   the next row of the list, else the row before it, else the heading of the empty state.
 - When the place focus is going to is drawn only after yagura has read it (the profile row, the
   card you go back to, the plan), focus lands on the heading first and moves on once the place is

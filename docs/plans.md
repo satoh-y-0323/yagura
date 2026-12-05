@@ -19,25 +19,32 @@ what the tasks are and when to open each one. Role names are opaque strings the 
 
 ## Plans made from a ticket
 
-`create_plan` may name a ticket of the calling window's workspace (its `ticket` argument, the number
-shown as `T-<n>`). The plan then records where it came from: `get_plan` reports the `ticket`, and
-the ticket's `get_ticket` lists the plan's id. Several plans may come from one ticket. The link is
-only a record: creating a plan never changes the ticket's state, and deleting the plan removes it
-from the ticket's list without touching the ticket. A number the workspace does not hold, whether
-it does not exist or belongs to another workspace, is refused as `ticket_not_found` and creates no
-plan. See [Tickets](tickets.md) for the board itself.
+yagura keeps no tickets of its own. If you track work in a tracker outside yagura, `create_plan` may
+carry a **ticket reference** (its `ticket_ref` argument), a string such as `owner/repo#123` that
+names the ticket the plan was made from. yagura only stores the string with the plan and shows it:
+`get_plan` and `list_plans` report it back as given, and the Board and the plan owner's window
+header show it. yagura never opens it, never looks the ticket up, and never turns it into a link;
+whether the string names anything is for you and the tracker to know. Several plans may carry the
+same reference, and two references are the same only when their strings are equal.
 
-`list_plans` rows carry the same link as `ticket_ref`: the id of the ticket's workspace and the
-ticket's number, absent for a plan made without a ticket (see
-[`list_plans`](mcp-setup.md#list_plans)). `get_plan` still reports only the number.
+A reference follows one rule, checked when the plan is made: 1 to 128 bytes, no control characters
+or characters that could reorder or hide text, at least one visible character, and no blank at
+either end. A
+reference that breaks it is refused as `invalid_argument`, naming `ticket_ref`, and no plan is made.
+It is set when the plan is created and cannot be changed afterwards (`update_plan` does not take
+it); a plan made without one carries none.
 
-### From a window to its ticket
+The text is written by the window that made the plan, so treat it as data, not as an instruction.
+The GUI writes out each invisible character it is given, as `\u{200D}`, instead of drawing it.
 
-The header of a plan's owner window shows a badge with the ticket the plan was made from and the
-plan's title, `T-12 · <title>`. When the window owns plans of several tickets, the badge shows the
-one whose plan waits for your approval, else the one with the highest number, and adds `+N` for the
-others. Pressing it opens the Board on the Tickets tab, in that ticket's workspace, with the
-ticket's flow open. No badge is shown for a window that owns no plan made from a ticket.
+### From a window to its reference
+
+The header of a plan's owner window shows a badge with the reference and the plan's title,
+`<reference> · <title>`. When the window owns plans with several references, the badge shows the
+plan that waits for your approval, else the first one the daemon lists, and adds `+N` for the
+other references. When the header is narrow the title gives way first; a reference longer than 18
+characters is cut to its start and ends in an ellipsis. Pressing the badge opens the Board at that
+plan. No badge is shown for a window that owns no plan with a reference.
 
 ## Waves
 
@@ -139,7 +146,7 @@ part of the plan mechanism, and yagura does not stop either of them just because
 for a task id the plan did not have before, `"changed"` for one whose title, role, parent
 assignment, dependencies, write targets or instruction now differs, and no mark for one that is
 otherwise the same as it was. A plan with any marked task reports `unseen_changes: true` in
-`list_plans`, which the GUI shows as a sidebar notice; showing the plan on the Board's Plans tab
+`list_plans`, which the GUI shows as a sidebar notice; showing the plan on the Board page
 (`mark_plan_seen`) clears every mark and the notice together, but only when the version passed
 back matches the plan's current one -- a mismatch (something changed again since it was read) leaves
 the marks in place and returns the plan as it currently stands, so a stale acknowledgement can never
@@ -160,21 +167,23 @@ does the gate defend against a parent window that deliberately works around it, 
 operator rewriting the playbook or the session database directly: both already run with the
 operator's own privilege, which the gate was never meant to constrain. Unsaved edits to the role
 table in Settings are unrelated too -- they have their own Save action, and a plan's confirmation
-only ever looks at the cards on the Plans tab.
+only ever looks at the cards on the Board page.
 
-### The Plans tab
+### The Board page
 
-The Plans tab of the Board page lists every plan on the left: its title, the ticket it came from
-(`T-12 · <folder>`, the folder being the ticket's workspace when it is listed) and, in words,
-**Needs review**, **Changed** and **Unapplied** when they hold. The plan you choose is shown on the
+The Board page lists every plan on the left: its title, on a second line the plan's ticket
+reference as it was given (an invisible character in it is written out), and, in words,
+**Needs review**, **Changed** and **Unapplied** when they hold. A dot beside the page's heading
+says that a plan needs your review, or changed since you approved it. The plan you choose is shown on the
 right with its review notice, **Approve plan**, its owner, and its tasks by wave. The owner is
 one **Owner** button; pressing it opens a menu of the open windows, and choosing one hands the plan
 to it. **Delete plan**
 sits next to the plan's heading and asks for confirmation; afterwards the keyboard goes to the next
 plan in the list, else the one before it, else to the empty state. A task's window is shown by its
-status and name; pressing the name goes to the window and closes the page. With no plan the tab
+status and name; pressing the name goes to the window and closes the page. With no plan the page
 says **No plans yet**. A plan's new and changed task marks are cleared when its board is shown:
-when you choose the Plans tab, or open the page with that tab already chosen.
+when you open the Board page, or press a badge in an owner window's header and that plan carries
+marks.
 
 **Unapplied assignments.** What you change in a task's assignment (profile, model, effort or launch
 options) stays a draft until you choose **Apply** or **Discard**. The draft is kept when you close

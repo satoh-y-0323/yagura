@@ -57,12 +57,10 @@ allow it.
   run in parallel, refuses tasks that would write the same files at the same time, and opens each
   task's window with the CLI, model and effort you assign.
 - **Reports**: a window tells the one that opened it how its work ended.
-- **Tickets**: each repository has a ticket board that agents keep through MCP and you read in the
-  app. The states and the rules are yours, in `tickets.toml`; yagura enforces only the fields a
-  state requires.
-- **The Board**: a page in place of the windows, with your tickets and your plans. Open a ticket to
-  see its plans and the windows working on them, and what needs you next. A badge in an owner
-  window's header takes you to its ticket.
+- **The Board**: a page in place of the windows, with your plans. Choose a plan to see its tasks
+  by wave, the windows working on them and their reports, and to approve it. A plan may carry a
+  reference to a ticket you keep in a tracker outside yagura; yagura only stores and shows that
+  text. A badge in an owner window's header shows the reference and takes you to its plan.
 
 **You decide**
 
@@ -139,7 +137,6 @@ Google. If you registered yagura with Antigravity CLI before, remove it as descr
 
 - [MCP setup and tool reference](docs/mcp-setup.md)
 - [Plans](docs/plans.md)
-- [Tickets](docs/tickets.md)
 - [Launch profiles](profiles/README.md)
 - [Detection definitions](crates/yagura-daemon/detection/README.md)
 - [Adding a CLI](docs/adding-a-cli.md)
@@ -169,8 +166,8 @@ Google. If you registered yagura with Antigravity CLI before, remove it as descr
   [Approver Registration](docs/mcp-setup.md#approver-registration)).
 - With `YAGURA_LOG=debug`, the daemon log ([where it is](docs/mcp-setup.md#where-the-daemon-log-is))
   also records lines from each window's screen. Turn it off again once you are done diagnosing.
-- yagura keeps each window's command line and working directory, the chat rooms, the plans and the
-  tickets in its session store (`yagura.db`, see [Running a second instance](docs/instances.md) for where it
+- yagura keeps each window's command line and working directory, the chat rooms and the plans (with any
+  ticket reference) in its session store (`yagura.db`, see [Running a second instance](docs/instances.md) for where it
   lives) without encrypting them. Do not put secrets such as tokens or passwords in a window's
   command line; use the CLI's own login, or an environment variable set outside yagura, instead.
 - Messages one agent sends another -- handoffs, chat and reports -- are data from another agent,

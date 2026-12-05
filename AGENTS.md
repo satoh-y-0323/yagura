@@ -92,6 +92,7 @@ Use these words in code, docs and UI text.
 | handoff | A one-to-one message passing a reference and a note to another window | transfer, delegate |
 | instance | One independent copy of yagura (its own endpoint, config, state and data) | profile, environment |
 | plan, wave, role | A parent window's tasks; the dependency stages derived from them; an opaque key the user names in `roles.toml` | stage, phase |
+| ticket_ref | A reference, kept as an opaque string, to a ticket the user tracks outside yagura; a plan may carry one. yagura stores and shows it, and never opens or resolves it | ticket, issue |
 
 Window states are fixed to seven: `Running`, `WaitingInput`, `WaitingApproval`, `Interrupted`, `Idle`,
 `Exited`, `Unknown`. Core types store the English variant; UI strings come from
