@@ -766,7 +766,9 @@ sections above point here.
 7. **What the other instances' registrations look like in a window.** A bridge that steps down
    exits with 1 after one line on stderr, and each CLI shows that its own way. Claude Code does not
    start the other instances' registrations and leaves them out of `/mcp`; GitHub Copilot CLI
-   lists each as disabled for the session in `/mcp`; Codex CLI lists each as disabled with no tools;
+   lists each as disabled for the session in `/mcp`; Codex CLI lists a registration the launch turned
+   off as disabled with no tools, and a hand-written project server that stepped down as failed with
+   no tools;
    Grok Build lists each as unavailable with no tools and starts each again four times in about 21
    seconds (see [Configuring Grok Build](#configuring-grok-build)); Muse Code lists each as failed
    (see [Muse Code limits](#muse-code-limits)). Exiting with 0 instead was measured too: neither
