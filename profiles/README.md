@@ -2267,7 +2267,8 @@ folder it starts in as a project's, and the home directory read that way
 would mix a project's registration into the row -- from WSL, the Windows
 CLI's own -- and point `remove` at it. When the folder cannot be made, or
 the daemon found no home directory, the command is refused. A WSL command
-whose folder `wsl` cannot translate starts in the distribution's home.
+whose folder `wsl` cannot translate starts in the distribution's home. The
+`list` a window's open runs is one of these commands.
 
 **What is left when a command in WSL outlives its time limit.** A command that
 runs inside a WSL distribution -- a registration's `add`, `remove` and status
@@ -2376,9 +2377,10 @@ second:
        (with a warning in the daemon's log), and the first layer is all that is
        left.
    - `[mcp_registration.list]` asks the CLI: the daemon runs `args` after the
-     profile's launch argv (with no model or effort added), in the window's own
-     working directory so it sees what the window's CLI sees, and appends
-     `disable` once per registered server that is a yagura bridge for some
+     profile's launch argv (with no model or effort added), in the same empty
+     folder as the other `[mcp_registration]` commands so it reads only the
+     CLI's own settings, and appends `disable` once per server registered
+     there that is a yagura bridge for some
      other instance: its name is `yagura` or `yagura-<instance>` with a valid
      instance identifier, **and** the file name of the command it runs is the
      bridge's, whichever side of WSL's it is (`yagura-mcp`, with or without
@@ -2392,7 +2394,9 @@ second:
      its `disable` is refused, not trimmed: the names come from the CLI's own
      registrations, a number the user chose. The bundled Codex tables use it,
      since Codex CLI does not start when it is told to turn off a name it has
-     no registration for, so the names have to be real registrations.
+     no registration for, so the names have to be registrations in the CLI's own
+     settings; a server only a folder's settings define is never listed, and
+     the bridge's own layer is what takes it out of a window.
 
    A launch's limit on Windows is 32,766 characters, or 8,191 where the profile's
    program is a `.cmd` / `.bat` shim, counted on the command line as it is

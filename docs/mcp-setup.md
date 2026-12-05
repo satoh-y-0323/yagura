@@ -158,7 +158,9 @@ and each covers what the other cannot:
      tool is refused (Grok Build 1.0.70); the bridge of a current registration also steps down
      itself, as above.
    - **Codex CLI** is told by what its own list reports: the daemon runs `codex mcp list --json`
-     (inside WSL for `wsl-codex-cli`) and passes `-c mcp_servers.<name>.enabled=false` for every
+     (inside WSL for `wsl-codex-cli`) in the empty folder its registration commands start in, so the list
+     holds only the registrations in the CLI's own settings and never a server a folder's
+     `.codex/config.toml` defines, and passes `-c mcp_servers.<name>.enabled=false` for every
      registration named `yagura` or `yagura-<instance>` whose command is a yagura bridge of either
      side (`yagura-mcp`, with or without `.exe`), except the window's own server. A server of your own
      is never touched, and the registration is not changed: only that window stops seeing the
@@ -268,8 +270,9 @@ starts in -- are read as the CLI's registration. Your home folder would be such 
 from WSL it is the Windows CLI's own settings. When that folder cannot be made, or the daemon found
 no home folder, the row's commands are refused. A WSL row whose folder `wsl` cannot translate
 starts in the distribution's home instead. When a Codex CLI window opens, the listing that turns off
-the other instances' registrations runs in the window's own working directory, so it sees what the
-window's CLI sees. Claude Code is registered with `--scope user`. yagura writes these itself,
+the other instances' registrations runs in that same empty folder: Codex CLI does not start when
+`-c mcp_servers.<name>.enabled=false` names a server that only a folder's settings define, so the
+listing must not report one. Claude Code is registered with `--scope user`. yagura writes these itself,
 changing nothing else in the file and keeping a symlinked file a symlink and its permissions as
 they were:
 
@@ -488,7 +491,7 @@ A handoff can only be replied to from inside a window if that window's CLI can r
 4. Run `codex mcp list` to confirm the server is registered and reachable.
 5. `codex` itself must be resolvable on `PATH` for a `send_handoff` targeting a `codex-cli` launch profile to spawn successfully -- a `profile` whose command cannot be found fails later, at spawn, as `spawn_failed`. On Windows it must be Codex CLI's standalone build, not the npm package: a profile that resolves to the npm package's `.cmd` shim is listed as unavailable (see [How the daemon delivers text](#how-the-daemon-delivers-text)).
 6. **Codex's own trust confirmation is not detected by yagura.** The first time Codex CLI runs in a working directory it has not seen before, it shows a directory/hooks trust dialog on its own terminal; yagura's shipped detection definitions do not recognize this prompt, so the window's status stays `unknown` forever, and the daemon hands nothing to an `unknown` window: what it sends waits in the window's inbox, and a handoff addressed to it is refused as `status_unknown`. Launch Codex by hand once in whatever `cwd` a window will run in, and clear that dialog, before relying on delivery to reach it.
-7. **Two layers keep the other instances' servers out of a window, and the second one has a gap.** The window's launch turns off, by `-c mcp_servers.<name>.enabled=false`, each registered server that is a yagura bridge of another instance, of either side of WSL, and the bridge of a current registration steps down by itself (see [Windows yagura Opens](#windows-yagura-opens)). A server that only a trusted folder's `.codex/config.toml` defines cannot be turned off this way: Codex CLI does not start when `-c mcp_servers.<name>.enabled=false` names it (measured), so for a hand-written project server `--for-instance` and `env_vars` are the only layer (see [Limits that apply to every CLI](#limits-that-apply-to-every-cli)).
+7. **Two layers keep the other instances' servers out of a window, and the second one has a gap.** The window's launch turns off, by `-c mcp_servers.<name>.enabled=false`, each server registered in the CLI's own settings that is a yagura bridge of another instance, of either side of WSL, and the bridge of a current registration steps down by itself (see [Windows yagura Opens](#windows-yagura-opens)). A server that only a trusted folder's `.codex/config.toml` defines cannot be turned off this way: Codex CLI does not start when `-c mcp_servers.<name>.enabled=false` names it (measured), so for a hand-written project server `--for-instance` and `env_vars` are the only layer (see [Limits that apply to every CLI](#limits-that-apply-to-every-cli)).
 
 ## Configuring GitHub Copilot CLI
 

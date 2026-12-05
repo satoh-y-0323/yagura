@@ -6328,13 +6328,10 @@ async fn open_planned(
         // Before the launch prompt, which has to stay the CLI's last argument.
         insert_before_launch_prompt(&mut planned.injections, context);
     }
-    // A window whose directory cannot be resolved is refused by the open
-    // below, so its listing is skipped rather than run somewhere else.
     let bridge_scan = planned.bridge_scan.take();
     let disable_bridges = async {
         let scan = bridge_scan?;
-        let window_cwd = window_cwd_of(config, &planned.request).await?;
-        mcp_registration::disable_other_bridges(config, scan, window_cwd).await
+        mcp_registration::disable_other_bridges(config, scan).await
     };
     let deny_bridges = async {
         mcp_registration::denied_bridges(config, deny_by_args?)
@@ -6571,20 +6568,6 @@ fn plan_window_credentials(config: &DaemonConfig, planned: &mut PlannedOpen) -> 
         .map(|injection| injection.for_window_folder(&dir, &file))
         .collect();
     Some(dir)
-}
-
-/// The directory the window `request` opens will start in, by the same rule
-/// the open applies; `None` when the open is going to refuse it.
-async fn window_cwd_of(config: &DaemonConfig, request: &OpenWindowRequest) -> Option<PathBuf> {
-    let requested = request.cwd.clone();
-    let default_cwd = config.default_window_cwd.clone();
-    // Canonicalizing probes the filesystem, so it runs off the async runtime.
-    tokio::task::spawn_blocking(move || {
-        crate::window::resolve_window_cwd(requested.as_ref(), default_cwd.as_deref()).ok()
-    })
-    .await
-    .ok()
-    .flatten()
 }
 
 /// Puts `injection` ahead of the launch prompt, which has to stay the CLI's

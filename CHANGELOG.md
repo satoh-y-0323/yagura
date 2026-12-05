@@ -205,6 +205,7 @@ and versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **A Codex CLI window opens when a trusted folder's `.codex/config.toml` defines another instance's yagura bridge.** The listing that turns off the other instances' registrations ran in the window's working directory, so it named such a server, and Codex CLI does not start when `-c mcp_servers.<name>.enabled=false` names a server only a folder's settings define. The listing now runs in the empty folder the registration commands use and reads only the CLI's own settings; a bridge a folder's file defines steps down by itself (`--for-instance` with `env_vars`). See [`docs/mcp-setup.md`](docs/mcp-setup.md#configuring-codex-cli).
 - **Notification settings opens Settings at the Notifications section.** It used to land on the Profiles section.
 - **In high contrast (forced colors), Settings shows which section is open.** The mark beside the open section is drawn in the highlight color, so it can be told apart from the others.
 - **On Windows, pressing Alt or F10 on its own no longer freezes the app until the next key or click.** The key put the app window into the system's menu mode, where the app answered nothing: window output, approval requests and notices stopped appearing, and an approval request could time out unseen. Closing the window menu (Alt+Space) with Esc no longer leaves the app in that mode either. Alt with another key, and the window menu itself, work as before.

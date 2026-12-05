@@ -1098,7 +1098,7 @@ fn disabled_servers(launch: &[String]) -> Vec<String> {
 }
 
 #[tokio::test]
-async fn a_named_instance_window_disables_only_the_default_bridge_registration() {
+async fn a_named_instance_window_disables_only_the_other_instances_bridges_it_has_registered() {
     let layout = Layout::new("codex-disable-others");
     let default_name = RegistrationTarget::for_instance(None).server().to_string();
     let own_name = RegistrationTarget::for_instance(Some("work"))
@@ -1126,16 +1126,31 @@ async fn a_named_instance_window_disables_only_the_default_bridge_registration()
     });
     std::fs::write(layout.state_dir.join("registry.json"), registry.to_string())
         .expect("seed registry");
+    let project = layout.root.join("project");
+    std::fs::create_dir_all(&project).expect("create project dir");
+    let project_only_name = RegistrationTarget::for_instance(Some("project"))
+        .server()
+        .to_string();
+    write_project_registry(
+        &project,
+        &serde_json::json!({
+            project_only_name.as_str(): {
+                "command": bridge_path("/project"),
+                "args": [],
+            },
+        }),
+    );
     let h = start_as("codex-disable-others", HOST_PROFILE, &layout, Some("work")).await;
     let mut client = approver_connection(&h).await;
 
-    let launch = open_and_read_launch(&mut client, &layout, 1).await;
+    let launch = open_in_and_read_launch(&mut client, &layout, 1, Some(&project)).await;
 
     assert_eq!(
         disabled_servers(&launch),
         vec![default_name, other_side_name],
-        "only the bridge registrations of other instances are disabled, the other side's \
-         form of the bridge included: {launch:?}"
+        "only the CLI's own registrations of other instances are disabled, the other side's \
+         form of the bridge included, and not a bridge only the window's project carries: \
+         {launch:?}"
     );
 }
 
@@ -1165,30 +1180,5 @@ async fn a_registration_status_is_not_read_from_project_settings_in_the_home_dir
         listed_state(&mut approver, 1).await,
         McpRegistrationState::NotRegistered,
         "a project's settings in the home directory are not the CLI's registration"
-    );
-}
-
-#[tokio::test]
-async fn a_window_turns_off_another_instances_bridge_registered_in_its_own_project() {
-    let layout = Layout::new("codex-disable-project");
-    let default_name = RegistrationTarget::for_instance(None).server().to_string();
-    let bridge_name = layout.bridge.file_name().unwrap().to_str().unwrap();
-    let project = layout.root.join("project");
-    std::fs::create_dir_all(&project).expect("create project dir");
-    write_project_registry(
-        &project,
-        &serde_json::json!({
-            default_name.as_str(): { "command": format!("/default/{bridge_name}"), "args": [] },
-        }),
-    );
-    let h = start_as("codex-disable-project", HOST_PROFILE, &layout, Some("work")).await;
-    let mut client = approver_connection(&h).await;
-
-    let launch = open_in_and_read_launch(&mut client, &layout, 1, Some(&project)).await;
-
-    assert_eq!(
-        disabled_servers(&launch),
-        vec![default_name],
-        "the registration the window's project carries is turned off too: {launch:?}"
     );
 }

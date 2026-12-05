@@ -1049,7 +1049,7 @@ async fn run_conversion(
     env: &[(OsString, OsString)],
     timeout: std::time::Duration,
 ) -> ProbeOutcome {
-    match run_captured_within(config, argv, env, None, timeout, CommandCwd::Registration).await {
+    match run_captured_within(config, argv, env, None, timeout).await {
         SpawnOutcome::Refused(reason) => ProbeOutcome::Refused(reason),
         SpawnOutcome::SpawnFailed => ProbeOutcome::NotInstalled,
         SpawnOutcome::Exited { code, stdout, .. } => {
@@ -1130,8 +1130,7 @@ async fn read_file_with(
     let Some(argv) = tools.map(|tools| tools.render_read(file)) else {
         return Ok(read_host_file_observation(config, file).await);
     };
-    let outcome =
-        run_captured_within(config, argv, env, None, timeout, CommandCwd::Registration).await;
+    let outcome = run_captured_within(config, argv, env, None, timeout).await;
     Ok(match outcome {
         SpawnOutcome::Refused(reason) => return Err(reason),
         SpawnOutcome::SpawnFailed => mcp_registration::StatusObservation::NotInstalled,
@@ -1204,8 +1203,8 @@ enum SpawnOutcome {
 }
 
 /// Runs `argv` as a `[mcp_registration]` command: in
-/// [`DaemonConfig::registration_cwd`], with `config.child_base_env` plus `env`
-/// as its environment,
+/// [`DaemonConfig::registration_cwd`] so the CLI reads no project's settings,
+/// with `config.child_base_env` plus `env` as its environment,
 /// `stdin` written and closed on its own thread when given (a `files.replace`
 /// step's new file content), and `config`'s registration limits. `argv` is
 /// resolved the way a window's launch is ([`profile::resolve_spawn_argv`]).
@@ -1215,45 +1214,23 @@ async fn run_captured(
     env: &[(OsString, OsString)],
     stdin: Option<Vec<u8>>,
 ) -> SpawnOutcome {
-    run_captured_within(
-        config,
-        argv,
-        env,
-        stdin,
-        config.mcp_registration_timeout,
-        CommandCwd::Registration,
-    )
-    .await
+    run_captured_within(config, argv, env, stdin, config.mcp_registration_timeout).await
 }
 
-/// Where one command [`run_captured_within`] runs is started.
-enum CommandCwd {
-    /// [`DaemonConfig::registration_cwd`], so the CLI reads no project's
-    /// settings: every command that reads or changes the CLI's registration.
-    Registration,
-    /// A window's own working directory: a listing that has to see what the
-    /// window's CLI will see, a project's registrations included.
-    Window(PathBuf),
-}
-
-/// Refuses a [`CommandCwd::Registration`] command when the daemon resolved
+/// Refuses a registration command when the daemon resolved
 /// no home directory at start-up.
 const REASON_NO_HOME: &str = "no home directory was resolved when the daemon started";
 
-/// Refuses a [`CommandCwd::Registration`] command when its empty working
+/// Refuses a registration command when its empty working
 /// directory cannot be had.
 const REASON_NO_REGISTRATION_CWD: &str =
     "the empty directory registration commands start in could not be prepared";
 
-/// Blocking: the directory `cwd` names, preparing
-/// [`DaemonConfig::registration_cwd`] again first. `Err` carries the fixed
+/// Blocking: [`DaemonConfig::registration_cwd`], prepared again first. `Err` carries the fixed
 /// reason the command is refused with; neither the home directory nor the
 /// daemon's own working directory ever stands in.
-fn command_cwd(config: &DaemonConfig, cwd: CommandCwd) -> Result<PathBuf, &'static str> {
-    let dir = match cwd {
-        CommandCwd::Window(path) => return Ok(path),
-        CommandCwd::Registration => config.registration_cwd.as_ref(),
-    };
+fn command_cwd(config: &DaemonConfig) -> Result<PathBuf, &'static str> {
+    let dir = config.registration_cwd.as_ref();
     if config.home_dir.is_none() {
         return Err(REASON_NO_HOME);
     }
@@ -1266,20 +1243,19 @@ fn command_cwd(config: &DaemonConfig, cwd: CommandCwd) -> Result<PathBuf, &'stat
 }
 
 /// [`run_captured`] with its own time limit in place of
-/// `config.mcp_registration_timeout`, started where `cwd` says.
+/// `config.mcp_registration_timeout`.
 async fn run_captured_within(
     config: &DaemonConfig,
     argv: Vec<String>,
     env: &[(OsString, OsString)],
     stdin: Option<Vec<u8>>,
     timeout: std::time::Duration,
-    cwd: CommandCwd,
 ) -> SpawnOutcome {
     // Both probe the filesystem, so they run off the async runtime.
     let resolve_config = config.clone();
     let resolved = tokio::task::spawn_blocking(move || {
         let spawn_argv = profile::resolve_spawn_argv(&resolve_config, &argv)?;
-        Ok::<_, &'static str>((spawn_argv, command_cwd(&resolve_config, cwd)?))
+        Ok::<_, &'static str>((spawn_argv, command_cwd(&resolve_config)?))
     })
     .await;
     let (spawn_argv, cwd) = match resolved {
@@ -1376,6 +1352,10 @@ impl TurnedOff {
 /// configuration names would otherwise connect it to another instance's
 /// daemon as an outside client.
 ///
+/// The listing reads only the CLI's own registrations (it runs in the empty
+/// registration directory): a CLI cannot turn off, by a launch argument, a
+/// server that only a folder's settings define.
+///
 /// The wait for a slot and the listing together stay within
 /// `config.mcp_listing_timeout`. `None` when there is nothing to turn off, or
 /// when the listing cannot be had in time or cannot be read: the window then
@@ -1383,7 +1363,6 @@ impl TurnedOff {
 pub(super) async fn disable_other_bridges(
     config: &DaemonConfig,
     scan: BridgeScan,
-    window_cwd: PathBuf,
 ) -> Option<TurnedOff> {
     let deadline = Instant::now() + config.mcp_listing_timeout;
     let Ok(Ok(_slot)) = tokio::time::timeout_at(deadline, scan.permits.acquire()).await else {
@@ -1392,15 +1371,7 @@ pub(super) async fn disable_other_bridges(
     };
     let argv = full_argv(&scan.launch_argv, scan.list.args().to_vec());
     let within = deadline.saturating_duration_since(Instant::now());
-    let listed = run_captured_within(
-        config,
-        argv,
-        &scan.env,
-        None,
-        within,
-        CommandCwd::Window(window_cwd),
-    )
-    .await;
+    let listed = run_captured_within(config, argv, &scan.env, None, within).await;
     let stdout = match listed {
         SpawnOutcome::Exited {
             code: Some(0),
