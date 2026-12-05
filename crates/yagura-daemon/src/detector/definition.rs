@@ -43,12 +43,14 @@ const REGEX_DFA_SIZE_LIMIT_BYTES: usize = 10 * 1024 * 1024;
 /// `DaemonConfig::detection_name` value received over config/IPC).
 ///
 /// Delegates to [`yagura_protocol::is_valid_token`], the single
-/// implementation of the `[a-z0-9_-]{1,64}` charset rule: the validated
-/// value is used to build a filesystem path (`<detection_dir>/<name>.toml`),
-/// so it must admit no path separator, `..`, uppercase or empty input.
-/// Callers must not re-implement the check.
+/// implementation of the `[a-z0-9_-]{1,64}` charset rule, and to
+/// [`yagura_protocol::is_reserved_device_name`]: the validated value is used
+/// to build a filesystem path (`<detection_dir>/<name>.toml`), so it must
+/// admit no path separator, `..`, uppercase or empty input, and no name that
+/// opens a Windows device instead of a file. Callers must not re-implement
+/// the check.
 pub fn is_valid_detection_name(name: &str) -> bool {
-    yagura_protocol::is_valid_token(name)
+    yagura_protocol::is_valid_token(name) && !yagura_protocol::is_reserved_device_name(name)
 }
 
 /// The region of the screen a [`Rule`] pattern is matched against.

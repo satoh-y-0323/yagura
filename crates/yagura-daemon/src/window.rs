@@ -387,6 +387,13 @@ pub struct TaskOrigin {
     pub task_id: String,
 }
 
+/// Where a window's role comes from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RoleOrigin {
+    /// The window was opened for this plan task, so its role is the task's.
+    Task(TaskOrigin),
+}
+
 /// Who opened a window, for a task window which task it was opened for, and
 /// for a profile launch which profile and option values it was launched
 /// with.
@@ -1074,6 +1081,14 @@ impl WindowEntry {
     #[must_use]
     pub fn task_origin(&self) -> Option<&TaskOrigin> {
         self.provenance.task_origin.as_ref()
+    }
+
+    /// Where this window's role comes from, `None` when it has none. Reached
+    /// only through `ipc::window_role`'s `resolve_role`, which holds the
+    /// steps that turn an origin into a role.
+    #[must_use]
+    pub fn role_origin(&self) -> Option<RoleOrigin> {
+        self.task_origin().cloned().map(RoleOrigin::Task)
     }
 
     /// The `detection` field this window's [`OpenWindowRequest`] carried,

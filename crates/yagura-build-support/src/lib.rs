@@ -44,8 +44,10 @@ pub struct EmbedTomlDir<'a> {
 ///
 /// Pairs are in byte order of their stem, so the generated list does not
 /// depend on the order the filesystem hands entries back in. Every file stem
-/// must satisfy [`yagura_protocol::is_valid_token`]: a definition name and a
-/// profile id obey the same rule.
+/// must satisfy [`yagura_protocol::is_valid_token`] and must not name a
+/// Windows device ([`yagura_protocol::is_reserved_device_name`]): a definition
+/// name and a profile id obey the same rule, and a file with such a stem
+/// cannot be checked out on Windows.
 ///
 /// # Errors
 /// Fails when `CARGO_MANIFEST_DIR` or `OUT_DIR` is unset, the directory cannot
@@ -125,9 +127,10 @@ fn collect_toml_files(source_dir: &Path) -> Result<Vec<(String, PathBuf)>, Strin
         let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) else {
             return Err(format!("file name is not valid UTF-8: {}", path.display()));
         };
-        if !yagura_protocol::is_valid_token(stem) {
+        if !yagura_protocol::is_valid_token(stem) || yagura_protocol::is_reserved_device_name(stem)
+        {
             return Err(format!(
-                "file stem {stem:?} of {} does not satisfy [a-z0-9_-]{{1,64}}",
+                "file stem {stem:?} of {} does not satisfy [a-z0-9_-]{{1,64}} or names a Windows device",
                 path.display()
             ));
         }

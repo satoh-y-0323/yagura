@@ -12,7 +12,7 @@
 use std::path::{Path, PathBuf};
 
 use yagura_daemon::plan::{Assignment, AssignmentSource, resolve_assignment};
-use yagura_daemon::roles::{RoleRow, RolesError, RolesTable, read_roles, save_roles};
+use yagura_daemon::roles::{RoleChoice, RoleRow, RolesError, RolesTable, read_roles, save_roles};
 use yagura_test_support::paths::TempDir;
 
 fn roles_path(dir: &TempDir) -> PathBuf {
@@ -188,11 +188,29 @@ fn save_roles_rejects_an_unknown_or_malformed_default_role_and_leaves_the_file_u
 
 // --- role and default lookup ---------------------------------------------
 
+/// The name of the row a task asking for `role` is given by `select`.
+fn task_row_name(table: &RolesTable, role: Option<&str>) -> Option<String> {
+    table
+        .select(RoleChoice::Task(role))
+        .map(|row| row.name.clone())
+}
+
 #[test]
 fn role_and_default_for_returns_only_the_role_row_when_the_role_is_in_the_table() {
     let (role, default) = table(Some("impl")).role_and_default_for(Some("review"));
     assert_eq!(role, Some(review_assignment()));
     assert_eq!(default, None);
+    assert_eq!(
+        task_row_name(&table(Some("impl")), Some("review")).as_deref(),
+        Some("review"),
+        "select must pick the same row"
+    );
+    assert_eq!(
+        table(Some("impl"))
+            .select(RoleChoice::Named("review"))
+            .map(|row| row.name.as_str()),
+        Some("review")
+    );
 }
 
 #[test]
@@ -200,6 +218,11 @@ fn role_and_default_for_returns_the_default_row_when_the_task_names_no_role() {
     let (role, default) = table(Some("impl")).role_and_default_for(None);
     assert_eq!(role, None);
     assert_eq!(default, Some(impl_assignment()));
+    assert_eq!(
+        task_row_name(&table(Some("impl")), None).as_deref(),
+        Some("impl"),
+        "select must pick the same row"
+    );
 }
 
 #[test]
@@ -207,12 +230,24 @@ fn role_and_default_for_returns_the_default_row_when_the_role_is_not_in_the_tabl
     let (role, default) = table(Some("impl")).role_and_default_for(Some("docs"));
     assert_eq!(role, None);
     assert_eq!(default, Some(impl_assignment()));
+    assert_eq!(
+        task_row_name(&table(Some("impl")), Some("docs")).as_deref(),
+        Some("impl"),
+        "select must pick the same row"
+    );
+    assert_eq!(
+        table(Some("impl")).select(RoleChoice::Named("docs")),
+        None,
+        "a name asked for by name must never fall to the default row"
+    );
 }
 
 #[test]
 fn role_and_default_for_returns_nothing_without_a_default_role() {
     assert_eq!(table(None).role_and_default_for(None), (None, None));
     assert_eq!(table(None).role_and_default_for(Some("docs")), (None, None));
+    assert_eq!(task_row_name(&table(None), None), None);
+    assert_eq!(task_row_name(&table(None), Some("docs")), None);
 }
 
 // --- resolution with a default -------------------------------------------

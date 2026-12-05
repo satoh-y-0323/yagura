@@ -9,6 +9,9 @@
 //! - `RoleRow { name, profile, model: Option<String>, effort: Option<String> }`
 //! - `RolesTable { rows: Vec<RoleRow> }`, with `RolesTable::assignment_for(&self,
 //!   role_name: &str) -> Option<yagura_daemon::plan::Assignment>`
+//! - `RolesTable::select(&self, RoleChoice) -> Option<&RoleRow>`: the one place
+//!   a row is chosen, by name (`RoleChoice::Named`, no fall-back) or for a task
+//!   (`RoleChoice::Task`, the role's row, else the `default_role` row)
 //! - `MAX_ROLE_ROWS: usize` (the 64-row limit)
 //! - `read_roles(path: &Path) -> Result<RolesTable, RolesError>` (no
 //!   `profile_exists` parameter: reading never checks profile existence)
@@ -23,7 +26,7 @@ use std::path::Path;
 
 use yagura_daemon::plan::Assignment;
 use yagura_daemon::roles::{
-    MAX_ROLE_ROWS, RoleRow, RolesError, RolesTable, read_roles, save_roles,
+    MAX_ROLE_ROWS, RoleChoice, RoleRow, RolesError, RolesTable, read_roles, save_roles,
 };
 use yagura_test_support::paths::TempDir;
 
@@ -210,6 +213,37 @@ fn read_roles_rejects_an_invalid_role_name_format() {
     );
 }
 
+/// Names a Windows device: written as a file, `<name>.md` would open the
+/// device instead.
+const DEVICE_ROLE_NAMES: [&str; 4] = ["con", "nul", "com1", "lpt9"];
+
+#[test]
+fn read_roles_rejects_a_role_named_after_a_windows_device_and_keeps_a_near_name() {
+    let dir = TempDir::new("yagura-roles-test", "device-name");
+    let path = roles_path(&dir);
+
+    for name in DEVICE_ROLE_NAMES {
+        write(
+            &path,
+            &format!("schema = 1\n\n[[role]]\nname = \"{name}\"\nprofile = \"codex-cli\"\n"),
+        );
+        assert!(
+            read_roles(&path).is_err(),
+            "the role name {name} must reject the whole table on every OS"
+        );
+    }
+
+    write(
+        &path,
+        "schema = 1\n\n[[role]]\nname = \"console\"\nprofile = \"codex-cli\"\n\n\
+         [[role]]\nname = \"com10\"\nprofile = \"codex-cli\"\n",
+    );
+    assert!(
+        read_roles(&path).is_ok(),
+        "names that only resemble a device name must stay valid role names"
+    );
+}
+
 #[test]
 fn read_roles_rejects_an_invalid_model_value() {
     let dir = TempDir::new("yagura-roles-test", "invalid-model");
@@ -393,6 +427,36 @@ fn save_roles_rejects_the_same_shape_violations_as_read_roles_and_leaves_the_fil
 }
 
 #[test]
+fn save_roles_rejects_a_role_named_after_a_windows_device_and_leaves_the_file_untouched() {
+    let dir = TempDir::new("yagura-roles-test", "save-device-name");
+    let path = roles_path(&dir);
+    let original = "schema = 1\n\n[[role]]\nname = \"kept\"\nprofile = \"codex-cli\"\n";
+    write(&path, original);
+
+    for name in DEVICE_ROLE_NAMES {
+        let table = RolesTable {
+            rows: vec![RoleRow {
+                name: name.to_string(),
+                profile: "codex-cli".to_string(),
+                model: None,
+                effort: None,
+            }],
+            default_role: None,
+        };
+        let result = save_roles(&path, &table, |_profile| true);
+        assert!(
+            result.is_err(),
+            "the role name {name} must be refused on save, as on read: {result:?}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("original file must still exist"),
+            original,
+            "a refused save must not touch the file on disk at all"
+        );
+    }
+}
+
+#[test]
 fn save_roles_rejects_one_row_over_the_limit() {
     let dir = TempDir::new("yagura-roles-test", "save-row-limit");
     let path = roles_path(&dir);
@@ -435,6 +499,11 @@ fn assignment_for_returns_the_matching_rows_assignment() {
             effort: Some("high".to_string()),
         })
     );
+    assert_eq!(
+        table.select(RoleChoice::Named("impl")),
+        table.rows.first(),
+        "choosing by name must pick the row assignment_for reads, name included"
+    );
 }
 
 #[test]
@@ -450,6 +519,7 @@ fn assignment_for_returns_none_for_an_absent_role_name() {
     };
 
     assert_eq!(table.assignment_for("no-such-role"), None);
+    assert_eq!(table.select(RoleChoice::Named("no-such-role")), None);
 }
 
 #[test]

@@ -41,6 +41,7 @@ mod profile_layers;
 pub mod profile_rewrite;
 pub mod pty;
 pub mod recovery;
+pub mod role_prompt;
 pub mod roles;
 pub mod room;
 mod sql;

@@ -256,3 +256,31 @@ fn task_instruction_error_display_never_echoes_the_forbidden_character() {
 
 // The `instruction_delivery` field is intentionally not measured: wire
 // revision 7 removed it; see this file's module doc and notice_protocol.rs.
+
+// =============================================================================
+// ROLE_PROMPT_MAX_BYTES and normalize_to_lf
+// =============================================================================
+
+#[test]
+fn role_prompt_max_bytes_is_sixteen_kib() {
+    assert_eq!(yagura_protocol::ROLE_PROMPT_MAX_BYTES, 16 * 1024);
+}
+
+#[test]
+fn normalize_to_lf_turns_crlf_and_a_lone_cr_into_lf_and_leaves_lf_alone() {
+    for (input, expected) in [
+        ("a\r\nb", "a\nb"),
+        ("a\rb", "a\nb"),
+        ("a\r\n\r\nb", "a\n\nb"),
+        ("a\r\r\nb", "a\n\nb"),
+        ("a\nb", "a\nb"),
+        ("no line break", "no line break"),
+        ("", ""),
+    ] {
+        assert_eq!(
+            yagura_protocol::normalize_to_lf(input),
+            expected,
+            "input {input:?}"
+        );
+    }
+}

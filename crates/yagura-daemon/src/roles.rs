@@ -13,9 +13,10 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
-use yagura_protocol::{is_valid_token, validate_launch_option_value};
+use yagura_protocol::{is_reserved_device_name, is_valid_token, validate_launch_option_value};
 
 use crate::config_file::{ConfigFileError, read_config_file};
+use crate::config_rewrite::{self, RewriteError};
 use crate::plan::Assignment;
 
 /// Maximum number of `[[role]]` rows a table may declare.
@@ -31,7 +32,7 @@ const SUPPORTED_SCHEMA: u32 = 1;
 /// optionally, a model/effort override.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RoleRow {
-    /// Role name, validated against [`is_valid_token`].
+    /// Role name, validated against [`is_valid_role_name`].
     pub name: String,
     /// Launch profile id this role resolves to.
     pub profile: String,
@@ -40,6 +41,27 @@ pub struct RoleRow {
     pub model: Option<String>,
     /// Optional effort override, same validation as `model`.
     pub effort: Option<String>,
+}
+
+/// Which row [`RolesTable::select`] is asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RoleChoice<'a> {
+    /// The row with this exact name. A name with no row selects nothing; it
+    /// never falls to the `default_role` row, so a caller that named a role
+    /// is not handed a different one.
+    Named(&'a str),
+    /// The row a task asking for this role is given: the role's row, else the
+    /// `default_role` row.
+    Task(Option<&'a str>),
+}
+
+/// Whether `name` may be a role's name: a token that does not name a Windows
+/// device, because the name becomes the file name `roles/<name>.md`.
+///
+/// The one rule for a role name wherever one is read, saved or asked for.
+#[must_use]
+pub fn is_valid_role_name(name: &str) -> bool {
+    is_valid_token(name) && !is_reserved_device_name(name)
 }
 
 /// A validated `roles.toml` document: every row's name is unique and passed
@@ -54,6 +76,30 @@ pub struct RolesTable {
 }
 
 impl RolesTable {
+    /// The one place a row is chosen: by name, or for a task (see
+    /// [`RoleChoice`]).
+    #[must_use]
+    pub fn select(&self, choice: RoleChoice<'_>) -> Option<&RoleRow> {
+        match choice {
+            RoleChoice::Named(name) => self.named_row(name),
+            RoleChoice::Task(role) => self.task_row(role),
+        }
+    }
+
+    fn named_row(&self, name: &str) -> Option<&RoleRow> {
+        self.rows.iter().find(|row| row.name == name)
+    }
+
+    /// The role's row when the table has one, otherwise the `default_role`
+    /// row. The one place a role falls back to the default.
+    fn task_row(&self, role: Option<&str>) -> Option<&RoleRow> {
+        role.and_then(|name| self.named_row(name)).or_else(|| {
+            self.default_role
+                .as_deref()
+                .and_then(|name| self.named_row(name))
+        })
+    }
+
     /// Resolves `role_name` against this table's rows, in the
     /// [`Assignment`] shape [`crate::plan::resolve_assignment`] takes as its
     /// `role` argument.
@@ -62,14 +108,7 @@ impl RolesTable {
     /// treats an absent role the same way as a table that failed to load.
     #[must_use]
     pub fn assignment_for(&self, role_name: &str) -> Option<Assignment> {
-        self.rows
-            .iter()
-            .find(|row| row.name == role_name)
-            .map(|row| Assignment {
-                profile: row.profile.clone(),
-                model: row.model.clone(),
-                effort: row.effort.clone(),
-            })
+        self.named_row(role_name).map(assignment_of)
     }
 
     /// Looks up a task's `role` in the shape [`crate::plan::resolve_assignment`]
@@ -80,14 +119,19 @@ impl RolesTable {
         &self,
         role: Option<&str>,
     ) -> (Option<Assignment>, Option<Assignment>) {
-        if let Some(assignment) = role.and_then(|name| self.assignment_for(name)) {
-            return (Some(assignment), None);
+        match self.task_row(role) {
+            Some(row) if Some(row.name.as_str()) == role => (Some(assignment_of(row)), None),
+            Some(row) => (None, Some(assignment_of(row))),
+            None => (None, None),
         }
-        let default = self
-            .default_role
-            .as_deref()
-            .and_then(|name| self.assignment_for(name));
-        (None, default)
+    }
+}
+
+fn assignment_of(row: &RoleRow) -> Assignment {
+    Assignment {
+        profile: row.profile.clone(),
+        model: row.model.clone(),
+        effort: row.effort.clone(),
     }
 }
 
@@ -115,7 +159,7 @@ pub enum RolesError {
     /// `schema` is not [`SUPPORTED_SCHEMA`].
     #[error("unsupported schema version")]
     UnsupportedSchema,
-    /// A row's `name` failed [`is_valid_token`].
+    /// A row's `name` failed [`is_valid_role_name`].
     #[error("role name is invalid")]
     InvalidName,
     /// Two rows share the same `name`.
@@ -192,7 +236,7 @@ fn validate_rows(
     let mut seen_names: HashSet<&str> = HashSet::with_capacity(raw.rows.len());
     let mut rows = Vec::with_capacity(raw.rows.len());
     for row in &raw.rows {
-        if !is_valid_token(&row.name) {
+        if !is_valid_role_name(&row.name) {
             return Err(RolesError::InvalidName);
         }
         if !seen_names.insert(row.name.as_str()) {
@@ -284,11 +328,10 @@ pub fn read_roles(path: &Path) -> Result<RolesTable, RolesError> {
 /// (through the GUI) is choosing a profile, not merely reading a table that
 /// may have drifted since it was written.
 ///
-/// The directory holding `path` is hardened the same way
-/// [`yagura_os::seed_config_file`] hardens the directory it seeds into: the
-/// directory containing `path` becomes the [`yagura_os::replace_config_file`]
-/// `leaf_dir`, and its parent becomes `base_dir`, so this reproduces exactly
-/// the `<config base>/<namespace>` boundary `resolve_roles_path` composes.
+/// `path` is made absolute first; the directory containing it is then
+/// hardened as the [`yagura_os::replace_config_file`] `leaf_dir` under its
+/// parent as `base_dir`, the `<config base>/<namespace>` boundary
+/// `resolve_roles_path` composes.
 ///
 /// # Errors
 ///
@@ -320,11 +363,11 @@ pub fn save_roles(
     let content =
         toml::to_string(&raw).map_err(|err| RolesError::Io(std::io::Error::other(err)))?;
 
-    let leaf_dir = path.parent().unwrap_or(path);
-    let base_dir = leaf_dir.parent().unwrap_or(leaf_dir);
-    let file_name = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("roles.toml");
-    yagura_os::replace_config_file(base_dir, leaf_dir, file_name, &content).map_err(RolesError::Io)
+    config_rewrite::replace_file("roles", path, &content).map_err(|err| match err {
+        RewriteError::Io(err) => RolesError::Io(err),
+        RewriteError::RewriteFailed => RolesError::Io(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "roles path has no parent directory or a non-UTF-8 file name",
+        )),
+    })
 }

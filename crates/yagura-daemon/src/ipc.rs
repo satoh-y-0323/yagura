@@ -50,7 +50,9 @@ mod profile_detail;
 mod profile_enabled;
 mod profile_job;
 pub mod report;
+mod role_files;
 mod store_gate;
+mod window_role;
 
 use crate::approval::{
     ApprovalBroker, ApprovalLimits, ApproverSink, DecideError, Ticket, WithdrawReason,
@@ -1118,8 +1120,8 @@ pub struct IpcServer {
     /// [`IpcServer::new_with_chat`] build this disabled the same way `chat`
     /// is; the ledger-serving entry point is [`IpcServer::new_with_ledger`].
     ledger: Arc<plan::PlanRuntime>,
-    /// Admits `plan::load_role_and_profile_state_blocking`'s blocking reads
-    /// so they never run on a request's own async task, sized the same way
+    /// Admits every access to the role files (`role_files::with_role_files`)
+    /// so none runs on a request's own async task, sized the same way
     /// `WindowRegistry`'s own `workspace_walks` is.
     role_and_profile_reads: Semaphore,
     /// Admits reads of a window's terminal model (`read_output` and the
@@ -2239,9 +2241,26 @@ impl IpcServer {
                 .await;
                 FrameOutcome::Continue
             }
+            Ok(ClientMessage::GetRole { name }) => {
+                self.handle_get_role(outbound, state.origin(), name).await;
+                FrameOutcome::Continue
+            }
+            Ok(ClientMessage::SaveRolePrompt { name, text }) => {
+                plan::handle_save_role_prompt(
+                    &self.config,
+                    &self.role_and_profile_reads,
+                    outbound,
+                    state,
+                    name,
+                    text,
+                )
+                .await;
+                FrameOutcome::Continue
+            }
             Ok(ClientMessage::SaveRoles {
                 roles,
                 default_role,
+                ..
             }) => {
                 plan::handle_save_roles(
                     &self.config,

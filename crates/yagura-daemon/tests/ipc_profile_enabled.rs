@@ -248,6 +248,7 @@ async fn save_roles(
         &ClientMessage::SaveRoles {
             roles,
             default_role: default_role.map(str::to_string),
+            carry_prompts: Vec::new(),
         },
     )
     .await;

@@ -317,6 +317,7 @@ async fn save_roles(client: &mut Connection, roles: Vec<RoleEntry>) -> DaemonMes
         &ClientMessage::SaveRoles {
             roles,
             default_role: None,
+            carry_prompts: Vec::new(),
         },
     )
     .await;
@@ -350,7 +351,9 @@ fn expect_plan_detail(msg: DaemonMessage) -> PlanInfo {
 
 fn expect_role_list(msg: DaemonMessage) -> Vec<RoleEntry> {
     match msg {
-        DaemonMessage::RoleList { roles, .. } => roles,
+        DaemonMessage::RoleList { roles, .. } => {
+            roles.into_iter().map(|entry| entry.role).collect()
+        }
         other => panic!("expected role_list, got {other:?}"),
     }
 }

@@ -17,8 +17,8 @@ use std::sync::Arc;
 use tokio::sync::Semaphore;
 
 use yagura_protocol::{
-    DaemonMessage, DaemonPush, PlanInfo, PlanTaskInfo, PlanTaskSpec, RoleEntry, TaskAssignment,
-    validate_launch_option_value,
+    DaemonMessage, DaemonPush, PlanInfo, PlanTaskInfo, PlanTaskSpec, RoleEntry, RoleListEntry,
+    TaskAssignment, validate_launch_option_value,
 };
 
 use crate::approval::ApprovalBroker;
@@ -34,11 +34,13 @@ use crate::plan_store::{
     PlanTaskRecord, PlanTaskReport,
 };
 use crate::profile;
-use crate::roles::{RoleRow, RolesError, RolesTable, read_roles, save_roles as save_roles_file};
+use crate::role_prompt::{RolePrompt, ValidPrompt};
+use crate::roles::{RoleChoice, RoleRow, RolesError, RolesTable, is_valid_role_name};
 use crate::store::StoreError;
 use crate::window::task_report::ReportChange;
 use crate::window::{WindowLiveness, WindowRegistry};
 
+use super::role_files::with_role_files;
 use super::store_gate::{StoreAccessError, StoreGate};
 use super::{Outbound, approver_only_msg, error_msg, window_not_found_msg};
 
@@ -119,44 +121,27 @@ impl PlanRuntime {
 /// file-system reads that a request-path handler must never perform on its
 /// own async task, the same discipline `workspace_walks`
 /// (`window.rs`'s `open_impl`) holds for `resolve_key_blocking`.
-// The one caller of both blocking reads, admitted by `permits`.
-#[allow(clippy::disallowed_methods)]
+///
+/// When the access cannot run at all, it reads as an empty table and no
+/// profiles.
 pub(super) async fn load_role_and_profile_state_blocking(
     config: &DaemonConfig,
     permits: &Semaphore,
 ) -> (Result<RolesTable, RolesError>, profile::ProfileListing) {
-    let fallback = || {
-        (
-            Ok(RolesTable {
-                rows: Vec::new(),
-                default_role: None,
-            }),
-            profile::ProfileListing {
-                profiles: Vec::new(),
-                warnings: Vec::new(),
-            },
-        )
-    };
-    // The semaphore is never closed in this daemon's lifetime; a closed
-    // acquire (which cannot happen in practice) degrades to "read nothing"
-    // rather than hanging a request-path handler forever.
-    let Ok(_permit) = permits.acquire().await else {
-        return fallback();
-    };
-    let config = config.clone();
-    tokio::task::spawn_blocking(move || {
-        let roles = match config.roles_path.as_deref() {
-            Some(path) => read_roles(path),
-            None => Ok(RolesTable {
-                rows: Vec::new(),
-                default_role: None,
-            }),
-        };
-        let profiles = profile::list_profiles(&config);
-        (roles, profiles)
-    })
-    .await
-    .unwrap_or_else(|_join_err| fallback())
+    with_role_files(config, permits, |files| (files.roles(), files.profiles()))
+        .await
+        .unwrap_or_else(|| {
+            (
+                Ok(RolesTable {
+                    rows: Vec::new(),
+                    default_role: None,
+                }),
+                profile::ProfileListing {
+                    profiles: Vec::new(),
+                    warnings: Vec::new(),
+                },
+            )
+        })
 }
 
 /// [`plan::validate_plan`] on a blocking thread admitted by `permits`: its
@@ -1292,17 +1277,14 @@ fn from_wire_role(entry: &RoleEntry) -> RoleRow {
     }
 }
 
-fn to_wire_roles(table: &RolesTable) -> Vec<RoleEntry> {
-    table
-        .rows
-        .iter()
-        .map(|row| RoleEntry {
-            name: row.name.clone(),
-            profile: row.profile.clone(),
-            model: row.model.clone(),
-            effort: row.effort.clone(),
-        })
-        .collect()
+/// The wire form of a role row.
+pub(super) fn wire_role(row: &RoleRow) -> RoleEntry {
+    RoleEntry {
+        name: row.name.clone(),
+        profile: row.profile.clone(),
+        model: row.model.clone(),
+        effort: row.effort.clone(),
+    }
 }
 
 /// Reads the role table, readable by any identified connection (a window
@@ -1310,6 +1292,8 @@ fn to_wire_roles(table: &RolesTable) -> Vec<RoleEntry> {
 /// not depend on the plan ledger being enabled -- `roles.toml` is a
 /// separate store from the plan database, so a daemon with no plan store
 /// still answers this from the filesystem.
+///
+/// Each row carries the state of its prompt file, read in the same pass.
 pub(super) async fn handle_list_roles(
     config: &DaemonConfig,
     permits: &Semaphore,
@@ -1320,47 +1304,38 @@ pub(super) async fn handle_list_roles(
         outbound.reply(&auth_failed_msg());
         return;
     }
-    let (roles_result, _profiles) = load_role_and_profile_state_blocking(config, permits).await;
-    match roles_result {
-        Ok(table) => outbound.reply(&DaemonMessage::RoleList {
-            roles: to_wire_roles(&table),
-            default_role: table.default_role,
-        }),
-        Err(err) => outbound.reply(&error_msg("invalid_state", &err.to_string())),
+    let listed = with_role_files(config, permits, |files| {
+        files.roles().map(|table| {
+            let roles: Vec<RoleListEntry> = table
+                .rows
+                .iter()
+                .map(|row| RoleListEntry {
+                    role: wire_role(row),
+                    prompt: files.prompt(&row.name).summary(),
+                })
+                .collect();
+            (roles, table.default_role)
+        })
+    })
+    .await;
+    match listed {
+        Some(Ok((roles, default_role))) => {
+            outbound.reply(&DaemonMessage::RoleList {
+                roles,
+                default_role,
+            });
+        }
+        Some(Err(err)) => outbound.reply(&error_msg("invalid_state", &err.to_string())),
+        None => outbound.reply(&internal_msg()),
     }
-}
-
-/// Writes `table` to `path` on a blocking thread, admitted by `permits` the
-/// same way [`load_role_and_profile_state_blocking`]'s own read is.
-/// `profile_ids` is already-read state (from
-/// [`load_role_and_profile_state_blocking`]) rather than a fresh read here:
-/// `profile::list_profiles` is called only from that one function
-/// (`disallowed-methods` in `clippy.toml`).
-async fn save_roles_blocking(
-    permits: &Semaphore,
-    path: std::path::PathBuf,
-    table: RolesTable,
-    profile_ids: HashSet<String>,
-) -> Result<(), RolesError> {
-    let Ok(_permit) = permits.acquire().await else {
-        return Err(RolesError::Io(std::io::Error::other(
-            "role-table access is unavailable",
-        )));
-    };
-    tokio::task::spawn_blocking(move || {
-        save_roles_file(&path, &table, |id| profile_ids.contains(id))
-    })
-    .await
-    .unwrap_or_else(|_join_err| {
-        Err(RolesError::Io(std::io::Error::other(
-            "role-table save task failed",
-        )))
-    })
 }
 
 /// Replaces the whole role table, approver-only. Validation runs before the
 /// write, so a rejected table never touches `roles.toml`
-/// ([`save_roles_file`]'s own contract).
+/// ([`crate::roles::save_roles`]'s own contract). The answer is the table
+/// with each row's prompt state read after the write.
+///
+/// `carry_prompts` is taken off the wire by the caller and not yet acted on.
 pub(super) async fn handle_save_roles(
     config: &DaemonConfig,
     permits: &Semaphore,
@@ -1373,32 +1348,134 @@ pub(super) async fn handle_save_roles(
         outbound.reply(&approver_only_msg(refusal));
         return;
     }
-    let Some(path) = config.roles_path.clone() else {
+    if config.roles_path.is_none() {
         outbound.reply(&unsupported_msg());
         return;
-    };
-
-    let (_roles, profile_listing) = load_role_and_profile_state_blocking(config, permits).await;
-    let profile_ids: HashSet<String> = profile_listing
-        .profiles
-        .into_iter()
-        .map(|entry| entry.id)
-        .collect();
+    }
 
     let table = RolesTable {
         rows: roles.iter().map(from_wire_role).collect(),
         default_role: default_role.clone(),
     };
-    match save_roles_blocking(permits, path, table, profile_ids).await {
-        Ok(()) => outbound.reply(&DaemonMessage::RoleList {
+    let saved = with_role_files(config, permits, move |files| {
+        let profile_ids: HashSet<String> = files
+            .profiles()
+            .profiles
+            .into_iter()
+            .map(|entry| entry.id)
+            .collect();
+        files.save_table(&table, |id| profile_ids.contains(id))?;
+        let listed: Vec<RoleListEntry> = roles
+            .into_iter()
+            .map(|role| {
+                let prompt = files.prompt(&role.name).summary();
+                RoleListEntry { role, prompt }
+            })
+            .collect();
+        Ok::<_, RolesError>(listed)
+    })
+    .await;
+    match saved {
+        Some(Ok(roles)) => outbound.reply(&DaemonMessage::RoleList {
             roles,
             default_role,
         }),
-        Err(RolesError::Io(io_err)) => {
+        Some(Err(RolesError::Io(io_err))) => {
             tracing::warn!(error = %io_err, "role table save failed");
             outbound.reply(&internal_msg());
         }
-        Err(err) => outbound.reply(&error_msg("invalid_argument", &err.to_string())),
+        Some(Err(err)) => outbound.reply(&error_msg("invalid_argument", &err.to_string())),
+        None => {
+            tracing::warn!("role table save could not run");
+            outbound.reply(&internal_msg());
+        }
+    }
+}
+
+/// What a `save_role_prompt` request came to.
+enum PromptSave {
+    /// `roles.toml` cannot be read.
+    Roles(RolesError),
+    /// No row of the table has that name.
+    NoRow,
+    /// The text failed the checks a prompt file passes.
+    Invalid,
+    /// The prompt file could not be written or deleted.
+    Io(std::io::Error),
+    /// Written or deleted: the row and the prompt read back.
+    Saved(RoleRow, RolePrompt),
+}
+
+/// Writes (`text`) or deletes (`None`) one role's prompt file, approver-only.
+/// The answer is the row and the prompt as it reads after the change.
+///
+/// Refusals say nothing of the name or the text.
+pub(super) async fn handle_save_role_prompt(
+    config: &DaemonConfig,
+    permits: &Semaphore,
+    outbound: &Arc<Outbound>,
+    state: &super::ConnectionState,
+    name: String,
+    text: Option<String>,
+) {
+    if let Err(refusal) = control::require_approver(state.origin()) {
+        outbound.reply(&approver_only_msg(refusal));
+        return;
+    }
+    if config.roles_path.is_none() {
+        outbound.reply(&unsupported_msg());
+        return;
+    }
+    if !is_valid_role_name(&name) {
+        outbound.reply(&error_msg("invalid_argument", "the role name is not valid"));
+        return;
+    }
+
+    let saved = with_role_files(config, permits, move |files| {
+        let table = match files.roles() {
+            Ok(table) => table,
+            Err(err) => return PromptSave::Roles(err),
+        };
+        let Some(row) = table.select(RoleChoice::Named(&name)).cloned() else {
+            return PromptSave::NoRow;
+        };
+        let written = match text.as_deref().map(ValidPrompt::new) {
+            Some(Ok(prompt)) => files.write_prompt(&name, &prompt),
+            Some(Err(_)) => return PromptSave::Invalid,
+            None => files.remove_prompt(&name),
+        };
+        match written {
+            Ok(()) => {
+                let prompt = files.prompt(&name);
+                PromptSave::Saved(row, prompt)
+            }
+            Err(err) => PromptSave::Io(err),
+        }
+    })
+    .await;
+    match saved {
+        Some(PromptSave::Saved(row, prompt)) => outbound.reply(&DaemonMessage::RoleDetail {
+            role: wire_role(&row),
+            prompt: prompt.into_detail(),
+        }),
+        Some(PromptSave::Roles(err)) => {
+            outbound.reply(&error_msg("invalid_state", &err.to_string()));
+        }
+        Some(PromptSave::NoRow) => {
+            outbound.reply(&error_msg("invalid_argument", "there is no such role"));
+        }
+        Some(PromptSave::Invalid) => outbound.reply(&error_msg(
+            "invalid_argument",
+            "the prompt is empty, too large or holds a forbidden character",
+        )),
+        Some(PromptSave::Io(io_err)) => {
+            tracing::warn!(error = %io_err, "role prompt save failed");
+            outbound.reply(&internal_msg());
+        }
+        None => {
+            tracing::warn!("role prompt save could not run");
+            outbound.reply(&internal_msg());
+        }
     }
 }
 

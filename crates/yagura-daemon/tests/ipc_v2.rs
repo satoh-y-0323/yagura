@@ -273,6 +273,7 @@ fn daemon_message_kind(msg: &DaemonMessage) -> String {
         DaemonMessage::PlanList { .. } => "PlanList".to_string(),
         DaemonMessage::PlanDeleted { .. } => "PlanDeleted".to_string(),
         DaemonMessage::RoleList { .. } => "RoleList".to_string(),
+        DaemonMessage::RoleDetail { .. } => "RoleDetail".to_string(),
         DaemonMessage::TaskWindowOpened { .. } => "TaskWindowOpened".to_string(),
         DaemonMessage::PlanChanged { .. } => "PlanChanged".to_string(),
         DaemonMessage::ReportSent { .. } => "ReportSent".to_string(),

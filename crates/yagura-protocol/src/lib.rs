@@ -768,6 +768,31 @@ pub fn is_valid_token(value: &str) -> bool {
         .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
 }
 
+/// Whether `name` opens a device instead of a file on Windows: the stem
+/// (everything before the first `.`) is `CON`, `PRN`, `AUX`, `NUL`, or `COM`
+/// / `LPT` followed by one digit, compared without regard to ASCII case. An
+/// extension does not help (`con.md` is still the console), so a name that
+/// becomes a file name in a config directory must pass this too.
+///
+/// The digit `0` is reserved as well as `1`-`9`: refusing `COM0` and `LPT0`
+/// is the safe side whether or not the platform documentation lists them.
+///
+/// This is the one implementation of the rule: role names, detection names
+/// and the daemon's config-directory file names all call it rather than
+/// restating it.
+#[must_use]
+pub fn is_reserved_device_name(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or(name);
+    let lower = stem.to_ascii_lowercase();
+    if matches!(lower.as_str(), "con" | "prn" | "aux" | "nul") {
+        return true;
+    }
+    let bytes = lower.as_bytes();
+    bytes.len() == 4
+        && (lower.starts_with("com") || lower.starts_with("lpt"))
+        && bytes[3].is_ascii_digit()
+}
+
 /// Validates that a source name conforms to the allowed character set and length.
 ///
 /// A valid source must:
@@ -1540,6 +1565,11 @@ pub fn validate_handoff_text(value: &str, max_bytes: usize) -> Result<(), Handof
 /// [`MAX_FRAME_BODY_LEN`].
 pub const TASK_INSTRUCTION_MAX_BYTES: usize = 16 * 1024;
 
+/// The most bytes one role's prompt file may hold, measured on its UTF-8
+/// text after [`normalize_to_lf`] and after a leading byte-order mark is
+/// removed.
+pub const ROLE_PROMPT_MAX_BYTES: usize = 16 * 1024;
+
 /// Why a plan task's `instruction` was rejected.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum TaskInstructionError {
@@ -1677,6 +1707,14 @@ pub fn validate_multiline_text(value: &str, max_bytes: usize) -> Result<(), Mult
         Some((at, ch)) => Err(MultilineTextError::ForbiddenChar { at, ch }),
         None => Ok(()),
     }
+}
+
+/// Rewrites CRLF and a lone CR to LF. [`validate_multiline_text`] forbids a
+/// bare `\r`, so text written on Windows must be normalized first rather than
+/// refused for its line endings alone.
+#[must_use]
+pub fn normalize_to_lf(text: &str) -> String {
+    text.replace("\r\n", "\n").replace('\r', "\n")
 }
 
 /// Same set as [`is_forbidden_label_char`], except `\n` and `\r`: a
@@ -2315,7 +2353,8 @@ pub enum ProfileCapability {
     Effort,
     /// Launching the CLI with a first prompt.
     LaunchPrompt,
-    /// Launching the CLI with the room's introduction.
+    /// Launching the CLI with the room's introduction and the note naming
+    /// the window's role.
     LaunchContext,
     /// A capability this build does not know.
     #[serde(other)]
@@ -3412,6 +3451,33 @@ pub enum ClientMessage {
         /// so a frame written before the field existed decodes.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         default_role: Option<String>,
+        /// Prompt files that follow a renamed row: each pair says the prompt
+        /// that belonged to `from` before this save belongs to `to` after
+        /// it. Omitted from the wire when empty, so an older daemon still
+        /// reads the frame.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        carry_prompts: Vec<PromptCarry>,
+    },
+    /// Reads one role's row and prompt; answered with
+    /// [`DaemonMessage::RoleDetail`].
+    ///
+    /// A named read is for any identified connection; an unnamed one reads
+    /// the role of the calling window and is for a window only.
+    GetRole {
+        /// The role to read. `None` is the calling window's own role.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+    },
+    /// Writes or deletes one role's prompt file; answered with
+    /// [`DaemonMessage::RoleDetail`] holding the state after the write.
+    /// Approver only.
+    SaveRolePrompt {
+        /// The role whose prompt to write. It must be a row of the table.
+        name: String,
+        /// The prompt text. `None` deletes the prompt file. Defaulted so a
+        /// frame with the key left out reads as a delete.
+        #[serde(default)]
+        text: Option<String>,
     },
     /// Sets the user's assignment override for one task; answered with
     /// [`DaemonMessage::PlanDetail`].
@@ -4186,12 +4252,21 @@ pub enum DaemonMessage {
     /// Response to [`ClientMessage::ListRoles`] and
     /// [`ClientMessage::SaveRoles`]: the table as stored.
     RoleList {
-        /// Every row of the role-to-assignment table.
-        roles: Vec<RoleEntry>,
+        /// Every row of the role-to-assignment table, each with the state of
+        /// its prompt file.
+        roles: Vec<RoleListEntry>,
         /// Mirrors [`ClientMessage::SaveRoles::default_role`]: the table as
         /// stored.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         default_role: Option<String>,
+    },
+    /// Response to [`ClientMessage::GetRole`] and
+    /// [`ClientMessage::SaveRolePrompt`]: one row and its prompt. Not a push.
+    RoleDetail {
+        /// The role's row.
+        role: RoleEntry,
+        /// The state of the role's prompt file, with its text when readable.
+        prompt: RolePromptDetail,
     },
     /// Response to [`ClientMessage::OpenTaskWindow`].
     TaskWindowOpened {
@@ -4452,6 +4527,7 @@ impl DaemonMessage {
             | Self::PlanList { .. }
             | Self::PlanDeleted { .. }
             | Self::RoleList { .. }
+            | Self::RoleDetail { .. }
             | Self::TaskWindowOpened { .. }
             | Self::ReportSent { .. }
             | Self::Reports { .. }
@@ -5275,6 +5351,93 @@ pub struct RoleEntry {
     pub effort: Option<String>,
 }
 
+/// Why a role's prompt file could not be read.
+///
+/// Carries no text of the file and no value from it: the reason is all a
+/// reader of the wire learns about an unreadable file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RolePromptUnreadableReason {
+    /// The file could not be opened or read (including a directory in its
+    /// place).
+    Io,
+    /// The file is larger than the daemon reads, or its text exceeds
+    /// [`ROLE_PROMPT_MAX_BYTES`] after normalization.
+    TooLarge,
+    /// The file is not valid UTF-8.
+    NotUtf8,
+    /// The file holds no text once a byte-order mark is removed.
+    Empty,
+    /// The text holds a character [`validate_multiline_text`] forbids.
+    ForbiddenChar,
+}
+
+/// The state of one role's prompt file as [`DaemonMessage::RoleDetail`]
+/// reports it, tagged by `state`.
+///
+/// Carries no catch-all variant: an unknown state fails to decode rather than
+/// turning into a guessed one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum RolePromptDetail {
+    /// The role has no prompt file.
+    Absent,
+    /// The prompt file was read.
+    Present {
+        /// The text, normalized to LF with any byte-order mark removed.
+        text: String,
+    },
+    /// The prompt file exists but could not be read.
+    Unreadable {
+        /// Why.
+        reason: RolePromptUnreadableReason,
+    },
+}
+
+/// The state of one role's prompt file as a [`DaemonMessage::RoleList`] row
+/// reports it, without the text. Tagged by `state`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum RolePromptSummary {
+    /// The role has no prompt file.
+    Absent,
+    /// The prompt file was read.
+    Present {
+        /// The text's length in UTF-8 bytes, measured the way
+        /// [`ROLE_PROMPT_MAX_BYTES`] is.
+        bytes: u64,
+    },
+    /// The prompt file exists but could not be read.
+    Unreadable {
+        /// Why.
+        reason: RolePromptUnreadableReason,
+    },
+}
+
+/// One row of [`DaemonMessage::RoleList`]: a [`RoleEntry`] and the state of
+/// its prompt file.
+///
+/// On the wire the row is flat: the four keys of [`RoleEntry`] (`model` and
+/// `effort` present as `null` when unset) with `prompt` beside them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RoleListEntry {
+    /// The row itself.
+    #[serde(flatten)]
+    pub role: RoleEntry,
+    /// The state of the row's prompt file.
+    pub prompt: RolePromptSummary,
+}
+
+/// One renamed row's prompt following it, as [`ClientMessage::SaveRoles`]
+/// carries it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PromptCarry {
+    /// The row's name before the save.
+    pub from: String,
+    /// The row's name after the save.
+    pub to: String,
+}
+
 /// One message in a chat room, as returned by
 /// [`ClientMessage::ReadChat`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -5587,6 +5750,8 @@ const CLIENT_MESSAGE_TYPES: &[&str] = &[
     "delete_plan",
     "list_roles",
     "save_roles",
+    "get_role",
+    "save_role_prompt",
     "set_task_assignment",
     "clear_task_assignment",
     "set_plan_owner",
@@ -5658,6 +5823,7 @@ const DAEMON_MESSAGE_TYPES: &[&str] = &[
     "plan_list",
     "plan_deleted",
     "role_list",
+    "role_detail",
     "task_window_opened",
     "plan_changed",
     "report_sent",

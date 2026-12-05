@@ -501,6 +501,22 @@ fn is_valid_detection_name_rejects_uppercase() {
 }
 
 #[test]
+fn is_valid_detection_name_rejects_a_windows_device_name_and_keeps_a_near_name() {
+    for name in ["con", "prn", "aux", "nul", "com1", "com9", "lpt1", "lpt9"] {
+        assert!(
+            !is_valid_detection_name(name),
+            "{name} would open a device instead of <detection_dir>/{name}.toml"
+        );
+    }
+    for name in ["console", "con1", "nul-x", "com10", "lpt10", "auxiliary"] {
+        assert!(
+            is_valid_detection_name(name),
+            "{name} only resembles a device name and must stay valid"
+        );
+    }
+}
+
+#[test]
 fn is_valid_detection_name_rejects_forward_slash() {
     assert!(!is_valid_detection_name("foo/bar"));
 }

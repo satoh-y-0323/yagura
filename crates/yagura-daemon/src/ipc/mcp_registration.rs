@@ -159,9 +159,9 @@ pub(super) async fn handle_list_mcp_registrations(
 /// in the profile list's own order.
 ///
 /// The profile listing itself is read through
-/// [`load_role_and_profile_state_blocking`] -- the one function daemon
-/// `src/**` may call `profile::list_profiles` from
-/// (`disallowed-methods` in `clippy.toml`) -- admitted by `role_and_profile_reads`; the
+/// [`load_role_and_profile_state_blocking`], which reaches `profile::list_profiles`
+/// only through `RoleFiles` (`disallowed-methods` in `clippy.toml`) under
+/// `role_and_profile_reads`; the
 /// per-row read that follows (each row's own `[mcp_registration]` table) is a
 /// second, unrelated pass of blocking file reads and runs on its own
 /// blocking thread.

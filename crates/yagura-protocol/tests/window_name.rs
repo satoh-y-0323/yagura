@@ -597,3 +597,64 @@ fn an_external_ticket_reference_is_accepted_whatever_it_looks_like_while_it_show
         );
     }
 }
+
+// =============================================================================
+// Windows device names: the one rule role names, detection names and the file
+// names the daemon writes into a config directory all share.
+// =============================================================================
+
+/// `CON`, `PRN`, `AUX`, `NUL`, `COM1`-`COM9` and `LPT1`-`LPT9`, lowercase.
+fn device_names() -> Vec<String> {
+    let mut names: Vec<String> = ["con", "prn", "aux", "nul"]
+        .iter()
+        .map(|name| (*name).to_string())
+        .collect();
+    for digit in 1..=9 {
+        names.push(format!("com{digit}"));
+        names.push(format!("lpt{digit}"));
+    }
+    names
+}
+
+#[test]
+fn every_windows_device_name_is_reserved_and_a_name_near_one_is_not() {
+    for name in device_names() {
+        assert!(
+            yagura_protocol::is_reserved_device_name(&name),
+            "{name} names a device on Windows and must be reserved"
+        );
+    }
+    for name in [
+        "con1",
+        "console",
+        "nul-x",
+        "com10",
+        "lpt10",
+        "comx",
+        "auxiliary",
+        "com",
+        "lpt",
+    ] {
+        assert!(
+            !yagura_protocol::is_reserved_device_name(name),
+            "{name} is not a device name and must stay usable"
+        );
+    }
+}
+
+#[test]
+fn a_device_name_stays_reserved_in_capitals_and_with_an_extension() {
+    for name in device_names() {
+        for spelled in [
+            name.to_uppercase(),
+            format!("{name}.md"),
+            format!("{name}.toml"),
+            format!("{}.txt", name.to_uppercase()),
+        ] {
+            assert!(
+                yagura_protocol::is_reserved_device_name(&spelled),
+                "{spelled} still opens a device on Windows and must be reserved"
+            );
+        }
+    }
+}

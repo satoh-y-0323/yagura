@@ -24,6 +24,7 @@ use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
 use crate::control::{NotApprover, RequestOrigin, require_approver};
 use crate::plan_store::{PlanReview, PlanStore};
 use crate::pty::lock_recover;
+use crate::store::StoreError;
 use crate::window::{WindowLiveness, WindowRegistry};
 
 /// Which kind of plan-changing request an [`issue_change`] call is judging.
@@ -577,11 +578,57 @@ pub enum TaskBinding {
     PlanNotFound,
 }
 
+/// What [`read_task_binding`] found for one task and one window, with a failed
+/// read kept apart from every other answer.
+#[derive(Debug)]
+pub enum TaskBindingRead {
+    /// The task exists and is bound to the window; `role` is the task's role.
+    Bound {
+        /// The role the plan names for the task, if any.
+        role: Option<String>,
+    },
+    /// The plan exists, but the task is gone, unbound, or bound to another
+    /// window.
+    NotBound,
+    /// The plan no longer exists.
+    PlanNotFound,
+    /// The plan could not be read.
+    ReadFailed(StoreError),
+}
+
 /// Whether `plan_id`'s task `task_id` is bound to `window_id` right now, read
-/// fresh from `store`. The one place this judgement lives:
-/// [`issue_report`] grants on it, and the daemon's lock-free parent lookup
-/// reads it before trusting [`resolve_owner_parent`]. [`issue_notice`] grants
-/// on it too.
+/// fresh from `store`, without folding a failed read into another answer. The
+/// one place this judgement lives: [`check_task_binding`] folds it for the
+/// grants, and a caller resolving a window's role reads it directly because
+/// it must not take a failed read for "no role".
+#[must_use]
+pub fn read_task_binding(
+    store: &PlanStore,
+    plan_id: &str,
+    task_id: &str,
+    window_id: &str,
+) -> TaskBindingRead {
+    let detail = match store.get_plan(plan_id) {
+        Ok(Some(detail)) => detail,
+        Ok(None) => return TaskBindingRead::PlanNotFound,
+        Err(err) => return TaskBindingRead::ReadFailed(err),
+    };
+    match detail
+        .tasks
+        .into_iter()
+        .find(|task| task.task_id == task_id)
+        .filter(|task| task.window_id.as_deref() == Some(window_id))
+    {
+        Some(task) => TaskBindingRead::Bound { role: task.role },
+        None => TaskBindingRead::NotBound,
+    }
+}
+
+/// Whether `plan_id`'s task `task_id` is bound to `window_id` right now, read
+/// fresh from `store`. [`issue_report`] grants on it, and the daemon's
+/// lock-free parent lookup reads it before trusting
+/// [`resolve_owner_parent`]. [`issue_notice`] grants on it too. A read failure
+/// folds into [`TaskBinding::NotBound`]; [`read_task_binding`] keeps it apart.
 #[must_use]
 pub fn check_task_binding(
     store: &PlanStore,
@@ -589,22 +636,12 @@ pub fn check_task_binding(
     task_id: &str,
     window_id: &str,
 ) -> TaskBinding {
-    let detail = match store.get_plan(plan_id) {
-        Ok(Some(detail)) => detail,
-        Ok(None) => return TaskBinding::PlanNotFound,
+    match read_task_binding(store, plan_id, task_id, window_id) {
+        TaskBindingRead::Bound { .. } => TaskBinding::Bound,
+        TaskBindingRead::PlanNotFound => TaskBinding::PlanNotFound,
         // A read failure must neither license a report nor look like a
         // deleted plan, whose lock-table entry the caller would then drop.
-        Err(_) => return TaskBinding::NotBound,
-    };
-    let bound = detail
-        .tasks
-        .into_iter()
-        .find(|task| task.task_id == task_id)
-        .is_some_and(|task| task.window_id.as_deref() == Some(window_id));
-    if bound {
-        TaskBinding::Bound
-    } else {
-        TaskBinding::NotBound
+        TaskBindingRead::NotBound | TaskBindingRead::ReadFailed(_) => TaskBinding::NotBound,
     }
 }
 

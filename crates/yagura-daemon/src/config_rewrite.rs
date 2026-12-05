@@ -57,10 +57,10 @@ pub(crate) fn absolute_path(path: &Path) -> std::io::Result<PathBuf> {
     std::path::absolute(path)
 }
 
-/// Atomically replaces `path` with `content`, the directory split the same
-/// way the roles file's save splits it. `path` is resolved with
-/// [`absolute_path`] first, so a relative path never yields an empty parent
-/// directory to harden.
+/// Atomically replaces `path` with `content`. This is the one place a config
+/// file's path is split into the directory holding it (hardened) and that
+/// directory's parent (the boundary). `path` is resolved with [`absolute_path`]
+/// first, so a relative path never yields an empty parent directory to harden.
 pub(crate) fn replace_file(kind: &str, path: &Path, content: &str) -> Result<(), RewriteError> {
     let path = absolute_path(path).map_err(RewriteError::Io)?;
     let leaf_dir = path.parent().ok_or(RewriteError::RewriteFailed)?;

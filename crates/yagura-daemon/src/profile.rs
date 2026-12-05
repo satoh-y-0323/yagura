@@ -1978,10 +1978,10 @@ fn known_placeholders(kind: TableKind) -> &'static [&'static str] {
 /// inside the directory on every platform. Only ASCII letters, digits, `.`,
 /// `_` and `-`, so no path separator can appear; no leading `.` (no hidden
 /// file, no `.` / `..`), no trailing `.` (Windows strips it), no `..`
-/// anywhere, and no Windows reserved device name as its stem.
+/// anywhere, and no Windows reserved device name as its stem
+/// ([`yagura_protocol::is_reserved_device_name`]).
 #[must_use]
 pub fn is_config_dir_file_name(name: &str) -> bool {
-    const RESERVED: &[&str] = &["con", "prn", "aux", "nul"];
     if name.is_empty()
         || name.len() > 255
         || name.starts_with('.')
@@ -1993,11 +1993,7 @@ pub fn is_config_dir_file_name(name: &str) -> bool {
     {
         return false;
     }
-    let stem = name.split('.').next().unwrap_or(name).to_ascii_lowercase();
-    let numbered_device = (stem.starts_with("com") || stem.starts_with("lpt"))
-        && stem.len() == 4
-        && stem.as_bytes()[3].is_ascii_digit();
-    !(RESERVED.contains(&stem.as_str()) || numbered_device)
+    !yagura_protocol::is_reserved_device_name(name)
 }
 
 /// Validates one `[mcp]` / `[hooks]` table into its spec (`None` in, `None`

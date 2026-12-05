@@ -5,7 +5,9 @@
 //! plans, tasks and the role-to-assignment table, plus the shared payload
 //! types they nest (`PlanTaskSpec`, `TaskAssignment`, `AssignmentSource`,
 //! `ResolvedAssignment`, `PlanTaskInfo`, `PlanInfo`, `PlanSummary`,
-//! `RoleEntry`).
+//! `RoleEntry`), and the role-prompt additions: `get_role` / `save_role_prompt`
+//! / `role_detail`, the prompt state a role-list row carries, and
+//! `SaveRoles.carry_prompts`.
 //!
 //! Four properties are measured (the revision each message requires is measured
 //! in `required_revision.rs`):
@@ -17,11 +19,12 @@
 //!   the value `null` when absent, rather than omitting the key
 //! - every new wire tag is present in the decoder's own tag tables
 
+use serde_json::json;
 use yagura_protocol::{
     AssignmentSource, ClientMessage, DaemonMessage, PlanInfo, PlanSummary, PlanTaskInfo,
-    PlanTaskSpec, ResolvedAssignment, RoleEntry, TaskAssignment, client_message_wire_tags,
-    daemon_message_wire_tags, decode_client_message, decode_daemon_message, encode_client_message,
-    encode_daemon_message,
+    PlanTaskSpec, PromptCarry, ResolvedAssignment, RoleEntry, RoleListEntry, RolePromptSummary,
+    TaskAssignment, client_message_wire_tags, daemon_message_wire_tags, decode_client_message,
+    decode_daemon_message, encode_client_message, encode_daemon_message,
 };
 
 fn as_json(value: &impl serde::Serialize) -> serde_json::Value {
@@ -123,6 +126,13 @@ fn sample_role_entry() -> RoleEntry {
         profile: "claude-code".to_string(),
         model: Some("opus".to_string()),
         effort: Some("high".to_string()),
+    }
+}
+
+fn sample_role_list_entry() -> RoleListEntry {
+    RoleListEntry {
+        role: sample_role_entry(),
+        prompt: RolePromptSummary::Absent,
     }
 }
 
@@ -285,6 +295,7 @@ fn client_message_save_roles_round_trips() {
         roles: vec![sample_role_entry()],
         // Same note as `PlanTaskInfo::review_mark` above.
         default_role: None,
+        carry_prompts: Vec::new(),
     };
     let value = as_json(&decoded);
     assert_wire_tag(&value, "save_roles");
@@ -292,6 +303,125 @@ fn client_message_save_roles_round_trips() {
     assert_eq!(
         decode_client_message(&encoded).expect("save_roles must round trip"),
         decoded
+    );
+}
+
+#[test]
+fn save_roles_carries_each_renamed_prompt_as_a_from_and_to_pair() {
+    let decoded = ClientMessage::SaveRoles {
+        roles: vec![sample_role_entry()],
+        default_role: None,
+        carry_prompts: vec![
+            PromptCarry {
+                from: "tester".to_string(),
+                to: "checker".to_string(),
+            },
+            PromptCarry {
+                from: "impl".to_string(),
+                to: "builder".to_string(),
+            },
+        ],
+    };
+    let value = as_json(&decoded);
+    assert_eq!(
+        value.get("carry_prompts"),
+        Some(&json!([
+            { "from": "tester", "to": "checker" },
+            { "from": "impl", "to": "builder" },
+        ])),
+        "each carry must be a from/to pair, got: {value}"
+    );
+    assert_eq!(
+        decode_client_message(&encode_client_message(&decoded))
+            .expect("save_roles with carry_prompts must round trip"),
+        decoded
+    );
+}
+
+#[test]
+fn save_roles_without_carries_sends_no_key_and_a_frame_without_the_key_reads_as_none() {
+    let none = ClientMessage::SaveRoles {
+        roles: vec![],
+        default_role: None,
+        carry_prompts: Vec::new(),
+    };
+    let value = as_json(&none);
+    let object = value
+        .as_object()
+        .expect("save_roles must serialize as an object");
+    assert!(
+        !object.contains_key("carry_prompts"),
+        "an empty carry list must omit the key so an older daemon still reads the frame: {value}"
+    );
+
+    let decoded = decode_client_message(br#"{"type":"save_roles","roles":[]}"#)
+        .expect("a save_roles frame without carry_prompts must still decode");
+    assert_eq!(
+        decoded, none,
+        "an omitted carry_prompts must decode to an empty list"
+    );
+}
+
+#[test]
+fn client_message_get_role_round_trips_and_the_name_may_be_omitted() {
+    let named = ClientMessage::GetRole {
+        name: Some("tester".to_string()),
+    };
+    let value = as_json(&named);
+    assert_eq!(value, json!({ "type": "get_role", "name": "tester" }));
+    assert_eq!(
+        decode_client_message(&encode_client_message(&named)).expect("get_role must round trip"),
+        named
+    );
+
+    let unnamed = ClientMessage::GetRole { name: None };
+    assert_eq!(
+        decode_client_message(&encode_client_message(&unnamed))
+            .expect("get_role without a name must round trip"),
+        unnamed
+    );
+    assert_eq!(
+        decode_client_message(br#"{"type":"get_role"}"#)
+            .expect("get_role without a name key must decode"),
+        unnamed,
+        "an omitted name must decode to None: the calling window's own role"
+    );
+}
+
+#[test]
+fn client_message_save_role_prompt_round_trips_with_and_without_text() {
+    let write = ClientMessage::SaveRolePrompt {
+        name: "tester".to_string(),
+        text: Some("Run the gates.\nReport the numbers.".to_string()),
+    };
+    assert_eq!(
+        as_json(&write),
+        json!({
+            "type": "save_role_prompt",
+            "name": "tester",
+            "text": "Run the gates.\nReport the numbers.",
+        })
+    );
+    assert_eq!(
+        decode_client_message(&encode_client_message(&write))
+            .expect("save_role_prompt with text must round trip"),
+        write
+    );
+
+    let remove = ClientMessage::SaveRolePrompt {
+        name: "tester".to_string(),
+        text: None,
+    };
+    assert_eq!(
+        decode_client_message(&encode_client_message(&remove))
+            .expect("save_role_prompt without text must round trip"),
+        remove,
+        "a None text is the request to delete the prompt file"
+    );
+    assert_eq!(
+        decode_client_message(br#"{"type":"save_role_prompt","name":"tester","text":null}"#)
+            .expect("an explicit null text must decode"),
+        remove
     );
 }
 
@@ -443,7 +573,7 @@ fn daemon_message_plan_deleted_round_trips() {
 #[test]
 fn daemon_message_role_list_round_trips() {
     let decoded = DaemonMessage::RoleList {
-        roles: vec![sample_role_entry()],
+        roles: vec![sample_role_list_entry()],
         // Same note as `PlanTaskInfo::review_mark` above.
         default_role: None,
     };
@@ -452,6 +582,113 @@ fn daemon_message_role_list_round_trips() {
     let encoded = encode_daemon_message(&decoded);
     assert_eq!(
         decode_daemon_message(&encoded).expect("role_list must round trip"),
+        decoded
+    );
+}
+
+/// A `role_detail` frame, written as the wire has it for one prompt state.
+fn role_detail_frame(prompt: serde_json::Value) -> serde_json::Value {
+    json!({
+        "type": "role_detail",
+        "role": {
+            "name": "tester",
+            "profile": "claude-code",
+            "model": "opus",
+            "effort": null,
+        },
+        "prompt": prompt,
+    })
+}
+
+#[test]
+fn role_detail_carries_each_prompt_state_in_its_wire_shape() {
+    for prompt in [
+        json!({ "state": "absent" }),
+        json!({ "state": "present", "text": "Run the gates.\nReport the numbers." }),
+        json!({ "state": "unreadable", "reason": "too_large" }),
+    ] {
+        let frame = role_detail_frame(prompt);
+        let decoded = decode_daemon_message(frame.to_string().as_bytes())
+            .unwrap_or_else(|err| panic!("{frame} must decode: {err}"));
+        assert!(
+            matches!(decoded, DaemonMessage::RoleDetail { .. }),
+            "{frame} must decode to role_detail, got {decoded:?}"
+        );
+        assert_eq!(
+            as_json(&decoded),
+            frame,
+            "role_detail must write back exactly the shape it was read from"
+        );
+        assert_eq!(
+            decode_daemon_message(&encode_daemon_message(&decoded)).expect("must round trip"),
+            decoded
+        );
+    }
+}
+
+#[test]
+fn an_unreadable_prompt_names_one_of_exactly_five_reasons() {
+    for reason in ["io", "too_large", "not_utf8", "empty", "forbidden_char"] {
+        let frame = role_detail_frame(json!({ "state": "unreadable", "reason": reason }));
+        let decoded = decode_daemon_message(frame.to_string().as_bytes())
+            .unwrap_or_else(|err| panic!("reason {reason} must decode: {err}"));
+        assert_eq!(
+            as_json(&decoded),
+            frame,
+            "reason {reason} must keep its spelling"
+        );
+    }
+    for bad in [
+        json!({ "state": "unreadable", "reason": "not_a_reason" }),
+        json!({ "state": "unreadable" }),
+        json!({ "state": "somewhere_else" }),
+        json!({ "state": "present" }),
+    ] {
+        let frame = role_detail_frame(bad);
+        assert!(
+            decode_daemon_message(frame.to_string().as_bytes()).is_err(),
+            "{frame} must be refused rather than read as some other state"
+        );
+    }
+}
+
+#[test]
+fn a_role_list_row_is_the_four_role_keys_and_the_prompt_state_side_by_side() {
+    let frame = json!({
+        "type": "role_list",
+        "roles": [
+            {
+                "name": "tester",
+                "profile": "claude-code",
+                "model": null,
+                "effort": null,
+                "prompt": { "state": "absent" },
+            },
+            {
+                "name": "impl",
+                "profile": "codex-cli",
+                "model": "fast",
+                "effort": "high",
+                "prompt": { "state": "present", "bytes": 1843 },
+            },
+            {
+                "name": "review",
+                "profile": "claude-code",
+                "model": null,
+                "effort": null,
+                "prompt": { "state": "unreadable", "reason": "not_utf8" },
+            },
+        ],
+    });
+    let decoded = decode_daemon_message(frame.to_string().as_bytes())
+        .expect("a flat role_list row must decode");
+    assert_eq!(
+        as_json(&decoded),
+        frame,
+        "the row must write back flat, model and effort present as null, prompt beside them"
+    );
+    assert_eq!(
+        decode_daemon_message(&encode_daemon_message(&decoded)).expect("must round trip"),
         decoded
     );
 }
@@ -713,6 +950,8 @@ fn new_client_message_tags_are_present_in_the_client_wire_tag_table() {
         "delete_plan",
         "list_roles",
         "save_roles",
+        "get_role",
+        "save_role_prompt",
         "set_task_assignment",
         "clear_task_assignment",
         "set_plan_owner",
@@ -733,6 +972,7 @@ fn new_daemon_message_tags_are_present_in_the_daemon_wire_tag_table() {
         "plan_list",
         "plan_deleted",
         "role_list",
+        "role_detail",
         "task_window_opened",
         "plan_changed",
     ] {

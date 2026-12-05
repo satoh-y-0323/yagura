@@ -14,10 +14,12 @@ use serde_json::{Value, json};
 
 use super::DaemonTransport;
 use super::tools::{
-    ToolError, map_daemon_error, map_transport_error, normalize_to_lf, require_non_empty,
-    require_present, to_json, unexpected_response,
+    ToolError, map_daemon_error, map_transport_error, require_non_empty, require_present, to_json,
+    unexpected_response,
 };
-use yagura_protocol::{ClientMessage, DaemonMessage, PlanTaskSpec};
+use yagura_protocol::{
+    ClientMessage, DaemonMessage, PlanTaskSpec, RolePromptDetail, normalize_to_lf,
+};
 
 /// Rejects a missing `tasks` argument. A present, empty list is a plan the
 /// daemon itself refuses (`invalid_argument`), not a locally missing
@@ -222,6 +224,48 @@ pub async fn list_roles<T: DaemonTransport>(transport: &T) -> Result<Value, Tool
             let mut reply = json!({ "roles": roles_json });
             if let (Some(default_role), Some(object)) = (default_role, reply.as_object_mut()) {
                 object.insert("default_role".to_string(), Value::String(default_role));
+            }
+            Ok(reply)
+        }
+        DaemonMessage::Error { code, message, .. } => Err(map_daemon_error(&code, message)),
+        other => Err(unexpected_response(&other)),
+    }
+}
+
+/// Arguments for the `get_role` tool.
+#[derive(Debug, Clone, Deserialize)]
+pub struct GetRoleArgs {
+    /// The role to read. Omitted reads the calling window's own role.
+    pub name: Option<String>,
+}
+
+/// `get_role`: `name` is forwarded as given (omitted reads the calling
+/// window's role). The reply is the row and its prompt text; a prompt file
+/// the daemon could not read is `invalid_state`, naming only why.
+pub async fn get_role<T: DaemonTransport>(
+    transport: &T,
+    args: GetRoleArgs,
+) -> Result<Value, ToolError> {
+    let response = transport
+        .round_trip(ClientMessage::GetRole { name: args.name })
+        .await
+        .map_err(map_transport_error)?;
+    match response {
+        DaemonMessage::RoleDetail { role, prompt } => {
+            let prompt = match prompt {
+                RolePromptDetail::Absent => Value::Null,
+                RolePromptDetail::Present { text } => Value::String(text),
+                RolePromptDetail::Unreadable { reason } => {
+                    return Err(ToolError::InvalidState(format!(
+                        "the role's prompt file could not be read: {}",
+                        to_json(reason)?.as_str().unwrap_or("unknown")
+                    )));
+                }
+            };
+            let mut reply = to_json(role)?;
+            if let Some(object) = reply.as_object_mut() {
+                object.retain(|_, value| !value.is_null());
+                object.insert("prompt".to_string(), prompt);
             }
             Ok(reply)
         }

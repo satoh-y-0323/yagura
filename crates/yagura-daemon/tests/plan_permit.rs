@@ -631,3 +631,147 @@ async fn a_change_permit_moved_into_spawn_blocking_still_licenses_a_store_write(
         "the write issued through the moved permit must actually have landed"
     );
 }
+
+// The binding judgement `check_task_binding` folds into three answers is also readable
+// without the fold: the bound task's role, no binding, no plan, and a plan that could not
+// be read each stay apart, so a caller resolving a window's role never takes a read failure
+// for "no role".
+
+fn two_task_plan_with_one_role() -> ValidatedPlan {
+    let task = |task_id: &str, role: Option<&str>| TaskSpec {
+        task_id: task_id.to_string(),
+        title: "do the thing".to_string(),
+        role: role.map(str::to_string),
+        profile: Some("codex-cli".to_string()),
+        model: None,
+        effort: None,
+        depends_on: Vec::new(),
+        writes: vec![format!("{task_id}.txt")],
+        instruction: None,
+    };
+    let spec = PlanSpec {
+        title: "binding read fixture plan".to_string(),
+        tasks: vec![task("t1", Some("tester")), task("t2", None)],
+        ticket_ref: None,
+    };
+    validate_plan(&spec, |_| true).expect("a two-task plan with no cycles must validate")
+}
+
+/// What one reading of a task's binding found, as a comparable string.
+fn binding_read_kind(read: &plan_permit::TaskBindingRead) -> String {
+    match read {
+        plan_permit::TaskBindingRead::Bound { role } => {
+            format!("bound:{}", role.as_deref().unwrap_or("-"))
+        }
+        plan_permit::TaskBindingRead::NotBound => "not_bound".to_string(),
+        plan_permit::TaskBindingRead::PlanNotFound => "plan_not_found".to_string(),
+        plan_permit::TaskBindingRead::ReadFailed(_) => "read_failed".to_string(),
+    }
+}
+
+#[tokio::test]
+// Takes the plan table away with raw SQL, which only tests may do.
+#[allow(clippy::disallowed_methods)]
+async fn the_binding_read_keeps_a_failed_read_apart_while_check_task_binding_folds_it_as_before() {
+    let path = db_path("plan-permit-binding-read");
+    let mut store = PlanStore::open(&path).expect("PlanStore::open must succeed");
+    let registry = WindowRegistry::new(bins::default_config_with_holder());
+    let owner = open_window(&registry).await;
+    let create_permit = plan_permit::issue_create(&RequestOrigin::Window(owner.clone()), &registry)
+        .expect("a freshly opened window must be able to create a plan");
+    let plan_id = store
+        .create_plan(&create_permit, &two_task_plan_with_one_role(), None)
+        .expect("create_plan must succeed for a valid two-task plan");
+
+    let bound_window = open_window(&registry).await;
+    let other_window = open_window(&registry).await;
+    let table = LockTable::new();
+    for (task_id, window) in [("t1", &bound_window), ("t2", &other_window)] {
+        let guard = table.lock(&plan_id).await;
+        let permit = plan_permit::issue_change(
+            &RequestOrigin::Window(owner.clone()),
+            ChangeKind::OpenTaskWindow,
+            guard,
+            &store,
+            &registry,
+        )
+        .expect("the owner must be able to bind a task window");
+        store
+            .set_task_window(&permit, task_id, window)
+            .expect("set_task_window must succeed for the plan's own task");
+    }
+
+    // (plan, task, window) -> what the read finds, and what check_task_binding says of it.
+    let cases = [
+        (
+            plan_id.as_str(),
+            "t1",
+            bound_window.as_str(),
+            "bound:tester",
+            plan_permit::TaskBinding::Bound,
+        ),
+        (
+            plan_id.as_str(),
+            "t2",
+            other_window.as_str(),
+            "bound:-",
+            plan_permit::TaskBinding::Bound,
+        ),
+        (
+            plan_id.as_str(),
+            "t1",
+            other_window.as_str(),
+            "not_bound",
+            plan_permit::TaskBinding::NotBound,
+        ),
+        (
+            plan_id.as_str(),
+            "no-such-task",
+            bound_window.as_str(),
+            "not_bound",
+            plan_permit::TaskBinding::NotBound,
+        ),
+        (
+            "p-no-such-plan",
+            "t1",
+            bound_window.as_str(),
+            "plan_not_found",
+            plan_permit::TaskBinding::PlanNotFound,
+        ),
+    ];
+    for (plan, task, window, kind, folded) in cases {
+        let read = plan_permit::read_task_binding(&store, plan, task, window);
+        assert_eq!(
+            binding_read_kind(&read),
+            kind,
+            "plan {plan} task {task} window {window}"
+        );
+        assert_eq!(
+            plan_permit::check_task_binding(&store, plan, task, window),
+            folded,
+            "plan {plan} task {task} window {window}"
+        );
+    }
+
+    // Break the plan tables behind the open store so reading the plan fails.
+    rusqlite::Connection::open(&path)
+        .expect("open a second connection to the plan store")
+        .execute_batch("ALTER TABLE plan_task RENAME TO plan_task_induced_gone;")
+        .expect("rename the task table away");
+    assert!(
+        store.get_plan(&plan_id).is_err(),
+        "precondition: with the task table gone the plan cannot be read"
+    );
+
+    let read = plan_permit::read_task_binding(&store, &plan_id, "t1", &bound_window);
+    assert_eq!(
+        binding_read_kind(&read),
+        "read_failed",
+        "an unreadable plan must not look like an unbound task or a missing plan"
+    );
+    assert_eq!(
+        plan_permit::check_task_binding(&store, &plan_id, "t1", &bound_window),
+        plan_permit::TaskBinding::NotBound,
+        "check_task_binding keeps folding a read failure into NotBound (fail closed)"
+    );
+}

@@ -16,7 +16,8 @@ use serde_json::{Map, Value, json};
 
 use super::DaemonTransport;
 use super::plan_tools::{
-    self, CreatePlanArgs, DeletePlanArgs, GetPlanArgs, OpenTaskWindowArgs, UpdatePlanArgs,
+    self, CreatePlanArgs, DeletePlanArgs, GetPlanArgs, GetRoleArgs, OpenTaskWindowArgs,
+    UpdatePlanArgs,
 };
 use super::report_tools::{self, SendReportArgs, WaitForReportArgs};
 use super::tools::{
@@ -982,7 +983,9 @@ impl<T: DaemonTransport + 'static> YaguraMcpServer<T> {
 
     #[tool(
         description = "Lists the role-to-assignment table: every row's role name, launch \
-            profile, and optional model and effort. An empty table (no roles.toml \
+            profile, and optional model and effort, and the state of its prompt file \
+            (absent; present with its size in bytes; or unreadable with the reason), never \
+            the prompt text -- read that with get_role. An empty table (no roles.toml \
             configured, or none saved yet) returns an empty list rather than an error. A \
             task naming a role with no matching row here resolves with no role-sourced \
             assignment.",
@@ -994,6 +997,39 @@ impl<T: DaemonTransport + 'static> YaguraMcpServer<T> {
     async fn list_roles(&self, ctx: RequestContext<RoleServer>) -> CallToolResult {
         self.unless_cancelled("list_roles", &ctx, plan_tools::list_roles(&self.transport))
             .await
+    }
+
+    #[tool(
+        description = "Reads one role: the launch profile, model and effort it names and its \
+            prompt, the operator's definition of done and how to check it. Omit name to read \
+            the role of the calling window (a window opened for a plan task gets the task's \
+            role, else the table's default role); pass name to read a role of the table by \
+            name. prompt is null when the role has no prompt file. A prompt file that cannot \
+            be read is invalid_state, naming only the reason (io, too_large, not_utf8, empty \
+            or forbidden_char). A calling window with no role, and a name that is not a role \
+            of the table, are invalid_argument. Read-only; no approval is needed.",
+        input_schema = schema_object(json!({
+            "type": "object",
+            "properties": {
+                "name": {
+                    "type": "string",
+                    "description": "The role to read. Omit to read the calling window's own \
+                        role.",
+                },
+            },
+        }))
+    )]
+    async fn get_role(
+        &self,
+        params: Parameters<GetRoleArgs>,
+        ctx: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        self.unless_cancelled(
+            "get_role",
+            &ctx,
+            plan_tools::get_role(&self.transport, params.0),
+        )
+        .await
     }
 
     #[tool(

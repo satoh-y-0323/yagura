@@ -23,8 +23,8 @@
 
 use yagura_protocol::{
     ClientMessage, DaemonMessage, PlanInfo, PlanReview, PlanSummary, PlanTaskInfo,
-    ResolvedAssignment, ReviewMark, RoleEntry, decode_client_message, decode_daemon_message,
-    encode_client_message, encode_daemon_message,
+    ResolvedAssignment, ReviewMark, RoleEntry, RoleListEntry, RolePromptSummary,
+    decode_client_message, decode_daemon_message, encode_client_message, encode_daemon_message,
 };
 
 fn as_json(value: &impl serde::Serialize) -> serde_json::Value {
@@ -368,11 +368,19 @@ fn sample_role_entry() -> RoleEntry {
     }
 }
 
+fn sample_role_list_entry() -> RoleListEntry {
+    RoleListEntry {
+        role: sample_role_entry(),
+        prompt: RolePromptSummary::Absent,
+    }
+}
+
 #[test]
 fn client_message_save_roles_default_role_some_round_trips() {
     let decoded = ClientMessage::SaveRoles {
         roles: vec![sample_role_entry()],
         default_role: Some("tester".to_string()),
+        carry_prompts: Vec::new(),
     };
     let value = as_json(&decoded);
     assert_eq!(
@@ -392,6 +400,7 @@ fn client_message_save_roles_default_role_none_is_omitted_from_the_wire() {
     let decoded = ClientMessage::SaveRoles {
         roles: vec![],
         default_role: None,
+        carry_prompts: Vec::new(),
     };
     let value = as_json(&decoded);
     let object = value
@@ -413,6 +422,7 @@ fn client_message_save_roles_without_a_default_role_key_decodes_to_none() {
         ClientMessage::SaveRoles {
             roles: vec![],
             default_role: None,
+            carry_prompts: Vec::new(),
         },
         "an omitted default_role must decode to None rather than failing the frame"
     );
@@ -421,7 +431,7 @@ fn client_message_save_roles_without_a_default_role_key_decodes_to_none() {
 #[test]
 fn daemon_message_role_list_default_role_some_round_trips() {
     let decoded = DaemonMessage::RoleList {
-        roles: vec![sample_role_entry()],
+        roles: vec![sample_role_list_entry()],
         default_role: Some("tester".to_string()),
     };
     let value = as_json(&decoded);

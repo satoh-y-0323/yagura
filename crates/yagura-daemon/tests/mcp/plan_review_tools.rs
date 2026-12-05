@@ -16,7 +16,8 @@ use yagura_daemon::mcp::tools::ToolError;
 use yagura_daemon::mcp::{DaemonTransport, RequesterIdentity, TransportError};
 use yagura_protocol::{
     AssignmentSource, ClientMessage, DaemonMessage, PlanInfo, PlanReview, PlanSummary,
-    PlanTaskInfo, ResolvedAssignment, ReviewMark, RoleEntry, TaskAssignment,
+    PlanTaskInfo, ResolvedAssignment, ReviewMark, RoleEntry, RoleListEntry, RolePromptSummary,
+    TaskAssignment,
 };
 
 /// Answers the single round trip a plan tool makes with one scripted reply.
@@ -308,12 +309,15 @@ async fn list_plans_reports_each_plans_review_state_and_unseen_changes() {
 // The default role
 // ---------------------------------------------------------------------
 
-fn role_rows() -> Vec<RoleEntry> {
-    vec![RoleEntry {
-        name: "heavy".to_string(),
-        profile: "claude-code".to_string(),
-        model: Some("opus".to_string()),
-        effort: Some("high".to_string()),
+fn role_rows() -> Vec<RoleListEntry> {
+    vec![RoleListEntry {
+        role: RoleEntry {
+            name: "heavy".to_string(),
+            profile: "claude-code".to_string(),
+            model: Some("opus".to_string()),
+            effort: Some("high".to_string()),
+        },
+        prompt: RolePromptSummary::Absent,
     }]
 }
 

@@ -99,11 +99,11 @@ use yagura_protocol::{
     NamedKey, OnNameTaken, Palette, PaletteSlot, PlanInfo, PlanReview, PlanSummary, PlanTaskInfo,
     PlanTaskSpec, PlaybookState, PointerButton, PointerInput, PointerKind, ProfileCapability,
     ProfileCommandDetail, ProfileDetailEntry, ProfileGuidance, ProfileInfo, ProfileLimit,
-    ProfileUnavailableKind, ReceivedReport, ReportOutcome, ReportState, ReportTaskRef,
-    ResolvedAssignment, RestoreCandidate, ReviewMark, RoleEntry, RoomRef, StatusBoot,
-    TaskAssignment, TaskReport, TaskReportMark, TerminalSize, ToolAutoApprove, UnknownReason,
-    ViewState, WheelInput, WindowInfo, WindowMark, WindowStatus as WireWindowStatus,
-    WithdrawOutcome, WithdrawReason,
+    ProfileUnavailableKind, PromptCarry, ReceivedReport, ReportOutcome, ReportState, ReportTaskRef,
+    ResolvedAssignment, RestoreCandidate, ReviewMark, RoleEntry, RoleListEntry, RolePromptDetail,
+    RolePromptSummary, RolePromptUnreadableReason, RoomRef, StatusBoot, TaskAssignment, TaskReport,
+    TaskReportMark, TerminalSize, ToolAutoApprove, UnknownReason, ViewState, WheelInput,
+    WindowInfo, WindowMark, WindowStatus as WireWindowStatus, WithdrawOutcome, WithdrawReason,
 };
 
 // ---------------------------------------------------------------------
@@ -279,6 +279,27 @@ wire_sample!(struct Declaration { profile });
 impl Sample for HookInputValue {
     fn sample() -> Self {
         HookInputValue::Session(Sample::sample())
+    }
+}
+
+/// Hand-written for the same reason as `Key`'s: `RolePromptDetail` carries data
+/// in two variants. `Present` is the one the corpus shows, since it holds the
+/// most keys.
+impl Sample for RolePromptDetail {
+    fn sample() -> Self {
+        RolePromptDetail::Present {
+            text: Sample::sample(),
+        }
+    }
+}
+
+/// Hand-written for the same reason: `RolePromptSummary` carries data in two
+/// variants, and `Present` is the one the corpus shows.
+impl Sample for RolePromptSummary {
+    fn sample() -> Self {
+        RolePromptSummary::Present {
+            bytes: Sample::sample(),
+        }
     }
 }
 
@@ -512,6 +533,8 @@ wire_sample!(struct RoleEntry {
     model,
     effort,
 });
+wire_sample!(struct RoleListEntry { role, prompt });
+wire_sample!(struct PromptCarry { from, to });
 wire_sample!(struct ToolAutoApprove { tool, auto_approve });
 wire_sample!(struct ApprovalSettingsInfo {
     playbook,
@@ -747,7 +770,10 @@ fn client_message_corpus() -> Vec<ClientMessage> {
         wire_sample!(ClientMessage::SaveRoles {
             roles,
             default_role,
+            carry_prompts,
         }),
+        wire_sample!(ClientMessage::GetRole { name }),
+        wire_sample!(ClientMessage::SaveRolePrompt { name, text }),
         wire_sample!(ClientMessage::SetTaskAssignment {
             plan_id,
             task_id,
@@ -1009,6 +1035,7 @@ fn daemon_message_corpus() -> Vec<DaemonMessage> {
             roles,
             default_role,
         }),
+        wire_sample!(DaemonMessage::RoleDetail { role, prompt }),
         wire_sample!(DaemonMessage::TaskWindowOpened {
             plan_id,
             task_id,
@@ -1100,6 +1127,22 @@ fn serde_spelling<T: Serialize>(value: &T, hand: &str) -> String {
         },
         other => panic!("a wire enum must serialize as a string or an object, got {other}"),
     };
+    assert_eq!(
+        spelled, hand,
+        "the variant table must spell each variant exactly as serde writes it"
+    );
+    spelled
+}
+
+/// The string serde writes for an internally tagged value whose tag is
+/// `state`: the `state` string. Panics unless it equals `hand`.
+fn serde_state_spelling<T: Serialize>(value: &T, hand: &str) -> String {
+    let encoded = serde_json::to_value(value).expect("a wire enum must serialize");
+    let spelled = encoded
+        .get("state")
+        .and_then(Value::as_str)
+        .unwrap_or_else(|| panic!("a state-tagged variant must carry a state string: {encoded}"))
+        .to_string();
     assert_eq!(
         spelled, hand,
         "the variant table must spell each variant exactly as serde writes it"
@@ -1743,6 +1786,73 @@ fn hook_input_value_wire_variants() -> BTreeSet<String> {
     .collect()
 }
 
+/// Why a role's prompt file could not be read, as a bare wire string.
+fn role_prompt_unreadable_reason_wire_variants() -> BTreeSet<String> {
+    [
+        RolePromptUnreadableReason::Io,
+        RolePromptUnreadableReason::TooLarge,
+        RolePromptUnreadableReason::NotUtf8,
+        RolePromptUnreadableReason::Empty,
+        RolePromptUnreadableReason::ForbiddenChar,
+    ]
+    .into_iter()
+    .map(|reason| {
+        let hand = match &reason {
+            RolePromptUnreadableReason::Io => "io",
+            RolePromptUnreadableReason::TooLarge => "too_large",
+            RolePromptUnreadableReason::NotUtf8 => "not_utf8",
+            RolePromptUnreadableReason::Empty => "empty",
+            RolePromptUnreadableReason::ForbiddenChar => "forbidden_char",
+        };
+        serde_spelling(&reason, hand)
+    })
+    .collect()
+}
+
+/// `RolePromptDetail`'s variant set, keyed by its `state` tag.
+fn role_prompt_detail_wire_variants() -> BTreeSet<String> {
+    [
+        RolePromptDetail::Absent,
+        RolePromptDetail::Present {
+            text: String::new(),
+        },
+        RolePromptDetail::Unreadable {
+            reason: RolePromptUnreadableReason::Io,
+        },
+    ]
+    .into_iter()
+    .map(|detail| {
+        let hand = match &detail {
+            RolePromptDetail::Absent => "absent",
+            RolePromptDetail::Present { .. } => "present",
+            RolePromptDetail::Unreadable { .. } => "unreadable",
+        };
+        serde_state_spelling(&detail, hand)
+    })
+    .collect()
+}
+
+/// `RolePromptSummary`'s variant set, keyed by its `state` tag.
+fn role_prompt_summary_wire_variants() -> BTreeSet<String> {
+    [
+        RolePromptSummary::Absent,
+        RolePromptSummary::Present { bytes: 0 },
+        RolePromptSummary::Unreadable {
+            reason: RolePromptUnreadableReason::Io,
+        },
+    ]
+    .into_iter()
+    .map(|summary| {
+        let hand = match &summary {
+            RolePromptSummary::Absent => "absent",
+            RolePromptSummary::Present { .. } => "present",
+            RolePromptSummary::Unreadable { .. } => "unreadable",
+        };
+        serde_state_spelling(&summary, hand)
+    })
+    .collect()
+}
+
 fn current_enum_wire_variants() -> BTreeMap<String, BTreeSet<String>> {
     BTreeMap::from([
         ("WindowStatus".to_string(), window_status_wire_variants()),
@@ -1823,6 +1933,18 @@ fn current_enum_wire_variants() -> BTreeMap<String, BTreeSet<String>> {
         (
             "HookInputValue".to_string(),
             hook_input_value_wire_variants(),
+        ),
+        (
+            "RolePromptUnreadableReason".to_string(),
+            role_prompt_unreadable_reason_wire_variants(),
+        ),
+        (
+            "RolePromptDetail".to_string(),
+            role_prompt_detail_wire_variants(),
+        ),
+        (
+            "RolePromptSummary".to_string(),
+            role_prompt_summary_wire_variants(),
         ),
     ])
 }

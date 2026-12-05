@@ -39,6 +39,7 @@ const KNOWN_TOOL_NAMES: &[&str] = &[
     "list_plans",
     "delete_plan",
     "list_roles",
+    "get_role",
     "open_task_window",
     "send_report",
     "wait_for_report",
@@ -483,6 +484,7 @@ const PLAN_TOOL_SCHEMAS: &[(&str, &[&str], &[&str])] = &[
     ("list_plans", &[], &[]),
     ("delete_plan", &["plan_id"], &["plan_id"]),
     ("list_roles", &[], &[]),
+    ("get_role", &["name"], &[]),
     (
         "open_task_window",
         &["plan_id", "task_id", "name"],
@@ -1088,6 +1090,7 @@ fn router_cases() -> Vec<(&'static str, Value, &'static str)> {
         ("list_plans", json!({}), "list_plans"),
         ("delete_plan", json!({ "plan_id": "p-1" }), "delete_plan"),
         ("list_roles", json!({}), "list_roles"),
+        ("get_role", json!({ "name": "tester" }), "get_role"),
         (
             "open_task_window",
             json!({ "plan_id": "p-1", "task_id": "a" }),

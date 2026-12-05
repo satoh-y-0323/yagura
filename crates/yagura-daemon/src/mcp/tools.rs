@@ -340,6 +340,7 @@ pub(crate) fn message_kind(message: &DaemonMessage) -> &'static str {
         DaemonMessage::PlanList { .. } => "PlanList",
         DaemonMessage::PlanDeleted { .. } => "PlanDeleted",
         DaemonMessage::RoleList { .. } => "RoleList",
+        DaemonMessage::RoleDetail { .. } => "RoleDetail",
         DaemonMessage::TaskWindowOpened { .. } => "TaskWindowOpened",
         DaemonMessage::PlanChanged { .. } => "PlanChanged",
         DaemonMessage::ReportSent { .. } => "ReportSent",
@@ -442,13 +443,6 @@ fn has_launch_option(model: Option<&str>, effort: Option<&str>) -> bool {
 /// is acceptable is left to the daemon.
 pub(crate) fn require_present<T>(value: Option<T>, field: &str) -> Result<T, ToolError> {
     value.ok_or_else(|| ToolError::InvalidArgument(format!("{field} must be provided")))
-}
-
-/// Rewrites CRLF and a lone CR to LF: the daemon's text rules forbid a bare
-/// `\r`, so a caller that wrote its request on Windows must not be refused
-/// for that alone.
-pub(crate) fn normalize_to_lf(text: &str) -> String {
-    text.replace("\r\n", "\n").replace('\r', "\n")
 }
 
 /// Serializes a reply value into the JSON a tool returns. An absent optional

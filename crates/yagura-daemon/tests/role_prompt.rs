@@ -1,0 +1,934 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+//! A role's prompt over IPC: how `roles/<name>.md`, beside `roles.toml`, is
+//! read into the three states the daemon answers with (absent, present,
+//! unreadable and why), who may read and write it, which window a nameless
+//! `get_role` answers for, and that a refusal or an unreadable state never
+//! carries any of the prompt's content.
+//!
+//! The states are compared as the JSON the wire carries, so the reason
+//! spellings are the wire's own.
+
+use crate::common;
+use crate::common::bins::{self, ready_child_profile_source};
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use common::{
+    Harness, approver_base_config, expect_error, identify, policy, read_response,
+    register_approver, send, unique_temp_dir, write_profile,
+};
+use serde_json::{Value, json};
+use yagura_daemon::DaemonConfig;
+use yagura_daemon::plan_permit::LockTable;
+use yagura_daemon::window::{OpenWindowRequest, TaskOrigin, WindowProvenance};
+use yagura_protocol::{ClientMessage, DaemonMessage, PlanInfo, PlanTaskSpec, RoleEntry};
+use yagura_test_support::ipc::Connection;
+
+const PROFILE: &str = "role-profile";
+
+/// Content that must never come back in an answer or an error.
+const SECRET: &str = "SECRET-BODY";
+
+struct Fixture {
+    harness: Harness,
+    _locks: Arc<LockTable>,
+    dir: PathBuf,
+}
+
+impl Fixture {
+    fn roles_path(&self) -> PathBuf {
+        self.dir.join("roles.toml")
+    }
+
+    /// Where the prompt of `name` lives: `roles/<name>.md` beside `roles.toml`.
+    fn prompt_path(&self, name: &str) -> PathBuf {
+        self.dir.join("roles").join(format!("{name}.md"))
+    }
+
+    fn write_prompt(&self, name: &str, content: &[u8]) {
+        let path = self.prompt_path(name);
+        std::fs::create_dir_all(path.parent().expect("a prompt path has a parent"))
+            .expect("the roles directory must be creatable");
+        std::fs::write(&path, content).expect("a prompt fixture must be writable");
+    }
+}
+
+fn config(dir: &Path, profiles_dir: PathBuf, roles_path: Option<PathBuf>) -> DaemonConfig {
+    let mut config = approver_base_config();
+    config.approval_policy = Some(policy(&["open_window"]));
+    config.store_db_path_resolved = Some(dir.join("plan.db"));
+    config.profiles_dir = Some(profiles_dir);
+    config.roles_path = roles_path;
+    config.plan_approval_required = false;
+    config
+}
+
+/// A `roles.toml` with one row per name, all on [`PROFILE`].
+fn roles_toml(names: &[&str], default_role: Option<&str>) -> String {
+    let mut out = String::from("schema = 1\n");
+    if let Some(default_role) = default_role {
+        out.push_str(&format!("default_role = \"{default_role}\"\n"));
+    }
+    for name in names {
+        out.push_str(&format!(
+            "\n[[role]]\nname = \"{name}\"\nprofile = \"{PROFILE}\"\n"
+        ));
+    }
+    out
+}
+
+async fn start(tag: &str, roles_toml: &str) -> Fixture {
+    let dir = unique_temp_dir(tag);
+    let profiles_dir = dir.join("profiles");
+    std::fs::create_dir_all(&profiles_dir).expect("create profiles dir");
+    write_profile(
+        &profiles_dir,
+        PROFILE,
+        &ready_child_profile_source("Role Profile"),
+    );
+    std::fs::write(dir.join("roles.toml"), roles_toml).expect("write roles.toml");
+    let (harness, locks) = Harness::start_with_ledger(
+        tag,
+        config(&dir, profiles_dir, Some(dir.join("roles.toml"))),
+    )
+    .await;
+    Fixture {
+        harness,
+        _locks: locks,
+        dir,
+    }
+}
+
+async fn read_ledger_reply(client: &mut Connection) -> DaemonMessage {
+    loop {
+        let frame = read_response(client).await;
+        if !matches!(frame, DaemonMessage::PlanChanged { .. }) {
+            return frame;
+        }
+    }
+}
+
+async fn request(client: &mut Connection, message: &ClientMessage) -> DaemonMessage {
+    send(client, message).await;
+    read_ledger_reply(client).await
+}
+
+async fn approver_connection(h: &Harness) -> Connection {
+    let mut client = h.connect().await;
+    register_approver(&mut client).await;
+    client
+}
+
+async fn window_connection(h: &Harness) -> Connection {
+    let window_id = h.open(bins::echo_child_command(), None).await;
+    identified_connection(h, &window_id).await
+}
+
+async fn identified_connection(h: &Harness, window_id: &str) -> Connection {
+    let mut client = h.connect().await;
+    identify(&mut client, window_id).await;
+    client
+}
+
+async fn get_role(client: &mut Connection, name: Option<&str>) -> DaemonMessage {
+    request(
+        client,
+        &ClientMessage::GetRole {
+            name: name.map(str::to_string),
+        },
+    )
+    .await
+}
+
+async fn save_role_prompt(
+    client: &mut Connection,
+    name: &str,
+    text: Option<&str>,
+) -> DaemonMessage {
+    request(
+        client,
+        &ClientMessage::SaveRolePrompt {
+            name: name.to_string(),
+            text: text.map(str::to_string),
+        },
+    )
+    .await
+}
+
+/// The row and the prompt state of a `role_detail` answer, as the wire
+/// carries them.
+fn expect_detail(msg: DaemonMessage) -> (Value, Value) {
+    match msg {
+        DaemonMessage::RoleDetail { role, prompt } => (
+            serde_json::to_value(role).expect("a role row must serialize"),
+            serde_json::to_value(prompt).expect("a prompt state must serialize"),
+        ),
+        other => panic!("expected role_detail, got {other:?}"),
+    }
+}
+
+/// The answer's rows, each as the wire carries it.
+fn expect_rows(msg: DaemonMessage) -> Vec<Value> {
+    match msg {
+        DaemonMessage::RoleList { roles, .. } => roles
+            .into_iter()
+            .map(|row| serde_json::to_value(row).expect("a role row must serialize"))
+            .collect(),
+        other => panic!("expected role_list, got {other:?}"),
+    }
+}
+
+fn row_json(name: &str, prompt: Value) -> Value {
+    json!({
+        "name": name,
+        "profile": PROFILE,
+        "model": null,
+        "effort": null,
+        "prompt": prompt,
+    })
+}
+
+fn plan_task(task_id: &str, role: Option<&str>, profile: Option<&str>) -> PlanTaskSpec {
+    PlanTaskSpec {
+        task_id: task_id.to_string(),
+        title: "do the thing".to_string(),
+        role: role.map(str::to_string),
+        profile: profile.map(str::to_string),
+        model: None,
+        effort: None,
+        depends_on: Vec::new(),
+        writes: vec![format!("{task_id}.txt")],
+        instruction: None,
+    }
+}
+
+async fn create_plan(owner: &mut Connection, tasks: Vec<PlanTaskSpec>) -> PlanInfo {
+    match request(
+        owner,
+        &ClientMessage::CreatePlan {
+            title: "plan".to_string(),
+            tasks,
+            ticket_ref: None,
+        },
+    )
+    .await
+    {
+        DaemonMessage::PlanDetail { plan } => plan,
+        other => panic!("expected plan_detail, got {other:?}"),
+    }
+}
+
+/// Opens `task_id` of `plan` as a window and returns a connection identified
+/// as that window.
+async fn open_task_window(
+    h: &Harness,
+    owner: &mut Connection,
+    plan: &PlanInfo,
+    task_id: &str,
+) -> Connection {
+    let reply = request(
+        owner,
+        &ClientMessage::OpenTaskWindow {
+            plan_id: plan.plan_id.clone(),
+            task_id: task_id.to_string(),
+            name: None,
+        },
+    )
+    .await;
+    let DaemonMessage::TaskWindowOpened { window_id, .. } = reply else {
+        panic!("expected task_window_opened, got {reply:?}");
+    };
+    identified_connection(h, &window_id).await
+}
+
+// --- the three states and why a file is unreadable -----------------------
+
+/// How one prompt file is laid out, and what the daemon must say of it.
+struct Case {
+    name: &'static str,
+    layout: Layout,
+    /// The `prompt` of `role_detail`.
+    detail: Value,
+    /// The `prompt` of a role-list row.
+    summary: Value,
+}
+
+enum Layout {
+    NoFile,
+    File(Vec<u8>),
+    /// A directory where the file should be.
+    Directory,
+    /// The file lives where no row reads it: under `roles/<sub>/`.
+    Under(&'static str, Vec<u8>),
+}
+
+const BOM: &str = "\u{FEFF}";
+
+fn present(text: &str) -> (Value, Value) {
+    (
+        json!({ "state": "present", "text": text }),
+        json!({ "state": "present", "bytes": text.len() }),
+    )
+}
+
+fn unreadable(reason: &str) -> (Value, Value) {
+    let state = json!({ "state": "unreadable", "reason": reason });
+    (state.clone(), state)
+}
+
+fn case(name: &'static str, layout: Layout, states: (Value, Value)) -> Case {
+    Case {
+        name,
+        layout,
+        detail: states.0,
+        summary: states.1,
+    }
+}
+
+fn cases() -> Vec<Case> {
+    let absent = || (json!({ "state": "absent" }), json!({ "state": "absent" }));
+    let at_limit = "a".repeat(16 * 1024);
+    let crlf_that_fits = "a\r\n".repeat(6000);
+    let secret_then_big = format!("{SECRET}{}", "a".repeat(70_000));
+    let secret_then_bidi = format!("{SECRET}\u{202E}rest");
+    let mut secret_not_utf8 = SECRET.as_bytes().to_vec();
+    secret_not_utf8.extend_from_slice(&[0xff, 0xfe, 0x41]);
+    vec![
+        case("absent", Layout::NoFile, absent()),
+        case(
+            "plain",
+            Layout::File(b"Run the gates.\nReport the numbers.\n".to_vec()),
+            present("Run the gates.\nReport the numbers.\n"),
+        ),
+        case(
+            "bom-crlf",
+            Layout::File(format!("{BOM}a\r\nb\rc").into_bytes()),
+            present("a\nb\nc"),
+        ),
+        case(
+            "multibyte",
+            Layout::File("日本語の指示".as_bytes().to_vec()),
+            present("日本語の指示"),
+        ),
+        case(
+            "at-limit",
+            Layout::File(at_limit.clone().into_bytes()),
+            present(&at_limit),
+        ),
+        // 18,000 bytes on disk, 12,000 once the line ends are LF: the limit
+        // is measured on the normalized text.
+        case(
+            "crlf-fits",
+            Layout::File(crlf_that_fits.into_bytes()),
+            present(&"a\n".repeat(6000)),
+        ),
+        case(
+            "over-limit",
+            Layout::File("a".repeat(16 * 1024 + 1).into_bytes()),
+            unreadable("too_large"),
+        ),
+        case(
+            "over-raw",
+            Layout::File(secret_then_big.into_bytes()),
+            unreadable("too_large"),
+        ),
+        case(
+            "not-utf8",
+            Layout::File(secret_not_utf8),
+            unreadable("not_utf8"),
+        ),
+        case("empty-file", Layout::File(Vec::new()), unreadable("empty")),
+        case(
+            "bom-only",
+            Layout::File(BOM.as_bytes().to_vec()),
+            unreadable("empty"),
+        ),
+        case(
+            "forbidden",
+            Layout::File(secret_then_bidi.into_bytes()),
+            unreadable("forbidden_char"),
+        ),
+        case("dir", Layout::Directory, unreadable("io")),
+        case(
+            "removed-dir",
+            Layout::Under("removed", b"not this row's prompt".to_vec()),
+            absent(),
+        ),
+        case(
+            "nested",
+            Layout::Under("sub", b"not this row's prompt".to_vec()),
+            absent(),
+        ),
+    ]
+}
+
+/// Starts a daemon whose `roles.toml` has one row per case, with each case's
+/// file laid out.
+async fn start_with_cases(tag: &str, cases: &[Case]) -> Fixture {
+    let names: Vec<&str> = cases.iter().map(|case| case.name).collect();
+    let f = start(tag, &roles_toml(&names, None)).await;
+    for case in cases {
+        match &case.layout {
+            Layout::NoFile => {}
+            Layout::File(bytes) => f.write_prompt(case.name, bytes),
+            Layout::Directory => {
+                std::fs::create_dir_all(f.prompt_path(case.name))
+                    .expect("a directory in place of the prompt file");
+            }
+            Layout::Under(sub, bytes) => {
+                let path = f
+                    .dir
+                    .join("roles")
+                    .join(sub)
+                    .join(format!("{}.md", case.name));
+                std::fs::create_dir_all(path.parent().expect("a parent"))
+                    .expect("the sub directory must be creatable");
+                std::fs::write(path, bytes).expect("a prompt fixture must be writable");
+            }
+        }
+    }
+    f
+}
+
+#[tokio::test]
+async fn get_role_reads_a_prompt_file_as_absent_present_or_unreadable_with_its_reason() {
+    let cases = cases();
+    let f = start_with_cases("role-prompt-states", &cases).await;
+    let mut approver = approver_connection(&f.harness).await;
+
+    for case in &cases {
+        let reply = get_role(&mut approver, Some(case.name)).await;
+        let leaked = format!("{reply:?}").contains(SECRET);
+        let (role, prompt) = expect_detail(reply);
+        assert_eq!(role["name"], json!(case.name), "case {}", case.name);
+        assert_eq!(role["profile"], json!(PROFILE), "case {}", case.name);
+        assert_eq!(prompt, case.detail, "case {}", case.name);
+        if case.detail["state"] == json!("unreadable") {
+            assert!(
+                !leaked,
+                "case {}: an unreadable state must carry none of the file's content",
+                case.name
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn get_role_reads_the_file_again_each_time() {
+    let f = start("role-prompt-reread", &roles_toml(&["tester"], None)).await;
+    let mut approver = approver_connection(&f.harness).await;
+
+    f.write_prompt("tester", b"first");
+    let (_, prompt) = expect_detail(get_role(&mut approver, Some("tester")).await);
+    assert_eq!(prompt, json!({ "state": "present", "text": "first" }));
+
+    f.write_prompt("tester", b"second");
+    let (_, prompt) = expect_detail(get_role(&mut approver, Some("tester")).await);
+    assert_eq!(prompt, json!({ "state": "present", "text": "second" }));
+
+    std::fs::remove_file(f.prompt_path("tester")).expect("remove the prompt file");
+    let (_, prompt) = expect_detail(get_role(&mut approver, Some("tester")).await);
+    assert_eq!(prompt, json!({ "state": "absent" }));
+}
+
+#[tokio::test]
+async fn list_roles_and_save_roles_answer_each_row_with_its_prompt_state_and_no_body() {
+    let cases = cases();
+    let f = start_with_cases("role-prompt-summaries", &cases).await;
+    let mut approver = approver_connection(&f.harness).await;
+    let expected: Vec<Value> = cases
+        .iter()
+        .map(|case| row_json(case.name, case.summary.clone()))
+        .collect();
+
+    let listed = request(&mut approver, &ClientMessage::ListRoles).await;
+    assert!(
+        !format!("{listed:?}").contains(SECRET),
+        "a row's prompt state must carry none of the file's content"
+    );
+    assert_eq!(expect_rows(listed), expected, "list_roles");
+
+    let mut window = window_connection(&f.harness).await;
+    assert_eq!(
+        expect_rows(request(&mut window, &ClientMessage::ListRoles).await),
+        expected,
+        "a window reads the same rows"
+    );
+
+    let table: Vec<RoleEntry> = cases
+        .iter()
+        .map(|case| RoleEntry {
+            name: case.name.to_string(),
+            profile: PROFILE.to_string(),
+            model: None,
+            effort: None,
+        })
+        .collect();
+    let saved = request(
+        &mut approver,
+        &ClientMessage::SaveRoles {
+            roles: table,
+            default_role: None,
+            carry_prompts: Vec::new(),
+        },
+    )
+    .await;
+    assert_eq!(
+        expect_rows(saved),
+        expected,
+        "save_roles answers with the state read after the write"
+    );
+}
+
+// --- who may read, and which names are rows -------------------------------
+
+#[tokio::test]
+async fn a_named_get_role_is_open_to_a_window_and_an_approver_but_not_to_an_unidentified_caller() {
+    let f = start("role-prompt-named-auth", &roles_toml(&["tester"], None)).await;
+    f.write_prompt("tester", b"Run the gates.");
+    let expected_prompt = json!({ "state": "present", "text": "Run the gates." });
+
+    let mut window = window_connection(&f.harness).await;
+    let (role, prompt) = expect_detail(get_role(&mut window, Some("tester")).await);
+    assert_eq!(role["name"], json!("tester"));
+    assert_eq!(prompt, expected_prompt);
+
+    let mut approver = approver_connection(&f.harness).await;
+    let (_, prompt) = expect_detail(get_role(&mut approver, Some("tester")).await);
+    assert_eq!(prompt, expected_prompt);
+
+    let mut external = f.harness.connect().await;
+    let message = expect_error(get_role(&mut external, Some("tester")).await, "auth_failed");
+    assert!(
+        !message.contains("Run the gates"),
+        "a refusal must not carry the prompt: {message}"
+    );
+}
+
+#[tokio::test]
+async fn get_role_refuses_a_name_that_is_not_a_row_or_not_a_valid_role_name() {
+    let f = start("role-prompt-names", &roles_toml(&["tester"], None)).await;
+    // A file with no row is never read, and neither is one in a sub directory.
+    f.write_prompt("ghost", SECRET.as_bytes());
+    let mut approver = approver_connection(&f.harness).await;
+
+    for name in ["ghost", "nobody", "con", "nul", "Bad Name", "../tester", ""] {
+        let reply = get_role(&mut approver, Some(name)).await;
+        let message = expect_error(reply, "invalid_argument");
+        assert!(
+            !message.contains(SECRET),
+            "name {name:?}: a refusal must not carry a file's content: {message}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn get_role_without_a_name_is_for_a_window_that_has_a_role_not_an_approver() {
+    let f = start(
+        "role-prompt-nameless-approver",
+        &roles_toml(&["tester"], None),
+    )
+    .await;
+    let mut approver = approver_connection(&f.harness).await;
+    expect_error(get_role(&mut approver, None).await, "invalid_argument");
+
+    let mut plain_window = window_connection(&f.harness).await;
+    expect_error(get_role(&mut plain_window, None).await, "invalid_argument");
+}
+
+#[tokio::test]
+async fn get_role_with_an_unreadable_roles_file_is_invalid_state_and_never_leaks_its_content() {
+    let f = start("role-prompt-bad-table", &roles_toml(&["tester"], None)).await;
+    std::fs::write(
+        f.roles_path(),
+        format!("not-a-valid-roles-document-\u{7}-{SECRET}"),
+    )
+    .expect("write a malformed roles file");
+    let mut approver = approver_connection(&f.harness).await;
+
+    let message = expect_error(
+        get_role(&mut approver, Some("tester")).await,
+        "invalid_state",
+    );
+    assert!(
+        !message.contains(SECRET) && !message.contains("not-a-valid-roles-document"),
+        "the refusal must not carry the file's content: {message}"
+    );
+}
+
+// --- a window's own role --------------------------------------------------
+
+#[tokio::test]
+async fn a_task_window_gets_its_tasks_role_else_the_default_row_and_reads_the_file_afresh() {
+    let f = start(
+        "role-prompt-task-window",
+        &roles_toml(&["impl", "review"], Some("impl")),
+    )
+    .await;
+    f.write_prompt("impl", b"impl prompt");
+    f.write_prompt("review", b"review prompt");
+    let h = &f.harness;
+    let mut owner = window_connection(h).await;
+    let plan = create_plan(
+        &mut owner,
+        vec![
+            plan_task("t-review", Some("review"), None),
+            plan_task("t-none", None, None),
+            plan_task("t-unknown", Some("docs"), None),
+        ],
+    )
+    .await;
+
+    let mut windows = Vec::new();
+    for (task, role, text) in [
+        ("t-review", "review", "review prompt"),
+        ("t-none", "impl", "impl prompt"),
+        ("t-unknown", "impl", "impl prompt"),
+    ] {
+        let mut window = open_task_window(h, &mut owner, &plan, task).await;
+        let (row, prompt) = expect_detail(get_role(&mut window, None).await);
+        assert_eq!(row["name"], json!(role), "task {task}");
+        assert_eq!(
+            prompt,
+            json!({ "state": "present", "text": text }),
+            "task {task}"
+        );
+        windows.push(window);
+    }
+
+    // The next read sees an edited file.
+    f.write_prompt("review", b"review prompt, edited");
+    let (_, prompt) = expect_detail(get_role(&mut windows[0], None).await);
+    assert_eq!(
+        prompt,
+        json!({ "state": "present", "text": "review prompt, edited" })
+    );
+}
+
+#[tokio::test]
+async fn a_task_window_whose_task_names_no_row_and_has_no_default_has_no_role() {
+    let f = start("role-prompt-no-role", &roles_toml(&["review"], None)).await;
+    let h = &f.harness;
+    let mut owner = window_connection(h).await;
+    let plan = create_plan(
+        &mut owner,
+        vec![
+            plan_task("t-none", None, Some(PROFILE)),
+            plan_task("t-unknown", Some("docs"), Some(PROFILE)),
+        ],
+    )
+    .await;
+
+    for task in ["t-none", "t-unknown"] {
+        let mut window = open_task_window(h, &mut owner, &plan, task).await;
+        expect_error(get_role(&mut window, None).await, "invalid_argument");
+    }
+}
+
+#[tokio::test]
+async fn a_task_window_loses_its_role_once_its_task_is_no_longer_bound_to_it() {
+    let f = start("role-prompt-unbound", &roles_toml(&["review"], None)).await;
+    f.write_prompt("review", b"review prompt");
+    let h = &f.harness;
+    let mut owner = window_connection(h).await;
+    let plan = create_plan(
+        &mut owner,
+        vec![
+            plan_task("t-review", Some("review"), None),
+            plan_task("t-other", Some("review"), None),
+        ],
+    )
+    .await;
+    let mut window = open_task_window(h, &mut owner, &plan, "t-review").await;
+    let (row, _) = expect_detail(get_role(&mut window, None).await);
+    assert_eq!(row["name"], json!("review"), "bound while its task is");
+
+    let reply = request(
+        &mut owner,
+        &ClientMessage::UpdatePlan {
+            plan_id: plan.plan_id.clone(),
+            title: None,
+            tasks: vec![plan_task("t-other", Some("review"), None)],
+        },
+    )
+    .await;
+    assert!(
+        matches!(reply, DaemonMessage::PlanDetail { .. }),
+        "precondition: the owner dropped the task, got {reply:?}"
+    );
+
+    expect_error(get_role(&mut window, None).await, "invalid_argument");
+}
+
+#[tokio::test]
+// Takes the plan table away with raw SQL, which only tests may do.
+#[allow(clippy::disallowed_methods)]
+async fn a_failing_plan_store_is_internal_for_a_nameless_get_role_and_not_a_missing_role() {
+    let f = start("role-prompt-store-fails", &roles_toml(&["review"], None)).await;
+    f.write_prompt("review", b"review prompt");
+    let h = &f.harness;
+    let mut owner = window_connection(h).await;
+    let plan = create_plan(
+        &mut owner,
+        vec![plan_task("t-review", Some("review"), None)],
+    )
+    .await;
+    let mut window = open_task_window(h, &mut owner, &plan, "t-review").await;
+    let (row, _) = expect_detail(get_role(&mut window, None).await);
+    assert_eq!(row["name"], json!("review"), "precondition: the role reads");
+
+    // Take the task table away behind the running daemon so reading the plan fails.
+    rusqlite::Connection::open(f.dir.join("plan.db"))
+        .expect("open a second connection to the plan store")
+        .execute_batch("ALTER TABLE plan_task RENAME TO plan_task_induced_gone;")
+        .expect("rename the task table away");
+
+    expect_error(get_role(&mut window, None).await, "internal");
+
+    // Reading a role by name never consults the plan store.
+    let mut approver = approver_connection(h).await;
+    let (_, prompt) = expect_detail(get_role(&mut approver, Some("review")).await);
+    assert_eq!(
+        prompt,
+        json!({ "state": "present", "text": "review prompt" })
+    );
+}
+
+#[tokio::test]
+async fn a_daemon_without_a_plan_store_has_no_role_for_a_task_window_and_that_is_not_a_failure() {
+    let dir = unique_temp_dir("role-prompt-no-store");
+    let profiles_dir = dir.join("profiles");
+    std::fs::create_dir_all(&profiles_dir).expect("create profiles dir");
+    std::fs::write(
+        dir.join("roles.toml"),
+        roles_toml(&["review"], Some("review")),
+    )
+    .expect("write roles.toml");
+    let mut config = config(&dir, profiles_dir, Some(dir.join("roles.toml")));
+    config.store_db_path_resolved = None;
+    let harness = Harness::start("role-prompt-no-store", config).await;
+
+    let opened = harness
+        .registry
+        .open_with_extra_env(
+            OpenWindowRequest {
+                command: bins::echo_child_command(),
+                cwd: None,
+                name: None,
+                vendor: None,
+                detection: None,
+                on_name_taken: Default::default(),
+            },
+            Vec::new(),
+            Vec::new(),
+            WindowProvenance {
+                task_origin: Some(TaskOrigin {
+                    plan_id: "p-gone".to_string(),
+                    task_id: "t1".to_string(),
+                }),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("a window with a task origin must open");
+    let mut window = identified_connection(&harness, &opened.window_id).await;
+
+    expect_error(get_role(&mut window, None).await, "invalid_argument");
+}
+
+// --- save_role_prompt ----------------------------------------------------
+
+#[tokio::test]
+async fn save_role_prompt_is_for_an_approver_only_and_writes_nothing_otherwise() {
+    let f = start("role-prompt-save-auth", &roles_toml(&["tester"], None)).await;
+    let mut window = window_connection(&f.harness).await;
+    let mut external = f.harness.connect().await;
+
+    for client in [&mut window, &mut external] {
+        let message = expect_error(
+            save_role_prompt(client, "tester", Some(SECRET)).await,
+            "auth_failed",
+        );
+        assert!(!message.contains(SECRET), "{message}");
+    }
+    assert!(
+        !f.prompt_path("tester").exists(),
+        "a refused request must write no file"
+    );
+}
+
+#[tokio::test]
+async fn save_role_prompt_is_unsupported_when_no_roles_file_is_resolved() {
+    let dir = unique_temp_dir("role-prompt-save-no-path");
+    let profiles_dir = dir.join("profiles");
+    std::fs::create_dir_all(&profiles_dir).expect("create profiles dir");
+    let (harness, _locks) =
+        Harness::start_with_ledger("role-prompt-save-no-path", config(&dir, profiles_dir, None))
+            .await;
+    let mut approver = approver_connection(&harness).await;
+
+    expect_error(
+        save_role_prompt(&mut approver, "tester", Some("text")).await,
+        "unsupported",
+    );
+}
+
+#[tokio::test]
+async fn save_role_prompt_writes_the_normalized_text_where_get_role_reads_it_and_none_deletes_it() {
+    let f = start("role-prompt-save-write", &roles_toml(&["tester"], None)).await;
+    let mut approver = approver_connection(&f.harness).await;
+
+    let reply = save_role_prompt(
+        &mut approver,
+        "tester",
+        Some("\u{FEFF}line one\r\nline two\rline three"),
+    )
+    .await;
+    let (row, prompt) = expect_detail(reply);
+    assert_eq!(row["name"], json!("tester"));
+    assert_eq!(
+        prompt,
+        json!({ "state": "present", "text": "line one\nline two\nline three" }),
+        "the answer is the state after the save"
+    );
+    assert_eq!(
+        std::fs::read(f.prompt_path("tester")).expect("the prompt file must exist"),
+        b"line one\nline two\nline three",
+        "the file holds the normalized text, in roles/<name>.md beside roles.toml"
+    );
+    let (_, read_back) = expect_detail(get_role(&mut approver, Some("tester")).await);
+    assert_eq!(read_back, prompt);
+
+    let exactly_the_limit = "a".repeat(16 * 1024);
+    let (_, prompt) =
+        expect_detail(save_role_prompt(&mut approver, "tester", Some(&exactly_the_limit)).await);
+    assert_eq!(prompt["state"], json!("present"), "16 KiB is allowed");
+
+    let (_, prompt) = expect_detail(save_role_prompt(&mut approver, "tester", None).await);
+    assert_eq!(prompt, json!({ "state": "absent" }));
+    assert!(
+        !f.prompt_path("tester").exists(),
+        "None deletes the prompt file"
+    );
+
+    let (_, prompt) = expect_detail(save_role_prompt(&mut approver, "tester", None).await);
+    assert_eq!(
+        prompt,
+        json!({ "state": "absent" }),
+        "deleting a prompt that is not there is not an error"
+    );
+}
+
+#[tokio::test]
+async fn save_role_prompt_refuses_what_fails_validation_and_leaves_the_previous_file() {
+    let f = start("role-prompt-save-refuse", &roles_toml(&["tester"], None)).await;
+    let mut approver = approver_connection(&f.harness).await;
+    expect_detail(save_role_prompt(&mut approver, "tester", Some("first")).await);
+
+    let too_long = format!("{SECRET}{}", "a".repeat(16 * 1024));
+    let bidi = format!("{SECRET}\u{202E}");
+    let refused: [(&str, &str); 7] = [
+        ("tester", ""),
+        ("tester", too_long.as_str()),
+        ("tester", bidi.as_str()),
+        ("con", SECRET),
+        ("Bad Name", SECRET),
+        ("ghost", SECRET),
+        ("../tester", SECRET),
+    ];
+    for (name, text) in refused {
+        let message = expect_error(
+            save_role_prompt(&mut approver, name, Some(text)).await,
+            "invalid_argument",
+        );
+        assert!(
+            !message.contains(SECRET),
+            "name {name:?}: a refusal must not carry the text: {message}"
+        );
+        if ["tester", "ghost", "../tester"].contains(&name) {
+            assert!(
+                !message.contains(name),
+                "a refusal must not carry the name {name:?}: {message}"
+            );
+        }
+    }
+    assert_eq!(
+        std::fs::read(f.prompt_path("tester")).expect("the previous file must remain"),
+        b"first",
+        "a refused save must leave the previous file as it was"
+    );
+    assert!(
+        !f.prompt_path("ghost").exists() && !f.prompt_path("con").exists(),
+        "no file for a name that is not a row"
+    );
+
+    std::fs::write(f.roles_path(), "not-a-valid-roles-document-\u{7}")
+        .expect("write a malformed roles file");
+    expect_error(
+        save_role_prompt(&mut approver, "tester", Some("second")).await,
+        "invalid_state",
+    );
+    assert_eq!(
+        std::fs::read(f.prompt_path("tester")).expect("the previous file must remain"),
+        b"first"
+    );
+}
+
+/// Removes what a test left in the process's working directory, even when the
+/// test panics.
+struct CwdFiles {
+    roles_toml: PathBuf,
+    roles_dir: PathBuf,
+    roles_dir_existed: bool,
+}
+
+impl Drop for CwdFiles {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.roles_toml);
+        if !self.roles_dir_existed {
+            let _ = std::fs::remove_dir_all(&self.roles_dir);
+        }
+    }
+}
+
+#[tokio::test]
+async fn save_role_prompt_works_when_roles_toml_is_given_as_a_bare_relative_path() {
+    let dir = unique_temp_dir("role-prompt-relative");
+    let unique = dir
+        .file_name()
+        .and_then(|name| name.to_str())
+        .expect("a unique directory name")
+        .to_string();
+    let bare = PathBuf::from(format!("{unique}.toml"));
+    let cwd = std::env::current_dir().expect("the working directory");
+    let _cleanup = CwdFiles {
+        roles_toml: cwd.join(&bare),
+        roles_dir: cwd.join("roles"),
+        roles_dir_existed: cwd.join("roles").exists(),
+    };
+    std::fs::write(cwd.join(&bare), roles_toml(&["tester"], None)).expect("write roles.toml");
+    let profiles_dir = dir.join("profiles");
+    std::fs::create_dir_all(&profiles_dir).expect("create profiles dir");
+    let (harness, _locks) = Harness::start_with_ledger(
+        "role-prompt-relative",
+        config(&dir, profiles_dir, Some(bare)),
+    )
+    .await;
+    let mut approver = approver_connection(&harness).await;
+
+    let (_, prompt) =
+        expect_detail(save_role_prompt(&mut approver, "tester", Some("beside the table")).await);
+    assert_eq!(
+        prompt,
+        json!({ "state": "present", "text": "beside the table" })
+    );
+    assert_eq!(
+        std::fs::read(cwd.join("roles").join("tester.md")).expect("the prompt file must exist"),
+        b"beside the table",
+        "a relative roles.toml path puts the prompt in roles/ beside it, in the working directory"
+    );
+    let (_, read_back) = expect_detail(get_role(&mut approver, Some("tester")).await);
+    assert_eq!(read_back, prompt);
+}

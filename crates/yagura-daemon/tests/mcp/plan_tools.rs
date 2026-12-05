@@ -22,7 +22,7 @@ use yagura_daemon::mcp::{DaemonTransport, RequesterIdentity, TransportError};
 use yagura_protocol::{
     AssignmentSource, ClientMessage, DaemonMessage, InstructionNotice, InstructionNoticeState,
     PlanInfo, PlanSummary, PlanTaskInfo, PlanTaskSpec, ResolvedAssignment, RoleEntry,
-    TaskAssignment,
+    RoleListEntry, RolePromptSummary, TaskAssignment,
 };
 
 /// Replays queued responses in order and records every request, so a test
@@ -86,6 +86,32 @@ impl DaemonTransport for MockTransport {
         }
         responses.remove(0)
     }
+}
+
+fn get_role_args(value: Value) -> yagura_daemon::mcp::plan_tools::GetRoleArgs {
+    serde_json::from_value(value).expect("get_role arguments must deserialize")
+}
+
+/// A prompt state of a role-list row, built from the wire the daemon writes.
+fn prompt_summary(wire: Value) -> RolePromptSummary {
+    serde_json::from_value(wire).expect("a prompt summary must deserialize")
+}
+
+/// A `role_detail` answer for the role `tester`, carrying `prompt` as the
+/// wire writes it.
+fn role_detail(model: Option<&str>, effort: Option<&str>, prompt: Value) -> DaemonMessage {
+    let frame = json!({
+        "type": "role_detail",
+        "role": {
+            "name": "tester",
+            "profile": "claude-code",
+            "model": model,
+            "effort": effort,
+        },
+        "prompt": prompt,
+    });
+    yagura_protocol::decode_daemon_message(frame.to_string().as_bytes())
+        .expect("a role_detail frame must decode")
 }
 
 fn daemon_error(code: &str, message: &str) -> DaemonMessage {
@@ -291,7 +317,7 @@ fn assert_plan_detail_json(result: &Value) {
     );
 }
 
-/// The seven plan tools, each called with a well-formed argument set, so a
+/// The eight plan tools, each called with a well-formed argument set, so a
 /// property that must hold for every tool is checked against all of them.
 #[derive(Debug, Clone, Copy)]
 enum PlanTool {
@@ -301,16 +327,18 @@ enum PlanTool {
     ListPlans,
     DeletePlan,
     ListRoles,
+    GetRole,
     OpenTaskWindow,
 }
 
-const ALL_PLAN_TOOLS: [PlanTool; 7] = [
+const ALL_PLAN_TOOLS: [PlanTool; 8] = [
     PlanTool::CreatePlan,
     PlanTool::UpdatePlan,
     PlanTool::GetPlan,
     PlanTool::ListPlans,
     PlanTool::DeletePlan,
     PlanTool::ListRoles,
+    PlanTool::GetRole,
     PlanTool::OpenTaskWindow,
 ];
 
@@ -345,6 +373,9 @@ async fn call(tool: PlanTool, transport: &MockTransport) -> Result<Value, ToolEr
             delete_plan(transport, delete_args(json!({ "plan_id": "plan-7" }))).await
         }
         PlanTool::ListRoles => list_roles(transport).await,
+        PlanTool::GetRole => {
+            yagura_daemon::mcp::plan_tools::get_role(transport, get_role_args(json!({}))).await
+        }
         PlanTool::OpenTaskWindow => {
             open_task_window(
                 transport,
@@ -966,17 +997,23 @@ async fn delete_plan_reports_the_deleted_plan_id() {
 async fn list_roles_reports_every_field_of_each_role_row() {
     let transport = MockTransport::with_response(Ok(DaemonMessage::RoleList {
         roles: vec![
-            RoleEntry {
-                name: "heavy".to_string(),
-                profile: "claude-code".to_string(),
-                model: Some("opus".to_string()),
-                effort: Some("high".to_string()),
+            RoleListEntry {
+                role: RoleEntry {
+                    name: "heavy".to_string(),
+                    profile: "claude-code".to_string(),
+                    model: Some("opus".to_string()),
+                    effort: Some("high".to_string()),
+                },
+                prompt: prompt_summary(json!({ "state": "present", "bytes": 1843 })),
             },
-            RoleEntry {
-                name: "light".to_string(),
-                profile: "codex-cli".to_string(),
-                model: Some("gpt-5-mini".to_string()),
-                effort: Some("low".to_string()),
+            RoleListEntry {
+                role: RoleEntry {
+                    name: "light".to_string(),
+                    profile: "codex-cli".to_string(),
+                    model: Some("gpt-5-mini".to_string()),
+                    effort: Some("low".to_string()),
+                },
+                prompt: prompt_summary(json!({ "state": "unreadable", "reason": "too_large" })),
             },
         ],
         default_role: None,
@@ -996,6 +1033,149 @@ async fn list_roles_reports_every_field_of_each_role_row() {
     assert_eq!(roles[0]["effort"], json!("high"), "{result}");
     assert_eq!(roles[1]["name"], json!("light"), "{result}");
     assert_eq!(roles[1]["profile"], json!("codex-cli"), "{result}");
+    assert_eq!(
+        roles[0]["prompt"],
+        json!({ "state": "present", "bytes": 1843 }),
+        "{result}"
+    );
+    assert_eq!(
+        roles[1]["prompt"],
+        json!({ "state": "unreadable", "reason": "too_large" }),
+        "{result}"
+    );
+}
+
+#[tokio::test]
+async fn list_roles_reports_a_row_without_a_prompt_as_absent_and_never_a_body() {
+    let transport = MockTransport::with_response(Ok(DaemonMessage::RoleList {
+        roles: vec![RoleListEntry {
+            role: RoleEntry {
+                name: "plain".to_string(),
+                profile: "claude-code".to_string(),
+                model: None,
+                effort: None,
+            },
+            prompt: prompt_summary(json!({ "state": "absent" })),
+        }],
+        default_role: None,
+    }));
+
+    let result = list_roles(&transport)
+        .await
+        .expect("list_roles must succeed");
+
+    assert_eq!(
+        result["roles"][0]["prompt"],
+        json!({ "state": "absent" }),
+        "{result}"
+    );
+}
+
+// ---------------------------------------------------------------------
+// get_role
+// ---------------------------------------------------------------------
+
+#[tokio::test]
+async fn get_role_sends_the_name_as_given_and_none_when_the_caller_gave_none() {
+    for (args, expected) in [
+        (json!({ "name": "tester" }), Some("tester")),
+        (json!({}), None),
+    ] {
+        let transport =
+            MockTransport::with_response(Ok(role_detail(None, None, json!({ "state": "absent" }))));
+
+        yagura_daemon::mcp::plan_tools::get_role(&transport, get_role_args(args.clone()))
+            .await
+            .expect("get_role must succeed");
+
+        assert_eq!(transport.call_count(), 1);
+        assert_eq!(
+            transport.last_sent(),
+            ClientMessage::GetRole {
+                name: expected.map(str::to_string)
+            },
+            "arguments {args}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn get_role_reports_the_row_and_the_prompt_text() {
+    let transport = MockTransport::with_response(Ok(role_detail(
+        Some("opus"),
+        Some("high"),
+        json!({ "state": "present", "text": "Run the gates.\nReport the numbers." }),
+    )));
+
+    let result = yagura_daemon::mcp::plan_tools::get_role(
+        &transport,
+        get_role_args(json!({ "name": "tester" })),
+    )
+    .await
+    .expect("get_role must succeed");
+
+    assert_eq!(
+        result,
+        json!({
+            "name": "tester",
+            "profile": "claude-code",
+            "model": "opus",
+            "effort": "high",
+            "prompt": "Run the gates.\nReport the numbers.",
+        })
+    );
+}
+
+#[tokio::test]
+async fn get_role_leaves_out_a_model_and_effort_the_row_lacks_and_reports_no_prompt_as_null() {
+    let transport =
+        MockTransport::with_response(Ok(role_detail(None, None, json!({ "state": "absent" }))));
+
+    let result = yagura_daemon::mcp::plan_tools::get_role(&transport, get_role_args(json!({})))
+        .await
+        .expect("get_role must succeed");
+
+    assert_eq!(
+        result,
+        json!({ "name": "tester", "profile": "claude-code", "prompt": null }),
+        "model and effort are absent keys, the prompt is an explicit null"
+    );
+}
+
+#[tokio::test]
+async fn get_role_refuses_an_unreadable_prompt_as_invalid_state_naming_only_the_reason() {
+    let mut without_reason = Vec::new();
+    for reason in ["io", "too_large", "not_utf8", "empty", "forbidden_char"] {
+        let transport = MockTransport::with_response(Ok(role_detail(
+            Some("opus"),
+            None,
+            json!({ "state": "unreadable", "reason": reason }),
+        )));
+
+        let err = yagura_daemon::mcp::plan_tools::get_role(
+            &transport,
+            get_role_args(json!({ "name": "tester" })),
+        )
+        .await
+        .expect_err("a prompt the daemon could not read is not a success");
+
+        assert_eq!(err.code(), "invalid_state", "reason {reason}: {err:?}");
+        let message = err.to_string();
+        assert!(
+            message.contains(reason),
+            "the message must name the reason {reason}, got {message:?}"
+        );
+        let at = message
+            .rfind(reason)
+            .expect("the reason was just found in the message");
+        let mut rest = message.clone();
+        rest.replace_range(at..at + reason.len(), "");
+        without_reason.push(rest);
+    }
+    assert!(
+        without_reason.windows(2).all(|pair| pair[0] == pair[1]),
+        "everything but the reason must be one fixed sentence, got {without_reason:?}"
+    );
 }
 
 #[tokio::test]

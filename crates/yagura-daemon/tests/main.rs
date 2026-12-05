@@ -144,6 +144,7 @@ mod rejected_argument_wire;
 mod relay_session;
 mod report_ledger;
 mod requester_turn_end;
+mod role_prompt;
 mod roles;
 mod roles_default;
 mod room;
