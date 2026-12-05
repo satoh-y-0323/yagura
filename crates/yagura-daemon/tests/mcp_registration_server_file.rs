@@ -349,9 +349,10 @@ async fn a_file_with_a_placeholder_other_than_server_is_not_accepted() {
     );
     layout.write_row("claimed", &claimed_table(""));
     layout.write_row("claimed-owned", &claimed_table("owned_file = true"));
+    layout.write_row("keyed-shared-file", &keyed_shared_hooks_table(""));
     layout.write_row(
         "owned-shared-file",
-        &hooks_table(".neutral/hooks/shared.json", "owned_file = true"),
+        &keyed_shared_hooks_table("owned_file = true"),
     );
     layout.write_row(
         "action-in-read",
@@ -378,6 +379,10 @@ async fn a_file_with_a_placeholder_other_than_server_is_not_accepted() {
     assert!(
         ids.contains(&"claimed"),
         "a claim alone is accepted, so a claim row missing below is owned_file's doing: {ids:?}"
+    );
+    assert!(
+        ids.contains(&"keyed-shared-file"),
+        "a shared file of {{server}}-keyed entries is accepted, so its owned_file twin is refused for the file name alone: {ids:?}"
     );
     let missing: Vec<&str> = ["owned", "action-host-paths", "action-files"]
         .into_iter()
@@ -414,6 +419,13 @@ fn registration_files_tools(replace_tail: &str) -> String {
         "[mcp_registration.files]\nread = [{stub}, {READ_TAIL}]\n\
          replace = [{stub}, {replace_tail}]\n\n"
     )
+}
+
+/// A hooks file without `{server}` in its name whose only entry is keyed by
+/// `{server}`, so it needs no claim and is valid without `owned_file`.
+fn keyed_shared_hooks_table(element_keys: &str) -> String {
+    hooks_table(".neutral/hooks/shared.json", element_keys)
+        .replace("\"/hooks\" =", "\"/hooks/{server}\" =")
 }
 
 /// A shared settings file with a claimed entry, valid without `owned_file`.

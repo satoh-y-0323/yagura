@@ -2274,9 +2274,9 @@ fn build_json_file(raw: RawJsonEntry) -> Result<JsonFileSpec, McpRegistrationErr
     {
         return Err(invalid());
     }
-    // Deleting a file only makes sense for one that belongs to one instance
-    // and is not shared through a claim.
-    if raw.owned_file && (raw.claim.is_some() || !raw.file.contains(SERVER_PLACEHOLDER)) {
+    // Deleting a file only makes sense for one that belongs to one instance;
+    // a claimed file never names `{server}`, so this also refuses a claim.
+    if raw.owned_file && !raw.file.contains(SERVER_PLACEHOLDER) {
         return Err(invalid());
     }
     let entries = build_json_entries(raw.entries)?;
