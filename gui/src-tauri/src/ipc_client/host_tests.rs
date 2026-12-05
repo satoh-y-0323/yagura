@@ -13,7 +13,10 @@ use yagura_test_support::ipc::reply_within;
 
 use super::*;
 use crate::connection_pool::ConnectionPool;
-use crate::events::{EVENT_DAEMON_COMPATIBILITY, EVENT_DAEMON_CONNECTED, EVENT_WINDOW_LINK};
+use crate::events::{
+    EVENT_DAEMON_COMPATIBILITY, EVENT_DAEMON_CONNECTED, EVENT_MCP_REGISTRATION_RESULT,
+    EVENT_WINDOW_LINK,
+};
 use crate::host::fake::{
     FakeHost, Link, Reaction, RecordedEvent, ScriptedDaemon, SentFrame, announced, attach_pane,
     attached, brief, connected, connection, error_frame, probes_answered_at, probes_answered_in,
@@ -1156,4 +1159,73 @@ async fn a_spawned_connection_whose_revision_settles_later_announces_its_boot_an
         ]
     );
     assert_eq!(host.spawn_count(), 1);
+}
+
+#[tokio::test]
+async fn a_result_the_daemon_replays_right_after_the_registration_reaches_the_webview_once_as_a_replay()
+ {
+    let daemon = ScriptedDaemon::new(|request| match request {
+        ClientMessage::RegisterApprover => Reaction::sends(vec![
+            SentFrame::Answer(DaemonMessage::ApproverRegistered {
+                pending: Vec::new(),
+            }),
+            SentFrame::Unkeyed(DaemonMessage::McpRegistrationResult {
+                request_id: 5,
+                profile: "shell".to_owned(),
+                action: McpRegistrationAction::Register,
+                steps: Vec::new(),
+                error: None,
+                status: yagura_protocol::McpRegistrationStatusInfo {
+                    profile: "shell".to_owned(),
+                    state: yagura_protocol::McpRegistrationState::Registered,
+                    differs_in: Vec::new(),
+                    reason: None,
+                    add: None,
+                    remove: None,
+                    refused_by_claim: None,
+                },
+                replay: true,
+            }),
+        ]),
+        ClientMessage::ListWindows => Reaction::reply(DaemonMessage::WindowList {
+            windows: Vec::new(),
+        }),
+        _ => None,
+    });
+    let host = FakeHost::served_by("replayed-result", &daemon).await;
+    let client = Arc::new(IpcClient::new());
+
+    client.connect(&host).await.expect("connect");
+    // The reader emits each frame before it reads the next, so once this
+    // answer has come back the replayed result has been handled.
+    reply_within("a list after the replay", client.list_windows())
+        .await
+        .expect("list_windows");
+
+    let results: Vec<RecordedEvent> = host
+        .take_events()
+        .into_iter()
+        .filter(|event| event.name == EVENT_MCP_REGISTRATION_RESULT)
+        .collect();
+    assert_eq!(results.len(), 1, "the replay is delivered once");
+    assert_eq!(
+        results[0].payload,
+        json!({
+            "request_id": 5,
+            "profile": "shell",
+            "action": "register",
+            "steps": [],
+            "error": null,
+            "status": {
+                "profile": "shell",
+                "state": "registered",
+                "differs_in": [],
+                "reason": null,
+                "add": null,
+                "remove": null,
+                "refused_by_claim": null,
+            },
+            "replay": true,
+        })
+    );
 }

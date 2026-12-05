@@ -40,6 +40,7 @@ pub mod chat;
 mod hook;
 mod inbox;
 mod listing_turn;
+mod mcp_change;
 mod mcp_registration;
 mod model;
 mod notice_queue;
@@ -1149,6 +1150,9 @@ pub struct IpcServer {
     /// as that operation's own steps and status re-read take (see
     /// [`mcp_registration::handle_run_mcp_registration`]).
     mcp_registration_changes: Arc<Semaphore>,
+    /// The change running now, or the last one that finished, for the
+    /// listing's `running` and the copy sent to an approver that registers.
+    mcp_change_ledger: Arc<mcp_change::McpChangeLedger>,
     /// Serializes every write of the registrations' settings files: a user's
     /// operation waits for it, a rewrite at launch or listing gives up after
     /// [`DaemonConfig::mcp_listing_timeout`].
@@ -1226,6 +1230,7 @@ impl IpcServer {
             config.mcp_registration_status_max_concurrent,
         ));
         let mcp_registration_changes = Arc::new(Semaphore::new(1));
+        let mcp_change_ledger = Arc::new(mcp_change::McpChangeLedger::new());
         let mcp_registration_writes = Arc::new(Semaphore::new(1));
         let reports = Arc::new(report::ReportInboxes::new(Arc::clone(&registry)));
         let ledger = Arc::new(plan::PlanRuntime::disabled());
@@ -1252,6 +1257,7 @@ impl IpcServer {
             mcp_registration_row_reads,
             mcp_launch_listings,
             mcp_registration_changes,
+            mcp_change_ledger,
             mcp_registration_writes,
             hook_profile_reads,
             lineage,
@@ -2474,9 +2480,7 @@ impl IpcServer {
             Ok(ClientMessage::ListMcpRegistrations { request_id }) => {
                 mcp_registration::handle_list_mcp_registrations(
                     &self.config,
-                    &self.role_and_profile_reads,
-                    &self.mcp_registration_row_reads,
-                    &self.mcp_registration_writes,
+                    &self.mcp_registration_gates(),
                     outbound,
                     state,
                     request_id,
@@ -2491,9 +2495,7 @@ impl IpcServer {
             }) => {
                 mcp_registration::handle_run_mcp_registration(
                     &self.config,
-                    &self.role_and_profile_reads,
-                    &self.mcp_registration_changes,
-                    &self.mcp_registration_writes,
+                    &self.mcp_registration_gates(),
                     outbound,
                     state,
                     mcp_registration::RunRequest {
@@ -4106,6 +4108,17 @@ impl IpcServer {
         FrameOutcome::Continue
     }
 
+    fn mcp_registration_gates(&self) -> mcp_registration::RegistrationGates<'_> {
+        mcp_registration::RegistrationGates {
+            role_and_profile_reads: &self.role_and_profile_reads,
+            row_reads: &self.mcp_registration_row_reads,
+            change_permits: &self.mcp_registration_changes,
+            writes: &self.mcp_registration_writes,
+            changes: &self.mcp_change_ledger,
+            broker: &self.broker,
+        }
+    }
+
     /// Claims this connection as an approver: a party that decides every
     /// pending request and reaches every window without the gate.
     ///
@@ -4145,8 +4158,16 @@ impl IpcServer {
         // The connection's side, not this request's: what the ledger pushes
         // answers no request.
         let sink: Arc<dyn ApproverSink> = Arc::<ConnectionOutbound>::clone(outbound.connection());
-        let pending = self.broker.register_approver(state.conn_id, sink);
-        outbound.reply(&DaemonMessage::ApproverRegistered { pending });
+        let registration = self.broker.register_approver(state.conn_id, sink);
+        // Read after registering: a change finishing from here on reaches this
+        // connection as a live push, and one that finished before is found here.
+        let copy = self.mcp_change_ledger.copy_for(&registration);
+        outbound.reply(&DaemonMessage::ApproverRegistered {
+            pending: registration.into_pending(),
+        });
+        if let Some(copy) = copy {
+            outbound.connection().push(copy.push(true));
+        }
     }
 
     /// Settles one pending request on behalf of this connection.

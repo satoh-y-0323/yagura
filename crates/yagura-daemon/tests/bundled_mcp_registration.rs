@@ -870,9 +870,11 @@ async fn a_placed_profile_without_the_table_is_listed_with_the_shipped_table_and
             request_id,
             bridge,
             rows,
+            running,
         } => {
             assert_eq!(request_id, 7);
             assert_eq!(bridge, None);
+            assert_eq!(running, None, "no change runs");
             rows
         }
         other => panic!("expected mcp_registrations_listed, got {other:?}"),

@@ -352,6 +352,9 @@ pub struct McpRegistrationResultPayload {
     pub error: Option<String>,
     /// The row's state read again after the operation.
     pub status: McpRegistrationStatusInfo,
+    /// A copy of the last result the daemon sent right after this connection
+    /// registered, not the completion of a live change.
+    pub replay: bool,
 }
 
 /// Payload of [`EVENT_DAEMON_RECOVERY`].

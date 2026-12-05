@@ -328,7 +328,7 @@ fn a_lone_approver_that_refuses_the_push_leaves_no_pending_entry() {
     );
 
     let fresh = RecordingSink::accepting();
-    let pending = broker.register_approver(11, fresh);
+    let pending = broker.register_approver(11, fresh).into_pending();
     assert!(
         pending.is_empty(),
         "the refused request must not have been recorded as pending, got \
@@ -350,7 +350,7 @@ fn registering_returns_the_requests_already_pending() {
         .expect("a submit with an approver must be accepted");
 
     let latecomer = RecordingSink::accepting();
-    let pending = broker.register_approver(11, latecomer);
+    let pending = broker.register_approver(11, latecomer).into_pending();
     assert_eq!(
         pending.len(),
         1,
@@ -369,7 +369,7 @@ fn re_registering_the_same_connection_is_idempotent() {
         .submit(draft(), 1, ROOMY)
         .expect("a submit with an approver must be accepted");
 
-    let pending = broker.register_approver(10, sink.clone());
+    let pending = broker.register_approver(10, sink.clone()).into_pending();
     assert_eq!(
         pending.len(),
         1,
@@ -433,8 +433,8 @@ fn registering_returns_pending_requests_in_submission_order() {
         .collect();
     let submitted: Vec<String> = tickets.iter().map(Ticket::request_id).collect();
 
-    let first = broker.register_approver(10, sink.clone());
-    let second = broker.register_approver(10, sink);
+    let first = broker.register_approver(10, sink.clone()).into_pending();
+    let second = broker.register_approver(10, sink).into_pending();
 
     let first_ids: Vec<String> = first
         .into_iter()

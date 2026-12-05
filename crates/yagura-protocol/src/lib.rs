@@ -253,6 +253,17 @@
 //! Revision 40 adds an optional `ticket_ref` to each [`PlanSummary`] of
 //! `list_plans`: the workspace and number ([`PlanTicketRef`]) of the ticket the
 //! plan was made from. What a peer sends is unchanged.
+//!
+//! Revision 41 lets an approver connection follow an MCP registration change
+//! across connections. `list_mcp_registrations` is no longer refused while a
+//! change runs, and a new request on the same connection cancels the previous
+//! one. The result of `run_mcp_registration` is pushed to every registered
+//! approver, not only the connection that asked. The answer to a listing
+//! carries `running`, the change in progress ([`McpRunningChange`]) or none.
+//! Right after `register_approver` is answered, the daemon sends the last
+//! finished result once to that connection alone with `replay` set, so a
+//! connection that missed it can settle. A connection the daemon decides to
+//! close is closed at once and the peer reads EOF.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -277,7 +288,7 @@ pub use screen_copy::{
 /// anything a peer can observe on the wire. It is what a peer reports when
 /// asked which wire it speaks, and what the GUI compares against before it
 /// uses a daemon at all.
-pub const PROTOCOL_REVISION: u32 = 40;
+pub const PROTOCOL_REVISION: u32 = 41;
 
 /// The largest column count, and the largest row count, a window takes.
 ///
@@ -3482,8 +3493,10 @@ pub enum ClientMessage {
         request_id: u64,
     },
     /// Registers, updates or removes the MCP bridge with one profile's CLI;
-    /// answered with [`DaemonMessage::McpRegistrationRequested`], followed by
-    /// one [`DaemonMessage::McpRegistrationResult`] push. Approver-only.
+    /// answered with [`DaemonMessage::McpRegistrationRequested`]. The outcome
+    /// is pushed as a [`DaemonMessage::McpRegistrationResult`] to every
+    /// registered approver, not only this connection, and may be sent again
+    /// once as a copy to an approver that registers later. Approver-only.
     RunMcpRegistration {
         /// The profile whose registration is changed.
         profile: String,
@@ -4332,6 +4345,11 @@ pub enum DaemonMessage {
         bridge: Option<String>,
         /// The rows, in the profile list's order.
         rows: Vec<McpRegistrationRow>,
+        /// The change running when this answer was made, if any. Rows pushed
+        /// afterwards do not carry it. Absent from a peer that does not send
+        /// it, which reads as `None`.
+        #[serde(default)]
+        running: Option<McpRunningChange>,
     },
     /// Push: one row's registration state, read on behalf of a
     /// [`ClientMessage::ListMcpRegistrations`].
@@ -4352,7 +4370,9 @@ pub enum DaemonMessage {
         /// The action accepted.
         action: McpRegistrationAction,
     },
-    /// Push: the outcome of a [`ClientMessage::RunMcpRegistration`].
+    /// Push: the outcome of a [`ClientMessage::RunMcpRegistration`], sent to
+    /// every registered approver. It can also arrive as a copy (see `replay`)
+    /// each time an approver registers while a last result is held.
     McpRegistrationResult {
         /// The request that caused this operation.
         request_id: u64,
@@ -4368,6 +4388,11 @@ pub enum DaemonMessage {
         error: Option<String>,
         /// The registration state read after the operation.
         status: McpRegistrationStatusInfo,
+        /// `true` for the copy of the last result the daemon sends to a
+        /// connection only, right after it registers as an approver. It is
+        /// not the completion of a live change. Absent reads as `false`.
+        #[serde(default)]
+        replay: bool,
     },
     /// Response to [`ClientMessage::ListTicketWorkspaces`].
     TicketWorkspaceList {
@@ -4605,6 +4630,8 @@ pub enum DaemonPush {
         error: Option<String>,
         /// See [`DaemonMessage::McpRegistrationResult`].
         status: McpRegistrationStatusInfo,
+        /// See [`DaemonMessage::McpRegistrationResult`].
+        replay: bool,
     },
     /// See [`DaemonMessage::ModelChoices`].
     ModelChoices {
@@ -4678,6 +4705,7 @@ impl From<DaemonPush> for DaemonMessage {
                 steps,
                 error,
                 status,
+                replay,
             } => Self::McpRegistrationResult {
                 request_id,
                 profile,
@@ -4685,6 +4713,7 @@ impl From<DaemonPush> for DaemonMessage {
                 steps,
                 error,
                 status,
+                replay,
             },
             DaemonPush::ModelChoices {
                 request_id,
@@ -4925,6 +4954,19 @@ pub struct McpRegistrationTomlSet {
     pub table: Vec<String>,
     /// The values written.
     pub values: Vec<McpRegistrationTomlValue>,
+}
+
+/// The registration change running when a
+/// [`DaemonMessage::McpRegistrationsListed`] was answered.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct McpRunningChange {
+    /// The `request_id` of the [`ClientMessage::RunMcpRegistration`] that
+    /// started it.
+    pub request_id: u64,
+    /// The profile being changed.
+    pub profile: String,
+    /// The action running.
+    pub action: McpRegistrationAction,
 }
 
 /// One row of [`DaemonMessage::McpRegistrationsListed`].

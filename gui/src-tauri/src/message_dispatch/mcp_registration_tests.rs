@@ -8,7 +8,7 @@ use serde_json::json;
 use yagura_protocol::{
     DaemonMessage, McpRegistrationAction, McpRegistrationCommand, McpRegistrationRow,
     McpRegistrationState, McpRegistrationStatusInfo, McpRegistrationStep, McpRegistrationTomlSet,
-    McpRegistrationTomlValue,
+    McpRegistrationTomlValue, McpRunningChange,
 };
 
 use crate::commands::{McpRegistrationRequestedReply, McpRegistrationsListedReply};
@@ -143,6 +143,10 @@ fn status_push() -> DaemonMessage {
 }
 
 fn result_push() -> DaemonMessage {
+    result_push_replayed(false)
+}
+
+fn result_push_replayed(replay: bool) -> DaemonMessage {
     DaemonMessage::McpRegistrationResult {
         request_id: 42,
         profile: "sample-cli-wsl".to_owned(),
@@ -150,6 +154,7 @@ fn result_push() -> DaemonMessage {
         steps: sample_steps(),
         error: Some("The add command failed.".to_owned()),
         status: sample_status(),
+        replay,
     }
 }
 
@@ -160,6 +165,7 @@ fn reply_for_classifies_mcp_registrations_listed_as_a_list_mcp_registrations_rep
         request_id: 17,
         bridge: Some("/opt/yagura/yagura-mcp".to_owned()),
         rows: rows.clone(),
+        running: None,
     });
     match result {
         Some((PendingKind::ListMcpRegistrations, Reply::McpRegistrationsListed(got))) => {
@@ -167,6 +173,7 @@ fn reply_for_classifies_mcp_registrations_listed_as_a_list_mcp_registrations_rep
             assert_eq!(got.request_id, 17);
             assert_eq!(got.bridge.as_deref(), Some("/opt/yagura/yagura-mcp"));
             assert_eq!(got.rows, rows);
+            assert!(got.running.is_none(), "no change is running");
         }
         Some(_) => panic!("expected a ListMcpRegistrations reply, got another classification"),
         None => panic!("expected a ListMcpRegistrations reply, got no classification"),
@@ -179,6 +186,7 @@ fn reply_for_carries_a_missing_bridge_on_the_list_reply() {
         request_id: 18,
         bridge: None,
         rows: Vec::new(),
+        running: None,
     });
     match result {
         Some((PendingKind::ListMcpRegistrations, Reply::McpRegistrationsListed(got))) => {
@@ -198,6 +206,11 @@ fn list_reply_serializes_to_the_snake_case_shape_the_webview_narrows() {
         request_id: 19,
         bridge: Some("/bridge".to_owned()),
         rows: sample_rows(),
+        running: Some(McpRunningChange {
+            request_id: 9,
+            profile: "sample-cli".to_owned(),
+            action: McpRegistrationAction::Register,
+        }),
     });
     let Some((PendingKind::ListMcpRegistrations, Reply::McpRegistrationsListed(got))) = result
     else {
@@ -215,6 +228,10 @@ fn list_reply_serializes_to_the_snake_case_shape_the_webview_narrows() {
         json!("tool_timeout_sec")
     );
     assert_eq!(value["rows"][0]["toml_set"], serde_json::Value::Null);
+    assert_eq!(
+        value["running"],
+        json!({ "request_id": 9, "profile": "sample-cli", "action": "register" })
+    );
 }
 
 #[test]
@@ -317,11 +334,26 @@ fn result_push_becomes_the_result_event_with_its_steps_in_order() {
                     ],
                     "error": "The add command failed.",
                     "status": sample_status_json(),
+                    "replay": false,
                 })
             );
         }
         McpRegistrationEvent::Status(_) => panic!("a result push must not become a status event"),
     }
+}
+
+#[test]
+fn a_replayed_result_push_becomes_a_result_event_marked_as_a_replay() {
+    let Some(McpRegistrationEvent::Result(payload)) =
+        mcp_registration_event_for(result_push_replayed(true))
+    else {
+        panic!("a replayed result push must become a result event");
+    };
+    let payload: McpRegistrationResultPayload = payload;
+    let value: serde_json::Value = serde_json::to_value(&payload).unwrap();
+    assert_eq!(value["replay"], json!(true));
+    assert_eq!(value["request_id"], json!(42));
+    assert_eq!(value["status"], sample_status_json());
 }
 
 #[test]
@@ -333,6 +365,7 @@ fn result_push_without_an_error_carries_a_null_error() {
         steps: Vec::new(),
         error: None,
         status: sample_status(),
+        replay: false,
     });
     let Some(McpRegistrationEvent::Result(payload)) = event else {
         panic!("a result push must become a result event");
@@ -351,6 +384,7 @@ fn immediate_replies_and_unrelated_messages_become_no_mcp_registration_event() {
             request_id: 1,
             bridge: None,
             rows: Vec::new(),
+            running: None,
         })
         .is_none()
     );

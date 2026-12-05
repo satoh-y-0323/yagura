@@ -95,11 +95,11 @@ use yagura_protocol::{
     InstructionNoticeState, InterruptOutcome, Key, KeyInput, LaunchOptionAlias, LaunchOptionInfo,
     McpRegistrationAction, McpRegistrationCommand, McpRegistrationEntry, McpRegistrationRow,
     McpRegistrationState, McpRegistrationStatusInfo, McpRegistrationStep, McpRegistrationTomlSet,
-    McpRegistrationTomlValue, MilestoneInfo, ModelChoice, ModelChoiceSource, Modifiers, NamedKey,
-    OnNameTaken, Palette, PaletteSlot, PlanInfo, PlanReview, PlanSummary, PlanTaskInfo,
-    PlanTaskSpec, PlanTicketRef, PlaybookState, PointerButton, PointerInput, PointerKind,
-    ProfileCapability, ProfileCommandDetail, ProfileDetailEntry, ProfileGuidance, ProfileInfo,
-    ProfileLimit, ProfileUnavailableKind, ReceivedReport, ReportOutcome, ReportState,
+    McpRegistrationTomlValue, McpRunningChange, MilestoneInfo, ModelChoice, ModelChoiceSource,
+    Modifiers, NamedKey, OnNameTaken, Palette, PaletteSlot, PlanInfo, PlanReview, PlanSummary,
+    PlanTaskInfo, PlanTaskSpec, PlanTicketRef, PlaybookState, PointerButton, PointerInput,
+    PointerKind, ProfileCapability, ProfileCommandDetail, ProfileDetailEntry, ProfileGuidance,
+    ProfileInfo, ProfileLimit, ProfileUnavailableKind, ReceivedReport, ReportOutcome, ReportState,
     ReportTaskRef, ResolvedAssignment, RestoreCandidate, ReviewMark, RoleEntry, RoomRef,
     StatusBoot, TaskAssignment, TaskReport, TaskReportMark, TerminalSize, TicketConfigInfo,
     TicketFieldInfo, TicketInfo, TicketResultInfo, TicketStateInfo, TicketSummary,
@@ -609,6 +609,11 @@ wire_sample!(struct McpRegistrationStep {
     exit_code,
     output,
 });
+wire_sample!(struct McpRunningChange {
+    request_id,
+    profile,
+    action,
+});
 wire_sample!(struct TicketWorkspaceInfo {
     workspace_id,
     kind,
@@ -928,6 +933,7 @@ fn daemon_push_corpus() -> Vec<DaemonPush> {
             steps,
             error,
             status,
+            replay,
         }),
         wire_sample!(DaemonPush::ModelChoices {
             request_id,
@@ -1128,6 +1134,7 @@ fn daemon_message_corpus() -> Vec<DaemonMessage> {
             request_id,
             bridge,
             rows,
+            running,
         }),
         wire_sample!(DaemonMessage::McpRegistrationStatus { request_id, status }),
         wire_sample!(DaemonMessage::McpRegistrationRequested {
@@ -1142,6 +1149,7 @@ fn daemon_message_corpus() -> Vec<DaemonMessage> {
             steps,
             error,
             status,
+            replay,
         }),
         wire_sample!(DaemonMessage::TicketWorkspaceList { workspaces }),
         wire_sample!(DaemonMessage::TicketList {

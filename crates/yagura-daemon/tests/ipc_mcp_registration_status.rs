@@ -317,11 +317,13 @@ fn expect_listed(reply: DaemonMessage, expected_request_id: u64) -> Listed {
             request_id,
             bridge,
             rows,
+            running,
         } => {
             assert_eq!(
                 request_id, expected_request_id,
                 "the answer must echo the request id it answers"
             );
+            assert_eq!(running, None, "no change runs while a listing is read");
             Listed { bridge, rows }
         }
         other => panic!("expected mcp_registrations_listed, got {other:?}"),

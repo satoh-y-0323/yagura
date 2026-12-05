@@ -188,6 +188,23 @@ impl Shared {
     }
 }
 
+/// Proof that a connection is registered as an approver, returned only by
+/// [`ApprovalBroker::register_approver`]. What must be read only after the
+/// registration takes it as an argument.
+#[derive(Debug)]
+pub struct ApproverRegistration {
+    pending: Vec<ApprovalRequest>,
+}
+
+impl ApproverRegistration {
+    /// The requests that were pending when the approver registered, oldest
+    /// first.
+    #[must_use]
+    pub fn into_pending(self) -> Vec<ApprovalRequest> {
+        self.pending
+    }
+}
+
 /// The pending-approval ledger.
 pub struct ApprovalBroker {
     shared: Arc<Shared>,
@@ -212,25 +229,29 @@ impl ApprovalBroker {
     /// Registers `conn` as an approver, replacing any previous sink held for
     /// the same connection (idempotent: re-registering never duplicates the
     /// entry, so a request is never pushed to the same connection twice).
-    /// Returns every request currently pending, so a reconnecting or
-    /// newly-joined approver's queue is restored rather than left silently
-    /// empty. They come back in submission order (oldest first), the order an
-    /// approver present from the start would have been pushed them in.
+    /// The returned [`ApproverRegistration`] is proof the approver is
+    /// registered and carries every request currently pending, so a
+    /// reconnecting or newly-joined approver's queue is restored rather than
+    /// left silently empty. They come back in submission order (oldest
+    /// first), the order an approver present from the start would have been
+    /// pushed them in.
     pub fn register_approver(
         &self,
         conn: u64,
         sink: Arc<dyn ApproverSink>,
-    ) -> Vec<ApprovalRequest> {
+    ) -> ApproverRegistration {
         lock(&self.shared.approvers).insert(conn, sink);
         let pending = lock(&self.shared.pending);
         // The ledger is a map keyed by id, whose iteration order says nothing
         // about submission order, so sort by sequence.
         let mut entries: Vec<&Entry> = pending.values().collect();
         entries.sort_by_key(|entry| entry.sequence);
-        entries
-            .into_iter()
-            .map(|entry| entry.request.clone())
-            .collect()
+        ApproverRegistration {
+            pending: entries
+                .into_iter()
+                .map(|entry| entry.request.clone())
+                .collect(),
+        }
     }
 
     /// Whether at least one approver is registered.

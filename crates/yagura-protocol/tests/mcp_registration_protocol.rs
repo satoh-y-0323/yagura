@@ -22,8 +22,8 @@
 use yagura_protocol::{
     ClientMessage, DaemonMessage, McpRegistrationAction, McpRegistrationCommand,
     McpRegistrationRow, McpRegistrationState, McpRegistrationStatusInfo, McpRegistrationStep,
-    McpRegistrationTomlSet, McpRegistrationTomlValue, MessageError, decode_client_message,
-    decode_daemon_message, encode_client_message, encode_daemon_message,
+    McpRegistrationTomlSet, McpRegistrationTomlValue, McpRunningChange, MessageError,
+    decode_client_message, decode_daemon_message, encode_client_message, encode_daemon_message,
 };
 
 fn as_json(value: &impl serde::Serialize) -> serde_json::Value {
@@ -100,12 +100,25 @@ fn sample_step() -> McpRegistrationStep {
     }
 }
 
-fn sample_listed() -> DaemonMessage {
+fn sample_running() -> McpRunningChange {
+    McpRunningChange {
+        request_id: 8,
+        profile: "cli-host".to_string(),
+        action: McpRegistrationAction::Register,
+    }
+}
+
+fn sample_listed_with(running: Option<McpRunningChange>) -> DaemonMessage {
     DaemonMessage::McpRegistrationsListed {
         request_id: 7,
         bridge: Some("/opt/yagura/yagura-mcp".to_string()),
         rows: vec![sample_row()],
+        running,
     }
+}
+
+fn sample_listed() -> DaemonMessage {
+    sample_listed_with(Some(sample_running()))
 }
 
 fn sample_status_push() -> DaemonMessage {
@@ -115,7 +128,7 @@ fn sample_status_push() -> DaemonMessage {
     }
 }
 
-fn sample_result() -> DaemonMessage {
+fn sample_result_with(replay: bool) -> DaemonMessage {
     DaemonMessage::McpRegistrationResult {
         request_id: 8,
         profile: "cli-host".to_string(),
@@ -123,7 +136,12 @@ fn sample_result() -> DaemonMessage {
         steps: vec![sample_step()],
         error: Some("a fixed failure".to_string()),
         status: sample_status(McpRegistrationState::Registered),
+        replay,
     }
+}
+
+fn sample_result() -> DaemonMessage {
+    sample_result_with(true)
 }
 
 fn assert_daemon_round_trip(decoded: DaemonMessage, tag: &str) {
@@ -175,6 +193,7 @@ fn run_mcp_registration_round_trips_for_every_action() {
 #[test]
 fn mcp_registrations_listed_round_trips() {
     assert_daemon_round_trip(sample_listed(), "mcp_registrations_listed");
+    assert_daemon_round_trip(sample_listed_with(None), "mcp_registrations_listed");
 }
 
 #[test]
@@ -196,7 +215,9 @@ fn mcp_registration_requested_round_trips() {
 
 #[test]
 fn mcp_registration_result_round_trips() {
-    assert_daemon_round_trip(sample_result(), "mcp_registration_result");
+    for replay in [true, false] {
+        assert_daemon_round_trip(sample_result_with(replay), "mcp_registration_result");
+    }
 }
 
 // =============================================================================
@@ -433,6 +454,28 @@ fn an_absent_row_toml_set_is_carried_as_none() {
         let row: &McpRegistrationRow = &listed_rows(message)[0];
         row.toml_set.is_none()
     });
+}
+
+#[test]
+fn an_absent_listed_running_is_carried_as_none() {
+    assert_absent_is_carried_as_none(&sample_listed(), "", "running", |message| {
+        matches!(
+            message,
+            DaemonMessage::McpRegistrationsListed { running: None, .. }
+        )
+    });
+}
+
+#[test]
+fn a_result_from_a_peer_without_replay_reads_as_a_live_result() {
+    let decoded = decode_with_absent(&sample_result(), "", "replay", Absent::Omitted);
+    assert!(
+        matches!(
+            decoded,
+            DaemonMessage::McpRegistrationResult { replay: false, .. }
+        ),
+        "a result without a replay key is not a copy, got {decoded:?}"
+    );
 }
 
 #[test]

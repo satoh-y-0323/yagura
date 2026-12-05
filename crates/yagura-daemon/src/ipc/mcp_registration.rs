@@ -18,9 +18,10 @@ use tokio::time::Instant;
 use yagura_protocol::{
     DaemonMessage, DaemonPush, McpRegistrationAction, McpRegistrationCommand, McpRegistrationEntry,
     McpRegistrationRow, McpRegistrationState, McpRegistrationStatusInfo, McpRegistrationStep,
-    McpRegistrationTomlSet, McpRegistrationTomlValue,
+    McpRegistrationTomlSet, McpRegistrationTomlValue, McpRunningChange,
 };
 
+use crate::approval::ApprovalBroker;
 use crate::config::{DaemonConfig, REPORT_EXE_NAME};
 use crate::control;
 use crate::host_paths::{FileTools, HostPaths};
@@ -33,6 +34,7 @@ use crate::toml_set;
 use crate::window::{CliInjection, InjectionKind};
 
 use super::listing_turn::ListingTarget;
+use super::mcp_change::{McpChangeLedger, McpChangeOutcome};
 use super::plan::{load_role_and_profile_state_blocking, unsupported_msg};
 use super::{ConnectionState, Outbound, approver_only_msg, error_msg};
 
@@ -55,6 +57,23 @@ struct ListingBuilt {
     sources: Vec<RowSource>,
 }
 
+/// What the two handlers share across connections: the slots that bound
+/// their work and the record of the change in progress.
+pub(super) struct RegistrationGates<'a> {
+    /// Admits the profile reads a listing or a run starts with.
+    pub(super) role_and_profile_reads: &'a Semaphore,
+    /// Admits a listing's row reads, daemon-wide.
+    pub(super) row_reads: &'a Arc<Semaphore>,
+    /// Admits one change at a time, daemon-wide.
+    pub(super) change_permits: &'a Arc<Semaphore>,
+    /// Serializes every write of the registrations' settings files.
+    pub(super) writes: &'a Arc<Semaphore>,
+    /// The change running now, or the last that finished.
+    pub(super) changes: &'a McpChangeLedger,
+    /// Where a finished change's result is pushed.
+    pub(super) broker: &'a Arc<ApprovalBroker>,
+}
+
 /// Answers `list_mcp_registrations`: an immediate `mcp_registrations_listed`,
 /// then one `mcp_registration_status` push per row, from a detached task
 /// that outlives the request that started it (the same shape as
@@ -63,16 +82,14 @@ struct ListingBuilt {
 /// A newer listing on the same connection cancels this one without waiting
 /// for it: a row that has not taken its read slot yet never starts, and a
 /// row already reading runs to its end but pushes nothing. Each row read
-/// waits for one of `row_permits` (sized by
+/// waits for one of `gates.row_reads` (sized by
 /// [`DaemonConfig::mcp_registration_status_max_concurrent`] across the
 /// daemon), so a cancelled listing's running reads keep their slots until
 /// their children end. A row whose out-of-date entries are rewritten waits
-/// for `writes` the way a window launch does ([`reconcile_entries`]).
+/// for `gates.writes` the way a window launch does ([`reconcile_entries`]).
 pub(super) async fn handle_list_mcp_registrations(
     config: &DaemonConfig,
-    role_and_profile_reads: &Semaphore,
-    row_permits: &Arc<Semaphore>,
-    writes: &Arc<Semaphore>,
+    gates: &RegistrationGates<'_>,
     outbound: &Arc<Outbound>,
     state: &mut ConnectionState,
     request_id: u64,
@@ -87,12 +104,13 @@ pub(super) async fn handle_list_mcp_registrations(
     }
     let turn = state.listings.begin(ListingTarget::McpRegistrations);
 
-    let built = build_listing(config, role_and_profile_reads).await;
+    let built = build_listing(config, gates.role_and_profile_reads).await;
 
     outbound.reply(&DaemonMessage::McpRegistrationsListed {
         request_id,
         bridge: built.bridge.clone(),
         rows: built.rows,
+        running: gates.changes.running(),
     });
 
     // No bridge beside this daemon: no state to read.
@@ -104,8 +122,8 @@ pub(super) async fn handle_list_mcp_registrations(
     // The rows are pushes, not this request's answer: they carry no
     // correlation id.
     let connection = Arc::clone(outbound.connection());
-    let row_permits = Arc::clone(row_permits);
-    let writes = Arc::clone(writes);
+    let row_permits = Arc::clone(gates.row_reads);
+    let writes = Arc::clone(gates.writes);
     tokio::spawn(async move {
         // Never dropped before every row is done: dropping a `JoinSet` aborts
         // its tasks, which would cut a row's settings write short.
@@ -1761,20 +1779,19 @@ pub(super) struct RunRequest {
 /// profile's registration, running every child through
 /// [`pty::spawn_one_shot`]. The immediate
 /// `mcp_registration_requested` answer is sent once the change slot
-/// (`change_permits`, capacity 1 across the whole daemon) is
+/// (`gates.change_permits`, capacity 1 across the whole daemon) is
 /// admitted; the operation itself then runs from a detached task, as
 /// [`handle_list_mcp_registrations`]'s row reads do, so a caller reading its own connection is never blocked on another
-/// connection's operation. The operation's outcome follows as one
-/// [`DaemonMessage::McpRegistrationResult`] push.
+/// connection's operation. The operation's outcome is pushed to every
+/// registered approver as a [`DaemonMessage::McpRegistrationResult`], and the
+/// change is on `gates.changes` from before the answer until then.
 ///
-/// `change_permits` only refuses a second user operation; the operation's
-/// writes wait, without a time limit, for `writes`, which a launch or listing
+/// `gates.change_permits` only refuses a second user operation; the operation's
+/// writes wait, without a time limit, for `gates.writes`, which a launch or listing
 /// rewriting out-of-date entries holds for one bounded write at a time.
 pub(super) async fn handle_run_mcp_registration(
     config: &DaemonConfig,
-    role_and_profile_reads: &Semaphore,
-    change_permits: &Arc<Semaphore>,
-    writes: &Arc<Semaphore>,
+    gates: &RegistrationGates<'_>,
     outbound: &Arc<Outbound>,
     state: &ConnectionState,
     request: RunRequest,
@@ -1788,7 +1805,8 @@ pub(super) async fn handle_run_mcp_registration(
         outbound.reply(&approver_only_msg(refusal));
         return;
     }
-    let Some(source) = resolve_row_source(config, role_and_profile_reads, &profile).await else {
+    let Some(source) = resolve_row_source(config, gates.role_and_profile_reads, &profile).await
+    else {
         outbound.reply(&error_msg(
             "invalid_argument",
             "no such profile, or it has no mcp registration table",
@@ -1806,7 +1824,7 @@ pub(super) async fn handle_run_mcp_registration(
         ));
         return;
     }
-    let Ok(permit) = Arc::clone(change_permits).try_acquire_owned() else {
+    let Ok(permit) = Arc::clone(gates.change_permits).try_acquire_owned() else {
         outbound.reply(&error_msg(
             "resource_exhausted",
             "another mcp registration change is already running",
@@ -1814,6 +1832,15 @@ pub(super) async fn handle_run_mcp_registration(
         return;
     };
 
+    // Recorded before the answer, so a listing read after the answer sees it.
+    let running = gates.changes.begin(
+        permit,
+        McpRunningChange {
+            request_id,
+            profile: source.profile.clone(),
+            action,
+        },
+    );
     outbound.reply(&DaemonMessage::McpRegistrationRequested {
         request_id,
         profile: source.profile.clone(),
@@ -1821,14 +1848,11 @@ pub(super) async fn handle_run_mcp_registration(
     });
 
     let config = config.clone();
-    // The result is a push, not this request's answer: it carries no
-    // correlation id.
-    let connection = Arc::clone(outbound.connection());
-    let writes = Arc::clone(writes);
+    let broker = Arc::clone(gates.broker);
+    let writes = Arc::clone(gates.writes);
     tokio::spawn(async move {
-        // Held until the operation below, and the status re-read that
-        // follows it, both finish.
-        let _permit = permit;
+        // Holds the change slot and the ledger's record until the operation
+        // below, and the status re-read that follows it, both finish.
         let (steps, error) = match writes.acquire().await {
             Ok(_slot) => run_operation(&config, &source, action).await,
             // Unreachable in practice: the semaphore is never closed.
@@ -1842,14 +1866,17 @@ pub(super) async fn handle_run_mcp_registration(
         let status = compute_status(&config, &source, bridge, None).await;
         let error =
             error.or_else(|| unconfirmed_toml_set(&source, config.host_os, action, &status));
-        connection.push(DaemonPush::McpRegistrationResult {
-            request_id,
-            profile: source.profile,
-            action,
-            steps,
-            error,
-            status,
-        });
+        running.finish(
+            McpChangeOutcome {
+                request_id,
+                profile: source.profile,
+                action,
+                steps,
+                error,
+                status,
+            },
+            &broker,
+        );
     });
 }
 

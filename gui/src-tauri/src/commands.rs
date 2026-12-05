@@ -335,6 +335,8 @@ pub struct McpRegistrationsListedReply {
     pub bridge: Option<String>,
     /// One row per profile, in the daemon's order.
     pub rows: Vec<yagura_protocol::McpRegistrationRow>,
+    /// The change running when the daemon answered, `None` when none was.
+    pub running: Option<yagura_protocol::McpRunningChange>,
 }
 
 /// The reply of [`run_mcp_registration`]: the daemon accepted the operation,

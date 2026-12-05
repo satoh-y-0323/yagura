@@ -2779,6 +2779,7 @@ mod tests {
                     request_id: 6,
                     bridge: None,
                     rows: Vec::new(),
+                    running: None,
                 }))
             )
         );

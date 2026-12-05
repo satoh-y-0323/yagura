@@ -28,7 +28,7 @@ use yagura_daemon::mcp_registration::{RenderError, STEP_OUTPUT_MAX_BYTES};
 use yagura_daemon::profile::ProfileOs;
 use yagura_protocol::{
     ClientMessage, DaemonMessage, McpRegistrationAction, McpRegistrationState,
-    McpRegistrationStatusInfo, McpRegistrationStep,
+    McpRegistrationStatusInfo, McpRegistrationStep, McpRunningChange,
 };
 use yagura_test_support::ipc::Connection;
 
@@ -298,7 +298,7 @@ struct Requested {
 }
 
 /// The push carrying an operation's outcome.
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 struct RunResult {
     #[allow(dead_code)]
     request_id: u64,
@@ -309,6 +309,7 @@ struct RunResult {
     steps: Vec<McpRegistrationStep>,
     error: Option<String>,
     status: McpRegistrationStatusInfo,
+    replay: bool,
 }
 
 fn expect_requested(reply: DaemonMessage, expected_request_id: u64) -> Requested {
@@ -341,6 +342,7 @@ fn expect_result(push: DaemonMessage, expected_request_id: u64) -> RunResult {
             steps,
             error,
             status,
+            replay,
         } => {
             assert_eq!(
                 request_id, expected_request_id,
@@ -353,6 +355,7 @@ fn expect_result(push: DaemonMessage, expected_request_id: u64) -> RunResult {
                 steps,
                 error,
                 status,
+                replay,
             }
         }
         other => panic!("expected mcp_registration_result, got {other:?}"),
@@ -1304,6 +1307,156 @@ async fn a_second_change_while_one_runs_is_resource_exhausted_and_the_slot_frees
             }
             other => panic!("expected the slot to be freed, got {other:?}"),
         }
+    }
+}
+
+/// Reads frames until the result of `request_id`, passing over the status
+/// pushes a listing's row reads add (a held fixture call delays them, so
+/// their place among the other pushes is not fixed).
+async fn read_until_result(client: &mut Connection, request_id: u64) -> RunResult {
+    loop {
+        match read_response(client).await {
+            DaemonMessage::McpRegistrationStatus { .. } => {}
+            other => return expect_result(other, request_id),
+        }
+    }
+}
+
+/// Lists and reads the answer's `running`, passing over status pushes of
+/// an earlier listing.
+async fn list_running(client: &mut Connection, request_id: u64) -> Option<McpRunningChange> {
+    send(client, &ClientMessage::ListMcpRegistrations { request_id }).await;
+    loop {
+        match read_response(client).await {
+            DaemonMessage::McpRegistrationStatus { .. } => {}
+            DaemonMessage::McpRegistrationsListed {
+                request_id: answered,
+                running,
+                ..
+            } => {
+                assert_eq!(answered, request_id, "the answer echoes its request id");
+                return running;
+            }
+            other => panic!("expected mcp_registrations_listed, got {other:?}"),
+        }
+    }
+}
+
+/// A `lima` profile whose every fixture call marks its start in `started`
+/// and stays in flight until `release` exists.
+fn held_lima(layout: &Layout, release: &Path, started: &Path) {
+    write_profile(
+        &layout.profiles_dir,
+        "lima",
+        &lines_profile(
+            layout,
+            "Lima",
+            &[
+                ("MCP_CLI_STUB_HOLD_UNTIL", release.to_str().expect("UTF-8")),
+                (
+                    "MCP_CLI_STUB_STARTED_FILE",
+                    started.to_str().expect("UTF-8"),
+                ),
+            ],
+        ),
+    );
+}
+
+#[tokio::test]
+async fn a_running_change_is_listed_to_every_approver_and_its_result_reaches_one_that_joined_midway()
+ {
+    let layout = Layout::new("mcpreg-run-x10-running");
+    seed_registry(&layout.state_dir, &[]);
+    let release = layout.root.join("release");
+    let started = layout.root.join("started");
+    held_lima(&layout, &release, &started);
+    let h = Harness::start(
+        "mcpreg-run-x10-running",
+        registration_config(&layout, Some(layout.bridge.clone())),
+    )
+    .await;
+    let mut a = approver_connection(&h).await;
+    send_run(&mut a, "lima", McpRegistrationAction::Register, 1).await;
+    expect_requested(read_response(&mut a).await, 1);
+    common::wait_until_file_exists(&started).await;
+
+    let running = Some(McpRunningChange {
+        request_id: 1,
+        profile: "lima".to_string(),
+        action: McpRegistrationAction::Register,
+    });
+    assert_eq!(list_running(&mut a, 10).await, running);
+
+    let mut b = approver_connection(&h).await;
+    assert_eq!(
+        list_running(&mut b, 11).await,
+        running,
+        "a connection that joined while the change runs reads the same change"
+    );
+
+    std::fs::write(&release, b"").expect("release the held fixture calls");
+    let result = read_until_result(&mut b, 1).await;
+    assert!(!result.replay, "a finished change is a live result");
+    assert_eq!(result.status.state, McpRegistrationState::Registered);
+    assert_eq!(
+        list_running(&mut b, 12).await,
+        None,
+        "nothing runs once the result has been pushed"
+    );
+}
+
+#[tokio::test]
+async fn a_result_missed_by_every_approver_is_copied_once_to_the_one_that_registers_afterwards() {
+    let layout = Layout::new("mcpreg-run-x11-copy");
+    seed_registry(&layout.state_dir, &[]);
+    let release = layout.root.join("release");
+    let started = layout.root.join("started");
+    held_lima(&layout, &release, &started);
+    let h = Harness::start(
+        "mcpreg-run-x11-copy",
+        registration_config(&layout, Some(layout.bridge.clone())),
+    )
+    .await;
+    let mut a = approver_connection(&h).await;
+    send_run(&mut a, "lima", McpRegistrationAction::Register, 1).await;
+    expect_requested(read_response(&mut a).await, 1);
+    common::wait_until_file_exists(&started).await;
+    drop(a);
+
+    let mut c = approver_connection(&h).await;
+    std::fs::write(&release, b"").expect("release the held fixture calls");
+    let live = expect_result(read_response(&mut c).await, 1);
+    assert!(
+        !live.replay,
+        "the finish is pushed live to who is registered"
+    );
+
+    let mut b = h.connect().await;
+    let pending = register_approver(&mut b).await;
+    assert!(
+        pending.is_empty(),
+        "the answer is the same as without a copy"
+    );
+    let copy = expect_result(read_response(&mut b).await, 1);
+    assert!(
+        copy.replay,
+        "a result found at registration is marked as a copy"
+    );
+    assert_eq!(
+        RunResult {
+            replay: false,
+            ..copy
+        },
+        live,
+        "the copy carries the same request, steps and status"
+    );
+
+    // The copy is for the one that registered; a stray push to `c` would
+    // arrive before this answer.
+    send(&mut c, &ClientMessage::Ping).await;
+    match read_response(&mut c).await {
+        DaemonMessage::Pong => {}
+        other => panic!("expected pong with no copy before it, got {other:?}"),
     }
 }
 

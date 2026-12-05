@@ -408,11 +408,12 @@ answer_table! {
             Reply::AutoApproveSet(approval_settings_reply(settings)),
         PlanApprovalRequiredSet { settings } => SetPlanApprovalRequired:
             Reply::PlanApprovalRequiredSet(approval_settings_reply(settings)),
-        McpRegistrationsListed { request_id, bridge, rows } => ListMcpRegistrations:
+        McpRegistrationsListed { request_id, bridge, rows, running } => ListMcpRegistrations:
             Reply::McpRegistrationsListed(McpRegistrationsListedReply {
                 request_id,
                 bridge,
                 rows,
+                running,
             }),
         McpRegistrationRequested { request_id, profile, action } => RunMcpRegistration:
             Reply::McpRegistrationRequested(McpRegistrationRequestedReply {
@@ -595,6 +596,7 @@ fn mcp_registration_event_for(message: DaemonMessage) -> Option<McpRegistrationE
             steps,
             error,
             status,
+            replay,
         } => Some(McpRegistrationEvent::Result(McpRegistrationResultPayload {
             request_id,
             profile,
@@ -602,6 +604,7 @@ fn mcp_registration_event_for(message: DaemonMessage) -> Option<McpRegistrationE
             steps,
             error,
             status,
+            replay,
         })),
         _ => None,
     }
