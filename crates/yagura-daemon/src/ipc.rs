@@ -875,6 +875,8 @@ struct ConnectionOutbound {
     broken: Arc<AtomicBool>,
     /// Turns `true` once the peer has closed its side.
     gone: watch::Sender<bool>,
+    /// Woken once the daemon has decided to end this connection.
+    closing: Arc<Notify>,
 }
 
 impl ConnectionOutbound {
@@ -883,7 +885,20 @@ impl ConnectionOutbound {
             tx,
             broken: Arc::new(AtomicBool::new(false)),
             gone: watch::channel(false).0,
+            closing: Arc::new(Notify::new()),
         }
+    }
+
+    /// The daemon has decided to end this connection: the writer accepts no
+    /// more frames, writes out what is queued, and releases the write half.
+    fn close(&self) {
+        // A stored permit, so the writer sees it even if it is not waiting yet.
+        self.closing.notify_one();
+    }
+
+    /// The receiving end of [`Self::close`], for the writer task.
+    fn closing(&self) -> Arc<Notify> {
+        Arc::clone(&self.closing)
     }
 
     /// The side one request is answered through; `correlation_id` is the one
@@ -1534,13 +1549,13 @@ impl IpcServer {
         // drains, so a client that stops reading cannot stall the reader.
         let (mut reader, writer) = tokio::io::split(stream);
         let (tx, rx) = mpsc::channel::<Vec<u8>>(OUTBOUND_QUEUE_CAPACITY);
-        // Detached: dropping `connection` at the end of this function closes the
-        // queue, and the writer task then flushes what is still queued (e.g.
-        // the `superseded` error) before releasing the connection.
-        tokio::spawn(write_loop(writer, rx));
         // Shared with every request's answering side and with the approval
         // ledger, which is why it is reference-counted.
         let connection = Arc::new(ConnectionOutbound::new(tx));
+        // Detached: once this function closes the connection, the writer task
+        // flushes what is still queued (e.g. the `superseded` error) and
+        // releases the connection, even while a clone of `connection` lives on.
+        tokio::spawn(write_loop(writer, rx, connection.closing()));
 
         let mut recv_chunk = [0u8; 8192];
 
@@ -1633,6 +1648,8 @@ impl IpcServer {
                 }
             }
         }
+
+        connection.close();
 
         // A waiter whose connection is gone has nowhere to deliver its answer,
         // so no pending wait may outlive this point. An approval task is the
@@ -4923,13 +4940,25 @@ async fn handle_while_reading<R: tokio::io::AsyncRead + Unpin>(
 /// write is stalled -- the property that breaks the read/write deadlock (see
 /// [`ConnectionOutbound`]).
 ///
-/// The loop ends when the queue is closed *and* drained (the connection task
-/// finished, so its last frames -- e.g. `superseded` -- are still flushed), or
-/// at the first write error. A write error also closes the queue, so the
-/// connection task observes the dead peer instead of queueing frames nobody
-/// will read.
-async fn write_loop<S: AsyncWrite>(mut writer: WriteHalf<S>, mut rx: mpsc::Receiver<Vec<u8>>) {
-    while let Some(frame) = rx.recv().await {
+/// The loop ends when the daemon has decided to close the connection
+/// (`closing`) or every sender is dropped, and the queue is drained (so the
+/// last frames -- e.g. `superseded` -- are still flushed), or at the first
+/// write error. A write error also closes the queue, so the connection task
+/// observes the dead peer instead of queueing frames nobody will read.
+async fn write_loop<S: AsyncWrite>(
+    mut writer: WriteHalf<S>,
+    mut rx: mpsc::Receiver<Vec<u8>>,
+    closing: Arc<Notify>,
+) {
+    loop {
+        let frame = tokio::select! {
+            frame = rx.recv() => frame,
+            () = closing.notified() => {
+                rx.close();
+                rx.recv().await
+            }
+        };
+        let Some(frame) = frame else { return };
         if writer.write_all(&frame).await.is_err() {
             rx.close();
             return;

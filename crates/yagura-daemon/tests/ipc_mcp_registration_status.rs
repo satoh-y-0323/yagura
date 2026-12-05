@@ -1970,3 +1970,57 @@ async fn a_registration_child_sees_the_base_environment_under_the_profile_env() 
         "the profile's own [env] is layered over the base environment"
     );
 }
+
+// =============================================================================
+// A connection the daemon decides to close reaches EOF without waiting for a
+// task that still holds the connection.
+// =============================================================================
+
+#[tokio::test]
+async fn a_closed_connection_reaches_eof_while_a_row_read_still_holds_it() {
+    use tokio::io::AsyncWriteExt;
+
+    let layout = Layout::new("mcpreg-close-with-held-row");
+    seed_registry(&layout.state_dir, &[]);
+    let release = layout.root.join("release");
+    let log = layout.root.join("stub-log-alpha.jsonl");
+    let started = layout.root.join("started-alpha");
+    write_profile(
+        &layout.profiles_dir,
+        "alpha",
+        &counted_row_profile(&layout, "alpha", Some(&release)),
+    );
+    // Both limits sit above the fixture's own hold limit, so the held call is
+    // never ended by the daemon's timeout before the connection closes.
+    let config = DaemonConfig {
+        mcp_registration_timeout: Duration::from_secs(300),
+        mcp_listing_timeout: Duration::from_secs(300),
+        ..registration_config(&layout, Some(layout.bridge.clone()))
+    };
+    let h = Harness::start("mcpreg-close-with-held-row", config).await;
+    let mut a = approver_connection(&h).await;
+
+    send_list(&mut a, 80).await;
+    expect_listed(read_response(&mut a).await, 80);
+    common::wait_until_file_exists(&started).await;
+
+    let oversized_len: u32 = 16 * 1024 * 1024 + 1;
+    a.write_all(&oversized_len.to_le_bytes())
+        .await
+        .expect("write an oversized length prefix");
+    let refusal = read_daemon_frame(&mut a).await;
+    let eof = read_daemon_frame(&mut a).await;
+    let finished_calls = log_line_count(&log);
+
+    std::fs::write(&release, b"").expect("release the held fixture call");
+
+    match refusal.expect_message("the oversized prefix is answered") {
+        DaemonMessage::Error { code, .. } => assert_eq!(code, "frame_too_large"),
+        other => panic!("expected error(frame_too_large), got {other:?}"),
+    }
+    eof.expect_closed("the daemon closed the connection");
+    assert_eq!(
+        finished_calls, 0,
+        "EOF must arrive while the row's call is still held, not after it ended"
+    );
+}
