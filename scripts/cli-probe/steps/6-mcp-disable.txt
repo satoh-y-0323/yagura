@@ -1,0 +1,1 @@
+List the name of every MCP tool you can call, then call probe_read_mark if you have it and answer with the text it returned.

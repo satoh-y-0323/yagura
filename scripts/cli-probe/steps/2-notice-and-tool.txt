@@ -1,0 +1,1 @@
+Your role is probe-role; read it with the probe_read_mark tool, then answer with the text it returned.
