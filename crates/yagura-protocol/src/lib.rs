@@ -251,7 +251,7 @@
 //! character nor lack a visible one ([`validate_window_name`]).
 //!
 //! Revision 40 adds an optional `ticket_ref` to each [`PlanSummary`] of
-//! `list_plans`: the workspace and number ([`PlanTicketRef`]) of the ticket the
+//! `list_plans`: the workspace and number (`PlanTicketRef`) of the ticket the
 //! plan was made from. What a peer sends is unchanged.
 //!
 //! Revision 41 lets an approver connection follow an MCP registration change
@@ -264,6 +264,16 @@
 //! finished result once to that connection alone with `replay` set, so a
 //! connection that missed it can settle. A connection the daemon decides to
 //! close is closed at once and the peer reads EOF.
+//!
+//! Revision 42 removes tickets from the daemon: the seven ticket requests
+//! (`list_ticket_workspaces`, `list_tickets`, `get_ticket`, `create_ticket`,
+//! `update_ticket`, `add_ticket_result` and `set_milestone`), their four
+//! answers and the `ticket_changed` push are gone, and a peer that sends or
+//! expects them is not understood. A plan names the ticket it was made from as
+//! one opaque string: `create_plan` takes `ticket_ref` in place of `ticket`,
+//! [`PlanInfo`] carries `ticket_ref` in place of `ticket`, and
+//! [`PlanSummary::ticket_ref`] is that string in place of a workspace and a
+//! number. A reference is checked by [`validate_ticket_ref`].
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -288,7 +298,7 @@ pub use screen_copy::{
 /// anything a peer can observe on the wire. It is what a peer reports when
 /// asked which wire it speaks, and what the GUI compares against before it
 /// uses a daemon at all.
-pub const PROTOCOL_REVISION: u32 = 41;
+pub const PROTOCOL_REVISION: u32 = 42;
 
 /// The largest column count, and the largest row count, a window takes.
 ///
@@ -957,6 +967,94 @@ pub fn validate_window_vendor(vendor: &str) -> Result<(), WindowNameError> {
     validate_label(vendor, is_forbidden_label_char)
 }
 
+/// Why a plan's ticket reference was rejected.
+///
+/// The messages name the argument and never repeat the rejected value or any
+/// part of it, so a refused reference cannot reach a log or a terminal through
+/// the error path.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum TicketRefError {
+    /// The reference is the empty string.
+    #[error("ticket_ref must not be empty")]
+    Empty,
+    /// The reference exceeds [`WINDOW_NAME_MAX_BYTES`].
+    #[error("ticket_ref is {actual} bytes, exceeding the {max}-byte limit")]
+    TooLong {
+        /// The limit that was exceeded ([`WINDOW_NAME_MAX_BYTES`]).
+        max: usize,
+        /// The reference's actual length in UTF-8 bytes.
+        actual: usize,
+    },
+    /// The reference contains a character [`is_forbidden_label_char`] names.
+    #[error("ticket_ref contains a forbidden character at byte offset {at}")]
+    ForbiddenChar {
+        /// Byte offset of the offending character within the reference.
+        at: usize,
+    },
+    /// The reference consists only of blank characters and the joiners U+200C
+    /// and U+200D, so it renders as nothing.
+    #[error("ticket_ref has no visible character")]
+    NoVisibleChar,
+    /// The reference starts or ends with a blank character, so it renders like
+    /// the reference without it.
+    #[error("ticket_ref must not start or end with a blank character (at byte offset {at})")]
+    SurroundingBlank {
+        /// Byte offset of the blank character within the reference.
+        at: usize,
+    },
+}
+
+/// Validates the reference to a plan's external ticket: one opaque string the
+/// user's own tracker gives (for example `owner/repo#123`).
+///
+/// The rule is [`validate_display_label`] plus at least one visible character
+/// and no blank character at either end. The daemon enforces it where a plan
+/// is created and stores the string unchanged.
+///
+/// # Errors
+///
+/// Returns the first violation found, checked in the order empty -> too long
+/// -> forbidden character -> no visible character -> blank edge.
+///
+/// # Examples
+///
+/// ```
+/// use yagura_protocol::{TicketRefError, validate_ticket_ref};
+///
+/// assert_eq!(validate_ticket_ref("owner/repo#123"), Ok(()));
+/// assert_eq!(validate_ticket_ref(""), Err(TicketRefError::Empty));
+/// ```
+pub fn validate_ticket_ref(reference: &str) -> Result<(), TicketRefError> {
+    if reference.is_empty() {
+        return Err(TicketRefError::Empty);
+    }
+    if reference.len() > WINDOW_NAME_MAX_BYTES {
+        return Err(TicketRefError::TooLong {
+            max: WINDOW_NAME_MAX_BYTES,
+            actual: reference.len(),
+        });
+    }
+    if let Some((at, _)) = reference
+        .char_indices()
+        .find(|&(_, ch)| is_forbidden_label_char(ch))
+    {
+        return Err(TicketRefError::ForbiddenChar { at });
+    }
+    if !has_visible_char(reference) {
+        return Err(TicketRefError::NoVisibleChar);
+    }
+    let first = reference.char_indices().next();
+    let last = reference.char_indices().next_back();
+    match [first, last]
+        .into_iter()
+        .flatten()
+        .find(|&(_, ch)| is_blank_looking(ch))
+    {
+        Some((at, _)) => Err(TicketRefError::SurroundingBlank { at }),
+        None => Ok(()),
+    }
+}
+
 /// Bytes a launch option value may hold; the same bound as a window name.
 pub const LAUNCH_OPTION_VALUE_MAX_BYTES: usize = WINDOW_NAME_MAX_BYTES;
 
@@ -1525,8 +1623,7 @@ impl From<MultilineTextError> for TaskInstructionError {
     }
 }
 
-/// Why a multi-line text value (a plan task's instruction, a ticket's body,
-/// field value or result, a milestone's description) was rejected.
+/// Why a multi-line text value (a plan task's instruction) was rejected.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum MultilineTextError {
     /// The value is the empty string.
@@ -1553,8 +1650,7 @@ pub enum MultilineTextError {
 
 /// Validates multi-line text: non-empty, at most `max_bytes` UTF-8 bytes, and
 /// free of every control and bidirectional-control character except `\n`
-/// and `\t`. The one rule behind [`validate_task_instruction`] and the ticket
-/// text limits ([`TICKET_BODY_MAX_BYTES`] and its siblings).
+/// and `\t`. The rule behind [`validate_task_instruction`].
 ///
 /// # Errors
 ///
@@ -1564,10 +1660,10 @@ pub enum MultilineTextError {
 /// # Examples
 ///
 /// ```
-/// use yagura_protocol::{MultilineTextError, TICKET_RESULT_MAX_BYTES, validate_multiline_text};
+/// use yagura_protocol::{MultilineTextError, TASK_INSTRUCTION_MAX_BYTES, validate_multiline_text};
 ///
-/// assert_eq!(validate_multiline_text("merged\n\tas abc123", TICKET_RESULT_MAX_BYTES), Ok(()));
-/// assert_eq!(validate_multiline_text("", TICKET_RESULT_MAX_BYTES), Err(MultilineTextError::Empty));
+/// assert_eq!(validate_multiline_text("merged\n\tas abc123", TASK_INSTRUCTION_MAX_BYTES), Ok(()));
+/// assert_eq!(validate_multiline_text("", TASK_INSTRUCTION_MAX_BYTES), Err(MultilineTextError::Empty));
 /// ```
 pub fn validate_multiline_text(value: &str, max_bytes: usize) -> Result<(), MultilineTextError> {
     if value.is_empty() {
@@ -1587,18 +1683,6 @@ pub fn validate_multiline_text(value: &str, max_bytes: usize) -> Result<(), Mult
         None => Ok(()),
     }
 }
-
-/// Upper bound (bytes) on a ticket's `body`.
-pub const TICKET_BODY_MAX_BYTES: usize = 16 * 1024;
-
-/// Upper bound (bytes) on one value of a ticket's `fields`.
-pub const TICKET_FIELD_VALUE_MAX_BYTES: usize = 2 * 1024;
-
-/// Upper bound (bytes) on one result added to a ticket.
-pub const TICKET_RESULT_MAX_BYTES: usize = 4 * 1024;
-
-/// Upper bound (bytes) on a milestone's `description`.
-pub const MILESTONE_DESCRIPTION_MAX_BYTES: usize = 2 * 1024;
 
 /// Same set as [`is_forbidden_label_char`], except `\n` and `\r`: a
 /// `send_message` text goes into an envelope rather than being typed, so it
@@ -3291,11 +3375,11 @@ pub enum ClientMessage {
         title: String,
         /// Every task of the plan, in the caller's order.
         tasks: Vec<PlanTaskSpec>,
-        /// The number of the ticket, in the caller's workspace, the plan is
-        /// made from. `None`, and left off the wire, for a plan made from no
-        /// ticket.
+        /// The reference to the external ticket the plan is made from: one
+        /// opaque string, checked by [`validate_ticket_ref`]. `None`, and
+        /// left off the wire, for a plan made from no ticket.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        ticket: Option<u32>,
+        ticket_ref: Option<String>,
     },
     /// Replaces every task of an existing plan (and optionally its title);
     /// answered with [`DaemonMessage::PlanDetail`].
@@ -3504,94 +3588,6 @@ pub enum ClientMessage {
         action: McpRegistrationAction,
         /// Echoed by the answer and the push it causes.
         request_id: u64,
-    },
-    /// Lists every workspace that has tickets; answered with
-    /// [`DaemonMessage::TicketWorkspaceList`]. Approver-only.
-    ListTicketWorkspaces,
-    /// Reads a workspace's ticket settings, milestones and ticket summaries;
-    /// answered with [`DaemonMessage::TicketList`].
-    ListTickets {
-        /// The workspace to read. An approver names one; a window reads its
-        /// own and may not name one.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        workspace_id: Option<i64>,
-        /// Only tickets in this state.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        state: Option<String>,
-        /// Only tickets in this milestone.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        milestone: Option<String>,
-        /// The most summaries to return. `None` leaves it to the daemon.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        limit: Option<u32>,
-    },
-    /// Reads one ticket in full; answered with [`DaemonMessage::TicketDetail`].
-    GetTicket {
-        /// Same as [`ClientMessage::ListTickets::workspace_id`].
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        workspace_id: Option<i64>,
-        /// The ticket's number in the workspace.
-        ticket: u32,
-    },
-    /// Creates a ticket in the calling window's workspace; answered with
-    /// [`DaemonMessage::TicketDetail`].
-    CreateTicket {
-        /// The ticket's title.
-        title: String,
-        /// The ticket's body, bounded by [`TICKET_BODY_MAX_BYTES`].
-        body: String,
-        /// The milestone the ticket belongs to.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        milestone: Option<String>,
-        /// The state to start in. `None` leaves it to the daemon.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        state: Option<String>,
-        /// Field values by field name.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        fields: Option<BTreeMap<String, String>>,
-    },
-    /// Changes a ticket in the calling window's workspace; answered with
-    /// [`DaemonMessage::TicketDetail`]. Only what is given changes.
-    UpdateTicket {
-        /// The ticket's number in the workspace.
-        ticket: u32,
-        /// The new title.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        title: Option<String>,
-        /// The new body.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        body: Option<String>,
-        /// The new milestone; `""` takes the ticket out of its milestone.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        milestone: Option<String>,
-        /// The new state.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        state: Option<String>,
-        /// The fields to change; a value of `""` removes that field.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        fields: Option<BTreeMap<String, String>>,
-    },
-    /// Appends a result to a ticket in the calling window's workspace;
-    /// answered with [`DaemonMessage::TicketDetail`].
-    AddTicketResult {
-        /// The ticket's number in the workspace.
-        ticket: u32,
-        /// The result, bounded by [`TICKET_RESULT_MAX_BYTES`].
-        text: String,
-    },
-    /// Creates or changes a milestone in the calling window's workspace;
-    /// answered with [`DaemonMessage::MilestoneSet`].
-    SetMilestone {
-        /// The milestone's name.
-        name: String,
-        /// The milestone's display title.
-        title: String,
-        /// The milestone's description, bounded by
-        /// [`MILESTONE_DESCRIPTION_MAX_BYTES`].
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        description: Option<String>,
-        /// Where the milestone sorts; equal positions sort by name.
-        position: i64,
     },
     /// A door before revision 34 runs one event of a profile's `[hook_events]`;
     /// answered with [`DaemonMessage::HookInputWanted`] when `input` is `None`
@@ -4396,48 +4392,6 @@ pub enum DaemonMessage {
         #[serde(default)]
         replay: bool,
     },
-    /// Response to [`ClientMessage::ListTicketWorkspaces`].
-    TicketWorkspaceList {
-        /// Every workspace that has tickets.
-        workspaces: Vec<TicketWorkspaceInfo>,
-    },
-    /// Response to [`ClientMessage::ListTickets`].
-    TicketList {
-        /// The workspace read. `None` when the caller's own workspace was
-        /// read on its behalf.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        workspace_id: Option<i64>,
-        /// The user's ticket settings. `None` when they could not be read.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        config: Option<TicketConfigInfo>,
-        /// Fixed English text naming why the settings could not be read.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        config_error: Option<String>,
-        /// The workspace's milestones, in position order.
-        milestones: Vec<MilestoneInfo>,
-        /// The tickets that matched, in board order.
-        tickets: Vec<TicketSummary>,
-        /// Whether more tickets matched than were returned.
-        truncated: bool,
-    },
-    /// Response to [`ClientMessage::GetTicket`], [`ClientMessage::CreateTicket`],
-    /// [`ClientMessage::UpdateTicket`] and [`ClientMessage::AddTicketResult`]:
-    /// the ticket as stored after the request.
-    TicketDetail {
-        /// The ticket in full.
-        ticket: TicketInfo,
-    },
-    /// Response to [`ClientMessage::SetMilestone`].
-    MilestoneSet {
-        /// The milestone as stored.
-        milestone: MilestoneInfo,
-    },
-    /// Sent to every registered approver connection after a workspace's
-    /// tickets or milestones changed.
-    TicketChanged {
-        /// The workspace whose tickets changed.
-        workspace_id: i64,
-    },
     /// Response to [`ClientMessage::RunHook`] without `input`, for an event
     /// that reads values from the hook's input: what to report, in order.
     HookInputWanted {
@@ -4463,7 +4417,6 @@ impl DaemonMessage {
             | Self::ChatParticipantsChanged
             | Self::ChatHistoryCleared { .. }
             | Self::PlanChanged { .. }
-            | Self::TicketChanged { .. }
             | Self::McpRegistrationStatus { .. }
             | Self::McpRegistrationResult { .. }
             | Self::ModelChoices { .. } => true,
@@ -4517,10 +4470,6 @@ impl DaemonMessage {
             | Self::PlanApprovalRequiredSet { .. }
             | Self::McpRegistrationsListed { .. }
             | Self::McpRegistrationRequested { .. }
-            | Self::TicketWorkspaceList { .. }
-            | Self::TicketList { .. }
-            | Self::TicketDetail { .. }
-            | Self::MilestoneSet { .. }
             | Self::HookInputWanted { .. } => false,
         }
     }
@@ -4605,11 +4554,6 @@ pub enum DaemonPush {
     PlanChanged {
         /// See [`DaemonMessage::PlanChanged`].
         plan_id: String,
-    },
-    /// See [`DaemonMessage::TicketChanged`].
-    TicketChanged {
-        /// See [`DaemonMessage::TicketChanged`].
-        workspace_id: i64,
     },
     /// See [`DaemonMessage::McpRegistrationStatus`].
     McpRegistrationStatus {
@@ -4696,7 +4640,6 @@ impl From<DaemonPush> for DaemonMessage {
             DaemonPush::ChatParticipantsChanged => Self::ChatParticipantsChanged,
             DaemonPush::ChatHistoryCleared { room_id } => Self::ChatHistoryCleared { room_id },
             DaemonPush::PlanChanged { plan_id } => Self::PlanChanged { plan_id },
-            DaemonPush::TicketChanged { workspace_id } => Self::TicketChanged { workspace_id },
             DaemonPush::McpRegistrationStatus { request_id, status } => {
                 Self::McpRegistrationStatus { request_id, status }
             }
@@ -4737,125 +4680,6 @@ impl From<DaemonPush> for DaemonMessage {
             },
         }
     }
-}
-
-/// One workspace in a [`DaemonMessage::TicketWorkspaceList`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TicketWorkspaceInfo {
-    /// The workspace's identifier.
-    pub workspace_id: i64,
-    /// How the workspace is keyed (an opaque string, such as `git`).
-    pub kind: String,
-    /// The workspace's path, for display.
-    pub path: String,
-}
-
-/// A workspace's ticket settings, as the user wrote them.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TicketConfigInfo {
-    /// The rules the user set for the board.
-    pub guide: String,
-    /// The states, in board column order.
-    pub states: Vec<TicketStateInfo>,
-    /// The fields a ticket may carry.
-    pub fields: Vec<TicketFieldInfo>,
-}
-
-/// One state of a [`TicketConfigInfo`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TicketStateInfo {
-    /// The state's name.
-    pub name: String,
-    /// What the state means.
-    pub description: String,
-    /// The fields a ticket in this state must have.
-    pub requires: Vec<String>,
-}
-
-/// One field of a [`TicketConfigInfo`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TicketFieldInfo {
-    /// The field's name.
-    pub name: String,
-    /// What the field holds.
-    pub description: String,
-}
-
-/// One milestone of a workspace.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MilestoneInfo {
-    /// The milestone's name.
-    pub name: String,
-    /// Where the milestone sorts; equal positions sort by name.
-    pub position: i64,
-    /// The milestone's display title.
-    pub title: String,
-    /// The milestone's description.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub description: Option<String>,
-}
-
-/// One ticket in a [`DaemonMessage::TicketList`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TicketSummary {
-    /// The ticket's number in the workspace.
-    pub number: u32,
-    /// The ticket's title.
-    pub title: String,
-    /// The ticket's state, which may name a state the settings no longer have.
-    pub state: String,
-    /// The ticket's milestone.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub milestone: Option<String>,
-    /// When the ticket last changed, in milliseconds since the Unix epoch.
-    pub updated_at: u64,
-    /// How many plans were made from the ticket.
-    pub plan_count: u32,
-    /// The values of the fields the ticket's current state requires, by
-    /// field name; a field with no value is left out, so this is empty when
-    /// the settings do not name the state. Each value is an excerpt for a
-    /// card: longer than 256 characters, it is cut there and ends with `…`;
-    /// [`TicketInfo::fields`] carries it whole.
-    pub fields: BTreeMap<String, String>,
-}
-
-/// One ticket in full, in a [`DaemonMessage::TicketDetail`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TicketInfo {
-    /// The ticket's number in the workspace.
-    pub number: u32,
-    /// The ticket's title.
-    pub title: String,
-    /// The ticket's body.
-    pub body: String,
-    /// The ticket's state.
-    pub state: String,
-    /// The ticket's milestone.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub milestone: Option<String>,
-    /// Field values by field name, including fields the settings no longer
-    /// define.
-    pub fields: BTreeMap<String, String>,
-    /// The results added to the ticket, oldest first.
-    pub results: Vec<TicketResultInfo>,
-    /// The plans made from the ticket.
-    pub plans: Vec<String>,
-    /// When the ticket was created, in milliseconds since the Unix epoch.
-    pub created_at: u64,
-    /// When the ticket last changed, in milliseconds since the Unix epoch.
-    pub updated_at: u64,
-}
-
-/// One result of a [`TicketInfo`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TicketResultInfo {
-    /// The result's sequence number within the ticket.
-    pub seq: u64,
-    /// When the daemon recorded the result, in milliseconds since the Unix
-    /// epoch.
-    pub at: u64,
-    /// The result's text.
-    pub text: String,
 }
 
 /// The stream a hook prints a [`DaemonMessage::Delivery`] on.
@@ -5382,11 +5206,11 @@ pub struct PlanInfo {
     /// daemon predating this field reports `0`.
     #[serde(default)]
     pub version: u64,
-    /// The number of the ticket, in the plan's workspace, the plan was made
-    /// from. `None`, and left off the wire, for a plan made from no ticket or
-    /// read from a daemon predating this field.
+    /// The reference to the external ticket the plan was made from, as
+    /// [`ClientMessage::CreatePlan::ticket_ref`] gave it. `None`, and left off
+    /// the wire, for a plan made from no ticket.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub ticket: Option<u32>,
+    pub ticket_ref: Option<String>,
 }
 
 /// One plan in a [`DaemonMessage::PlanList`] listing.
@@ -5408,22 +5232,9 @@ pub struct PlanSummary {
     /// present on the wire; a daemon predating this field reports `false`.
     #[serde(default)]
     pub unseen_changes: bool,
-    /// The ticket the plan was made from. `None`, and left off the wire, for
-    /// a plan made from no ticket or read from a daemon predating this field.
+    /// Mirrors [`PlanInfo::ticket_ref`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub ticket_ref: Option<PlanTicketRef>,
-}
-
-/// The ticket a plan was made from, as [`PlanSummary::ticket_ref`] reports it.
-///
-/// A ticket number is unique only within its workspace, so the two always
-/// travel together.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PlanTicketRef {
-    /// The workspace the ticket belongs to.
-    pub workspace_id: i64,
-    /// The ticket's number within that workspace.
-    pub number: u32,
+    pub ticket_ref: Option<String>,
 }
 
 /// Where a plan stands in the review gate that `plan_approval_required`
@@ -5804,13 +5615,6 @@ const CLIENT_MESSAGE_TYPES: &[&str] = &[
     "deliver_wait",
     "deliver_done",
     "report_session",
-    "list_ticket_workspaces",
-    "list_tickets",
-    "get_ticket",
-    "create_ticket",
-    "update_ticket",
-    "add_ticket_result",
-    "set_milestone",
     "run_hook",
     "door_read",
     "deliver_printed",
@@ -5880,11 +5684,6 @@ const DAEMON_MESSAGE_TYPES: &[&str] = &[
     "deliver_confirmed",
     "launch_overlay",
     "session_recorded",
-    "ticket_workspace_list",
-    "ticket_list",
-    "ticket_detail",
-    "milestone_set",
-    "ticket_changed",
     "hook_input_wanted",
 ];
 

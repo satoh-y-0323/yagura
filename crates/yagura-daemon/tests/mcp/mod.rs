@@ -11,8 +11,6 @@ mod plan_review_tools;
 mod plan_tools;
 mod rejected_argument_bridge;
 mod report_tools;
-mod ticket_e2e;
-mod ticket_tools;
 mod tool_listing;
 mod tools;
 mod tools_chat_boundary_probe;
@@ -173,12 +171,6 @@ impl McpSession {
         self.client
             .carry(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }).to_string())
             .await;
-    }
-
-    /// Calls the tool `name` and returns the whole JSON-RPC response.
-    pub async fn call_tool(&mut self, name: &str, arguments: Value) -> Value {
-        let id = self.start_tool_call(name, arguments).await;
-        self.response_to(id).await
     }
 
     /// Ends the session, as a relay that exits does.

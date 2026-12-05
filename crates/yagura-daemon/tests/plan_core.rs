@@ -47,6 +47,7 @@ fn plan_of(tasks: Vec<TaskSpec>) -> PlanSpec {
     PlanSpec {
         title: "Plan".to_string(),
         tasks,
+        ticket_ref: None,
     }
 }
 
@@ -220,6 +221,32 @@ fn pc_v1_rejects_a_plan_title_over_the_window_name_byte_limit() {
     spec.title = "x".repeat(129);
     let errors = validate_plan(&spec, no_profiles).expect_err("over-long plan title is rejected");
     assert!(errors.iter().any(|e| matches!(e, PlanError::InvalidTitle)));
+}
+
+#[test]
+fn pc_v1_rejects_a_ticket_ref_the_rule_refuses_and_carries_one_it_accepts() {
+    let too_long = "x".repeat(129);
+    for refused in ["", " ", " ABC-12", "ABC-12\u{202E}", too_long.as_str()] {
+        let mut spec = plan_of(vec![task("a")]);
+        spec.ticket_ref = Some(refused.to_string());
+        let errors = validate_plan(&spec, no_profiles)
+            .expect_err("a reference the rule refuses must reject the plan");
+        assert_eq!(
+            errors,
+            vec![PlanError::InvalidTicketRef],
+            "{:?} is the only thing wrong with the plan",
+            refused.escape_debug().to_string()
+        );
+    }
+
+    let mut spec = plan_of(vec![task("a")]);
+    spec.ticket_ref = Some("owner/repo#123".to_string());
+    let validated = validate_plan(&spec, no_profiles).expect("an accepted reference validates");
+    assert_eq!(validated.ticket_ref.as_deref(), Some("owner/repo#123"));
+
+    let validated = validate_plan(&plan_of(vec![task("a")]), no_profiles)
+        .expect("a plan with no reference validates");
+    assert_eq!(validated.ticket_ref, None);
 }
 
 #[test]
@@ -616,6 +643,21 @@ fn pc_v6_rejected_title_error_does_not_display_the_title_text() {
         assert!(
             !e.to_string().contains("SECRET_TITLE_MARKER"),
             "error must not echo the rejected title: {e}"
+        );
+    }
+}
+
+#[test]
+fn pc_v6_rejected_ticket_ref_error_does_not_display_the_reference_text() {
+    let mut spec = plan_of(vec![task("a")]);
+    spec.ticket_ref = Some("SECRET_REF_MARKER\u{202E}".to_string());
+    let errors = validate_plan(&spec, no_profiles)
+        .expect_err("a reference holding a bidirectional control is rejected");
+    assert!(!errors.is_empty());
+    for e in &errors {
+        assert!(
+            !e.to_string().contains("SECRET_REF_MARKER"),
+            "error must not echo the rejected reference: {e}"
         );
     }
 }

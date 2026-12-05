@@ -46,9 +46,9 @@ pub struct CreatePlanArgs {
     /// Every task of the plan, in the caller's order (required; an empty
     /// list is forwarded to the daemon, which refuses it).
     pub tasks: Option<Vec<PlanTaskSpec>>,
-    /// The number of the ticket in the calling window's workspace the plan
-    /// is made from. Whether it exists there is the daemon's call.
-    pub ticket: Option<u32>,
+    /// A reference to a ticket held outside yagura, stored and shown as given.
+    /// Whether it is acceptable is the daemon's call.
+    pub ticket_ref: Option<String>,
 }
 
 /// Arguments for the `update_plan` tool.
@@ -106,7 +106,7 @@ pub async fn create_plan<T: DaemonTransport>(
         .round_trip(ClientMessage::CreatePlan {
             title,
             tasks,
-            ticket: args.ticket,
+            ticket_ref: args.ticket_ref,
         })
         .await
         .map_err(map_transport_error)?;

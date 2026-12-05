@@ -1,5 +1,5 @@
 //! Session store: the SQLite database a daemon of an instance keeps its
-//! windows' rows, rooms, plans and tickets in.
+//! windows' rows, rooms and plans in.
 //!
 //! The schema never has per-vendor tables. The window table
 //! ([`crate::window_table`]) holds one row per window a daemon opened and has
@@ -150,6 +150,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/024_window_wake.sql"),
     include_str!("../migrations/025_window_hook_timeouts.sql"),
     include_str!("../migrations/026_drop_window_guest.sql"),
+    include_str!("../migrations/027_drop_tickets.sql"),
 ];
 
 /// The schema version recorded in the database's `user_version`: `0` for a
@@ -281,15 +282,6 @@ pub(crate) fn current_epoch_secs() -> i64 {
         .duration_since(UNIX_EPOCH)
         .ok()
         .and_then(|elapsed| i64::try_from(elapsed.as_secs()).ok())
-        .unwrap_or(0)
-}
-
-/// [`current_epoch_secs`] in milliseconds, with the same degrade-to-`0` rule.
-pub(crate) fn current_epoch_millis() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .ok()
-        .and_then(|elapsed| i64::try_from(elapsed.as_millis()).ok())
         .unwrap_or(0)
 }
 

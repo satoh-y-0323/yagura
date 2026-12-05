@@ -23,8 +23,7 @@ pub enum WorkspaceKind {
 }
 
 impl WorkspaceKind {
-    /// The text a store keeps this kind as (`chat_room.workspace_kind`,
-    /// `ticket_workspace.kind`).
+    /// The text a store keeps this kind as (`chat_room.workspace_kind`).
     pub fn as_str(self) -> &'static str {
         match self {
             WorkspaceKind::Git => "git",

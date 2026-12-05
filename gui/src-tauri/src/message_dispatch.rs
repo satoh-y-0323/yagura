@@ -20,7 +20,7 @@ use crate::commands::{
     McpRegistrationsListedReply, ModelAliasesSavedReply, ModelChoicesRequestedReply,
     OpenWindowReply, ProfileCommandSetReply, ProfileDetailReply, ProfileEnabledSetReply,
     ProfileListReply, RestoreCandidateListReply, RoleListReply, TaskWindowOpenedReply,
-    TicketListReply, ToolAutoApproveReply, UpdateWindowLayoutReply, mcp_registration_action_str,
+    ToolAutoApproveReply, UpdateWindowLayoutReply, mcp_registration_action_str,
 };
 use crate::constants::READ_CHUNK_LEN;
 use crate::events::{
@@ -28,9 +28,8 @@ use crate::events::{
     ChatHistoryClearedPayload, ChatParticipantsChangedPayload, EVENT_APPROVAL_REQUESTED,
     EVENT_APPROVAL_WITHDRAWN, EVENT_CHAT_CHANGED, EVENT_CHAT_HISTORY_CLEARED,
     EVENT_CHAT_PARTICIPANTS_CHANGED, EVENT_MCP_REGISTRATION_RESULT, EVENT_MCP_REGISTRATION_STATUS,
-    EVENT_MODEL_CHOICES, EVENT_PLAN_CHANGED, EVENT_STATUS, EVENT_TICKET_CHANGED,
-    McpRegistrationResultPayload, McpRegistrationStatusPayload, ModelChoicesPayload,
-    PlanChangedPayload, StatusPayload, TicketChangedPayload,
+    EVENT_MODEL_CHOICES, EVENT_PLAN_CHANGED, EVENT_STATUS, McpRegistrationResultPayload,
+    McpRegistrationStatusPayload, ModelChoicesPayload, PlanChangedPayload, StatusPayload,
 };
 use crate::host::GuiHost;
 use crate::ipc_client::{
@@ -421,18 +420,6 @@ answer_table! {
                 profile,
                 action: mcp_registration_action_str(action).to_owned(),
             }),
-        TicketWorkspaceList { workspaces } => TicketWorkspaceList:
-            Reply::TicketWorkspaceList(workspaces),
-        TicketList { workspace_id, config, config_error, milestones, tickets, truncated } => TicketList:
-            Reply::TicketList(TicketListReply {
-                workspace_id,
-                config,
-                config_error,
-                milestones,
-                tickets,
-                truncated,
-            }),
-        TicketDetail { ticket } => TicketDetail: Reply::TicketDetail(ticket),
     }
     none {
         // Identified, HandoffSent and MessageWithdrawn are never received:
@@ -454,7 +441,7 @@ answer_table! {
         DaemonMessage::ApprovalWithdrawn { .. },
         DaemonMessage::HandoffSent { .. },
         DaemonMessage::MessageWithdrawn { .. },
-        // ChatChanged, PlanChanged, TicketChanged, ModelChoices and the two
+        // ChatChanged, PlanChanged, ModelChoices and the two
         // MCP registration pushes are turned into events by `dispatch`; the
         // ones answering a request follow its acknowledgement rather than
         // answering it.
@@ -462,7 +449,6 @@ answer_table! {
         DaemonMessage::ChatParticipantsChanged,
         DaemonMessage::ChatHistoryCleared { .. },
         DaemonMessage::PlanChanged { .. },
-        DaemonMessage::TicketChanged { .. },
         DaemonMessage::ModelChoices { .. },
         DaemonMessage::McpRegistrationStatus { .. },
         DaemonMessage::McpRegistrationResult { .. },
@@ -476,8 +462,6 @@ answer_table! {
         DaemonMessage::Delivery { .. },
         DaemonMessage::DeliverConfirmed { .. },
         DaemonMessage::SessionRecorded { .. },
-        // MilestoneSet is never received: the GUI only reads tickets.
-        DaemonMessage::MilestoneSet { .. },
         // HookInputWanted answers a hook's request, which the GUI never sends.
         DaemonMessage::HookInputWanted { .. },
         // LaunchOverlay answers a window's overlay door, which the GUI is not.
@@ -726,10 +710,6 @@ async fn dispatch(
             app.emit_event(EVENT_PLAN_CHANGED, PlanChangedPayload { plan_id });
             false
         }
-        DaemonMessage::TicketChanged { workspace_id } => {
-            app.emit_event(EVENT_TICKET_CHANGED, TicketChangedPayload { workspace_id });
-            false
-        }
         DaemonMessage::ModelChoices {
             request_id,
             profile,
@@ -791,9 +771,6 @@ fn settle_reply(
 
 #[cfg(test)]
 mod plan_tests;
-
-#[cfg(test)]
-mod ticket_tests;
 
 #[cfg(test)]
 mod model_tests;

@@ -227,7 +227,7 @@ async fn create_plan_ok(
         &ClientMessage::CreatePlan {
             title: title.to_string(),
             tasks,
-            ticket: None,
+            ticket_ref: None,
         },
     )
     .await;

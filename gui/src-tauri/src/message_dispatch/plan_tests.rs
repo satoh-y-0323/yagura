@@ -12,7 +12,7 @@ use yagura_protocol::{
     RoleEntry, TaskAssignment,
 };
 
-use crate::commands::{RoleListReply, TaskWindowOpenedReply};
+use crate::commands::{PlanListReply, RoleListReply, TaskWindowOpenedReply};
 use crate::ipc_client::{PendingKind, Reply};
 
 use super::reply_for;
@@ -63,7 +63,7 @@ fn sample_plan_info() -> PlanInfo {
         // Same note as `sample_plan_task_info` above.
         review: None,
         version: 0,
-        ticket: None,
+        ticket_ref: None,
     }
 }
 
@@ -101,12 +101,22 @@ fn reply_for_classifies_plan_detail_as_a_plan_detail_reply() {
 
 #[test]
 fn reply_for_classifies_plan_list_as_a_plan_list_reply() {
-    let plans = vec![sample_plan_summary()];
+    let mut referenced = sample_plan_summary();
+    referenced.ticket_ref = Some("owner/repo#123".to_owned());
+    let plans = vec![referenced, sample_plan_summary()];
     let result = reply_for(DaemonMessage::PlanList {
         plans: plans.clone(),
     });
     match result {
-        Some((PendingKind::PlanList, Reply::PlanList(got))) => assert_eq!(got, plans),
+        Some((PendingKind::PlanList, Reply::PlanList(got))) => {
+            assert_eq!(got, plans);
+            let reply = serde_json::to_value(PlanListReply { plans: got }).expect("serialize");
+            assert_eq!(reply["plans"][0]["ticket_ref"], "owner/repo#123");
+            assert!(
+                reply["plans"][1].get("ticket_ref").is_none(),
+                "a plan made from no ticket carries no key: {reply}"
+            );
+        }
         other => panic!("expected a PlanList reply, got {other:?}"),
     }
 }

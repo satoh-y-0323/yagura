@@ -22,7 +22,7 @@
 //!   same absent-not-null rule as the fields above.
 
 use yagura_protocol::{
-    ClientMessage, DaemonMessage, PlanInfo, PlanReview, PlanSummary, PlanTaskInfo, PlanTicketRef,
+    ClientMessage, DaemonMessage, PlanInfo, PlanReview, PlanSummary, PlanTaskInfo,
     ResolvedAssignment, ReviewMark, RoleEntry, decode_client_message, decode_daemon_message,
     encode_client_message, encode_daemon_message,
 };
@@ -72,7 +72,7 @@ fn sample_plan_info(review: Option<PlanReview>, version: u64) -> PlanInfo {
         roles_warning: None,
         review,
         version,
-        ticket: None,
+        ticket_ref: None,
     }
 }
 
@@ -305,19 +305,16 @@ fn plan_summary_ticket_ref_none_is_omitted_from_the_wire() {
 }
 
 #[test]
-fn plan_summary_ticket_ref_some_round_trips_as_the_workspace_and_number_pair() {
+fn plan_summary_ticket_ref_some_round_trips_as_one_string() {
     let summary = PlanSummary {
-        ticket_ref: Some(PlanTicketRef {
-            workspace_id: 7,
-            number: 12,
-        }),
+        ticket_ref: Some("owner/repo#123".to_string()),
         ..sample_plan_summary(None, false)
     };
     let value = as_json(&summary);
     assert_eq!(
         value.get("ticket_ref"),
-        Some(&serde_json::json!({ "workspace_id": 7, "number": 12 })),
-        "ticket_ref: Some(_) must carry both the workspace and the number, got: {value}"
+        Some(&serde_json::json!("owner/repo#123")),
+        "ticket_ref: Some(_) must be the reference as written, got: {value}"
     );
     let decoded: PlanSummary =
         serde_json::from_value(value).expect("PlanSummary with ticket_ref: Some(_) must decode");

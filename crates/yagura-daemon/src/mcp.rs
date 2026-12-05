@@ -14,7 +14,6 @@ pub mod plan_tools;
 pub(crate) mod relay_session;
 pub mod report_tools;
 pub mod server;
-pub mod ticket_tools;
 pub mod tools;
 
 /// Failure modes a [`DaemonTransport`] implementation can report.

@@ -3917,12 +3917,12 @@ async fn start_with_token(sandbox: &Sandbox) -> RunningDaemon {
 const OVERLAY_FACT_MIGRATION: u32 = 23;
 
 /// Puts the sandbox's store back as it was before the migration numbered `number`: the
-/// column changes of it and the later ones are undone, and the schema version set back, so
-/// the next daemon migrates rows written before.
+/// column and table changes of it and the later ones are undone, and the schema version
+/// set back, so the next daemon migrates rows written before.
 fn store_before_migration(sandbox: &Sandbox, number: u32) {
     let version = number - 1;
     let db = rusqlite::Connection::open(store_db(sandbox)).unwrap();
-    common::store_fixtures::undo_column_migrations_after(&db, version as usize);
+    common::store_fixtures::undo_schema_migrations_after(&db, version as usize);
     db.pragma_update(None, "user_version", version).unwrap();
 }
 

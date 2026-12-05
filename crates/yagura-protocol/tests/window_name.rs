@@ -514,3 +514,86 @@ fn a_blank_edge_stays_accepted_in_labels_that_are_not_window_names() {
         assert_eq!(validate_display_label(label), Ok(()), "label {label:?}");
     }
 }
+
+// --- a plan's ticket reference: one opaque string ------------------------------------
+
+/// A value no rejection message may repeat.
+const REF_MARKER: &str = "SECRET_REF_MARKER";
+
+/// Every rejected reference with the name of the error variant it must give. The order
+/// of the checks is the one `validate_window_name` has: empty, length, forbidden
+/// character, no visible character, blank edge.
+fn rejected_ticket_refs() -> Vec<(String, &'static str)> {
+    let mut rows = vec![
+        (String::new(), "Empty"),
+        (REF_MARKER.repeat(8), "TooLong"),
+        (" ".to_string(), "NoVisibleChar"),
+        ("   ".to_string(), "NoVisibleChar"),
+        ("\u{3000}".to_string(), "NoVisibleChar"),
+        ("\u{200D}".to_string(), "NoVisibleChar"),
+        (" \u{200D} ".to_string(), "NoVisibleChar"),
+        (format!(" {REF_MARKER}"), "SurroundingBlank"),
+        (format!("{REF_MARKER} "), "SurroundingBlank"),
+        (format!("\u{3000}{REF_MARKER}"), "SurroundingBlank"),
+        (format!("{REF_MARKER}\u{2800}"), "SurroundingBlank"),
+    ];
+    for ch in forbidden_chars() {
+        rows.push((format!("{REF_MARKER}{ch}12"), "ForbiddenChar"));
+    }
+    rows
+}
+
+#[test]
+fn a_refused_ticket_ref_gets_its_own_error_kind_and_a_message_naming_the_argument_not_the_value() {
+    for (reference, variant) in rejected_ticket_refs() {
+        let shown = reference.escape_debug().to_string();
+        let error = yagura_protocol::validate_ticket_ref(&reference)
+            .expect_err(&format!("the reference {shown} must be refused"));
+        assert!(
+            format!("{error:?}").starts_with(variant),
+            "the reference {shown} must be refused as {variant}, got {error:?}"
+        );
+
+        let message = error.to_string();
+        assert!(
+            message.contains("ticket_ref"),
+            "the message for {shown} must name the argument: {message:?}"
+        );
+        assert!(
+            !message.contains(REF_MARKER),
+            "the message for {shown} must not repeat the value: {message:?}"
+        );
+        assert!(
+            !message.contains("U+"),
+            "the message for {shown} must not give a code point of the value: {message:?}"
+        );
+        for ch in reference.chars().filter(|ch| !ch.is_ascii()) {
+            assert!(
+                !message.contains(ch),
+                "the message for {shown} must not repeat U+{:04X}: {message:?}",
+                ch as u32
+            );
+        }
+    }
+}
+
+#[test]
+fn an_external_ticket_reference_is_accepted_whatever_it_looks_like_while_it_shows_something() {
+    let exactly_the_limit = "a".repeat(WINDOW_NAME_MAX_BYTES);
+    assert_eq!(exactly_the_limit.len(), 128);
+    for reference in [
+        "owner/repo#123",
+        "ABC-12",
+        exactly_the_limit.as_str(),
+        "ABC 12",
+        "ABC\u{200D}12",
+        "ABC\u{E0041}12",
+    ] {
+        let result = yagura_protocol::validate_ticket_ref(reference);
+        assert!(
+            result.is_ok(),
+            "the reference {} must be accepted, got {result:?}",
+            reference.escape_debug()
+        );
+    }
+}

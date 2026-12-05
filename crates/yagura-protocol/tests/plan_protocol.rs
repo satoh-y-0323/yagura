@@ -100,7 +100,7 @@ fn sample_plan_info() -> PlanInfo {
         // Same note as `PlanTaskInfo::review_mark` above.
         review: None,
         version: 0,
-        ticket: None,
+        ticket_ref: Some("owner/repo#123".to_string()),
     }
 }
 
@@ -113,7 +113,7 @@ fn sample_plan_summary() -> PlanSummary {
         // Same note as `PlanTaskInfo::review_mark` above.
         review: None,
         unseen_changes: false,
-        ticket_ref: None,
+        ticket_ref: Some("ABC-12".to_string()),
     }
 }
 
@@ -136,14 +136,34 @@ fn client_message_create_plan_round_trips() {
     let decoded = ClientMessage::CreatePlan {
         title: "ship the plan ledger".to_string(),
         tasks: vec![sample_plan_task_spec()],
-        ticket: None,
+        ticket_ref: Some("owner/repo#123".to_string()),
     };
     let value = as_json(&decoded);
     assert_wire_tag(&value, "create_plan");
+    assert_eq!(
+        value.get("ticket_ref"),
+        Some(&serde_json::json!("owner/repo#123")),
+        "the reference is one string on the wire, got: {value}"
+    );
     let encoded = encode_client_message(&decoded);
     assert_eq!(
         decode_client_message(&encoded).expect("create_plan must round trip"),
         decoded
+    );
+
+    let without = ClientMessage::CreatePlan {
+        title: "ship the plan ledger".to_string(),
+        tasks: vec![sample_plan_task_spec()],
+        ticket_ref: None,
+    };
+    assert!(
+        as_json(&without).get("ticket_ref").is_none(),
+        "a plan made from no reference leaves the key off the wire"
+    );
+    assert_eq!(
+        decode_client_message(&encode_client_message(&without))
+            .expect("create_plan without a reference must round trip"),
+        without
     );
 }
 
@@ -153,6 +173,16 @@ fn client_message_update_plan_round_trips_with_title() {
         plan_id: "p-sample".to_string(),
         title: Some("renamed plan".to_string()),
         tasks: vec![sample_plan_task_spec()],
+    };
+    // Naming every field with no `..` fails to compile the day an update can carry a
+    // reference: a plan's reference is written when the plan is made and never again.
+    let ClientMessage::UpdatePlan {
+        plan_id: _,
+        title: _,
+        tasks: _,
+    } = &decoded
+    else {
+        unreachable!("the value was built as an update_plan");
     };
     let value = as_json(&decoded);
     assert_wire_tag(&value, "update_plan");
@@ -608,7 +638,7 @@ fn plan_info_absent_optionals_serialize_as_null_not_omitted() {
         // Same note as `sample_plan_info` above.
         review: None,
         version: 0,
-        ticket: None,
+        ticket_ref: None,
     });
     let object = value
         .as_object()
@@ -620,6 +650,10 @@ fn plan_info_absent_optionals_serialize_as_null_not_omitted() {
             "{key} must be present as null when absent, not omitted, got: {value}"
         );
     }
+    assert!(
+        !object.contains_key("ticket_ref"),
+        "a plan made from no reference leaves the key off the wire, got: {value}"
+    );
 }
 
 #[test]

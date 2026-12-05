@@ -10,8 +10,8 @@
 //! default definition name.
 //!
 //! Flags are scoped to one command: `--detection` / `--detection-dir` /
-//! `--playbook` / `--profiles-dir` / `--approver-exe` / `--roles` /
-//! `--tickets` configure the daemon itself and are ignored on the client-side paths -- `--emit-status`,
+//! `--playbook` / `--profiles-dir` / `--approver-exe` / `--roles`
+//! configure the daemon itself and are ignored on the client-side paths -- `--emit-status`,
 //! `--deliver-context`, `--deliver-take`, `--deliver-wait`, `--report-session`,
 //! `--hook`, `--print-answer` and `--shutdown` -- none of which starts a detection engine or an approval gate,
 //! just as `--source` qualifies `--emit-status` only.
@@ -41,9 +41,6 @@ const DETECTION_DIR_NAME: &str = "detection";
 /// File name of the role table under the config root.
 const ROLES_FILE_NAME: &str = "roles.toml";
 
-/// File name of the ticket rules under the config root.
-const TICKETS_FILE_NAME: &str = "tickets.toml";
-
 /// What the command line asked the daemon binary to do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CliCommand {
@@ -70,9 +67,6 @@ pub enum CliCommand {
         /// Role table path given with `--roles`, i.e. stage (1) of
         /// [`resolve_roles_path`].
         roles_arg: Option<PathBuf>,
-        /// Ticket rules path given with `--tickets`, i.e. stage (1) of
-        /// [`resolve_tickets_path`].
-        tickets_arg: Option<PathBuf>,
     },
     /// Ask an already-running daemon to terminate, returning once its
     /// process has ended (`--shutdown`).
@@ -356,7 +350,6 @@ pub fn parse_args(args: &[String]) -> Result<CliCommand, CliError> {
     let mut profiles_dir_arg: Option<PathBuf> = None;
     let mut approver_exe_arg: Option<PathBuf> = None;
     let mut roles_arg: Option<PathBuf> = None;
-    let mut tickets_arg: Option<PathBuf> = None;
 
     let mut remaining = args.iter();
     while let Some(arg) = remaining.next() {
@@ -471,7 +464,6 @@ pub fn parse_args(args: &[String]) -> Result<CliCommand, CliError> {
                 approver_exe_arg = Some(next_path(&mut remaining, "--approver-exe")?);
             }
             "--roles" => roles_arg = Some(next_path(&mut remaining, "--roles")?),
-            "--tickets" => tickets_arg = Some(next_path(&mut remaining, "--tickets")?),
             other => return Err(CliError::UnknownArgument(other.to_string())),
         }
     }
@@ -519,7 +511,6 @@ pub fn parse_args(args: &[String]) -> Result<CliCommand, CliError> {
             profiles_dir_arg,
             approver_exe_arg,
             roles_arg,
-            tickets_arg,
         }),
     }
 }
@@ -696,29 +687,7 @@ pub fn resolve_roles_path(
     resolve_config_file(arg, env, config_base, namespace, ROLES_FILE_NAME)
 }
 
-/// Resolves the ticket rules path: (1) `--tickets`, (2) the `YAGURA_TICKETS`
-/// environment variable (an empty value counts as unset), (3) the
-/// `tickets.toml` file under `namespace`'s config root -- the same order as
-/// [`resolve_roles_path`].
-///
-/// Stage (3) is returned whether or not the file exists: an absent file reads
-/// as "not configured" (`crate::ticket::read_ticket_config`), and the file is
-/// read again on every request, so creating it later takes effect.
-///
-/// The caller supplies all three path inputs, so this function reads
-/// neither the environment nor the filesystem.
-#[must_use]
-pub fn resolve_tickets_path(
-    arg: Option<PathBuf>,
-    env: Option<OsString>,
-    config_base: Option<PathBuf>,
-    namespace: &InstanceNamespace,
-) -> Option<PathBuf> {
-    resolve_config_file(arg, env, config_base, namespace, TICKETS_FILE_NAME)
-}
-
-/// The shared order of [`resolve_roles_path`] and [`resolve_tickets_path`]:
-/// the flag, then a non-empty environment value, then `file_name` under the
+/// The flag, then a non-empty environment value, then `file_name` under the
 /// config root.
 fn resolve_config_file(
     arg: Option<PathBuf>,

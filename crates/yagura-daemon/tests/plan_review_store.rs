@@ -79,6 +79,7 @@ fn plan_of(tasks: Vec<TaskSpec>) -> ValidatedPlan {
     let spec = PlanSpec {
         title: "review fixture".to_string(),
         tasks,
+        ticket_ref: None,
     };
     validate_plan(&spec, |_| true).expect("the fixture plan must validate")
 }

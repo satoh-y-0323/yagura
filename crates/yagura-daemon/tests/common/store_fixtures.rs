@@ -486,7 +486,7 @@ pub fn seed_parcels_an_older_daemon_kept(
         )
         .expect("seeding an inbox parcel row must succeed");
     }
-    undo_column_migrations_after(&conn, SCHEMA_DROPPING_UNSAVED_PARCELS);
+    undo_schema_migrations_after(&conn, SCHEMA_DROPPING_UNSAVED_PARCELS);
     conn.pragma_update(None, "user_version", SCHEMA_KEEPING_UNSAVED_PARCELS)
         .expect("rewinding the schema version must succeed");
 }
@@ -494,12 +494,14 @@ pub fn seed_parcels_an_older_daemon_kept(
 /// The schema version whose migration drops the parcels a daemon no longer keeps.
 const SCHEMA_DROPPING_UNSAVED_PARCELS: usize = 20;
 
-/// Undoes, newest statement first, the column changes of every migration after schema
-/// `version`, so a daemon opening the store applies them again: a column a migration adds
-/// is dropped, and a column a migration drops is added back as the earlier migration that
-/// added it declared it (its old values do not come back). A later migration that does
-/// anything else cannot be undone this way, and panics.
-pub fn undo_column_migrations_after(conn: &rusqlite::Connection, version: usize) {
+/// Undoes, newest statement first, the column and table changes of every migration after
+/// schema `version`, so a daemon opening the store applies them again: a column a migration
+/// adds is dropped, a column a migration drops is added back as the earlier migration that
+/// added it declared it, and a table a migration drops is created again from the
+/// `CREATE TABLE` statement of the earlier migration that made it. Rows that were dropped
+/// with a column or a table do not come back. A later migration that does anything else
+/// cannot be undone this way, and panics.
+pub fn undo_schema_migrations_after(conn: &rusqlite::Connection, version: usize) {
     let migrations = yagura_daemon::store::MIGRATIONS;
     for (index, migration) in migrations.iter().enumerate().skip(version).rev() {
         for statement in migration_statements(migration).into_iter().rev() {
@@ -514,8 +516,14 @@ pub fn undo_column_migrations_after(conn: &rusqlite::Connection, version: usize)
                     conn.execute(&format!("ALTER TABLE {table} ADD COLUMN {definition}"), [])
                         .expect("adding back a column a later schema dropped must succeed");
                 }
+                ["DROP", "TABLE", table] => {
+                    let creation = created_table_statement(&migrations[..index], table);
+                    conn.execute(&creation, [])
+                        .expect("creating a table a later schema dropped must succeed");
+                }
                 _ => panic!(
-                    "only a column a later migration adds or drops can be undone: {statement}"
+                    "only a column or a table a later migration adds or drops can be undone: \
+                     {statement}"
                 ),
             }
         }
@@ -560,6 +568,42 @@ fn added_column_definition(migrations: &[&str], table: &str, column: &str) -> St
         }
     }
     panic!("no earlier migration adds the column {table}.{column} that a later one drops")
+}
+
+/// The `CREATE TABLE` statement of the latest of `migrations` that creates `table`. A table
+/// an `ALTER TABLE` changed afterwards cannot be rebuilt from that statement alone, and a
+/// table no migration creates cannot be rebuilt at all: both panic.
+fn created_table_statement(migrations: &[&str], table: &str) -> String {
+    for (index, migration) in migrations.iter().enumerate().rev() {
+        for statement in migration_statements(migration).into_iter().rev() {
+            if created_table_name(&statement) != Some(table) {
+                continue;
+            }
+            let altered_since = migrations[index..]
+                .iter()
+                .flat_map(|later| migration_statements(later))
+                .any(|later| {
+                    let words: Vec<&str> = later.split_whitespace().collect();
+                    matches!(words.as_slice(), ["ALTER", "TABLE", t, ..] if *t == table)
+                });
+            assert!(
+                !altered_since,
+                "the table {table} was altered after it was created, so its creation \
+                 statement alone does not rebuild it"
+            );
+            return statement;
+        }
+    }
+    panic!("no earlier migration creates the table {table} that a later one drops")
+}
+
+/// The name a `CREATE TABLE` statement gives its table, `None` for any other statement.
+fn created_table_name(statement: &str) -> Option<&str> {
+    statement
+        .strip_prefix("CREATE TABLE")?
+        .trim_start()
+        .split(|ch: char| ch.is_whitespace() || ch == '(')
+        .next()
 }
 
 /// The keys of the `inbox_parcels` rows kept for `window_id`, by seq; `None` while the

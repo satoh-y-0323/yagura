@@ -83,6 +83,7 @@ fn one_task_plan(task_id: &str) -> ValidatedPlan {
             writes: vec!["a.txt".to_string()],
             instruction: None,
         }],
+        ticket_ref: None,
     };
     validate_plan(&spec, |_| true).expect("a single-task plan with no cycles must validate")
 }

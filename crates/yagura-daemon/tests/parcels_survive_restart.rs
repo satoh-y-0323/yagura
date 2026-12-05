@@ -895,7 +895,7 @@ async fn a_task_report_half_written_as_the_daemon_ends_shows_in_both_places_or_n
         &ClientMessage::CreatePlan {
             title: "plan".to_owned(),
             tasks: vec![report_task("t1")],
-            ticket: None,
+            ticket_ref: None,
         },
     )
     .await

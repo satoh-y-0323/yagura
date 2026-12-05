@@ -72,6 +72,7 @@ fn one_task_plan(task_id: &str) -> ValidatedPlan {
             writes: vec!["a.txt".to_string()],
             instruction: None,
         }],
+        ticket_ref: None,
     };
     validate_plan(&spec, |_| true).expect("a single-task plan with no cycles must validate")
 }
@@ -105,6 +106,7 @@ fn two_task_plan() -> ValidatedPlan {
                 instruction: None,
             },
         ],
+        ticket_ref: None,
     };
     validate_plan(&spec, |_| true).expect("a two-task plan with no cycles must validate")
 }
@@ -151,6 +153,7 @@ async fn create_get_list_and_delete_round_trip_a_plan() {
                 instruction: None,
             },
         ],
+        ticket_ref: None,
     };
     let validated = validate_plan(&spec, |_| true).expect("the fixture plan must validate");
 
@@ -442,6 +445,7 @@ async fn replacing_tasks_carries_over_surviving_state_and_drops_the_rest() {
                 instruction: None,
             },
         ],
+        ticket_ref: None,
     };
     let replacement =
         validate_plan(&replacement_spec, |_| true).expect("the replacement plan must validate");

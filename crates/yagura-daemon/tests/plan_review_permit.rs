@@ -80,6 +80,7 @@ fn one_task_plan() -> ValidatedPlan {
             writes: vec!["a.txt".to_string()],
             instruction: None,
         }],
+        ticket_ref: None,
     };
     validate_plan(&spec, |_| true).expect("a single-task plan must validate")
 }

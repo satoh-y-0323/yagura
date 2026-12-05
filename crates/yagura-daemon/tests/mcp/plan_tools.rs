@@ -21,8 +21,8 @@ use yagura_daemon::mcp::tools::ToolError;
 use yagura_daemon::mcp::{DaemonTransport, RequesterIdentity, TransportError};
 use yagura_protocol::{
     AssignmentSource, ClientMessage, DaemonMessage, InstructionNotice, InstructionNoticeState,
-    PlanInfo, PlanSummary, PlanTaskInfo, PlanTaskSpec, PlanTicketRef, ResolvedAssignment,
-    RoleEntry, TaskAssignment,
+    PlanInfo, PlanSummary, PlanTaskInfo, PlanTaskSpec, ResolvedAssignment, RoleEntry,
+    TaskAssignment,
 };
 
 /// Replays queued responses in order and records every request, so a test
@@ -208,7 +208,7 @@ fn sample_plan() -> PlanInfo {
         roles_warning: Some("roles.toml could not be parsed".to_string()),
         review: None,
         version: 0,
-        ticket: None,
+        ticket_ref: None,
     }
 }
 
@@ -389,7 +389,7 @@ async fn create_plan_sends_the_title_and_every_task_field_verbatim() {
         ClientMessage::CreatePlan {
             title: "Parser rework".to_string(),
             tasks: vec![bare_task_spec(), full_task_spec()],
-            ticket: None,
+            ticket_ref: None,
         }
     );
 }
@@ -804,7 +804,7 @@ async fn create_plan_forwards_every_plan_the_daemon_refuses_and_relays_its_inval
             ClientMessage::CreatePlan {
                 title: "Parser rework".to_string(),
                 tasks: expected_tasks,
-                ticket: None,
+                ticket_ref: None,
             },
             "{case}: the task list must reach the daemon unchanged"
         );
@@ -913,10 +913,7 @@ async fn list_plans_reports_every_field_of_each_plan_summary() {
                 task_count: 5,
                 review: None,
                 unseen_changes: false,
-                ticket_ref: Some(PlanTicketRef {
-                    workspace_id: 3,
-                    number: 12,
-                }),
+                ticket_ref: Some("owner/repo#123".to_string()),
             },
             PlanSummary {
                 plan_id: "plan-8".to_string(),
@@ -943,16 +940,12 @@ async fn list_plans_reports_every_field_of_each_plan_summary() {
     assert_eq!(plans[0]["title"], json!("Parser rework"), "{result}");
     assert_eq!(plans[0]["owner_window"], json!("w-owner"), "{result}");
     assert_eq!(plans[0]["task_count"], json!(5), "{result}");
-    assert_eq!(
-        plans[0]["ticket_ref"],
-        json!({ "workspace_id": 3, "number": 12 }),
-        "{result}"
-    );
+    assert_eq!(plans[0]["ticket_ref"], json!("owner/repo#123"), "{result}");
     assert_eq!(plans[1]["plan_id"], json!("plan-8"), "{result}");
     assert_eq!(plans[1]["task_count"], json!(2), "{result}");
     assert!(
         plans[1].get("ticket_ref").is_none(),
-        "a plan made from no ticket carries no ticket_ref: {result}"
+        "a plan made with no ticket_ref carries no ticket_ref: {result}"
     );
 }
 
@@ -1360,11 +1353,11 @@ async fn get_plan_carries_instruction_notice_only_for_a_task_that_has_one() {
 }
 
 // ---------------------------------------------------------------------
-// A plan made from a ticket
+// A plan made with a ticket reference
 // ---------------------------------------------------------------------
 
 #[tokio::test]
-async fn create_plan_sends_the_ticket_number_it_was_given() {
+async fn create_plan_sends_the_ticket_ref_it_was_given() {
     let transport = MockTransport::with_response(Ok(DaemonMessage::PlanDetail {
         plan: sample_plan(),
     }));
@@ -1374,7 +1367,7 @@ async fn create_plan_sends_the_ticket_number_it_was_given() {
         create_args(json!({
             "title": "Parser rework",
             "tasks": [bare_task_json()],
-            "ticket": 7,
+            "ticket_ref": "owner/repo#123",
         })),
     )
     .await
@@ -1385,15 +1378,15 @@ async fn create_plan_sends_the_ticket_number_it_was_given() {
         ClientMessage::CreatePlan {
             title: "Parser rework".to_string(),
             tasks: vec![bare_task_spec()],
-            ticket: Some(7),
+            ticket_ref: Some("owner/repo#123".to_string()),
         }
     );
 }
 
 #[tokio::test]
-async fn create_plan_reports_the_ticket_the_plan_was_made_from() {
+async fn create_plan_reports_the_ticket_ref_the_plan_was_made_with() {
     let mut plan = sample_plan();
-    plan.ticket = Some(7);
+    plan.ticket_ref = Some("owner/repo#123".to_string());
 
     let transport = MockTransport::with_response(Ok(DaemonMessage::PlanDetail { plan }));
     let created = create_plan(
@@ -1401,22 +1394,30 @@ async fn create_plan_reports_the_ticket_the_plan_was_made_from() {
         create_args(json!({
             "title": "Parser rework",
             "tasks": [bare_task_json()],
-            "ticket": 7,
+            "ticket_ref": "owner/repo#123",
         })),
     )
     .await
     .expect("create_plan must succeed");
-    assert_eq!(created["ticket"], json!(7), "create_plan reply: {created}");
+    assert_eq!(
+        created["ticket_ref"],
+        json!("owner/repo#123"),
+        "create_plan reply: {created}"
+    );
 }
 
 #[tokio::test]
-async fn get_plan_reports_the_ticket_of_a_plan_made_from_one() {
+async fn get_plan_reports_the_ticket_ref_of_a_plan_made_with_one() {
     let mut plan = sample_plan();
-    plan.ticket = Some(7);
+    plan.ticket_ref = Some("owner/repo#123".to_string());
 
     let transport = MockTransport::with_response(Ok(DaemonMessage::PlanDetail { plan }));
     let got = get_plan(&transport, get_args(json!({ "plan_id": "plan-7" })))
         .await
         .expect("get_plan must succeed");
-    assert_eq!(got["ticket"], json!(7), "get_plan reply: {got}");
+    assert_eq!(
+        got["ticket_ref"],
+        json!("owner/repo#123"),
+        "get_plan reply: {got}"
+    );
 }

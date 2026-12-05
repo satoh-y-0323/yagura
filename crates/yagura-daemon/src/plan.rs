@@ -12,7 +12,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use yagura_protocol::{
     TaskInstructionError, is_valid_token, validate_display_label, validate_launch_option_value,
-    validate_task_instruction, validate_window_name,
+    validate_task_instruction, validate_ticket_ref, validate_window_name,
 };
 
 /// Maximum number of tasks a single plan may declare.
@@ -59,6 +59,9 @@ pub struct PlanSpec {
     pub title: String,
     /// Tasks in registration order.
     pub tasks: Vec<TaskSpec>,
+    /// Optional reference to a ticket held outside yagura, validated against
+    /// [`yagura_protocol::validate_ticket_ref`].
+    pub ticket_ref: Option<String>,
 }
 
 /// A resolved profile/model/effort triple. Always resolved as one unit: a
@@ -133,6 +136,8 @@ pub struct ValidatedPlan {
     pub title: String,
     /// Tasks, in the same order as the submitted [`PlanSpec`].
     pub tasks: Vec<ValidatedTask>,
+    /// The validated ticket reference, stored and shown verbatim.
+    pub ticket_ref: Option<String>,
 }
 
 /// One pair of tasks whose normalized write targets collide without being
@@ -202,6 +207,9 @@ pub enum PlanError {
     /// [`validate_window_name`].
     #[error("title is invalid")]
     InvalidTitle,
+    /// The ticket reference failed [`validate_ticket_ref`].
+    #[error("ticket_ref is invalid")]
+    InvalidTicketRef,
     /// A `task_id` failed [`is_valid_token`].
     #[error("task_id is invalid")]
     InvalidTaskId,
@@ -456,6 +464,11 @@ pub fn validate_plan(
     if validate_display_label(&spec.title).is_err() {
         errors.push(PlanError::InvalidTitle);
     }
+    if let Some(reference) = &spec.ticket_ref
+        && validate_ticket_ref(reference).is_err()
+    {
+        errors.push(PlanError::InvalidTicketRef);
+    }
 
     let n = spec.tasks.len();
     let mut index_of: HashMap<&str, usize> = HashMap::with_capacity(n);
@@ -633,6 +646,7 @@ pub fn validate_plan(
     Ok(ValidatedPlan {
         title: spec.title.clone(),
         tasks,
+        ticket_ref: spec.ticket_ref.clone(),
     })
 }
 

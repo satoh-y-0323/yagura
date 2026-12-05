@@ -431,18 +431,13 @@ fn fresh_open_store_reaches_the_shipped_schema_version_with_the_same_object_name
             "report_parcels".to_string(),
             "snapshot_meta".to_string(),
             "snapshot_windows".to_string(),
-            "ticket".to_string(),
-            "ticket_field".to_string(),
-            "ticket_milestone".to_string(),
-            "ticket_result".to_string(),
-            "ticket_workspace".to_string(),
             "windows".to_string(),
             "windows_take_their_delivery_marks".to_string(),
             "windows_take_their_parcels".to_string(),
         ],
         "migration 007 (the plan module) adds four new tables, migration 014 the chat numbering \
          table, migration 015 the default palettes table, migration 016 the five ticket \
-         tables, migration 017 the window table, migration 018 the two parcel tables with \
+         tables (migration 027 drops them again), migration 017 the window table, migration 018 the two parcel tables with \
          the trigger that removes them with a window's row and migration 019 the delivery \
          marks table with its own such trigger on top of the six the chat and \
          session-store migrations already left in place; nothing after the fourth migration changes any of those first six object \
@@ -450,38 +445,207 @@ fn fresh_open_store_reaches_the_shipped_schema_version_with_the_same_object_name
     );
 }
 
-/// A database at schema v15 keeps its plans when migration 016 is applied, and every such
-/// plan reads as made from no ticket.
-#[test]
-fn a_plan_written_at_v15_survives_migration_016_with_no_ticket() {
-    let db = temp_store_db("store-v15-plan-to-v16");
-    {
-        let mut conn = rusqlite::Connection::open(&db.path).expect("a seed connection must open");
-        store::apply_migrations(&mut conn, &store::MIGRATIONS[..15])
-            .expect("the first fifteen migrations must apply");
-        conn.execute_batch(
-            "INSERT INTO plan (plan_id, title, cwd, owner_window, created_at, updated_at) \
-             VALUES ('p-v15', 'kept', 'C:/work', NULL, 1000, 1000);",
-        )
-        .expect("seeding a v15 plan row must succeed");
-        store::apply_migrations(&mut conn, &store::MIGRATIONS[..16])
-            .expect("migration 016 must apply on top of v15");
-    }
+/// The five tables migration 016 made for the ticket board, which a later migration drops.
+const TICKET_TABLES: [&str; 5] = [
+    "ticket",
+    "ticket_field",
+    "ticket_milestone",
+    "ticket_result",
+    "ticket_workspace",
+];
 
-    let conn = store::open_readonly(&db.path).expect("open_readonly must succeed");
-    assert_eq!(
-        user_version(&conn),
-        16,
-        "a v15 database must be migrated to v16 (the ticket tables)"
+/// The names of the columns of `table`.
+fn column_names(conn: &rusqlite::Connection, table: &str) -> Vec<String> {
+    table_columns(conn, table)
+        .into_iter()
+        .map(|(_, name, ..)| name)
+        .collect()
+}
+
+/// The `sqlite_master` definition of the table `name`, `None` when there is none.
+fn table_definition(conn: &rusqlite::Connection, name: &str) -> Option<String> {
+    read_schema(conn)
+        .into_iter()
+        .find(|(kind, found, _)| kind == "table" && found == name)
+        .map(|(_, _, sql)| sql)
+}
+
+/// A database written at schema v15 (before any ticket table) or at v16 (what v0.3.0
+/// shipped: the ticket tables, and a plan tied to one of the tickets) keeps its plans, with
+/// their titles and tasks, through every later migration. The tie to a ticket is not kept:
+/// the ticket tables are dropped and no plan names a ticket any more.
+#[test]
+fn a_plan_written_at_v15_or_v16_survives_every_later_migration_with_no_ticket_reference() {
+    for start in [15_usize, 16] {
+        let db = temp_store_db(&format!("store-v{start}-plan-to-latest"));
+        {
+            let mut conn =
+                rusqlite::Connection::open(&db.path).expect("a seed connection must open");
+            store::apply_migrations(&mut conn, &store::MIGRATIONS[..start])
+                .unwrap_or_else(|err| panic!("the first {start} migrations must apply: {err}"));
+            conn.execute_batch(
+                "INSERT INTO plan (plan_id, title, cwd, owner_window, created_at, updated_at) \
+                 VALUES ('p-tied', 'tied', 'C:/work', NULL, 1000, 1000), \
+                        ('p-free', 'free', 'C:/work', NULL, 1000, 1000); \
+                 INSERT INTO plan_task (plan_id, task_id, seq, title) \
+                 VALUES ('p-tied', 'a', 0, 'tied task'), ('p-free', 'a', 0, 'free task');",
+            )
+            .expect("seeding two v15 plans must succeed");
+            if start == 16 {
+                conn.execute_batch(
+                    "INSERT INTO ticket_workspace (workspace_id, kind, key, next_number) \
+                     VALUES (1, 'git', 'C:/repo', 2); \
+                     INSERT INTO ticket (workspace_id, number, title, body, state, milestone, \
+                                         created_at, updated_at) \
+                     VALUES (1, 1, 'a ticket', 'body', 'todo', 'm1', 1000, 1000); \
+                     INSERT INTO ticket_field (workspace_id, number, name, value) \
+                     VALUES (1, 1, 'f', 'v'); \
+                     INSERT INTO ticket_result (workspace_id, number, seq, at, text) \
+                     VALUES (1, 1, 1, 1000, 'a result'); \
+                     INSERT INTO ticket_milestone (workspace_id, name, position, title, \
+                                                   description) \
+                     VALUES (1, 'm1', 1, 'M1', NULL); \
+                     UPDATE plan SET ticket_workspace_id = 1, ticket_number = 1 \
+                     WHERE plan_id = 'p-tied';",
+                )
+                .expect("seeding a ticket and the plan tied to it must succeed");
+            }
+            store::apply_migrations(&mut conn, store::MIGRATIONS).unwrap_or_else(|err| {
+                panic!("every later migration must apply on v{start}: {err}")
+            });
+        }
+
+        let conn = store::open_readonly(&db.path).expect("open_readonly must succeed");
+        assert_eq!(
+            user_version(&conn),
+            store::MIGRATIONS.len() as i64,
+            "a v{start} database must be migrated all the way to the end of the shipped series"
+        );
+        let columns = column_names(&conn, "plan");
+        assert!(
+            columns.contains(&"ticket_ref".to_string()),
+            "v{start}: a plan keeps one opaque reference column: {columns:?}"
+        );
+        for gone in ["ticket_workspace_id", "ticket_number"] {
+            assert!(
+                !columns.contains(&gone.to_string()),
+                "v{start}: a plan no longer ties to a ticket by {gone}: {columns:?}"
+            );
+        }
+        for table in TICKET_TABLES {
+            assert_eq!(
+                table_definition(&conn, table),
+                None,
+                "v{start}: the ticket table {table} must be dropped"
+            );
+        }
+
+        let plans: Vec<(String, String, Option<String>)> = conn
+            .prepare("SELECT plan_id, title, ticket_ref FROM plan ORDER BY plan_id")
+            .expect("the plan query must prepare")
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .expect("the plan query must run")
+            .map(|row| row.expect("a plan row must decode"))
+            .collect();
+        assert_eq!(
+            plans,
+            vec![
+                ("p-free".to_string(), "free".to_string(), None),
+                ("p-tied".to_string(), "tied".to_string(), None),
+            ],
+            "v{start}: both plans stay, and neither names a ticket"
+        );
+        let tasks: Vec<(String, String, String)> = conn
+            .prepare("SELECT plan_id, task_id, title FROM plan_task ORDER BY plan_id, task_id")
+            .expect("the task query must prepare")
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .expect("the task query must run")
+            .map(|row| row.expect("a task row must decode"))
+            .collect();
+        assert_eq!(
+            tasks,
+            vec![
+                (
+                    "p-free".to_string(),
+                    "a".to_string(),
+                    "free task".to_string()
+                ),
+                (
+                    "p-tied".to_string(),
+                    "a".to_string(),
+                    "tied task".to_string()
+                ),
+            ],
+            "v{start}: each plan keeps its task"
+        );
+    }
+}
+
+/// The fixture that rewinds a store so a daemon migrates it again does bring back what the
+/// last migration dropped. Rewound to schema 26, the five ticket tables are defined as
+/// they were at 26 and the plan carries the two ticket columns and no reference column;
+/// opened again, the store is migrated back to the end of the series and holds none of
+/// them. A fixture that rewound nothing would let every test built on it pass vacuously.
+#[test]
+fn rewinding_a_current_store_to_schema_26_brings_the_dropped_tables_and_columns_back() {
+    let db = temp_store_db("store-rewind-to-26");
+    common::store_fixtures::create_schema(&db.path);
+    {
+        let conn = rusqlite::Connection::open(&db.path).expect("a rewinding connection must open");
+        common::store_fixtures::undo_schema_migrations_after(&conn, 26);
+        conn.pragma_update(None, "user_version", 26)
+            .expect("rewinding the schema version must succeed");
+    }
+    let (_reference_db, at_26) =
+        migrated_readonly("store-rewind-reference", &[&store::MIGRATIONS[..26]]);
+
+    let rewound = store::open_readonly(&db.path).expect("open_readonly must succeed");
+    assert_eq!(user_version(&rewound), 26);
+    for table in TICKET_TABLES {
+        let definition = table_definition(&rewound, table);
+        assert!(
+            definition.is_some(),
+            "the ticket table {table} must be back after the rewind"
+        );
+        assert_eq!(
+            definition,
+            table_definition(&at_26, table),
+            "the ticket table {table} must be defined as migration 016 made it"
+        );
+    }
+    let columns = column_names(&rewound, "plan");
+    for back in ["ticket_workspace_id", "ticket_number"] {
+        assert!(
+            columns.contains(&back.to_string()),
+            "the plan must carry {back} again: {columns:?}"
+        );
+    }
+    assert!(
+        !columns.contains(&"ticket_ref".to_string()),
+        "the plan must not carry the reference column the rewound migration adds: {columns:?}"
     );
-    let row: (String, Option<i64>, Option<i64>) = conn
-        .query_row(
-            "SELECT title, ticket_workspace_id, ticket_number FROM plan WHERE plan_id = 'p-v15'",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )
-        .expect("the v15 plan row must be readable with its ticket columns after migration");
-    assert_eq!(row, ("kept".to_string(), None, None));
+    drop(rewound);
+
+    let reopened = store::open_migrated(&db.path).expect("open_migrated must succeed");
+    assert_eq!(
+        user_version(&reopened),
+        store::MIGRATIONS.len() as i64,
+        "opening the rewound store must migrate it again to the end of the series"
+    );
+    for table in TICKET_TABLES {
+        assert_eq!(
+            table_definition(&reopened, table),
+            None,
+            "the ticket table {table} must be dropped again"
+        );
+    }
+    let columns = column_names(&reopened, "plan");
+    assert!(
+        columns.contains(&"ticket_ref".to_string())
+            && !columns.contains(&"ticket_workspace_id".to_string())
+            && !columns.contains(&"ticket_number".to_string()),
+        "the plan must carry only the reference column again: {columns:?}"
+    );
 }
 
 /// The plan module's own schema plus the task-report columns migration 008 adds to

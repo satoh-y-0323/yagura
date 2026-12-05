@@ -121,7 +121,6 @@ fn main() -> anyhow::Result<()> {
         (config_base.as_deref(), startup.resolution().as_ref())
     {
         config_paths::ensure_default_playbook_in(base, namespace);
-        config_paths::ensure_default_tickets_in(base, namespace);
         true
     } else {
         false
@@ -271,9 +270,6 @@ fn main() -> anyhow::Result<()> {
             commands::set_plan_owner,
             commands::approve_plan,
             commands::mark_plan_seen,
-            commands::list_ticket_workspaces,
-            commands::list_tickets,
-            commands::get_ticket,
             commands::list_roles,
             commands::save_roles,
             commands::list_model_choices,

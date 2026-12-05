@@ -23,9 +23,7 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use thiserror::Error;
 
 use crate::plan::{Assignment, ValidatedPlan, ValidatedTask};
-use crate::plan_permit::{
-    ChangePermit, CreatePermit, NominatePermit, NoticePermit, ReportPermit, TicketLink,
-};
+use crate::plan_permit::{ChangePermit, CreatePermit, NominatePermit, NoticePermit, ReportPermit};
 use crate::sql::FixedSql;
 use crate::store::{self, StoreError};
 
@@ -64,11 +62,6 @@ pub enum PlanStoreError {
     /// bounds in [`ResourceLimitKind`]. No row was written.
     #[error("plan creation was refused: the resource limit is already reached")]
     ResourceExhausted(ResourceLimitKind),
-    /// The permit names a ticket its workspace does not hold -- the same
-    /// answer whether the number is absent or belongs to another workspace.
-    /// No row was written.
-    #[error("plan creation was refused: no such ticket")]
-    TicketNotFound,
 }
 
 /// A resolved profile/model/effort triple as stored, mirroring
@@ -328,11 +321,8 @@ pub struct PlanDetail {
     pub review: Option<PlanReview>,
     /// How many times the task list has been replaced since creation.
     pub version: u64,
-    /// The number of the ticket, in the creating window's workspace, the plan
-    /// was made from.
-    pub ticket: Option<u32>,
-    /// The ticket workspace `ticket` belongs to; set exactly when `ticket` is.
-    pub ticket_workspace_id: Option<i64>,
+    /// The reference to a ticket held outside yagura the plan was made with.
+    pub ticket_ref: Option<String>,
 }
 
 /// One plan as read back by [`PlanStore::list_plans`].
@@ -350,9 +340,8 @@ pub struct PlanSummary {
     pub review: Option<PlanReview>,
     /// Whether any task carries a [`ReviewMark`].
     pub unseen_changes: bool,
-    /// The workspace and number of the ticket the plan was made from.
-    /// `None` unless both are stored, matching [`PlanDetail::ticket_workspace_id`].
-    pub ticket: Option<(i64, u32)>,
+    /// Same as [`PlanDetail::ticket_ref`].
+    pub ticket_ref: Option<String>,
 }
 
 /// Lowercase hex digits [`to_lowercase_hex`] indexes into.
@@ -561,15 +550,14 @@ fn insert_tasks(
 }
 
 /// One raw `plan` row as [`read_plan`] selects it: title, cwd, owner window,
-/// review, version, ticket number and ticket workspace.
+/// review, version and ticket reference.
 type PlanHeaderRow = (
     String,
     String,
     Option<String>,
     Option<String>,
     i64,
-    Option<i64>,
-    Option<i64>,
+    Option<String>,
 );
 
 /// [`PlanStore::get_plan`] on any connection, so [`PlanStore::replace_tasks`]
@@ -577,8 +565,8 @@ type PlanHeaderRow = (
 fn read_plan(conn: &Connection, plan_id: &str) -> Result<Option<PlanDetail>, StoreError> {
     let header: Option<PlanHeaderRow> = conn
         .query_row_fixed(
-            "SELECT title, cwd, owner_window, review, version, ticket_number, \
-             ticket_workspace_id FROM plan WHERE plan_id = ?1",
+            "SELECT title, cwd, owner_window, review, version, ticket_ref \
+             FROM plan WHERE plan_id = ?1",
             params![plan_id],
             |row| {
                 Ok((
@@ -588,13 +576,11 @@ fn read_plan(conn: &Connection, plan_id: &str) -> Result<Option<PlanDetail>, Sto
                     row.get(3)?,
                     row.get(4)?,
                     row.get(5)?,
-                    row.get(6)?,
                 ))
             },
         )
         .optional()?;
-    let Some((title, cwd, owner_window, review, version, ticket, ticket_workspace_id)) = header
-    else {
+    let Some((title, cwd, owner_window, review, version, ticket_ref)) = header else {
         return Ok(None);
     };
 
@@ -681,8 +667,7 @@ fn read_plan(conn: &Connection, plan_id: &str) -> Result<Option<PlanDetail>, Sto
         tasks,
         review: review_from_column(review.as_deref()),
         version: version_from_column(version),
-        ticket: ticket.and_then(|number| u32::try_from(number).ok()),
-        ticket_workspace_id,
+        ticket_ref,
     }))
 }
 
@@ -802,9 +787,7 @@ impl PlanStore {
     ///
     /// [`PlanStoreError::ResourceExhausted`] when creating this plan would
     /// exceed [`MAX_TOTAL_PLANS`] or [`MAX_PLANS_PER_OWNER`] for `permit`'s
-    /// window. [`PlanStoreError::TicketNotFound`] when `permit` names a ticket
-    /// its workspace does not hold. [`PlanStoreError::Store`] for any
-    /// underlying storage failure.
+    /// window. [`PlanStoreError::Store`] for any underlying storage failure.
     pub fn create_plan(
         &mut self,
         permit: &CreatePermit,
@@ -815,28 +798,6 @@ impl PlanStore {
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(StoreError::from)?;
-
-        // Resolved inside this write's transaction, on this same database, so
-        // the link recorded is to a ticket that exists at the moment it is written.
-        let ticket_workspace_id = match permit.ticket() {
-            Some(link) => Some(
-                tx.query_row_fixed(
-                    "SELECT w.workspace_id FROM ticket_workspace w JOIN ticket t \
-                     ON t.workspace_id = w.workspace_id \
-                     WHERE w.kind = ?1 AND w.key = ?2 AND t.number = ?3",
-                    params![
-                        link.workspace().kind(),
-                        link.workspace().path(),
-                        link.number()
-                    ],
-                    |row| row.get::<_, i64>(0),
-                )
-                .optional()
-                .map_err(StoreError::from)?
-                .ok_or(PlanStoreError::TicketNotFound)?,
-            ),
-            None => None,
-        };
 
         // The owner-specific cap is checked before the overall one: a window that has
         // reached its own 16-plan cap must be refused OwnerPlans even in the exact case
@@ -868,8 +829,8 @@ impl PlanStore {
         let now = store::current_epoch_secs();
         tx.execute_fixed(
             "INSERT INTO plan (plan_id, title, cwd, owner_window, created_at, updated_at, \
-             review, ticket_workspace_id, ticket_number) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+             review, ticket_ref) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![
                 plan_id,
                 plan.title,
@@ -878,8 +839,7 @@ impl PlanStore {
                 now,
                 now,
                 review.map(review_to_column),
-                ticket_workspace_id,
-                permit.ticket().map(TicketLink::number)
+                plan.ticket_ref
             ],
         )
         .map_err(StoreError::from)?;
@@ -1024,12 +984,10 @@ impl PlanStore {
              review, \
              EXISTS (SELECT 1 FROM plan_task WHERE plan_task.plan_id = plan.plan_id \
              AND review_mark IS NOT NULL), \
-             ticket_workspace_id, ticket_number \
+             ticket_ref \
              FROM plan ORDER BY plan_id ASC",
         )?;
         let rows = stmt.query_map([], |row| {
-            let workspace_id: Option<i64> = row.get(6)?;
-            let number: Option<i64> = row.get(7)?;
             Ok(PlanSummary {
                 plan_id: row.get(0)?,
                 title: row.get(1)?,
@@ -1037,7 +995,7 @@ impl PlanStore {
                 task_count: row.get(3)?,
                 review: review_from_column(row.get::<_, Option<String>>(4)?.as_deref()),
                 unseen_changes: row.get(5)?,
-                ticket: workspace_id.zip(number.and_then(|n| u32::try_from(n).ok())),
+                ticket_ref: row.get(6)?,
             })
         })?;
         rows.collect::<rusqlite::Result<_>>()
@@ -1128,24 +1086,16 @@ impl PlanStore {
     }
 
     /// Deletes `permit`'s plan and every row it owns across the three child
-    /// tables, returning the ticket workspace the plan was linked to, if any.
+    /// tables.
     ///
     /// # Errors
     ///
     /// Any [`StoreError`] from the underlying transaction.
-    pub fn delete_plan(&mut self, permit: ChangePermit) -> Result<Option<i64>, StoreError> {
+    pub fn delete_plan(&mut self, permit: ChangePermit) -> Result<(), StoreError> {
         let plan_id = permit.plan_id();
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let ticket_workspace_id: Option<i64> = tx
-            .query_row_fixed(
-                "SELECT ticket_workspace_id FROM plan WHERE plan_id = ?1",
-                params![plan_id],
-                |row| row.get(0),
-            )
-            .optional()?
-            .flatten();
         tx.execute_fixed(
             "DELETE FROM plan_task_write WHERE plan_id = ?1",
             params![plan_id],
@@ -1157,7 +1107,7 @@ impl PlanStore {
         tx.execute_fixed("DELETE FROM plan_task WHERE plan_id = ?1", params![plan_id])?;
         tx.execute_fixed("DELETE FROM plan WHERE plan_id = ?1", params![plan_id])?;
         tx.commit()?;
-        Ok(ticket_workspace_id)
+        Ok(())
     }
 
     /// Sets (or, passing `None`, clears) `task_id`'s user override within

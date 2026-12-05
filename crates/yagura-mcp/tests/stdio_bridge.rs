@@ -83,6 +83,7 @@ fn request_ids(lines: &[Value]) -> BTreeSet<u64> {
 /// What a `daemon_restarted` answer must point the model to: the read paths
 /// that tell whether a call took effect, and the tool whose second effect is
 /// not harmless (`send_message`: look, then call again if it did not arrive).
+/// It must not name a tool the daemon no longer has.
 fn assert_restart_guidance(text: &str) {
     for tool in [
         "send_message",
@@ -91,12 +92,17 @@ fn assert_restart_guidance(text: &str) {
         "read_chat",
         "list_plans",
         "get_plan",
-        "list_tickets",
-        "get_ticket",
     ] {
         assert!(
             text.contains(tool),
             "the daemon_restarted answer must name {tool}; it reads: {text}"
+        );
+    }
+    for removed in ["list_tickets", "get_ticket"] {
+        assert!(
+            !text.contains(removed),
+            "the daemon_restarted answer must not name {removed}, a tool the daemon no longer \
+             has; it reads: {text}"
         );
     }
 }

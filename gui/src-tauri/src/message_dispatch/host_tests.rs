@@ -435,12 +435,11 @@ async fn a_superseded_error_ends_the_window_session_and_it_does_not_reconnect() 
 }
 
 /// The events the daemon's pushes become, as a WebView listens for them.
-const PUSH_EVENTS: [&str; 6] = [
+const PUSH_EVENTS: [&str; 5] = [
     EVENT_APPROVAL_REQUESTED,
     EVENT_STATUS,
     EVENT_CHAT_CHANGED,
     EVENT_PLAN_CHANGED,
-    EVENT_TICKET_CHANGED,
     EVENT_MODEL_CHOICES,
 ];
 
@@ -482,7 +481,6 @@ fn followed_by_pushes(answer: SentFrame) -> Vec<SentFrame> {
         DaemonMessage::PlanChanged {
             plan_id: "p1".to_owned(),
         },
-        DaemonMessage::TicketChanged { workspace_id: 1 },
         DaemonMessage::ModelChoices {
             request_id: 1,
             profile: "p".to_owned(),

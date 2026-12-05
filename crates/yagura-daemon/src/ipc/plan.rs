@@ -200,18 +200,14 @@ pub(super) async fn handle_create_plan(
     state: &super::ConnectionState,
     title: String,
     tasks: Vec<PlanTaskSpec>,
-    ticket: Option<u32>,
+    ticket_ref: Option<String>,
 ) {
     if !ledger.is_enabled() {
         outbound.reply(&unsupported_msg());
         return;
     }
 
-    let issued = match ticket {
-        Some(number) => plan_permit::issue_create_from_ticket(state.origin(), registry, number),
-        None => plan_permit::issue_create(state.origin(), registry),
-    };
-    let create_permit = match issued {
+    let create_permit = match plan_permit::issue_create(state.origin(), registry) {
         Ok(permit) => permit,
         Err(err) => {
             outbound.reply(&permit_error_msg(err));
@@ -229,6 +225,7 @@ pub(super) async fn handle_create_plan(
     let spec = plan::PlanSpec {
         title,
         tasks: tasks.into_iter().map(to_task_spec).collect(),
+        ticket_ref,
     };
     let validated = match validate_plan_blocking(spec, profile_ids, permits).await {
         Some(Ok(validated)) => validated,
@@ -263,20 +260,15 @@ pub(super) async fn handle_create_plan(
 
     match result {
         Ok(Ok(detail)) => {
-            let ticket_workspace_id = detail.ticket_workspace_id;
             let (roles, roles_warning) = split_roles_result(roles_result);
             let info = build_plan_info_from_detail(detail, roles.as_ref(), roles_warning);
             broker.notify_approvers(&DaemonPush::PlanChanged {
                 plan_id: info.plan_id.clone(),
             });
-            notify_ticket_plans_changed(broker, ticket_workspace_id);
             outbound.reply(&DaemonMessage::PlanDetail { plan: info });
         }
         Ok(Err(CreateOutcome::Create(PlanStoreError::ResourceExhausted(_)))) => {
             outbound.reply(&resource_exhausted_msg());
-        }
-        Ok(Err(CreateOutcome::Create(PlanStoreError::TicketNotFound))) => {
-            outbound.reply(&super::ticket::ticket_not_found_msg());
         }
         Ok(Err(CreateOutcome::Create(PlanStoreError::Store(store_err)))) => {
             tracing::warn!(error = %store_err, "plan create failed");
@@ -363,6 +355,7 @@ pub(super) async fn handle_update_plan(
     let spec = plan::PlanSpec {
         title: title.unwrap_or(existing_title),
         tasks: tasks.into_iter().map(to_task_spec).collect(),
+        ticket_ref: None,
     };
     let validated = match validate_plan_blocking(spec, profile_ids, permits).await {
         Some(Ok(validated)) => validated,
@@ -567,12 +560,7 @@ fn list_visible_plans(
                 task_count: u32::try_from(summary.task_count).unwrap_or(u32::MAX),
                 review: summary.review,
                 unseen_changes: summary.unseen_changes,
-                ticket_ref: summary.ticket.map(|(workspace_id, number)| {
-                    yagura_protocol::PlanTicketRef {
-                        workspace_id,
-                        number,
-                    }
-                }),
+                ticket_ref: summary.ticket_ref,
             });
         }
     }
@@ -662,14 +650,6 @@ pub(super) async fn record_task_notice(
     }
 }
 
-/// A ticket's summary and detail list the plans made from it, so creating or
-/// deleting such a plan changes that ticket's workspace too.
-fn notify_ticket_plans_changed(broker: &ApprovalBroker, ticket_workspace_id: Option<i64>) {
-    if let Some(workspace_id) = ticket_workspace_id {
-        broker.notify_approvers(&DaemonPush::TicketChanged { workspace_id });
-    }
-}
-
 pub(super) async fn handle_delete_plan(
     ledger: &PlanRuntime,
     registry: &Arc<WindowRegistry>,
@@ -703,7 +683,7 @@ pub(super) async fn handle_delete_plan(
     let origin = state.origin().clone();
     let registry = Arc::clone(registry);
     let result = ledger
-        .with_store(move |store| -> Result<Option<i64>, ChangeOutcome> {
+        .with_store(move |store| -> Result<(), ChangeOutcome> {
             let permit =
                 plan_permit::issue_change(&origin, ChangeKind::DeletePlan, guard, store, &registry)
                     .map_err(ChangeOutcome::Permit)?;
@@ -712,19 +692,18 @@ pub(super) async fn handle_delete_plan(
                 .into_iter()
                 .map(|(_, window_id)| window_id)
                 .collect();
-            let deleted = store.delete_plan(permit).map_err(ChangeOutcome::Write)?;
+            store.delete_plan(permit).map_err(ChangeOutcome::Write)?;
             registry.change_task_reports(&unbound, ReportChange::Unbound);
-            Ok(deleted)
+            Ok(())
         })
         .await;
 
     match result {
-        Ok(Ok(ticket_workspace_id)) => {
+        Ok(Ok(())) => {
             ledger.locks().remove(&plan_id);
             broker.notify_approvers(&DaemonPush::PlanChanged {
                 plan_id: plan_id.clone(),
             });
-            notify_ticket_plans_changed(broker, ticket_workspace_id);
             outbound.reply(&DaemonMessage::PlanDeleted { plan_id });
         }
         Ok(Err(ChangeOutcome::Permit(PermitError::PlanNotFound))) => {
@@ -1595,7 +1574,7 @@ fn build_plan_info_from_detail(
         roles_warning,
         review: detail.review,
         version: detail.version,
-        ticket: detail.ticket,
+        ticket_ref: detail.ticket_ref,
     }
 }
 
@@ -1638,16 +1617,16 @@ fn invalid_argument_msg(errors: &[plan::PlanError]) -> DaemonMessage {
     }
 }
 
-/// `title` when any violation is [`plan::PlanError::InvalidTitle`], `tasks`
-/// for every other violation.
+/// The first argument, in `create_plan`'s order (`title`, `tasks`,
+/// `ticket_ref`), that any violation belongs to.
 fn plan_error_argument(errors: &[plan::PlanError]) -> &'static str {
-    if errors
-        .iter()
-        .any(|err| matches!(err, plan::PlanError::InvalidTitle))
-    {
+    let any = |wanted: fn(&plan::PlanError) -> bool| errors.iter().any(wanted);
+    if any(|err| matches!(err, plan::PlanError::InvalidTitle)) {
         "title"
-    } else {
+    } else if any(|err| !matches!(err, plan::PlanError::InvalidTicketRef)) {
         "tasks"
+    } else {
+        "ticket_ref"
     }
 }
 

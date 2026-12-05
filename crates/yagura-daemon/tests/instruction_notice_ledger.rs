@@ -89,6 +89,7 @@ fn two_task_plan_with_instructions() -> ValidatedPlan {
             task_spec("t1", Some("investigate the failing gate")),
             task_spec("t2", Some("summarize the change")),
         ],
+        ticket_ref: None,
     };
     validate_plan(&spec, |_| true).expect("a two-task plan with no cycles must validate")
 }
@@ -103,6 +104,7 @@ fn task_plan_one_with_and_one_without_instruction() -> ValidatedPlan {
             task_spec("t1", Some("investigate the failing gate")),
             task_spec("t2", None),
         ],
+        ticket_ref: None,
     };
     validate_plan(&spec, |_| true).expect("a two-task plan with no cycles must validate")
 }
@@ -380,6 +382,7 @@ async fn replacing_tasks_carries_over_a_survivors_instruction_notice_state_when_
             task_spec("t1", Some("investigate the failing gate, retitled")),
             task_spec("t3", Some("a brand new task with its own instruction")),
         ],
+        ticket_ref: None,
     };
     let replacement =
         validate_plan(&replacement_spec, |_| true).expect("the replacement plan must validate");
@@ -454,6 +457,7 @@ async fn replacing_tasks_clears_a_survivors_instruction_notice_state_when_the_in
             task_spec("t1", None),
             task_spec("t2", Some("summarize the change")),
         ],
+        ticket_ref: None,
     };
     let replacement =
         validate_plan(&replacement_spec, |_| true).expect("the replacement plan must validate");

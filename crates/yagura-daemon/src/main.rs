@@ -42,7 +42,7 @@ use yagura_daemon::detector::definition::bundled_definition_names;
 use yagura_daemon::detector::layers::DetectionLayers;
 use yagura_daemon::holder_host::{HolderPlace, holder_file_name};
 use yagura_daemon::inbox::{PointerValue, is_session_id, values_at_pointers};
-use yagura_daemon::ipc::{chat, plan, ticket};
+use yagura_daemon::ipc::{chat, plan};
 use yagura_daemon::palette_store::PaletteStore;
 use yagura_daemon::profile::ProfileOs;
 use yagura_daemon::profile_hook_events::HookOrigin;
@@ -205,7 +205,6 @@ async fn async_main(
         profiles_dir_arg,
         approver_exe_arg,
         roles_arg,
-        tickets_arg,
     ) = match command {
         CliCommand::Shutdown => {
             let endpoint = client_endpoint(&ipc, &namespace)?;
@@ -231,7 +230,7 @@ async fn async_main(
             anyhow::bail!("--print-answer is not run as one of the daemon's commands")
         }
         // `--detection` / `--detection-dir` / `--playbook` /
-        // `--profiles-dir` / `--approver-exe` / `--roles` / `--tickets`
+        // `--profiles-dir` / `--approver-exe` / `--roles`
         // configure the daemon this process is about to start, and are
         // meaningless for the client-side commands above.
         CliCommand::Run {
@@ -241,7 +240,6 @@ async fn async_main(
             profiles_dir_arg,
             approver_exe_arg,
             roles_arg,
-            tickets_arg,
         } => (
             detection_name,
             detection_dir_arg,
@@ -249,7 +247,6 @@ async fn async_main(
             profiles_dir_arg,
             approver_exe_arg,
             roles_arg,
-            tickets_arg,
         ),
     };
 
@@ -439,22 +436,12 @@ async fn async_main(
     let roles_path = cli::resolve_roles_path(
         roles_arg,
         std::env::var_os("YAGURA_ROLES"),
-        config_base.clone(),
+        config_base,
         &namespace,
     );
     match roles_path.as_deref() {
         Some(path) => tracing::info!("resolved roles path: {}", path.display()),
         None => tracing::info!("no roles path resolved"),
-    }
-    let tickets_path = cli::resolve_tickets_path(
-        tickets_arg,
-        std::env::var_os("YAGURA_TICKETS"),
-        config_base,
-        &namespace,
-    );
-    match tickets_path.as_deref() {
-        Some(path) => tracing::info!("resolved tickets path: {}", path.display()),
-        None => tracing::info!("no tickets path resolved"),
     }
 
     // One home directory serves both the default window cwd and
@@ -505,7 +492,6 @@ async fn async_main(
         profiles_dir,
         bundled_profiles,
         roles_path,
-        tickets_path,
         program_lookup,
         child_base_env,
         default_window_cwd,
@@ -695,17 +681,6 @@ async fn async_main(
         .context("plan ledger initialization panicked")?,
     );
 
-    // The ticket board shares the plan ledger's database file; opened on a
-    // blocking thread for the same reason.
-    let tickets = Arc::new(
-        tokio::task::spawn_blocking({
-            let config = config.clone();
-            move || ticket::TicketRuntime::from_config(&config)
-        })
-        .await
-        .context("ticket board initialization panicked")?,
-    );
-
     // Read before any window can be opened, so the first one already answers
     // with what the GUI last sent.
     let palette_store = tokio::task::spawn_blocking({
@@ -718,7 +693,6 @@ async fn async_main(
 
     let mut server = IpcServer::new_with_chat(registry, endpoint, config, chat)
         .with_ledger(ledger)
-        .with_tickets(tickets)
         .with_accepting(accepting);
     if let Some(palette_store) = palette_store {
         server = server.with_palette_store(palette_store);

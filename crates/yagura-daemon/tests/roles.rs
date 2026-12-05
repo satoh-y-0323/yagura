@@ -479,7 +479,7 @@ fn assignment_for_handles_a_row_without_model_or_effort() {
 // the size of the file read
 // ---------------------------------------------------------------------
 
-/// The most bytes a `roles.toml` may hold, the same as `tickets.toml`.
+/// The most bytes a `roles.toml` may hold.
 const ROLES_MAX_BYTES: usize = 64 * 1024;
 
 /// [`valid_toml`] padded with a trailing comment to exactly `total` bytes.
