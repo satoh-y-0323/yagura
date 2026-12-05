@@ -2769,7 +2769,14 @@ impl SettingsEdit {
                 ),
                 EditChange::RemoveEntries => {
                     let keys = spec.removal_keys(target, context.os, context.remove_shared);
-                    format!("removed its entries {} from {file}", keys.join(", "))
+                    if keys.is_empty() {
+                        format!(
+                            "left the shared entries {} in {file}, since another instance may still use them",
+                            spec.label(target, context.os)
+                        )
+                    } else {
+                        format!("removed its entries {} from {file}", keys.join(", "))
+                    }
                 }
             },
         }

@@ -2175,6 +2175,18 @@ async fn two_instances_keep_the_shared_entries_until_the_last_one_is_removed() {
             .pointer("/hooks")
             .is_some()
     );
+    let kept = format!(
+        "left the shared entries /hooks in {MANAGED_HOOKS_FILE}, since another instance may still use them"
+    );
+    assert!(
+        removed.steps.iter().any(|step| step.output == kept),
+        "the kept file is named as kept, not as a removal of nothing: {:?}",
+        removed
+            .steps
+            .iter()
+            .map(|step| &step.output)
+            .collect::<Vec<_>>()
+    );
 
     let (_, removed) = run_and_collect(
         &mut dev_approver,
