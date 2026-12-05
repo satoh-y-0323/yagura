@@ -14,8 +14,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use common::{
-    Harness, approver_base_config, mcp_cli_stub_profile_with_table, read_response,
-    register_approver, registration_cwd_in, send, unique_temp_dir, write_profile,
+    Harness, approver_base_config, mcp_cli_stub_profile_with_table, mcp_cli_stub_toml_literal,
+    read_response, register_approver, registration_cwd_in, send, unique_temp_dir, write_profile,
 };
 use serde_json::{Value, json};
 use yagura_daemon::DaemonConfig;
@@ -32,6 +32,12 @@ const DEV_HOOKS_FILE: &str = ".neutral/hooks/yagura-dev.json";
 /// The bridge entry lives in a shared settings file under an instance's own
 /// key; the hooks live in a file of their own whose name carries `{server}`.
 fn table_with_hooks_file(hooks_file: &str) -> String {
+    hooks_table(hooks_file, "")
+}
+
+/// [`table_with_hooks_file`] with `element_keys` (extra lines of the hooks
+/// element, such as `owned_file = true`) written under its `file`.
+fn hooks_table(hooks_file: &str, element_keys: &str) -> String {
     format!(
         "[mcp_registration.status]\n\
          file = \"{SETTINGS_FILE}\"\n\
@@ -45,6 +51,7 @@ fn table_with_hooks_file(hooks_file: &str) -> String {
          \n\
          [[mcp_registration.json_entry]]\n\
          file = \"{hooks_file}\"\n\
+         {element_keys}\n\
          [mcp_registration.json_entry.entries]\n\
          \"/hooks\" = {{ Stop = [{{ type = \"command\", command = \"run-hook\" }}] }}\n"
     )
@@ -324,6 +331,35 @@ async fn a_file_with_a_placeholder_other_than_server_is_not_accepted() {
         "bridge",
         &table_with_hooks_file(".neutral/hooks/{bridge}.json"),
     );
+    let hooks = table_with_hooks_file(".neutral/hooks/{server}.json");
+    layout.write_row(
+        "owned",
+        &hooks_table(".neutral/hooks/{server}.json", "owned_file = true"),
+    );
+    layout.write_row(
+        "action-host-paths",
+        &format!(
+            "{}{hooks}",
+            host_paths_tools(READ_TAIL, REPLACE_WITH_ACTION)
+        ),
+    );
+    layout.write_row(
+        "action-files",
+        &format!("{}{hooks}", registration_files_tools(REPLACE_WITH_ACTION)),
+    );
+    layout.write_row("claimed", &claimed_table(""));
+    layout.write_row("claimed-owned", &claimed_table("owned_file = true"));
+    layout.write_row(
+        "owned-shared-file",
+        &hooks_table(".neutral/hooks/shared.json", "owned_file = true"),
+    );
+    layout.write_row(
+        "action-in-read",
+        &format!(
+            "{}{hooks}",
+            host_paths_tools(READ_WITH_ACTION, REPLACE_TAIL)
+        ),
+    );
     let h = Harness::start("mcpreg-server-file-reject", layout.config(None)).await;
     let mut approver = approver_connection(&h).await;
 
@@ -339,4 +375,61 @@ async fn a_file_with_a_placeholder_other_than_server_is_not_accepted() {
         !ids.contains(&"daemon") && !ids.contains(&"bridge"),
         "only {{server}} may stand in a file name: {ids:?}"
     );
+    assert!(
+        ids.contains(&"claimed"),
+        "a claim alone is accepted, so a claim row missing below is owned_file's doing: {ids:?}"
+    );
+    let missing: Vec<&str> = ["owned", "action-host-paths", "action-files"]
+        .into_iter()
+        .filter(|id| !ids.contains(id))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "accepted rows missing: {missing:?} of {ids:?}"
+    );
+    for refused in ["claimed-owned", "owned-shared-file", "action-in-read"] {
+        assert!(!ids.contains(&refused), "{refused} is refused: {ids:?}");
+    }
+}
+
+const READ_TAIL: &str = r#""file-read", "{file}""#;
+const READ_WITH_ACTION: &str = r#""file-read", "{action}", "{file}""#;
+const REPLACE_TAIL: &str = r#""file-replace", "{file}""#;
+const REPLACE_WITH_ACTION: &str = r#""file-replace", "{action}", "{file}""#;
+
+/// File tools as the `[host_paths]` table spells them (with the `convert` it
+/// needs) and as the `[mcp_registration.files]` table does; each tail is the
+/// TOML argv after the stub.
+fn host_paths_tools(read_tail: &str, replace_tail: &str) -> String {
+    let stub = mcp_cli_stub_toml_literal();
+    format!(
+        "[host_paths]\nconvert = [{stub}, \"{{path}}\"]\n\
+         read = [{stub}, {read_tail}]\nreplace = [{stub}, {replace_tail}]\n\n"
+    )
+}
+
+fn registration_files_tools(replace_tail: &str) -> String {
+    let stub = mcp_cli_stub_toml_literal();
+    format!(
+        "[mcp_registration.files]\nread = [{stub}, {READ_TAIL}]\n\
+         replace = [{stub}, {replace_tail}]\n\n"
+    )
+}
+
+/// A shared settings file with a claimed entry, valid without `owned_file`.
+fn claimed_table(element_keys: &str) -> String {
+    format!(
+        "[mcp_registration.status]\n\
+         file = \"{SETTINGS_FILE}\"\n\
+         format = \"json\"\n\
+         command = \"/mcpServers/{{server}}/command\"\n\
+         \n\
+         [[mcp_registration.json_entry]]\n\
+         file = \"{SETTINGS_FILE}\"\n\
+         claim = \"/flag\"\n\
+         {element_keys}\n\
+         [mcp_registration.json_entry.entries]\n\
+         \"/mcpServers/{{server}}\" = {{ command = \"{{bridge}}\", args = [\"--for-instance\", \"{{server}}\"], env = \"{{env_refs}}\" }}\n\
+         \"/flag\" = true\n"
+    )
 }

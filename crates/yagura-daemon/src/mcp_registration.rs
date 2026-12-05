@@ -415,6 +415,7 @@ pub struct JsonFileSpec {
     entries: Vec<(String, JsonValue)>,
     by_os: EntriesByOs,
     claim: Option<Claim>,
+    owned_file: bool,
 }
 
 impl JsonFileSpec {
@@ -435,6 +436,13 @@ impl JsonFileSpec {
     #[must_use]
     pub fn claim(&self) -> Option<&Claim> {
         self.claim.as_ref()
+    }
+
+    /// Whether the registration owns the whole file: it is per-instance and
+    /// holds nothing but this registration, so removal may delete it.
+    #[must_use]
+    pub fn owned_file(&self) -> bool {
+        self.owned_file
     }
 
     /// Every entry written on `os`: the `entries` first, then the chosen
@@ -1865,6 +1873,8 @@ struct RawJsonEntry {
     by_os: Option<RawByOs>,
     #[serde(default)]
     claim: Option<String>,
+    #[serde(default)]
+    owned_file: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -2255,6 +2265,11 @@ fn build_json_file(raw: RawJsonEntry) -> Result<JsonFileSpec, McpRegistrationErr
     {
         return Err(invalid());
     }
+    // Deleting a file only makes sense for one that belongs to one instance
+    // and is not shared through a claim.
+    if raw.owned_file && (raw.claim.is_some() || !raw.file.contains(SERVER_PLACEHOLDER)) {
+        return Err(invalid());
+    }
     let entries = build_json_entries(raw.entries)?;
     let by_os = match raw.by_os {
         Some(by_os) => EntriesByOs {
@@ -2311,6 +2326,7 @@ fn build_json_file(raw: RawJsonEntry) -> Result<JsonFileSpec, McpRegistrationErr
         entries,
         by_os,
         claim,
+        owned_file: raw.owned_file,
     })
 }
 

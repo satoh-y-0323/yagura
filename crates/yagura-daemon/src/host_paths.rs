@@ -18,6 +18,9 @@ const PATH_PLACEHOLDER: &str = "{path}";
 /// The placeholder a file tool's argv may spell: the settings file's path,
 /// relative to the CLI environment's home directory.
 const FILE_PLACEHOLDER: &str = "{file}";
+/// The placeholder only a `replace` argv may spell: the operation the tool is
+/// asked to perform.
+const ACTION_PLACEHOLDER: &str = "{action}";
 
 /// A validated `[host_paths]` table.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -76,18 +79,22 @@ pub struct FileTools {
 
 impl FileTools {
     /// Validates the three keys both `[host_paths]` and
-    /// `[mcp_registration.files]` spell: `read` and `replace` may name only
-    /// `{file}`.
+    /// `[mcp_registration.files]` spell: `read` may name only `{file}`;
+    /// `replace` may name `{file}` and `{action}`.
     pub(crate) fn new(
         read: Vec<String>,
         replace: Option<Vec<String>>,
         absent_exit: Option<i32>,
     ) -> Result<Self, HostPathsError> {
-        let names_other = |argv: &[String]| {
+        let names_other = |argv: &[String], allowed: &[&str]| {
             argv.iter()
-                .any(|arg| profile::contains_placeholder_outside(arg, &[FILE_PLACEHOLDER]))
+                .any(|arg| profile::contains_placeholder_outside(arg, allowed))
         };
-        if names_other(&read) || replace.as_deref().is_some_and(names_other) {
+        if names_other(&read, &[FILE_PLACEHOLDER])
+            || replace
+                .as_deref()
+                .is_some_and(|argv| names_other(argv, &[FILE_PLACEHOLDER, ACTION_PLACEHOLDER]))
+        {
             return Err(HostPathsError::UnknownFilePlaceholder);
         }
         Ok(Self {
@@ -138,8 +145,8 @@ pub enum HostPathsError {
     /// An element of `convert` spells a placeholder other than `{path}`.
     #[error("`convert` names an unknown placeholder")]
     UnknownPlaceholder,
-    /// An element of `read` or `replace` spells a placeholder other than
-    /// `{file}`.
+    /// An element of `read` spells a placeholder other than `{file}`, or an
+    /// element of `replace` one other than `{file}` and `{action}`.
     #[error("a file tool names an unknown placeholder")]
     UnknownFilePlaceholder,
     /// `replace` or `absent_exit` is declared without the `read` tool.
