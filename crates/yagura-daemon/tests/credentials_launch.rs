@@ -15,6 +15,7 @@
 
 use crate::common;
 use crate::common::bins::{self, argv_probe_path, env_probe_path};
+use crate::common::open_request::OpenRequest;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -114,14 +115,12 @@ async fn open_reply_on(
 ) -> DaemonMessage {
     send(
         client,
-        &ClientMessage::OpenWindowFromProfile {
-            profile: profile.to_string(),
-            cwd: None,
+        &OpenRequest {
             name: name.map(str::to_string),
-            model: None,
-            effort: None,
             on_name_taken,
-        },
+            ..OpenRequest::profile(profile)
+        }
+        .message(),
     )
     .await;
     read_response(client).await

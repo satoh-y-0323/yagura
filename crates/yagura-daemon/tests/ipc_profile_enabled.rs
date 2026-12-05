@@ -14,6 +14,7 @@
 
 use crate::common;
 use crate::common::bins::{self, echo_child_path};
+use crate::common::open_request::OpenRequest;
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -111,18 +112,7 @@ async fn call_list_profiles(client: &mut Connection) -> Vec<ProfileInfo> {
 }
 
 async fn call_open_window_from_profile(client: &mut Connection, profile: &str) -> DaemonMessage {
-    send(
-        client,
-        &ClientMessage::OpenWindowFromProfile {
-            profile: profile.to_string(),
-            cwd: None,
-            name: None,
-            model: None,
-            effort: None,
-            on_name_taken: Default::default(),
-        },
-    )
-    .await;
+    send(client, &OpenRequest::profile(profile).message()).await;
     read_response(client).await
 }
 

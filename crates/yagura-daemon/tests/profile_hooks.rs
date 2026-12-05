@@ -11,6 +11,7 @@
 //! decoded.
 
 use crate::common;
+use crate::common::open_request::OpenRequest;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -500,18 +501,7 @@ async fn the_shipped_claude_code_hooks_table_is_written_out_when_a_window_opens(
     )
     .await;
     let mut client = h.connect().await;
-    send(
-        &mut client,
-        &ClientMessage::OpenWindowFromProfile {
-            profile: "hook-child".to_string(),
-            cwd: None,
-            name: None,
-            model: None,
-            effort: None,
-            on_name_taken: Default::default(),
-        },
-    )
-    .await;
+    send(&mut client, &OpenRequest::profile("hook-child").message()).await;
     match read_response(&mut client).await {
         DaemonMessage::WindowOpened { .. } => {}
         other => panic!("expected window_opened, got {other:?}"),
@@ -657,18 +647,7 @@ async fn open_hook_child_window(
     };
     let h = Harness::start(label, config).await;
     let mut client = h.connect().await;
-    send(
-        &mut client,
-        &ClientMessage::OpenWindowFromProfile {
-            profile: "hook-child".to_string(),
-            cwd: None,
-            name: None,
-            model: None,
-            effort: None,
-            on_name_taken: Default::default(),
-        },
-    )
-    .await;
+    send(&mut client, &OpenRequest::profile("hook-child").message()).await;
     match read_response(&mut client).await {
         DaemonMessage::WindowOpened { .. } => {}
         other => panic!("expected window_opened, got {other:?}"),

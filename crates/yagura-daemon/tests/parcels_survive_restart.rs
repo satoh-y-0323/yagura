@@ -14,6 +14,7 @@
 
 use crate::common;
 use crate::common::bins::window_client_command;
+use crate::common::open_request::OpenRequest;
 use crate::relay_session::WindowRelay;
 
 use std::path::{Path, PathBuf};
@@ -512,14 +513,7 @@ async fn report_to_opener(
         log,
         &parent,
         &as_parent,
-        &ClientMessage::OpenWindowFromProfile {
-            profile: PROFILE.to_owned(),
-            cwd: None,
-            name: None,
-            model: None,
-            effort: None,
-            on_name_taken: Default::default(),
-        },
+        &OpenRequest::profile(PROFILE).message(),
     )
     .await
     {

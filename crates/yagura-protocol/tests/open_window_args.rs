@@ -143,7 +143,7 @@ fn validate_argv_elements_rejects_a_nul_byte_at_any_position() {
 #[test]
 fn validate_open_window_exclusivity_accepts_profile_only() {
     assert_eq!(
-        validate_open_window_exclusivity(false, Some("claude-code"), None, None, false),
+        validate_open_window_exclusivity(false, Some("claude-code"), None, None, None, false),
         Ok(())
     );
 }
@@ -151,7 +151,7 @@ fn validate_open_window_exclusivity_accepts_profile_only() {
 #[test]
 fn validate_open_window_exclusivity_accepts_command_only() {
     assert_eq!(
-        validate_open_window_exclusivity(true, None, None, None, false),
+        validate_open_window_exclusivity(true, None, None, None, None, false),
         Ok(())
     );
 }
@@ -159,7 +159,7 @@ fn validate_open_window_exclusivity_accepts_command_only() {
 #[test]
 fn validate_open_window_exclusivity_rejects_both_command_and_profile() {
     assert_eq!(
-        validate_open_window_exclusivity(true, Some("claude-code"), None, None, false),
+        validate_open_window_exclusivity(true, Some("claude-code"), None, None, None, false),
         Err(OpenWindowExclusivityError::BothProvided)
     );
 }
@@ -167,7 +167,7 @@ fn validate_open_window_exclusivity_rejects_both_command_and_profile() {
 #[test]
 fn validate_open_window_exclusivity_rejects_neither_command_nor_profile() {
     assert_eq!(
-        validate_open_window_exclusivity(false, None, None, None, false),
+        validate_open_window_exclusivity(false, None, None, None, None, false),
         Err(OpenWindowExclusivityError::NeitherProvided)
     );
 }
@@ -175,7 +175,7 @@ fn validate_open_window_exclusivity_rejects_neither_command_nor_profile() {
 #[test]
 fn validate_open_window_exclusivity_rejects_an_empty_profile_string() {
     assert_eq!(
-        validate_open_window_exclusivity(false, Some(""), None, None, false),
+        validate_open_window_exclusivity(false, Some(""), None, None, None, false),
         Err(OpenWindowExclusivityError::EmptyProfile)
     );
 }
@@ -187,7 +187,7 @@ fn validate_open_window_exclusivity_rejects_an_empty_profile_string_even_alongsi
     // (mirrors yagura-mcp's existing
     // open_window_rejects_an_empty_profile_string_even_alongside_a_command).
     assert_eq!(
-        validate_open_window_exclusivity(true, Some(""), None, None, false),
+        validate_open_window_exclusivity(true, Some(""), None, None, None, false),
         Err(OpenWindowExclusivityError::EmptyProfile)
     );
 }
@@ -198,6 +198,7 @@ fn validate_open_window_exclusivity_rejects_a_detection_override_combined_with_a
         validate_open_window_exclusivity(
             false,
             Some("claude-code"),
+            None,
             Some("codex-cli"),
             None,
             false
@@ -213,6 +214,7 @@ fn validate_open_window_exclusivity_rejects_a_vendor_override_combined_with_a_pr
             false,
             Some("claude-code"),
             None,
+            None,
             Some("anthropic"),
             false
         ),
@@ -225,7 +227,14 @@ fn validate_open_window_exclusivity_allows_detection_and_vendor_without_a_profil
     // `detection` / `vendor` only conflict *with a profile*; a plain command
     // launch may carry either.
     assert_eq!(
-        validate_open_window_exclusivity(true, None, Some("codex-cli"), Some("anthropic"), false),
+        validate_open_window_exclusivity(
+            true,
+            None,
+            None,
+            Some("codex-cli"),
+            Some("anthropic"),
+            false
+        ),
         Ok(())
     );
 }

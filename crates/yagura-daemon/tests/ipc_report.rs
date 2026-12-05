@@ -9,6 +9,7 @@
 
 use crate::common;
 use crate::common::bins::{echo_child_command, ready_child_profile_source};
+use crate::common::open_request::OpenRequest;
 
 use std::path::{Path, PathBuf};
 
@@ -576,18 +577,7 @@ async fn a_window_opened_from_a_profile_by_an_identified_connection_becomes_its_
     let mut a = h.connect().await;
     identify(&mut a, &window_a).await;
 
-    send(
-        &mut a,
-        &ClientMessage::OpenWindowFromProfile {
-            profile: "report-profile".to_string(),
-            cwd: None,
-            name: None,
-            model: None,
-            effort: None,
-            on_name_taken: Default::default(),
-        },
-    )
-    .await;
+    send(&mut a, &OpenRequest::profile("report-profile").message()).await;
     let window_b = match read_response(&mut a).await {
         DaemonMessage::WindowOpened { window_id, .. } => window_id,
         other => panic!("expected window_opened, got {other:?}"),

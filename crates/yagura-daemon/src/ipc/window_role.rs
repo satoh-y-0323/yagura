@@ -62,6 +62,7 @@ impl IpcServer {
             RoleQuery::Named(name) => Selection::Named(name.to_string()),
             RoleQuery::Window(entry) => match window_role_origin(entry) {
                 None => return Ok(None),
+                Some(RoleOrigin::Chosen(name)) => Selection::Named(name),
                 Some(RoleOrigin::Task(origin)) => {
                     let read = self
                         .ledger

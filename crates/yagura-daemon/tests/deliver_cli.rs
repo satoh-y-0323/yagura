@@ -18,6 +18,7 @@ use crate::common::bins;
 use crate::common::door_relay::{
     Printed, SpawnedRelay, claim_endpoint, relay_spawned_door, unique_instance,
 };
+use crate::common::open_request::OpenRequest;
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -660,18 +661,7 @@ impl Setup {
     /// is allowed.
     async fn profile_window(&self) -> String {
         let mut client = self.h.connect().await;
-        common::send(
-            &mut client,
-            &yagura_protocol::ClientMessage::OpenWindowFromProfile {
-                profile: PROFILE_ID.to_string(),
-                cwd: None,
-                name: None,
-                model: None,
-                effort: None,
-                on_name_taken: Default::default(),
-            },
-        )
-        .await;
+        common::send(&mut client, &OpenRequest::profile(PROFILE_ID).message()).await;
         let id = match common::read_response(&mut client).await {
             yagura_protocol::DaemonMessage::WindowOpened { window_id, .. } => window_id,
             other => panic!("expected window_opened, got {other:?}"),

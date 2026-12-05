@@ -12,6 +12,7 @@
 //! end to end with their launch command swapped for the `mcp_cli_stub` fixture.
 
 use crate::common;
+use crate::common::open_request::OpenRequest;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -1478,18 +1479,7 @@ async fn grok_window_keeps_hooks(
     scene: &GrokScene,
     client: &mut yagura_test_support::ipc::Connection,
 ) -> bool {
-    send(
-        client,
-        &ClientMessage::OpenWindowFromProfile {
-            profile: GROK_PLACED_ID.to_string(),
-            cwd: None,
-            name: None,
-            model: None,
-            effort: None,
-            on_name_taken: Default::default(),
-        },
-    )
-    .await;
+    send(client, &OpenRequest::profile(GROK_PLACED_ID).message()).await;
     let window_id = match read_response(client).await {
         DaemonMessage::WindowOpened { window_id, .. } => window_id,
         other => panic!("expected window_opened, got {other:?}"),

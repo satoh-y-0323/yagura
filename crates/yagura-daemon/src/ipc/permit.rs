@@ -345,24 +345,28 @@ impl OpenDescription {
     /// boundaries would otherwise be unclear.
     pub(super) fn for_command(argv: &[String], cwd: Option<&str>) -> Self {
         let argv: Vec<String> = argv.iter().map(|arg| quote_argument(arg)).collect();
-        Self::from_lines(format!("command: {}", argv.join(" ")), cwd, None)
+        Self::from_lines(vec![format!("command: {}", argv.join(" "))], cwd, None)
     }
 
-    /// A window launched from the launch profile `profile`.
+    /// A window launched from the launch profile `profile`, with the prompt
+    /// of `role` when the request named one.
     pub(super) fn for_profile(
         profile: &str,
+        role: Option<&str>,
         cwd: Option<&str>,
         purpose: Option<OpenPurpose<'_>>,
     ) -> Self {
-        Self::from_lines(
-            format!("profile: {}", escape_control(profile)),
-            cwd,
-            purpose,
-        )
+        let mut subject = vec![format!("profile: {}", escape_control(profile))];
+        subject.extend(role.map(|role| format!("role: {}", escape_control(role))));
+        Self::from_lines(subject, cwd, purpose)
     }
 
-    fn from_lines(subject: String, cwd: Option<&str>, purpose: Option<OpenPurpose<'_>>) -> Self {
-        let mut lines = vec![subject];
+    fn from_lines(
+        subject: Vec<String>,
+        cwd: Option<&str>,
+        purpose: Option<OpenPurpose<'_>>,
+    ) -> Self {
+        let mut lines = subject;
         if let Some(cwd) = cwd {
             lines.push(format!("cwd: {}", escape_control(cwd)));
         }

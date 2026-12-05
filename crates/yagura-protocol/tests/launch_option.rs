@@ -195,7 +195,7 @@ fn the_launch_option_value_byte_limit_matches_the_window_name_byte_limit() {
 #[test]
 fn open_window_refuses_a_launch_option_without_a_profile() {
     assert_eq!(
-        validate_open_window_exclusivity(true, None, None, None, true),
+        validate_open_window_exclusivity(true, None, None, None, None, true),
         Err(OpenWindowExclusivityError::LaunchOptionWithoutProfile),
         "an explicit command carries no profile to map the value through, so \
          the request is refused rather than silently launched without it"
@@ -205,11 +205,11 @@ fn open_window_refuses_a_launch_option_without_a_profile() {
 #[test]
 fn open_window_accepts_a_launch_option_alongside_a_profile() {
     assert_eq!(
-        validate_open_window_exclusivity(false, Some("alpha"), None, None, true),
+        validate_open_window_exclusivity(false, Some("alpha"), None, None, None, true),
         Ok(())
     );
     assert_eq!(
-        validate_open_window_exclusivity(false, Some("alpha"), None, None, false),
+        validate_open_window_exclusivity(false, Some("alpha"), None, None, None, false),
         Ok(()),
         "a profile form without a launch option is unchanged by the new question"
     );
@@ -218,7 +218,7 @@ fn open_window_accepts_a_launch_option_alongside_a_profile() {
 #[test]
 fn open_window_reports_neither_provided_before_a_launch_option_without_a_profile() {
     assert_eq!(
-        validate_open_window_exclusivity(false, None, None, None, true),
+        validate_open_window_exclusivity(false, None, None, None, None, true),
         Err(OpenWindowExclusivityError::NeitherProvided),
         "a request naming nothing to launch is answered by the older, more \
          basic complaint first"
@@ -228,20 +228,102 @@ fn open_window_reports_neither_provided_before_a_launch_option_without_a_profile
 #[test]
 fn open_window_keeps_its_existing_order_when_a_launch_option_is_present() {
     assert_eq!(
-        validate_open_window_exclusivity(false, Some(""), None, None, true),
+        validate_open_window_exclusivity(false, Some(""), None, None, None, true),
         Err(OpenWindowExclusivityError::EmptyProfile)
     );
     assert_eq!(
-        validate_open_window_exclusivity(true, Some("alpha"), None, None, true),
+        validate_open_window_exclusivity(true, Some("alpha"), None, None, None, true),
         Err(OpenWindowExclusivityError::BothProvided)
     );
     assert_eq!(
-        validate_open_window_exclusivity(false, Some("alpha"), Some("beta"), None, true),
+        validate_open_window_exclusivity(false, Some("alpha"), None, Some("beta"), None, true),
         Err(OpenWindowExclusivityError::DetectionWithProfile)
     );
     assert_eq!(
-        validate_open_window_exclusivity(false, Some("alpha"), None, Some("gamma"), true),
+        validate_open_window_exclusivity(false, Some("alpha"), None, None, Some("gamma"), true),
         Err(OpenWindowExclusivityError::VendorWithProfile)
+    );
+}
+
+#[test]
+fn open_window_accepts_a_role_alone_or_with_a_profile_and_a_launch_option() {
+    assert_eq!(
+        validate_open_window_exclusivity(false, None, Some("reviewer"), None, None, false),
+        Ok(())
+    );
+    assert_eq!(
+        validate_open_window_exclusivity(false, Some("alpha"), Some("reviewer"), None, None, false),
+        Ok(())
+    );
+    assert_eq!(
+        validate_open_window_exclusivity(false, Some("alpha"), Some("reviewer"), None, None, true),
+        Ok(()),
+        "a profile alongside the role carries the launch option"
+    );
+}
+
+#[test]
+fn open_window_refuses_a_launch_option_alongside_only_a_role() {
+    assert_eq!(
+        validate_open_window_exclusivity(false, None, Some("reviewer"), None, None, true),
+        Err(OpenWindowExclusivityError::LaunchOptionWithoutProfile),
+        "the role's row supplies a whole profile, model and effort set; a lone model          or effort is never mixed into it"
+    );
+}
+
+#[test]
+fn open_window_refuses_a_role_alongside_a_command() {
+    assert_eq!(
+        validate_open_window_exclusivity(true, None, Some("reviewer"), None, None, false),
+        Err(OpenWindowExclusivityError::RoleWithCommand)
+    );
+    assert_eq!(
+        validate_open_window_exclusivity(true, None, Some("reviewer"), Some("beta"), None, true),
+        Err(OpenWindowExclusivityError::RoleWithCommand),
+        "the command form is refused before the profile-side checks run"
+    );
+}
+
+#[test]
+fn open_window_applies_the_profile_side_checks_to_a_role_alone() {
+    assert_eq!(
+        validate_open_window_exclusivity(false, None, Some("reviewer"), Some("beta"), None, false),
+        Err(OpenWindowExclusivityError::DetectionWithProfile)
+    );
+    assert_eq!(
+        validate_open_window_exclusivity(false, None, Some("reviewer"), None, Some("gamma"), false),
+        Err(OpenWindowExclusivityError::VendorWithProfile)
+    );
+}
+
+#[test]
+fn open_window_orders_a_role_after_the_older_profile_complaints() {
+    assert_eq!(
+        validate_open_window_exclusivity(true, Some("alpha"), Some("reviewer"), None, None, false),
+        Err(OpenWindowExclusivityError::BothProvided),
+        "command with a profile is the older complaint, even with a role added"
+    );
+    assert_eq!(
+        validate_open_window_exclusivity(true, Some(""), Some("reviewer"), None, None, false),
+        Err(OpenWindowExclusivityError::EmptyProfile)
+    );
+    assert_eq!(
+        validate_open_window_exclusivity(false, Some(""), Some("reviewer"), None, None, false),
+        Err(OpenWindowExclusivityError::EmptyProfile)
+    );
+}
+
+#[test]
+fn open_window_leaves_an_empty_role_to_the_daemon() {
+    assert_eq!(
+        validate_open_window_exclusivity(false, None, Some(""), None, None, false),
+        Ok(()),
+        "the daemon's role-name rule rejects it, so the protocol does not"
+    );
+    assert_eq!(
+        validate_open_window_exclusivity(false, None, None, None, None, false),
+        Err(OpenWindowExclusivityError::NeitherProvided),
+        "no command, profile or role names nothing to launch"
     );
 }
 
@@ -339,7 +421,7 @@ fn open_window_from_profile_decodes_both_supplied_values() {
             effort,
             ..
         } => {
-            assert_eq!(profile, "alpha");
+            assert_eq!(profile.as_deref(), Some("alpha"));
             assert_eq!(model.as_deref(), Some("tier-a"));
             assert_eq!(effort.as_deref(), Some("tier-b"));
         }
@@ -350,7 +432,8 @@ fn open_window_from_profile_decodes_both_supplied_values() {
 #[test]
 fn open_window_from_profile_writes_an_absent_value_as_null_like_its_siblings() {
     let msg = ClientMessage::OpenWindowFromProfile {
-        profile: "alpha".to_string(),
+        profile: Some("alpha".to_string()),
+        role: None,
         cwd: None,
         name: None,
         model: None,
@@ -374,9 +457,42 @@ fn open_window_from_profile_writes_an_absent_value_as_null_like_its_siblings() {
 }
 
 #[test]
+fn open_window_from_profile_carries_a_role_without_a_profile_and_omits_an_absent_one() {
+    let body = br#"{"type":"open_window_from_profile","role":"reviewer","cwd":null,"name":null}"#;
+    let decoded = decode_client_message(body).expect("a role-only frame must decode");
+    match &decoded {
+        ClientMessage::OpenWindowFromProfile { profile, role, .. } => {
+            assert_eq!(profile.as_deref(), None);
+            assert_eq!(role.as_deref(), Some("reviewer"));
+        }
+        other => panic!("expected ClientMessage::OpenWindowFromProfile, got {other:?}"),
+    }
+    assert_eq!(
+        decode_client_message(&encode_client_message(&decoded)).expect("must decode"),
+        decoded
+    );
+
+    let without_role = ClientMessage::OpenWindowFromProfile {
+        profile: Some("alpha".to_string()),
+        role: None,
+        cwd: None,
+        name: None,
+        model: None,
+        effort: None,
+        on_name_taken: Default::default(),
+    };
+    let encoded = String::from_utf8(encode_client_message(&without_role)).expect("valid UTF-8");
+    assert!(
+        !encoded.contains("\"role\""),
+        "an absent role is not written: {encoded}"
+    );
+}
+
+#[test]
 fn open_window_from_profile_round_trips_both_supplied_values() {
     let msg = ClientMessage::OpenWindowFromProfile {
-        profile: "alpha".to_string(),
+        profile: Some("alpha".to_string()),
+        role: None,
         cwd: None,
         name: None,
         model: Some("tier-a".to_string()),

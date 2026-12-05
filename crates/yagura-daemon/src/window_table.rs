@@ -43,6 +43,9 @@ pub(crate) struct WindowValues {
     pub(crate) opener: Option<String>,
     pub(crate) task_plan_id: Option<String>,
     pub(crate) task_id: Option<String>,
+    /// The role the window was opened with; `None` for a window opened
+    /// without one, and for a task's window (its role comes from the task).
+    pub(crate) role: Option<String>,
     pub(crate) credentials: &'static str,
     /// The route the window's hooks take; `None` until the window's spawn
     /// settled it.
@@ -317,6 +320,9 @@ pub(crate) fn recorded_launch(record: &str, window_id: &str) -> Option<RecordedL
         opener: Option<String>,
         task_plan_id: Option<String>,
         task_id: Option<String>,
+        // Absent from the record of a holder older than the field.
+        #[serde(default)]
+        role: Option<String>,
         credentials: String,
         // Absent from the record of a holder older than the field.
         #[serde(default)]
@@ -351,6 +357,7 @@ pub(crate) fn recorded_launch(record: &str, window_id: &str) -> Option<RecordedL
             opener: values.opener,
             task_plan_id: values.task_plan_id,
             task_id: values.task_id,
+            role: values.role,
             credentials: credentials_kind(credentials_mode(&values.credentials)),
             hooks: values.hooks.as_deref().map(route_named),
             facts: values.facts,
@@ -502,7 +509,7 @@ fn read_rows(conn: &Connection) -> rusqlite::Result<Vec<StoredWindow>> {
     let mut statement = conn.prepare_fixed(
         "SELECT window_id, state, name, cwd, vendor, command_json, detection, profile, model, \
          effort, layout_json, session_id, opener, task_plan_id, task_id, credentials, \
-         child_scope, hooks, overlay, wake, hook_timeouts FROM windows \
+         child_scope, hooks, overlay, wake, hook_timeouts, role FROM windows \
          ORDER BY opened_seq",
     )?;
     let rows = statement.query_map([], |row| {
@@ -566,6 +573,7 @@ fn row_values(row: &rusqlite::Row<'_>) -> rusqlite::Result<WindowValues> {
         opener: row.get(12)?,
         task_plan_id: row.get(13)?,
         task_id: row.get(14)?,
+        role: text_of(row.get_ref(21)?),
         credentials: credentials_kind(credentials_mode(&credentials)),
         hooks: text_of(row.get_ref(17)?).as_deref().map(route_named),
         facts: WindowFacts {
@@ -709,9 +717,9 @@ fn insert_opening(
         "INSERT INTO windows \
          (window_id, name, cwd, vendor, command_json, detection, profile, model, effort, \
          layout_json, session_id, opener, task_plan_id, task_id, credentials, child_scope, \
-         hooks, overlay, wake, hook_timeouts, state) \
+         hooks, overlay, wake, hook_timeouts, role, state) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, \
-         ?18, ?19, ?20, 'opening') \
+         ?18, ?19, ?20, ?21, 'opening') \
          ON CONFLICT(window_id) DO NOTHING",
         params![
             window_id,
@@ -734,6 +742,7 @@ fn insert_opening(
             values.facts.overlay,
             wake,
             hook_timeouts,
+            values.role,
         ],
     )
 }
@@ -751,7 +760,7 @@ fn update_values(
         "UPDATE windows SET name = ?2, cwd = ?3, vendor = ?4, command_json = ?5, \
          detection = ?6, profile = ?7, model = ?8, effort = ?9, layout_json = ?10, \
          session_id = ?11, opener = ?12, task_plan_id = ?13, task_id = ?14, credentials = ?15, \
-         hooks = ?16, overlay = ?17, wake = ?18, hook_timeouts = ?19 \
+         hooks = ?16, overlay = ?17, wake = ?18, hook_timeouts = ?19, role = ?20 \
          WHERE window_id = ?1",
         params![
             window_id,
@@ -773,6 +782,7 @@ fn update_values(
             values.facts.overlay,
             wake,
             hook_timeouts,
+            values.role,
         ],
     )
 }

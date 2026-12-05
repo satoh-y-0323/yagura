@@ -27,12 +27,12 @@ use yagura_protocol::{
     ApprovalRequester, ApprovalRequesterKind, ClientMessage, ConnectionErrorCode, DaemonMessage,
     DaemonPush, DeliveryState, Frame, FrameError, HANDOFF_NOTE_MAX_BYTES,
     HANDOFF_REFERENCE_MAX_BYTES, InstructionNoticeState, InterruptOutcome, MessageError,
-    OnNameTaken, PROTOCOL_REVISION, PointerButton, PointerInput, PointerKind, ProfileInfo,
-    RestoreCandidate, TerminalSize, WindowInfo, WindowStatus, check_input_bounds,
-    decode_correlated_client_message, encode_correlated_daemon_message, encode_daemon_message,
-    frame_decode, frame_encode, is_valid_source, read_frame_label, settle_window_name,
-    validate_handoff_target, validate_handoff_text, validate_launch_option_value,
-    validate_message_text, window_mark,
+    OnNameTaken, OpenWindowExclusivityError, PROTOCOL_REVISION, PointerButton, PointerInput,
+    PointerKind, ProfileInfo, RestoreCandidate, TerminalSize, WindowInfo, WindowStatus,
+    check_input_bounds, decode_correlated_client_message, encode_correlated_daemon_message,
+    encode_daemon_message, frame_decode, frame_encode, is_valid_source, read_frame_label,
+    settle_window_name, validate_handoff_target, validate_handoff_text,
+    validate_launch_option_value, validate_message_text, window_mark,
 };
 
 mod approval_settings;
@@ -1888,6 +1888,7 @@ impl IpcServer {
             }
             Ok(ClientMessage::OpenWindowFromProfile {
                 profile,
+                role,
                 cwd,
                 name,
                 model,
@@ -1898,6 +1899,7 @@ impl IpcServer {
                     outbound,
                     state,
                     profile,
+                    role,
                     cwd,
                     name,
                     on_name_taken,
@@ -3090,9 +3092,10 @@ impl IpcServer {
         Ok(planned)
     }
 
-    /// Opens a new window from a launch profile.
+    /// Opens a new window from a launch profile, a role, or both.
     ///
-    /// Decision order: the launch content is decided first
+    /// Decision order: the role and the launch it settles are decided first
+    /// ([`IpcServer::profile_and_options_for_open`]), then the launch content
     /// ([`IpcServer::plan_from_profile`]), then the approval gate, and only
     /// then is the window actually opened ([`open_planned`]), so a refusal
     /// never leaves a child behind.
@@ -3102,12 +3105,23 @@ impl IpcServer {
         &self,
         outbound: &Arc<Outbound>,
         state: &ConnectionState,
-        profile: String,
+        profile: Option<String>,
+        role: Option<String>,
         cwd: Option<String>,
         name: Option<String>,
         on_name_taken: OnNameTaken,
         options: crate::profile::LaunchOptionValues,
     ) {
+        let (profile, options) = match self
+            .profile_and_options_for_open(state, profile, role.as_deref(), options)
+            .await
+        {
+            Ok(settled) => settled,
+            Err(message) => {
+                outbound.reply(&message);
+                return;
+            }
+        };
         let planned = match self
             .plan_from_profile(&profile, cwd, name, on_name_taken, options)
             .await
@@ -3125,9 +3139,10 @@ impl IpcServer {
                 return;
             }
         };
-        let description = OpenDescription::for_profile(&profile, Some(&cwd), None);
+        let description = OpenDescription::for_profile(&profile, role.as_deref(), Some(&cwd), None);
         let provenance = WindowProvenance {
             opener: opener_of(state.origin()),
+            role,
             ..WindowProvenance::default()
         };
         let registry = Arc::clone(&self.registry);
@@ -3147,6 +3162,58 @@ impl IpcServer {
             }
         })
         .await;
+    }
+
+    /// The profile and launch options an open request settles on.
+    ///
+    /// Without a `role` they are the request's own. A `role` is checked
+    /// before anyone is asked: a caller that cannot read a role's prompt may
+    /// not open a window that would receive it, the role must name a row of
+    /// `roles.toml` (it never falls to the default role), and a request that
+    /// names no profile takes the row's profile, model and effort whole. A
+    /// request that names a profile keeps its own profile and options whole
+    /// and uses the role for the window's prompt only, the way
+    /// [`plan::resolve_assignment`] takes one higher assignment whole.
+    // The error is the wire message itself, as in `plan_from_profile`.
+    #[allow(clippy::result_large_err)]
+    async fn profile_and_options_for_open(
+        &self,
+        state: &ConnectionState,
+        profile: Option<String>,
+        role: Option<&str>,
+        options: crate::profile::LaunchOptionValues,
+    ) -> Result<(String, crate::profile::LaunchOptionValues), DaemonMessage> {
+        let Some(role) = role else {
+            return profile
+                .map(|profile| (profile, options))
+                .ok_or_else(|| exclusivity_msg(OpenWindowExclusivityError::NeitherProvided));
+        };
+        if matches!(state.origin(), RequestOrigin::External) {
+            return Err(plan::auth_failed_msg());
+        }
+        if !crate::roles::is_valid_role_name(role) {
+            return Err(role_rejected_msg());
+        }
+        let (roles, _profiles) =
+            plan::load_role_and_profile_state_blocking(&self.config, &self.role_and_profile_reads)
+                .await;
+        let table = roles.map_err(|err| error_msg("invalid_state", &err.to_string()))?;
+        let row = table
+            .select(crate::roles::RoleChoice::Named(role))
+            .ok_or_else(role_rejected_msg)?;
+        match profile {
+            Some(profile) => Ok((profile, options)),
+            None if options.model.is_some() || options.effort.is_some() => Err(exclusivity_msg(
+                OpenWindowExclusivityError::LaunchOptionWithoutProfile,
+            )),
+            None => Ok((
+                row.profile.clone(),
+                crate::profile::LaunchOptionValues {
+                    model: row.model.clone(),
+                    effort: row.effort.clone(),
+                },
+            )),
+        }
     }
 
     /// Opens a window for one task of a plan, launched with the task's
@@ -3343,6 +3410,7 @@ impl IpcServer {
         };
         let description = OpenDescription::for_profile(
             &assignment.profile,
+            None,
             Some(&cwd),
             Some(OpenPurpose::PlanTask(&task_id)),
         );
@@ -3880,8 +3948,12 @@ impl IpcServer {
 
                 // One decision, before anything starts, both starts the
                 // process and hands it the envelope.
-                let description =
-                    OpenDescription::for_profile(&profile, Some(&cwd), Some(OpenPurpose::Handoff));
+                let description = OpenDescription::for_profile(
+                    &profile,
+                    None,
+                    Some(&cwd),
+                    Some(OpenPurpose::Handoff),
+                );
                 let job = ProfileHandoffOpen {
                     planned,
                     provenance: WindowProvenance {
@@ -4619,6 +4691,7 @@ fn to_restore_candidate(row: LostWindow) -> RestoreCandidate {
         profile: row.profile,
         model: row.model,
         effort: row.effort,
+        role: row.role,
     }
 }
 
@@ -7220,6 +7293,21 @@ fn envelope_from(requester: Option<&WindowInfo>) -> EnvelopeFrom {
 /// same to a caller.
 fn deny_no_approver(tool: DestructiveTool) -> DaemonMessage {
     deny_msg(tool, DenyReason::ApprovalRequired)
+}
+
+/// The refusal for a `role` that no row of `roles.toml` answers to. It names
+/// the argument and never the value.
+fn role_rejected_msg() -> DaemonMessage {
+    DaemonMessage::Error {
+        code: "invalid_argument".to_string(),
+        message: "there is no such role".to_string(),
+        rejected_argument: Some(RejectedArgument::Role.wire_name().to_string()),
+    }
+}
+
+/// The refusal for an open request whose arguments exclude one another.
+fn exclusivity_msg(error: OpenWindowExclusivityError) -> DaemonMessage {
+    error_msg("invalid_argument", &error.to_string())
 }
 
 /// The refusal for a window name that is taken or reserved.

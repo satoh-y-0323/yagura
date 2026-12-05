@@ -100,17 +100,6 @@ impl RolesTable {
         })
     }
 
-    /// Resolves `role_name` against this table's rows, in the
-    /// [`Assignment`] shape [`crate::plan::resolve_assignment`] takes as its
-    /// `role` argument.
-    ///
-    /// Returns `None` when no row's `name` matches `role_name`; the caller
-    /// treats an absent role the same way as a table that failed to load.
-    #[must_use]
-    pub fn assignment_for(&self, role_name: &str) -> Option<Assignment> {
-        self.named_row(role_name).map(assignment_of)
-    }
-
     /// Looks up a task's `role` in the shape [`crate::plan::resolve_assignment`]
     /// takes as its `role` and `default` arguments: the role's row when the
     /// table has one, otherwise the `default_role` row (if any).

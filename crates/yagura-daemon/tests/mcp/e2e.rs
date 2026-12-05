@@ -309,13 +309,9 @@ impl DaemonHarness {
             transport,
             OpenWindowArgs {
                 command,
-                cwd: None,
                 name: Some(name.to_string()),
-                vendor: None,
                 detection: detection.map(str::to_string),
-                profile: None,
-                model: None,
-                effort: None,
+                ..super::blank_open_window_args()
             },
         )
         .await
@@ -605,13 +601,9 @@ async fn open_window_adds_a_second_window_visible_to_list_windows_in_insertion_o
         &transport,
         OpenWindowArgs {
             command: echo_child_command(),
-            cwd: None,
             name: Some("second".to_string()),
             vendor: Some("test-vendor".to_string()),
-            detection: None,
-            profile: None,
-            model: None,
-            effort: None,
+            ..super::blank_open_window_args()
         },
     )
     .await

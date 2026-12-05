@@ -1067,16 +1067,7 @@ async fn send_message_does_not_enforce_a_text_length_limit_itself() {
 #[tokio::test]
 async fn open_window_rejects_an_empty_command_array_without_calling_the_transport() {
     let transport = MockTransport::never_called();
-    let args = OpenWindowArgs {
-        command: Vec::new(),
-        cwd: None,
-        name: None,
-        vendor: None,
-        detection: None,
-        profile: None,
-        model: None,
-        effort: None,
-    };
+    let args = super::blank_open_window_args();
 
     let err = open_window(&transport, args).await.expect_err("must fail");
 
@@ -1096,10 +1087,7 @@ async fn open_window_returns_the_window_id_from_a_successful_response() {
         cwd: Some(r"C:\work".to_string()),
         name: Some("build-shell".to_string()),
         vendor: Some("microsoft".to_string()),
-        detection: None,
-        profile: None,
-        model: None,
-        effort: None,
+        ..super::blank_open_window_args()
     };
 
     let result = open_window(&transport, args).await.expect("must succeed");
@@ -1118,13 +1106,7 @@ async fn open_window_omits_detection_from_the_daemon_message_when_not_provided()
     }));
     let args = OpenWindowArgs {
         command: vec!["pwsh.exe".to_string()],
-        cwd: None,
-        name: None,
-        vendor: None,
-        detection: None,
-        profile: None,
-        model: None,
-        effort: None,
+        ..super::blank_open_window_args()
     };
 
     open_window(&transport, args).await.expect("must succeed");
@@ -1146,13 +1128,8 @@ async fn open_window_forwards_a_provided_detection_argument_verbatim() {
     }));
     let args = OpenWindowArgs {
         command: vec!["pwsh.exe".to_string()],
-        cwd: None,
-        name: None,
-        vendor: None,
         detection: Some("claude-code".to_string()),
-        profile: None,
-        model: None,
-        effort: None,
+        ..super::blank_open_window_args()
     };
 
     open_window(&transport, args).await.expect("must succeed");
@@ -1176,13 +1153,7 @@ async fn open_window_includes_the_detection_warning_key_when_the_daemon_reports_
     }));
     let args = OpenWindowArgs {
         command: vec!["pwsh.exe".to_string()],
-        cwd: None,
-        name: None,
-        vendor: None,
-        detection: None,
-        profile: None,
-        model: None,
-        effort: None,
+        ..super::blank_open_window_args()
     };
 
     let result = open_window(&transport, args).await.expect("must succeed");
@@ -1205,13 +1176,7 @@ async fn open_window_omits_the_detection_warning_key_when_the_daemon_reports_non
     }));
     let args = OpenWindowArgs {
         command: vec!["pwsh.exe".to_string()],
-        cwd: None,
-        name: None,
-        vendor: None,
-        detection: None,
-        profile: None,
-        model: None,
-        effort: None,
+        ..super::blank_open_window_args()
     };
 
     let result = open_window(&transport, args).await.expect("must succeed");
@@ -1233,13 +1198,7 @@ async fn open_window_maps_daemon_resource_exhausted_error() {
     }));
     let args = OpenWindowArgs {
         command: vec!["pwsh.exe".to_string()],
-        cwd: None,
-        name: None,
-        vendor: None,
-        detection: None,
-        profile: None,
-        model: None,
-        effort: None,
+        ..super::blank_open_window_args()
     };
 
     let err = open_window(&transport, args).await.expect_err("must fail");
@@ -1256,13 +1215,7 @@ async fn open_window_maps_daemon_spawn_failed_error() {
     }));
     let args = OpenWindowArgs {
         command: vec!["does-not-exist.exe".to_string()],
-        cwd: None,
-        name: None,
-        vendor: None,
-        detection: None,
-        profile: None,
-        model: None,
-        effort: None,
+        ..super::blank_open_window_args()
     };
 
     let err = open_window(&transport, args).await.expect_err("must fail");
@@ -1280,12 +1233,7 @@ async fn open_window_maps_daemon_invalid_argument_error() {
     let args = OpenWindowArgs {
         command: vec!["pwsh.exe".to_string()],
         cwd: Some(r"C:\does\not\exist".to_string()),
-        name: None,
-        vendor: None,
-        detection: None,
-        profile: None,
-        model: None,
-        effort: None,
+        ..super::blank_open_window_args()
     };
 
     let err = open_window(&transport, args).await.expect_err("must fail");
@@ -1300,13 +1248,7 @@ async fn open_window_maps_transport_unavailable_to_daemon_unavailable() {
     )));
     let args = OpenWindowArgs {
         command: vec!["pwsh.exe".to_string()],
-        cwd: None,
-        name: None,
-        vendor: None,
-        detection: None,
-        profile: None,
-        model: None,
-        effort: None,
+        ..super::blank_open_window_args()
     };
 
     let err = open_window(&transport, args).await.expect_err("must fail");
@@ -1321,13 +1263,7 @@ async fn open_window_maps_transport_protocol_error_to_internal() {
     )));
     let args = OpenWindowArgs {
         command: vec!["pwsh.exe".to_string()],
-        cwd: None,
-        name: None,
-        vendor: None,
-        detection: None,
-        profile: None,
-        model: None,
-        effort: None,
+        ..super::blank_open_window_args()
     };
 
     let err = open_window(&transport, args).await.expect_err("must fail");
@@ -1340,13 +1276,7 @@ async fn open_window_maps_an_unexpected_daemon_message_variant_to_internal() {
     let transport = MockTransport::with_response(Ok(DaemonMessage::Pong));
     let args = OpenWindowArgs {
         command: vec!["pwsh.exe".to_string()],
-        cwd: None,
-        name: None,
-        vendor: None,
-        detection: None,
-        profile: None,
-        model: None,
-        effort: None,
+        ..super::blank_open_window_args()
     };
 
     let err = open_window(&transport, args).await.expect_err("must fail");
@@ -2673,14 +2603,10 @@ async fn open_window_sends_the_profile_variant_when_a_profile_is_given() {
         name: None,
     }));
     let args = OpenWindowArgs {
-        command: Vec::new(),
         cwd: Some(r"C:\work".to_string()),
         name: Some("agent".to_string()),
-        vendor: None,
-        detection: None,
         profile: Some("claude-code".to_string()),
-        model: None,
-        effort: None,
+        ..super::blank_open_window_args()
     };
 
     let result = open_window(&transport, args).await.expect("must succeed");
@@ -2695,7 +2621,7 @@ async fn open_window_sends_the_profile_variant_when_a_profile_is_given() {
             effort,
             ..
         } => {
-            assert_eq!(profile, "claude-code");
+            assert_eq!(profile.as_deref(), Some("claude-code"));
             assert_eq!(cwd, Some(r"C:\work".to_string()));
             assert_eq!(name, Some("agent".to_string()));
             assert_eq!(model, None);
@@ -2703,6 +2629,51 @@ async fn open_window_sends_the_profile_variant_when_a_profile_is_given() {
         }
         other => panic!("expected ClientMessage::OpenWindowFromProfile, got {other:?}"),
     }
+}
+
+#[tokio::test]
+async fn open_window_forwards_a_role_alone_or_with_a_profile_to_the_daemon_unchanged() {
+    for profile in [None, Some("claude-code")] {
+        let transport = MockTransport::with_response(Ok(DaemonMessage::WindowOpened {
+            window_id: "w7".to_string(),
+            detection_warning: None,
+            name: None,
+        }));
+        let args = OpenWindowArgs {
+            profile: profile.map(str::to_string),
+            role: Some("reviewer".to_string()),
+            ..super::blank_open_window_args()
+        };
+
+        open_window(&transport, args).await.expect("must succeed");
+
+        match transport.last_sent() {
+            ClientMessage::OpenWindowFromProfile {
+                profile: sent_profile,
+                role,
+                ..
+            } => {
+                assert_eq!(sent_profile.as_deref(), profile);
+                assert_eq!(role.as_deref(), Some("reviewer"));
+            }
+            other => panic!("expected ClientMessage::OpenWindowFromProfile, got {other:?}"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn open_window_rejects_a_role_alongside_a_command_without_calling_the_transport() {
+    let transport = MockTransport::never_called();
+    let args = OpenWindowArgs {
+        command: vec!["pwsh.exe".to_string()],
+        role: Some("reviewer".to_string()),
+        ..super::blank_open_window_args()
+    };
+
+    let err = open_window(&transport, args).await.expect_err("must fail");
+
+    assert_eq!(err.code(), "invalid_argument");
+    assert_eq!(transport.call_count(), 0);
 }
 
 #[tokio::test]
@@ -2716,14 +2687,8 @@ async fn open_window_forwards_an_omitted_cwd_and_name_of_a_profile_launch_as_non
         name: None,
     }));
     let args = OpenWindowArgs {
-        command: Vec::new(),
-        cwd: None,
-        name: None,
-        vendor: None,
-        detection: None,
         profile: Some("claude-code".to_string()),
-        model: None,
-        effort: None,
+        ..super::blank_open_window_args()
     };
 
     open_window(&transport, args).await.expect("must succeed");
@@ -2737,7 +2702,7 @@ async fn open_window_forwards_an_omitted_cwd_and_name_of_a_profile_launch_as_non
             effort,
             ..
         } => {
-            assert_eq!(profile, "claude-code");
+            assert_eq!(profile.as_deref(), Some("claude-code"));
             assert_eq!(cwd, None);
             assert_eq!(name, None);
             assert_eq!(model, None);
@@ -2755,13 +2720,8 @@ async fn open_window_rejects_a_command_and_a_profile_given_together() {
     let transport = MockTransport::never_called();
     let args = OpenWindowArgs {
         command: vec!["pwsh.exe".to_string()],
-        cwd: None,
-        name: None,
-        vendor: None,
-        detection: None,
         profile: Some("claude-code".to_string()),
-        model: None,
-        effort: None,
+        ..super::blank_open_window_args()
     };
 
     let err = open_window(&transport, args).await.expect_err("must fail");
@@ -2774,14 +2734,9 @@ async fn open_window_rejects_a_command_and_a_profile_given_together() {
 async fn open_window_rejects_a_request_with_neither_a_command_nor_a_profile() {
     let transport = MockTransport::never_called();
     let args = OpenWindowArgs {
-        command: Vec::new(),
         cwd: Some(r"C:\work".to_string()),
         name: Some("agent".to_string()),
-        vendor: None,
-        detection: None,
-        profile: None,
-        model: None,
-        effort: None,
+        ..super::blank_open_window_args()
     };
 
     let err = open_window(&transport, args).await.expect_err("must fail");
@@ -2796,14 +2751,8 @@ async fn open_window_rejects_an_empty_profile_string_without_calling_the_transpo
     // every other required argument in this crate.
     let transport = MockTransport::never_called();
     let args = OpenWindowArgs {
-        command: Vec::new(),
-        cwd: None,
-        name: None,
-        vendor: None,
-        detection: None,
         profile: Some(String::new()),
-        model: None,
-        effort: None,
+        ..super::blank_open_window_args()
     };
 
     let err = open_window(&transport, args).await.expect_err("must fail");
@@ -2819,13 +2768,8 @@ async fn open_window_rejects_an_empty_profile_string_even_alongside_a_command() 
     let transport = MockTransport::never_called();
     let args = OpenWindowArgs {
         command: vec!["pwsh.exe".to_string()],
-        cwd: None,
-        name: None,
-        vendor: None,
-        detection: None,
         profile: Some(String::new()),
-        model: None,
-        effort: None,
+        ..super::blank_open_window_args()
     };
 
     let err = open_window(&transport, args).await.expect_err("must fail");
@@ -2841,14 +2785,9 @@ async fn open_window_rejects_a_detection_override_combined_with_a_profile() {
     // the caller's choice.
     let transport = MockTransport::never_called();
     let args = OpenWindowArgs {
-        command: Vec::new(),
-        cwd: None,
-        name: None,
-        vendor: None,
         detection: Some("codex-cli".to_string()),
         profile: Some("claude-code".to_string()),
-        model: None,
-        effort: None,
+        ..super::blank_open_window_args()
     };
 
     let err = open_window(&transport, args).await.expect_err("must fail");
@@ -2861,14 +2800,9 @@ async fn open_window_rejects_a_detection_override_combined_with_a_profile() {
 async fn open_window_rejects_a_vendor_override_combined_with_a_profile() {
     let transport = MockTransport::never_called();
     let args = OpenWindowArgs {
-        command: Vec::new(),
-        cwd: None,
-        name: None,
         vendor: Some("anthropic".to_string()),
-        detection: None,
         profile: Some("claude-code".to_string()),
-        model: None,
-        effort: None,
+        ..super::blank_open_window_args()
     };
 
     let err = open_window(&transport, args).await.expect_err("must fail");
@@ -2887,14 +2821,8 @@ async fn open_window_relays_a_daemon_refusal_of_a_profile_launch_unchanged() {
         rejected_argument: None,
     }));
     let args = OpenWindowArgs {
-        command: Vec::new(),
-        cwd: None,
-        name: None,
-        vendor: None,
-        detection: None,
         profile: Some("nope".to_string()),
-        model: None,
-        effort: None,
+        ..super::blank_open_window_args()
     };
 
     let err = open_window(&transport, args).await.expect_err("must fail");
@@ -2906,7 +2834,9 @@ async fn open_window_relays_a_daemon_refusal_of_a_profile_launch_unchanged() {
     assert_eq!(err.code(), "profile_not_found");
     assert_eq!(transport.call_count(), 1);
     match transport.last_sent() {
-        ClientMessage::OpenWindowFromProfile { profile, .. } => assert_eq!(profile, "nope"),
+        ClientMessage::OpenWindowFromProfile { profile, .. } => {
+            assert_eq!(profile.as_deref(), Some("nope"))
+        }
         other => panic!("expected ClientMessage::OpenWindowFromProfile, got {other:?}"),
     }
 }
@@ -2919,14 +2849,8 @@ async fn open_window_passes_a_detection_warning_of_a_profile_launch_through() {
         name: None,
     }));
     let args = OpenWindowArgs {
-        command: Vec::new(),
-        cwd: None,
-        name: None,
-        vendor: None,
-        detection: None,
         profile: Some("claude-code".to_string()),
-        model: None,
-        effort: None,
+        ..super::blank_open_window_args()
     };
 
     let result = open_window(&transport, args).await.expect("must succeed");
@@ -2946,14 +2870,10 @@ async fn open_window_forwards_model_and_effort_of_a_profile_launch() {
         name: None,
     }));
     let args = OpenWindowArgs {
-        command: Vec::new(),
-        cwd: None,
-        name: None,
-        vendor: None,
-        detection: None,
         profile: Some("claude-code".to_string()),
         model: Some("strong".to_string()),
         effort: Some("high".to_string()),
+        ..super::blank_open_window_args()
     };
 
     open_window(&transport, args).await.expect("must succeed");
@@ -2975,14 +2895,9 @@ async fn open_window_accepts_a_model_only_specification_of_a_profile_launch() {
         name: None,
     }));
     let args = OpenWindowArgs {
-        command: Vec::new(),
-        cwd: None,
-        name: None,
-        vendor: None,
-        detection: None,
         profile: Some("claude-code".to_string()),
         model: Some("strong".to_string()),
-        effort: None,
+        ..super::blank_open_window_args()
     };
 
     open_window(&transport, args).await.expect("must succeed");
@@ -3004,14 +2919,9 @@ async fn open_window_accepts_an_effort_only_specification_of_a_profile_launch() 
         name: None,
     }));
     let args = OpenWindowArgs {
-        command: Vec::new(),
-        cwd: None,
-        name: None,
-        vendor: None,
-        detection: None,
         profile: Some("claude-code".to_string()),
-        model: None,
         effort: Some("high".to_string()),
+        ..super::blank_open_window_args()
     };
 
     open_window(&transport, args).await.expect("must succeed");
@@ -3034,13 +2944,8 @@ async fn open_window_rejects_a_command_and_a_model_given_together() {
     let transport = MockTransport::never_called();
     let args = OpenWindowArgs {
         command: vec!["pwsh.exe".to_string()],
-        cwd: None,
-        name: None,
-        vendor: None,
-        detection: None,
-        profile: None,
         model: Some("strong".to_string()),
-        effort: None,
+        ..super::blank_open_window_args()
     };
 
     let err = open_window(&transport, args).await.expect_err("must fail");
@@ -4421,14 +4326,8 @@ fn disabled_profile(id: &str, display_name: &str) -> ProfileInfo {
 
 fn profile_open_window_args(profile: &str) -> OpenWindowArgs {
     OpenWindowArgs {
-        command: Vec::new(),
-        cwd: None,
-        name: None,
-        vendor: None,
-        detection: None,
         profile: Some(profile.to_string()),
-        model: None,
-        effort: None,
+        ..super::blank_open_window_args()
     }
 }
 
@@ -4549,7 +4448,9 @@ async fn open_window_relays_a_disabled_profile_refusal_as_profile_disabled() {
 
     assert_eq!(err.code(), "profile_disabled");
     match transport.last_sent() {
-        ClientMessage::OpenWindowFromProfile { profile, .. } => assert_eq!(profile, "agent-b"),
+        ClientMessage::OpenWindowFromProfile { profile, .. } => {
+            assert_eq!(profile.as_deref(), Some("agent-b"))
+        }
         other => panic!("expected ClientMessage::OpenWindowFromProfile, got {other:?}"),
     }
 }

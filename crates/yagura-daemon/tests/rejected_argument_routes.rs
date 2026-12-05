@@ -7,6 +7,7 @@
 
 use crate::common;
 use crate::common::bins::echo_child_path;
+use crate::common::open_request::OpenRequest;
 
 use std::path::Path;
 
@@ -163,14 +164,11 @@ async fn open_window_from_profile_with_a_nonexistent_caller_cwd_names_cwd_on_the
     let missing = guaranteed_nonexistent_exe_path();
     send(
         &mut client,
-        &ClientMessage::OpenWindowFromProfile {
-            profile: "cwd-probe".to_string(),
+        &OpenRequest {
             cwd: Some(missing.to_string_lossy().into_owned()),
-            name: None,
-            model: None,
-            effort: None,
-            on_name_taken: Default::default(),
-        },
+            ..OpenRequest::profile("cwd-probe")
+        }
+        .message(),
     )
     .await;
 
@@ -202,18 +200,7 @@ async fn open_window_from_profile_with_a_declared_cwd_omits_the_argument_key() {
     .await;
     let mut client = h.connect().await;
 
-    send(
-        &mut client,
-        &ClientMessage::OpenWindowFromProfile {
-            profile: "cwd-probe".to_string(),
-            cwd: None,
-            name: None,
-            model: None,
-            effort: None,
-            on_name_taken: Default::default(),
-        },
-    )
-    .await;
+    send(&mut client, &OpenRequest::profile("cwd-probe").message()).await;
 
     let frame = read_invalid_argument_frame(&mut client).await;
     assert!(

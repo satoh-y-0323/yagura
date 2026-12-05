@@ -50,6 +50,8 @@ pub struct LostWindow {
     /// The `effort` launch option value the window was opened with, as the
     /// caller supplied it. `None` when none was supplied.
     pub effort: Option<String>,
+    /// The role the window was opened with; `None` when none was chosen.
+    pub role: Option<String>,
 }
 
 /// Upper bound on the rows a single [`read_lost_windows`] call returns: a
@@ -151,6 +153,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/025_window_hook_timeouts.sql"),
     include_str!("../migrations/026_drop_window_guest.sql"),
     include_str!("../migrations/027_drop_tickets.sql"),
+    include_str!("../migrations/028_window_role.sql"),
 ];
 
 /// The schema version recorded in the database's `user_version`: `0` for a
@@ -318,6 +321,7 @@ struct ReadRow {
     profile: Option<String>,
     model: Option<String>,
     effort: Option<String>,
+    role: Option<String>,
 }
 
 /// Reads the window table's `lost` rows, in the order their windows opened,
@@ -344,8 +348,8 @@ struct ReadRow {
 ///   here is the ordinary "no layout saved" case and is not a degradation.
 pub fn read_lost_windows(conn: &Connection) -> Result<Vec<LostWindow>, StoreError> {
     let mut stmt = conn.prepare_fixed(
-        "SELECT command_json, cwd, name, vendor, detection, layout_json, profile, model, effort \
-         FROM windows WHERE state = 'lost' ORDER BY opened_seq LIMIT ?1",
+        "SELECT command_json, cwd, name, vendor, detection, layout_json, profile, model, effort, \
+         role FROM windows WHERE state = 'lost' ORDER BY opened_seq LIMIT ?1",
     )?;
     let mapped = stmt.query_map(params![MAX_SNAPSHOT_WINDOWS], |row| {
         let (layout_json, layout_degraded) = decode_layout_value(row.get_ref(5)?);
@@ -360,6 +364,7 @@ pub fn read_lost_windows(conn: &Connection) -> Result<Vec<LostWindow>, StoreErro
             profile: row.get(6)?,
             model: row.get(7)?,
             effort: row.get(8)?,
+            role: row.get(9)?,
         })
     })?;
 
@@ -394,6 +399,7 @@ pub fn read_lost_windows(conn: &Connection) -> Result<Vec<LostWindow>, StoreErro
             profile: read.profile,
             model: read.model,
             effort: read.effort,
+            role: read.role,
         });
     }
     if skipped_a_corrupt_row {

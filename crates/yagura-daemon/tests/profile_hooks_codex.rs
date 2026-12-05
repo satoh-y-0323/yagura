@@ -14,6 +14,7 @@
 //! temporary directory: the user's own `~/.codex/config.toml` is never read.
 
 use crate::common;
+use crate::common::open_request::OpenRequest;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -899,14 +900,11 @@ async fn open_in_and_read_launch(
 ) -> Vec<String> {
     send(
         client,
-        &ClientMessage::OpenWindowFromProfile {
-            profile: "codex".to_string(),
+        &OpenRequest {
             cwd: cwd.map(|cwd| cwd.to_str().expect("UTF-8").to_string()),
-            name: None,
-            model: None,
-            effort: None,
-            on_name_taken: Default::default(),
-        },
+            ..OpenRequest::profile("codex")
+        }
+        .message(),
     )
     .await;
     match read_response(client).await {

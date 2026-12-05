@@ -1252,14 +1252,18 @@ pub enum OpenWindowExclusivityError {
     /// Both `command` and `profile` were provided.
     #[error("command and profile are mutually exclusive")]
     BothProvided,
-    /// Neither `command` nor `profile` was provided.
-    #[error("either command or profile must be provided")]
+    /// `role` was provided alongside `command`. An argv window has neither a
+    /// door nor a launch context to deliver a role through.
+    #[error("command and role are mutually exclusive")]
+    RoleWithCommand,
+    /// None of `command`, `profile` and `role` was provided.
+    #[error("either command, profile or role must be provided")]
     NeitherProvided,
-    /// `detection` was provided alongside `profile`.
-    #[error("detection cannot be specified when profile is provided")]
+    /// `detection` was provided alongside `profile` or `role`.
+    #[error("detection cannot be specified when profile or role is provided")]
     DetectionWithProfile,
-    /// `vendor` was provided alongside `profile`.
-    #[error("vendor cannot be specified when profile is provided")]
+    /// `vendor` was provided alongside `profile` or `role`.
+    #[error("vendor cannot be specified when profile or role is provided")]
     VendorWithProfile,
     /// A launch option (`model` / `effort`) was provided without `profile`.
     /// Only a profile carries the mapping that turns the value into argv.
@@ -1267,23 +1271,30 @@ pub enum OpenWindowExclusivityError {
     LaunchOptionWithoutProfile,
 }
 
-/// Validates an `open_window` request's `command` / `profile` mutual
-/// exclusion, checked in this fixed order: an empty `profile` string first
-/// (regardless of `has_command`), then both provided, then -- only once a
-/// `profile` is present -- `detection` and `vendor` in that order, then
-/// neither provided, then a launch option without a profile.
+/// Validates an `open_window` request's `command` / `profile` / `role`
+/// exclusion, checked in this fixed order:
 ///
-/// `has_launch_option` is whether `model` or `effort` was supplied.
+/// 1. an empty `profile` string (regardless of `has_command`);
+/// 2. `command` together with `profile`;
+/// 3. `command` together with `role`;
+/// 4. when `profile` or `role` is present: `detection`, then `vendor`, then a
+///    launch option with a `role` but no `profile` (the role's row supplies a
+///    whole profile, model and effort set, so a lone one is never mixed in);
+/// 5. otherwise: no `command` at all, then a launch option without a profile.
+///
+/// An empty `role` is not refused here; the daemon's role-name rule rejects
+/// it. `has_launch_option` is whether `model` or `effort` was supplied.
 ///
 /// # Errors
 ///
 /// Returns the first violation found in the order documented above:
 /// [`OpenWindowExclusivityError::EmptyProfile`],
 /// [`OpenWindowExclusivityError::BothProvided`],
+/// [`OpenWindowExclusivityError::RoleWithCommand`],
 /// [`OpenWindowExclusivityError::DetectionWithProfile`],
 /// [`OpenWindowExclusivityError::VendorWithProfile`],
-/// [`OpenWindowExclusivityError::NeitherProvided`] or
-/// [`OpenWindowExclusivityError::LaunchOptionWithoutProfile`].
+/// [`OpenWindowExclusivityError::LaunchOptionWithoutProfile`] or
+/// [`OpenWindowExclusivityError::NeitherProvided`].
 ///
 /// # Examples
 ///
@@ -1291,17 +1302,26 @@ pub enum OpenWindowExclusivityError {
 /// use yagura_protocol::{OpenWindowExclusivityError, validate_open_window_exclusivity};
 ///
 /// assert_eq!(
-///     validate_open_window_exclusivity(false, Some("alpha"), None, None, true),
+///     validate_open_window_exclusivity(false, Some("alpha"), None, None, None, true),
 ///     Ok(())
 /// );
 /// assert_eq!(
-///     validate_open_window_exclusivity(true, None, None, None, true),
+///     validate_open_window_exclusivity(false, None, Some("reviewer"), None, None, false),
+///     Ok(())
+/// );
+/// assert_eq!(
+///     validate_open_window_exclusivity(true, None, None, None, None, true),
 ///     Err(OpenWindowExclusivityError::LaunchOptionWithoutProfile)
+/// );
+/// assert_eq!(
+///     validate_open_window_exclusivity(true, None, Some("reviewer"), None, None, false),
+///     Err(OpenWindowExclusivityError::RoleWithCommand)
 /// );
 /// ```
 pub fn validate_open_window_exclusivity(
     has_command: bool,
     profile: Option<&str>,
+    role: Option<&str>,
     detection: Option<&str>,
     vendor: Option<&str>,
     has_launch_option: bool,
@@ -1312,12 +1332,18 @@ pub fn validate_open_window_exclusivity(
     if has_command && profile.is_some() {
         return Err(OpenWindowExclusivityError::BothProvided);
     }
-    if profile.is_some() {
+    if has_command && role.is_some() {
+        return Err(OpenWindowExclusivityError::RoleWithCommand);
+    }
+    if profile.is_some() || role.is_some() {
         if detection.is_some() {
             return Err(OpenWindowExclusivityError::DetectionWithProfile);
         }
         if vendor.is_some() {
             return Err(OpenWindowExclusivityError::VendorWithProfile);
+        }
+        if profile.is_none() && has_launch_option {
+            return Err(OpenWindowExclusivityError::LaunchOptionWithoutProfile);
         }
         return Ok(());
     }
@@ -2216,6 +2242,10 @@ pub struct RestoreCandidate {
     /// `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
+    /// The role the window was opened with. `None` when none was chosen.
+    /// Omitted from the wire when `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
 }
 
 /// Upper bound (bytes) on one window's layout_json, shared by the daemon's
@@ -3206,14 +3236,20 @@ pub enum ClientMessage {
     /// resolved profiles directory. Always answered, even when no directory
     /// is configured (an empty list, with a warning explaining why).
     ListProfiles,
-    /// Opens a new window from a launch profile rather than an explicit
-    /// command. Mutually exclusive with an explicit command at the caller's
-    /// entry point (the Tauri command / MCP tool reject the combination);
-    /// this message itself carries no command field to conflict with.
+    /// Opens a new window from a launch profile or a role rather than an
+    /// explicit command. At least one of `profile` and `role` is required;
+    /// the caller's entry point (the Tauri command / MCP tool) enforces that
+    /// and rejects a command alongside either, as this message itself carries
+    /// no command field to conflict with.
     OpenWindowFromProfile {
         /// The profile identifier: a TOML file's name stem under the
-        /// resolved profiles directory.
-        profile: String,
+        /// resolved profiles directory. With a `role` and no profile, the
+        /// role's row supplies the profile.
+        #[serde(default)]
+        profile: Option<String>,
+        /// The role the window opens as. Omitted from the wire when `None`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        role: Option<String>,
         /// Optional working directory, overriding the profile's own
         /// default.
         cwd: Option<String>,

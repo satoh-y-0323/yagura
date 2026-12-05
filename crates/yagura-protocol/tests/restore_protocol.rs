@@ -95,6 +95,7 @@ fn daemon_message_restore_candidate_list_round_trips_with_windows() {
                 effort: None,
                 model: None,
                 profile: None,
+                role: None,
             }],
             taken_at_epoch_s: Some(1000),
         }
@@ -179,6 +180,7 @@ fn sample_candidate(layout_json: Option<&str>) -> RestoreCandidate {
         effort: None,
         model: None,
         profile: None,
+        role: None,
     }
 }
 
@@ -195,7 +197,7 @@ fn restore_candidate_omits_every_absent_optional_key() {
     assert_eq!(
         keys,
         ["command", "cwd", "detection", "name", "position", "vendor"],
-        "layout_json, profile, model and effort must be omitted when None, got: {value}"
+        "layout_json, profile, role, model and effort must be omitted when None, got: {value}"
     );
 }
 

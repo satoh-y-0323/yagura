@@ -26,6 +26,7 @@
 
 use crate::common;
 use crate::common::bins::{argv_probe_profile_source, echo_child_command, echo_child_path};
+use crate::common::open_request::OpenRequest;
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -297,14 +298,14 @@ async fn call_open_window_from_profile_with_options(
 ) -> DaemonMessage {
     send(
         client,
-        &ClientMessage::OpenWindowFromProfile {
-            profile: profile.to_string(),
+        &OpenRequest {
             cwd: cwd.map(str::to_string),
             name: name.map(str::to_string),
             model: model.map(str::to_string),
             effort: effort.map(str::to_string),
-            on_name_taken: Default::default(),
-        },
+            ..OpenRequest::profile(profile)
+        }
+        .message(),
     )
     .await;
     read_response(client).await

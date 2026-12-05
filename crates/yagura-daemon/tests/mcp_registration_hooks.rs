@@ -13,6 +13,7 @@
 //! temporary directory, so no user's settings are ever read or written.
 
 use crate::common;
+use crate::common::open_request::OpenRequest;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -1253,18 +1254,7 @@ async fn removing_fails_when_the_hooks_file_exists_but_cannot_be_read() {
 // =============================================================================
 
 async fn open_window(client: &mut Connection) -> String {
-    send(
-        client,
-        &ClientMessage::OpenWindowFromProfile {
-            profile: PLACED_ID.to_string(),
-            cwd: None,
-            name: None,
-            model: None,
-            effort: None,
-            on_name_taken: Default::default(),
-        },
-    )
-    .await;
+    send(client, &OpenRequest::profile(PLACED_ID).message()).await;
     match read_response(client).await {
         DaemonMessage::WindowOpened { window_id, .. } => window_id,
         other => panic!("expected window_opened, got {other:?}"),

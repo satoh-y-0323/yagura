@@ -11,6 +11,7 @@
 
 use crate::common;
 use crate::common::bins::{self, ready_child_profile_source};
+use crate::common::open_request::OpenRequest;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -736,6 +737,74 @@ async fn a_daemon_without_a_plan_store_has_no_role_for_a_task_window_and_that_is
     let mut window = identified_connection(&harness, &opened.window_id).await;
 
     expect_error(get_role(&mut window, None).await, "invalid_argument");
+}
+
+/// Opens a window that is given `role`, and returns a connection identified
+/// as it.
+async fn open_with_role(h: &Harness, role: &str) -> Connection {
+    let mut opener = window_connection(h).await;
+    send(
+        &mut opener,
+        &OpenRequest {
+            role: Some(role.to_string()),
+            ..OpenRequest::default()
+        }
+        .message(),
+    )
+    .await;
+    let DaemonMessage::WindowOpened { window_id, .. } = read_response(&mut opener).await else {
+        panic!("a window must open for the role {role:?}");
+    };
+    identified_connection(h, &window_id).await
+}
+
+#[tokio::test]
+async fn a_window_opened_with_a_role_gets_it_and_loses_it_with_its_row_without_falling_to_the_default()
+ {
+    let f = start(
+        "role-prompt-chosen",
+        &roles_toml(&["impl", "review"], Some("impl")),
+    )
+    .await;
+    f.write_prompt("impl", b"impl prompt");
+    f.write_prompt("review", b"review prompt");
+    let mut window = open_with_role(&f.harness, "review").await;
+
+    let (row, prompt) = expect_detail(get_role(&mut window, None).await);
+    assert_eq!(
+        row["name"],
+        json!("review"),
+        "the chosen role, not the default"
+    );
+    assert_eq!(
+        prompt,
+        json!({ "state": "present", "text": "review prompt" })
+    );
+
+    std::fs::write(f.roles_path(), roles_toml(&["impl"], Some("impl")))
+        .expect("rewrite roles.toml without the chosen row");
+    expect_error(get_role(&mut window, None).await, "invalid_argument");
+}
+
+#[tokio::test]
+async fn a_window_opened_with_a_role_has_it_without_a_plan_store() {
+    let dir = unique_temp_dir("role-prompt-chosen-no-store");
+    let profiles_dir = dir.join("profiles");
+    std::fs::create_dir_all(&profiles_dir).expect("create profiles dir");
+    write_profile(
+        &profiles_dir,
+        PROFILE,
+        &ready_child_profile_source("Role Profile"),
+    );
+    std::fs::write(dir.join("roles.toml"), roles_toml(&["review"], None))
+        .expect("write roles.toml");
+    let mut config = config(&dir, profiles_dir, Some(dir.join("roles.toml")));
+    config.store_db_path_resolved = None;
+    let harness = Harness::start("role-prompt-chosen-no-store", config).await;
+    let mut window = open_with_role(&harness, "review").await;
+
+    let (row, _) = expect_detail(get_role(&mut window, None).await);
+    assert_eq!(row["name"], json!("review"));
 }
 
 // --- save_role_prompt ----------------------------------------------------

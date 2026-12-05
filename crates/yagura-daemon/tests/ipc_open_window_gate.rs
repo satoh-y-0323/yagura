@@ -9,7 +9,10 @@
 //! whether a window exists at each point.
 
 use crate::common;
-use crate::common::bins::{echo_child_command, ready_child_profile_source};
+use crate::common::bins::{
+    argv_probe_profile_source, echo_child_command, ready_child_profile_source,
+};
+use crate::common::open_request::OpenRequest;
 
 use std::path::Path;
 
@@ -109,18 +112,7 @@ async fn send_open_command(client: &mut Connection, command: Vec<String>, cwd: O
 }
 
 async fn send_open_profile(client: &mut Connection) {
-    send(
-        client,
-        &ClientMessage::OpenWindowFromProfile {
-            profile: PROFILE_ID.to_string(),
-            cwd: None,
-            name: None,
-            model: None,
-            effort: None,
-            on_name_taken: Default::default(),
-        },
-    )
-    .await;
+    send(client, &OpenRequest::profile(PROFILE_ID).message()).await;
 }
 
 fn expect_window_opened(msg: DaemonMessage) -> String {
@@ -365,14 +357,7 @@ async fn a_guest_profile_open_window_shows_the_approver_the_home_it_opens_in() {
 
     send(
         &mut requester,
-        &ClientMessage::OpenWindowFromProfile {
-            profile: "guest-home".to_string(),
-            cwd: None,
-            name: None,
-            model: None,
-            effort: None,
-            on_name_taken: Default::default(),
-        },
+        &OpenRequest::profile("guest-home").message(),
     )
     .await;
 
@@ -410,6 +395,236 @@ async fn a_denied_profile_open_window_opens_nothing() {
 
     expect_error(read_response(&mut requester).await, "approval_denied");
     assert_eq!(window_count(&h).await, before);
+}
+
+// --- open_window with a role --------------------------------------------------
+
+/// Both axes mapped, so a row's model and effort show up in the child's argv.
+const BOTH_AXES: &str =
+    "\n[model]\nargs = [\"--tier\", \"{value}\"]\n\n[effort]\nargs = [\"-c\", \"tier={value}\"]\n";
+
+/// Only the model axis mapped: a row's effort cannot be applied to it.
+const MODEL_AXIS_ONLY: &str = "\n[model]\nargs = [\"--tier\", \"{value}\"]\n";
+
+const ROLES: &str = "schema = 1\n\n\
+    [[role]]\nname = \"reviewer\"\nprofile = \"role-a\"\nmodel = \"m-a\"\neffort = \"e-a\"\n\n\
+    [[role]]\nname = \"plain\"\nprofile = \"role-a\"\n";
+
+/// `profile_config` plus two argv-probe profiles and a `roles.toml` (written
+/// when `roles_toml` is given, wired in when `set_roles_path` is).
+fn role_config(
+    dir: &Path,
+    auto_approve: &[&str],
+    roles_toml: Option<&str>,
+    set_roles_path: bool,
+) -> DaemonConfig {
+    let mut config = profile_config(dir, auto_approve);
+    let profiles_dir = config.profiles_dir.clone().expect("profiles dir");
+    write_profile(
+        &profiles_dir,
+        "role-a",
+        &argv_probe_profile_source("Role A", BOTH_AXES),
+    );
+    write_profile(
+        &profiles_dir,
+        "role-b",
+        &argv_probe_profile_source("Role B", MODEL_AXIS_ONLY),
+    );
+    let roles_path = dir.join("roles.toml");
+    if let Some(text) = roles_toml {
+        std::fs::write(&roles_path, text).expect("write roles.toml");
+    }
+    if set_roles_path {
+        config.roles_path = Some(roles_path);
+    }
+    config
+}
+
+async fn send_open_role(client: &mut Connection, role: &str, profile: Option<&str>) {
+    send(
+        client,
+        &OpenRequest {
+            profile: profile.map(str::to_string),
+            role: Some(role.to_string()),
+            ..OpenRequest::default()
+        }
+        .message(),
+    )
+    .await;
+}
+
+fn window_name(h: &Harness, window_id: &str) -> String {
+    h.registry
+        .list()
+        .into_iter()
+        .find(|window| window.window_id == window_id)
+        .expect("the window is listed")
+        .name
+}
+
+/// The rejected argument an error answer names, `None` when it names none.
+fn expect_error_naming(msg: DaemonMessage, code: &str) -> Option<String> {
+    match msg {
+        DaemonMessage::Error {
+            code: got,
+            message,
+            rejected_argument,
+            ..
+        } => {
+            assert_eq!(got, code, "unexpected error code (message: {message})");
+            rejected_argument
+        }
+        other => panic!("expected error({code}), got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn a_role_alone_opens_with_its_rows_profile_model_and_effort() {
+    let dir = TempDir::new("yagura-cli-test", "open-gate-role-only");
+    let config = role_config(dir.path(), &["open_window"], Some(ROLES), true);
+    let h = Harness::start("open-gate-role-only", config).await;
+    let mut requester = window_connection(&h).await;
+
+    send_open_role(&mut requester, "reviewer", None).await;
+
+    let window_id = expect_window_opened(read_response(&mut requester).await);
+    h.wait_for_scrollback(&window_id, b"<<argv[4]=tier=e-a>>")
+        .await;
+    let scrollback = String::from_utf8_lossy(&h.scrollback(&window_id)).into_owned();
+    assert!(scrollback.contains("<<argv[2]=m-a>>"), "{scrollback:?}");
+    assert_eq!(window_name(&h, &window_id), "Role A");
+}
+
+#[tokio::test]
+async fn a_role_with_a_profile_opens_with_the_profile_and_never_mixes_in_the_rows_values() {
+    let dir = TempDir::new("yagura-cli-test", "open-gate-role-profile");
+    let config = role_config(dir.path(), &["open_window"], Some(ROLES), true);
+    let h = Harness::start("open-gate-role-profile", config).await;
+    let mut requester = window_connection(&h).await;
+
+    // The row's effort "e-a" cannot be mapped by role-b, so mixing it in
+    // would refuse this request.
+    send(
+        &mut requester,
+        &OpenRequest {
+            role: Some("reviewer".to_string()),
+            model: Some("m-b".to_string()),
+            ..OpenRequest::profile("role-b")
+        }
+        .message(),
+    )
+    .await;
+
+    let window_id = expect_window_opened(read_response(&mut requester).await);
+    h.wait_for_scrollback(&window_id, b"<<argv[2]=m-b>>").await;
+    assert_eq!(window_name(&h, &window_id), "Role B");
+}
+
+#[tokio::test]
+async fn a_role_that_cannot_be_used_is_refused_before_anyone_is_asked_and_names_role() {
+    let dir = TempDir::new("yagura-cli-test", "open-gate-role-invalid");
+    let config = role_config(dir.path(), &[], Some(ROLES), true);
+    let h = Harness::start("open-gate-role-invalid", config).await;
+    let _approver = approver_connection(&h).await;
+    let mut requester = window_connection(&h).await;
+    let before = window_count(&h).await;
+
+    // No row, a name the rule refuses, and the empty name.
+    for role in ["ghost", "bad/name", ""] {
+        send_open_role(&mut requester, role, None).await;
+        assert_eq!(
+            expect_error_naming(read_response(&mut requester).await, "invalid_argument").as_deref(),
+            Some("role"),
+            "role {role:?}"
+        );
+        send_open_role(&mut requester, role, Some(PROFILE_ID)).await;
+        assert_eq!(
+            expect_error_naming(read_response(&mut requester).await, "invalid_argument").as_deref(),
+            Some("role"),
+            "role {role:?} with a profile"
+        );
+    }
+    assert_eq!(window_count(&h).await, before, "nothing may start");
+}
+
+#[tokio::test]
+async fn a_daemon_without_a_roles_file_refuses_every_role_the_same_way() {
+    let dir = TempDir::new("yagura-cli-test", "open-gate-role-no-file");
+    let config = role_config(dir.path(), &["open_window"], None, false);
+    let h = Harness::start("open-gate-role-no-file", config).await;
+    let mut requester = window_connection(&h).await;
+    let before = window_count(&h).await;
+
+    send_open_role(&mut requester, "reviewer", None).await;
+
+    assert_eq!(
+        expect_error_naming(read_response(&mut requester).await, "invalid_argument").as_deref(),
+        Some("role")
+    );
+    assert_eq!(window_count(&h).await, before);
+}
+
+#[tokio::test]
+async fn an_unreadable_roles_file_is_invalid_state_and_does_not_blame_the_role() {
+    let dir = TempDir::new("yagura-cli-test", "open-gate-role-unreadable");
+    let config = role_config(
+        dir.path(),
+        &["open_window"],
+        Some("not a roles file \u{7}"),
+        true,
+    );
+    let h = Harness::start("open-gate-role-unreadable", config).await;
+    let mut requester = window_connection(&h).await;
+    let before = window_count(&h).await;
+
+    send_open_role(&mut requester, "reviewer", None).await;
+
+    assert_eq!(
+        expect_error_naming(read_response(&mut requester).await, "invalid_state"),
+        None,
+        "the value is not what is wrong"
+    );
+    assert_eq!(window_count(&h).await, before);
+}
+
+#[tokio::test]
+async fn an_external_caller_naming_a_role_is_refused_as_unauthorised_before_approval() {
+    let dir = TempDir::new("yagura-cli-test", "open-gate-role-external");
+    let config = role_config(dir.path(), &[], Some(ROLES), true);
+    let h = Harness::start("open-gate-role-external", config).await;
+    let mut external = h.connect().await;
+    let before = window_count(&h).await;
+
+    send_open_profile(&mut external).await;
+    expect_error(read_response(&mut external).await, "approval_required");
+
+    send_open_role(&mut external, "reviewer", None).await;
+    expect_error(read_response(&mut external).await, "auth_failed");
+    assert_eq!(window_count(&h).await, before);
+}
+
+#[tokio::test]
+async fn a_role_open_is_asked_about_like_any_open_and_the_approver_is_shown_the_role() {
+    let dir = TempDir::new("yagura-cli-test", "open-gate-role-asked");
+    let config = role_config(dir.path(), &[], Some(ROLES), true);
+    let h = Harness::start("open-gate-role-asked", config).await;
+    let mut approver = approver_connection(&h).await;
+    let mut requester = window_connection(&h).await;
+    let before = window_count(&h).await;
+
+    send_open_role(&mut requester, "plain", None).await;
+
+    let request = expect_approval_requested(&mut approver).await;
+    assert_has_no_window_to_act_on(&request);
+    assert!(
+        text_lines(&request).contains(&"role: plain"),
+        "the approver reads which role the window is given: {request:?}"
+    );
+    assert_eq!(window_count(&h).await, before);
+
+    decide(&mut approver, &request.request_id, true).await;
+    expect_window_opened(read_response(&mut requester).await);
+    assert_eq!(window_count(&h).await, before + 1);
 }
 
 // --- send_handoff from a profile --------------------------------------------
@@ -731,14 +946,11 @@ async fn an_effort_a_windows_shim_cannot_pass_is_refused_with_the_guidance_befor
 
     send(
         &mut requester,
-        &ClientMessage::OpenWindowFromProfile {
-            profile: "quoted-effort".to_string(),
-            cwd: None,
-            name: None,
-            model: None,
+        &OpenRequest {
             effort: Some("high".to_string()),
-            on_name_taken: Default::default(),
-        },
+            ..OpenRequest::profile("quoted-effort")
+        }
+        .message(),
     )
     .await;
     let message = expect_error(read_response(&mut requester).await, "unsupported");

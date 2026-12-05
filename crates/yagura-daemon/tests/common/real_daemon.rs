@@ -8,6 +8,7 @@
 //! the daemon resolves it from, and each daemon runs under an instance identifier of its
 //! own, so a running daemon of the user is never reached.
 
+use super::open_request::OpenRequest;
 use std::collections::{HashMap, VecDeque};
 use std::ffi::OsString;
 use std::io::Write;
@@ -391,18 +392,7 @@ impl RunningDaemon {
     }
 
     pub async fn open_profile_window(&mut self, sandbox: &Sandbox, profile: &str) -> String {
-        send(
-            &mut self.client,
-            &ClientMessage::OpenWindowFromProfile {
-                profile: profile.to_string(),
-                cwd: None,
-                name: None,
-                model: None,
-                effort: None,
-                on_name_taken: Default::default(),
-            },
-        )
-        .await;
+        send(&mut self.client, &OpenRequest::profile(profile).message()).await;
         match read_response(&mut self.client).await {
             DaemonMessage::WindowOpened { window_id, .. } => window_id,
             other => panic!(

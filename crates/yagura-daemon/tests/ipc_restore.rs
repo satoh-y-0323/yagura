@@ -91,6 +91,11 @@ async fn list_restore_candidates_returns_the_lost_rows_in_open_order_up_to_the_l
         for index in 0..seeded {
             insert_lost_window(&conn, &seeded_id(index), &format!("lost-{index:03}"));
         }
+        conn.execute(
+            "UPDATE windows SET role = ?1 WHERE window_id = ?2",
+            rusqlite::params!["reviewer", seeded_id(0)],
+        )
+        .expect("a window opened with a role records it in its row");
     }
 
     let harness = Harness::start("ipc-restore-lost-rows", config_with_store(db.path.clone())).await;
@@ -102,6 +107,14 @@ async fn list_restore_candidates_returns_the_lost_rows_in_open_order_up_to_the_l
         expected.iter().map(String::as_str).collect::<Vec<_>>(),
         "the candidates must be the first lost rows in the order the windows opened, at most \
          the row limit; an opening or live row is never one"
+    );
+    assert_eq!(
+        read.iter()
+            .map(|c| c.role.as_deref())
+            .take(2)
+            .collect::<Vec<_>>(),
+        [Some("reviewer"), None],
+        "a lost window's role comes back as the candidate's role, and a window without one has none"
     );
 
     drop(harness);

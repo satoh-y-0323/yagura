@@ -11,6 +11,7 @@
 //! already logged it.
 
 use crate::common;
+use crate::common::open_request::OpenRequest;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -238,18 +239,7 @@ impl Scene {
 
     /// Opens a window from `profile` and returns it once its screen waits for input.
     async fn open_profile(&self, client: &mut Connection, profile: &str) -> String {
-        send(
-            client,
-            &ClientMessage::OpenWindowFromProfile {
-                profile: profile.to_string(),
-                cwd: None,
-                name: None,
-                model: None,
-                effort: None,
-                on_name_taken: Default::default(),
-            },
-        )
-        .await;
+        send(client, &OpenRequest::profile(profile).message()).await;
         let id = match read_reply(client).await {
             DaemonMessage::WindowOpened { window_id, .. } => window_id,
             other => panic!("expected window_opened for {profile}, got {other:?}"),

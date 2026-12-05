@@ -40,12 +40,7 @@ fn open_window_args(cwd: Option<&str>) -> OpenWindowArgs {
     OpenWindowArgs {
         command: vec!["probe".to_string()],
         cwd: cwd.map(str::to_string),
-        name: None,
-        vendor: None,
-        detection: None,
-        profile: None,
-        model: None,
-        effort: None,
+        ..super::blank_open_window_args()
     }
 }
 

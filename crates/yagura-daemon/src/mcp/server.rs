@@ -413,10 +413,14 @@ impl<T: DaemonTransport + 'static> YaguraMcpServer<T> {
     }
 
     #[tool(
-        description = "Open a new window running the given command or a launch profile. \
-            Either command (an argument array, never a shell string) or profile (a \
-            profile identifier) must be provided, but not both. When profile is used, \
-            detection and vendor are not allowed. The returned window_id lasts as long as its window does, across a daemon restart; eviction ends it. detection selects a detection \
+        description = "Open a new window running the given command, a launch profile or \
+            a role. Either command (an argument array, never a shell string) or profile (a \
+            profile identifier) and/or role (a role name from list_roles) must be provided, \
+            but command not together with profile or role. With role alone the window \
+            opens with the profile, model and effort of the role's row and receives the \
+            role's prompt; with profile and role, the profile, model and effort you give \
+            are used whole and the role only sets the prompt. A role that has no row is \
+            refused. When profile or role is used, detection and vendor are not allowed. The returned window_id lasts as long as its window does, across a daemon restart; eviction ends it. detection selects a detection \
             definition name (without extension) from the two layers list_detections \
             reports: the definitions bundled with the daemon and its detection \
             directory, where a directory definition hides a bundled one of the same \
@@ -444,6 +448,7 @@ impl<T: DaemonTransport + 'static> YaguraMcpServer<T> {
                 "vendor": { "type": "string" },
                 "detection": { "type": "string" },
                 "profile": { "type": "string" },
+                "role": { "type": "string" },
                 "model": {
                     "type": "string",
                     "description": MODEL_PROPERTY_DESCRIPTION,

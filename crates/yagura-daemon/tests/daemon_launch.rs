@@ -387,6 +387,7 @@ mod bundled_pair {
 
     use yagura_protocol::{ClientMessage, DaemonMessage, DaemonProblemKind};
 
+    use super::common::open_request::OpenRequest;
     use super::common::{self, real_daemon::Sandbox};
     use super::{HOST, install_copy};
 
@@ -401,18 +402,7 @@ mod bundled_pair {
     async fn open_probe(sandbox: &Sandbox, bin: &Path) -> DaemonMessage {
         sandbox.write_var_probe_profile("probe", "PATH", "");
         let mut daemon = sandbox.start_bin(bin).await;
-        common::send(
-            &mut daemon.client,
-            &ClientMessage::OpenWindowFromProfile {
-                profile: "probe".to_string(),
-                cwd: None,
-                name: None,
-                model: None,
-                effort: None,
-                on_name_taken: Default::default(),
-            },
-        )
-        .await;
+        common::send(&mut daemon.client, &OpenRequest::profile("probe").message()).await;
         common::read_response(&mut daemon.client).await
     }
 
@@ -449,18 +439,7 @@ mod bundled_pair {
             other => panic!("expected daemon_health, got {other:?}"),
         }
 
-        common::send(
-            &mut daemon.client,
-            &ClientMessage::OpenWindowFromProfile {
-                profile: "probe".to_string(),
-                cwd: None,
-                name: None,
-                model: None,
-                effort: None,
-                on_name_taken: Default::default(),
-            },
-        )
-        .await;
+        common::send(&mut daemon.client, &OpenRequest::profile("probe").message()).await;
         let reply = common::read_response(&mut daemon.client).await;
         assert!(
             !matches!(reply, DaemonMessage::WindowOpened { .. }),

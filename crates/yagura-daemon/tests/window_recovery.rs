@@ -14,6 +14,7 @@
 
 use crate::common;
 use crate::common::bins::{self, echo_child_path, holder_child_path, relay_path, term_script_path};
+use crate::common::open_request::OpenRequest;
 
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
@@ -1436,18 +1437,7 @@ async fn open_answered(
     sandbox: &Sandbox,
     profile: &str,
 ) -> (String, String) {
-    send(
-        &mut daemon.client,
-        &ClientMessage::OpenWindowFromProfile {
-            profile: profile.to_owned(),
-            cwd: None,
-            name: None,
-            model: None,
-            effort: None,
-            on_name_taken: Default::default(),
-        },
-    )
-    .await;
+    send(&mut daemon.client, &OpenRequest::profile(profile).message()).await;
     match read_response(&mut daemon.client).await {
         DaemonMessage::WindowOpened {
             window_id,
@@ -1699,14 +1689,11 @@ async fn a_window_whose_daemon_ended_once_its_holder_started_is_taken_back_from_
     .await;
     send(
         &mut first.client,
-        &ClientMessage::OpenWindowFromProfile {
-            profile: INJECTED_PROFILE.to_owned(),
-            cwd: None,
+        &OpenRequest {
             name: Some(NAME.to_owned()),
-            model: None,
-            effort: None,
-            on_name_taken: Default::default(),
-        },
+            ..OpenRequest::profile(INJECTED_PROFILE)
+        }
+        .message(),
     )
     .await;
     first.wait_for_fault_end().await;
@@ -1756,6 +1743,119 @@ async fn a_window_whose_daemon_ended_once_its_holder_started_is_taken_back_from_
         stored_hooks.as_deref(),
         Some("injection"),
         "the window's row holds the hook route its open settled once its holder runs"
+    );
+}
+
+/// The role the window `window_id` answers a nameless `get_role` with, asked from a client
+/// started in the window, as its CLI's bridge would.
+async fn role_of_window(
+    daemon: &mut RunningDaemon,
+    sandbox: &Sandbox,
+    log: &mut ClientLog,
+    window_id: &str,
+) -> String {
+    let conn = log.new_conn();
+    let identify = log.exchange(&conn, &identify_message(window_id, None), ClientRead::One);
+    let get_role = log.exchange(
+        &conn,
+        &ClientMessage::GetRole { name: None },
+        ClientRead::One,
+    );
+    let commands = [identify, get_role];
+    daemon.start_client_once(window_id, log, &commands).await;
+    expect_identified(log.message(&commands[0]).await, window_id);
+    match log.message(&commands[1]).await {
+        DaemonMessage::RoleDetail { role, .. } => role.name,
+        other => panic!(
+            "expected role_detail, got {other:?}; daemon log:\n{}",
+            sandbox.daemon_log()
+        ),
+    }
+}
+
+/// A window opened with a role keeps it across its daemon: the next daemon takes the
+/// window back from its row, and again from its holder's launch record once the row is
+/// gone, and its nameless `get_role` still answers the role it was opened with.
+#[tokio::test]
+async fn a_window_opened_with_a_role_keeps_it_when_taken_back_from_its_row_and_from_its_record() {
+    const ROLE: &str = "reviewer";
+    let sandbox = Sandbox::new("recover-role");
+    let log = sandbox.tree.path().join("input.log");
+    write_script_profile(&sandbox, "script", &log, None);
+    let roles = sandbox.tree.make_dir("roles").join("roles.toml");
+    std::fs::write(
+        &roles,
+        format!("schema = 1\n\n[[role]]\nname = \"{ROLE}\"\nprofile = \"script\"\n"),
+    )
+    .unwrap();
+    let env = [
+        ("YAGURA_STATUS_TOKEN_OVERRIDE", TOKEN),
+        ("YAGURA_ROLES", utf8(&roles)),
+    ];
+
+    let mut first = sandbox.start_from(&env).await;
+    // A role is named by a window or an approver, and a window's requests are taken only
+    // from its own process tree, so the open comes from a client started in the opener.
+    let opener = first.open_profile_window(&sandbox, "script").await;
+    let mut opener_log = ClientLog::new(&sandbox, "opener");
+    let conn = opener_log.new_conn();
+    let identify = opener_log.exchange(&conn, &identify_message(&opener, None), ClientRead::One);
+    let open = opener_log.exchange(
+        &conn,
+        &OpenRequest {
+            role: Some(ROLE.to_owned()),
+            ..OpenRequest::default()
+        }
+        .message(),
+        ClientRead::One,
+    );
+    let opening = [identify, open];
+    first
+        .start_client_once(&opener, &opener_log, &opening)
+        .await;
+    let window_id = opened_window(&mut opener_log, &opening, &opener).await;
+    let mut asker = ClientLog::new(&sandbox, "role");
+    assert_eq!(
+        role_of_window(&mut first, &sandbox, &mut asker, &window_id).await,
+        ROLE
+    );
+    until_rows_settled(&sandbox, &[&opener, &window_id]).await;
+    let row_role = |id: &str| -> Option<String> {
+        store::open_readonly(&store_db(&sandbox))
+            .expect("open the store")
+            .query_row(
+                "SELECT role FROM windows WHERE window_id = ?1",
+                [id],
+                |row| row.get(0),
+            )
+            .expect("the window has a row")
+    };
+    assert_eq!(row_role(&window_id).as_deref(), Some(ROLE));
+    assert_eq!(
+        row_role(&opener),
+        None,
+        "a window opened without a role has none"
+    );
+    first.kill_keeping_windows();
+
+    let mut next = sandbox.start_from(&env).await;
+    listed(&mut next, &sandbox, &window_id).await;
+    assert_eq!(
+        role_of_window(&mut next, &sandbox, &mut asker, &window_id).await,
+        ROLE,
+        "taken back with its row"
+    );
+    next.kill_keeping_windows();
+
+    for file in ["yagura.db", "yagura.db-wal", "yagura.db-shm"] {
+        let _ = std::fs::remove_file(sandbox.data_root().join(file));
+    }
+    let mut last = sandbox.start_from(&env).await;
+    listed(&mut last, &sandbox, &window_id).await;
+    assert_eq!(
+        role_of_window(&mut last, &sandbox, &mut asker, &window_id).await,
+        ROLE,
+        "taken back from its launch record"
     );
 }
 

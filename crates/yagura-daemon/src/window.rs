@@ -270,6 +270,7 @@ fn window_values(
         opener: provenance.opener.clone(),
         task_plan_id: task.map(|task| task.plan_id.clone()),
         task_id: task.map(|task| task.task_id.clone()),
+        role: provenance.role.clone(),
         credentials: credentials_kind(provenance.credentials),
         hooks: Some(provenance.hooks),
         facts: provenance.facts.clone(),
@@ -390,6 +391,8 @@ pub struct TaskOrigin {
 /// Where a window's role comes from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RoleOrigin {
+    /// The window was opened with this role, so it is the window's role.
+    Chosen(String),
     /// The window was opened for this plan task, so its role is the task's.
     Task(TaskOrigin),
 }
@@ -411,6 +414,9 @@ pub struct WindowProvenance {
     pub opener: Option<String>,
     /// The plan task this window was opened for, if any.
     pub task_origin: Option<TaskOrigin>,
+    /// The role the window was opened with, `None` when none was chosen. Never
+    /// set for a task window, whose role comes from its task.
+    pub role: Option<String>,
     /// The profile launch this window came from. `None` for a window opened
     /// from a raw argv.
     pub launch: Option<LaunchIdentity>,
@@ -672,6 +678,8 @@ pub enum RejectedArgument {
     Cwd,
     /// The request's display name.
     Name,
+    /// The request's role.
+    Role,
 }
 
 impl RejectedArgument {
@@ -680,6 +688,7 @@ impl RejectedArgument {
         match self {
             Self::Cwd => "cwd",
             Self::Name => "name",
+            Self::Role => "role",
         }
     }
 }
@@ -1083,12 +1092,17 @@ impl WindowEntry {
         self.provenance.task_origin.as_ref()
     }
 
-    /// Where this window's role comes from, `None` when it has none. Reached
-    /// only through `ipc::window_role`'s `resolve_role`, which holds the
-    /// steps that turn an origin into a role.
+    /// Where this window's role comes from, `None` when it has none: the role
+    /// it was opened with, else its task's. Reached only through
+    /// `ipc::window_role`'s `resolve_role`, which holds the steps that turn an
+    /// origin into a role.
     #[must_use]
     pub fn role_origin(&self) -> Option<RoleOrigin> {
-        self.task_origin().cloned().map(RoleOrigin::Task)
+        self.provenance
+            .role
+            .clone()
+            .map(RoleOrigin::Chosen)
+            .or_else(|| self.task_origin().cloned().map(RoleOrigin::Task))
     }
 
     /// The `detection` field this window's [`OpenWindowRequest`] carried,
@@ -3437,6 +3451,7 @@ impl WindowRegistry {
                 .clone()
                 .zip(values.task_id.clone())
                 .map(|(plan_id, task_id)| TaskOrigin { plan_id, task_id }),
+            role: values.role.clone(),
             launch: values.profile.clone().map(|profile| LaunchIdentity {
                 profile,
                 model: values.model.clone(),
@@ -3686,6 +3701,7 @@ fn unknown_values(window_id: &str) -> WindowValues {
         opener: None,
         task_plan_id: None,
         task_id: None,
+        role: None,
         credentials: credentials_kind(CredentialsMode::Env),
         hooks: None,
         facts: WindowFacts::default(),

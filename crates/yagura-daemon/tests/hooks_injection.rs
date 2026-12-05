@@ -12,6 +12,7 @@
 
 use crate::common;
 use crate::common::bins::{argv_probe_path, argv_probe_profile_source, ready_child_path};
+use crate::common::open_request::OpenRequest;
 
 use std::path::{Path, PathBuf};
 
@@ -74,14 +75,11 @@ fn daemon_config(
 async fn open_from_profile(client: &mut Connection, profile: &str, model: Option<&str>) -> String {
     send(
         client,
-        &ClientMessage::OpenWindowFromProfile {
-            profile: profile.to_string(),
-            cwd: None,
-            name: None,
+        &OpenRequest {
             model: model.map(str::to_string),
-            effort: None,
-            on_name_taken: Default::default(),
-        },
+            ..OpenRequest::profile(profile)
+        }
+        .message(),
     )
     .await;
     match read_response(client).await {
@@ -1163,18 +1161,7 @@ async fn a_guest_windows_wake_path_is_in_the_lowest_slot_no_living_window_holds(
         "a window opened once the first has ended takes its slot again"
     );
 
-    send(
-        &mut client,
-        &ClientMessage::OpenWindowFromProfile {
-            profile: "wake-broken".to_string(),
-            cwd: None,
-            name: None,
-            model: None,
-            effort: None,
-            on_name_taken: Default::default(),
-        },
-    )
-    .await;
+    send(&mut client, &OpenRequest::profile("wake-broken").message()).await;
     let failed = read_response(&mut client).await;
     assert!(
         !matches!(failed, DaemonMessage::WindowOpened { .. }),
@@ -1430,14 +1417,11 @@ async fn a_guest_window_opened_without_a_folder_starts_in_the_home_its_profile_p
     }
     send(
         &mut client,
-        &ClientMessage::OpenWindowFromProfile {
-            profile: "home-printed".to_string(),
+        &OpenRequest {
             cwd: Some(chosen.display().to_string()),
-            name: None,
-            model: None,
-            effort: None,
-            on_name_taken: Default::default(),
-        },
+            ..OpenRequest::profile("home-printed")
+        }
+        .message(),
     )
     .await;
     let named = match read_response(&mut client).await {

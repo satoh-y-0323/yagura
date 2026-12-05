@@ -14,6 +14,7 @@
 
 use crate::common;
 use crate::common::bins::ready_child_path;
+use crate::common::open_request::OpenRequest;
 
 use std::path::{Path, PathBuf};
 
@@ -68,18 +69,7 @@ fn profile_source(hooks: bool) -> String {
 }
 
 async fn open_from_profile(client: &mut Connection, profile: &str) -> String {
-    send(
-        client,
-        &ClientMessage::OpenWindowFromProfile {
-            profile: profile.to_string(),
-            cwd: None,
-            name: None,
-            model: None,
-            effort: None,
-            on_name_taken: Default::default(),
-        },
-    )
-    .await;
+    send(client, &OpenRequest::profile(profile).message()).await;
     match read_response(client).await {
         DaemonMessage::WindowOpened { window_id, .. } => window_id,
         other => panic!("expected window_opened, got {other:?}"),

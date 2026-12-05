@@ -7,8 +7,7 @@
 //!
 //! Public surface under test:
 //! - `RoleRow { name, profile, model: Option<String>, effort: Option<String> }`
-//! - `RolesTable { rows: Vec<RoleRow> }`, with `RolesTable::assignment_for(&self,
-//!   role_name: &str) -> Option<yagura_daemon::plan::Assignment>`
+//! - `RolesTable { rows: Vec<RoleRow> }`
 //! - `RolesTable::select(&self, RoleChoice) -> Option<&RoleRow>`: the one place
 //!   a row is chosen, by name (`RoleChoice::Named`, no fall-back) or for a task
 //!   (`RoleChoice::Task`, the role's row, else the `default_role` row)
@@ -474,12 +473,20 @@ fn save_roles_rejects_one_row_over_the_limit() {
 }
 
 // ---------------------------------------------------------------------
-// RolesTable::assignment_for maps a role name into an
-// yagura_daemon::plan::Assignment triple, ready for plan::resolve_assignment.
+// The row chosen by name maps into an yagura_daemon::plan::Assignment triple,
+// ready for plan::resolve_assignment.
 // ---------------------------------------------------------------------
 
+fn assignment_of_named(table: &RolesTable, name: &str) -> Option<Assignment> {
+    table.select(RoleChoice::Named(name)).map(|row| Assignment {
+        profile: row.profile.clone(),
+        model: row.model.clone(),
+        effort: row.effort.clone(),
+    })
+}
+
 #[test]
-fn assignment_for_returns_the_matching_rows_assignment() {
+fn the_row_chosen_by_name_maps_to_its_assignment() {
     let table = RolesTable {
         rows: vec![RoleRow {
             name: "impl".to_string(),
@@ -490,7 +497,7 @@ fn assignment_for_returns_the_matching_rows_assignment() {
         default_role: None,
     };
 
-    let resolved = table.assignment_for("impl");
+    let resolved = assignment_of_named(&table, "impl");
     assert_eq!(
         resolved,
         Some(Assignment {
@@ -502,12 +509,12 @@ fn assignment_for_returns_the_matching_rows_assignment() {
     assert_eq!(
         table.select(RoleChoice::Named("impl")),
         table.rows.first(),
-        "choosing by name must pick the row assignment_for reads, name included"
+        "choosing by name must pick the row, name included"
     );
 }
 
 #[test]
-fn assignment_for_returns_none_for_an_absent_role_name() {
+fn an_absent_role_name_maps_to_no_assignment() {
     let table = RolesTable {
         rows: vec![RoleRow {
             name: "impl".to_string(),
@@ -518,12 +525,12 @@ fn assignment_for_returns_none_for_an_absent_role_name() {
         default_role: None,
     };
 
-    assert_eq!(table.assignment_for("no-such-role"), None);
+    assert_eq!(assignment_of_named(&table, "no-such-role"), None);
     assert_eq!(table.select(RoleChoice::Named("no-such-role")), None);
 }
 
 #[test]
-fn assignment_for_handles_a_row_without_model_or_effort() {
+fn a_row_without_model_or_effort_maps_to_an_assignment_without_them() {
     let table = RolesTable {
         rows: vec![RoleRow {
             name: "review".to_string(),
@@ -534,7 +541,7 @@ fn assignment_for_handles_a_row_without_model_or_effort() {
         default_role: None,
     };
 
-    let resolved = table.assignment_for("review");
+    let resolved = assignment_of_named(&table, "review");
     assert_eq!(
         resolved,
         Some(Assignment {

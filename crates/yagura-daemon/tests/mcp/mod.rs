@@ -21,6 +21,7 @@ use std::sync::{Mutex, PoisonError};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
+use yagura_daemon::mcp::tools::OpenWindowArgs;
 use yagura_daemon::mcp::{DaemonTransport, RequesterIdentity, TransportError};
 use yagura_os::{IpcTransport, PlatformIpc};
 use yagura_protocol::relay::RelayFrame;
@@ -29,6 +30,22 @@ use yagura_protocol::{
 };
 
 use crate::common::relay::{RelayClient, hello};
+
+/// An `open_window` argument set that decides nothing. A test names only the
+/// arguments it decides, so a field added to `OpenWindowArgs` is added here once.
+pub fn blank_open_window_args() -> OpenWindowArgs {
+    OpenWindowArgs {
+        command: Vec::new(),
+        cwd: None,
+        name: None,
+        vendor: None,
+        detection: None,
+        profile: None,
+        role: None,
+        model: None,
+        effort: None,
+    }
+}
 
 /// A window's claim on a connection: its ID and its per-boot status token.
 #[derive(Debug, Clone)]

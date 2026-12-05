@@ -409,6 +409,17 @@ fn fresh_open_store_reaches_the_shipped_schema_version_with_the_same_object_name
          or writes"
     );
 
+    let (_before_role_db, before_role) =
+        migrated_readonly("store-fresh-open-before-028", &[&store::MIGRATIONS[..27]]);
+    assert!(
+        !window_columns(&before_role).contains(&"role".to_string()),
+        "the window table must lack the role column before migration 028, or the check below          proves nothing about that migration"
+    );
+    assert!(
+        window_columns(&conn).contains(&"role".to_string()),
+        "migration 028 must give the window table the role column a window opened with a role          is recorded in"
+    );
+
     let names: Vec<String> = read_schema(&conn)
         .into_iter()
         .map(|(_, name, _)| name)

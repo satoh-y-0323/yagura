@@ -13,6 +13,7 @@
 //! `profile_load.rs`'s general parsing rules.
 
 use crate::common;
+use crate::common::open_request::OpenRequest;
 
 use common::docs::read_doc_verbatim;
 use yagura_daemon::mcp_registration::{
@@ -826,18 +827,7 @@ async fn the_codex_cli_family_spawns_with_no_daemon_but_wakes_without_it() {
         };
         let h = common::Harness::start("bundled-no-daemon", config).await;
         let mut client = h.connect().await;
-        common::send(
-            &mut client,
-            &yagura_protocol::ClientMessage::OpenWindowFromProfile {
-                profile: id.to_string(),
-                cwd: None,
-                name: None,
-                model: None,
-                effort: None,
-                on_name_taken: Default::default(),
-            },
-        )
-        .await;
+        common::send(&mut client, &OpenRequest::profile(id).message()).await;
         let window_id = match common::read_response(&mut client).await {
             yagura_protocol::DaemonMessage::WindowOpened { window_id, .. } => window_id,
             other => panic!("{id}: expected window_opened, got {other:?}"),

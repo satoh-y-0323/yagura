@@ -516,6 +516,7 @@ const LAUNCH_TOOL_SCHEMAS: &[(&str, &[&str], &[&str])] = &[
             "vendor",
             "detection",
             "profile",
+            "role",
             "model",
             "effort",
         ],
@@ -532,6 +533,20 @@ fn launch_tool_schemas_name_every_argument_and_require_none() {
     for (name, properties, required) in LAUNCH_TOOL_SCHEMAS {
         assert_schema_names_and_requires(tools, name, properties, required);
     }
+
+    let role = find_tool(tools, "open_window")
+        .get("inputSchema")
+        .and_then(|schema| schema.get("properties"))
+        .and_then(|properties| properties.get("role"))
+        .expect("open_window names a role argument");
+    let kind = role
+        .get("type")
+        .unwrap_or_else(|| panic!("the role schema declares a type: {role}"))
+        .to_string();
+    assert!(
+        kind.contains("string"),
+        "role must be a string, schema says {kind}"
+    );
 }
 
 /// Asserts that tool `name`'s delivered `inputSchema` declares exactly

@@ -187,6 +187,11 @@ pub struct OpenWindowArgs {
     /// Optional profile identifier. Mutually exclusive with `command`, `detection`, and `vendor`.
     #[serde(default)]
     pub profile: Option<String>,
+    /// Optional role the window opens as. Mutually exclusive with `command`,
+    /// `detection` and `vendor`; alone it also supplies the profile, model
+    /// and effort from the role's row.
+    #[serde(default)]
+    pub role: Option<String>,
     /// Model launch option. Only valid with `profile`; the daemon resolves
     /// the value against the profile's own alias table.
     pub model: Option<String>,
@@ -636,9 +641,10 @@ pub async fn withdraw_message<T: DaemonTransport>(
     }
 }
 
-/// `open_window`: either `command` (as a non-empty array) or `profile` (as a
-/// non-empty string) must be provided, but not both. When `profile` is
-/// specified, `detection` and `vendor` are rejected as mutually exclusive.
+/// `open_window`: `command` (as a non-empty array) or `profile` (as a
+/// non-empty string) and/or `role` must be provided, but `command` not with
+/// either of the others. When `profile` or `role` is specified, `detection`
+/// and `vendor` are rejected as mutually exclusive.
 /// `detection` is forwarded to the daemon as an optional per-window detection
 /// definition selector.
 ///
@@ -652,16 +658,18 @@ pub async fn open_window<T: DaemonTransport>(
     yagura_protocol::validate_open_window_exclusivity(
         !args.command.is_empty(),
         args.profile.as_deref(),
+        args.role.as_deref(),
         args.detection.as_deref(),
         args.vendor.as_deref(),
         has_launch_option(args.model.as_deref(), args.effort.as_deref()),
     )
     .map_err(|err| ToolError::InvalidArgument(err.to_string()))?;
 
-    let response = if let Some(profile) = args.profile {
+    let response = if args.profile.is_some() || args.role.is_some() {
         transport
             .round_trip(ClientMessage::OpenWindowFromProfile {
-                profile,
+                profile: args.profile,
+                role: args.role,
                 cwd: args.cwd,
                 name: args.name,
                 model: args.model,

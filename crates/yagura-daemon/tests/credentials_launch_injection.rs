@@ -10,6 +10,7 @@
 //! measured.
 
 use crate::common;
+use crate::common::open_request::OpenRequest;
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -105,18 +106,7 @@ fn config(profiles_dir: PathBuf, mcp_dir: &Path, bridge: Option<PathBuf>) -> Dae
 }
 
 async fn open(client: &mut Connection, profile: &str) -> String {
-    send(
-        client,
-        &ClientMessage::OpenWindowFromProfile {
-            profile: profile.to_string(),
-            cwd: None,
-            name: None,
-            model: None,
-            effort: None,
-            on_name_taken: Default::default(),
-        },
-    )
-    .await;
+    send(client, &OpenRequest::profile(profile).message()).await;
     match read_response(client).await {
         DaemonMessage::WindowOpened { window_id, .. } => window_id,
         other => panic!("expected window_opened for {profile}, got {other:?}"),
@@ -696,18 +686,7 @@ async fn daemon_named_to_window(tables: &str) -> Result<(String, String), Box<Da
     )
     .await;
     let mut client = h.connect().await;
-    send(
-        &mut client,
-        &ClientMessage::OpenWindowFromProfile {
-            profile: "door".to_string(),
-            cwd: None,
-            name: None,
-            model: None,
-            effort: None,
-            on_name_taken: Default::default(),
-        },
-    )
-    .await;
+    send(&mut client, &OpenRequest::profile("door").message()).await;
     let seen = match read_response(&mut client).await {
         DaemonMessage::WindowOpened { .. } => {
             let args = launch_args_logged_in(&logs).await;

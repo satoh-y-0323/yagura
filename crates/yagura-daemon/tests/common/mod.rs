@@ -2780,6 +2780,7 @@ pub mod detection_rules;
 pub mod docs;
 pub mod door_relay;
 pub mod global_tracing;
+pub mod open_request;
 pub mod real_daemon;
 pub mod relay;
 pub mod store_fixtures;

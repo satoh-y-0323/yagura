@@ -21,6 +21,7 @@ use crate::common::door_relay::{
     Printed, claim_endpoint, door_command, read_json_frame, relay_door, run_door, run_with_input,
     unique_instance,
 };
+use crate::common::open_request::OpenRequest;
 
 use std::path::PathBuf;
 use std::process::Output;
@@ -1518,18 +1519,7 @@ pub(crate) async fn door_answer(
 /// Opens a window from the profile `profile` of `h`'s daemon.
 pub(crate) async fn open_from_profile(h: &Harness, profile: &str) -> String {
     let mut client = h.connect().await;
-    common::send(
-        &mut client,
-        &yagura_protocol::ClientMessage::OpenWindowFromProfile {
-            profile: profile.to_string(),
-            cwd: None,
-            name: None,
-            model: None,
-            effort: None,
-            on_name_taken: Default::default(),
-        },
-    )
-    .await;
+    common::send(&mut client, &OpenRequest::profile(profile).message()).await;
     match common::read_response(&mut client).await {
         yagura_protocol::DaemonMessage::WindowOpened { window_id, .. } => window_id,
         other => panic!("expected window_opened for {profile}, got {other:?}"),

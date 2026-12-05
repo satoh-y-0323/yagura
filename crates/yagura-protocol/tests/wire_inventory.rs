@@ -371,6 +371,7 @@ wire_sample!(struct RestoreCandidate {
     profile,
     model,
     effort,
+    role,
 });
 wire_sample!(struct ProfileInfo {
     id,
@@ -694,6 +695,7 @@ fn client_message_corpus() -> Vec<ClientMessage> {
         wire_sample!(ClientMessage::ListProfiles),
         wire_sample!(ClientMessage::OpenWindowFromProfile {
             profile,
+            role,
             cwd,
             name,
             model,

@@ -241,6 +241,7 @@ async fn a_windows_row_comes_before_its_child_follows_its_values_and_goes_with_i
                     plan_id: "wt-plan-1".to_owned(),
                     task_id: "wt-task-1".to_owned(),
                 }),
+                role: Some("wt-role".to_owned()),
                 launch: Some(LaunchIdentity {
                     profile: "wt-profile".to_owned(),
                     model: Some("wt-model".to_owned()),
@@ -270,6 +271,7 @@ async fn a_windows_row_comes_before_its_child_follows_its_values_and_goes_with_i
         ("wt-profile", "the profile"),
         ("wt-model", "the model"),
         ("wt-effort", "the effort"),
+        ("wt-role", "the role"),
         ("wopener01", "the opener"),
         ("env", "the credentials' kind"),
     ] {
