@@ -708,6 +708,111 @@ async fn updating_the_wsl_row_keeps_its_owned_hooks_file() {
     update_keeps_the_owned_file_case(OWNED_WSL_PROFILE, "json-entry-hooks-update-wsl").await;
 }
 
+/// Starts the owned WSL row with its placed profile edited by `edit`, to give its file tools
+/// a shape the fixtures do not have.
+async fn start_owned_wsl_edited(
+    tag: &str,
+    layout: &Layout,
+    edit: impl FnOnce(&mut toml::Table),
+) -> Harness {
+    let mut root: toml::Table = fixture_profile(OWNED_WSL_PROFILE, layout, None)
+        .parse()
+        .expect("the placed profile is TOML");
+    edit(&mut root);
+    write_profile(
+        &layout.profiles_dir,
+        PLACED_ID,
+        &toml::to_string(&root).expect("serialize the edited profile"),
+    );
+    Harness::start(tag, hooks_config(layout)).await
+}
+
+/// Registers, then removes, and returns the Remove's steps; the emptied file is left for the
+/// caller to look at.
+async fn remove_the_owned_wsl_row(h: &Harness) -> Steps {
+    let mut approver = approver_connection(h).await;
+    let (error, _, steps) = run_action(&mut approver, McpRegistrationAction::Register, 1).await;
+    assert_eq!(error, None, "{steps}");
+    let (error, status, steps) = run_action(&mut approver, McpRegistrationAction::Remove, 2).await;
+    assert_eq!(
+        error, None,
+        "a file left in place is not a failure: {steps}"
+    );
+    assert_eq!(
+        status.state,
+        McpRegistrationState::NotRegistered,
+        "{status:?}"
+    );
+    steps
+}
+
+fn assert_left_empty_and_not_reported_deleted(layout: &Layout, steps: &Steps) {
+    assert!(
+        !steps.text().contains("then deleted"),
+        "a file that is still there is not reported deleted: {steps}"
+    );
+    assert_eq!(
+        layout.hooks_value(),
+        json!({}),
+        "the file stays, holding what Remove wrote"
+    );
+}
+
+/// A replace tool that does not take `{action}` cannot be asked to delete, so the file stays
+/// and the step says so.
+#[tokio::test]
+async fn removing_a_row_whose_replace_tool_cannot_delete_leaves_the_file_and_says_so() {
+    let tag = "json-entry-hooks-owned-no-delete-tool";
+    let layout = Layout::for_profile(tag, OWNED_WSL_PROFILE);
+    let h = start_owned_wsl_edited(tag, &layout, |root| {
+        let replace = root
+            .get_mut("host_paths")
+            .and_then(toml::Value::as_table_mut)
+            .and_then(|tools| tools.get_mut("replace"))
+            .and_then(toml::Value::as_array_mut)
+            .expect("the WSL row has a replace tool");
+        replace.retain(|arg| arg.as_str() != Some("{action}"));
+    })
+    .await;
+
+    let steps = remove_the_owned_wsl_row(&h).await;
+
+    assert_left_empty_and_not_reported_deleted(&layout, &steps);
+    assert!(
+        steps
+            .text()
+            .contains("stays, since the profile's replace tool cannot delete it"),
+        "{steps}"
+    );
+}
+
+/// A delete tool that exits `0` and leaves the file is found out by reading the file again.
+#[tokio::test]
+async fn removing_a_row_whose_delete_tool_leaves_the_file_says_it_could_not_be_deleted() {
+    let tag = "json-entry-hooks-owned-delete-keeps";
+    let layout = Layout::for_profile(tag, OWNED_WSL_PROFILE);
+    let h = start_owned_wsl_edited(tag, &layout, |root| {
+        root.get_mut("env")
+            .and_then(toml::Value::as_table_mut)
+            .expect("the placed profile has an env table")
+            .insert(
+                "MCP_CLI_STUB_DELETE_KEEPS_FILE".into(),
+                toml::Value::String("1".into()),
+            );
+    })
+    .await;
+
+    let steps = remove_the_owned_wsl_row(&h).await;
+
+    assert_left_empty_and_not_reported_deleted(&layout, &steps);
+    assert!(
+        steps
+            .text()
+            .contains("holds nothing else but could not be deleted"),
+        "{steps}"
+    );
+}
+
 /// A hooks file that is a link is the user's arrangement: the link stays and the file it
 /// points to is left holding what Remove wrote.
 #[cfg(unix)]

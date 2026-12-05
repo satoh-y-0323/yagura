@@ -890,8 +890,10 @@ impl ConnectionOutbound {
         }
     }
 
-    /// The daemon has decided to end this connection: the writer accepts no
-    /// more frames, writes out what is queued, and releases the write half.
+    /// The daemon has decided to end this connection: the writer writes out
+    /// what is queued, including frames queued before it notices this, and
+    /// then releases the write half. Frames queued after it notices are
+    /// refused.
     fn close(&self) {
         // A stored permit, so the writer sees it even if it is not waiting yet.
         self.closing.notify_one();

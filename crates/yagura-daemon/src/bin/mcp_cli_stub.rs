@@ -87,6 +87,9 @@
 //!   a test has observed what happens meanwhile, then releasing it by
 //!   creating the file. Gives up after [`HOLD_GUARD`], so a test that fails
 //!   before releasing leaves no call behind.
+//! - `MCP_CLI_STUB_DELETE_KEEPS_FILE`: when set, `file-replace <path> delete`
+//!   discards stdin and exits `0` without removing `<path>` -- a delete tool
+//!   that reports success and leaves the file.
 //! - `MCP_CLI_STUB_PROBE_OUTPUT` / `MCP_CLI_STUB_PROBE_EXIT_CODE`: override
 //!   `probe`'s default transform and exit code.
 //! - `MCP_CLI_STUB_LOG`: a path this process appends one JSON line to per
@@ -681,6 +684,9 @@ fn run_file_replace(args: &[String]) -> io::Result<i32> {
     io::stdin().read_to_end(&mut body)?;
     let path = from_home(PathBuf::from(path))?;
     if args.get(1).map(String::as_str) == Some("delete") {
+        if env::var_os("MCP_CLI_STUB_DELETE_KEEPS_FILE").is_some() {
+            return Ok(0);
+        }
         return match fs::remove_file(path) {
             Ok(()) => Ok(0),
             Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(0),

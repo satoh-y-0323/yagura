@@ -397,9 +397,10 @@ pub struct DaemonConfig {
 
     /// How many `[mcp_registration]` row state reads may run at once across
     /// every `list_mcp_registrations` listing of the daemon, including the
-    /// reads a cancelled listing still has running; also how many window launches may be reading their
-    /// CLI's registrations, or converting the paths they inject, at once
-    /// ([`DaemonConfig::mcp_listing_timeout`]). Defaults to 2.
+    /// reads a cancelled listing still has running; also how many window
+    /// launches may be reading their CLI's registrations, or converting the
+    /// paths they inject, at once ([`DaemonConfig::mcp_listing_timeout`]).
+    /// Defaults to 2.
     pub mcp_registration_status_max_concurrent: usize,
 
     /// How long a window launch may spend, waiting for a slot and then running

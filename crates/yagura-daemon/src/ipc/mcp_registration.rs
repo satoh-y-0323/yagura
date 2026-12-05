@@ -1752,8 +1752,8 @@ pub(super) struct RunRequest {
 /// `mcp_registration_requested` answer is sent once the change slot
 /// (`gates.change_permits`, capacity 1 across the whole daemon) is
 /// admitted; the operation itself then runs from a detached task, as
-/// [`handle_list_mcp_registrations`]'s row reads do, so a caller reading its own connection is never blocked on another
-/// connection's operation. The operation's outcome is pushed to every
+/// [`handle_list_mcp_registrations`]'s row reads do, so a caller reading its
+/// own connection is never blocked on another connection's operation. The operation's outcome is pushed to every
 /// registered approver as a [`DaemonMessage::McpRegistrationResult`], and the
 /// change is on `gates.changes` from before the answer until then.
 ///

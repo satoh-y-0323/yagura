@@ -273,7 +273,9 @@ sets it, so a release that does not leaves a window unprotected until it is upda
 | A window of the Windows yagura: a bridge or door of this release's Linux yagura | Steps down, or ends quietly | -- |
 | A window of the Windows yagura: a bridge or door of an older Linux yagura | Compared by name only, so the same name serves and sends | The Linux yagura is updated |
 | An older Linux daemon, started from a window of the Windows yagura | It does not replace the inherited `YAGURA_WINDOW_HOST=windows`, so this release's Linux bridges step down in its windows, its own included | The Linux yagura is updated |
-| An older Windows daemon, started from a window of the Linux yagura | It does not replace the inherited `unix`, so this release's Windows bridges step down in its windows, its own included | The Windows daemon is restarted from this release | The same holds for
+| An older Windows daemon, started from a window of the Linux yagura | It does not replace the inherited `unix`, so this release's Windows bridges step down in its windows, its own included | The Windows daemon is restarted from this release |
+
+The same holds for
 [a dev run](instances.md#windows-and-the-instance-they-belong-to): one started in a WSL window of a
 Windows yagura is not refused, because the two sides are not the same instance, but give them
 different names all the same.

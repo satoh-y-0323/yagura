@@ -39,7 +39,7 @@ use std::process::Stdio as StdStdio;
 use serde_json::json;
 use yagura_os::InstanceNamespace;
 use yagura_test_support::paths::TempDir;
-use yagura_test_support::window_env::AMBIENT_WINDOW_ENV;
+use yagura_test_support::window_env::scrub;
 
 use crate::common;
 
@@ -534,9 +534,7 @@ async fn store_override_does_not_block_a_named_instance_from_connecting() {
 #[test]
 fn invalid_instance_identifier_is_rejected_and_never_echoed() {
     let mut command = std::process::Command::new(mcp_bin());
-    for name in AMBIENT_WINDOW_ENV {
-        command.env_remove(name);
-    }
+    scrub(&mut command);
     let output = command
         .env("YAGURA_INSTANCE", REJECTED_INSTANCE_CANARY)
         .stdin(StdStdio::null())
@@ -570,9 +568,7 @@ fn invalid_instance_identifier_is_rejected_and_never_echoed() {
 #[test]
 fn empty_instance_identifier_is_rejected_not_rounded_to_the_default_instance() {
     let mut command = std::process::Command::new(mcp_bin());
-    for name in AMBIENT_WINDOW_ENV {
-        command.env_remove(name);
-    }
+    scrub(&mut command);
     let output = command
         .env("YAGURA_INSTANCE", "")
         .stdin(StdStdio::null())

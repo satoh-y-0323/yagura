@@ -16,7 +16,7 @@ use tokio::task::JoinHandle;
 use yagura_protocol::relay::RELAY_ERROR_CODE;
 
 use crate::HANG_GUARD;
-use crate::window_env::AMBIENT_WINDOW_ENV;
+use crate::window_env::scrub;
 
 /// The word and the text of an error a relay or a daemon wrote itself to a
 /// `tools/call`: a result with `isError: true` and one text content that
@@ -89,7 +89,7 @@ pub struct RelayProcess {
 }
 
 impl RelayProcess {
-    /// Starts the relay executable `bin` with [`AMBIENT_WINDOW_ENV`] removed, then
+    /// Starts the relay executable `bin` with the ambient window environment scrubbed (see [`scrub`]), then
     /// `env` set and `args` on its command line. The test's own environment
     /// is not changed.
     ///
@@ -103,9 +103,7 @@ impl RelayProcess {
     pub fn spawn(bin: &Path, env: &[(&str, &str)], args: &[&OsStr]) -> Self {
         let mut command = Command::new(bin);
         command.args(args);
-        for name in AMBIENT_WINDOW_ENV {
-            command.env_remove(name);
-        }
+        scrub(command.as_std_mut());
         command
             .envs(env.iter().copied())
             .stdin(Stdio::piped())

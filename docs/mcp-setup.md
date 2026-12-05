@@ -358,8 +358,10 @@ updating yagura. Until then it keeps behaving as before (see
 **One change at a time.** While a Register, Update or Remove runs, every row's buttons are off
 and read **Wait until the current change finishes**; a second change asked for meanwhile is refused
 (`resource_exhausted`: `another mcp registration change is already running`). The daemon sends the
-result to every connected GUI, and the row shows it, also when the GUI that asked for the change was
-closed and opened again while it ran. A change that finished while no GUI was connected to
+result to every connected GUI, but a row shows it only in a GUI that pressed the change or learned
+of it when it read the rows (the list marks a running change), so also when the GUI that asked for
+the change was closed and opened again while it ran. Any other GUI's rows are brought up to date by
+its next read of the rows. A change that finished while no GUI was connected to
 the daemon shows no result text, only the state the row then reads. Asking for the rows again (opening
 the section again) while they are being read replaces that read instead of being refused, and a
 slower earlier answer never overwrites what a change has just written.

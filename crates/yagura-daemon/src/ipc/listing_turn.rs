@@ -35,9 +35,11 @@ impl<K: Eq + Hash> ListingTurns<K> {
     }
 
     /// Starts a listing of `key`, cancelling the one this connection had in
-    /// flight for the same key. The returned turn is the only way a listing
+    /// flight for the same key, and forgets every listing that has finished
+    /// (no turn of it is left). The returned turn is the only way a listing
     /// learns it was cancelled.
     pub(super) fn begin(&mut self, key: K) -> ListingTurn {
+        self.live.retain(|_, sender| !sender.is_closed());
         let (sender, receiver) = watch::channel(());
         self.live.insert(key, sender);
         ListingTurn { receiver }
@@ -176,7 +178,7 @@ mod tests {
     }
 
     #[test]
-    fn a_turn_is_cancelled_by_its_sender_being_dropped_and_by_nothing_else() {
+    fn a_turn_is_cancelled_only_by_its_sender_being_dropped_and_finished_turns_leave_the_table() {
         let mut turns = ListingTurns::new();
         let replaced = turns.begin("alpha");
         let other_target = turns.begin("beta");
@@ -185,6 +187,14 @@ mod tests {
         let newest = turns.begin("alpha");
         assert!(replaced.is_cancelled(), "replacing drops the old sender");
         assert!(!newest.is_cancelled() && !other_target.is_cancelled());
+
+        drop(turns.begin("gamma"));
+        let _delta = turns.begin("delta");
+        assert_eq!(
+            turns.live.len(),
+            3,
+            "the finished gamma is forgotten; the live alpha, beta and delta are kept"
+        );
 
         drop(turns);
         assert!(newest.is_cancelled() && other_target.is_cancelled());

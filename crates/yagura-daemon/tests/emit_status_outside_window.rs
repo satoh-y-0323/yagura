@@ -19,7 +19,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use yagura_test_support::ipc::InstanceEndpoint;
 use yagura_test_support::paths::{TempDir, redirect_base_dirs, redirect_temp_dir};
-use yagura_test_support::window_env::AMBIENT_WINDOW_ENV;
+use yagura_test_support::window_env::scrub;
 
 const WINDOW_ID_VAR: &str = "YAGURA_WINDOW_ID";
 const STATUS_TOKEN_VAR: &str = "YAGURA_STATUS_TOKEN";
@@ -36,9 +36,7 @@ fn emit_status(window_id: Option<&str>, token: Option<&str>) -> Output {
     let _endpoint = InstanceEndpoint::new(&instance);
     let bases = TempDir::new("yagura-emit", "bases");
     let mut command = Command::new(bins::daemon_exe());
-    for name in AMBIENT_WINDOW_ENV {
-        command.env_remove(name);
-    }
+    scrub(&mut command);
     command
         .args(["--emit-status", "running", "--source", "hook"])
         .env("YAGURA_INSTANCE", &instance)
@@ -131,9 +129,7 @@ fn launch_overlay(extra: &[&str], window_id: Option<&str>, token: Option<&str>) 
     let _endpoint = InstanceEndpoint::new(&instance);
     let bases = TempDir::new("yagura-emit", "overlay-bases");
     let mut command = Command::new(bins::daemon_exe());
-    for name in AMBIENT_WINDOW_ENV {
-        command.env_remove(name);
-    }
+    scrub(&mut command);
     command
         .arg("--launch-overlay")
         .args(extra)

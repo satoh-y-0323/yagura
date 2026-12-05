@@ -253,7 +253,7 @@ async function withRows(options: { initialRequestId?: number } = {}) {
   return h;
 }
 
-describe('a live result against a listing begun during the change (M5)', () => {
+describe('a live result against a listing begun during the change', () => {
   it('keeps the result over an older status push of the same listing and leaves other rows to their own status', async () => {
     const h = await withRows();
     const press = await h.press('alpha', 'register');
@@ -300,7 +300,7 @@ describe('a live result against a listing begun during the change (M5)', () => {
 });
 
 describe('the busy mark follows what the daemon reports', () => {
-  it('takes a running change from a listing answer, blocks every row, and lets the same pair’s live result settle it (R, G)', async () => {
+  it('takes a running change from a listing answer, blocks every row, and lets the same pair’s live result settle it', async () => {
     const h = await open();
     const list = await h.list();
     const running: Pair = { requestId: 5000, profile: 'alpha', action: 'update' };
@@ -460,7 +460,7 @@ describe('a copy of the last result', () => {
     expect(h.statusOf('alpha')).toBe('not_registered');
   });
 
-  it('is dropped, with any live result, by a controller that holds no pair of that change (G2)', async () => {
+  it('is dropped, with any live result, by a controller that holds no pair of that change', async () => {
     const h = await withRows();
     const stranger: Pair = { requestId: 9000, profile: 'alpha', action: 'register' };
     const before = h.state();
@@ -511,7 +511,7 @@ describe('the failure line', () => {
   const refused = new Error('the request was refused');
   const unread = new Error('the list was not read');
 
-  it('stays through a read of the list while it names a pair, and goes with the live result of that pair (16)', async () => {
+  it('stays through a read of the list while it names a pair, and goes with the live result of that pair', async () => {
     const h = await withRows();
     const press = await h.press('alpha', 'register');
     await press.fail(refused);
@@ -533,7 +533,7 @@ describe('the failure line', () => {
     expect(h.markOf('alpha')).toBe('live');
   });
 
-  it('stays through a read of the list, and goes with the copy of that pair, which leaves no busy mark (17)', async () => {
+  it('stays through a read of the list, and goes with the copy of that pair, which leaves no busy mark', async () => {
     const h = await withRows();
     const press = await h.press('alpha', 'register');
     await press.fail(refused);
@@ -553,7 +553,7 @@ describe('the failure line', () => {
     expect(h.statusOf('alpha')).toBe('differs');
   });
 
-  it('goes at the next press, whether it names a pair or came from reading the list (19)', async () => {
+  it('goes at the next press, whether it names a pair or came from reading the list', async () => {
     const h = await withRows();
     const first = await h.press('alpha', 'register');
     await first.fail(refused);
@@ -572,7 +572,7 @@ describe('the failure line', () => {
     expect(h.state().failure).toBeNull();
   });
 
-  it('that came from reading the list goes when the list is read again (20)', async () => {
+  it('that came from reading the list goes when the list is read again', async () => {
     const h = await withRows();
     const list = await h.list();
     await list.fail(unread);

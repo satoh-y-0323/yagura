@@ -186,6 +186,7 @@ mod tests {
     struct Seen {
         running: Option<McpRunningChange>,
         copy: Option<McpChangeOutcome>,
+        slot_free: bool,
         pushed: DaemonPush,
     }
 
@@ -195,6 +196,7 @@ mod tests {
     struct ReadsLedger {
         ledger: Arc<McpChangeLedger>,
         registration: Arc<OnceLock<ApproverRegistration>>,
+        permits: Arc<Semaphore>,
         seen: Mutex<Vec<Seen>>,
     }
 
@@ -207,6 +209,7 @@ mod tests {
             self.seen.lock().unwrap().push(Seen {
                 running: self.ledger.running(),
                 copy: self.ledger.copy_for(registration),
+                slot_free: self.permits.available_permits() == 1,
                 pushed: msg.clone(),
             });
             true
@@ -226,19 +229,21 @@ mod tests {
     }
 
     #[test]
-    fn a_finished_change_is_in_the_ledger_before_any_approver_is_pushed_to() {
+    fn a_finished_change_is_in_the_ledger_and_has_freed_its_slot_before_any_approver_is_pushed_to()
+    {
+        let (permits, permit) = one_permit();
         let broker = ApprovalBroker::new("nonce");
         let ledger = Arc::new(McpChangeLedger::new());
         let registration = Arc::new(OnceLock::new());
         let probe = Arc::new(ReadsLedger {
             ledger: Arc::clone(&ledger),
             registration: Arc::clone(&registration),
+            permits: Arc::clone(&permits),
             seen: Mutex::new(Vec::new()),
         });
         let proof = broker.register_approver(1, Arc::clone(&probe) as Arc<dyn ApproverSink>);
         assert!(registration.set(proof).is_ok());
 
-        let (_permits, permit) = one_permit();
         let running = ledger.begin(permit, running_change());
         running.finish(outcome(), &broker);
 
@@ -248,9 +253,10 @@ mod tests {
             vec![Seen {
                 running: None,
                 copy: Some(outcome()),
+                slot_free: true,
                 pushed: outcome().push(false),
             }],
-            "the push must find the ledger already finished, and carry a live result"
+            "the push must find the ledger finished and the slot free, and carry a live result"
         );
     }
 
