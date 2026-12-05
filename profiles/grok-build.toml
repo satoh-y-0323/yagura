@@ -108,6 +108,8 @@ confirm = {}
 # The inbox is taken once a call has run, where its output reaches the model.
 [mcp_registration.json_entry]
 file = ".grok/hooks/{server}.json"
+# Only this instance writes the file, so a removal that leaves it empty deletes it.
+owned_file = true
 
 [mcp_registration.json_entry.entries."/hooks"]
 UserPromptSubmit = [{ hooks = [{ type = "command", command = "{daemon}", args = ["--for-instance", "{server}", "--hook", "grok-build", "UserPromptSubmit"], timeout = "{hook_timeout}" }] }]

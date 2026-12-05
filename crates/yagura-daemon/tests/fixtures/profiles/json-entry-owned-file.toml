@@ -1,0 +1,40 @@
+schema = 1
+display_name = "Json Entry Owned File"
+detection = "generic-shell"
+
+[command]
+default = ["example-cli"]
+
+[delivery]
+output = { context = '{"note":{text}}', take = '{"note":{text}}', wait = '{"note":{text}}', block = '{"decision":"block","reason":{text}}' }
+max_bytes = 10000
+wake = "none"
+
+[mcp_registration]
+add = ["mcp", "add", "{server}", "--", "{bridge}", "--for-instance", "{server}", "--profile", "json-entry-owned-file"]
+remove = ["mcp", "remove", "{server}"]
+
+[mcp_registration.status]
+file = ".example-cli/mcp.json"
+format = "json"
+command = "/mcpServers/{server}/command"
+args_pointer = "/mcpServers/{server}/args"
+
+[mcp_registration.json_entry]
+file = ".example-cli/hooks-{server}.json"
+owned_file = true
+
+[mcp_registration.json_entry.entries."{server}"]
+BeforeTurn = [{ type = "command", command = "{daemon} --for-instance {server} --hook json-entry-owned-file BeforeTurn", timeout = "{hook_timeout}" }]
+SessionStart = [{ type = "command", command = "{daemon} --for-instance {server} --hook json-entry-owned-file SessionStart", timeout = "{hook_timeout}" }]
+AfterTool = [{ matcher = "*", hooks = [{ type = "command", command = "{daemon} --for-instance {server} --hook json-entry-owned-file AfterTool", timeout = "{hook_timeout}" }] }]
+Stop = [{ type = "command", command = "{daemon} --for-instance {server} --hook json-entry-owned-file Stop", timeout = "{hook_timeout}" }]
+
+[hook_timeout]
+default = 10
+
+[hook_events]
+BeforeTurn = { status = "running", deliver = "take" }
+SessionStart = { deliver = "context" }
+AfterTool = { status = "running" }
+Stop = { status = "waiting_input", deliver = "block" }

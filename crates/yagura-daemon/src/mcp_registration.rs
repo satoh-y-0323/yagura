@@ -1219,6 +1219,15 @@ impl McpRegistrationSpec {
             .and_then(|files| files.render_replace(file))
     }
 
+    /// Renders the command that deletes `file` (its standard input is
+    /// ignored), `None` when the row's replace tool cannot be asked to delete.
+    #[must_use]
+    pub fn render_file_delete(&self, file: &str) -> Option<Vec<String>> {
+        self.files
+            .as_ref()
+            .and_then(|files| files.render_delete(file))
+    }
+
     /// The exit code the row's read tool uses for "the file is not there",
     /// when it declares one.
     #[must_use]

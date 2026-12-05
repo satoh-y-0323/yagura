@@ -114,6 +114,13 @@ pub fn any_present(source: &str, names: &[String]) -> Result<bool, JsonEntryErro
     Ok(false)
 }
 
+/// Whether `source` parses as a JSON object with no entries.
+#[must_use]
+pub fn is_empty_object(source: &str) -> bool {
+    serde_json::from_str::<Value>(source)
+        .is_ok_and(|document| document.as_object().is_some_and(Map::is_empty))
+}
+
 /// The names a key walks through: a pointer's unescaped tokens, or the key
 /// itself as a single top-level name.
 fn path_of(key: &str) -> Result<Vec<String>, JsonEntryError> {

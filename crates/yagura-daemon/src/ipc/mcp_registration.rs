@@ -1981,12 +1981,20 @@ async fn run_operation(
             SettingsEdit::of(&source.spec, &source.target),
             EditChange::RemoveEntries,
         );
+        // Only a Remove deletes a file it leaves empty: an Update's removal is
+        // followed by the registration written again.
+        let empty = if matches!(action, McpRegistrationAction::Remove) {
+            EmptyFile::Delete
+        } else {
+            EmptyFile::Keep
+        };
         for edit in edits.iter().filter(|edit| edit.owns_entries(os)) {
             match run_edit(
                 config,
                 RowFiles::of(source),
                 edit,
                 EditChange::RemoveEntries,
+                empty,
                 &context,
             )
             .await
@@ -2096,7 +2104,7 @@ async fn set_edits(
 ) -> Result<(), String> {
     let edits = ordered(SettingsEdit::of(row.spec, &context.target), EditChange::Set);
     for edit in edits.iter().filter(|edit| scope.selects(edit, context.os)) {
-        match run_edit(config, row, edit, scope.change(), context).await {
+        match run_edit(config, row, edit, scope.change(), EmptyFile::Keep, context).await {
             EditOutcome::Applied(mut edit_steps) => steps.append(&mut edit_steps),
             EditOutcome::Failed(mut edit_steps, reason) => {
                 steps.append(&mut edit_steps);
@@ -2437,6 +2445,31 @@ enum EditChange {
     RemoveEntries,
 }
 
+/// What a removal does with an owned settings file it leaves holding nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EmptyFile {
+    /// The file stays, holding an empty object.
+    Keep,
+    /// The file is deleted when the edit's file is wholly the registration's
+    /// own (`owned_file`).
+    Delete,
+}
+
+/// How deleting an emptied owned file ended; none of these fails the
+/// operation, since the entries were already taken out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Deletion {
+    Deleted,
+    /// The file is still there.
+    Remains,
+    /// The file is a symbolic link, which is the user's arrangement.
+    IsLink,
+    /// The row's replace tool cannot be asked to delete.
+    NoTool,
+    /// Whether the file is gone could not be found out.
+    Unchecked,
+}
+
 /// What an edit step does when its settings file is not there.
 #[derive(Debug, Clone, Copy)]
 enum MissingFile {
@@ -2667,6 +2700,41 @@ impl SettingsEdit {
         }
     }
 
+    /// Whether the whole file is the registration's own, so a removal that
+    /// leaves it empty may delete it.
+    fn owned_file(&self) -> bool {
+        matches!(self, Self::Json(file, _) if file.owned_file())
+    }
+
+    /// Whether a removal that leaves `content` behind deletes the file.
+    fn deletes_when_left(&self, empty: EmptyFile, content: &str) -> bool {
+        empty == EmptyFile::Delete && self.owned_file() && json_entry::is_empty_object(content)
+    }
+
+    /// The step output of a removal that left the file empty and tried to
+    /// delete it.
+    fn describe_deletion(&self, context: &EditContext, deletion: Deletion) -> String {
+        let file = self.file();
+        let removed = self.describe(EditChange::RemoveEntries, context);
+        match deletion {
+            Deletion::Deleted => format!("{removed}, then deleted {file}, which held nothing else"),
+            Deletion::Remains => {
+                format!("{removed}; {file} holds nothing else but could not be deleted")
+            }
+            Deletion::IsLink => {
+                format!(
+                    "{removed}; {file} holds nothing else and stays, since it is a symbolic link"
+                )
+            }
+            Deletion::NoTool => format!(
+                "{removed}; {file} holds nothing else and stays, since the profile's replace tool cannot delete it"
+            ),
+            Deletion::Unchecked => format!(
+                "{removed}; {file} holds nothing else, and whether it was deleted could not be checked"
+            ),
+        }
+    }
+
     /// The step output naming what changed and where, never the values.
     fn describe(&self, change: EditChange, context: &EditContext) -> String {
         let file = self.file();
@@ -2750,11 +2818,14 @@ async fn run_edit(
     row: RowFiles<'_>,
     edit: &SettingsEdit,
     change: EditChange,
+    empty: EmptyFile,
     context: &EditContext,
 ) -> EditOutcome {
     match row.spec.render_file_read(edit.file()) {
-        None => run_edit_host(config, edit, change, context).await,
-        Some(read_argv) => run_edit_via_files(config, row, edit, change, context, read_argv).await,
+        None => run_edit_host(config, edit, change, empty, context).await,
+        Some(read_argv) => {
+            run_edit_via_files(config, row, edit, change, empty, context, read_argv).await
+        }
     }
 }
 
@@ -2783,6 +2854,7 @@ async fn run_edit_host(
     config: &DaemonConfig,
     edit: &SettingsEdit,
     change: EditChange,
+    empty: EmptyFile,
     context: &EditContext,
 ) -> EditOutcome {
     let Some(home) = config.home_dir.clone() else {
@@ -2792,22 +2864,57 @@ async fn run_edit_host(
     let missing = edit.missing_file(change);
     let owned_edit = edit.clone();
     let owned_context = context.clone();
-    let applied = tokio::task::spawn_blocking(move || {
-        rewrite_host_file(&path, missing, |content| {
-            owned_edit.rewrite(change, &owned_context, content)
+    let applied =
+        tokio::task::spawn_blocking(move || -> Result<Option<Deletion>, Option<EditError>> {
+            let left = rewrite_host_file(&path, missing, |content| {
+                owned_edit.rewrite(change, &owned_context, content)
+            })?;
+            // The entries are written out first; a deletion that fails after that
+            // leaves the file holding what the edit wrote.
+            Ok(left
+                .filter(|content| owned_edit.deletes_when_left(empty, content))
+                .map(|_| delete_host_file(&path)))
         })
-    })
-    .await
-    // Unreachable in practice (`rewrite_host_file` does not panic).
-    .unwrap_or(Err(None));
+        .await
+        // Unreachable in practice (`rewrite_host_file` does not panic).
+        .unwrap_or(Err(None));
     match applied {
-        Ok(()) => EditOutcome::Applied(vec![McpRegistrationStep {
-            argv: Vec::new(),
-            program_at: 0,
-            exit_code: None,
-            output: edit.describe(change, context),
-        }]),
+        Ok(deletion) => {
+            let output = match deletion {
+                None => edit.describe(change, context),
+                Some(deletion) => {
+                    if deletion != Deletion::Deleted {
+                        tracing::warn!(?deletion, "an emptied settings file was not deleted");
+                    }
+                    edit.describe_deletion(context, deletion)
+                }
+            };
+            EditOutcome::Applied(vec![McpRegistrationStep {
+                argv: Vec::new(),
+                program_at: 0,
+                exit_code: None,
+                output,
+            }])
+        }
         Err(err) => EditOutcome::Failed(Vec::new(), edit.failed(err)),
+    }
+}
+
+/// Deletes the host settings file at `path` unless it is a symbolic link,
+/// which stays as the user arranged it.
+fn delete_host_file(path: &Path) -> Deletion {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_symlink() => Deletion::IsLink,
+        Ok(_) => match std::fs::remove_file(path) {
+            Ok(()) => Deletion::Deleted,
+            Err(_) => match std::fs::symlink_metadata(path) {
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => Deletion::Deleted,
+                Ok(_) => Deletion::Remains,
+                Err(_) => Deletion::Unchecked,
+            },
+        },
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Deletion::Deleted,
+        Err(_) => Deletion::Unchecked,
     }
 }
 
@@ -2816,16 +2923,17 @@ async fn run_edit_host(
 /// original). A missing file is handled as `missing` says; a rewrite that
 /// changes an existing file in nothing writes nothing. `Err` for any failure
 /// along the way -- carrying the edit's own error when it was the edit that
-/// failed -- leaves the original file untouched.
+/// failed -- leaves the original file untouched. `Ok` carries the content the
+/// file holds now, `None` when there is no file.
 fn rewrite_host_file(
     path: &Path,
     missing: MissingFile,
     rewrite: impl FnOnce(&str) -> Result<Option<String>, EditError>,
-) -> Result<(), Option<EditError>> {
+) -> Result<Option<String>, Option<EditError>> {
     let (content, exists) = match std::fs::read_to_string(path) {
         Ok(content) => (content, true),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => match missing {
-            MissingFile::Done => return Ok(()),
+            MissingFile::Done => return Ok(None),
             MissingFile::Fail => return Err(None),
             MissingFile::StartFrom(seed) => (seed.to_string(), false),
         },
@@ -2833,10 +2941,15 @@ fn rewrite_host_file(
     };
     let updated = rewrite(&content).map_err(Some)?;
     match (updated, exists) {
-        (Some(updated), true) => yagura_os::replace_existing_file(path, &updated).map_err(|_| None),
-        (None, true) => Ok(()),
+        (Some(updated), true) => {
+            yagura_os::replace_existing_file(path, &updated).map_err(|_| None)?;
+            Ok(Some(updated))
+        }
+        (None, true) => Ok(Some(content)),
         (updated, false) => {
-            create_host_file(path, updated.as_deref().unwrap_or(&content)).map_err(|_| None)
+            let created = updated.unwrap_or(content);
+            create_host_file(path, &created).map_err(|_| None)?;
+            Ok(Some(created))
         }
     }
 }
@@ -2884,10 +2997,12 @@ async fn run_edit_via_files(
     row: RowFiles<'_>,
     edit: &SettingsEdit,
     change: EditChange,
+    empty: EmptyFile,
     context: &EditContext,
     read_argv: Vec<String>,
 ) -> EditOutcome {
     let mut steps = Vec::new();
+    let verify_argv = read_argv.clone();
     let read = run_step(config, row.env, read_argv, 0, false, None).await;
     let read_code = read.exit_code;
     let read_stdout = read.stdout.clone();
@@ -2912,13 +3027,20 @@ async fn run_edit_via_files(
     };
     let updated = match edit.rewrite(change, context, &content) {
         Ok(Some(updated)) => updated,
-        Ok(None) if !absent => return EditOutcome::Applied(steps),
+        Ok(None) if !absent => {
+            // Nothing to write; a file already left empty is still deleted.
+            if edit.deletes_when_left(empty, &content) {
+                delete_via_files(config, row, edit, context, verify_argv, &mut steps).await;
+            }
+            return EditOutcome::Applied(steps);
+        }
         Ok(None) => content,
         Err(err) => return EditOutcome::Failed(steps, edit.failed(Some(err))),
     };
     let Some(replace_argv) = row.spec.render_file_replace(edit.file()) else {
         return EditOutcome::Failed(steps, edit.failed(None));
     };
+    let deletes = edit.deletes_when_left(empty, &updated);
     let replace = run_step(
         config,
         row.env,
@@ -2934,7 +3056,57 @@ async fn run_edit_via_files(
     if !replace_ok {
         return EditOutcome::Failed(steps, replace_failure);
     }
+    if deletes {
+        delete_via_files(config, row, edit, context, verify_argv, &mut steps).await;
+    }
     EditOutcome::Applied(steps)
+}
+
+/// Deletes the emptied owned file through the row's replace tool and reads it
+/// again to see whether it is gone: the delete step's own exit code says
+/// nothing the read does not. The outcome is written onto the last step (the
+/// read, or the write when the tool cannot delete); a failure here never fails
+/// the operation.
+async fn delete_via_files(
+    config: &DaemonConfig,
+    row: RowFiles<'_>,
+    edit: &SettingsEdit,
+    context: &EditContext,
+    read_argv: Vec<String>,
+    steps: &mut Vec<McpRegistrationStep>,
+) {
+    let deletion = match row.spec.render_file_delete(edit.file()) {
+        None => Deletion::NoTool,
+        Some(delete_argv) => {
+            let delete = run_step(
+                config,
+                row.env,
+                delete_argv,
+                0,
+                false,
+                Some(b"{}\n".to_vec()),
+            )
+            .await;
+            steps.push(delete.step);
+            let verify = run_step(config, row.env, read_argv, 0, false, None).await;
+            let absent = row.spec.files_absent_exit();
+            let deletion = if absent.is_some() && verify.exit_code == absent {
+                Deletion::Deleted
+            } else if verify.exit_code == Some(0) {
+                Deletion::Remains
+            } else {
+                Deletion::Unchecked
+            };
+            steps.push(verify.step);
+            deletion
+        }
+    };
+    if deletion != Deletion::Deleted {
+        tracing::warn!(?deletion, "an emptied settings file was not deleted");
+    }
+    if let Some(last) = steps.last_mut() {
+        last.output = edit.describe_deletion(context, deletion);
+    }
 }
 
 /// One step's own child-process outcome: the wire

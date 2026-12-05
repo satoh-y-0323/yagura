@@ -4380,7 +4380,9 @@ pub enum DaemonMessage {
         profile: String,
         /// The action that ran.
         action: McpRegistrationAction,
-        /// The steps that ran, in order; a failed step is the last one.
+        /// The steps that ran, in order. The step that failed the operation is
+        /// the last one; a delete step and the read that checks it never fail
+        /// the operation, so steps may follow one whose exit code is not 0.
         steps: Vec<McpRegistrationStep>,
         /// Fixed English text naming why the operation failed. `None` when it
         /// succeeded or the peer does not carry the field.

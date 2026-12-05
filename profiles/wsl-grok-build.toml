@@ -99,8 +99,10 @@ home = ["wsl", "-e", "sh", "-c", 'wslpath -w "$HOME"']
 # tool follows a symlinked file to its target and keeps its mode, as in
 # wsl-codex-cli.toml, but creates the file (and its directory) when it is
 # not there yet: the hooks and config files need not exist before registration.
+# `{action}` is `$2`: `delete` removes the file (a symlink is left alone and
+# refused, a missing file is already gone); anything else writes.
 read = ["wsl", "-e", "sh", "-c", 'f="$HOME/$1"; [ -e "$f" ] || exit 3; exec cat -- "$f"', "sh", "{file}"]
-replace = ["wsl", "-e", "sh", "-c", 'f="$HOME/$1"; if [ -e "$f" ]; then r=$(readlink -f -- "$f") || exit 1; else r="$f"; mkdir -p -- "$(dirname -- "$r")" || exit 1; fi; t=$(mktemp "$r.XXXXXX") || exit 1; if cat > "$t" && { [ ! -e "$r" ] || chmod --reference="$r" "$t"; } && mv -f -- "$t" "$r"; then exit 0; fi; rm -f -- "$t"; exit 1', "sh", "{file}"]
+replace = ["wsl", "-e", "sh", "-c", 'f="$HOME/$1"; if [ "$2" = delete ]; then cat > /dev/null; if [ -L "$f" ]; then exit 1; fi; rm -f -- "$f"; exit $?; fi; if [ -e "$f" ]; then r=$(readlink -f -- "$f") || exit 1; else r="$f"; mkdir -p -- "$(dirname -- "$r")" || exit 1; fi; t=$(mktemp "$r.XXXXXX") || exit 1; if cat > "$t" && { [ ! -e "$r" ] || chmod --reference="$r" "$t"; } && mv -f -- "$t" "$r"; then exit 0; fi; rm -f -- "$t"; exit 1', "sh", "{file}", "{action}"]
 absent_exit = 3
 
 [mcp_registration]
@@ -136,6 +138,8 @@ confirm = {}
 # The inbox is taken once a call has run, where its output reaches the model.
 [mcp_registration.json_entry]
 file = ".grok/hooks/{server}.json"
+# Only this instance writes the file, so a removal that leaves it empty deletes it.
+owned_file = true
 
 [mcp_registration.json_entry.entries."/hooks"]
 UserPromptSubmit = [{ hooks = [{ type = "command", command = "{daemon}", args = ["--for-instance", "{server}", "--hook", "wsl-grok-build", "UserPromptSubmit"], timeout = "{hook_timeout}" }] }]

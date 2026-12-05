@@ -1229,7 +1229,7 @@ fn grok_fixture_profile(profile: &str, home: &Path, state: &Path) -> String {
         host_paths.insert("read".into(), string_array(&[stub, "file-read", &file_arg]));
         host_paths.insert(
             "replace".into(),
-            string_array(&[stub, "file-replace", &file_arg]),
+            string_array(&[stub, "file-replace", &file_arg, "{action}"]),
         );
         root.insert("host_paths".into(), toml::Value::Table(host_paths));
     }
@@ -1366,11 +1366,9 @@ async fn grok_register_then_remove_case(profile: &str, tag: &str) {
         McpRegistrationState::NotRegistered,
         "{profile}"
     );
-    let hooks = read_json(&home.join(GROK_HOOKS_FILE));
-    assert_eq!(
-        hooks.pointer("/hooks"),
-        None,
-        "{profile}: removing takes the hooks away: {hooks}"
+    assert!(
+        !home.join(GROK_HOOKS_FILE).exists(),
+        "{profile}: the hooks file held only this instance's entry, so removing it deletes the file"
     );
 
     h.registry.terminate_all().await;
@@ -1638,7 +1636,9 @@ mod wsl_file_tools {
     use yagura_daemon::pty::{CaptureChildEnv, spawn_one_shot};
     use yagura_os::{CaptureLimits, CaptureOutcome};
 
-    use super::{CODEX_SETTINGS_FILE, READ_TOOL_FILE, host_file_tools, shipped_spec};
+    use super::{
+        CODEX_SETTINGS_FILE, GROK_HOOKS_FILE, READ_TOOL_FILE, host_file_tools, shipped_spec,
+    };
     use crate::common::unique_temp_dir;
 
     /// Far above a shell snippet's run time, so it only bounds a hang.
@@ -1828,5 +1828,51 @@ mod wsl_file_tools {
             !home.join(CODEX_SETTINGS_FILE).exists(),
             "{id}: the replace tool must not create the settings file"
         );
+    }
+
+    #[tokio::test]
+    async fn the_delete_argv_removes_a_regular_file_accepts_a_missing_one_and_refuses_a_symlink() {
+        let id = "wsl-grok-build";
+        let argv = shipped_spec(id)
+            .render_file_delete(GROK_HOOKS_FILE)
+            .expect("the shipped replace tool can delete");
+        let stdin = || Some(b"{}\n".to_vec());
+
+        // A regular file is deleted.
+        let home = unique_temp_dir("bundled-mcpreg-delete");
+        let path = home.join(GROK_HOOKS_FILE);
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("create dir");
+        std::fs::write(&path, "{}\n").expect("write hooks");
+        let ran = run_with_home(argv.clone(), &home, stdin()).await;
+        assert_eq!(ran.code, Some(0), "{id}");
+        assert!(!path.exists(), "{id}: the file is gone");
+
+        // A file that is not there is already what was asked for.
+        let ran = run_with_home(argv.clone(), &home, stdin()).await;
+        assert_eq!(
+            ran.code,
+            Some(0),
+            "{id}: nothing to delete is not a failure"
+        );
+
+        // A symlink is the user's arrangement: it and its target stay.
+        let home = unique_temp_dir("bundled-mcpreg-delete-link");
+        let real_dir = home.join("dotfiles");
+        std::fs::create_dir_all(&real_dir).expect("create dotfiles");
+        let real = real_dir.join("hooks.json");
+        std::fs::write(&real, "{}\n").expect("write real");
+        let link = home.join(GROK_HOOKS_FILE);
+        std::fs::create_dir_all(link.parent().expect("parent")).expect("create dir");
+        symlink(&real, &link).expect("symlink");
+        let ran = run_with_home(argv, &home, stdin()).await;
+        assert_ne!(ran.code, Some(0), "{id}: a link is not deleted");
+        assert!(
+            std::fs::symlink_metadata(&link)
+                .expect("lstat")
+                .file_type()
+                .is_symlink(),
+            "{id}: the link stays"
+        );
+        assert_eq!(std::fs::read(&real).expect("read real"), b"{}\n");
     }
 }

@@ -33,9 +33,11 @@
 //! - `mcp_cli_stub file-read <path>`: writes `<path>`'s bytes to stdout, or
 //!   exits `3` when it does not exist -- the exit code a foreign `files.read`
 //!   tool uses for "absent".
-//! - `mcp_cli_stub file-replace <path>`: reads stdin to end of file and
+//! - `mcp_cli_stub file-replace <path> [<action>]`: reads stdin to end of file and
 //!   writes it to `<path>` (creating it, and its parent directories, when
-//!   absent), standing in for a `cat > <path>` replace tool.
+//!   absent), standing in for a `cat > <path>` replace tool. When `<action>`
+//!   is `delete` it instead discards stdin and removes `<path>`, exiting `0`
+//!   whether or not the file was there.
 //!
 //! A relative settings-file path (`<path>` above, `MCP_CLI_STUB_TOML_TABLE_PATH`,
 //! `MCP_CLI_STUB_JSON_CONFIG_PATH`) is resolved against the home directory
@@ -672,12 +674,19 @@ fn run_file_read(args: &[String]) -> io::Result<i32> {
 
 fn run_file_replace(args: &[String]) -> io::Result<i32> {
     let Some(path) = args.first() else {
-        eprintln!("usage: mcp_cli_stub file-replace <path>");
+        eprintln!("usage: mcp_cli_stub file-replace <path> [<action>]");
         return Ok(2);
     };
     let mut body = Vec::new();
     io::stdin().read_to_end(&mut body)?;
     let path = from_home(PathBuf::from(path))?;
+    if args.get(1).map(String::as_str) == Some("delete") {
+        return match fs::remove_file(path) {
+            Ok(()) => Ok(0),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(0),
+            Err(err) => Err(err),
+        };
+    }
     ensure_parent_dir(&path)?;
     fs::write(path, body)?;
     Ok(0)

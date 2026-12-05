@@ -21,6 +21,10 @@ const FILE_PLACEHOLDER: &str = "{file}";
 /// The placeholder only a `replace` argv may spell: the operation the tool is
 /// asked to perform.
 const ACTION_PLACEHOLDER: &str = "{action}";
+/// What `{action}` stands for when the tool writes the file's new content.
+const ACTION_WRITE: &str = "write";
+/// What `{action}` stands for when the tool deletes the file.
+const ACTION_DELETE: &str = "delete";
 
 /// A validated `[host_paths]` table.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -107,16 +111,38 @@ impl FileTools {
     /// The command that prints `file`'s content.
     #[must_use]
     pub fn render_read(&self, file: &str) -> Vec<String> {
-        substitute_file(&self.read, file)
+        substitute_placeholders(&self.read, &[(FILE_PLACEHOLDER, file)])
     }
 
     /// The command that replaces `file`'s content, `None` when there is no
     /// `replace` tool.
     #[must_use]
     pub fn render_replace(&self, file: &str) -> Option<Vec<String>> {
-        self.replace
-            .as_deref()
-            .map(|argv| substitute_file(argv, file))
+        self.replace.as_deref().map(|argv| {
+            substitute_placeholders(
+                argv,
+                &[(FILE_PLACEHOLDER, file), (ACTION_PLACEHOLDER, ACTION_WRITE)],
+            )
+        })
+    }
+
+    /// The command that deletes `file`: the `replace` tool asked to delete.
+    /// `None` when there is no `replace` tool or it does not spell `{action}`
+    /// (so it cannot tell a delete from a write).
+    #[must_use]
+    pub fn render_delete(&self, file: &str) -> Option<Vec<String>> {
+        let argv = self.replace.as_deref()?;
+        argv.iter()
+            .any(|arg| arg.contains(ACTION_PLACEHOLDER))
+            .then(|| {
+                substitute_placeholders(
+                    argv,
+                    &[
+                        (FILE_PLACEHOLDER, file),
+                        (ACTION_PLACEHOLDER, ACTION_DELETE),
+                    ],
+                )
+            })
     }
 
     /// The exit code `read` uses for "the file is not there", when declared.
@@ -126,9 +152,28 @@ impl FileTools {
     }
 }
 
-fn substitute_file(argv: &[String], file: &str) -> Vec<String> {
+/// `argv` with each placeholder of `values` replaced by its value. Every
+/// element is scanned once, left to right, so a value that spells another
+/// placeholder is kept as it is.
+fn substitute_placeholders(argv: &[String], values: &[(&str, &str)]) -> Vec<String> {
     argv.iter()
-        .map(|arg| arg.replace(FILE_PLACEHOLDER, file))
+        .map(|arg| {
+            let mut out = String::with_capacity(arg.len());
+            let mut rest = arg.as_str();
+            while let Some(c) = rest.chars().next() {
+                match values.iter().find(|(name, _)| rest.starts_with(name)) {
+                    Some((name, value)) => {
+                        out.push_str(value);
+                        rest = &rest[name.len()..];
+                    }
+                    None => {
+                        out.push(c);
+                        rest = &rest[c.len_utf8()..];
+                    }
+                }
+            }
+            out
+        })
         .collect()
 }
 
@@ -232,4 +277,32 @@ fn is_plain_argv(argv: &[String]) -> bool {
         && !argv
             .iter()
             .any(|arg| profile::contains_placeholder_outside(arg, &[]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn argv(items: &[&str]) -> Vec<String> {
+        items.iter().map(|item| (*item).to_string()).collect()
+    }
+
+    #[test]
+    fn a_value_that_spells_another_placeholder_is_kept_as_it_is_in_either_order() {
+        let template = argv(&["tool", "{file}", "{action}"]);
+
+        // The file's value spells `{action}`, and `{file}` comes first.
+        assert_eq!(
+            substitute_placeholders(
+                &template,
+                &[("{file}", "a-{action}"), ("{action}", "write")]
+            ),
+            argv(&["tool", "a-{action}", "write"])
+        );
+        // The action's value spells `{file}`, and `{action}` comes first.
+        assert_eq!(
+            substitute_placeholders(&template, &[("{action}", "x-{file}"), ("{file}", "f")]),
+            argv(&["tool", "f", "x-{file}"])
+        );
+    }
 }

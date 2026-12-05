@@ -41,4 +41,6 @@ directory and a shared directory would make every case depend on the others.
 | `invalid-launch-option-unknown-key.toml` | An unknown key inside a launch-option table, which the table refuses rather than ignores. |
 | `json-entry-shared-file.toml` | A registration that owns one top-level key, named after its server (`{server}`), of a JSON hooks file it shares with the user's own entries; each hook runs `{daemon}` through the `--hook` door. |
 | `json-entry-shared-file-wsl.toml` | The same shared-file entry on a row of the `WSL` group, which converts paths and reads and replaces the files through `[host_paths]` tools (placeholders a test swaps for its stand-in). |
+| `json-entry-owned-file.toml` | A registration whose hooks file is its own: the file name carries `{server}` and the element is marked `owned_file`, so removing the registration deletes the file once nothing is left in it. |
+| `json-entry-owned-file-wsl.toml` | The same owned file on a row of the `WSL` group; its `[host_paths]` `replace` argv spells `{action}`, so the same tool writes the file or deletes it (placeholders a test swaps for its stand-in). |
 | `hook-when-string-and-integer.toml` | A stop whose `when` compares one string and one integer of the hook's input. |

@@ -38,16 +38,32 @@ use yagura_test_support::ipc::Connection;
 const HOST_PROFILE: &str = "json-entry-shared-file";
 /// The row run in WSL, which converts paths and edits the files through file tools.
 const WSL_PROFILE: &str = "json-entry-shared-file-wsl";
+/// The host row whose hooks file is its own (`owned_file`): removing the registration deletes it.
+const OWNED_HOST_PROFILE: &str = "json-entry-owned-file";
+/// The WSL row of the owned file; its `replace` tool takes the operation as `{action}`.
+const OWNED_WSL_PROFILE: &str = "json-entry-owned-file-wsl";
 
 /// The identifier the fixture is placed under.
 const PLACED_ID: &str = "example-cli";
 
 const HOOKS_FILE: &str = ".example-cli/hooks.json";
+/// The owned fixtures' hooks file, named after the default instance.
+const OWNED_HOOKS_FILE: &str = ".example-cli/hooks-yagura.json";
 const MCP_FILE: &str = ".example-cli/mcp.json";
 
 /// What every door of the entry carries after the daemon path: the default instance's
 /// registration name, which the cases register under.
 const FOR_INSTANCE: &str = " --for-instance yagura";
+
+/// Whether `profile` is a row run in WSL, through file tools.
+fn is_wsl(profile: &str) -> bool {
+    profile == WSL_PROFILE || profile == OWNED_WSL_PROFILE
+}
+
+/// Whether `profile` owns its hooks file.
+fn is_owned(profile: &str) -> bool {
+    profile == OWNED_HOST_PROFILE || profile == OWNED_WSL_PROFILE
+}
 
 /// The command an entry runs for `event` after the daemon path and instance: the `--hook`
 /// door of the profile the entry was registered from.
@@ -85,6 +101,7 @@ const YAGURA_KEYS: [&str; 11] = [
 // =============================================================================
 
 struct Layout {
+    hooks_file: &'static str,
     profiles_dir: PathBuf,
     home_dir: PathBuf,
     state_dir: PathBuf,
@@ -95,8 +112,18 @@ struct Layout {
 
 impl Layout {
     fn new(tag: &str) -> Self {
+        Self::for_profile(tag, HOST_PROFILE)
+    }
+
+    /// The layout whose hooks file is the one `profile` registers.
+    fn for_profile(tag: &str, profile: &str) -> Self {
         let root = unique_temp_dir(tag);
         let layout = Self {
+            hooks_file: if is_owned(profile) {
+                OWNED_HOOKS_FILE
+            } else {
+                HOOKS_FILE
+            },
             profiles_dir: root.join("profiles"),
             home_dir: root.join("home"),
             state_dir: root.join("stub-state"),
@@ -121,7 +148,7 @@ impl Layout {
     }
 
     fn hooks_path(&self) -> PathBuf {
-        self.home_dir.join(HOOKS_FILE)
+        self.home_dir.join(self.hooks_file)
     }
 
     fn mcp_path(&self) -> PathBuf {
@@ -147,7 +174,7 @@ impl Layout {
     fn expected_daemon(&self, profile: &str) -> String {
         let path = self.report_dir.join(REPORT_EXE_NAME);
         let path = path.to_str().expect("report path is UTF-8");
-        if profile == WSL_PROFILE {
+        if is_wsl(profile) {
             // The stub's `probe` stands in for the path conversion tool.
             format!("/probed{}", path.replace('\\', "/"))
         } else {
@@ -189,7 +216,7 @@ fn fixture_profile(profile: &str, layout: &Layout, alive_ms: Option<&str>) -> St
     command.insert("default".into(), str_array(&[stub]));
     root.insert("command".into(), toml::Value::Table(command));
 
-    if profile == WSL_PROFILE {
+    if is_wsl(profile) {
         let fixture_tools = root
             .get("host_paths")
             .and_then(toml::Value::as_table)
@@ -205,10 +232,16 @@ fn fixture_profile(profile: &str, layout: &Layout, alive_ms: Option<&str>) -> St
             "read".into(),
             str_array(&[stub, "file-read", file_arg.as_str()]),
         );
-        host_paths.insert(
-            "replace".into(),
-            str_array(&[stub, "file-replace", file_arg.as_str()]),
-        );
+        // A fixture that spells `{action}` hands it to the stand-in, which deletes on `delete`.
+        let takes_action = fixture_tools
+            .get("replace")
+            .and_then(toml::Value::as_array)
+            .is_some_and(|argv| argv.iter().any(|arg| arg.as_str() == Some("{action}")));
+        let mut replace = vec![stub, "file-replace", file_arg.as_str()];
+        if takes_action {
+            replace.push("{action}");
+        }
+        host_paths.insert("replace".into(), str_array(&replace));
         root.insert("host_paths".into(), toml::Value::Table(host_paths));
     }
 
@@ -296,6 +329,17 @@ impl std::fmt::Display for Steps {
             )?;
         }
         Ok(())
+    }
+}
+
+impl Steps {
+    /// Every step's argv and output as one text, to look for a phrase or an argument.
+    fn text(&self) -> String {
+        self.0
+            .iter()
+            .map(|step| format!("{:?} {}", step.argv, step.output))
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 }
 
@@ -545,7 +589,7 @@ async fn registering_the_wsl_row_adds_only_its_entry_and_removing_takes_only_tha
 }
 
 async fn creates_the_file_case(profile: &str, tag: &str) {
-    let layout = Layout::new(tag);
+    let layout = Layout::for_profile(tag, profile);
     assert!(!layout.hooks_path().exists(), "the case starts without it");
     let h = start(tag, profile, &layout).await;
     let mut approver = approver_connection(&h).await;
@@ -561,7 +605,14 @@ async fn creates_the_file_case(profile: &str, tag: &str) {
 
     let (error, _, steps) = run_action(&mut approver, McpRegistrationAction::Remove, 2).await;
     assert_eq!(error, None, "{steps}");
-    if layout.hooks_path().exists() {
+    if is_owned(profile) {
+        assert!(
+            !layout.hooks_path().exists(),
+            "an owned file left holding nothing is deleted: {}",
+            layout.hooks_path().display()
+        );
+        assert!(steps.text().contains("then deleted"), "{steps}");
+    } else if layout.hooks_path().exists() {
         assert!(
             layout
                 .hooks_value()
@@ -600,6 +651,95 @@ async fn a_newly_created_hooks_file_is_readable_and_writable_by_its_owner_only()
 #[tokio::test]
 async fn registering_the_wsl_row_creates_a_missing_hooks_file() {
     creates_the_file_case(WSL_PROFILE, "json-entry-hooks-create-wsl").await;
+}
+
+#[tokio::test]
+async fn removing_the_host_row_deletes_the_owned_hooks_file_it_created() {
+    creates_the_file_case(OWNED_HOST_PROFILE, "json-entry-hooks-owned-host").await;
+}
+
+#[tokio::test]
+async fn removing_the_wsl_row_deletes_the_owned_hooks_file_it_created() {
+    creates_the_file_case(OWNED_WSL_PROFILE, "json-entry-hooks-owned-wsl").await;
+}
+
+/// An Update takes the entry out and writes it again, so the file passes through an empty
+/// object; only a Remove deletes, so no step deletes and the file ends holding the entry.
+async fn update_keeps_the_owned_file_case(profile: &str, tag: &str) {
+    let layout = Layout::for_profile(tag, profile);
+    let h = start(tag, profile, &layout).await;
+    let mut approver = approver_connection(&h).await;
+
+    let (error, _, steps) = run_action(&mut approver, McpRegistrationAction::Register, 1).await;
+    assert_eq!(error, None, "{steps}");
+
+    let (error, status, steps) = run_action(&mut approver, McpRegistrationAction::Update, 2).await;
+    assert_eq!(error, None, "{steps}");
+    assert_eq!(status.state, McpRegistrationState::Registered, "{status:?}");
+    let text = steps.text();
+    for phrase in [
+        "then deleted",
+        "could not be deleted",
+        "whether it was deleted",
+    ] {
+        assert!(!text.contains(phrase), "an Update deletes nothing: {steps}");
+    }
+    assert!(
+        !steps
+            .0
+            .iter()
+            .any(|step| step.argv.iter().any(|arg| arg == "delete")),
+        "no step asks a tool to delete: {steps}"
+    );
+    assert_yagura_entry(
+        &layout.hooks_value(),
+        profile,
+        &layout.expected_daemon(profile),
+    );
+}
+
+#[tokio::test]
+async fn updating_the_host_row_keeps_its_owned_hooks_file() {
+    update_keeps_the_owned_file_case(OWNED_HOST_PROFILE, "json-entry-hooks-update-host").await;
+}
+
+#[tokio::test]
+async fn updating_the_wsl_row_keeps_its_owned_hooks_file() {
+    update_keeps_the_owned_file_case(OWNED_WSL_PROFILE, "json-entry-hooks-update-wsl").await;
+}
+
+/// A hooks file that is a link is the user's arrangement: the link stays and the file it
+/// points to is left holding what Remove wrote.
+#[cfg(unix)]
+#[tokio::test]
+async fn removing_the_owned_row_does_not_delete_a_hooks_file_that_is_a_symlink() {
+    let tag = "json-entry-hooks-owned-symlink";
+    let layout = Layout::for_profile(tag, OWNED_HOST_PROFILE);
+    let target = layout.home_dir.join("dotfiles").join("hooks.json");
+    std::fs::create_dir_all(target.parent().unwrap()).expect("create the target dir");
+    std::fs::write(&target, "{}\n").expect("write the target");
+    std::fs::create_dir_all(layout.hooks_path().parent().unwrap()).expect("create config dir");
+    std::os::unix::fs::symlink(&target, layout.hooks_path()).expect("symlink");
+    let h = start(tag, OWNED_HOST_PROFILE, &layout).await;
+    let mut approver = approver_connection(&h).await;
+
+    let (error, status, steps) =
+        run_action(&mut approver, McpRegistrationAction::Register, 1).await;
+    assert_eq!(error, None, "{steps}");
+    assert_eq!(status.state, McpRegistrationState::Registered, "{status:?}");
+
+    let (error, _, steps) = run_action(&mut approver, McpRegistrationAction::Remove, 2).await;
+    assert_eq!(
+        error, None,
+        "a link left in place is not a failure: {steps}"
+    );
+    assert!(
+        std::fs::symlink_metadata(layout.hooks_path())
+            .expect("the link is still there")
+            .file_type()
+            .is_symlink()
+    );
+    assert_eq!(parse(&std::fs::read_to_string(&target).unwrap()), json!({}));
 }
 
 async fn replaces_a_stale_entry_case(profile: &str, tag: &str) {
