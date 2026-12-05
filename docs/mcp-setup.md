@@ -56,23 +56,27 @@ running.
 
 ## Connecting to a Second Instance
 
-`yagura-mcp` reads the `YAGURA_INSTANCE` environment variable, exactly as `yagura-daemon` does, and
-connects to that instance's endpoint rather than the default one. To register a second MCP server
-pointed at a development instance, set `YAGURA_INSTANCE` on the process that launches `yagura-mcp`
-(for example in the MCP client's own server configuration, alongside `command`), matching the value
-the corresponding daemon was started with. An invalid value is refused the same way an invalid
-value is refused when starting the daemon: `yagura-mcp` writes the reason to stderr and exits
-without connecting to any daemon, rather than falling back to the default instance. See
-[docs/instances.md](instances.md) for the full specification, including the rules an identifier
-must follow.
+`yagura-mcp` connects to the instance named by its `--for-instance <registration name>` argument:
+`yagura` for the default instance, `yagura-<id>` for the named instance `<id>` (see
+[docs/instances.md](instances.md)). Without the argument it reads the `YAGURA_INSTANCE` environment
+variable, exactly as `yagura-daemon` does, and the argument wins when both are given. To register a
+second MCP server pointed at a development instance, pass `--for-instance yagura-<id>` after the
+bridge's path in the registration, matching the value the corresponding daemon was started with. An
+invalid value, or a name that is neither `yagura` nor `yagura-<id>` with a valid identifier, is
+refused the same way an invalid value is refused when starting the daemon: `yagura-mcp` writes the
+reason to stderr and exits without connecting to any daemon, rather than falling back to the default
+instance. See [docs/instances.md](instances.md) for the full specification, including the rules an
+identifier must follow.
 
 [Registering from the GUI](#registering-from-the-gui) does this for you. The GUI of a named instance
-registers the bridge as `yagura-<instance>` rather than `yagura`, and carries
-`YAGURA_INSTANCE=<instance>` in the registration's own environment (`-e` for Claude Code, `--env`
-for Codex CLI, GitHub Copilot CLI and Grok Build), so a development instance's registration never overwrites, and
-is never overwritten by, the default instance's `yagura`. The default instance registers as
-`yagura` with no environment. Register by hand the same way: pick a name of your own and pass
-`YAGURA_INSTANCE` through the CLI's environment flag.
+registers the bridge as `yagura-<instance>` rather than `yagura`, and every registration -- the
+default instance's `yagura` too -- passes `--for-instance <that name>`, so a registered bridge always
+names the instance it was registered for, whatever environment its CLI starts it in, and a
+development instance's registration never overwrites, and is never overwritten by, the default
+instance's `yagura`. Register by hand the same way: pick a name of your own that has this form and
+pass it both as the CLI's server name and as `--for-instance`. A bridge started inside a yagura
+window of another instance than the one it names does not serve (see
+[Limits that apply to every CLI](#limits-that-apply-to-every-cli)).
 
 ## Windows yagura Opens
 
@@ -126,30 +130,62 @@ which window it is. The bundled
 Codex profiles set `tool_timeout_sec` themselves (see [Configuring Codex CLI](#configuring-codex-cli)
 for why), so a value in `~/.codex/config.toml` does not apply to a window yagura opens.
 
-**A window turns the other instances' registrations off (Codex CLI).** Codex CLI hands an MCP
-server only the variables its own configuration names, so a registered `yagura` that a window of a
-named instance can see would start without that window's identity and connect to the default
-instance's daemon as an outside client, unable to say which window it is. When a Codex CLI window
-opens, the daemon therefore lists the CLI's registrations (`codex mcp list --json`, inside WSL for
-`wsl-codex-cli`) and passes `-c mcp_servers.<name>.enabled=false` for each one named `yagura` or
-`yagura-<instance>` whose command is this daemon's bridge, except the one the window's own server is
-named for. A server of your own is never touched, and the registration itself is not changed: only
-that window stops seeing the others. The daemon logs `turned off the other instances' bridge
-registrations for this window` with the names it turned off; if the listing fails or takes longer
-than 10 seconds it logs a warning and opens the window without turning anything off. In Codex CLI's
-`/mcp`, the other instances' servers show as disabled. The bundled `codex-cli` and `wsl-codex-cli`
-profiles declare this in [`[mcp_registration.list]`](../profiles/README.md#mcp-registration).
+**A window does not use the other instances' registrations.** A CLI starts every bridge registered
+with it -- and a Copilot CLI or Grok Build session also those of the folder's `.mcp.json` -- so a
+window of one instance would start the bridge of every other instance too. Two layers keep them out,
+and each covers what the other cannot:
 
-**GitHub Copilot CLI is covered the same way.** It starts an MCP server with the window's whole
-environment, but a window would still carry another instance's registered bridge beside its own.
-When a GitHub Copilot CLI window opens, the daemon lists its registrations (`copilot mcp list
---json`, inside WSL for `wsl-copilot-cli`) and passes `--disable-mcp-server <name>` for the same
-servers, logging and falling back exactly as above. The bundled `copilot-cli` and
-`wsl-copilot-cli` profiles declare it too.
+1. **The bridge steps down by itself.** Every registration passes `--for-instance <name>`, and every
+   window carries the mark of the instance that opened it, so a bridge that finds itself in a window
+   of another instance ends before it reaches any daemon (exit code 1 and one line on stderr; see
+   [Windows and the instance they belong to](instances.md#windows-and-the-instance-they-belong-to)).
+   For that the CLI has to pass the window's variables to the bridge it starts. Claude Code, GitHub
+   Copilot CLI and Grok Build hand a server the window's whole environment. Codex CLI hands it only
+   the variables its configuration names, so a Codex registration lists them in its `env_vars`:
+   `YAGURA_WINDOW_SERVER`, `YAGURA_INSTANCE`, `YAGURA_MCP_BRIDGE` and `YAGURA_WINDOW_HOST` (and
+   `WSLENV` for a WSL row). Muse Code hands a server only the variables its definition names, so the
+   Windows registration's `env` names `YAGURA_WINDOW_SERVER` and `YAGURA_INSTANCE` as references that
+   are empty outside a window, beside the window's identity.
+2. **The window is opened without them.** When a window opens from a profile that declares it, the
+   daemon also tells the CLI which registrations to leave out, so the bridge never starts:
+   - **Claude Code** gets them in `deniedMcpServers` of the settings file that carries its hooks (or,
+     for a window whose hooks are not part of the launch, in settings of their own, which a Windows
+     `.cmd` shim cannot take). The names are those of the other instances on this host.
+   - **GitHub Copilot CLI** gets `--disable-mcp-server <name>` for the same names, which also covers a
+     folder's `.mcp.json`. Its `/mcp` lists such a server as disabled for the session.
+   - **Grok Build** gets `--deny MCPTool(<name>__*)` for them. Grok Build has no launch argument that
+     leaves a server out, so these servers still start and are listed by name, and the call of a
+     tool is refused (Grok Build 1.0.70); the bridge of a current registration also steps down
+     itself, as above.
+   - **Codex CLI** is told by what its own list reports: the daemon runs `codex mcp list --json`
+     (inside WSL for `wsl-codex-cli`) and passes `-c mcp_servers.<name>.enabled=false` for every
+     registration named `yagura` or `yagura-<instance>` whose command is a yagura bridge of either
+     side (`yagura-mcp`, with or without `.exe`), except the window's own server. A server of your own
+     is never touched, and the registration is not changed: only that window stops seeing the
+     others. The daemon logs `turned off the other instances' bridge registrations for this window`
+     with the names. If the listing fails or takes longer than 10 seconds it logs a warning and opens
+     the window without turning anything off; the bridge's own layer remains. Codex CLI's `/mcp`
+     lists the servers turned off as disabled.
+   - **Muse Code** has no such argument, so only the first layer applies.
 
-**Claude Code is not covered.** It has no documented way to turn a user-scope registration off for
-one launch, so a window of a named instance still sees the other instances' registrations. The
-default instance's registered `yagura` does no harm there: the server definition yagura hands Claude Code at launch has the same name, and a launch-time definition replaces the user's registration of that name, so the registered bridge is not started.
+   Copilot CLI's and Grok Build's names, and Claude Code's, are those of every instance that has a
+   data directory on this host (the default instance's name is always included), found by name
+   alone: what a name is registered to run is not read. A data directory an old instance left
+   behind therefore adds its name. On Windows a launch is limited to 32,766 characters (8,191
+   where the CLI starts through a `.cmd` shim); when a `deny` argument list would not fit it is left out
+   whole with a warning in the daemon's log, and the window opens with the first layer alone, while
+   a Codex CLI list that would not fit makes the window fail to open with the reason. A launch too
+   long even without these arguments is refused before the window opens.
+
+The window-side layer applies only to a CLI the daemon launches. A CLI you start by hand in a shell
+window gets the first layer alone: the registrations of other instances start and step down, and
+the one of the window's own instance serves.
+
+The bundled `claude-code`, `wsl-claude-code`, `copilot-cli`, `wsl-copilot-cli`, `grok-build`,
+`wsl-grok-build`, `codex-cli` and `wsl-codex-cli` profiles declare the window-side layer in
+[`[mcp_registration.deny]` and `[mcp_registration.list]`](../profiles/README.md#mcp-registration).
+What this costs you and what it leaves open is in
+[Limits that apply to every CLI](#limits-that-apply-to-every-cli).
 
 **Registration is still needed** for a session yagura does not start -- for example the Claude Code
 you run in your own terminal to drive yagura's windows -- and for a CLI that cannot be handed an MCP
@@ -201,15 +237,15 @@ Each row shows the command it is about to run -- or, for a CLI registered by edi
 alone (Muse Code), each file it writes and the entries it writes there -- and the CLI's current
 state:
 
-- **Registered**: the CLI's own record names this bridge (and, for Codex CLI, carries
-  `tool_timeout_sec = 86400`), and the hook settings described below are in place. **Remove** is
-  offered.
+- **Registered**: the CLI's own record names this bridge, with the arguments this release writes
+  (`--for-instance <name>` among them) and, for Codex CLI, `tool_timeout_sec = 86400` and the four
+  `env_vars` names, and the hook settings described below are in place. **Remove** is offered.
 - **Not registered**: **Register** runs the CLI's own `mcp add`, or writes the files of a CLI
   that has none.
 - **Registered to a different bridge**, or **Registered with a different** followed by what
-  differs (`tool_timeout_sec`, `args` for the bridge's arguments (shown as **Registered with
-  different arguments**), `hooks.state` for Codex CLI's hook trust, or the entries of Muse Code's
-  files): **Update** runs `mcp remove`, then the same steps as Register. **Remove** is offered too. Hook entries that are
+  differs (`tool_timeout_sec`, `env_vars` for Codex CLI's list of passed variables, `args` for the
+  bridge's arguments (shown as **Registered with different arguments**), `hooks.state` for Codex CLI's
+  hook trust, or the entries of Muse Code's files): **Update** runs `mcp remove`, then the same steps as Register. **Remove** is offered too. Hook entries that are
   only out of date are written again as the section reads them (see
   [Out-of-date hook entries](#out-of-date-hook-entries) below), so they show here only when that
   could not be done. When Muse Code's settings
@@ -231,18 +267,22 @@ missing), so no project's settings -- a `.mcp.json`, or the settings a CLI keeps
 starts in -- are read as the CLI's registration. Your home folder would be such a project, and
 from WSL it is the Windows CLI's own settings. When that folder cannot be made, or the daemon found
 no home folder, the row's commands are refused. A WSL row whose folder `wsl` cannot translate
-starts in the distribution's home instead. When a window opens, the listing that turns off the
-other instances' registrations runs in the window's own working directory, so it sees what the
+starts in the distribution's home instead. When a Codex CLI window opens, the listing that turns off
+the other instances' registrations runs in the window's own working directory, so it sees what the
 window's CLI sees. Claude Code is registered with `--scope user`. yagura writes these itself,
 changing nothing else in the file and keeping a symlinked file a symlink and its permissions as
 they were:
 
-- **Codex CLI's `tool_timeout_sec`**: right after `codex mcp add`, it sets `tool_timeout_sec =
-  86400` in the `[mcp_servers.<name>]` table that `codex mcp add` just wrote to
+- **Codex CLI's `tool_timeout_sec` and `env_vars`**: right after `codex mcp add`, it sets
+  `tool_timeout_sec = 86400` and `env_vars` (the names of the variables Codex CLI hands the
+  bridge: `YAGURA_WINDOW_SERVER`, `YAGURA_INSTANCE`, `YAGURA_MCP_BRIDGE`, `YAGURA_WINDOW_HOST`, and
+  `WSLENV` for a WSL row) in the `[mcp_servers.<name>]` table that `codex mcp add` just wrote to
   `~/.codex/config.toml` (see [Configuring Codex CLI](#configuring-codex-cli) for why). It never
   creates that file or that table: when the table is not there after `add` -- for example because
   `CODEX_HOME` points Codex CLI at another file -- that step fails, `add` is left in place, and the
-  row reads **Registered with a different `tool_timeout_sec`** until Update succeeds.
+  row reads **Registered with a different `tool_timeout_sec`** until Update succeeds. A row whose
+  `env_vars` are missing -- one registered before this release -- reads **Registered with a
+  different `env_vars`**, and Update puts them in.
 - **Codex CLI's hook trust**: in the same write, one `[hooks.state."<key>"]` table per hook the
   bundled Codex profile gives a window, holding the `trusted_hash` Codex checks before it runs that
   hook -- the same place Codex records your own "Trust all". Codex runs yagura's hooks in a window
@@ -269,15 +309,32 @@ they were:
   shows the profile's notice about folder trust (see [Configuring Grok Build](#configuring-grok-build)).
 
 **Remove** takes the hook trust tables (the `retired` ones included) and the hooks entry out again,
-along with the CLI's own `mcp remove`; it leaves `tool_timeout_sec` alone. For Muse Code it takes out the instance's server
-entry, and the shared hooks entries only with the last instance's registration (see
-[Shared entries and the claim](../profiles/README.md#mcp-registration)); the files stay. Any failed step stops the operation there. The output
-of `add` and `remove` is shown in the row; what a state read returns is neither shown nor logged.
+along with the CLI's own `mcp remove`; it leaves `tool_timeout_sec` alone. For Muse Code it takes out
+the instance's server entry, and the entries every instance shares -- `managed_hooks_path` and
+`managed_hooks_env_vars` in `settings.json`, and the hooks in `yagura-managed-hooks.json` -- only
+when no other instance's server entry is left there (see
+[Shared entries and the claim](../profiles/README.md#mcp-registration)). While another instance is
+still registered, the step says `left the shared entries <keys> in <file>, since another instance
+may still use them`. Neither Muse Code file is deleted: `yagura-managed-hooks.json` holds hooks that
+name no instance, so it belongs to every instance, and after the last instance's Remove it stays as
+`{}` (and `settings.json` keeps your other settings, and any object the removal emptied, such as
+`mcpServers`, as `{}`). Once the last instance is removed, `settings.json` no longer points at it,
+and you may delete it yourself.
+
+Grok Build's hooks file `~/.grok/hooks/<name>.json` is the registration's own: once Remove has taken
+its entries out and nothing else is left in it, Remove deletes it too, and the step says `removed its
+entries /hooks from <file>, then deleted <file>, which held nothing else`. A file that is a symbolic
+link is never deleted (`<file> holds nothing else and stays, since it is a symbolic link`), and a
+file that cannot be deleted is reported as such (`could not be deleted`) without failing the Remove.
+In a WSL row the same is done inside the distribution through the profile's file tool, where a
+symbolic link is not deleted either. Any failed step stops the operation there. The output of `add`
+and `remove` is shown in the row; what a state read returns is neither shown nor logged.
 
 **Update and Remove discard what you wrote by hand in Codex CLI's table.** `codex mcp remove`
 deletes the whole `[mcp_servers.<name>]` table, and `codex mcp add` rewrites it, so any key you
-added to it yourself -- such as `env_vars` -- is gone afterwards; yagura writes back only
-`tool_timeout_sec`. Add such keys again after an Update.
+added to it yourself -- an `env` of your own, say -- is gone afterwards; yagura writes back only
+`tool_timeout_sec` and `env_vars`, and an `env_vars` of your own is replaced by its four names. Add
+such keys again after an Update.
 
 **Reading the state.** The rows are read when the section opens and after each operation, never in the
 background, and a row's out-of-date hook entries are written again as it is read (see
@@ -288,8 +345,21 @@ background, and a row's out-of-date hook entries are written again as it is read
 starts the bridge briefly to check that it connects; that connection is `External` and changes no
 window's `mcp_connected`.
 
-**A named instance** registers as `yagura-<instance>` and carries `YAGURA_INSTANCE` (see
-[Connecting to a Second Instance](#connecting-to-a-second-instance)).
+**A named instance** registers as `yagura-<instance>`, and every registration passes
+`--for-instance <name>` (see [Connecting to a Second Instance](#connecting-to-a-second-instance)).
+A registration written by an earlier release has no `--for-instance`, so its row reads
+**Registered with different arguments**: press Update on every instance's row, in each CLI, after
+updating yagura. Until then it keeps behaving as before (see
+[Limits that apply to every CLI](#limits-that-apply-to-every-cli)).
+
+**One change at a time.** While a Register, Update or Remove runs, every row's buttons are off
+and read **Wait until the current change finishes**; a second change asked for meanwhile is refused
+(`resource_exhausted`: `another mcp registration change is already running`). The daemon sends the
+result to every connected GUI, and the row shows it, also when the GUI that asked for the change was
+closed and opened again while it ran. A change that finished while no GUI was connected to
+the daemon shows no result text, only the state the row then reads. Asking for the rows again (opening
+the section again) while they are being read replaces that read instead of being refused, and a
+slower earlier answer never overwrites what a change has just written.
 
 **A CLI session that is already running** does not see a change until it is restarted.
 
@@ -369,8 +439,12 @@ Register the bridge's absolute path with Claude Code's own command. `--scope use
 available in every directory you start Claude Code from:
 
 ```bash
-claude mcp add --scope user yagura -- <absolute path to yagura-mcp>
+claude mcp add --scope user yagura -- <absolute path to yagura-mcp> --for-instance yagura
 ```
+
+`--for-instance` takes the name the server is registered under (`yagura-<instance>` for a
+[named instance](instances.md), which is also the name to give `claude mcp add`). See
+[Connecting to a Second Instance](#connecting-to-a-second-instance).
 
 Use `--scope local` (the default) to limit it to the current project, or `--scope project` to
 write it to the project's `.mcp.json` for everyone who works in that repository. Claude Code does
@@ -384,7 +458,10 @@ The commands in this section are ones you run yourself.
 ### 3. Confirm it
 
 Run `claude mcp list`, or `/mcp` inside Claude Code, to confirm `yagura` is listed and connected.
-`claude mcp remove --scope user yagura` undoes the registration.
+`claude mcp remove --scope user yagura` undoes the registration. In a Claude Code window that yagura
+opens, only the window's own instance's server is started: the other instances' names are turned
+off by the window's settings, so they are not started and `/mcp` does not list them (see
+[Windows yagura Opens](#windows-yagura-opens)).
 
 ## Configuring Codex CLI
 
@@ -393,7 +470,7 @@ A handoff can only be replied to from inside a window if that window's CLI can r
 1. Locate `yagura-mcp` as in [Configuring Claude Code](#1-locate-yagura-mcp), then register it (Codex CLI 0.152.1):
 
    ```bash
-   codex mcp add yagura -- <absolute path to yagura-mcp>
+   codex mcp add yagura -- <absolute path to yagura-mcp> --for-instance yagura
    ```
 
 2. Codex CLI's own per-call tool timeout (`tool_timeout_sec`, default 60 seconds) is shorter than the `timeout_sec` that [`wait_for_status`](#wait_for_status) and [`wait_for_report`](#wait_for_report) accept, and than a gated call can wait for its approver. So lift Codex's own limit out of the way rather than tuning it to these waits. Edit `~/.codex/config.toml`:
@@ -403,12 +480,15 @@ A handoff can only be replied to from inside a window if that window's CLI can r
    command = "<absolute path to yagura-mcp>"
    tool_timeout_sec = 86400  # a day: well beyond any wait the daemon bounds,
                              # the same value the bundled Codex profiles pass
+   env_vars = ["YAGURA_WINDOW_SERVER", "YAGURA_INSTANCE", "YAGURA_MCP_BRIDGE", "YAGURA_WINDOW_HOST"]
+                             # see the next step
    ```
 
-3. **A registration needs no `env_vars`.** A session you start yourself runs outside any window, so it has no window ID or token to forward, and a named instance's `YAGURA_INSTANCE` travels in the registration's own environment instead (`codex mcp add --env YAGURA_INSTANCE=<instance> ...`, which writes `[mcp_servers.<name>.env]`; see [Connecting to a Second Instance](#connecting-to-a-second-instance)). A window yagura opens from a bundled Codex profile receives `env_vars` at launch through its `[mcp]` injection (see [Windows yagura Opens](#windows-yagura-opens)). `env_vars` matters only for Codex CLI started *inside* a yagura window without that injection -- from a raw command line, or a profile with no `[mcp]` table. Codex CLI does not hand its own environment to a stdio MCP server: it builds the server's environment from a fixed allow-list (`WINDOWS_CORE_ENV_VARS` on Windows, `HOME` / `PATH` and friends on Unix) plus whatever `[mcp_servers.<id>].env` and `env_vars` name, so the `YAGURA_WINDOW_ID` / `YAGURA_STATUS_TOKEN` that the daemon injected into the window's process tree never reach `yagura-mcp` on their own. Every call made from such a window is then `External` (see [Requester Identification](#requester-identification)): it always raises a human approval dialog, its `send_handoff` envelope carries `"from":"external"` with no `reply` key to answer on, and even a `send_message` aimed at that same window is not recognized as self-addressed. To have it identify as its window, add `env_vars = ["YAGURA_WINDOW_ID", "YAGURA_STATUS_TOKEN", "YAGURA_INSTANCE"]` to the table by hand -- and again after any Update from the GUI, which discards it (see [Registering from the GUI](#registering-from-the-gui)).
+3. **The registration names four `env_vars`, and no credentials.** Codex CLI does not hand its own environment to a stdio MCP server: it builds the server's environment from a fixed allow-list (`WINDOWS_CORE_ENV_VARS` on Windows, `HOME` / `PATH` and friends on Unix) plus whatever `[mcp_servers.<id>].env` and `env_vars` name. The registration therefore lists `YAGURA_WINDOW_SERVER`, `YAGURA_INSTANCE`, `YAGURA_MCP_BRIDGE` and `YAGURA_WINDOW_HOST` (and `WSLENV` for a Codex CLI in WSL that a Windows yagura registered), the variables a bridge needs to see whose window it is in. In a yagura window of another instance, or of the other side of WSL, the bridge then steps down; outside a window the names are unset, and Codex CLI starts the bridge as usual (it does not refuse a name that is unset). The registration names no credentials: a session you start yourself runs outside any window, and a window yagura opens from a bundled Codex profile receives `env_vars` at launch through its `[mcp]` injection (see [Windows yagura Opens](#windows-yagura-opens)). What the credentials matter for is a Codex CLI started *inside* a yagura window without that injection -- from a raw command line, a shell window, or a profile with no `[mcp]` table. Its bridge then does not know the window's `YAGURA_WINDOW_ID` / `YAGURA_STATUS_TOKEN`, so every call made from such a window is `External` (see [Requester Identification](#requester-identification)): it always raises a human approval dialog, its `send_handoff` envelope carries `"from":"external"` with no `reply` key to answer on, and even a `send_message` aimed at that same window is not recognized as self-addressed. To have it identify as its window, add `"YAGURA_WINDOW_ID"` and `"YAGURA_STATUS_TOKEN"` to `env_vars` by hand -- and again after any Update from the GUI, which writes the four names again (see [Registering from the GUI](#registering-from-the-gui)).
 4. Run `codex mcp list` to confirm the server is registered and reachable.
 5. `codex` itself must be resolvable on `PATH` for a `send_handoff` targeting a `codex-cli` launch profile to spawn successfully -- a `profile` whose command cannot be found fails later, at spawn, as `spawn_failed`. On Windows it must be Codex CLI's standalone build, not the npm package: a profile that resolves to the npm package's `.cmd` shim is listed as unavailable (see [How the daemon delivers text](#how-the-daemon-delivers-text)).
 6. **Codex's own trust confirmation is not detected by yagura.** The first time Codex CLI runs in a working directory it has not seen before, it shows a directory/hooks trust dialog on its own terminal; yagura's shipped detection definitions do not recognize this prompt, so the window's status stays `unknown` forever, and the daemon hands nothing to an `unknown` window: what it sends waits in the window's inbox, and a handoff addressed to it is refused as `status_unknown`. Launch Codex by hand once in whatever `cwd` a window will run in, and clear that dialog, before relying on delivery to reach it.
+7. **Two layers keep the other instances' servers out of a window, and the second one has a gap.** The window's launch turns off, by `-c mcp_servers.<name>.enabled=false`, each registered server that is a yagura bridge of another instance, of either side of WSL, and the bridge of a current registration steps down by itself (see [Windows yagura Opens](#windows-yagura-opens)). A server that only a trusted folder's `.codex/config.toml` defines cannot be turned off this way: Codex CLI does not start when `-c mcp_servers.<name>.enabled=false` names it (measured), so for a hand-written project server `--for-instance` and `env_vars` are the only layer (see [Limits that apply to every CLI](#limits-that-apply-to-every-cli)).
 
 ## Configuring GitHub Copilot CLI
 
@@ -418,7 +498,7 @@ other Copilot session -- from [Registering from the GUI](#registering-from-the-g
 (GitHub Copilot CLI 1.0.101):
 
 ```bash
-copilot mcp add --timeout 86400000 yagura -- <absolute path to yagura-mcp>
+copilot mcp add --timeout 86400000 yagura -- <absolute path to yagura-mcp> --for-instance yagura
 ```
 
 `copilot mcp get yagura` shows the registration, and `copilot mcp remove yagura` undoes it.
@@ -451,6 +531,10 @@ registration by hand needs the flag above.
 6. **Copilot reads a project's Claude Code settings too.** It takes the working folder's `.mcp.json`
    and `.claude/settings.json` as its own configuration, so the MCP servers and hooks set up there
    for Claude Code also apply to a Copilot window opened in that folder.
+7. **In a window, the other instances' yagura servers are disabled, one line each.** The window is
+   opened with `--disable-mcp-server` for each, which also covers a folder's `.mcp.json`, and
+   Copilot's `/mcp` lists them as disabled for the session. See
+   [Limits that apply to every CLI](#limits-that-apply-to-every-cli).
 
 ## Configuring Muse Code CLI
 
@@ -493,11 +577,13 @@ which is why the server's `env` names them too.
    both. This is to be measured again once Muse's Windows entry point passes `"`, `--` and any
    other argument through unchanged.
 2. **With two instances registered, every Muse session starts both instances' servers** (`muse-code`
-   on Windows only). Each entry names its instance by value, so in a window of one instance the other
-   instance's server takes the window's variables to its own daemon, where they name no window,
-   and it works there as a client from outside a window. Muse refuses to start when a launch
-   argument touches a server its settings define, so there is no way to switch it off for one
-   window. A Muse you start yourself outside yagura reaches each registered instance the same way.
+   on Windows only). Muse refuses to start when a launch argument touches a server its settings
+   define, so there is no way to leave one out for one window. Each server's `env` therefore carries
+   the window's marks as references, and in a window of one instance the other instance's bridge
+   steps down by itself (see [Limits that apply to every CLI](#limits-that-apply-to-every-cli)):
+   Muse lists it as failed (`1 optional MCP server unavailable`; Ctrl+O shows `the transport
+   closed unexpectedly`). A Muse you start yourself outside yagura reaches each registered
+   instance, since no window's marks are set there.
 3. **Where every launch passes the server, a server of your own named `yagura`** (or
    `yagura-<instance>`) in `~/.config/muse/settings.json` -- the distribution's, for
    `wsl-muse-code` -- would make Muse refuse the launch, so the window opens without yagura's server
@@ -556,7 +642,8 @@ Register yagura with Grok Build once, from its row in
 absolute path, sets `tool_timeout_sec`, and writes the hooks file `~/.grok/hooks/<name>.json`. Until
 then a Grok Build window opens, but has no yagura MCP tools, reports nothing and takes no part in
 chat or handoffs. To register by hand instead, run `grok mcp add yagura -- <absolute path to
-yagura-mcp>` and write the entries the `grok-build` profile's `[mcp_registration]` lists.
+yagura-mcp> --for-instance yagura` and write the entries the `grok-build` profile's
+`[mcp_registration]` lists.
 
 `grok` must be on the daemon's `PATH`; a daemon that was already running when it was installed does
 not see it, so restart yagura after installing. For `wsl-grok-build`, install the Linux build inside
@@ -583,8 +670,12 @@ shows `waiting_approval` until you choose on its screen, and its hooks run only 
    session starts every registered server, and Grok Build has no launch argument that leaves one
    out. A window therefore refuses the tools of every other instance's registration (`--deny
    MCPTool(<name>__*)`); their names still show in Grok Build's tool search, and a call is refused
-   by its permission policy. This is to be changed once Grok Build has a way to choose a session's
-   MCP servers at launch.
+   by its permission policy. A bridge that a current registration starts steps down by itself in
+   such a window as well, and Grok Build then lists the server as unavailable (`/mcps`:
+   `[unavailable]`, `no tools`) and starts it again, four times in about 21 seconds (after 1, 4 and
+   16 seconds), before it gives up; the one line the bridge writes on stderr is in Grok Build's MCP
+   log for the server, which keeps only the last start. This is to be changed once Grok Build has a
+   way to choose a session's MCP servers at launch.
 4. **The model is set for one launch through the environment.** `-m` would save it as your own
    default, so the profiles pass `GROK_DEFAULT_MODEL` instead (see
    [Launch options](../profiles/README.md#launch-options)). An `effort` level the model does not
@@ -603,6 +694,80 @@ shows `waiting_approval` until you choose on its screen, and its hooks run only 
    `interrupt_window` stops Grok Build at its next tool call through its hooks, and Grok Build has
    no hook or command through which a text could reach the stopped session before you send it
    something yourself (see [interrupt_window](#interrupt_window)).
+
+## Limits that apply to every CLI
+
+These hold for Claude Code, Codex CLI, GitHub Copilot CLI, Grok Build and Muse Code. The per-CLI
+sections above point here.
+
+1. **Press Update on every registered row after updating yagura.** A registration written by an
+   earlier release has no `--for-instance`, so the bridge it starts cannot tell that it is in a
+   window of another instance, and keeps behaving as it did: the registration of the default
+   instance, started in a window of a named instance, serves that window's daemon as an outside
+   client (an `External` requester that cannot say which window it is), and a Windows Muse Code
+   registration, whose `env` names none of the window's marks, serves in every window. What still
+   keeps such a bridge out: Claude Code's and Copilot CLI's window-side layer, Codex CLI's list, and
+   Grok Build's refused tools; Muse Code has none. Do it for each instance's row, in each CLI. A
+   profile of your own that you copied from a bundled one has to change as well: one that still has
+   `env_arg`, `env_forward` or `{env_args}` is left out of the listing with a warning, and one whose
+   registration does not pass `--for-instance {server}` cannot Register or Update (see
+   [profiles/README.md](../profiles/README.md#mcp-registration)).
+2. **An older yagura started from a yagura window.** A daemon of 0.3.0 or earlier sets no
+   `YAGURA_WINDOW_SERVER`, and the GUI of 0.3.0 does not clear the environment of the daemon it
+   starts. Started from a window of this release, such a daemon leaves that window's mark in the
+   windows it opens, so a registration written before Update, in one of them, reads the outer window's
+   instance and can connect to its daemon. Update the registration (a bridge with `--for-instance`
+   takes the instance from `YAGURA_INSTANCE`, which an older daemon does set) or update the older
+   yagura.
+3. **Names alone decide what a window turns off.** Claude Code, Copilot CLI and Grok Build are told
+   the names `yagura` and `yagura-<id>` of the instances that have a data directory on this host, and
+   what a name is registered to run is not read. A server of your own registered under such a name
+   -- an instance that exists, and a server that is not yagura's bridge -- is turned off in the
+   windows of every other instance as well.
+4. **Windows and the Linux yagura inside WSL are two separate yagura.** A bridge or a hook of one
+   side steps down, or ends quietly, in a window of the other side, and never connects it to the
+   wrong daemon. Both sides register in the same CLI settings, so do not register the same name from
+   both: when you use yagura in WSL as well, give the instance of one side a name. Registered
+   under one name from both sides, only what the last side wrote stays, and a Grok Build window
+   of the other side has no yagura tools until the names differ. See
+   [yagura on Both Sides](wsl.md#yagura-on-both-sides). A WSL whose kernel does not name itself
+   `microsoft` and whose daemon has no `WSL_DISTRO_NAME` is not recognised as WSL (see
+   [Environment Variables](wsl.md#environment-variables)), and gets none of this protection.
+   The window-side lists of Claude Code, Copilot CLI and Grok Build count the instances of their own
+   side only, so a bridge registered by the other side starts and steps down by itself (Claude Code's
+   and Copilot CLI's `/mcp` list it as failed).
+5. **Going back to an older yagura: press Update again with it.** An older bridge does not know
+   `--for-instance`: where a registration relies on it -- outside a window, and in Codex CLI --
+   a registration for a named instance reaches the default instance's daemon, and a Muse Code
+   bridge started with no `YAGURA_INSTANCE` refuses. The older GUI reads such a row as differing and
+   writes the older form on Update.
+6. **A configuration you write by hand needs the same two things.** Pass `--for-instance <name>` in
+   the bridge's arguments, naming the registration as `yagura` or `yagura-<id>`; do not write the
+   *value* of `YAGURA_INSTANCE` beside it, because inside a window the bridge reads
+   `YAGURA_INSTANCE` as the window's instance, and a value written there is taken for the
+   window's. And let the CLI hand the bridge the window's marks:
+   - **Windows Muse Code, `.mcp.json`**: give the server an `env` of
+     `"YAGURA_WINDOW_SERVER": "${YAGURA_WINDOW_SERVER:-}"` and
+     `"YAGURA_INSTANCE": "${YAGURA_INSTANCE:-}"`, the form yagura's own registration writes. Always
+     the `:-` form: a plain `${VAR}` is undefined outside a window, and Muse then refuses to start the
+     server. Without them the server serves in every window, since Muse hands a server only the
+     variables its definition names.
+   - **A Codex CLI project server** (`.codex/config.toml` of a trusted folder): `args` with
+     `--for-instance <name>`, and
+     `env_vars = ["YAGURA_WINDOW_SERVER", "YAGURA_INSTANCE", "YAGURA_MCP_BRIDGE", "YAGURA_WINDOW_HOST"]`
+     (and `"WSLENV"` for Codex CLI in WSL). Codex CLI reads a project's `.codex/config.toml` only
+     for a folder you have trusted, and starts the servers it defines. It cannot be told from a
+     window's launch to turn one off: passing `-c mcp_servers.<name>.enabled=false` for a name that
+     only the project's file defines stops Codex CLI from starting (measured). For such a server
+     `--for-instance` with `env_vars` is the only layer.
+7. **What the other instances' registrations look like in a window.** A bridge that steps down
+   exits with 1 after one line on stderr, and each CLI shows that its own way. Claude Code does not
+   start the other instances' registrations and leaves them out of `/mcp`; GitHub Copilot CLI
+   lists each as disabled for the session in `/mcp`; Codex CLI lists each as disabled with no tools;
+   Grok Build lists each as unavailable with no tools and starts each again four times in about 21
+   seconds (see [Configuring Grok Build](#configuring-grok-build)); Muse Code lists each as failed
+   (see [Muse Code limits](#muse-code-limits)). Exiting with 0 instead was measured too: neither
+   Grok Build's restarts nor any CLI's list changed, so the bridge exits with 1.
 
 ## Removing yagura from Antigravity CLI
 
@@ -1019,7 +1184,7 @@ Interrupting a window whose status is `unknown` is refused outright as `status_u
 
 ### close_window
 
-Terminate the window and its whole process tree, then release the PTY. On Windows the tree is the window's Job Object, which no descendant can leave. On macOS and Linux the window's watcher (see [When a Window's Holder Ends Unexpectedly](#when-a-windows-holder-ends-unexpectedly)) first reads the window's processes, so that none is lost once the hangup ends its parent, then hangs the window's command up with `SIGHUP`, as closing a terminal does, and gives it a moment to exit; it then signals the window's processes with `SIGTERM` and, after a short grace, with `SIGKILL`, reading the tree again each round. On Linux every descendant is ended, including one that moved itself into another process group or session, unless it runs as another user or, where the window has a systemd scope, moved itself into another scope. On macOS the window's processes are those in the command's session or process group and every child of one of them, and every process yagura has read as one of these during the close, even once its parent has exited (so a process that outlives the `SIGTERM` that ends its parent is still sent `SIGKILL`). While the close runs, the holder does not end the window's input: a command that would leave on its own at the end of its input is ended by the hangup or `SIGKILL` instead, so it no longer exits with 0 because of it, and the input ends only once the command has exited. A process that put itself into a session of its own and whose parent had already exited before the window started closing, including when that parent was the window's command and it exited by itself (for example a server an agent's tool started with `nohup … &`) is no longer linked to the window by any process, process-group or session id the system keeps, so yagura cannot tell it from any other process of yours and leaves it running. yagura does not mark the window's processes with an environment variable to find such a process: a window's environment can pass to processes outside the window (the VS Code `code` command hands it to a VS Code that is already running; `systemctl --user import-environment` and `launchctl setenv` hand it to what the system starts later), and macOS does not let another process read the environment of a program the system ships (such as `/bin/sh`), so a mark could send a signal to a process outside the window and still miss the window's own. Also on macOS, a process that one of the window's processes starts in the instant after yagura last read the tree can be missed. A tree that keeps starting processes as fast as they are ended is signaled for a bounded number of rounds. On macOS and Linux, a process that does not end even on `SIGKILL` because it is stuck inside the operating system (for example waiting on an unresponsive disk or network file system) is waited for a few seconds at most: closing the window then goes on, the process is left as it is, and the daemon's log says how many of the window's processes could not be ended. This is a destructive, gated call: it succeeds immediately when the caller is the target window itself or a registered approver, and is otherwise held pending a human decision (see [Approval Flow](#approval-flow)). Unlike `interrupt_window` and `send_message`, a window whose status is `unknown` may still be closed (a hung or undetectable window must remain closable, or its processes could be left orphaned).
+Terminate the window and its whole process tree, then release the PTY. On Windows the window's Job Object ends everything in it, and the window's holder also follows the parents from the window's command so that a process that left the Job Object ends too (what the Store build of PowerShell 7 runs with `Start-Process` is outside it): it reads the window's processes before it ends the window, ends them, then reads again and ends what they started, round after round until a round finds nothing new (a bounded number of rounds, and a bounded wait for a process that will not end). The same rounds run when the window's command ends by itself, so what a shell left running as it exited ends too. A process whose parent had already ended before the window began to end is out of reach, as no id the system keeps links it to the window any more: `cmd /c start ping -t` run from the Store build of PowerShell 7, where `cmd` ends first, leaves that `ping` running. On a machine whose only PowerShell 7 is the Microsoft Store's (no install under Program Files), the default Shell window runs that build, so this holds for it. On macOS and Linux the window's watcher (see [When a Window's Holder Ends Unexpectedly](#when-a-windows-holder-ends-unexpectedly)) first reads the window's processes, so that none is lost once the hangup ends its parent, then hangs the window's command up with `SIGHUP`, as closing a terminal does, and gives it a moment to exit; it then signals the window's processes with `SIGTERM` and, after a short grace, with `SIGKILL`, reading the tree again each round. On Linux every descendant is ended, including one that moved itself into another process group or session, unless it runs as another user or, where the window has a systemd scope, moved itself into another scope. On macOS the window's processes are those in the command's session or process group and every child of one of them, and every process yagura has read as one of these during the close, even once its parent has exited (so a process that outlives the `SIGTERM` that ends its parent is still sent `SIGKILL`). While the close runs, the holder does not end the window's input: a command that would leave on its own at the end of its input is ended by the hangup or `SIGKILL` instead, so it no longer exits with 0 because of it, and the input ends only once the command has exited. A process that put itself into a session of its own and whose parent had already exited before the window started closing, including when that parent was the window's command and it exited by itself (for example a server an agent's tool started with `nohup … &`) is no longer linked to the window by any process, process-group or session id the system keeps, so yagura cannot tell it from any other process of yours and leaves it running. yagura does not mark the window's processes with an environment variable to find such a process: a window's environment can pass to processes outside the window (the VS Code `code` command hands it to a VS Code that is already running; `systemctl --user import-environment` and `launchctl setenv` hand it to what the system starts later), and macOS does not let another process read the environment of a program the system ships (such as `/bin/sh`), so a mark could send a signal to a process outside the window and still miss the window's own. Also on macOS, a process that one of the window's processes starts in the instant after yagura last read the tree can be missed. A tree that keeps starting processes as fast as they are ended is signaled for a bounded number of rounds. On macOS and Linux, a process that does not end even on `SIGKILL` because it is stuck inside the operating system (for example waiting on an unresponsive disk or network file system) is waited for a few seconds at most: closing the window then goes on, the process is left as it is, and the daemon's log says how many of the window's processes could not be ended. This is a destructive, gated call: it succeeds immediately when the caller is the target window itself or a registered approver, and is otherwise held pending a human decision (see [Approval Flow](#approval-flow)). Unlike `interrupt_window` and `send_message`, a window whose status is `unknown` may still be closed (a hung or undetectable window must remain closable, or its processes could be left orphaned).
 
 **Input:**
 ```json
@@ -2120,7 +2285,7 @@ Treat the status as an advisory hint for a human operator, and require an indepe
 
 ## When a Window's Holder Ends Unexpectedly
 
-Each window's terminal is kept by a process of its own, the window's holder (`yagura-holder`). On macOS and Linux the holder starts the window's command through a small watcher process (`yagura-watcher`, installed beside it), one per window, which is the command's parent and ends the window's processes when the window closes. Windows has no watcher: the window's Job Object ends its processes.
+Each window's terminal is kept by a process of its own, the window's holder (`yagura-holder`). On macOS and Linux the holder starts the window's command through a small watcher process (`yagura-watcher`, installed beside it), one per window, which is the command's parent and ends the window's processes when the window closes. Windows has no watcher: the window's Job Object ends its processes, and the holder follows the parents beyond it as [`close_window`](#close_window) describes.
 
 If a window's holder ends unexpectedly (it crashes or is killed), its watcher reads the window's processes, then hangs up the window's terminal and ends them as [close_window](#close_window) would. If the watcher ends unexpectedly instead, the holder ends the window's processes (on macOS, only those it can still reach from the window's command while that command runs) and the window ends. While the holder runs, it resumes a watcher that something outside yagura stopped (for example with `SIGSTOP`).
 
@@ -2184,7 +2349,10 @@ If the MCP server fails to connect:
    [profiles/README.md](../profiles/README.md#where-profiles-live)); that the daemon log does not say
    `no usable mcp bridge next to the daemon`, or that it dropped the injection for that window (see
    [profiles/README.md](../profiles/README.md#mcp-injection)); and that `yagura-mcp` itself did not
-   write `yagura-mcp: could not identify with the daemon at startup: <reason>` to its stderr
+   write `yagura-mcp: could not identify with the daemon at startup: <reason>` to its stderr. A
+   bridge whose stderr says `yagura-mcp: stepping down: <reason>` was started in a window of another
+   instance, or of the other side of WSL, than the one it is registered for, and is meant not to
+   serve there (see [Limits that apply to every CLI](#limits-that-apply-to-every-cli)).
 
 8. A WSL profile starts the Windows `yagura-mcp.exe` through WSL interop. If Codex CLI's `/mcp`
    shows yagura as failed in a WSL window, run `/mnt/c/Windows/System32/cmd.exe /c ver` inside the

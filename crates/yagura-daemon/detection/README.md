@@ -842,7 +842,8 @@ hook apart, so a status from them would leave the window `running`.
 no place to keep one instance's entries apart from another's, so registering
 yagura with it from Settings > Integrations writes a file of the
 registration's own in `~/.grok/hooks`; removing the registration takes the
-hooks out of it. Each hook runs the daemon's copy in the `bin` folder by its
+hooks out of it and, once the file holds nothing else, deletes the file (a
+symbolic link is left as it is). Each hook runs the daemon's copy in the `bin` folder by its
 absolute path, with its arguments given apart, so Grok Build starts it
 without a shell -- the shell it would otherwise use differs from machine to
 machine -- and inside WSL starts the Windows executable through its

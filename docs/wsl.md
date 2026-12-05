@@ -138,9 +138,40 @@ distribution is up, its **Refresh** button asks again.
 A Linux process does not see a Windows variable unless `WSLENV` names it. On a Windows host the
 daemon therefore gives every window's child a `WSLENV` that names the variables it injects:
 `YAGURA_WINDOW_ID` and `YAGURA_STATUS_TOKEN`, `YAGURA_MCP_BRIDGE/p` when it found an MCP bridge,
+`YAGURA_WINDOW_SERVER` and `YAGURA_WINDOW_HOST` (the marks that say which instance and which side's
+daemon opened the window, see [Windows and the instance they belong to](instances.md#windows-and-the-instance-they-belong-to)),
 and `YAGURA_INSTANCE` when the daemon itself runs under a named instance (the child inherits that
-variable rather than being given it). These are added after whatever `WSLENV` already held -- the
-launch profile's own `[env]` value, or else the daemon's -- without repeating a name already there.
+variable rather than being given it). These are added after the base `WSLENV` -- the launch
+profile's own `[env]` value, or else the value the window's child inherits (on Windows that includes
+a `WSLENV` you saved with `setx`, not only the daemon's own) -- without repeating a name already
+there.
+
+**Both sides drop the window marks from that base first.** Whatever the base names that is one of
+yagura's own window variables (`YAGURA_WINDOW_ID`, `YAGURA_STATUS_TOKEN`, `YAGURA_INSTANCE`,
+`YAGURA_MCP_BRIDGE`, `YAGURA_WINDOW_SERVER`, `YAGURA_WINDOW_HOST`; compared ignoring ASCII case and
+any `/flags` suffix) is taken out, and the daemon then adds its own names with its own flags. A
+`WSLENV` that came from an outer window, or that names `YAGURA_MCP_BRIDGE` without `/p`, cannot make
+a window carry another daemon's marks or a bridge path that is not translated. Your own names stay,
+in their order.
+
+**yagura running inside WSL's Linux sets `WSLENV` as well**, but names only
+`YAGURA_WINDOW_HOST` (value `unix`) in it, on top of the same base minus the window marks. A Windows
+program that a window's command starts through interoperability is not one of that daemon's parts, so
+the window's credentials, instance, bridge path and window mark are not handed to it: the only
+recipient of a secret such a handoff would add is a third party, such as another yagura's bridge or
+any Windows program you run there. One case is not covered: when that Linux yagura was itself
+started from a window of a Windows yagura (for example a dev run of the Linux build, typed in a WSL
+window), WSL gives the Windows programs that the inner window starts the environment of the outer
+window's `wsl.exe`, which holds the outer window's identity, instance and bridge path. yagura does not
+clear it; a Windows bridge or door that gets it sees `YAGURA_WINDOW_HOST=unix` and stays out of the
+inner window (see [yagura on Both Sides](#yagura-on-both-sides)), but any other Windows program you
+run there can read it. yagura takes a Linux to be WSL when the kernel names itself
+`microsoft` (`/proc/sys/kernel/osrelease`, ASCII case ignored) or `WSL_DISTRO_NAME` is set and not
+empty, either alone being enough. On a kernel that names neither (a custom kernel, with a daemon
+started with that variable unset), yagura does not recognise WSL and sets no `WSLENV`: a Windows
+yagura's bridge or hook started from such a window then has no mark to tell it is in a window of
+the Linux side, and the limits under [yagura on Both Sides](#yagura-on-both-sides) apply without the
+protection described there.
 
 A window whose profile hands its credentials over in a file (`wsl-claude-code`, `wsl-copilot-cli`,
 `wsl-muse-code`) has neither `YAGURA_WINDOW_ID` nor `YAGURA_STATUS_TOKEN` set, and its `WSLENV` does not
@@ -175,12 +206,77 @@ The `wsl-claude-code`, `wsl-copilot-cli` and `wsl-muse-code` definitions also pa
 
 The bridge then reaches the daemon over the same Windows named pipe as any other window's bridge.
 
+A bridge or a hook door that a window starts reads `YAGURA_WINDOW_HOST` before it looks at any
+instance name. A Windows bridge in a window of WSL's Linux yagura (`unix`) steps down, and a Windows
+bridge never serves a Linux window. A Linux bridge in a window of a Windows yagura (`windows`) steps
+down too, and a door of the other side ends quietly without sending the window's credentials
+anywhere. The only bridge that serves in a window is one of the daemon's own side.
+
 `wsl-grok-build` carries no `[mcp]` table: Grok Build has no launch argument that adds an MCP
 server. Its row in Settings > Integrations registers the bridge inside the distribution by the
 `/mnt/c/...` path `wslpath` gives (see
 [Configuring Grok Build](mcp-setup.md#configuring-grok-build)). Grok Build hands an MCP server its
 whole environment, `WSLENV` included, so the Windows bridge receives the window's variables with no
 setting of its own.
+
+## yagura on Both Sides
+
+A Windows yagura and a yagura installed inside the distribution (Linux's) are two separate yagura:
+each has its own daemon, endpoint, data and windows. They meet in the CLI settings in the
+distribution's home, which both can register in: a Windows yagura's `WSL` rows run the CLI inside the
+distribution (see [MCP registration](../profiles/README.md#mcp-registration)), and the Linux yagura's
+rows run the same CLI in the same home.
+
+- **A bridge or a hook of one side steps down in a window of the other side.** Every window carries
+  `YAGURA_WINDOW_HOST` (see [Environment Variables](#environment-variables)), and a Windows bridge or
+  door, and a Linux one, each ignore a window that belongs to the other side's daemon. A bridge that
+  steps down exits with 1 and one line on stderr: Claude Code's and Copilot CLI's `/mcp` list it as
+  failed, and Grok Build keeps the line in its MCP log. A bridge of one side never connects a window
+  to a daemon of the other.
+- **A CLI's own list is the side's too.** The launch arguments that turn the other instances' bridges
+  off count only the instances of the daemon's own side, since a Linux daemon has no way to list a
+  Windows yagura's instances and a Windows one cannot list a Linux yagura's. Claude Code, Copilot CLI
+  and Grok Build therefore start a bridge registered by the other side and that bridge steps down by
+  itself; for Codex CLI, whose list turns off a bridge of either side's form (`yagura-mcp` and
+  `yagura-mcp.exe`), the bridge never starts.
+
+**Do not register the same name on both sides.** The default instance registers as `yagura` on both
+sides, so the Windows yagura's row and the Linux yagura's row for the same CLI write the same entry.
+When you use yagura inside WSL as well, give the instance of one side a name (for example
+`YAGURA_INSTANCE=work` on the Linux side), and register each side under its own name. Registered
+under one name from both sides, only what the last side wrote stays in the CLI's settings. In a
+window of the other side:
+
+- Claude Code, Codex CLI and Copilot CLI get their own bridge from the window's profile, which takes
+  the place of a registration of the same name (see
+  [Windows yagura Opens](mcp-setup.md#windows-yagura-opens)), so these windows keep their yagura
+  tools;
+- Grok Build, which has no launch argument that adds a bridge, has no yagura tools in that window:
+  the entry that is left is the other side's, and it steps down;
+- each side's Settings > Integrations row reads **Registered to a different bridge**, since the
+  command in the entry is the other side's, and Update only takes the entry back, so the two rows
+  keep taking it from each other.
+
+Nothing in this connects a window to the wrong side's daemon; what is lost is yagura's tools in
+Grok Build windows of one side until the names are told apart.
+
+**Mixed releases.** A bridge or a door reads the side mark only when the daemon that opened its window
+sets it, so a release that does not leaves a window unprotected until it is updated:
+
+| Situation | What happens | Ends when |
+|---|---|---|
+| Both sides are this release | A bridge or door of one side steps down in a window of the other | -- |
+| The Linux yagura is this release, the Windows one is older | The older Windows bridge knows no marks, so in a Linux window it serves its own Windows daemon as an outside client; a Codex CLI window's list still turns it off | The Windows yagura is updated (for Grok Build, Claude Code and Copilot CLI the registered bridge of the new release is enough; Codex CLI needs Update as well) |
+| Both are this release, a Windows Codex CLI row was not updated | The bridge gets no `YAGURA_WINDOW_HOST` from Codex CLI and serves; a Codex CLI window's list turns it off | Update the Codex CLI row on the Windows side |
+| The Linux yagura is older, the Windows one is this release | The Linux window has no side mark, so the Windows bridge there serves as it did before | The Linux yagura is updated |
+| WSL is not recognised (see [Environment Variables](#environment-variables)) | The same as the row before | A way to tell it is added when a case turns up |
+| A window of the Windows yagura: a bridge or door of this release's Linux yagura | Steps down, or ends quietly | -- |
+| A window of the Windows yagura: a bridge or door of an older Linux yagura | Compared by name only, so the same name serves and sends | The Linux yagura is updated |
+| An older Linux daemon, started from a window of the Windows yagura | It does not replace the inherited `YAGURA_WINDOW_HOST=windows`, so this release's Linux bridges step down in its windows, its own included | The Linux yagura is updated |
+| An older Windows daemon, started from a window of the Linux yagura | It does not replace the inherited `unix`, so this release's Windows bridges step down in its windows, its own included | The Windows daemon is restarted from this release | The same holds for
+[a dev run](instances.md#windows-and-the-instance-they-belong-to): one started in a WSL window of a
+Windows yagura is not refused, because the two sides are not the same instance, but give them
+different names all the same.
 
 ## Delivery from a WSL Window
 

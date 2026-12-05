@@ -171,10 +171,22 @@ going to change, and when you are done restore it and compare it byte for byte w
   Grok Build's user settings, it asks about folder trust in every folder outside the home
   directory. Say so on the registration's row with `notice` (see
   [MCP registration](../profiles/README.md#mcp-registration)).
-- A CLI may hand an MCP server its whole environment and offer no launch argument that leaves a
-  registered server out, so a window starts every instance's bridge. Look for a launch argument
-  that refuses a server's tools and put it in `[mcp_registration.list]`'s `disable` (Grok Build's
-  `--deny MCPTool(<name>__*)`), and write down what is still visible.
+- A CLI starts every bridge registered with it, so a window starts every instance's bridge. Two
+  layers keep the other instances' out (see
+  [Turning the other instances' registrations off](../profiles/README.md#mcp-registration)). The
+  registration's `add` passes `--for-instance {server}` after the bridge -- required, since a
+  bridge that does not know its registration cannot step down in another instance's window -- and
+  the bridge needs the window's variables: measure whether the CLI hands an MCP server its whole
+  environment (Copilot CLI, Grok Build) or only the variables its configuration or the server's
+  definition names (Codex CLI, Muse Code). In the second case the registration names
+  `YAGURA_WINDOW_SERVER`, `YAGURA_INSTANCE`, `YAGURA_MCP_BRIDGE` and `YAGURA_WINDOW_HOST`
+  (`toml_set` `values` and `confirm`, or `{env_refs}`). Then look for a launch argument that leaves a
+  server out or refuses its tools by name, and put it in `[mcp_registration.deny]` `args` (Copilot
+  CLI's `--disable-mcp-server`, Grok Build's `--deny MCPTool(<name>__*)`); a CLI that cannot be
+  told a name it has no registration for (Codex CLI) gets `[mcp_registration.list]` instead. Use
+  `deny.args` only where the bridge itself steps down too, since the arguments are left out of a
+  launch that would be too long. Write down what the CLI shows for a bridge that exits with 1 and
+  what is still visible.
 - The shell a CLI runs a hook's command with can differ from machine to machine (Grok Build's on
   Windows depends on what is installed), so no one check for the window works in every shell. When
   the CLI takes a hook as a program and its arguments, run `{daemon}` directly and let the door

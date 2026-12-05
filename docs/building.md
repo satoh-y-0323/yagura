@@ -76,7 +76,13 @@ things follow:
    the front and ends. With only that yagura's daemon running, a dev run connects to it and starts
    no daemon of its own. A daemon accepts as its approver only the GUI it was started
    for (`--approver-exe`), so the dev GUI cannot answer that daemon's approvals either; a daemon
-   started without `--approver-exe`, for example from a command line, refuses every GUI.
+   started without `--approver-exe`, for example from a command line, refuses every GUI. Started
+   from a window of a yagura, `npm run dev` also refuses to start the instance that window belongs
+   to, and prints the spellings that name another one (see
+   [Windows and the instance they belong to](instances.md#windows-and-the-instance-they-belong-to)).
+   That check is a reminder, not a gate, and it does not look at a window of the other side of WSL: a
+   Linux dev run started in a WSL window of a Windows yagura is not refused, so give it a name that
+   no Windows instance uses (see [yagura on Both Sides](wsl.md#yagura-on-both-sides)).
 2. **After changing the daemon, the holder or the MCP bridge** -- or a crate they share with the
    GUI, such as `yagura-os` or `yagura-protocol` -- restart the dev run in this order:
    1. Close that instance's GUI; for the dev run, stop `npm run dev`. An open GUI starts the daemon
@@ -160,14 +166,19 @@ it is not tracked (`.mcp.json` is git-ignored). Run `npm run dev` once to build 
 from the repository root:
 
 ```bash
-claude mcp add --scope project --env YAGURA_INSTANCE=dev yagura-dev -- ./target/dev-run/debug/yagura-mcp.exe
+claude mcp add --scope project yagura-dev -- ./target/dev-run/debug/yagura-mcp.exe --for-instance yagura-dev
 ```
 
 That writes `.mcp.json` in the repository root and scopes the server to this project alone, leaving
 your user-wide configuration untouched. Claude Code asks you to approve a project-scoped server the
-first time it starts afterwards. On macOS and Linux drop the `.exe` suffix. The name and the
-`YAGURA_INSTANCE` follow the dev instance, as [Registering from the GUI](mcp-setup.md#registering-from-the-gui)
-does (see [instances.md](instances.md)). After changing the bridge's source, close the Claude Code
+first time it starts afterwards. On macOS and Linux drop the `.exe` suffix. The name and
+`--for-instance` follow the dev instance, as [Registering from the GUI](mcp-setup.md#registering-from-the-gui)
+does (see [instances.md](instances.md)); do not add `YAGURA_INSTANCE` beside it. Inside a window of
+another instance of yagura this registration is not used: the bridge sees that the window belongs to
+another instance than `yagura-dev` and steps down. To drive the dev run from there, start the bridge
+without the window's marks -- remove `YAGURA_WINDOW_SERVER`, `YAGURA_WINDOW_HOST`,
+`YAGURA_MCP_BRIDGE`, `YAGURA_WINDOW_ID` and `YAGURA_STATUS_TOKEN` from its environment -- so that it
+runs as a client from outside a window. After changing the bridge's source, close the Claude Code
 session that runs it before running `npm run dev`: on Windows the session holds the executable, and
 the preparation cannot replace it.
 

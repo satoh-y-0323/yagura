@@ -18,13 +18,22 @@ every start.
 
 ## Naming an instance: `YAGURA_INSTANCE`
 
-Set the environment variable `YAGURA_INSTANCE` before starting `yagura-daemon`, `yagura-mcp`, or the
-GUI. There is no command-line flag for this: an instance is carried by the process's environment
-alone, so every descendant a daemon spawns (a window's shell, and anything `yagura-mcp` that shell
-in turn starts) inherits the same value without yagura injecting anything -- the same mechanism that
-carries `YAGURA_STATUS_TOKEN` and `YAGURA_WINDOW_ID` to the `yagura-mcp` of a window whose profile keeps
-its credentials in the environment (a window that hands them over in a file does not use it for those two;
-see [Credentials](../profiles/README.md#credentials)).
+Set the environment variable `YAGURA_INSTANCE` before starting `yagura-daemon` or the GUI. An
+instance is carried by the process's environment, so every descendant a daemon spawns (a window's
+shell, and anything `yagura-mcp` that shell in turn starts) inherits the same value without yagura
+injecting anything -- the same mechanism that carries `YAGURA_STATUS_TOKEN` and `YAGURA_WINDOW_ID` to
+the `yagura-mcp` of a window whose profile keeps its credentials in the environment (a window that
+hands them over in a file does not use it for those two; see
+[Credentials](../profiles/README.md#credentials)).
+
+`yagura-mcp` also takes the instance as an argument, **`--for-instance <registration name>`**
+(`yagura` for the default instance, `yagura-<id>` for a named one -- the name the instance registers
+under, see [Registering from the GUI](mcp-setup.md#registering-from-the-gui)). The argument wins over
+`YAGURA_INSTANCE`. Every registration yagura writes passes it, so a registered bridge always names
+the instance it was registered for, whatever environment its CLI starts it in; a bridge you start
+yourself may use either. A bridge that runs in a yagura window of another instance than the one its
+`--for-instance` names stops instead of serving: see
+[Windows and the instance they belong to](#windows-and-the-instance-they-belong-to).
 
 An identifier is accepted when it is **1 to 16 bytes of lowercase ASCII letters (`a`-`z`), ASCII
 digits (`0`-`9`) and hyphens (`-`), and starts and ends with a letter or a digit** (a hyphen at
@@ -198,6 +207,14 @@ could start a development instance's daemon (as an accident) but then be unable 
 since `--shutdown` would refuse for the same reason `Run` did. The rejection's own remedy is
 simple either way: unset `YAGURA_STORE_DB` in that terminal and start yagura again.
 
+Only `yagura-daemon`'s `Run` command, and so the GUI starting a daemon, creates an instance's state
+folder and, on Unix, its runtime folder. The other commands -- `--shutdown` and the hook doors above
+-- find the instance's endpoint without creating anything: aimed at an instance that was never
+started, `--shutdown` fails to connect (exit code 1) and a door ends quietly, and neither leaves a
+folder with that instance's name behind. Such a command appends to the instance's log when that
+log exists and can be opened, and logs nowhere otherwise, since a hook's stderr belongs to the CLI
+that runs it.
+
 ## Behavior on an invalid identifier
 
 When `YAGURA_INSTANCE` is set but the value is not a valid identifier, no process falls back to the
@@ -217,6 +234,80 @@ characters are allowed) and how to fix it: correct the value, or unset `YAGURA_I
 default instance, then start yagura again. The value itself came from an environment variable you
 set yourself, and remains readable there (for example with `echo $env:YAGURA_INSTANCE` in
 PowerShell) if you need to see it again.
+
+## Windows and the instance they belong to
+
+A window's command can start more yagura: a CLI that reaches yagura through an MCP registration
+starts a `yagura-mcp` bridge, a hook runs `yagura-daemon`, and you can start a dev run from the
+window's shell. Each of these has to know which instance the window belongs to. Every daemon, the
+default instance's too, gives the child of each window it opens two marks (a value the daemon
+inherited from an outer window is replaced, never passed on):
+
+| Variable | Value | Read by |
+|---|---|---|
+| `YAGURA_WINDOW_SERVER` | the registration name of the instance that opened the window: `yagura`, or `yagura-<id>` | the bridge, when it has no `--for-instance`, and the dev run's check |
+| `YAGURA_WINDOW_HOST` | the side of the daemon that opened it: `windows`, or `unix` (macOS, Linux, and Linux in WSL) | the bridge, the hook doors and the dev run's check; see [docs/wsl.md](wsl.md#environment-variables) |
+
+On a Windows host both reach a process inside a WSL distribution too, through `WSLENV`. Neither is
+used to find an endpoint: a daemon, a door and a bridge find theirs from `YAGURA_INSTANCE` or
+`--for-instance` alone, so editing a mark in a window cannot send anything to another daemon. A
+profile's `[env]` cannot set either one (nor any other `YAGURA_` variable; see
+[`[env]`](../profiles/README.md#env)).
+
+**A bridge stops instead of serving in a window that is not its own.** A bridge started with
+`--for-instance <name>`, as every registration yagura writes starts it, compares that name with
+the instance of the window it runs in: the window's `YAGURA_INSTANCE`, or the default instance when
+it is unset. A different instance, a window of the other side of WSL, or a window whose instance
+cannot be read ends the bridge with exit code 1 and one line on stderr
+(`yagura-mcp: stepping down: this relay is the registration yagura-dev, but the window belongs to
+yagura`). It reads no input and reaches no daemon. Outside a window it serves the instance
+`--for-instance` names. This is what keeps a CLI that starts every registered bridge from
+connecting a window of one instance to the daemon of another; what each CLI shows for a bridge that
+stepped down, and the settings that need an Update, are in
+[Limits that apply to every CLI](mcp-setup.md#limits-that-apply-to-every-cli).
+
+A bridge without `--for-instance` (a registration written before this was added, or a
+hand-written one) has no name to compare. With `YAGURA_WINDOW_SERVER` set it uses the mark as the
+window's name, and otherwise it serves `YAGURA_INSTANCE` as before. A hand-written configuration
+should pass `--for-instance <name>` and not write the *value* of `YAGURA_INSTANCE` beside it:
+inside a window the bridge reads `YAGURA_INSTANCE` as the window's instance whenever it has a
+`--for-instance`, so a value written there is taken for the window's.
+
+**A dev run started from a window stops when it would start the window's own instance.** `npm run
+dev` inside a yagura window of the instance `dev` with `YAGURA_INSTANCE=dev`,
+or with it unset inside a window of the default instance, would start the instance the window
+belongs to. It refuses before building anything, names the instance and prints the three spellings
+that start another one:
+
+```
+PowerShell: $env:YAGURA_INSTANCE = 'dev'; npm run dev
+cmd.exe: set "YAGURA_INSTANCE=dev" && npm run dev
+bash: YAGURA_INSTANCE=dev npm run dev
+```
+
+(Any other name works; `dev` is the one used throughout this page.) This is a reminder against a
+forgotten instance name, not a gate: the window's user can edit both variables. It does not
+look further than the variables, so it does not catch:
+
+- a window opened by a daemon of 0.3.0 or earlier, which sets no `YAGURA_WINDOW_SERVER`: with no
+  mark, only a window of the default instance (it has `YAGURA_MCP_BRIDGE` and no `YAGURA_INSTANCE`)
+  is recognised, and a named instance's window is not. Start such a daemon again from a current
+  build to get the check;
+- a window of an older yagura that was itself started from a window of this release: an older daemon
+  leaves the outer window's mark in place, so the check reads the outer window's instance;
+- a window where neither variable arrived: the default instance's daemon found no bridge to name, or
+  the CLI's own settings strip the environment of the shells it starts (Codex CLI's
+  `shell_environment_policy.inherit = "core"`, Grok Build's `include_only`);
+- a window of the other side of WSL. A Linux dev run started in a WSL window of a Windows yagura is
+  not refused, because the two sides are different yagura (see
+  [Windows and WSL](wsl.md#yagura-on-both-sides)); the same instance name on the two sides is
+  still best avoided.
+
+What a window starts belongs to the window: closing it ends the dev run's GUI and daemon with it,
+and leaves the other windows and the instance of the window alone (what `close_window` reaches,
+and what it cannot, is under [`close_window`](mcp-setup.md#close_window)). This was measured on
+Windows (cmd.exe, Git Bash and the Store build of PowerShell 7), in WSL and on macOS, for a dev run
+typed in a shell window and for one an AI started in the background from a Claude Code window.
 
 ## Working and development instances
 
@@ -246,6 +337,12 @@ YAGURA_INSTANCE=dev ./target/dev-run/debug/yagura-gui   # or this, from the repo
 `target/` is the cargo target directory's default. What a dev run builds, and how to restart its
 daemon after changing the daemon, is in
 [Running a development build](building.md#running-a-development-build).
+
+To develop yagura in a window of the work instance, type the same line there: `YAGURA_INSTANCE=dev`
+starts the development instance, and without it the dev run refuses (see
+[Windows and the instance they belong to](#windows-and-the-instance-they-belong-to)). Use a
+different name for a development instance than any instance of yagura running inside WSL's Linux
+(see [Windows and WSL](wsl.md#yagura-on-both-sides)).
 
 Stopping the development instance's daemon (`$env:YAGURA_INSTANCE='dev'; yagura-daemon --shutdown`
 in PowerShell, `YAGURA_INSTANCE=dev yagura-daemon --shutdown` in a Unix shell) never affects the

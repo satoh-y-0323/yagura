@@ -104,7 +104,9 @@ top-level `subagent_pointer`, the `[hook_timeout]`, `[interrupt]` and
 `[launch_overlay]` tables, `when` or `deliver = "block"`
 in a `[hook_events]` event, `max_bytes` or a `block` output under
 `[delivery]`, `answers` under `[hooks]`, `state_base` or `home` under `[host_paths]`,
-`args_line` under `[mcp_registration.status]`, or a `[credentials]`, `[mcp]`
+`args_line` under `[mcp_registration.status]`, `deny` under `[mcp_registration]`,
+`owned_file` in a `json_entry`, `{action}` in a `replace` tool, an array in
+`[mcp_registration.toml_set]` `values`, or a `[credentials]`, `[mcp]`
 or `[hooks]` table written per operating system -- is left out of its
 listing with a
 warning. A `{server}` in a `json_entry` `file` is no placeholder to such a
@@ -334,20 +336,29 @@ expanded, and an empty string is passed through as an empty value rather than
 being treated as absent. Keys beginning with `YAGURA_`, **matched
 case-insensitively** (so `yagura_status_token` and `Yagura_Window_Id` are
 reserved too), are reserved for the daemon's own injected variables
-(`YAGURA_STATUS_TOKEN`, `YAGURA_WINDOW_ID`, `YAGURA_MCP_BRIDGE`); such a key
-is dropped, with a warning, rather than being allowed to impersonate the
-daemon's own injection.
+(`YAGURA_STATUS_TOKEN`, `YAGURA_WINDOW_ID`, `YAGURA_MCP_BRIDGE`,
+`YAGURA_WINDOW_SERVER`, `YAGURA_WINDOW_HOST`); such a key is dropped, with a
+warning, rather than being allowed to impersonate the daemon's own injection.
+A profile cannot name the instance of the processes it starts this way: the
+window's instance is the daemon's, and the dev run's instance is typed in the
+command that starts it (see [docs/instances.md](../docs/instances.md)).
 
 On a Windows host, a `WSLENV` key is not passed as written. The daemon uses
-its value (or, when the profile sets none, the daemon's own `WSLENV`) as the
-start of the child's `WSLENV` and adds the names of the variables it
-injects into that window -- `YAGURA_WINDOW_ID` and `YAGURA_STATUS_TOKEN`
-(unless the profile hands them over in a file; see
-[Credentials](#credentials)), `YAGURA_MCP_BRIDGE/p` when a bridge was
-resolved, and `YAGURA_INSTANCE` when the daemon itself was started with it --
-so they also reach a process inside a WSL distribution. Items already in the value
-are kept in their order and never added twice (compared ignoring ASCII case
-and any `/flags` suffix). See [docs/wsl.md](../docs/wsl.md#environment-variables).
+its value (or, when the profile sets none, the `WSLENV` the window's child
+inherits, which on Windows includes one saved in the user environment) as
+the start of the child's `WSLENV`, takes out of it every name that is one of
+its own window variables (`YAGURA_WINDOW_ID`, `YAGURA_STATUS_TOKEN`,
+`YAGURA_INSTANCE`, `YAGURA_MCP_BRIDGE`, `YAGURA_WINDOW_SERVER`,
+`YAGURA_WINDOW_HOST`, compared ignoring ASCII case and any `/flags` suffix),
+and adds the names of the variables it injects into that window --
+`YAGURA_WINDOW_ID` and `YAGURA_STATUS_TOKEN` (unless the profile hands them
+over in a file; see [Credentials](#credentials)), `YAGURA_MCP_BRIDGE/p` when a
+bridge was resolved, `YAGURA_WINDOW_SERVER`, `YAGURA_WINDOW_HOST`, and
+`YAGURA_INSTANCE` when the daemon itself was started with it -- so they also
+reach a process inside a WSL distribution. Your other items are kept in
+their order and never added twice. A daemon running inside WSL's Linux does
+the same with `YAGURA_WINDOW_HOST` as the only name it adds. See
+[docs/wsl.md](../docs/wsl.md#environment-variables).
 
 A window's terminal is yagura's own, whichever terminal yagura was started
 from. So a launched process gets `TERM=xterm-256color` and
@@ -393,11 +404,17 @@ with an earlier one:
 5. the profile's `[env]`.
 
 The layers only add or replace variables: nothing in them removes a
-variable the daemon itself inherited. The one exception is a window whose
+variable the daemon itself inherited, with two exceptions. A window whose
 profile hands its credentials over in a file (see
-[Credentials](#credentials)): `YAGURA_WINDOW_ID` and `YAGURA_STATUS_TOKEN` are
+[Credentials](#credentials)) has `YAGURA_WINDOW_ID` and `YAGURA_STATUS_TOKEN`
 taken out of its child's environment last, after `[env]`, whether the daemon
-or the profile carried them.
+or the profile carried them; and `YAGURA_MCP_BRIDGE` is taken out when the
+daemon resolved no bridge, since a value from another daemon would point the
+child at it. A mark the daemon inherited from a window it was started in
+(`YAGURA_WINDOW_SERVER`, `YAGURA_WINDOW_HOST`) is always replaced by its own.
+A program the daemon starts outside any window (a registration's command, a
+model listing, a wake command) does not inherit `YAGURA_WINDOW_HOST` from the
+daemon's own environment.
 
 The base environment is decided once, when the daemon starts, and is the
 same for every child until the daemon exits. On Windows it is always empty,
@@ -1889,7 +1906,16 @@ guard:
   placeholder; it is handed to the tool as its own argument (a positional
   argument to `sh` above), never spliced into a script string.
 - `replace` (optional, needs `read`): an argv that replaces the file with
-  what it is given on standard input, with the same `{file}`.
+  what it is given on standard input, with the same `{file}`. It may also
+  carry `{action}`, which is `write` when the daemon writes the file and
+  `delete` when it removes a file that a Remove left empty (see `owned_file`
+  under [MCP registration](#mcp-registration)). For `delete` the tool is given
+  `{}` on its standard input, deletes the file and exits 0 -- exits 0 too when
+  there is no file -- and for a symbolic link deletes nothing and exits with a
+  code other than 0. A `replace` without `{action}` cannot delete, and the
+  file stays as `{}`. The tool follows a symbolic link to write, so the
+  step's output for a file that cannot be deleted because it is a link reads
+  `could not be deleted`.
 - `absent_exit` (optional, needs `read`): the exit code `read` uses for "the
   file is not there", told apart from every other failure.
 
@@ -1964,16 +1990,13 @@ to add to (`shell` is one).
 group = "WSL"                  # optional; the GUI's heading for this row.
                                 # Omitted, a row is listed under the host
                                 # environment's own group
-add = ["mcp", "add", "{env_args}", "{server}", "--", "{bridge}"]
+add = ["mcp", "add", "{server}", "--", "{bridge}", "--for-instance", "{server}"]
                                 # add and remove: both, or neither (see
-                                # "Registering without a command" below)
+                                # "Registering without a command" below).
+                                # `--for-instance {server}` after the bridge
+                                # is required: it names the instance the
+                                # registration belongs to
 remove = ["mcp", "remove", "{server}"]
-env_arg = ["--env={env}"]      # optional; required whenever a named
-                                # instance's environment has to reach `add`
-env_forward = { name = "WSLENV", separator = ":" }
-                                # optional; names the variable a named
-                                # instance's environment must also be listed
-                                # in for `add`'s pairs to reach the process
 notice = "While this is registered, ..."
                                 # optional; one line the GUI shows on the row
 
@@ -1991,8 +2014,22 @@ args_pointer = "/transport/args"  # optional; "json" only: the registered
 require = { "Scope:" = "User" }   # optional; "lines" only
 absent = "No MCP server named"    # optional; a substring meaning "not registered"
 
+[mcp_registration.deny]        # optional; turns the other instances' bridges
+                                # off for each window, by name. One of
+                                # `item` or `args`, see "Turning the other
+                                # instances' registrations off"
+args = ["--disable-mcp-server", "{server}"]  # appended to the launch argv once
+                                # per name
+# item = '{"serverName":"{server}"}'  # or: one JSON value per name, drawn
+                                # into the launch's hooks settings
+# without_hooks = ["--settings", '{"deniedMcpServers":{denied_bridges}}']
+                                # with `item` only: the same array in settings
+                                # of their own, for a launch whose hooks did not
+                                # make it into the launch
+
 [mcp_registration.list]        # optional; turns the other instances' bridge
-                                # registrations off for each window
+                                # registrations off for each window, read from
+                                # the CLI's own list (instead of `deny`)
 args = ["mcp", "list", "--json"]  # appended to the launch argv; prints JSON
 items = ""                      # JSON Pointer to the array of registered
                                 # servers, or to a table keyed by their names
@@ -2008,8 +2045,11 @@ disable = ["-c", "mcp_servers.{server}.enabled=false"]
 [mcp_registration.toml_set]    # optional; an edit made once, right after add
 file = ".codex/config.toml"    # home-relative
 table = ["mcp_servers", "{server}"]
-values = { tool_timeout_sec = 86400 }
-confirm = { tool_timeout_sec = "/tool_timeout_sec" }
+values = { tool_timeout_sec = 86400, env_vars = ["YAGURA_WINDOW_SERVER"] }
+                                # a value may be an array
+confirm = { tool_timeout_sec = "/tool_timeout_sec", env_vars = "/transport/env_vars" }
+                                # an array is compared element by element,
+                                # in order, and by length
 
 [mcp_registration.toml_set.entries]
                                 # optional; tables of the same file the
@@ -2035,6 +2075,8 @@ default = ['/<session-flags>/config.toml:stop:0:1']
                                 # one per file
 file = ".example/hooks.json"    # home-relative; may carry {server}
 # claim = "/managed_hooks_path"  # optional; see "Shared entries and the claim"
+# owned_file = true              # optional; the file is this registration's
+                                # alone: see "Owned entries"
 [mcp_registration.json_entry.entries."{server}"]
                                 # a top-level name, or a JSON Pointer such as
                                 # "/mcpServers/{server}"
@@ -2050,23 +2092,42 @@ Stop = [{ type = "command", command = "{daemon} --for-instance {server} --hook e
                                 # [host_paths]'s read / replace / absent_exit,
                                 # which a profile has instead
 read = ["wsl", "-e", "sh", "-c", "...", "sh", "{file}"]
-replace = ["wsl", "-e", "sh", "-c", "...", "sh", "{file}"]  # optional
+replace = ["wsl", "-e", "sh", "-c", "...", "sh", "{file}", "{action}"]  # optional;
+                                 # `{action}` is optional in it
 absent_exit = 3                 # optional; the read tool's exit code for a
                                  # missing file, told apart from every other
                                  # failure
 ```
 
-Five placeholders are substituted inside `[mcp_registration]`'s argv, always
-*within* an element so none of them can add, split or reorder one:
-`{server}` (the registration name -- `yagura`, or `yagura-<instance>` for a
-named instance), `{bridge}` (the bridge's path, or this environment's own
-path to it once the profile's [`[host_paths]`](#host-paths) converts it),
-`{env_args}` (only as a whole
-`add` element; expands to zero or more environment pairs, `env_arg` applied
-to each), `{env}` (only inside `env_arg`; one `NAME=value` pair), and
-`{file}` (only inside `files.read` / `files.replace`; a `status.file`,
-`toml_set.file` or `json_entry.file` path, resolved against `$HOME` by the
-tool itself, never spliced into a script string).
+Four placeholders are substituted inside `[mcp_registration]`'s argv, always
+*within* an element so none of them can add, split or reorder one, and each
+element in one pass, so a substituted value that spells a placeholder is never
+replaced again: `{server}` (the registration name -- `yagura`, or
+`yagura-<instance>` for a named instance), `{bridge}` (the bridge's path, or
+this environment's own path to it once the profile's
+[`[host_paths]`](#host-paths) converts it), `{file}` (only inside
+`files.read` / `files.replace`; a `status.file`, `toml_set.file` or
+`json_entry.file` path, resolved against `$HOME` by the tool itself, never
+spliced into a script string), and `{action}` (only inside `files.replace`;
+see below).
+
+**The bridge must be told its registration.** `add` has to pass
+`--for-instance` followed by `{server}` after the bridge (a table with no
+command does so in the bridge entry's `args`), for every instance, the
+default one too. A bridge started inside a window of another instance
+compares that name with its window's and steps down (see
+[docs/instances.md](../docs/instances.md#windows-and-the-instance-they-belong-to)).
+A table that does not pass it loads, and its windows open, but Register and
+Update are refused with `this profile's registration does not pass
+--for-instance {server} to the bridge; update the profile`.
+
+A table written for an earlier release that carries the instance in the
+command's environment is left out of the listing with a warning, since
+no key may stay and silently mean nothing: `env_arg`, `env_forward` and an
+`{env_args}` or `{env}` element are gone. To update a profile of your own, delete the
+`env_arg` and `env_forward` lines and the `{env_args}` element from `add`, and put
+`"--for-instance", "{server}"` after `{bridge}`. The CLI now sees the instance only through that
+argument, and the window's marks tell the bridge which instance it is in.
 
 **Owned entries.** `toml_set.entries` and `json_entry` describe settings a
 registration adds and a removal takes out again, for a CLI that runs yagura's
@@ -2105,10 +2166,12 @@ hooks only once something is written into its own files (see
   present, `default` otherwise); a set may not repeat a key of `entries`.
   A value is any TOML value, written as JSON, whose strings may carry
   `{daemon}`, `{bridge}` and `{server}`; a string that is exactly
-  `{env_refs}` becomes the bridge's environment: the window's identity as a
+  `{env_refs}` becomes the bridge's environment: the window's identity and marks, each as a
   reference that is empty where it is unset (`{"YAGURA_WINDOW_ID":"${YAGURA_WINDOW_ID:-}",
-  "YAGURA_STATUS_TOKEN":"${YAGURA_STATUS_TOKEN:-}"}`), never its value, and for a named instance
-  `YAGURA_INSTANCE` by value. Every session of the CLI reads the entry, inside a window or not,
+  "YAGURA_STATUS_TOKEN":"${YAGURA_STATUS_TOKEN:-}", "YAGURA_WINDOW_SERVER":"${YAGURA_WINDOW_SERVER:-}",
+  "YAGURA_INSTANCE":"${YAGURA_INSTANCE:-}"}`), never a value: a value would name this instance
+  inside another instance's window, where the bridge reads `YAGURA_INSTANCE` as the window's.
+  Every session of the CLI reads the entry, inside a window or not,
   and Muse turns off all of a session's MCP servers when one names an unset variable. `{daemon}` is
   replaced by the absolute path of the daemon's copy in its report folder,
   and `{bridge}` by the bridge's path -- both converted by the profile's
@@ -2119,6 +2182,29 @@ hooks only once something is written into its own files (see
   only these entries, and a file that is not a JSON object, or a pointer
   whose parent holds something other than an object, is left untouched with
   the step failed.
+- `owned_file = true` on a `json_entry` element says the file is this
+  registration's alone: when Remove has taken the registration's entries out
+  and what is left is an empty JSON object, the file is deleted. It is
+  accepted only on a file whose name carries `{server}` (and so on no file
+  that holds a claim, which names none); anything else fails the table. Only
+  Remove deletes: an Update that removes its entries before writing them again
+  keeps the file. The bundled Grok Build profiles set it on
+  `.grok/hooks/{server}.json`. The step output says what happened: `removed its
+  entries <keys> from <file>, then deleted <file>, which held nothing else`
+  when it is gone; `<file> holds nothing else but could not be deleted` when
+  the delete failed (the Remove still succeeds, and the daemon logs a
+  warning); `<file> holds nothing else and stays, since it is a symbolic link`
+  on a host, where a link is never deleted; `... and stays, since the profile's
+  replace tool cannot delete it` when the profile's `replace` takes no
+  `{action}`; and `... whether it was deleted could not be checked` when a
+  delete inside another environment could not be confirmed. A file shared by
+  several instances (no `{server}` in its name) is never deleted, and stays as
+  `{}` after the last instance's Remove -- Muse Code's
+  `yagura-managed-hooks.json` is one. The file belongs to one instance only
+  when one yagura writes it: if a Windows yagura's `wsl-*` row and a yagura
+  inside the distribution register under the same name in one home, both write
+  the same file, and a Remove from either deletes it for both (see
+  [docs/wsl.md](../docs/wsl.md#yagura-on-both-sides)).
 
 Both edits read and write through the row's file tools -- `files.read` /
 `files.replace`, or `[host_paths]`'s `read` / `replace` -- when it has them,
@@ -2126,12 +2212,11 @@ and are written atomically otherwise, the same way `toml_set` is.
 
 **Registering without a command.** A CLI with no `mcp add` of its own
 (Muse Code) leaves out both `add` and `remove` -- one without the other is an
-error -- and then `env_arg` and `env_forward` too. The registration is then
-made by the `json_entry` alone, which must hold the bridge's entry: a key
-ending in `{server}` whose value holds a string that is exactly `{bridge}`.
-For a named instance that entry must carry `{env_refs}`, or Register is
-refused as unable to carry the instance. The GUI shows such a row with the
-files it writes and their entries in place of a command.
+error. The registration is then made by the `json_entry` alone, which must hold
+the bridge's entry: a key ending in `{server}` whose value holds a string that
+is exactly `{bridge}`, with `--for-instance` and `{server}` in its `args`, or
+Register and Update are refused as unable to carry the instance. The GUI shows
+such a row with the files it writes and their entries in place of a command.
 
 **Shared entries and the claim.** An entry whose key has no `{server}`, in a
 file whose name has none either, is the same for every instance, so a CLI that has room for only one such value --
@@ -2148,9 +2233,12 @@ plain value, at most one per registration.
   written over.
 - Remove takes out this instance's entries, and the shared ones only when the
   claim holds this registration's value and no other instance's bridge entry
-  is left -- judged the same way as under "Turning the other instances'
-  registrations off" below. A file that cannot be read keeps them. The files, and
-  any object the removal empties, stay.
+  is left -- an entry named `yagura` or `yagura-<instance>` whose command is a
+  yagura bridge, in the settings file. A file that cannot be read keeps them. While another instance is left,
+  the step says `left the shared entries <keys> in <file>, since another
+  instance may still use them`. A file that holds shared entries is shared too,
+  so it is not deleted: the files, and any object the removal empties, stay
+  (a shared hooks file ends as `{}` after the last instance).
 
 **Which file is written first.** When a registration writes more than one
 file, the file holding the claim refers to the others (Muse Code's
@@ -2159,10 +2247,6 @@ first; the other files keep the profile's order. A step that fails stops the
 operation there and nothing is undone, as for every row: whichever step
 fails, no file refers to one that was never written, the row reads
 **differs**, and Update puts it right.
-
-Put `{env_args}` before `{server}` and keep each flag and its value in one
-element (`--env={env}`): some CLIs reject a flag after the server name, and
-a flag that takes several values would otherwise take the name as one.
 
 `add`, `remove` and `status.args` run the same way any other window from
 this profile does: through the profile's own launch argv for this operating
@@ -2184,6 +2268,17 @@ would mix a project's registration into the row -- from WSL, the Windows
 CLI's own -- and point `remove` at it. When the folder cannot be made, or
 the daemon found no home directory, the command is refused. A WSL command
 whose folder `wsl` cannot translate starts in the distribution's home.
+
+**What is left when a command in WSL outlives its time limit.** A command that
+runs inside a WSL distribution -- a registration's `add`, `remove` and status
+commands, and the `[host_paths]` tools -- is ended by ending the `wsl.exe` that
+started it, which closes the Linux side's terminal and sends `SIGHUP` to what
+runs in it. A program that ignores `SIGHUP`, or takes it and does not end, stays
+until it ends by itself, after the limit has stopped the operation. The time
+limit ends the operation, not that program. Not every bundled WSL profile's
+command was measured for this. Withdrawing a listing (a newer request
+replacing it) does not end a command it already started, so it adds nothing
+to what stays in the distribution.
 
 **Reading a row's state.** `status` names either a command to run (`args`,
 read the same way a window's launch is) or a settings file to read (`file`,
@@ -2232,30 +2327,86 @@ that a registered hook makes Grok Build ask about folder trust in every
 session. It follows the rule a `[shim_guidance]` `text` follows; a value
 outside it fails the table. The daemon reads nothing in it.
 
-**Turning the other instances' registrations off.** A CLI that hands an MCP
-server only the variables its own configuration names starts a registered
-`yagura` without the window's identity, so a window of a named instance would
-reach the default instance's daemon as an outside client. A CLI that hands
-it the window's whole environment still starts every `yagura` registered
-with it, so the window would carry another instance's bridge beside its own;
-the bundled Copilot tables turn those off too. Grok Build has no launch
-argument that leaves a registered server out, so its tables refuse those
-servers' tools instead (`--deny MCPTool({server}__*)`): the servers still
-start, and their tools are still listed by name, but cannot be called
-(Grok Build 1.0.70). When a profile
-declares `list`, the daemon runs `args` after the profile's launch argv (with
-no model or effort added), in the window's own working directory so it sees
-what the window's CLI sees, each time it opens a window from the profile, and
-appends `disable` once per registered server that is yagura's bridge for some
-other instance: its name is `yagura` or `yagura-<instance>` with a valid
-instance identifier, **and** the file name of the command it runs is the
-file name of this daemon's bridge. The server the window's own `[mcp]`
-injection is named for stays on, and a server of your own is never touched.
-`{server}` is the only placeholder, `args` takes none, and `disable` must
-carry it. The wait for a free slot and the listing together are limited to 10
-seconds; when the listing fails, times out or is not the declared shape, the
-daemon logs a warning and opens the window without turning anything off. A
-profile whose `[mcp]` table spells the server name out instead of `{server}`
+**Turning the other instances' registrations off.** A CLI starts every bridge
+registered with it, so a window of one instance would also start the bridge of
+every other instance. Two layers keep them out, and a profile can carry the
+second:
+
+1. *The bridge's own.* A registration passes `--for-instance {server}` (see
+   above) and every window carries the marks of the instance and side that opened it
+   (`YAGURA_WINDOW_SERVER`, `YAGURA_WINDOW_HOST`; see
+   [docs/instances.md](../docs/instances.md#windows-and-the-instance-they-belong-to)),
+   so a bridge started in a window of another instance steps down before it
+   reaches a daemon. For that the CLI has to hand the bridge the window's
+   variables. A CLI that hands a server the window's whole environment needs nothing
+   more (the bundled Claude Code, Copilot and Grok Build profiles). A CLI
+   that hands a server only the variables its own configuration names has to
+   name them in the registration: the bundled Codex tables write
+   `env_vars = ["YAGURA_WINDOW_SERVER", "YAGURA_INSTANCE", "YAGURA_MCP_BRIDGE",
+   "YAGURA_WINDOW_HOST"]` (`wsl-codex-cli` adds `"WSLENV"`, which the Windows
+   bridge started from WSL needs to see them) in `toml_set` `values`, with the
+   same key in `confirm`, which compares an array element by element, in order
+   and by length. A table without a command, like Muse Code's, names them in the
+   bridge entry's `env` through `{env_refs}`.
+2. *The window's launch.* So the bridge never starts, the daemon tells the CLI
+   which registrations to leave out, each time it opens a window from the
+   profile. There are two ways (a `list` is not accepted beside a `deny` with
+   `args`, since the two would turn off the same bridges from two sets of
+   names):
+   - `[mcp_registration.deny]` names them without asking the CLI. The daemon
+     takes the names of every instance that has a data directory on this host,
+     and the default instance, other than the window's own, by name alone (what
+     a name is registered to run is never read). Exactly one of:
+     - `item`: one JSON value that holds `{server}` and no other placeholder
+       (so that it is one JSON value once a name is put in it, for example
+       `{"serverName":"{server}"}`). The daemon draws one per name into the
+       array `{denied_bridges}` of the launch's `[hooks]` settings (the bundled
+       Claude Code profiles name it in their `deniedMcpServers`). An optional
+       `without_hooks` carries the same array in settings of their own, for a
+       window whose `[hooks]` did not make it into the launch; it spells the
+       array as `{denied_bridges}` and needs an `item`. A `.cmd` shim cannot
+       take it, since the command interpreter would read its `"`.
+     - `args`: launch arguments that hold `{server}`, appended once per name
+       (`["--disable-mcp-server", "{server}"]` for Copilot CLI,
+       `["--deny", "MCPTool({server}__*)"]` for Grok Build, which has no
+       argument that leaves a registered server out, so its servers still
+       start and their tools cannot be called, Grok Build 1.0.70). Use `args`
+       only for a CLI that hands its MCP servers the window's variables: when
+       the arguments would make the launch too long they are left out whole
+       (with a warning in the daemon's log), and the first layer is all that is
+       left.
+   - `[mcp_registration.list]` asks the CLI: the daemon runs `args` after the
+     profile's launch argv (with no model or effort added), in the window's own
+     working directory so it sees what the window's CLI sees, and appends
+     `disable` once per registered server that is a yagura bridge for some
+     other instance: its name is `yagura` or `yagura-<instance>` with a valid
+     instance identifier, **and** the file name of the command it runs is the
+     bridge's, whichever side of WSL's it is (`yagura-mcp`, with or without
+     `.exe`).
+     The server the window's own `[mcp]` injection is named for stays on, and a
+     server of your own is never touched. `{server}` is the only placeholder,
+     `args` takes none, and `disable` must carry it. The wait for a free slot
+     and the listing together are limited to 10 seconds; when the listing
+     fails, times out or is not the declared shape, the daemon logs a warning
+     and opens the window without turning anything off. A launch too long for
+     its `disable` is refused, not trimmed: the names come from the CLI's own
+     registrations, a number the user chose. The bundled Codex tables use it,
+     since Codex CLI does not start when it is told to turn off a name it has
+     no registration for, so the names have to be real registrations.
+
+   A launch's limit on Windows is 32,766 characters, or 8,191 where the profile's
+   program is a `.cmd` / `.bat` shim, counted on the command line as it is
+   started. A launch too long even without these arguments is refused before
+   the window opens. Two cases the count does not cover, since they lie outside
+   what the daemon holds: a shim that expands its own command line to more than the
+   interpreter takes, so that the window opens and the CLI ends with the
+   interpreter's syntax error (this takes very many other
+   instances; the expansion was 68 characters longer than the line in the
+   installation measured, and depends on where the CLI is installed), and a bare
+   program name the window's `PATH` resolves to a longer path, which can make
+   the start fail (`spawn_failed`).
+
+A profile whose `[mcp]` table spells the server name out instead of `{server}`
 is left as it is, since the daemon cannot tell which name it injects.
 
 **Out-of-date entries.** When the owned entries no longer match what the
@@ -2279,8 +2430,8 @@ not be written opens without its hooks, and the daemon logs why. See
 command can rewrite its whole record rather than editing it in place: the
 bundled `codex-cli` and `wsl-codex-cli` tables' `add` drops any key its own
 `-c mcp_servers.{server}.*` overrides did not set, including a
-`tool_timeout_sec` an earlier `toml_set` edit wrote -- which is why their
-`[mcp_registration.toml_set]` writes it back once, right after `add`. Update
+`tool_timeout_sec` or `env_vars` an earlier `toml_set` edit wrote -- which is why
+their `[mcp_registration.toml_set]` writes them back once, right after `add`. Update
 checks the claim, then runs the steps of Remove and then those of Register.
 Remove runs `remove` (when the CLI has commands), then takes out the owned
 entries (`toml_set.entries`, `json_entry`); it leaves `toml_set.values`
