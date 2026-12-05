@@ -2481,6 +2481,44 @@ pub fn write_profile(dir: &Path, id: &str, source: &str) {
     std::fs::write(dir.join(format!("{id}.toml")), source).expect("profile should be writable");
 }
 
+/// One fixture child's start and finish, in Unix milliseconds, from the log a
+/// fixture binary wrote.
+pub struct Call {
+    pub started_at_ms: u128,
+    pub finished_at_ms: u128,
+}
+
+/// The largest number of calls running at one instant.
+pub fn peak_overlap(calls: &[Call]) -> usize {
+    calls
+        .iter()
+        .map(|probe| {
+            calls
+                .iter()
+                .filter(|call| {
+                    call.started_at_ms <= probe.started_at_ms
+                        && probe.started_at_ms < call.finished_at_ms
+                })
+                .count()
+        })
+        .max()
+        .unwrap_or(0)
+}
+
+/// Returns once `path` exists; a fixture that never writes it fails the case
+/// at [`yagura_test_support::HANG_GUARD`].
+pub async fn wait_until_file_exists(path: &Path) {
+    let deadline = tokio::time::Instant::now() + yagura_test_support::HANG_GUARD;
+    while !path.exists() {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "{} never appeared",
+            path.display()
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
 /// A [`ProgramLookup`] resolving nothing: every fixture profile launches its
 /// child by absolute path, so no lookup is ever needed to spawn it, but
 /// [`handoff_profile_config`] requires one.

@@ -39,6 +39,7 @@ mod approval_settings;
 pub mod chat;
 mod hook;
 mod inbox;
+mod listing_turn;
 mod mcp_registration;
 mod model;
 mod notice_queue;
@@ -262,6 +263,9 @@ struct ConnectionState {
     /// On a relay session's connection for `wait_for_report`: where the
     /// reports it takes go, uncommitted, for the relay's receipt to commit.
     report_receipt: Option<report::ReportReceipt>,
+    /// This connection's listings in flight, one per target: dropped with the
+    /// connection, it cancels every one of them.
+    listings: listing_turn::ListingTurns<listing_turn::ListingTarget>,
 }
 
 /// A caller that stays one across calls: one direct IPC connection, or one
@@ -350,6 +354,7 @@ impl ConnectionState {
             closed: ConnectionClosed::new(),
             held_read: inbox::HeldSlot::default(),
             report_receipt: None,
+            listings: listing_turn::ListingTurns::new(),
         }
     }
 
@@ -1109,17 +1114,16 @@ pub struct IpcServer {
     /// `role_and_profile_reads`.
     window_text_reads: Semaphore,
     /// Admits `list_model_choices`' listing commands, sized by
-    /// [`DaemonConfig::model_choices_max_concurrent`]. `Arc`-wrapped so a
-    /// listing's detached task can hold an owned permit
-    /// (`try_acquire_owned`) for as long as its own run takes, independent
-    /// of the connection that asked for it.
+    /// [`DaemonConfig::model_choices_max_concurrent`] and taken in the order
+    /// the listings asked. `Arc`-wrapped so a listing's detached task can
+    /// hold an owned permit for as long as its own run takes, independent of
+    /// the connection that asked for it.
     model_choices_listing: Arc<Semaphore>,
-    /// Admits at most one `list_mcp_registrations` listing across the whole
-    /// daemon at a time, held for as long as that listing's own row reads
-    /// take (see [`mcp_registration::handle_list_mcp_registrations`]).
-    mcp_registration_listing: Arc<Semaphore>,
-    /// Admits a `list_mcp_registrations` listing's own row reads, sized by
-    /// [`DaemonConfig::mcp_registration_status_max_concurrent`].
+    /// Admits the row reads of every `list_mcp_registrations` listing across
+    /// the daemon, sized by
+    /// [`DaemonConfig::mcp_registration_status_max_concurrent`] and taken in
+    /// the order the rows asked (see
+    /// [`mcp_registration::handle_list_mcp_registrations`]).
     mcp_registration_row_reads: Arc<Semaphore>,
     /// Admits the window launches reading their CLI's registrations, sized by
     /// [`DaemonConfig::mcp_registration_status_max_concurrent`]; apart from
@@ -1200,7 +1204,6 @@ impl IpcServer {
         let hook_profile_reads = Semaphore::new(config.max_windows);
         let lineage = credentialed::LineageGate::new(config.max_windows);
         let model_choices_listing = Arc::new(Semaphore::new(config.model_choices_max_concurrent));
-        let mcp_registration_listing = Arc::new(Semaphore::new(1));
         let mcp_registration_row_reads = Arc::new(Semaphore::new(
             config.mcp_registration_status_max_concurrent,
         ));
@@ -1231,7 +1234,6 @@ impl IpcServer {
             role_and_profile_reads,
             window_text_reads,
             model_choices_listing,
-            mcp_registration_listing,
             mcp_registration_row_reads,
             mcp_launch_listings,
             mcp_registration_changes,
@@ -2456,7 +2458,6 @@ impl IpcServer {
                 mcp_registration::handle_list_mcp_registrations(
                     &self.config,
                     &self.role_and_profile_reads,
-                    &self.mcp_registration_listing,
                     &self.mcp_registration_row_reads,
                     &self.mcp_registration_writes,
                     outbound,

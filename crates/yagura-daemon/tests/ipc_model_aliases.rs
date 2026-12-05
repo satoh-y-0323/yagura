@@ -13,8 +13,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use common::{
-    Harness, approver_base_config, expect_error, read_response, register_approver, send,
-    unique_temp_dir, write_profile,
+    Call, Harness, approver_base_config, expect_error, peak_overlap, read_response,
+    register_approver, send, unique_temp_dir, write_profile,
 };
 use tracing_test::traced_test;
 use yagura_daemon::DaemonConfig;
@@ -246,9 +246,9 @@ async fn list_model_choices_from_a_non_approver_connection_is_refused_and_starts
         "other",
         &touch_profile("Other", &capture_child_path(), &other_marker),
     );
-    // One listing slot: an approver's listing is admitted only once no
-    // listing holds it, so only once a listing started for the refused request
-    // would have run its command to the end.
+    // One listing slot: a listing's command is run only once the slot is free
+    // and listings take it in the order they were asked for, so a listing
+    // started for the refused request would have run before this one.
     let config = DaemonConfig {
         model_choices_max_concurrent: 1,
         ..base_config(profiles_dir, Vec::new())
@@ -876,59 +876,125 @@ async fn standard_error_never_reaches_the_push_or_the_log() {
 }
 
 // ---------------------------------------------------------------------------
-// A listing beyond the concurrency limit is refused without waiting.
+// A listing beyond the concurrency limit waits for a slot; a cancelled
+// listing starts nothing it had not begun and pushes nothing.
 // ---------------------------------------------------------------------------
 
+/// A profile whose listing command records its start and end in `log` and stays
+/// in flight until `release` exists (see `capture_child held-record`).
+fn recorded_profile(display_name: &str, log: &Path, release: &Path) -> String {
+    let log = log.to_str().expect("log path is UTF-8");
+    let release = release.to_str().expect("release path is UTF-8");
+    command_profile(
+        display_name,
+        &capture_child_path(),
+        &["held-record", log, release, "tier\tTier\n"],
+        "format = \"lines\"\nseparator = \"\t\"",
+    )
+}
+
+/// The runs recorded in `log`, each with its own start and end.
+fn read_recorded_runs(log: &Path) -> Vec<Call> {
+    let text = std::fs::read_to_string(log).expect("the listing command recorded its runs");
+    let mut open: std::collections::BTreeMap<String, u128> = std::collections::BTreeMap::new();
+    let mut runs = Vec::new();
+    for line in text.lines() {
+        let mut fields = line.split(' ');
+        let (Some(event), Some(pid), Some(at_ms)) = (fields.next(), fields.next(), fields.next())
+        else {
+            panic!("a record line is `<event> <pid> <ms>`: {line:?}");
+        };
+        let at_ms: u128 = at_ms.parse().expect("a millisecond timestamp");
+        match event {
+            "start" => {
+                open.insert(pid.to_string(), at_ms);
+            }
+            "end" => runs.push(Call {
+                started_at_ms: open.remove(pid).expect("an end follows its start"),
+                finished_at_ms: at_ms,
+            }),
+            other => panic!("unknown record event {other:?}"),
+        }
+    }
+    assert!(open.is_empty(), "every recorded run ended");
+    runs
+}
+
 #[tokio::test]
-async fn a_listing_beyond_the_concurrency_limit_is_refused_without_waiting() {
+async fn a_listing_beyond_the_limit_waits_and_a_cancelled_one_starts_nothing_and_pushes_nothing() {
     let (root, profiles_dir) = fresh_dirs("model-i6-concurrency");
     let release = root.join("release");
+    let released = root.join("already-released");
+    std::fs::write(&released, b"").expect("write the file a run does not wait for");
+    let log_a = root.join("log-a.txt");
+    let log_b = root.join("log-b.txt");
     write_profile(
         &profiles_dir,
         "slow-a",
-        &held_profile("SlowA", &root.join("a.pid"), &release),
+        &recorded_profile("SlowA", &log_a, &release),
     );
     write_profile(
         &profiles_dir,
         "slow-b",
-        &held_profile("SlowB", &root.join("b.pid"), &release),
+        &recorded_profile("SlowB", &log_b, &release),
     );
     // The listing's own time limit never ends the held listing first.
     let config = DaemonConfig {
         model_choices_max_concurrent: 1,
         model_choices_timeout: HANG_GUARD,
-        ..base_config(profiles_dir, Vec::new())
+        ..base_config(profiles_dir.clone(), Vec::new())
     };
     let f = Harness::start("model-i6-concurrency", config).await;
     let mut approver = approver_connection(&f).await;
+    let list = |profile: &str, request_id: u64| ClientMessage::ListModelChoices {
+        profile: profile.to_string(),
+        request_id,
+    };
 
-    send(
-        &mut approver,
-        &ClientMessage::ListModelChoices {
-            profile: "slow-a".to_string(),
-            request_id: 1,
-        },
-    )
-    .await;
-    expect_requested(read_response(&mut approver).await);
+    // 1 runs and is held, so every later listing waits for the one slot.
+    send(&mut approver, &list("slow-a", 1)).await;
+    assert_eq!(expect_requested(read_response(&mut approver).await).0, 1);
+    common::wait_until_file_exists(&log_a).await;
 
-    send(
-        &mut approver,
-        &ClientMessage::ListModelChoices {
-            profile: "slow-b".to_string(),
-            request_id: 2,
-        },
-    )
-    .await;
-    // The first listing cannot end before the release, so an answer that
-    // comes now did not wait for it.
-    let msg = read_response(&mut approver).await;
-    expect_error(msg, "resource_exhausted");
+    // 2 waits for the slot, and 3 for the same profile takes its place.
+    send(&mut approver, &list("slow-b", 2)).await;
+    assert_eq!(expect_requested(read_response(&mut approver).await).0, 2);
+    send(&mut approver, &list("slow-b", 3)).await;
+    assert_eq!(expect_requested(read_response(&mut approver).await).0, 3);
 
-    // The first request still finishes and its push still arrives.
+    // 4 for the held profile takes the place of the running 1, which is let
+    // run to its end.
+    write_profile(
+        &profiles_dir,
+        "slow-a",
+        &recorded_profile("SlowA", &log_a, &released),
+    );
+    send(&mut approver, &list("slow-a", 4)).await;
+    assert_eq!(expect_requested(read_response(&mut approver).await).0, 4);
+
     std::fs::write(&release, b"").expect("release the held listing");
-    let (request_id, ..) = expect_choices(read_response(&mut approver).await);
-    assert_eq!(request_id, 1);
+    let mut pushed = Vec::new();
+    for _ in 0..2 {
+        let (request_id, ..) = expect_choices(read_response(&mut approver).await);
+        pushed.push(request_id);
+    }
+    pushed.sort_unstable();
+    assert_eq!(
+        pushed,
+        vec![3, 4],
+        "the replaced waiting listing and the cancelled running one push nothing"
+    );
+
+    let runs_a = read_recorded_runs(&log_a);
+    let runs_b = read_recorded_runs(&log_b);
+    assert_eq!(runs_a.len(), 2, "listings 1 and 4 each ran the command");
+    assert_eq!(runs_b.len(), 1, "the replaced listing 2 never started");
+    let runs: Vec<Call> = runs_a.into_iter().chain(runs_b).collect();
+    assert_eq!(
+        peak_overlap(&runs),
+        1,
+        "the cancelled listing keeps its slot until its command ends"
+    );
 }
 
 // ---------------------------------------------------------------------------

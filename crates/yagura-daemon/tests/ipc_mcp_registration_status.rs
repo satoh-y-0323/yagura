@@ -19,9 +19,10 @@ use std::time::Duration;
 
 use common::bins::{echo_child_path, mcp_cli_stub_path};
 use common::{
-    Harness, McpCliStubFixture, approver_base_config, expect_error, identify,
+    Call, Harness, McpCliStubFixture, approver_base_config, expect_error, identify,
     mcp_cli_stub_profile_source, mcp_cli_stub_profile_with_table, mcp_cli_stub_toml_literal,
-    read_response, register_approver, registration_cwd_in, send, unique_temp_dir, write_profile,
+    peak_overlap, read_response, register_approver, registration_cwd_in, send, unique_temp_dir,
+    write_profile,
 };
 use tracing_test::traced_test;
 use yagura_daemon::DaemonConfig;
@@ -370,36 +371,6 @@ async fn list_and_collect(
     (listed, statuses)
 }
 
-/// [`list_and_collect`] once the listing slot is free: a listing's slot is
-/// given back just after its last push, so the next one may still find it
-/// taken. Request ids from `first_request_id` on are used for the retries.
-async fn list_once_admitted(
-    client: &mut Connection,
-    first_request_id: u64,
-) -> (Listed, BTreeMap<String, McpRegistrationStatusInfo>) {
-    let deadline = tokio::time::Instant::now() + yagura_test_support::HANG_GUARD;
-    let mut request_id = first_request_id;
-    loop {
-        send_list(client, request_id).await;
-        let reply: DaemonMessage = read_response(client).await;
-        match reply {
-            DaemonMessage::McpRegistrationsListed { .. } => {
-                let listed = expect_listed(reply, request_id);
-                let count = listed.rows.len();
-                let statuses = collect_statuses(client, request_id, count).await;
-                return (listed, statuses);
-            }
-            DaemonMessage::Error { ref code, .. }
-                if code == "resource_exhausted" && tokio::time::Instant::now() < deadline =>
-            {
-                tokio::time::sleep(Duration::from_millis(20)).await;
-                request_id += 1;
-            }
-            other => panic!("expected the listing slot to be freed, got {other:?}"),
-        }
-    }
-}
-
 /// How many fixture invocations the call log at `log` holds.
 fn log_line_count(log: &Path) -> usize {
     std::fs::read_to_string(log)
@@ -515,9 +486,9 @@ async fn a_window_connection_and_an_unidentified_connection_are_refused_and_star
     send_list(&mut unidentified, 2).await;
     expect_error(read_response(&mut unidentified).await, "auth_failed");
 
-    // Control, and the point after which a refused listing's children are all
-    // in the log: the listing slot is free only once a listing holding it has
-    // read every row, so an approver's listing is accepted only then.
+    // Control. A row is read only once a row slot is free and rows take the
+    // slots in the order they were asked for, so this listing's row has been
+    // read after any child a refused listing would have started.
     let mut approver = approver_connection(&h).await;
     let (listed, statuses) = list_and_collect(&mut approver, 3).await;
     assert_eq!(listed.rows.len(), 1);
@@ -530,7 +501,7 @@ async fn a_window_connection_and_an_unidentified_connection_are_refused_and_star
 
     // A second listing of the same row starts as many children as the first,
     // so the first count holds none of a refused listing's.
-    list_once_admitted(&mut approver, 4).await;
+    list_and_collect(&mut approver, 4).await;
     assert_eq!(
         log_line_count(&log),
         2 * first,
@@ -1485,27 +1456,12 @@ async fn without_a_bridge_rows_are_listed_with_placeholders_and_no_state_is_push
             0
         ))
     );
-    // A listing gives its slot back only after its last push, so once a later
-    // listing on this connection is admitted, every push of this one has been
-    // read ahead of that answer.
-    let deadline = tokio::time::Instant::now() + yagura_test_support::HANG_GUARD;
-    let mut request_id = 33;
-    send_list(&mut approver, request_id).await;
-    loop {
-        match read_response(&mut approver).await {
-            DaemonMessage::McpRegistrationsListed {
-                request_id: answered,
-                ..
-            } if answered == request_id => break,
-            DaemonMessage::Error { ref code, .. }
-                if code == "resource_exhausted" && tokio::time::Instant::now() < deadline =>
-            {
-                tokio::time::sleep(Duration::from_millis(20)).await;
-                request_id += 1;
-                send_list(&mut approver, request_id).await;
-            }
-            other => panic!("no state is read without a bridge: {other:?}"),
-        }
+    // Without a bridge no row is read, so the next answer on this connection
+    // is the first frame after the first listing's own: a push would come first.
+    send_list(&mut approver, 33).await;
+    match read_response(&mut approver).await {
+        DaemonMessage::McpRegistrationsListed { request_id, .. } => assert_eq!(request_id, 33),
+        other => panic!("no state is read without a bridge: {other:?}"),
     }
 
     // Control: the same profile with a bridge gets its push. The push is an
@@ -1662,73 +1618,110 @@ async fn a_named_instance_renders_its_own_name_and_names_it_to_the_bridge_and_re
 }
 
 // =============================================================================
-// Concurrency: one listing at a time; row reads bounded and waited for.
+// Concurrency: a new listing is never refused and a cancelled one starts no
+// row and pushes nothing; row reads bounded and waited for.
 // =============================================================================
 
+/// A profile whose status read is a `mcp_cli_stub` call that logs to its own
+/// file and marks its start in its own file, and stays in flight until
+/// `hold_until` exists when given.
+fn counted_row_profile(layout: &Layout, id: &str, hold_until: Option<&Path>) -> String {
+    let log = layout.root.join(format!("stub-log-{id}.jsonl"));
+    let started = layout.root.join(format!("started-{id}"));
+    let log_str = log.to_str().expect("UTF-8");
+    let started_str = started.to_str().expect("UTF-8");
+    let mut env = vec![
+        ("MCP_CLI_STUB_LOG", log_str),
+        ("MCP_CLI_STUB_STARTED_FILE", started_str),
+    ];
+    if let Some(release) = hold_until {
+        env.push(("MCP_CLI_STUB_HOLD_UNTIL", release.to_str().expect("UTF-8")));
+    }
+    lines_profile(layout, id, &env)
+}
+
 #[tokio::test]
-async fn a_second_listing_while_one_runs_is_resource_exhausted_and_the_slot_frees_afterwards() {
-    let layout = Layout::new("mcpreg-one-listing");
+async fn a_new_listing_is_not_refused_and_the_cancelled_one_starts_no_row_and_pushes_nothing() {
+    let layout = Layout::new("mcpreg-listing-turns");
     seed_registry(&layout.state_dir, &[]);
-    // Every fixture call stays in flight until this file exists.
-    let release = layout.root.join("release");
-    let release_str = release.to_str().expect("UTF-8").to_string();
-    write_profile(
-        &layout.profiles_dir,
-        "alpha",
-        &lines_profile(
-            &layout,
-            "Alpha",
-            &[("MCP_CLI_STUB_HOLD_UNTIL", release_str.as_str())],
-        ),
-    );
-    let h = Harness::start(
-        "mcpreg-one-listing",
-        registration_config(&layout, Some(layout.bridge.clone())),
-    )
-    .await;
-    let mut approver = approver_connection(&h).await;
-
-    send_list(&mut approver, 61).await;
-    expect_listed(read_response(&mut approver).await, 61);
-    send_list(&mut approver, 62).await;
-
-    // The first listing's row read is held, so the second listing's answer
-    // comes first.
-    expect_error(read_response(&mut approver).await, "resource_exhausted");
-    std::fs::write(&release, b"").expect("release the held fixture calls");
-    match read_response(&mut approver).await {
-        DaemonMessage::McpRegistrationStatus { request_id, .. } => assert_eq!(request_id, 61),
-        other => panic!("expected the first listing's push, got {other:?}"),
-    }
-
-    // Control: once the first listing has finished, a new one is admitted.
-    let deadline = tokio::time::Instant::now() + yagura_test_support::HANG_GUARD;
-    let mut request_id = 63;
-    loop {
-        send_list(&mut approver, request_id).await;
-        let reply: DaemonMessage = read_response(&mut approver).await;
-        match reply {
-            DaemonMessage::McpRegistrationsListed { .. } => {
-                expect_listed(reply, request_id);
-                break;
-            }
-            DaemonMessage::Error { ref code, .. }
-                if code == "resource_exhausted" && tokio::time::Instant::now() < deadline =>
-            {
-                tokio::time::sleep(Duration::from_millis(100)).await;
-                request_id += 1;
-            }
-            other => panic!("expected the slot to be freed, got {other:?}"),
+    let ids = ["alpha", "beta"];
+    let logs: Vec<PathBuf> = ids
+        .iter()
+        .map(|id| layout.root.join(format!("stub-log-{id}.jsonl")))
+        .collect();
+    let marks: Vec<PathBuf> = ids
+        .iter()
+        .map(|id| layout.root.join(format!("started-{id}")))
+        .collect();
+    let write_profiles = |hold_until: Option<&Path>| {
+        for id in ids {
+            write_profile(
+                &layout.profiles_dir,
+                id,
+                &counted_row_profile(&layout, id, hold_until),
+            );
         }
+    };
+    // One row slot: of the two rows of a listing, one runs and one waits.
+    let config = DaemonConfig {
+        mcp_registration_status_max_concurrent: 1,
+        ..registration_config(&layout, Some(layout.bridge.clone()))
+    };
+
+    write_profiles(None);
+    let h = Harness::start("mcpreg-listing-turns", config).await;
+    let mut a = approver_connection(&h).await;
+    let mut b = approver_connection(&h).await;
+
+    // Control: how many fixture calls reading one row takes.
+    let (_, statuses) = list_and_collect(&mut a, 60).await;
+    assert_eq!(statuses.len(), ids.len());
+    let per_row = log_line_count(&logs[0]);
+    assert!(per_row > 0, "reading a row runs the fixture");
+    assert_eq!(per_row, log_line_count(&logs[1]), "both rows read alike");
+    for mark in &marks {
+        std::fs::remove_file(mark).expect("the control read marked its start");
     }
+
+    // A's first listing: one row is running and held, the other has not begun.
+    let release = layout.root.join("release");
+    write_profiles(Some(&release));
+    send_list(&mut a, 61).await;
+    expect_listed(read_response(&mut a).await, 61);
+    tokio::select! {
+        () = common::wait_until_file_exists(&marks[0]) => {}
+        () = common::wait_until_file_exists(&marks[1]) => {}
+    }
+    write_profiles(None);
+
+    // Another connection's listing and A's own second listing are both taken.
+    send_list(&mut b, 71).await;
+    expect_listed(read_response(&mut b).await, 71);
+    send_list(&mut a, 62).await;
+    expect_listed(read_response(&mut a).await, 62);
+
+    std::fs::write(&release, b"").expect("release the held fixture calls");
+    collect_statuses(&mut b, 71, ids.len()).await;
+    // The cancelled listing's running row finishes without a push: a push of
+    // listing 61 would come first and fail the request id check.
+    collect_statuses(&mut a, 62, ids.len()).await;
+
+    // Listing 61 ran one row only: the control's two rows, that one, and the
+    // two rows of each later listing.
+    let calls: Vec<Call> = logs.iter().flat_map(|log| read_calls(log)).collect();
+    assert_eq!(
+        calls.len(),
+        per_row * (2 + 1 + 2 + 2),
+        "the cancelled listing's row that had not begun must never run"
+    );
+    assert_eq!(
+        peak_overlap(&calls),
+        1,
+        "a cancelled listing's running row keeps its slot, so reads never overlap"
+    );
 }
 
 /// One fixture invocation's start and finish, from its call log.
-struct Call {
-    started_at_ms: u128,
-    finished_at_ms: u128,
-}
-
 fn read_calls(log: &Path) -> Vec<Call> {
     std::fs::read_to_string(log)
         .expect("the fixture logged its calls")
@@ -1741,23 +1734,6 @@ fn read_calls(log: &Path) -> Vec<Call> {
             }
         })
         .collect()
-}
-
-/// The largest number of calls running at one instant.
-fn peak_overlap(calls: &[Call]) -> usize {
-    calls
-        .iter()
-        .map(|probe| {
-            calls
-                .iter()
-                .filter(|call| {
-                    call.started_at_ms <= probe.started_at_ms
-                        && probe.started_at_ms < call.finished_at_ms
-                })
-                .count()
-        })
-        .max()
-        .unwrap_or(0)
 }
 
 #[tokio::test]

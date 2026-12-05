@@ -3402,6 +3402,11 @@ pub enum ClientMessage {
     /// Asks for the models a profile's `model` launch option can take;
     /// answered at once with [`DaemonMessage::ModelChoicesRequested`], and
     /// later with [`DaemonMessage::ModelChoices`] carrying the list.
+    ///
+    /// A newer request for the same profile on the same connection cancels
+    /// this one: a listing not yet started never starts, and one already
+    /// running finishes but its push is not sent (a push racing the newer
+    /// request may still arrive, so match it by `request_id`).
     ListModelChoices {
         /// The profile whose models are listed.
         profile: String,
@@ -3467,6 +3472,11 @@ pub enum ClientMessage {
     /// their CLI; answered with [`DaemonMessage::McpRegistrationsListed`],
     /// followed by one [`DaemonMessage::McpRegistrationStatus`] push per row.
     /// Approver-only.
+    ///
+    /// A newer request on the same connection cancels this one: a row read
+    /// not yet started never starts, and one already running finishes but its
+    /// push is not sent (a push racing the newer request may still arrive, so
+    /// match it by `request_id`).
     ListMcpRegistrations {
         /// Echoed by the answer and every push it causes.
         request_id: u64,

@@ -395,8 +395,9 @@ pub struct DaemonConfig {
     /// before its whole process tree is torn down. Defaults to 1 MiB.
     pub mcp_registration_max_output_bytes: usize,
 
-    /// How many `[mcp_registration]` row state reads may run at once, within
-    /// a single listing; also how many window launches may be reading their
+    /// How many `[mcp_registration]` row state reads may run at once across
+    /// every `list_mcp_registrations` listing of the daemon, including the
+    /// reads a cancelled listing still has running; also how many window launches may be reading their
     /// CLI's registrations, or converting the paths they inject, at once
     /// ([`DaemonConfig::mcp_listing_timeout`]). Defaults to 2.
     pub mcp_registration_status_max_concurrent: usize,

@@ -89,6 +89,9 @@
 //!   `probe`'s default transform and exit code.
 //! - `MCP_CLI_STUB_LOG`: a path this process appends one JSON line to per
 //!   invocation, `{"argv":[..],"started_at_ms":..,"finished_at_ms":..}`.
+//! - `MCP_CLI_STUB_STARTED_FILE`: a path this process writes (empty) as soon
+//!   as it starts, before any delay or hold above -- the only record of a
+//!   call that is still in flight, since the log line is written at the end.
 
 use std::collections::BTreeMap;
 use std::env;
@@ -115,6 +118,7 @@ type Registry = BTreeMap<String, Registration>;
 fn main() -> io::Result<()> {
     let args: Vec<String> = env::args().skip(1).collect();
     let started_at_ms = now_ms();
+    mark_started()?;
     maybe_delay();
     maybe_hold();
     let exit_code = run(&args)?;
@@ -188,6 +192,13 @@ fn maybe_inject_failure(subcommand: &str) -> io::Result<Option<i32>> {
         .and_then(|value| value.parse::<i32>().ok())
         .unwrap_or(1);
     Ok(Some(code))
+}
+
+fn mark_started() -> io::Result<()> {
+    match env::var_os("MCP_CLI_STUB_STARTED_FILE") {
+        Some(path) => fs::write(path, b""),
+        None => Ok(()),
+    }
 }
 
 fn maybe_delay() {

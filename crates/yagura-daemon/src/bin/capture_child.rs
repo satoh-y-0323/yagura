@@ -66,6 +66,10 @@
 //! - `capture_child pid-holder <pid_file> <lifetime_ms>`: publishes its own
 //!   process id in `pid_file` (written whole, then renamed into place), then
 //!   sleeps `lifetime_ms`.
+//! - `capture_child held-record <log_path> <release_file> <stdout_text>`:
+//!   appends `start <pid> <unix_ms>` to `log_path`, waits until `release_file`
+//!   exists, writes `stdout_text` to stdout, then appends
+//!   `end <pid> <unix_ms>` to `log_path`.
 //!
 //! The safety bound keeps a fixture that a test's own teardown never reaches
 //! from running forever; every test that relies on being killed finishes well
@@ -82,7 +86,7 @@ use std::fs::OpenOptions;
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Upper bound on how long a fixture that is meant to be killed keeps running
 /// on its own, so a test whose teardown never reaches it cannot leak a
@@ -130,11 +134,13 @@ fn main() -> io::Result<()> {
         Some("grandchild-first") => run_grandchild_first(&args[2..]),
         Some("tick-grandchild") => run_tick_grandchild(&args[2..]),
         Some("pid-holder") => run_pid_holder(&args[2..]),
+        Some("held-record") => run_held_record(&args[2..]),
         _ => {
             eprintln!(
                 "usage: capture_child \
                  <echo|bytes|sleep|heartbeat|tick|touch|env|pipe-holder|write-after|cat-stdin| \
-                 stderr-bytes|pipe-holder-stderr|grandchild-first|tick-grandchild|pid-holder> ..."
+                 stderr-bytes|pipe-holder-stderr|grandchild-first|tick-grandchild|pid-holder| \
+                 held-record> ..."
             );
             std::process::exit(2);
         }
@@ -464,6 +470,32 @@ fn run_pid_holder(args: &[String]) -> io::Result<()> {
     publish_own_pid(pid_path)?;
     std::thread::sleep(Duration::from_millis(lifetime_ms).min(SAFETY_BOUND));
     Ok(())
+}
+
+fn run_held_record(args: &[String]) -> io::Result<()> {
+    let (Some(log_path), Some(release_path), Some(text)) = (args.first(), args.get(1), args.get(2))
+    else {
+        eprintln!("usage: capture_child held-record <log_path> <release_file> <stdout_text>");
+        std::process::exit(2);
+    };
+    append_event(log_path, "start")?;
+    wait_until_exists(release_path);
+    let mut stdout = io::stdout();
+    stdout.write_all(text.as_bytes())?;
+    stdout.flush()?;
+    append_event(log_path, "end")
+}
+
+/// Appends one `<event> <pid> <unix_ms>` line to `log_path` in a single write.
+fn append_event(log_path: &str, event: &str) -> io::Result<()> {
+    let now_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_millis());
+    let mut file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(log_path)?;
+    file.write_all(format!("{event} {} {now_ms}\n", std::process::id()).as_bytes())
 }
 
 /// Writes this process's id to `pid_path` whole: a reader never sees a part.

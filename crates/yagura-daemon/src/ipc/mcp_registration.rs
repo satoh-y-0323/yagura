@@ -32,6 +32,7 @@ use crate::pty;
 use crate::toml_set;
 use crate::window::{CliInjection, InjectionKind};
 
+use super::listing_turn::ListingTarget;
 use super::plan::{load_role_and_profile_state_blocking, unsupported_msg};
 use super::{ConnectionState, Outbound, approver_only_msg, error_msg};
 
@@ -54,27 +55,26 @@ struct ListingBuilt {
     sources: Vec<RowSource>,
 }
 
-/// Answers `list_mcp_registrations`: an immediate `mcp_registrations_listed`
-/// once a listing slot is admitted, then one `mcp_registration_status` push
-/// per row, from a detached task that outlives the request that started it
-/// (the same shape as [`super::model::handle_list_model_choices`]).
+/// Answers `list_mcp_registrations`: an immediate `mcp_registrations_listed`,
+/// then one `mcp_registration_status` push per row, from a detached task
+/// that outlives the request that started it (the same shape as
+/// [`super::model::handle_list_model_choices`]).
 ///
-/// The listing slot (`listing_permits`, capacity 1) is held for as long as
-/// this listing's own row reads take, so at most one listing runs across the
-/// whole daemon at a time; a row read is separately admitted by
-/// `row_permits` (sized by [`DaemonConfig::mcp_registration_status_max_concurrent`]).
-/// A row whose out-of-date entries are rewritten waits for `writes` the way
-/// a window launch does ([`reconcile_entries`]).
-// One argument per slot the listing takes, plus the connection that asked.
-#[allow(clippy::too_many_arguments)]
+/// A newer listing on the same connection cancels this one without waiting
+/// for it: a row that has not taken its read slot yet never starts, and a
+/// row already reading runs to its end but pushes nothing. Each row read
+/// waits for one of `row_permits` (sized by
+/// [`DaemonConfig::mcp_registration_status_max_concurrent`] across the
+/// daemon), so a cancelled listing's running reads keep their slots until
+/// their children end. A row whose out-of-date entries are rewritten waits
+/// for `writes` the way a window launch does ([`reconcile_entries`]).
 pub(super) async fn handle_list_mcp_registrations(
     config: &DaemonConfig,
     role_and_profile_reads: &Semaphore,
-    listing_permits: &Arc<Semaphore>,
     row_permits: &Arc<Semaphore>,
     writes: &Arc<Semaphore>,
     outbound: &Arc<Outbound>,
-    state: &ConnectionState,
+    state: &mut ConnectionState,
     request_id: u64,
 ) {
     if let Err(refusal) = control::require_approver(state.origin()) {
@@ -85,13 +85,7 @@ pub(super) async fn handle_list_mcp_registrations(
         outbound.reply(&unsupported_msg());
         return;
     }
-    let Ok(permit) = Arc::clone(listing_permits).try_acquire_owned() else {
-        outbound.reply(&error_msg(
-            "resource_exhausted",
-            "another mcp registration listing is already running",
-        ));
-        return;
-    };
+    let turn = state.listings.begin(ListingTarget::McpRegistrations);
 
     let built = build_listing(config, role_and_profile_reads).await;
 
@@ -101,9 +95,7 @@ pub(super) async fn handle_list_mcp_registrations(
         rows: built.rows,
     });
 
-    // No bridge beside this daemon: no state to read, and the permit is
-    // dropped at once, freeing the slot immediately rather than holding it
-    // for nothing.
+    // No bridge beside this daemon: no state to read.
     let Some(bridge) = built.bridge else {
         return;
     };
@@ -115,8 +107,8 @@ pub(super) async fn handle_list_mcp_registrations(
     let row_permits = Arc::clone(row_permits);
     let writes = Arc::clone(writes);
     tokio::spawn(async move {
-        // Held until every row of this listing has been read.
-        let _permit = permit;
+        // Never dropped before every row is done: dropping a `JoinSet` aborts
+        // its tasks, which would cut a row's settings write short.
         let mut tasks = tokio::task::JoinSet::new();
         for source in built.sources {
             let row_permits = Arc::clone(&row_permits);
@@ -124,15 +116,21 @@ pub(super) async fn handle_list_mcp_registrations(
             let connection = Arc::clone(&connection);
             let bridge = bridge.clone();
             let writes = Arc::clone(&writes);
+            let mut turn = turn.clone();
             tasks.spawn(async move {
                 // A row read waits for a slot rather than being dropped: a
                 // listing with more rows than the limit still pushes every
                 // one of them, just not all at once.
-                let Ok(_row_permit) = row_permits.acquire_owned().await else {
+                let Some(slot) = turn.take_slot(&row_permits).await else {
+                    return;
+                };
+                let Some(_slot) = turn.confirm(slot) else {
                     return;
                 };
                 let status = compute_status(&config, &source, &bridge, Some(&writes)).await;
-                connection.push(DaemonPush::McpRegistrationStatus { request_id, status });
+                if !turn.is_cancelled() {
+                    connection.push(DaemonPush::McpRegistrationStatus { request_id, status });
+                }
             });
         }
         while tasks.join_next().await.is_some() {}
@@ -1764,9 +1762,8 @@ pub(super) struct RunRequest {
 /// [`pty::spawn_one_shot`]. The immediate
 /// `mcp_registration_requested` answer is sent once the change slot
 /// (`change_permits`, capacity 1 across the whole daemon) is
-/// admitted; the operation itself then runs from a detached task, the same
-/// shape [`handle_list_mcp_registrations`] uses for its own listing slot, so
-/// a caller reading its own connection is never blocked on another
+/// admitted; the operation itself then runs from a detached task, as
+/// [`handle_list_mcp_registrations`]'s row reads do, so a caller reading its own connection is never blocked on another
 /// connection's operation. The operation's outcome follows as one
 /// [`DaemonMessage::McpRegistrationResult`] push.
 ///

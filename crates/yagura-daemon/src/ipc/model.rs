@@ -23,6 +23,7 @@ use crate::profile::{self, ModelChoicesError, ModelChoicesPlan, OutputFormat};
 use crate::profile_aliases;
 use crate::pty;
 
+use super::listing_turn::ListingTarget;
 use super::plan::unsupported_msg;
 use super::profile_job::{ProfileJobNeeds, profile_write_error_msg, run_profile_job};
 use super::{ConnectionState, Outbound, approver_only_msg, error_msg};
@@ -42,21 +43,22 @@ impl From<ModelChoicesError> for ChoicesFailure {
     }
 }
 
-/// Answers `list_model_choices`: an immediate `model_choices_requested` once
-/// a listing slot is admitted, then a `model_choices` push once the
+/// Answers `list_model_choices`: an immediate `model_choices_requested`, then
+/// a `model_choices` push once one of `listing_permits` is free, the
 /// profile's plan is resolved and -- for a `Command` plan -- its listing
 /// command has run to completion or failed.
 ///
-/// Everything past admission runs detached from this connection's own task
+/// Everything past the answer runs detached from this connection's own task
 /// (`tokio::spawn`), so one slow listing never delays any other request on
-/// the same connection. A connection that closes before the push is ready
-/// simply never receives it: [`Outbound::reply`] on a broken connection only
-/// marks it so.
+/// the same connection. A newer listing of the same profile on the same
+/// connection, or the connection's end, cancels this one: if it has not
+/// taken its slot yet it never runs, and if it is running it finishes but
+/// pushes nothing.
 pub(super) async fn handle_list_model_choices(
     config: &DaemonConfig,
     listing_permits: &Arc<Semaphore>,
     outbound: &Arc<Outbound>,
-    state: &ConnectionState,
+    state: &mut ConnectionState,
     profile: String,
     request_id: u64,
 ) {
@@ -72,13 +74,9 @@ pub(super) async fn handle_list_model_choices(
         outbound.reply(&error_msg("invalid_argument", "profile id is invalid"));
         return;
     }
-    let Ok(permit) = Arc::clone(listing_permits).try_acquire_owned() else {
-        outbound.reply(&error_msg(
-            "resource_exhausted",
-            "too many model choices listings are already running",
-        ));
-        return;
-    };
+    let mut turn = state
+        .listings
+        .begin(ListingTarget::ModelChoices(profile.clone()));
 
     outbound.reply(&DaemonMessage::ModelChoicesRequested {
         request_id,
@@ -88,9 +86,18 @@ pub(super) async fn handle_list_model_choices(
     let config = config.clone();
     // A push, not this request's answer: it carries no correlation id.
     let connection = Arc::clone(outbound.connection());
+    let listing_permits = Arc::clone(listing_permits);
     tokio::spawn(async move {
-        let _permit = permit;
+        let Some(slot) = turn.take_slot(&listing_permits).await else {
+            return;
+        };
+        let Some(_slot) = turn.confirm(slot) else {
+            return;
+        };
         let (source, choices, error) = list_choices(&config, &profile).await;
+        if turn.is_cancelled() {
+            return;
+        }
         connection.push(DaemonPush::ModelChoices {
             request_id,
             profile,
