@@ -149,6 +149,7 @@ describe('invokeListMcpRegistrations', () => {
 
     expect(listed).toEqual({
       requestId: 7,
+      running: null,
       bridge: 'C:\\bridge\\yagura-mcp.exe',
       rows: [
         {
@@ -302,6 +303,24 @@ describe('listenMcpRegistrationStatus', () => {
   });
 });
 
+describe('the reset subscription', () => {
+  it('calls the handler on session://approval-reset whatever its payload is', async () => {
+    const client: Record<string, unknown> = await import('./mcp-registration-client');
+    const listenReset = client['listenMcpRegistrationReset'] as (
+      onReset: () => void
+    ) => Promise<unknown>;
+    const onReset = vi.fn<() => void>();
+
+    await listenReset(onReset);
+    expect(listenMock).toHaveBeenCalledWith('session://approval-reset', expect.any(Function));
+    const callback = listenMock.mock.calls[0]?.[1] as ListenCallback;
+    callback({ payload: { not: 'an approval reset' } });
+    callback({ payload: null });
+
+    expect(onReset).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe('listenMcpRegistrationResult', () => {
   it('subscribes to session://mcp-registration-result', async () => {
     await listenMcpRegistrationResult(vi.fn(), vi.fn());
@@ -329,6 +348,7 @@ describe('listenMcpRegistrationResult', () => {
         { displayCommand: null, exitCode: null, output: 'set' },
       ],
       error: 'the add step failed',
+      replay: false,
       status: {
         profile: 'alpha-cli',
         state: 'registered',

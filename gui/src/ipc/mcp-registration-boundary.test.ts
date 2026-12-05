@@ -143,6 +143,7 @@ describe('narrowMcpRegistrationsListed', () => {
     expect(narrowMcpRegistrationsListed(listedWire())).toEqual({
       requestId: 3,
       bridge: 'b.exe',
+      running: null,
       rows: [
         {
           profile: 'alpha-cli',
@@ -156,6 +157,27 @@ describe('narrowMcpRegistrationsListed', () => {
         },
       ],
     });
+  });
+
+  it('reads a null running change as none and keeps the pair of one that runs', () => {
+    expect(narrowMcpRegistrationsListed(listedWire({ running: null })).running).toBeNull();
+    const running = { request_id: 9, profile: 'alpha-cli', action: 'remove' };
+    expect(narrowMcpRegistrationsListed(listedWire({ running })).running).toEqual({
+      requestId: 9,
+      profile: 'alpha-cli',
+      action: 'remove',
+    });
+  });
+
+  it.each([
+    ['not an object', 'x'],
+    ['without an action', { request_id: 9, profile: 'alpha-cli' }],
+    ['with an action outside the closed set', { request_id: 9, profile: 'p', action: 'purge' }],
+    ['with a request id that is not a number', { request_id: 'x', profile: 'p', action: 'update' }],
+  ])('refuses a running change %s, naming it', (_case, running) => {
+    expect(() => narrowMcpRegistrationsListed(listedWire({ running }))).toThrow(
+      /^list_mcp_registrations\.running/
+    );
   });
 
   it('reads omitted or null entries and settings-file change as none', () => {
@@ -265,6 +287,7 @@ describe('narrowMcpRegistrationResultPayload', () => {
       action: 'update',
       steps: [{ displayCommand: 'a', exitCode: 2, output: 'o' }],
       error: 'boom',
+      replay: false,
       status: {
         profile: 'alpha-cli',
         state: 'registered',
@@ -276,6 +299,12 @@ describe('narrowMcpRegistrationResultPayload', () => {
         refusedByClaim: null,
       },
     });
+  });
+
+  it('keeps replay as sent and reads an omitted one as a live result', () => {
+    expect(narrowMcpRegistrationResultPayload(resultWire({ replay: true })).replay).toBe(true);
+    expect(narrowMcpRegistrationResultPayload(resultWire({ replay: false })).replay).toBe(false);
+    expect(narrowMcpRegistrationResultPayload(resultWire()).replay).toBe(false);
   });
 
   it('prepares the error and every step output as a multi-line block', () => {

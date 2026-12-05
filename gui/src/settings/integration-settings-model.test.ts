@@ -86,12 +86,17 @@ function listed(
   rows: McpRegistrationRow[],
   bridge: string | null = BRIDGE
 ): McpRegistrationsListed {
-  return { requestId: 1, bridge: bridge === null ? null : formatPathForDisplay(bridge), rows };
+  return {
+    requestId: 1,
+    bridge: bridge === null ? null : formatPathForDisplay(bridge),
+    running: null,
+    rows,
+  };
 }
 
 /** A listing narrowed by the boundary from rows written as the daemon sends them. */
 function listedFromWire(rows: Record<string, unknown>[]): McpRegistrationsListed {
-  return narrowMcpRegistrationsListed({ request_id: 1, bridge: BRIDGE, rows });
+  return narrowMcpRegistrationsListed({ request_id: 1, bridge: BRIDGE, running: null, rows });
 }
 
 function rowWire(
@@ -477,6 +482,7 @@ describe('resultLines', () => {
       ],
       error: null,
       status: status('alpha', 'registered'),
+      replay: false,
       ...overrides,
     };
   }

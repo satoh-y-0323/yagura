@@ -216,19 +216,17 @@
     type ProfileSaves,
     type ProfileSwitchTarget,
   } from '../settings/profile-settings-model';
-  import type {
-    McpRegistrationAction,
-    McpRegistrationResultPayload,
-    McpRegistrationsListed,
-    McpRegistrationStatusInfo,
-    McpRegistrationStatusPayload,
-  } from '../ipc/mcp-registration-boundary';
   import {
     invokeListMcpRegistrations,
     invokeRunMcpRegistration,
+    listenMcpRegistrationReset,
     listenMcpRegistrationResult,
     listenMcpRegistrationStatus,
   } from '../ipc/mcp-registration-client';
+  import {
+    createIntegrationsController,
+    type IntegrationsState,
+  } from '../settings/integrations-controller';
   import { hostKeyboardPlatform } from '../keymap/keyboard-platform';
   import { createKeymapStore } from '../keymap/keymap-store';
   import type { KeymapLoadStatus } from '../settings/keyboard-settings-model';
@@ -873,21 +871,24 @@
   const OVERDUE_RECHECK_MS = 250;
   let unsubscribeModelChoices: (() => void) | null = null;
 
-  // The Integrations section: the listed rows and each row's status, read again
-  // whenever the section is shown and never polled. Each read's id is recorded
-  // before it is sent, so a status push that overtakes the reply is still
-  // taken and one from an earlier read is not. At most one operation runs at
-  // a time; its result stays under its row until the panel closes.
-  let integrationsListed: McpRegistrationsListed | null = null;
-  let integrationStatuses: ReadonlyMap<string, McpRegistrationStatusInfo> = new Map();
-  let integrationRunning: string | null = null;
-  let integrationResults: ReadonlyMap<string, McpRegistrationResultPayload> = new Map();
-  let integrationsFailure: UiText | null = null;
-  let integrationsListRequestId: number | null = null;
-  let integrationsRunRequestId: number | null = null;
-  let lastIntegrationsRequestId = 0;
-  let unsubscribeMcpRegistrationStatus: (() => void) | null = null;
-  let unsubscribeMcpRegistrationResult: (() => void) | null = null;
+  // The Integrations section: its busy mark, rows and failure line follow what
+  // the daemon reports, never a count of events (see the controller).
+  const integrations = createIntegrationsController({
+    invokeList: invokeListMcpRegistrations,
+    invokeRun: invokeRunMcpRegistration,
+    listenStatus: (handler) =>
+      listenMcpRegistrationStatus(handler, (error) => {
+        console.error('mcpRegistrationStatus boundary error:', error);
+      }),
+    listenResult: (handler) =>
+      listenMcpRegistrationResult(handler, (error) => {
+        console.error('mcpRegistrationResult boundary error:', error);
+      }),
+    listenReset: listenMcpRegistrationReset,
+    isShown: () => isSettingsShown() && settingsSection === 'integrations',
+    initialRequestId: () => window.crypto.getRandomValues(new Uint32Array(1))[0] ?? 0,
+  });
+  const integrationsState = integrations.state;
 
   $: profileDetails = {
     openId: openProfileDetailId,
@@ -903,7 +904,8 @@
   } satisfies ProfileDetailsState;
   $: isApprovalReadOnly = isApprovalSettingsReadOnly(approvalSettings);
   $: approvalNotice = approvalSettingsNotice(approvalSettings);
-  $: integrationsNoticeLine = integrationsNotice(integrationsListed);
+  $: integrationsNoticeLine = integrationsNotice($integrationsState.listed);
+  $: integrationsFailureLine = integrationsFailureText($integrationsState);
 
   // Approval queue: the requests the daemon asks this GUI to decide.
   // `approvalDisplayedId` is what the dialog is showing right now, which is
@@ -1539,8 +1541,7 @@
       case 'settings':
         profileUpdateFailure = null;
         approvalSwitchFailure = null;
-        integrationResults = new Map();
-        integrationsFailure = null;
+        integrations.pageClosed();
         openProfileDetailId = null;
         profileDetail = null;
         profileDetailFailure = null;
@@ -1603,84 +1604,28 @@
     } catch (error) {
       console.error('failed to read approval settings:', error);
     }
-    await readIntegrations();
+    await integrations.readList();
   }
 
   function selectSettingsSection(section: SettingsSection): void {
     settingsSection = section;
-    void readIntegrations();
+    void integrations.readList();
   }
 
-  /**
-   * Reads the Integrations list, only while that section is showing. Every row
-   * reads as "checking" again until its own status push for this read arrives.
-   */
-  async function readIntegrations(): Promise<void> {
-    if (!isSettingsShown() || settingsSection !== 'integrations') {
-      return;
+  /** The line the Integrations section shows for its failure, named after the row it concerns. */
+  function integrationsFailureText({ failure, listed }: IntegrationsState): UiText | null {
+    if (failure === null) {
+      return null;
     }
-    const requestId = nextChoicesRequestId(lastIntegrationsRequestId);
-    lastIntegrationsRequestId = requestId;
-    integrationsListRequestId = requestId;
-    integrationStatuses = new Map();
-    integrationsFailure = null;
-    try {
-      const listed = await invokeListMcpRegistrations(requestId);
-      if (integrationsListRequestId === requestId) {
-        integrationsListed = listed;
-      }
-    } catch (error) {
-      if (integrationsListRequestId === requestId) {
-        integrationsFailure = commandFailureLine(error, () =>
-          describeOperationFailure(settings.integrationsListFailure, error)
-        );
-      }
-    }
-  }
-
-  function applyMcpRegistrationStatus(payload: McpRegistrationStatusPayload): void {
-    if (payload.requestId !== integrationsListRequestId) {
-      return;
-    }
-    integrationStatuses = new Map(integrationStatuses).set(payload.status.profile, payload.status);
-  }
-
-  /**
-   * Registers, updates or removes one profile's MCP registration. The row
-   * shows as operating from before the request is sent until its result
-   * push arrives, or until the request itself is refused.
-   */
-  async function runMcpRegistration(profile: string, action: McpRegistrationAction): Promise<void> {
-    if (integrationRunning !== null) {
-      return;
-    }
-    const requestId = nextChoicesRequestId(lastIntegrationsRequestId);
-    lastIntegrationsRequestId = requestId;
-    integrationsRunRequestId = requestId;
-    integrationRunning = profile;
-    integrationsFailure = null;
-    try {
-      await invokeRunMcpRegistration(profile, action, requestId);
-    } catch (error) {
-      if (integrationsRunRequestId === requestId) {
-        integrationsRunRequestId = null;
-        integrationRunning = null;
-        const name = integrationRunName(integrationsListed, profile);
-        integrationsFailure = commandFailureLine(error, () =>
-          describeOperationFailure(settings.integrationRunFailure(name), error)
-        );
-      }
-    }
-  }
-
-  function applyMcpRegistrationResult(payload: McpRegistrationResultPayload): void {
-    if (payload.requestId !== integrationsRunRequestId) {
-      return;
-    }
-    integrationsRunRequestId = null;
-    integrationStatuses = new Map(integrationStatuses).set(payload.profile, payload.status);
-    integrationResults = new Map(integrationResults).set(payload.profile, payload);
-    integrationRunning = null;
+    const { error, key } = failure;
+    return commandFailureLine(error, () =>
+      describeOperationFailure(
+        key === null
+          ? settings.integrationsListFailure
+          : settings.integrationRunFailure(integrationRunName(listed, key.profile)),
+        error
+      )
+    );
   }
 
   /**
@@ -3640,8 +3585,7 @@
     unsubscribePlanChanged?.();
     unsubscribeTicketChanged?.();
     unsubscribeModelChoices?.();
-    unsubscribeMcpRegistrationStatus?.();
-    unsubscribeMcpRegistrationResult?.();
+    integrations.dispose();
     for (const windowId of [...get(panes).keys()]) {
       closePane(windowId);
     }
@@ -3802,21 +3746,6 @@
     unsubscribeModelChoices = await listenModelChoices(applyModelChoices, (error) => {
       console.error('modelChoices boundary error:', error);
     });
-
-    // A dropped status push leaves its row checking until the section is shown
-    // again; a dropped result push leaves the row operating until then too.
-    unsubscribeMcpRegistrationStatus = await listenMcpRegistrationStatus(
-      applyMcpRegistrationStatus,
-      (error) => {
-        console.error('mcpRegistrationStatus boundary error:', error);
-      }
-    );
-    unsubscribeMcpRegistrationResult = await listenMcpRegistrationResult(
-      applyMcpRegistrationResult,
-      (error) => {
-        console.error('mcpRegistrationResult boundary error:', error);
-      }
-    );
 
     try {
       const outcome = await invokeSyncApprovals();
@@ -5091,13 +5020,13 @@
             approvalUpdateFailure={approvalSwitchFailure}
             onSetAutoApprove={handleSetAutoApprove}
             onSetPlanApprovalRequired={handleSetPlanApprovalRequired}
-            {integrationsListed}
-            {integrationStatuses}
-            {integrationRunning}
-            {integrationResults}
+            integrationsListed={$integrationsState.listed}
+            integrationStatuses={$integrationsState.statuses}
+            integrationRunning={$integrationsState.busy?.profile ?? null}
+            integrationResults={$integrationsState.results}
             integrationsNotice={integrationsNoticeLine}
-            {integrationsFailure}
-            onRunMcpRegistration={runMcpRegistration}
+            integrationsFailure={integrationsFailureLine}
+            onRunMcpRegistration={integrations.run}
             keys={$keymapStore.keys}
             platform={keyboardPlatform}
             loadStatus={keymapLoadStatus}

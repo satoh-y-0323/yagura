@@ -107,3 +107,16 @@ export async function listenMcpRegistrationResult(
     onResult(payload);
   });
 }
+
+/**
+ * Subscribes to the signal that the daemon's control generation changed, after
+ * which the daemon's own record of a running change is the only source of truth.
+ * The payload is not read: the signal alone tells the caller to read again.
+ *
+ * @returns a function that cancels the subscription.
+ */
+export async function listenMcpRegistrationReset(onReset: () => void): Promise<UnlistenFn> {
+  return listen<unknown>(SESSION_EVENT.approvalReset, () => {
+    onReset();
+  });
+}

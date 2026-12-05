@@ -26,6 +26,7 @@ import {
   readOptionalString,
   readOwnField,
   requireArray,
+  requireBoolean,
   requireNonNegativeInteger,
   requireRecord,
   requireString,
@@ -110,10 +111,19 @@ export interface McpRegistrationRow {
   notice?: DisplayLine | null;
 }
 
+/** The change the daemon is running right now, as it names it: the pair a result push will carry. */
+export interface McpRegistrationRunning {
+  requestId: number;
+  profile: string;
+  action: McpRegistrationAction;
+}
+
 /** Reply to `list_mcp_registrations`. */
 export interface McpRegistrationsListed {
   requestId: number;
   bridge: DisplayLine | null;
+  /** The change running now; `null` when none runs or the daemon predates the field. */
+  running: McpRegistrationRunning | null;
   rows: McpRegistrationRow[];
 }
 
@@ -164,6 +174,8 @@ export interface McpRegistrationResultPayload {
   steps: McpRegistrationStep[];
   error: DisplayBlock | null;
   status: McpRegistrationStatusInfo;
+  /** True for a copy of the last result the daemon sends again after a reset, not a live one. */
+  replay: boolean;
 }
 
 /**
@@ -283,6 +295,20 @@ function narrowMcpRegistrationRow(value: unknown, context: string): McpRegistrat
   };
 }
 
+function readRunning(record: UntrustedRecord, context: string): McpRegistrationRunning | null {
+  const value = readOwnField(record, 'running');
+  if (value === null || value === undefined) {
+    return null;
+  }
+  const runningContext = `${context}.running`;
+  const running = requireRecord(value, runningContext);
+  return {
+    requestId: requireNonNegativeInteger(running, 'request_id', runningContext),
+    profile: requireString(running, 'profile', runningContext),
+    action: requireMcpRegistrationAction(running, 'action', runningContext),
+  };
+}
+
 /**
  * Validates the reply to `list_mcp_registrations`.
  *
@@ -296,6 +322,7 @@ export function narrowMcpRegistrationsListed(value: unknown): McpRegistrationsLi
   return {
     requestId: requireNonNegativeInteger(record, 'request_id', context),
     bridge: readOptionalPrepared(record, 'bridge', context, formatPathForDisplay),
+    running: readRunning(record, context),
     rows: requireArray(readOwnField(record, 'rows'), rowsContext).map((entry) =>
       narrowMcpRegistrationRow(entry, rowsContext)
     ),
@@ -378,5 +405,9 @@ export function narrowMcpRegistrationResultPayload(value: unknown): McpRegistrat
     ),
     error: readOptionalPrepared(record, 'error', context, formatOutputBlock),
     status: narrowMcpRegistrationStatusInfo(readOwnField(record, 'status'), `${context}.status`),
+    replay:
+      readOwnField(record, 'replay') === undefined
+        ? false
+        : requireBoolean(record, 'replay', context),
   };
 }
