@@ -42,6 +42,7 @@ pub mod profile_rewrite;
 pub mod pty;
 pub mod recovery;
 pub mod role_prompt;
+mod role_save;
 pub mod roles;
 pub mod room;
 mod sql;

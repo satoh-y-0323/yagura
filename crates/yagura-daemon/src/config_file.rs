@@ -13,23 +13,32 @@ pub const MAX_CONFIG_FILE_BYTES: usize = 64 * 1024;
 pub(crate) enum ConfigFileError {
     /// The file exists but could not be read.
     Io(std::io::Error),
-    /// The file is larger than [`MAX_CONFIG_FILE_BYTES`].
+    /// The file is larger than the cap it was read with.
     TooLarge,
 }
 
-/// Reads `path` whole, or `None` when it does not exist. Reads at most one
-/// byte past the cap, so an oversized file is rejected without being loaded.
+/// Reads `path` whole, or `None` when it does not exist, with the cap
+/// [`MAX_CONFIG_FILE_BYTES`].
 pub(crate) fn read_config_file(path: &Path) -> Result<Option<Vec<u8>>, ConfigFileError> {
+    read_config_file_up_to(path, MAX_CONFIG_FILE_BYTES)
+}
+
+/// [`read_config_file`] with the cap `max_bytes`. Reads at most one byte past
+/// the cap, so an oversized file is rejected without being loaded.
+pub(crate) fn read_config_file_up_to(
+    path: &Path,
+    max_bytes: usize,
+) -> Result<Option<Vec<u8>>, ConfigFileError> {
     let file = match std::fs::File::open(path) {
         Ok(file) => file,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(err) => return Err(ConfigFileError::Io(err)),
     };
     let mut bytes = Vec::new();
-    file.take(MAX_CONFIG_FILE_BYTES as u64 + 1)
+    file.take(max_bytes as u64 + 1)
         .read_to_end(&mut bytes)
         .map_err(ConfigFileError::Io)?;
-    if bytes.len() > MAX_CONFIG_FILE_BYTES {
+    if bytes.len() > max_bytes {
         return Err(ConfigFileError::TooLarge);
     }
     Ok(Some(bytes))

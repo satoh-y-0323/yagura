@@ -35,7 +35,8 @@ use crate::plan_store::{
 };
 use crate::profile;
 use crate::role_prompt::{RolePrompt, ValidPrompt};
-use crate::roles::{RoleChoice, RoleRow, RolesError, RolesTable, is_valid_role_name};
+use crate::role_save::SaveOutcome;
+use crate::roles::{self, RoleChoice, RoleRow, RolesError, RolesTable, is_valid_role_name};
 use crate::store::StoreError;
 use crate::window::task_report::ReportChange;
 use crate::window::{WindowLiveness, WindowRegistry};
@@ -1330,16 +1331,28 @@ pub(super) async fn handle_list_roles(
     }
 }
 
-/// Why a `save_roles` request wrote nothing, or stopped part way.
+/// What a `save_roles` request asks for.
+pub(super) struct SaveRolesRequest {
+    pub(super) roles: Vec<RoleEntry>,
+    pub(super) default_role: Option<String>,
+    pub(super) carry_prompts: Vec<PromptCarry>,
+}
+
+/// Why a `save_roles` request saved nothing.
 enum RolesSaveFailure {
     /// A `carry_prompts` entry breaks its rules.
     BadCarry,
     /// The table before the save cannot be read, so a carry cannot be checked.
     OldTableUnreadable,
-    /// The table was refused or `roles.toml` could not be written.
+    /// The table was refused before anything was touched.
     Table(RolesError),
-    /// A prompt file could not be moved.
-    Places(std::io::Error),
+    /// The save could not start.
+    Io(std::io::Error),
+    /// The save began and was undone; `files_left` is true when some freed
+    /// prompt files could not be put back and are in `roles/removed/`.
+    NotSaved { files_left: bool },
+    /// An earlier save stopped part way and could not be settled.
+    EarlierSaveUnfinished,
 }
 
 /// Whether `carry` is well formed against the table being saved: names pass
@@ -1358,26 +1371,33 @@ fn carry_is_well_formed(carry: &[PromptCarry], new_names: &HashSet<&str>) -> boo
     })
 }
 
-/// Replaces the whole role table, approver-only. Validation runs before the
-/// write, so a rejected table never touches `roles.toml`
-/// ([`crate::roles::save_roles`]'s own contract). The answer is the table
-/// with each row's prompt state read after the write.
+/// Replaces the whole role table, approver-only. Validation runs before
+/// anything moves, so a rejected table never touches `roles.toml` or a prompt
+/// file. The answer is the table with each row's prompt state read after the
+/// save.
 ///
-/// After the table is written, the prompt files under the names the save
-/// touches (the old table, the new table and `carry_prompts`) move to
-/// `roles/removed/` unless a row keeps its name, and each `carry_prompts`
-/// entry's file moves to its new name (see
-/// [`crate::role_prompt::settle_prompt_places`]). A file under any other name
-/// stays. Refusals say nothing of the names.
+/// The prompt files under the names the save touches (the old table, the new
+/// table and `carry_prompts`) move to `roles/removed/` unless a row keeps its
+/// name, the table is written, and each `carry_prompts` entry's file moves to
+/// its new name (see [`crate::role_save`]). A file under any other name stays.
+/// A failure along the way is undone, and the answer then says the table was
+/// not saved. Refusals say nothing of the names.
+///
+/// `write_lock` is held from the first read to the answer, so no other write
+/// to the role files runs in between.
 pub(super) async fn handle_save_roles(
     config: &DaemonConfig,
     permits: &Semaphore,
+    write_lock: &tokio::sync::Mutex<()>,
     outbound: &Arc<Outbound>,
     state: &super::ConnectionState,
-    roles: Vec<RoleEntry>,
-    default_role: Option<String>,
-    carry_prompts: Vec<PromptCarry>,
+    request: SaveRolesRequest,
 ) {
+    let SaveRolesRequest {
+        roles,
+        default_role,
+        carry_prompts,
+    } = request;
     if let Err(refusal) = control::require_approver(state.origin()) {
         outbound.reply(&approver_only_msg(refusal));
         return;
@@ -1396,19 +1416,23 @@ pub(super) async fn handle_save_roles(
         rows: roles.iter().map(from_wire_role).collect(),
         default_role: default_role.clone(),
     };
+    let _writing = write_lock.lock().await;
     let saved = with_role_files(config, permits, move |files| {
+        if !files.settle_saves() {
+            return Err(RolesSaveFailure::EarlierSaveUnfinished);
+        }
         // Read before the write: the rows a carry may name, and the names the
         // old table had.
-        let before = files.roles();
-        let old_names: Option<HashSet<String>> = match &before {
+        let before = files.roles_source();
+        let previous = match &before {
             Ok(old) => {
                 if !carry_prompts
                     .iter()
-                    .all(|c| old.select(RoleChoice::Named(&c.from)).is_some())
+                    .all(|c| old.table.select(RoleChoice::Named(&c.from)).is_some())
                 {
                     return Err(RolesSaveFailure::BadCarry);
                 }
-                Some(old.rows.iter().map(|row| row.name.clone()).collect())
+                Some(old)
             }
             Err(_) if !carry_prompts.is_empty() => {
                 return Err(RolesSaveFailure::OldTableUnreadable);
@@ -1422,16 +1446,19 @@ pub(super) async fn handle_save_roles(
             .into_iter()
             .map(|entry| entry.id)
             .collect();
-        files
-            .save_table(&table, |id| profile_ids.contains(id))
+        let write = roles::prepare_save(&table, |id| profile_ids.contains(id))
             .map_err(RolesSaveFailure::Table)?;
-        // Without the table as it was, which files belonged to a row is not
-        // known, so no file moves.
-        if let Some(old_names) = &old_names {
-            let new_names: HashSet<String> = roles.iter().map(|role| role.name.clone()).collect();
-            files
-                .settle_places(old_names, &new_names, &carry_prompts)
-                .map_err(RolesSaveFailure::Places)?;
+        let new_names: HashSet<String> = roles.iter().map(|role| role.name.clone()).collect();
+        match files
+            .save_table(previous, &write, &new_names, &carry_prompts)
+            .map_err(RolesSaveFailure::Io)?
+        {
+            SaveOutcome::NotSaved { files_left } => {
+                return Err(RolesSaveFailure::NotSaved { files_left });
+            }
+            // A save that could not undo itself leaves the new table in
+            // effect, and the answer says so; the log names the files.
+            SaveOutcome::Saved | SaveOutcome::Stuck => {}
         }
         let listed: Vec<RoleListEntry> = roles
             .into_iter()
@@ -1460,15 +1487,39 @@ pub(super) async fn handle_save_roles(
         Some(Err(RolesSaveFailure::Table(err))) => {
             outbound.reply(&error_msg("invalid_argument", &err.to_string()));
         }
-        Some(Err(RolesSaveFailure::Places(io_err))) => {
-            tracing::warn!(error = %io_err, "role prompt files could not be moved");
+        Some(Err(RolesSaveFailure::Io(io_err))) => {
+            tracing::warn!(error = %io_err, "role table save failed");
             outbound.reply(&internal_msg());
+        }
+        Some(Err(RolesSaveFailure::NotSaved { files_left })) => {
+            outbound.reply(&error_msg("internal", not_saved_message(files_left)));
+        }
+        Some(Err(RolesSaveFailure::EarlierSaveUnfinished)) => {
+            outbound.reply(&earlier_save_unfinished_msg());
         }
         None => {
             tracing::warn!("role table save could not run");
             outbound.reply(&internal_msg());
         }
     }
+}
+
+/// The two fixed answers for a save that was undone; neither names a file.
+fn not_saved_message(files_left: bool) -> &'static str {
+    if files_left {
+        "the role table was not saved; some prompt files could not be put back and are in roles/removed/"
+    } else {
+        "the role table was not saved"
+    }
+}
+
+/// The answer to a write while an earlier save's record is still left; the
+/// daemon log names the files.
+fn earlier_save_unfinished_msg() -> DaemonMessage {
+    error_msg(
+        "internal",
+        "an earlier save of the roles is not finished; the daemon log names the files",
+    )
 }
 
 fn bad_carry_msg() -> DaemonMessage {
@@ -1485,6 +1536,8 @@ enum PromptSave {
     Invalid,
     /// The prompt file could not be written or deleted.
     Io(std::io::Error),
+    /// An earlier save of the roles stopped part way and could not be settled.
+    EarlierSaveUnfinished,
     /// Written or deleted: the row and the prompt read back.
     Saved(RoleRow, RolePrompt),
 }
@@ -1496,6 +1549,7 @@ enum PromptSave {
 pub(super) async fn handle_save_role_prompt(
     config: &DaemonConfig,
     permits: &Semaphore,
+    write_lock: &tokio::sync::Mutex<()>,
     outbound: &Arc<Outbound>,
     state: &super::ConnectionState,
     name: String,
@@ -1514,7 +1568,11 @@ pub(super) async fn handle_save_role_prompt(
         return;
     }
 
+    let _writing = write_lock.lock().await;
     let saved = with_role_files(config, permits, move |files| {
+        if !files.settle_saves() {
+            return PromptSave::EarlierSaveUnfinished;
+        }
         let table = match files.roles() {
             Ok(table) => table,
             Err(err) => return PromptSave::Roles(err),
@@ -1554,6 +1612,9 @@ pub(super) async fn handle_save_role_prompt(
         Some(PromptSave::Io(io_err)) => {
             tracing::warn!(error = %io_err, "role prompt save failed");
             outbound.reply(&internal_msg());
+        }
+        Some(PromptSave::EarlierSaveUnfinished) => {
+            outbound.reply(&earlier_save_unfinished_msg());
         }
         None => {
             tracing::warn!("role prompt save could not run");

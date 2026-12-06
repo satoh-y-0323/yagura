@@ -57,20 +57,62 @@ pub(crate) fn absolute_path(path: &Path) -> std::io::Result<PathBuf> {
     std::path::absolute(path)
 }
 
-/// Atomically replaces `path` with `content`. This is the one place a config
-/// file's path is split into the directory holding it (hardened) and that
-/// directory's parent (the boundary). `path` is resolved with [`absolute_path`]
-/// first, so a relative path never yields an empty parent directory to harden.
+/// Where a config file's directory sits: the directory holding it (hardened)
+/// and that directory's parent (the boundary hardening stops at). This is the
+/// one place a path is split that way; a folder beside the file derives its
+/// own pair with [`ConfigDirs::child`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ConfigDirs {
+    pub(crate) base_dir: PathBuf,
+    pub(crate) leaf_dir: PathBuf,
+}
+
+impl ConfigDirs {
+    /// The directories of the config file at `path`, resolved with
+    /// [`absolute_path`] first so a relative path never yields an empty parent.
+    ///
+    /// # Errors
+    ///
+    /// Any error [`absolute_path`] returns, or `InvalidInput` when `path` has
+    /// no parent directory.
+    pub(crate) fn of_file(path: &Path) -> std::io::Result<Self> {
+        let path = absolute_path(path)?;
+        let leaf_dir = path.parent().ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "config file has no parent",
+            )
+        })?;
+        let base_dir = leaf_dir.parent().unwrap_or(leaf_dir);
+        Ok(Self {
+            base_dir: base_dir.to_path_buf(),
+            leaf_dir: leaf_dir.to_path_buf(),
+        })
+    }
+
+    /// The folder `name` inside the leaf: the boundary stays the same, so
+    /// hardening covers the leaf as well.
+    pub(crate) fn child(&self, name: &str) -> Self {
+        Self {
+            base_dir: self.base_dir.clone(),
+            leaf_dir: self.leaf_dir.join(name),
+        }
+    }
+}
+
+/// Atomically replaces `path` with `content`, hardening the directories
+/// [`ConfigDirs::of_file`] names.
 pub(crate) fn replace_file(kind: &str, path: &Path, content: &str) -> Result<(), RewriteError> {
     let path = absolute_path(path).map_err(RewriteError::Io)?;
-    let leaf_dir = path.parent().ok_or(RewriteError::RewriteFailed)?;
-    let base_dir = leaf_dir.parent().unwrap_or(leaf_dir);
+    let dirs = ConfigDirs::of_file(&path).map_err(RewriteError::Io)?;
     let file_name = path
         .file_name()
         .and_then(|name| name.to_str())
         .ok_or(RewriteError::RewriteFailed)?;
-    yagura_os::replace_config_file(base_dir, leaf_dir, file_name, content).map_err(|err| {
-        tracing::warn!("failed to replace {kind} file {}: {err}", path.display());
-        RewriteError::Io(err)
-    })
+    yagura_os::replace_config_file(&dirs.base_dir, &dirs.leaf_dir, file_name, content).map_err(
+        |err| {
+            tracing::warn!("failed to replace {kind} file {}: {err}", path.display());
+            RewriteError::Io(err)
+        },
+    )
 }

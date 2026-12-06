@@ -425,9 +425,9 @@ describe('rolePromptUnreadableLine: why a prompt file could not be read, by kind
   ];
   const tester = sanitizeForDisplay('tester');
 
-  it('says a file over the limit cannot be read and that saving replaces it', () => {
+  it('says a file over the limit cannot be read and that saving moves it aside', () => {
     expect(rolePromptUnreadableLine(tester, 'too_large')).toBe(
-      'roles/tester.md is larger than 16,384 bytes, so windows with this role get no prompt. Saving here replaces the file.'
+      'roles/tester.md is larger than 16,384 bytes, so windows with this role get no prompt. Saving here moves it to roles/removed/ first.'
     );
   });
 
@@ -436,7 +436,7 @@ describe('rolePromptUnreadableLine: why a prompt file could not be read, by kind
 
     expect(line).toContain('roles/tester.md');
     expect(line).toContain('windows with this role get no prompt');
-    expect(line).toContain('Saving here replaces the file.');
+    expect(line).toContain('Saving here moves it to roles/removed/ first.');
   });
 
   it('gives each kind a sentence of its own', () => {

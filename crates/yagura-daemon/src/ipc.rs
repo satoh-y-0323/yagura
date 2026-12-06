@@ -1132,6 +1132,10 @@ pub struct IpcServer {
     /// so none runs on a request's own async task, sized the same way
     /// `WindowRegistry`'s own `workspace_walks` is.
     role_and_profile_reads: Semaphore,
+    /// Held by every request that writes the role files (`save_roles`,
+    /// `save_role_prompt`) from its first read to its answer, so two saves
+    /// never move the same prompt places at once. Reads do not take it.
+    role_files_write: tokio::sync::Mutex<()>,
     /// Admits reads of a window's terminal model (`read_output` and the
     /// status summary), each on a blocking thread, sized like
     /// `role_and_profile_reads`.
@@ -1258,6 +1262,7 @@ impl IpcServer {
             chat,
             ledger,
             role_and_profile_reads,
+            role_files_write: tokio::sync::Mutex::new(()),
             window_text_reads,
             model_choices_listing,
             mcp_registration_row_reads,
@@ -1333,6 +1338,20 @@ impl IpcServer {
         self
     }
 
+    /// Settles the save of the role table a stopped daemon left behind, if
+    /// there is one (see `role_save::converge`). What it cannot settle stays
+    /// on disk and makes the role-writing requests refuse until it can.
+    async fn settle_role_saves(&self) {
+        if self.config.roles_path.is_none() {
+            return;
+        }
+        let _writing = self.role_files_write.lock().await;
+        role_files::with_role_files(&self.config, &self.role_and_profile_reads, |files| {
+            files.settle_saves()
+        })
+        .await;
+    }
+
     /// Claims the endpoint and runs the accept loop on it. Each accepted
     /// connection is handled on its own spawned task. Returns `Ok(())` once a
     /// `shutdown` message has been processed on any connection.
@@ -1400,6 +1419,10 @@ impl IpcServer {
             Arc::clone(&self.broker),
             self.shutdown_rx.clone(),
         );
+        // Before the first request: a save the last daemon left half done is
+        // settled here, so no request sees its files in between. Placed in the
+        // accept path (not in `main`) so every way of serving reaches it.
+        self.settle_role_saves().await;
         if let Some(accepting) = &self.accepting {
             accepting.send_replace(true);
         }
@@ -2259,6 +2282,7 @@ impl IpcServer {
                 plan::handle_save_role_prompt(
                     &self.config,
                     &self.role_and_profile_reads,
+                    &self.role_files_write,
                     outbound,
                     state,
                     name,
@@ -2275,11 +2299,14 @@ impl IpcServer {
                 plan::handle_save_roles(
                     &self.config,
                     &self.role_and_profile_reads,
+                    &self.role_files_write,
                     outbound,
                     state,
-                    roles,
-                    default_role,
-                    carry_prompts,
+                    plan::SaveRolesRequest {
+                        roles,
+                        default_role,
+                        carry_prompts,
+                    },
                 )
                 .await;
                 FrameOutcome::Continue

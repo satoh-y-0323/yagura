@@ -1813,6 +1813,7 @@
       failures = saved.failures;
     } catch (error) {
       reportOperationFailure(settings.rolesSection, error);
+      await rereadRolesQuietly();
       return;
     } finally {
       isSavingRoles = false;
@@ -1846,6 +1847,17 @@
       settleRolesDraft();
     } catch (error) {
       reportOperationFailure(nav.plans, error);
+    }
+  }
+
+  // After a failed save the stored table may differ from the rows on screen; re-read it
+  // without a second notification for the same failure.
+  async function rereadRolesQuietly(): Promise<void> {
+    try {
+      ({ roles, default_role: defaultRole } = await invokeListRoles());
+      settleRolesDraft();
+    } catch (error) {
+      console.error('re-reading the role table after a failed save failed', error);
     }
   }
 

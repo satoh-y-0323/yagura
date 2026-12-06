@@ -1023,15 +1023,15 @@ export const messagesEn = {
     /** Why a prompt file could not be read, by kind; every line names the file and what saving does. */
     rolePromptUnreadable: {
       io: (name: DisplayLine): string =>
-        `roles/${name}.md could not be opened or read, so windows with this role get no prompt. Saving here replaces the file.`,
+        `roles/${name}.md could not be opened or read, so windows with this role get no prompt. Saving here moves it to roles/removed/ first.`,
       too_large: (name: DisplayLine, limit: number): string =>
-        `roles/${name}.md is larger than ${COUNT.format(limit)} bytes, so windows with this role get no prompt. Saving here replaces the file.`,
+        `roles/${name}.md is larger than ${COUNT.format(limit)} bytes, so windows with this role get no prompt. Saving here moves it to roles/removed/ first.`,
       not_utf8: (name: DisplayLine): string =>
-        `roles/${name}.md is not UTF-8 text, so windows with this role get no prompt. Saving here replaces the file.`,
+        `roles/${name}.md is not UTF-8 text, so windows with this role get no prompt. Saving here moves it to roles/removed/ first.`,
       empty: (name: DisplayLine): string =>
-        `roles/${name}.md has no text in it, so windows with this role get no prompt. Saving here replaces the file.`,
+        `roles/${name}.md has no text in it, so windows with this role get no prompt. Saving here moves it to roles/removed/ first.`,
       forbidden_char: (name: DisplayLine): string =>
-        `roles/${name}.md has a character a prompt can't hold, so windows with this role get no prompt. Saving here replaces the file.`,
+        `roles/${name}.md has a character a prompt can't hold, so windows with this role get no prompt. Saving here moves it to roles/removed/ first.`,
     },
     /** Shown where Save is, while a prompt is over the limit. */
     rolePromptTooLarge: (limit: number): string =>

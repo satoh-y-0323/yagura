@@ -8,13 +8,15 @@
 
 use std::collections::HashSet;
 use std::path::Path;
+use std::time::SystemTime;
 
 use tokio::sync::Semaphore;
 
 use crate::config::DaemonConfig;
 use crate::profile::{self, ProfileListing};
-use crate::role_prompt::{self, RolePrompt, ValidPrompt};
-use crate::roles::{self, RolesError, RolesTable};
+use crate::role_prompt::{self, PromptPlaces, RolePrompt, ValidPrompt};
+use crate::role_save::{self, Convergence, DiskOps, MovePlan, SaveOutcome};
+use crate::roles::{self, RolesError, RolesSource, RolesTable, TableWrite};
 use yagura_protocol::PromptCarry;
 
 /// Runs `f` with access to the role files on the blocking pool, admitted by
@@ -75,14 +77,85 @@ impl RoleFiles {
         }
     }
 
-    /// Writes `table` as `roles.toml`.
+    /// The role table with the text it was read from, so a save can put the
+    /// file back exactly as it was; empty when the daemon has no `roles.toml`
+    /// path.
+    pub(super) fn roles_source(&self) -> Result<RolesSource, RolesError> {
+        match self.roles_path() {
+            Some(path) => roles::read_roles_source(path),
+            None => Ok(RolesSource {
+                table: RolesTable {
+                    rows: Vec::new(),
+                    default_role: None,
+                },
+                text: None,
+            }),
+        }
+    }
+
+    /// Finishes or undoes a save that stopped part way, if a record says one
+    /// did; see [`role_save::converge`]. False while a record is still left,
+    /// which a new save must not be started over.
+    ///
+    /// Folders that cannot be resolved count as settled: the save itself
+    /// resolves them next and answers with its own error.
+    pub(super) fn settle_saves(&self) -> bool {
+        let Some(path) = self.roles_path() else {
+            return true;
+        };
+        let (Ok(places), Ok(ops)) = (PromptPlaces::of_table(path), DiskOps::new(path)) else {
+            return true;
+        };
+        role_save::converge(&ops, &places) == Convergence::Settled
+    }
+
+    /// Saves `write` as `roles.toml` and moves the prompt files the save
+    /// touches: the places the old and new tables and `carry` name are freed
+    /// into `roles/removed/`, and each carried file goes to its new name; see
+    /// [`role_save`].
+    ///
+    /// `previous` is the table as it was; without it (it could not be read)
+    /// no file is moved, since which files belonged to a row is not known.
     pub(super) fn save_table(
         &self,
-        table: &RolesTable,
-        profile_exists: impl Fn(&str) -> bool,
-    ) -> Result<(), RolesError> {
-        let path = self.roles_path().ok_or_else(no_roles_path)?;
-        roles::save_roles(path, table, profile_exists)
+        previous: Option<&RolesSource>,
+        write: &TableWrite,
+        new_names: &HashSet<String>,
+        carry: &[PromptCarry],
+    ) -> std::io::Result<SaveOutcome> {
+        let path = self.roles_path().ok_or_else(no_roles_path_io)?;
+        let places = PromptPlaces::of_table(path)?;
+        let ops = DiskOps::new(path)?;
+        let Some(previous) = previous else {
+            return Ok(role_save::execute(
+                &ops,
+                &places,
+                &MovePlan::default(),
+                None,
+                write,
+            ));
+        };
+        let old_names: HashSet<String> = previous
+            .table
+            .rows
+            .iter()
+            .map(|row| row.name.clone())
+            .collect();
+        let plan = match MovePlan::resolve(&places, &old_names, new_names, carry, SystemTime::now())
+        {
+            Ok(plan) => plan,
+            Err(err) => {
+                tracing::warn!(error = %err, "the prompt files a save touches could not be inspected");
+                return Ok(SaveOutcome::NotSaved { files_left: false });
+            }
+        };
+        Ok(role_save::execute(
+            &ops,
+            &places,
+            &plan,
+            previous.text.as_deref(),
+            write,
+        ))
     }
 
     /// Writes the prompt of role `name`, which must be a valid role name.
@@ -97,19 +170,6 @@ impl RoleFiles {
         role_prompt::remove_prompt(path, name)
     }
 
-    /// Frees the prompt places a save touches (into `roles/removed/`) and
-    /// moves each carried prompt to its new name; see
-    /// [`role_prompt::settle_prompt_places`].
-    pub(super) fn settle_places(
-        &self,
-        before: &HashSet<String>,
-        after: &HashSet<String>,
-        carry: &[PromptCarry],
-    ) -> std::io::Result<()> {
-        let path = self.roles_path().ok_or_else(no_roles_path_io)?;
-        role_prompt::settle_prompt_places(path, before, after, carry)
-    }
-
     fn roles_path(&self) -> Option<&Path> {
         self.config.roles_path.as_deref()
     }
@@ -117,8 +177,4 @@ impl RoleFiles {
 
 fn no_roles_path_io() -> std::io::Error {
     std::io::Error::other("no roles file is resolved")
-}
-
-fn no_roles_path() -> RolesError {
-    RolesError::Io(no_roles_path_io())
 }

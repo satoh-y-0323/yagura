@@ -13,6 +13,7 @@ use crate::common;
 use crate::common::bins::{self, ready_child_profile_source};
 use crate::common::open_request::OpenRequest;
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -877,6 +878,12 @@ async fn save_role_prompt_is_unsupported_when_no_roles_file_is_resolved() {
 async fn save_role_prompt_writes_the_normalized_text_where_get_role_reads_it_and_none_deletes_it() {
     let f = start("role-prompt-save-write", &roles_toml(&["tester"], None)).await;
     let mut approver = approver_connection(&f.harness).await;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&f.dir, std::fs::Permissions::from_mode(0o755))
+            .expect("loosen the roles.toml directory");
+    }
 
     let reply = save_role_prompt(
         &mut approver,
@@ -896,6 +903,22 @@ async fn save_role_prompt_writes_the_normalized_text_where_get_role_reads_it_and
         b"line one\nline two\nline three",
         "the file holds the normalized text, in roles/<name>.md beside roles.toml"
     );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        for place in [f.dir.clone(), f.dir.join("roles")] {
+            let mode = std::fs::metadata(&place)
+                .expect("place")
+                .permissions()
+                .mode();
+            assert_eq!(
+                mode & 0o777,
+                0o700,
+                "{} is owner-only after a prompt is written",
+                place.display()
+            );
+        }
+    }
     let (_, read_back) = expect_detail(get_role(&mut approver, Some("tester")).await);
     assert_eq!(read_back, prompt);
 
@@ -916,6 +939,27 @@ async fn save_role_prompt_writes_the_normalized_text_where_get_role_reads_it_and
         prompt,
         json!({ "state": "absent" }),
         "deleting a prompt that is not there is not an error"
+    );
+
+    // A file Settings could not read is moved aside, never replaced; a name
+    // that only starts like this row's is not this row's.
+    std::fs::create_dir_all(removed_dir(&f)).expect("removed dir");
+    std::fs::write(
+        removed_dir(&f).join("tester-extra-20240101-000000.md"),
+        b"another row's file",
+    )
+    .expect("decoy");
+    let unreadable: &[u8] = &[0xFF, 0xFE, b'x'];
+    f.write_prompt("tester", unreadable);
+    let (_, prompt) =
+        expect_detail(save_role_prompt(&mut approver, "tester", Some("fresh text")).await);
+    assert_eq!(prompt, json!({ "state": "present", "text": "fresh text" }));
+    let moved = moved_away(&f, "tester");
+    assert_eq!(moved.len(), 1, "the unreadable file is in removed/ once");
+    assert_eq!(std::fs::read(&moved[0]).expect("moved file"), unreadable);
+    assert_eq!(
+        std::fs::read(f.prompt_path("tester")).expect("the prompt file must exist"),
+        b"fresh text"
     );
 }
 
@@ -1254,14 +1298,68 @@ fn removed_names(f: &Fixture) -> Vec<String> {
     names
 }
 
-/// The entries of `roles/removed/` that were moved out of `name`'s place:
-/// named from `name` and ending in `.md`.
+/// Whether `entry` is exactly `<name>-<8 digits>-<6 digits>[-<digits>].md`, the
+/// shape of a file moved out of `name`'s place into `roles/removed/`.
+fn is_moved_away_name(entry: &str, name: &str) -> bool {
+    let Some(rest) = entry
+        .strip_prefix(name)
+        .and_then(|rest| rest.strip_prefix('-'))
+        .and_then(|rest| rest.strip_suffix(".md"))
+    else {
+        return false;
+    };
+    let digits = |part: &str, len: Option<usize>| {
+        !part.is_empty()
+            && part.bytes().all(|b| b.is_ascii_digit())
+            && len.is_none_or(|len| part.len() == len)
+    };
+    let parts: Vec<&str> = rest.split('-').collect();
+    match parts.as_slice() {
+        [date, time] => digits(date, Some(8)) && digits(time, Some(6)),
+        [date, time, n] => digits(date, Some(8)) && digits(time, Some(6)) && digits(n, None),
+        _ => false,
+    }
+}
+
+/// The entries of `roles/removed/` that were moved out of `name`'s place.
 fn moved_away(f: &Fixture, name: &str) -> Vec<PathBuf> {
     removed_names(f)
         .into_iter()
-        .filter(|n| n.starts_with(&format!("{name}-")) && n.ends_with(".md"))
+        .filter(|n| is_moved_away_name(n, name))
         .map(|n| removed_dir(f).join(n))
         .collect()
+}
+
+/// The regular files that make up the role table: `roles.toml` and everything
+/// under `roles/` (prompts, `removed/`, a save's record), by relative path and
+/// bytes. Empty directories and permissions are not compared.
+fn roles_files(f: &Fixture) -> BTreeMap<String, Vec<u8>> {
+    fn walk(dir: &Path, prefix: &str, out: &mut BTreeMap<String, Vec<u8>>) {
+        let Ok(read) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in read {
+            let entry = entry.expect("entry");
+            let key = format!("{prefix}/{}", entry.file_name().to_string_lossy());
+            if entry.file_type().expect("file type").is_dir() {
+                walk(&entry.path(), &key, out);
+            } else {
+                out.insert(key, std::fs::read(entry.path()).expect("read a roles file"));
+            }
+        }
+    }
+    let mut files = BTreeMap::new();
+    if let Ok(bytes) = std::fs::read(f.roles_path()) {
+        files.insert("roles.toml".to_string(), bytes);
+    }
+    let roles = f.dir.join("roles");
+    match std::fs::read(&roles) {
+        Ok(bytes) => {
+            files.insert("roles".to_string(), bytes);
+        }
+        Err(_) => walk(&roles, "roles", &mut files),
+    }
+    files
 }
 
 fn row_state(rows: &[Value], name: &str) -> Value {
@@ -1558,7 +1656,7 @@ async fn save_roles_refuses_a_bad_carry_or_caller_before_writing_anything() {
 }
 
 #[tokio::test]
-async fn save_roles_that_cannot_move_a_file_loses_none() {
+async fn save_roles_that_cannot_move_a_file_changes_nothing_and_goes_through_when_retried() {
     let f = start(
         "role-prompt-sweep-fail",
         &roles_toml(&["alpha", "beta"], None),
@@ -1569,28 +1667,469 @@ async fn save_roles_that_cannot_move_a_file_loses_none() {
     f.write_prompt("beta", b"beta body");
     // A regular file where removed/ must be a directory.
     std::fs::write(removed_dir(&f), b"block").expect("a file in the place of removed/");
+    let before = roles_files(&f);
 
     expect_error(save_roles(&mut approver, &["alpha"], &[]).await, "internal");
-    assert_eq!(
-        std::fs::read(f.prompt_path("beta")).expect("beta kept"),
-        b"beta body"
-    );
-    assert_eq!(
-        std::fs::read(f.prompt_path("alpha")).expect("alpha kept"),
-        b"alpha body"
-    );
+    assert_eq!(roles_files(&f), before, "a refused save changes no file");
 
+    let rename_all = ["gamma"];
+    let carry = [("alpha", "gamma")];
     expect_error(
-        save_roles(&mut approver, &["gamma"], &[("alpha", "gamma")]).await,
+        save_roles(&mut approver, &rename_all, &carry).await,
         "internal",
     );
+    assert_eq!(roles_files(&f), before, "a refused save changes no file");
+
+    std::fs::remove_file(removed_dir(&f)).expect("remove the obstacle");
+    expect_rows(save_roles(&mut approver, &rename_all, &carry).await);
     assert_eq!(
-        std::fs::read(f.prompt_path("alpha")).expect("alpha kept"),
+        std::fs::read(f.prompt_path("gamma")).expect("gamma holds alpha's text"),
         b"alpha body"
     );
-    assert!(!f.prompt_path("gamma").exists());
-    assert_eq!(
-        std::fs::read(removed_dir(&f)).expect("block kept"),
-        b"block"
+    assert!(!f.prompt_path("alpha").exists());
+    assert!(!f.prompt_path("beta").exists());
+    let moved = moved_away(&f, "beta");
+    assert_eq!(moved.len(), 1, "beta's file is in removed/ exactly once");
+    assert_eq!(std::fs::read(&moved[0]).expect("moved file"), b"beta body");
+    assert!(
+        !f.dir.join("roles").join(".save-in-progress.json").exists(),
+        "no save record is left behind"
     );
+}
+
+// --- a save that stopped part-way is finished or undone, never half left ----
+
+const STAMP: &str = "20261206-225110";
+const RECORD_KEY: &str = "roles/.save-in-progress.json";
+
+fn leaf(name: &str) -> String {
+    format!("{name}-{STAMP}.md")
+}
+
+/// A save record in its documented form; `aside` names get their `removed/`
+/// name from [`leaf`].
+fn record(stage: &str, old: &str, new: &str, aside: &[&str], carry: &[(&str, &str)]) -> Value {
+    json!({
+        "version": 1,
+        "stage": stage,
+        "stamp": STAMP,
+        "old_roles": old,
+        "new_roles": new,
+        "aside": aside.iter().map(|n| json!({"name": n, "leaf": leaf(n)})).collect::<Vec<_>>(),
+        "carry": carry.iter().map(|(f, t)| json!({"from": f, "to": t})).collect::<Vec<_>>(),
+    })
+}
+
+enum When {
+    /// The record is on disk before the daemon starts.
+    Start,
+    /// The record appears after start-up; the first role-writing request (a
+    /// `save_roles` of these names) must settle it.
+    Writer(Vec<&'static str>),
+}
+
+struct Recovery {
+    scene: &'static str,
+    roles: String,
+    record: Value,
+    when: When,
+    /// Files placed under the config root before the settling (relative path, text).
+    placed: Vec<(String, String)>,
+    /// Files that must be there afterwards (relative path, text); nothing else
+    /// under `roles/` besides the record may be.
+    expect: Vec<(String, String)>,
+    /// Paths that must not exist afterwards.
+    never: Vec<&'static str>,
+    /// Whether the record must be gone (false where the design leaves a
+    /// record that cannot be read unspecified).
+    record_gone: bool,
+}
+
+fn pairs(files: &[(&str, &str)]) -> Vec<(String, String)> {
+    files
+        .iter()
+        .map(|(p, t)| (p.to_string(), t.to_string()))
+        .collect()
+}
+
+fn recovery(
+    scene: &'static str,
+    roles: &str,
+    record: Value,
+    placed: &[(&str, &str)],
+    expect: &[(&str, &str)],
+) -> Recovery {
+    Recovery {
+        scene,
+        roles: roles.to_string(),
+        record,
+        when: When::Start,
+        placed: pairs(placed),
+        expect: pairs(expect),
+        never: Vec::new(),
+        record_gone: true,
+    }
+}
+
+fn place(dir: &Path, rel: &str, content: &[u8]) {
+    let path = dir.join(rel);
+    std::fs::create_dir_all(path.parent().expect("a placed path has a parent"))
+        .expect("create the parent of a placed file");
+    std::fs::write(path, content).expect("place a file");
+}
+
+/// Runs one scene and returns what did not hold (empty when it all held).
+async fn settle(s: &Recovery) -> Vec<String> {
+    let mut problems = Vec::new();
+    let record_bytes = serde_json::to_vec(&s.record).expect("a record serializes");
+    let at_start = matches!(s.when, When::Start);
+    let placed = s.placed.clone();
+    let record_for_start = record_bytes.clone();
+    let f = start_with(&format!("role-recover-{}", s.scene), &s.roles, move |c| {
+        let dir = c
+            .roles_path
+            .as_ref()
+            .and_then(|p| p.parent())
+            .expect("a roles path has a parent")
+            .to_path_buf();
+        for (rel, text) in &placed {
+            place(&dir, rel, text.as_bytes());
+        }
+        if at_start {
+            place(&dir, RECORD_KEY, &record_for_start);
+        }
+    })
+    .await;
+    let mut approver = approver_connection(&f.harness).await;
+    match &s.when {
+        When::Start => {
+            // The first answer after the daemon takes requests is the sync point.
+            let first = request(&mut approver, &ClientMessage::ListRoles).await;
+            if !matches!(first, DaemonMessage::RoleList { .. }) {
+                problems.push(format!("list_roles did not answer role_list: {first:?}"));
+            }
+        }
+        When::Writer(names) => {
+            place(&f.dir, RECORD_KEY, &record_bytes);
+            let answer = save_roles(&mut approver, names, &[]).await;
+            if !matches!(answer, DaemonMessage::RoleList { .. }) {
+                problems.push(format!("the first writer was refused: {answer:?}"));
+            }
+        }
+    }
+    let mut actual = roles_files(&f);
+    if actual.remove(RECORD_KEY).is_some() && s.record_gone {
+        problems.push("the record is still there".to_string());
+    }
+    if !at_start {
+        actual.remove("roles.toml");
+    }
+    let mut want: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    for (rel, text) in &s.expect {
+        if rel == "roles.toml" || rel.starts_with("roles/") {
+            if at_start || rel != "roles.toml" {
+                want.insert(rel.clone(), text.as_bytes().to_vec());
+            }
+        } else {
+            match std::fs::read(f.dir.join(rel)) {
+                Ok(bytes) if bytes == text.as_bytes() => {}
+                other => problems.push(format!("{rel} should be unchanged, found {other:?}")),
+            }
+        }
+    }
+    let show = |m: &BTreeMap<String, Vec<u8>>| -> BTreeMap<String, String> {
+        m.iter()
+            .map(|(k, v)| {
+                (
+                    k.clone(),
+                    String::from_utf8_lossy(v).chars().take(60).collect(),
+                )
+            })
+            .collect()
+    };
+    if actual != want {
+        problems.push(format!(
+            "files differ: want {:?}, found {:?}",
+            show(&want),
+            show(&actual)
+        ));
+    }
+    for rel in &s.never {
+        if f.dir.join(rel).exists() {
+            problems.push(format!("{rel} must not exist"));
+        }
+    }
+    problems
+        .into_iter()
+        .map(|p| format!("[{}] {p}", s.scene))
+        .collect()
+}
+
+async fn settle_all(scenes: Vec<Recovery>) {
+    let mut problems = Vec::new();
+    for s in &scenes {
+        problems.extend(settle(s).await);
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+#[tokio::test]
+async fn a_start_up_finishes_or_undoes_a_save_that_stopped_part_way_and_refuses_a_record_it_cannot_trust()
+ {
+    let old = roles_toml(&["alpha"], None);
+    let new = roles_toml(&["gamma"], None);
+    let same = roles_toml(&["alpha", "beta"], None);
+    let rename = |stage: &str| record(stage, &old, &new, &["alpha"], &[("alpha", "gamma")]);
+    let swap = |stage: &str| {
+        record(
+            stage,
+            &same,
+            &same,
+            &["alpha", "beta"],
+            &[("alpha", "beta"), ("beta", "alpha")],
+        )
+    };
+    let la = format!("roles/removed/{}", leaf("alpha"));
+    let lb = format!("roles/removed/{}", leaf("beta"));
+    let a_b = [
+        ("roles.toml", same.as_str()),
+        ("roles/alpha.md", "a body"),
+        ("roles/beta.md", "b body"),
+    ];
+    let mut scenes = vec![
+        // Undone: the table is old, the original file went aside.
+        recovery(
+            "pending-rename",
+            &old,
+            rename("pending"),
+            &[(&la, "alpha body")],
+            &[("roles.toml", &old), ("roles/alpha.md", "alpha body")],
+        ),
+        // Undone: the table was already written when it stopped.
+        recovery(
+            "pending-after-the-table",
+            &new,
+            rename("pending"),
+            &[(&la, "alpha body")],
+            &[("roles.toml", &old), ("roles/alpha.md", "alpha body")],
+        ),
+        // Undone: the carry had already put the file under the new name.
+        recovery(
+            "rolling-back-after-the-carry",
+            &new,
+            rename("rolling_back"),
+            &[("roles/gamma.md", "alpha body")],
+            &[("roles.toml", &old), ("roles/alpha.md", "alpha body")],
+        ),
+        // Finished: the carry never started.
+        recovery(
+            "committed-carry-not-started",
+            &new,
+            rename("committed"),
+            &[(&la, "alpha body")],
+            &[("roles.toml", &new), ("roles/gamma.md", "alpha body")],
+        ),
+        // Finished before: only the last record removal failed.
+        recovery(
+            "committed-carry-all-done",
+            &new,
+            rename("committed"),
+            &[("roles/gamma.md", "alpha body")],
+            &[("roles.toml", &new), ("roles/gamma.md", "alpha body")],
+        ),
+        // A swap of two names in a table whose bytes do not change: every point
+        // the first stage can stop at goes back to the original layout.
+        recovery(
+            "swap-pending-nothing-moved",
+            &same,
+            swap("pending"),
+            &[("roles/alpha.md", "a body"), ("roles/beta.md", "b body")],
+            &a_b,
+        ),
+        recovery(
+            "swap-pending-alpha-aside",
+            &same,
+            swap("pending"),
+            &[(&la, "a body"), ("roles/beta.md", "b body")],
+            &a_b,
+        ),
+        recovery(
+            "swap-pending-beta-aside",
+            &same,
+            swap("pending"),
+            &[("roles/alpha.md", "a body"), (&lb, "b body")],
+            &a_b,
+        ),
+        recovery(
+            "swap-pending-both-aside",
+            &same,
+            swap("pending"),
+            &[(&la, "a body"), (&lb, "b body")],
+            &a_b,
+        ),
+        recovery(
+            "swap-rolling-back-one-carried",
+            &same,
+            swap("rolling_back"),
+            &[("roles/beta.md", "a body"), (&lb, "b body")],
+            &a_b,
+        ),
+        // The same bytes, but committed: forward, not back.
+        recovery(
+            "swap-committed-both-aside",
+            &same,
+            swap("committed"),
+            &[(&la, "a body"), (&lb, "b body")],
+            &[
+                ("roles.toml", &same),
+                ("roles/alpha.md", "b body"),
+                ("roles/beta.md", "a body"),
+            ],
+        ),
+        recovery(
+            "swap-committed-one-carried",
+            &same,
+            swap("committed"),
+            &[("roles/beta.md", "a body"), (&lb, "b body")],
+            &[
+                ("roles.toml", &same),
+                ("roles/alpha.md", "b body"),
+                ("roles/beta.md", "a body"),
+            ],
+        ),
+        // Someone wrote roles.toml while the daemon was down: move nothing.
+        recovery(
+            "table-is-neither-old-nor-new",
+            &roles_toml(&["zeta"], None),
+            rename("pending"),
+            &[(&la, "alpha body")],
+            &[
+                ("roles.toml", &roles_toml(&["zeta"], None)),
+                (&la, "alpha body"),
+            ],
+        ),
+    ];
+
+    // A record whose names break the rules is not used: nothing moves, the
+    // table is not rewritten, the record is dropped.
+    let bad = |scene: &'static str, rec: Value, placed: &[(&str, &str)]| {
+        let mut expect: Vec<(&str, &str)> = vec![("roles.toml", &new)];
+        expect.extend_from_slice(placed);
+        recovery(scene, &new, rec, placed, &expect)
+    };
+    let pending_with = |aside: Value, carry: Value| {
+        json!({"version": 1, "stage": "pending", "stamp": STAMP, "old_roles": old,
+               "new_roles": new, "aside": aside, "carry": carry})
+    };
+    scenes.push(bad(
+        "bad-name-a-device-name",
+        pending_with(json!([{"name": "nul", "leaf": leaf("nul")}]), json!([])),
+        &[(&format!("roles/removed/{}", leaf("nul")), "x")],
+    ));
+    scenes.push(bad(
+        "bad-name-empty",
+        pending_with(
+            json!([{"name": "", "leaf": format!("-{STAMP}.md")}]),
+            json!([]),
+        ),
+        &[(&format!("roles/removed/-{STAMP}.md"), "x")],
+    ));
+    let mut escape = bad(
+        "bad-name-leaves-the-directory",
+        pending_with(
+            json!([{"name": "../escape", "leaf": leaf("escape")}]),
+            json!([]),
+        ),
+        &[(&format!("roles/removed/{}", leaf("escape")), "x")],
+    );
+    escape.never = vec!["escape.md"];
+    scenes.push(escape);
+    let mut leaf_out = bad(
+        "bad-leaf-leaves-the-directory",
+        pending_with(
+            json!([{"name": "alpha", "leaf": "../../planted.md"}]),
+            json!([]),
+        ),
+        &[("planted.md", "planted")],
+    );
+    leaf_out.never = vec!["roles/alpha.md"];
+    scenes.push(leaf_out);
+    scenes.push(bad(
+        "bad-leaf-has-no-stamp",
+        pending_with(json!([{"name": "alpha", "leaf": "alpha.md"}]), json!([])),
+        &[("roles/removed/alpha.md", "x")],
+    ));
+    let mut carry_out = bad(
+        "bad-carry-target-leaves-the-directory",
+        json!({"version": 1, "stage": "committed", "stamp": STAMP, "old_roles": old,
+               "new_roles": new, "aside": [{"name": "alpha", "leaf": leaf("alpha")}],
+               "carry": [{"from": "alpha", "to": "../escape2"}]}),
+        &[(&la, "alpha body")],
+    );
+    carry_out.never = vec!["escape2.md"];
+    scenes.push(carry_out);
+
+    // A record over the size limit is not used; the files stay as they are.
+    let mut huge_table = record("pending", &old, &new, &["alpha"], &[("alpha", "gamma")]);
+    huge_table["old_roles"] = json!(format!("#{}\n", "x".repeat(1024 * 1024)));
+    let oversize = bad("oversize-table", huge_table, &[(&la, "alpha body")]);
+    scenes.push(oversize);
+    let many: Vec<Value> = (0..3000)
+        .map(|i| json!({"name": format!("n{i}"), "leaf": leaf(&format!("n{i}"))}))
+        .collect();
+    let oversize_names = bad(
+        "oversize-names",
+        pending_with(Value::Array(many), json!([])),
+        &[(&la, "alpha body")],
+    );
+    scenes.push(oversize_names);
+
+    settle_all(scenes).await;
+}
+
+#[tokio::test]
+async fn the_first_role_writing_request_settles_a_save_that_stopped_part_way_before_it_writes() {
+    let old = roles_toml(&["alpha"], None);
+    let new = roles_toml(&["gamma"], None);
+    let la = format!("roles/removed/{}", leaf("alpha"));
+    let rename = |stage: &str| record(stage, &old, &new, &["alpha"], &[("alpha", "gamma")]);
+    let writer = |scene: &'static str,
+                  roles: &str,
+                  rec: Value,
+                  placed: &[(&str, &str)],
+                  expect: &[(&str, &str)],
+                  name: &'static str| {
+        let mut r = recovery(scene, roles, rec, placed, expect);
+        r.when = When::Writer(vec![name]);
+        r
+    };
+    settle_all(vec![
+        // Only the record was left: a save of the same table is not an error and
+        // moves nothing.
+        writer(
+            "writer-committed-carry-all-done",
+            &new,
+            rename("committed"),
+            &[("roles/gamma.md", "alpha body")],
+            &[("roles/gamma.md", "alpha body")],
+            "gamma",
+        ),
+        writer(
+            "writer-committed-carry-not-started",
+            &new,
+            rename("committed"),
+            &[(&la, "alpha body")],
+            &[("roles/gamma.md", "alpha body")],
+            "gamma",
+        ),
+        writer(
+            "writer-pending",
+            &old,
+            rename("pending"),
+            &[(&la, "alpha body")],
+            &[("roles/alpha.md", "alpha body")],
+            "alpha",
+        ),
+    ])
+    .await;
 }

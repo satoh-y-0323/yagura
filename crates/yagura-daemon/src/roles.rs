@@ -2,9 +2,9 @@
 //! into a [`crate::plan::Assignment`] a caller resolves a task's role name
 //! against.
 //!
-//! `read_roles` and `save_roles` share the same row-shape rules (schema,
+//! `read_roles` and `prepare_save` (and `save_roles`, which writes what it prepares) share the same row-shape rules (schema,
 //! token shape, duplicate names, launch-option-value shape, the
-//! [`MAX_ROLE_ROWS`] limit); only `save_roles` also checks that `profile`
+//! [`MAX_ROLE_ROWS`] limit); only `prepare_save` also checks that `profile`
 //! names a profile that actually exists, since a reader must not go down
 //! because one row references a profile that was since removed.
 
@@ -25,7 +25,7 @@ pub const MAX_ROLE_ROWS: usize = 64;
 /// Largest `roles.toml` [`read_roles`] reads, in bytes.
 pub const MAX_ROLES_FILE_BYTES: usize = crate::config_file::MAX_CONFIG_FILE_BYTES;
 
-/// Schema version [`read_roles`] / [`save_roles`] accept.
+/// Schema version [`read_roles`] / [`prepare_save`] accept.
 const SUPPORTED_SCHEMA: u32 = 1;
 
 /// One `[[role]]` row: a role name mapped to a launch profile and,
@@ -124,7 +124,7 @@ fn assignment_of(row: &RoleRow) -> Assignment {
     }
 }
 
-/// Why [`read_roles`] or [`save_roles`] rejected a `roles.toml` document.
+/// Why [`read_roles`] or [`prepare_save`] rejected a `roles.toml` document.
 ///
 /// Every variant's [`std::fmt::Display`] is a fixed message: a rejected
 /// row's name, profile, model or effort value is never echoed back (the
@@ -203,7 +203,7 @@ struct RawRoleRow {
 }
 
 /// Validates `raw`'s rows against the shape rules shared by [`read_roles`]
-/// and [`save_roles`], additionally checking `profile_exists` when it is
+/// and [`prepare_save`], additionally checking `profile_exists` when it is
 /// given (save only).
 ///
 /// Every violation stops validation immediately: a single bad row takes the
@@ -261,6 +261,15 @@ fn validate_rows(
     Ok(rows)
 }
 
+/// A `roles.toml` as it was read: the table, and the text it came from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RolesSource {
+    /// The validated table.
+    pub table: RolesTable,
+    /// The file's text, or `None` when there is no file.
+    pub text: Option<String>,
+}
+
 /// Reads and validates `roles.toml` at `path`.
 ///
 /// A missing file reads as an empty table rather than an error: `roles.toml`
@@ -283,12 +292,29 @@ fn validate_rows(
 /// when `default_role` names no row. Any single violation rejects the whole
 /// table.
 pub fn read_roles(path: &Path) -> Result<RolesTable, RolesError> {
+    read_source(path).map(|source| source.table)
+}
+
+/// [`read_roles`], keeping the text the table was read from, so a save can put
+/// the file back exactly as it was.
+///
+/// # Errors
+///
+/// The same as [`read_roles`].
+pub fn read_roles_source(path: &Path) -> Result<RolesSource, RolesError> {
+    read_source(path)
+}
+
+fn read_source(path: &Path) -> Result<RolesSource, RolesError> {
     let bytes = match read_config_file(path) {
         Ok(Some(bytes)) => bytes,
         Ok(None) => {
-            return Ok(RolesTable {
-                rows: Vec::new(),
-                default_role: None,
+            return Ok(RolesSource {
+                table: RolesTable {
+                    rows: Vec::new(),
+                    default_role: None,
+                },
+                text: None,
             });
         }
         Err(ConfigFileError::Io(err)) => return Err(RolesError::Io(err)),
@@ -302,37 +328,48 @@ pub fn read_roles(path: &Path) -> Result<RolesTable, RolesError> {
         .map_err(|err| RolesError::Io(std::io::Error::new(std::io::ErrorKind::InvalidData, err)))?;
     let raw: RawRolesTable = toml::from_str(&content).map_err(RolesError::Toml)?;
     let rows = validate_rows(&raw, None)?;
-    Ok(RolesTable {
-        rows,
-        default_role: raw.default_role,
+    Ok(RolesSource {
+        table: RolesTable {
+            rows,
+            default_role: raw.default_role,
+        },
+        text: Some(content),
     })
 }
 
-/// Validates `table` and, only if every row passes, writes it to `path`
-/// through [`yagura_os::replace_config_file`].
+/// A validated table, serialized and ready to be written as `roles.toml`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TableWrite {
+    content: String,
+}
+
+impl TableWrite {
+    /// The text to write.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.content
+    }
+}
+
+/// Validates `table` and, only if every row passes, serializes it. Nothing is
+/// written: a rejected table never reaches the file, and a caller that has
+/// other files to move first can finish every check before it moves one.
 ///
-/// Validation runs first and atomically: a rejected table never touches the
-/// file on disk. Unlike [`read_roles`], `profile_exists` is checked for
-/// every row's `profile`, since a save is the point at which the operator
-/// (through the GUI) is choosing a profile, not merely reading a table that
-/// may have drifted since it was written.
-///
-/// `path` is made absolute first; the directory containing it is then
-/// hardened as the [`yagura_os::replace_config_file`] `leaf_dir` under its
-/// parent as `base_dir`, the `<config base>/<namespace>` boundary
-/// `resolve_roles_path` composes.
+/// Unlike [`read_roles`], `profile_exists` is checked for every row's
+/// `profile`, since a save is the point at which the operator (through the
+/// GUI) is choosing a profile, not merely reading a table that may have
+/// drifted since it was written.
 ///
 /// # Errors
 ///
 /// Returns the same shape-validation errors [`read_roles`] does, plus
 /// [`RolesError::UnknownProfile`] when a row's `profile` fails
-/// `profile_exists`, and [`RolesError::Io`] when the replacement write
-/// fails.
-pub fn save_roles(
-    path: &Path,
+/// `profile_exists`, and [`RolesError::Io`] when the table cannot be
+/// serialized.
+pub fn prepare_save(
     table: &RolesTable,
     profile_exists: impl Fn(&str) -> bool,
-) -> Result<(), RolesError> {
+) -> Result<TableWrite, RolesError> {
     let raw = RawRolesTable {
         schema: SUPPORTED_SCHEMA,
         default_role: table.default_role.clone(),
@@ -351,8 +388,28 @@ pub fn save_roles(
 
     let content =
         toml::to_string(&raw).map_err(|err| RolesError::Io(std::io::Error::other(err)))?;
+    Ok(TableWrite { content })
+}
 
-    config_rewrite::replace_file("roles", path, &content).map_err(|err| match err {
+/// Validates `table` with [`prepare_save`] and, only if every row passes,
+/// writes it to `path` through [`yagura_os::replace_config_file`].
+///
+/// `path` is made absolute first; the directory containing it is then
+/// hardened as the [`yagura_os::replace_config_file`] `leaf_dir` under its
+/// parent as `base_dir`, the `<config base>/<namespace>` boundary
+/// `resolve_roles_path` composes.
+///
+/// # Errors
+///
+/// The errors of [`prepare_save`], and [`RolesError::Io`] when the replacement
+/// write fails.
+pub fn save_roles(
+    path: &Path,
+    table: &RolesTable,
+    profile_exists: impl Fn(&str) -> bool,
+) -> Result<(), RolesError> {
+    let write = prepare_save(table, profile_exists)?;
+    config_rewrite::replace_file("roles", path, write.as_str()).map_err(|err| match err {
         RewriteError::Io(err) => RolesError::Io(err),
         RewriteError::RewriteFailed => RolesError::Io(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
