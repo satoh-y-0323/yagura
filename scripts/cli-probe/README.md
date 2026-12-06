@@ -18,7 +18,7 @@ product or run by a test.
 | File | What it is |
 |---|---|
 | `server.py` | A stdio MCP server (standard library only). It answers one tool, `probe_read_mark`, with a fixed mark, and appends one line to a record file for each `initialize` and each tool call. |
-| `hook_probe.py` | A session-start hook (standard library only). It appends the whole input the CLI sent (and the time) to a record file, and prints a short role carrying a mark in the output shape of the CLI named by `--style`. |
+| `hook_probe.py` | A hook (standard library only; `tomllib` needs Python 3.11 or later). It appends the whole input the CLI sent (and the time) to a record file, and prints a short yagura-shaped role carrying a mark. With `--profile <toml> --door context\|take` the answer is the bundled profile's `[delivery.output]` template for that door; `--style copilot\|muse` prints one fixed shape for a CLI whose profile has no template. |
 | `steps/*.txt` | The one-line request for each of the six measured items. |
 | `RESULTS.md` | One row per CLI, version and OS: what each item showed. |
 | `IMPOSSIBLE.md` | What failed, in a fixed shape, per version. |
@@ -66,15 +66,17 @@ profiles use, so a result here is about the declaration the product ships.
 
 ### Claude Code
 
-Settings given at launch with `--settings <file>`; the file:
+Settings given at launch with `--settings <file>`; `<profile>` is a copy of `profiles/claude-code.toml`
+in the probe folder. The file, for the session-start door (`context`):
 
 ```json
 {"hooks":{"SessionStart":[{"hooks":[{"type":"command",
-  "command":"python <probe>/hook_probe.py --style claude --record <rec> --mark <mark>"}]}]}}
+  "command":"python <probe>/hook_probe.py --profile <profile> --door context --record <rec> --mark <mark>"}]}]}}
 ```
 
 Without a `matcher` the entry runs for every `source` (`startup`, `resume`, `clear`, `compact`,
-`fork`). MCP servers: `--mcp-config <file>` with `{"mcpServers":{"<name>":{"command":"python","args":["<probe>/server.py","--record","<rec>","--mark","<mark>","--name","<name>"]}}}`.
+`fork`). For the prompt-submit door (`take`), use `UserPromptSubmit` in place of `SessionStart` and
+`--door take`; see "The prompt-submit door". MCP servers: `--mcp-config <file>` with `{"mcpServers":{"<name>":{"command":"python","args":["<probe>/server.py","--record","<rec>","--mark","<mark>","--name","<name>"]}}}`.
 Turn one off by adding `"deniedMcpServers":[{"serverName":"<name>"}]` to the settings file.
 
 ### Codex
@@ -82,8 +84,11 @@ Turn one off by adding `"deniedMcpServers":[{"serverName":"<name>"}]` to the set
 The hook is given with `-c`:
 
 ```
-codex -c "hooks.SessionStart=[{hooks=[{type='command',command='python <probe>/hook_probe.py --style codex --record <rec> --mark <mark>'}]}]"
+codex -c "hooks.SessionStart=[{hooks=[{type='command',command='python <probe>/hook_probe.py --profile <profile> --door context --record <rec> --mark <mark>'}]}]"
 ```
+
+`<profile>` is a copy of `profiles/codex-cli.toml` in the probe folder. For the prompt-submit door
+use `hooks.UserPromptSubmit` and `--door take`.
 
 Codex runs a command-line hook only after its trust is recorded in the user's `config.toml`
 (`hooks.state`, one key per hook, holding the hash Codex reports for it). This writes to the user's
@@ -120,6 +125,20 @@ then whether that text is still answered after `/compact`. MCP servers are regis
 stop the server from starting, so item 6 must be read from the record file. For items 2 and 6 the
 request may use the tool.
 
+## The prompt-submit door
+
+yagura answers on two doors: session start (`context`) and prompt submit (`take`). A CLI reads what
+a hook prints on stdout and drops an answer it cannot read, hook and all, so the shape of the body
+matters. `hook_probe.py --profile <toml> --door take` prints exactly what the bundled profile's
+`[delivery.output] take` template gives for a yagura-shaped body (it starts with `[yagura role]` and
+holds a newline and a double quote), and records the input the CLI sent.
+
+To measure it: register the hook under `UserPromptSubmit` (Claude Code and Codex both name the event
+so), start the CLI interactively in the work folder, send one ordinary request such as
+`steps/1-startup.txt`, and read the answer and the record. Pass: no hook error is shown, the record
+has a `hook` line with the door `take`, and the answer in the same turn contains the mark. Repeat
+for each profile with a `take` template, and for `context` with the item 1 request.
+
 ## Settings you change
 
 Registering an MCP server or recording a hook's trust edits the CLI's own settings in the user's
@@ -138,8 +157,10 @@ history). Count those too and clean them up when the measurements end.
 ## When to run it
 
 When a `Checked with <version>` line in `profiles/*.toml` is about to be rewritten, run the items the
-profile's declaration depends on first, and rewrite the line only for the versions you measured. Run
-it again when a CLI's release notes mention hooks, compaction, or MCP start-up. Add the row to
+profile's declaration depends on first, and rewrite the line only for the versions you measured.
+That includes both doors (`context` and `take`) of every profile with a `[delivery.output]`
+template. Run it again when a CLI's release notes mention hooks, compaction, or MCP start-up, or
+when the output section of its hook documentation changes. Add the row to
 `RESULTS.md` in the same change, and anything that failed to `IMPOSSIBLE.md`.
 
 The six steps are not scripted. Driving a terminal is left to the person (or tool) running the
