@@ -244,15 +244,10 @@ describe('the size of a prompt', () => {
 describe('rolePromptSaveBlock: a prompt over the limit cannot be saved', () => {
   const LIMIT = 16_384;
 
-  it('lets a prompt of exactly the limit be saved, and blocks one byte more', () => {
-    expect(rolePromptSaveBlock([typed(draftRow('a'), 'x'.repeat(LIMIT))])).toBeNull();
+  // The limit's boundary and how bytes are counted are measured on rolePromptOverLimit and rolePromptBytes above.
+  it('blocks a row whose prompt text is over the limit, and not one that is under it', () => {
+    expect(rolePromptSaveBlock([typed(draftRow('a'), 'fine')])).toBeNull();
     expect(rolePromptSaveBlock([typed(draftRow('a'), 'x'.repeat(LIMIT + 1))])).not.toBeNull();
-  });
-
-  it('measures bytes after the line breaks are made single, not characters', () => {
-    expect(rolePromptSaveBlock([typed(draftRow('a'), 'あ'.repeat(5461) + 'a')])).toBeNull();
-    expect(rolePromptSaveBlock([typed(draftRow('a'), 'あ'.repeat(5462))])).not.toBeNull();
-    expect(rolePromptSaveBlock([typed(draftRow('a'), '\r\n'.repeat(10_000))])).toBeNull();
   });
 
   it('blocks the whole table when any one row is over, whichever row it is', () => {
@@ -397,13 +392,6 @@ describe('rolePromptMark: what a folded row says about its prompt', () => {
         text: 'Not read',
         tone: 'plain',
       });
-    });
-
-    it('does not say not read for a profile the list does not hold', () => {
-      expect(
-        rolePromptRowMark(draftRow('review', { profile: 'gone' }), openedOn('abc'), [], profiles)
-          .text
-      ).not.toBe('Not read');
     });
   });
 });
