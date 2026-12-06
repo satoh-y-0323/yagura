@@ -1135,6 +1135,43 @@ pub fn replace_config_file(
     }
 }
 
+/// Moves the file or directory `from` to `to_dir.join(to_name)` and never
+/// replaces anything: when the destination exists the call fails and neither
+/// side changes.
+///
+/// [`secure_owned_dir`]`(base_dir, to_dir)` and `create_dir_all(to_dir)` come
+/// first, as in [`replace_config_file`]. The existence check and the move are
+/// one operating-system call (`MoveFileExW` without
+/// `MOVEFILE_REPLACE_EXISTING`, `renameat2` with `RENAME_NOREPLACE`,
+/// `renamex_np` with `RENAME_EXCL`), so no other writer can slip in between.
+///
+/// # Errors
+///
+/// Returns the [`secure_owned_dir`] failure, converted to a generic
+/// [`std::io::Error`], when the directory cannot be secured. Otherwise any
+/// [`std::io::Error`] from creating the directory or the move, which is
+/// `AlreadyExists` when the destination exists. A filesystem that cannot move
+/// without replacing returns its error rather than falling back to a replacing
+/// rename.
+pub fn move_config_no_replace(
+    base_dir: &Path,
+    from: &Path,
+    to_dir: &Path,
+    to_name: &str,
+) -> std::io::Result<()> {
+    secure_owned_dir(base_dir, to_dir).map_err(std::io::Error::other)?;
+    std::fs::create_dir_all(to_dir)?;
+    let to = to_dir.join(to_name);
+    #[cfg(windows)]
+    {
+        platform_windows::move_no_replace(from, &to)
+    }
+    #[cfg(not(windows))]
+    {
+        platform_unix::move_no_replace(from, &to)
+    }
+}
+
 /// Publishes the directory `dir_name` inside `parent_dir`, holding exactly
 /// `files` (file name, content): the directory counterpart to
 /// [`replace_config_file`], for a caller that names the directory after its

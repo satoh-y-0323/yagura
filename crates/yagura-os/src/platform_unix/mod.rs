@@ -601,6 +601,47 @@ pub fn secure_owned_file(path: &Path) -> Result<(), String> {
         .map_err(|err| format!("failed to restrict {} to mode 0600: {err}", path.display()))
 }
 
+/// Moves the file or directory `from` to `to` without replacing anything.
+///
+/// Linux uses `renameat2` with `RENAME_NOREPLACE` and macOS `renamex_np` with
+/// `RENAME_EXCL`; each checks and moves in one call and fails with `EEXIST`
+/// when `to` exists. A filesystem without that support returns its error
+/// (`EINVAL` on Linux, `ENOTSUP` on macOS); the move is never retried with a
+/// plain `rename`, which would replace.
+pub fn move_no_replace(from: &Path, to: &Path) -> io::Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+
+    let c_path = |path: &Path| {
+        std::ffi::CString::new(path.as_os_str().as_bytes())
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "path contains a NUL"))
+    };
+    let (from, to) = (c_path(from)?, c_path(to)?);
+    #[cfg(target_os = "linux")]
+    // SAFETY: both pointers are NUL-terminated C strings that outlive the call.
+    let rc = unsafe {
+        libc::renameat2(
+            libc::AT_FDCWD,
+            from.as_ptr(),
+            libc::AT_FDCWD,
+            to.as_ptr(),
+            libc::RENAME_NOREPLACE,
+        )
+    };
+    #[cfg(target_os = "macos")]
+    // SAFETY: both pointers are NUL-terminated C strings that outlive the call.
+    let rc = unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) };
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    let rc = {
+        let _ = (&from, &to);
+        return Err(io::Error::from(io::ErrorKind::Unsupported));
+    };
+    if rc == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
 // =========================================================================
 // UnixIpc: PeerAuth + IpcTransport
 // =========================================================================

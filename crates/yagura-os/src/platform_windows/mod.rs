@@ -71,6 +71,8 @@ use windows::Win32::Storage::FileSystem::CreateFileW;
 use windows::Win32::Storage::FileSystem::FILE_FLAGS_AND_ATTRIBUTES;
 use windows::Win32::Storage::FileSystem::FILE_SHARE_READ;
 use windows::Win32::Storage::FileSystem::FILE_SHARE_WRITE;
+use windows::Win32::Storage::FileSystem::MOVE_FILE_FLAGS;
+use windows::Win32::Storage::FileSystem::MoveFileExW;
 use windows::Win32::Storage::FileSystem::OPEN_EXISTING;
 use windows::Win32::System::Console::CONSOLE_MODE;
 use windows::Win32::System::Console::ENABLE_ECHO_INPUT;
@@ -478,6 +480,45 @@ pub fn write_error_shows_peer_closed(error: &std::io::Error) -> bool {
     // gives `ERROR_PIPE_NOT_CONNECTED` no kind of its own.
     error.kind() == std::io::ErrorKind::BrokenPipe
         || error.raw_os_error() == Some(ERROR_PIPE_NOT_CONNECTED.0 as i32)
+}
+
+/// Moves the file or directory `from` to `to` without replacing anything.
+///
+/// `MoveFileExW` without `MOVEFILE_REPLACE_EXISTING` fails with
+/// `ERROR_ALREADY_EXISTS` when `to` exists, and checks and moves in one call.
+pub fn move_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+
+    let wide = |path: &Path| -> std::io::Result<Vec<u16>> {
+        let mut units: Vec<u16> = path.as_os_str().encode_wide().collect();
+        if units.contains(&0) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "path contains a NUL",
+            ));
+        }
+        units.push(0);
+        Ok(units)
+    };
+    let (from, to) = (wide(from)?, wide(to)?);
+    // SAFETY: both buffers are NUL-terminated UTF-16 and outlive the call.
+    unsafe {
+        MoveFileExW(
+            PCWSTR(from.as_ptr()),
+            PCWSTR(to.as_ptr()),
+            MOVE_FILE_FLAGS(0),
+        )
+    }
+    .map_err(|err| {
+        // A Win32 error comes back as 0x8007xxxx; the std conversion from
+        // the raw code keeps the error kind (`AlreadyExists`).
+        let code = err.code().0 as u32;
+        if code >> 16 == 0x8007 {
+            std::io::Error::from_raw_os_error((code & 0xFFFF) as i32)
+        } else {
+            std::io::Error::other(err)
+        }
+    })
 }
 
 /// How long [`WindowsIpc::connect`] waits for an instance of a pipe whose instances are all

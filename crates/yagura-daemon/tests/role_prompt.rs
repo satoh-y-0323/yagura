@@ -26,7 +26,9 @@ use serde_json::{Value, json};
 use yagura_daemon::DaemonConfig;
 use yagura_daemon::plan_permit::LockTable;
 use yagura_daemon::window::{OpenWindowRequest, TaskOrigin, WindowProvenance};
-use yagura_protocol::{ClientMessage, DaemonMessage, PlanInfo, PlanTaskSpec, RoleEntry};
+use yagura_protocol::{
+    ClientMessage, DaemonMessage, PlanInfo, PlanTaskSpec, PromptCarry, RoleEntry,
+};
 use yagura_test_support::ipc::Connection;
 
 const PROFILE: &str = "role-profile";
@@ -1197,5 +1199,396 @@ async fn a_task_window_whose_plan_cannot_be_read_is_told_to_call_get_role_and_st
     assert_eq!(
         context_of(h, &window_id).await,
         format!("{}\n\n{INTRO}", unresolved_lead())
+    );
+}
+
+// --- save_roles: which prompt files stay, travel with a rename, or leave ----
+
+fn entry(name: &str) -> RoleEntry {
+    RoleEntry {
+        name: name.to_string(),
+        profile: PROFILE.to_string(),
+        model: None,
+        effort: None,
+    }
+}
+
+async fn save_roles(
+    client: &mut Connection,
+    names: &[&str],
+    carry: &[(&str, &str)],
+) -> DaemonMessage {
+    request(
+        client,
+        &ClientMessage::SaveRoles {
+            roles: names.iter().map(|name| entry(name)).collect(),
+            default_role: None,
+            carry_prompts: carry
+                .iter()
+                .map(|(from, to)| PromptCarry {
+                    from: from.to_string(),
+                    to: to.to_string(),
+                })
+                .collect(),
+        },
+    )
+    .await
+}
+
+fn removed_dir(f: &Fixture) -> PathBuf {
+    f.dir.join("roles").join("removed")
+}
+
+/// Every entry name directly inside `roles/removed/`, sorted; empty when the
+/// directory does not exist.
+fn removed_names(f: &Fixture) -> Vec<String> {
+    let Ok(read) = std::fs::read_dir(removed_dir(f)) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = read
+        .map(|e| e.expect("entry").file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+/// The entries of `roles/removed/` that were moved out of `name`'s place:
+/// named from `name` and ending in `.md`.
+fn moved_away(f: &Fixture, name: &str) -> Vec<PathBuf> {
+    removed_names(f)
+        .into_iter()
+        .filter(|n| n.starts_with(&format!("{name}-")) && n.ends_with(".md"))
+        .map(|n| removed_dir(f).join(n))
+        .collect()
+}
+
+fn row_state(rows: &[Value], name: &str) -> Value {
+    rows.iter()
+        .find(|row| row["name"] == json!(name))
+        .unwrap_or_else(|| panic!("no row {name}"))["prompt"]
+        .clone()
+}
+
+#[tokio::test]
+async fn save_roles_moves_a_renamed_rows_prompt_file_with_it_and_swaps_two_names() {
+    let f = start(
+        "role-prompt-carry",
+        &roles_toml(
+            &["alpha", "xray", "yankee", "november", "papa", "keep"],
+            None,
+        ),
+    )
+    .await;
+    let mut approver = approver_connection(&f.harness).await;
+    let forbidden = format!("papa body {SECRET}\u{202E}").into_bytes();
+    f.write_prompt("alpha", b"alpha body");
+    f.write_prompt("xray", b"x body");
+    f.write_prompt("yankee", b"y body");
+    f.write_prompt("papa", &forbidden);
+    f.write_prompt("keep", b"keep body");
+
+    let saved = save_roles(
+        &mut approver,
+        &["charlie", "yankee", "xray", "mike", "quebec", "keep"],
+        &[
+            ("alpha", "charlie"),
+            ("xray", "yankee"),
+            ("yankee", "xray"),
+            ("november", "mike"),
+            ("papa", "quebec"),
+        ],
+    )
+    .await;
+    let rows = expect_rows(saved);
+
+    let read = |name: &str| std::fs::read(f.prompt_path(name));
+    assert_eq!(read("charlie").expect("alpha moved"), b"alpha body");
+    assert_eq!(read("yankee").expect("swapped"), b"x body");
+    assert_eq!(read("xray").expect("swapped"), b"y body");
+    assert_eq!(
+        read("quebec").expect("an unreadable file moves too"),
+        forbidden
+    );
+    assert_eq!(read("keep").expect("untouched"), b"keep body");
+    for gone in ["alpha", "papa", "november", "mike"] {
+        assert!(
+            !f.prompt_path(gone).exists(),
+            "{gone}: nothing left or made"
+        );
+    }
+    assert_eq!(
+        removed_names(&f),
+        Vec::<String>::new(),
+        "a rename leaves nothing in removed/"
+    );
+
+    assert_eq!(
+        row_state(&rows, "charlie"),
+        json!({ "state": "present", "bytes": 10 })
+    );
+    assert_eq!(
+        row_state(&rows, "yankee"),
+        json!({ "state": "present", "bytes": 6 })
+    );
+    assert_eq!(row_state(&rows, "mike"), json!({ "state": "absent" }));
+    assert_eq!(
+        row_state(&rows, "quebec"),
+        json!({ "state": "unreadable", "reason": "forbidden_char" }),
+        "the state travels with the file"
+    );
+    assert!(!format!("{rows:?}").contains(SECRET));
+}
+
+#[tokio::test]
+async fn save_roles_moves_every_file_it_takes_out_of_a_place_to_removed_and_never_replaces_one() {
+    let f = start(
+        "role-prompt-sweep",
+        &roles_toml(&["alpha", "delta", "hotel", "keep"], None),
+    )
+    .await;
+    let mut approver = approver_connection(&f.harness).await;
+    f.write_prompt("alpha", b"alpha body");
+    f.write_prompt("delta", b"delta body");
+    f.write_prompt("keep", b"keep body");
+    // No old row names bravo and echo (a carry lands on one, the other is a
+    // new row); whiskey is named by no table and no carry, so a save never
+    // touches it.
+    f.write_prompt("bravo", b"orphan bravo");
+    f.write_prompt("echo", b"orphan echo");
+    f.write_prompt("whiskey", b"w1");
+    std::fs::create_dir_all(f.prompt_path("hotel")).expect("a directory in a prompt place");
+    std::fs::write(f.prompt_path("hotel").join("inner.txt"), b"inner").expect("inner file");
+
+    // delta and hotel are removed; alpha becomes bravo; echo is new.
+    expect_rows(
+        save_roles(
+            &mut approver,
+            &["bravo", "keep", "echo"],
+            &[("alpha", "bravo")],
+        )
+        .await,
+    );
+
+    let only = |name: &str| {
+        let moved = moved_away(&f, name);
+        assert_eq!(moved.len(), 1, "{name}: one file moved to removed/");
+        moved[0].clone()
+    };
+    assert_eq!(
+        std::fs::read(f.prompt_path("bravo")).expect("carried"),
+        b"alpha body"
+    );
+    assert_eq!(
+        std::fs::read(only("bravo")).expect("the file that was in the way"),
+        b"orphan bravo"
+    );
+    assert_eq!(
+        std::fs::read(only("delta")).expect("removed row"),
+        b"delta body"
+    );
+    assert_eq!(
+        std::fs::read(only("echo")).expect("new row old file"),
+        b"orphan echo"
+    );
+    assert_eq!(
+        std::fs::read(only("hotel").join("inner.txt")).expect("a directory moves whole"),
+        b"inner"
+    );
+    assert_eq!(
+        std::fs::read(f.prompt_path("whiskey")).expect("an untouched name stays"),
+        b"w1"
+    );
+    assert!(
+        moved_away(&f, "whiskey").is_empty(),
+        "whiskey is named by nothing the save touches: it is not moved"
+    );
+    for gone in ["alpha", "delta", "hotel", "echo"] {
+        assert!(!f.prompt_path(gone).exists(), "{gone}: the place is free");
+    }
+    assert_eq!(
+        std::fs::read(f.prompt_path("keep")).expect("kept"),
+        b"keep body"
+    );
+    assert_eq!(removed_names(&f).len(), 4, "nothing else is in removed/");
+
+    // A file put back by hand under the name of the removed row delta, then a
+    // save that touches delta again (it is a new row now), sits beside the
+    // first one: a move never replaces. Files that belong to rows stay.
+    f.write_prompt("delta", b"delta body 2");
+    let rows =
+        expect_rows(save_roles(&mut approver, &["bravo", "keep", "echo", "delta"], &[]).await);
+    let mut delta: Vec<Vec<u8>> = moved_away(&f, "delta")
+        .iter()
+        .map(|p| std::fs::read(p).expect("moved file"))
+        .collect();
+    delta.sort();
+    assert_eq!(
+        delta,
+        vec![b"delta body".to_vec(), b"delta body 2".to_vec()]
+    );
+    assert_eq!(removed_names(&f).len(), 5);
+    assert_eq!(
+        std::fs::read(f.prompt_path("whiskey")).expect("still there"),
+        b"w1"
+    );
+    assert_eq!(
+        std::fs::read(f.prompt_path("bravo")).expect("still there"),
+        b"alpha body"
+    );
+    assert_eq!(
+        std::fs::read(f.prompt_path("keep")).expect("still there"),
+        b"keep body"
+    );
+
+    // A row added under a name that was swept starts with no prompt.
+    assert_eq!(row_state(&rows, "delta"), json!({ "state": "absent" }));
+    assert_eq!(row_state(&rows, "echo"), json!({ "state": "absent" }));
+}
+
+#[tokio::test]
+async fn save_roles_refuses_a_bad_carry_or_caller_before_writing_anything() {
+    let f = start(
+        "role-prompt-carry-refuse",
+        &roles_toml(&["alpha", "beta"], None),
+    )
+    .await;
+    let mut approver = approver_connection(&f.harness).await;
+    f.write_prompt("alpha", b"alpha body");
+    f.write_prompt("beta", b"beta body");
+
+    let snapshot = |f: &Fixture| {
+        let mut files: Vec<(String, Vec<u8>)> = std::fs::read_dir(f.dir.join("roles"))
+            .expect("roles dir")
+            .map(|e| {
+                let e = e.expect("entry");
+                (
+                    e.file_name().to_string_lossy().into_owned(),
+                    std::fs::read(e.path()).unwrap_or_default(),
+                )
+            })
+            .collect();
+        files.sort();
+        (
+            std::fs::read(f.roles_path()).expect("roles.toml"),
+            files,
+            removed_names(f),
+        )
+    };
+    let before = snapshot(&f);
+
+    type Refusal<'a> = (&'a str, &'a [&'a str], &'a [(&'a str, &'a str)]);
+    let refused: [Refusal; 8] = [
+        (
+            "from breaks the name rule",
+            &["alpha", "gamma"],
+            &[("Bad Name", "gamma")],
+        ),
+        (
+            "to breaks the name rule",
+            &["alpha", "Bad Name"],
+            &[("beta", "Bad Name")],
+        ),
+        ("from equals to", &["alpha", "beta"], &[("alpha", "alpha")]),
+        (
+            "to is no row of the new table",
+            &["alpha", "beta"],
+            &[("beta", "gamma")],
+        ),
+        (
+            "to twice",
+            &["gamma"],
+            &[("alpha", "gamma"), ("beta", "gamma")],
+        ),
+        (
+            "from twice",
+            &["gamma", "delta"],
+            &[("alpha", "gamma"), ("alpha", "delta")],
+        ),
+        (
+            "from is no row of the old table",
+            &["gamma"],
+            &[("ghost", "gamma")],
+        ),
+        (
+            "the new table is invalid",
+            &["gamma", "gamma"],
+            &[("alpha", "gamma")],
+        ),
+    ];
+    for (label, names, carry) in refused {
+        let message = expect_error(
+            save_roles(&mut approver, names, carry).await,
+            "invalid_argument",
+        );
+        assert!(
+            !message.contains("ghost"),
+            "{label}: a refusal does not echo the name: {message}"
+        );
+        assert_eq!(snapshot(&f), before, "{label}: nothing is written");
+    }
+
+    let mut window = window_connection(&f.harness).await;
+    expect_error(
+        save_roles(&mut window, &["gamma", "beta"], &[("alpha", "gamma")]).await,
+        "auth_failed",
+    );
+    assert_eq!(snapshot(&f), before, "a window writes nothing");
+
+    // An old table that cannot be read: a carry cannot be checked, so it is
+    // refused; without one the save goes through and moves no file.
+    std::fs::write(f.roles_path(), "not-a-valid-roles-document-\u{7}").expect("break roles.toml");
+    let broken = snapshot(&f);
+    expect_error(
+        save_roles(&mut approver, &["gamma"], &[("alpha", "gamma")]).await,
+        "invalid_state",
+    );
+    assert_eq!(snapshot(&f), broken, "a refused carry writes nothing");
+    expect_rows(save_roles(&mut approver, &["alpha"], &[]).await);
+    assert_eq!(
+        std::fs::read(f.prompt_path("alpha")).expect("kept"),
+        b"alpha body"
+    );
+    assert_eq!(
+        std::fs::read(f.prompt_path("beta")).expect("not moved"),
+        b"beta body"
+    );
+    assert_eq!(removed_names(&f), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn save_roles_that_cannot_move_a_file_loses_none() {
+    let f = start(
+        "role-prompt-sweep-fail",
+        &roles_toml(&["alpha", "beta"], None),
+    )
+    .await;
+    let mut approver = approver_connection(&f.harness).await;
+    f.write_prompt("alpha", b"alpha body");
+    f.write_prompt("beta", b"beta body");
+    // A regular file where removed/ must be a directory.
+    std::fs::write(removed_dir(&f), b"block").expect("a file in the place of removed/");
+
+    expect_error(save_roles(&mut approver, &["alpha"], &[]).await, "internal");
+    assert_eq!(
+        std::fs::read(f.prompt_path("beta")).expect("beta kept"),
+        b"beta body"
+    );
+    assert_eq!(
+        std::fs::read(f.prompt_path("alpha")).expect("alpha kept"),
+        b"alpha body"
+    );
+
+    expect_error(
+        save_roles(&mut approver, &["gamma"], &[("alpha", "gamma")]).await,
+        "internal",
+    );
+    assert_eq!(
+        std::fs::read(f.prompt_path("alpha")).expect("alpha kept"),
+        b"alpha body"
+    );
+    assert!(!f.prompt_path("gamma").exists());
+    assert_eq!(
+        std::fs::read(removed_dir(&f)).expect("block kept"),
+        b"block"
     );
 }

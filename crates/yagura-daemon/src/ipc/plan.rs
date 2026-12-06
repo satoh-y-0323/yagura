@@ -17,8 +17,8 @@ use std::sync::Arc;
 use tokio::sync::Semaphore;
 
 use yagura_protocol::{
-    DaemonMessage, DaemonPush, PlanInfo, PlanTaskInfo, PlanTaskSpec, RoleEntry, RoleListEntry,
-    TaskAssignment, validate_launch_option_value,
+    DaemonMessage, DaemonPush, PlanInfo, PlanTaskInfo, PlanTaskSpec, PromptCarry, RoleEntry,
+    RoleListEntry, TaskAssignment, validate_launch_option_value,
 };
 
 use crate::approval::ApprovalBroker;
@@ -1330,12 +1330,45 @@ pub(super) async fn handle_list_roles(
     }
 }
 
+/// Why a `save_roles` request wrote nothing, or stopped part way.
+enum RolesSaveFailure {
+    /// A `carry_prompts` entry breaks its rules.
+    BadCarry,
+    /// The table before the save cannot be read, so a carry cannot be checked.
+    OldTableUnreadable,
+    /// The table was refused or `roles.toml` could not be written.
+    Table(RolesError),
+    /// A prompt file could not be moved.
+    Places(std::io::Error),
+}
+
+/// Whether `carry` is well formed against the table being saved: names pass
+/// the role-name rule, `from != to`, `to` is a row of the new table, and no
+/// name is `from` or `to` twice.
+fn carry_is_well_formed(carry: &[PromptCarry], new_names: &HashSet<&str>) -> bool {
+    let mut froms = HashSet::new();
+    let mut tos = HashSet::new();
+    carry.iter().all(|c| {
+        is_valid_role_name(&c.from)
+            && is_valid_role_name(&c.to)
+            && c.from != c.to
+            && new_names.contains(c.to.as_str())
+            && froms.insert(c.from.as_str())
+            && tos.insert(c.to.as_str())
+    })
+}
+
 /// Replaces the whole role table, approver-only. Validation runs before the
 /// write, so a rejected table never touches `roles.toml`
 /// ([`crate::roles::save_roles`]'s own contract). The answer is the table
 /// with each row's prompt state read after the write.
 ///
-/// `carry_prompts` is taken off the wire by the caller and not yet acted on.
+/// After the table is written, the prompt files under the names the save
+/// touches (the old table, the new table and `carry_prompts`) move to
+/// `roles/removed/` unless a row keeps its name, and each `carry_prompts`
+/// entry's file moves to its new name (see
+/// [`crate::role_prompt::settle_prompt_places`]). A file under any other name
+/// stays. Refusals say nothing of the names.
 pub(super) async fn handle_save_roles(
     config: &DaemonConfig,
     permits: &Semaphore,
@@ -1343,6 +1376,7 @@ pub(super) async fn handle_save_roles(
     state: &super::ConnectionState,
     roles: Vec<RoleEntry>,
     default_role: Option<String>,
+    carry_prompts: Vec<PromptCarry>,
 ) {
     if let Err(refusal) = control::require_approver(state.origin()) {
         outbound.reply(&approver_only_msg(refusal));
@@ -1352,19 +1386,53 @@ pub(super) async fn handle_save_roles(
         outbound.reply(&unsupported_msg());
         return;
     }
+    let new_names: HashSet<&str> = roles.iter().map(|role| role.name.as_str()).collect();
+    if !carry_is_well_formed(&carry_prompts, &new_names) {
+        outbound.reply(&bad_carry_msg());
+        return;
+    }
 
     let table = RolesTable {
         rows: roles.iter().map(from_wire_role).collect(),
         default_role: default_role.clone(),
     };
     let saved = with_role_files(config, permits, move |files| {
+        // Read before the write: the rows a carry may name, and the names the
+        // old table had.
+        let before = files.roles();
+        let old_names: Option<HashSet<String>> = match &before {
+            Ok(old) => {
+                if !carry_prompts
+                    .iter()
+                    .all(|c| old.select(RoleChoice::Named(&c.from)).is_some())
+                {
+                    return Err(RolesSaveFailure::BadCarry);
+                }
+                Some(old.rows.iter().map(|row| row.name.clone()).collect())
+            }
+            Err(_) if !carry_prompts.is_empty() => {
+                return Err(RolesSaveFailure::OldTableUnreadable);
+            }
+            Err(_) => None,
+        };
+
         let profile_ids: HashSet<String> = files
             .profiles()
             .profiles
             .into_iter()
             .map(|entry| entry.id)
             .collect();
-        files.save_table(&table, |id| profile_ids.contains(id))?;
+        files
+            .save_table(&table, |id| profile_ids.contains(id))
+            .map_err(RolesSaveFailure::Table)?;
+        // Without the table as it was, which files belonged to a row is not
+        // known, so no file moves.
+        if let Some(old_names) = &old_names {
+            let new_names: HashSet<String> = roles.iter().map(|role| role.name.clone()).collect();
+            files
+                .settle_places(old_names, &new_names, &carry_prompts)
+                .map_err(RolesSaveFailure::Places)?;
+        }
         let listed: Vec<RoleListEntry> = roles
             .into_iter()
             .map(|role| {
@@ -1372,7 +1440,7 @@ pub(super) async fn handle_save_roles(
                 RoleListEntry { role, prompt }
             })
             .collect();
-        Ok::<_, RolesError>(listed)
+        Ok(listed)
     })
     .await;
     match saved {
@@ -1380,16 +1448,31 @@ pub(super) async fn handle_save_roles(
             roles,
             default_role,
         }),
-        Some(Err(RolesError::Io(io_err))) => {
+        Some(Err(RolesSaveFailure::BadCarry)) => outbound.reply(&bad_carry_msg()),
+        Some(Err(RolesSaveFailure::OldTableUnreadable)) => outbound.reply(&error_msg(
+            "invalid_state",
+            "the role table cannot be read, so a prompt cannot be carried",
+        )),
+        Some(Err(RolesSaveFailure::Table(RolesError::Io(io_err)))) => {
             tracing::warn!(error = %io_err, "role table save failed");
             outbound.reply(&internal_msg());
         }
-        Some(Err(err)) => outbound.reply(&error_msg("invalid_argument", &err.to_string())),
+        Some(Err(RolesSaveFailure::Table(err))) => {
+            outbound.reply(&error_msg("invalid_argument", &err.to_string()));
+        }
+        Some(Err(RolesSaveFailure::Places(io_err))) => {
+            tracing::warn!(error = %io_err, "role prompt files could not be moved");
+            outbound.reply(&internal_msg());
+        }
         None => {
             tracing::warn!("role table save could not run");
             outbound.reply(&internal_msg());
         }
     }
+}
+
+fn bad_carry_msg() -> DaemonMessage {
+    error_msg("invalid_argument", "the prompt carry is not valid")
 }
 
 /// What a `save_role_prompt` request came to.

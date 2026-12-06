@@ -6,6 +6,7 @@
 //! alone can build. The functions it calls are listed in `clippy.toml`'s
 //! `disallowed-methods`, so no other code can reach them.
 
+use std::collections::HashSet;
 use std::path::Path;
 
 use tokio::sync::Semaphore;
@@ -14,6 +15,7 @@ use crate::config::DaemonConfig;
 use crate::profile::{self, ProfileListing};
 use crate::role_prompt::{self, RolePrompt, ValidPrompt};
 use crate::roles::{self, RolesError, RolesTable};
+use yagura_protocol::PromptCarry;
 
 /// Runs `f` with access to the role files on the blocking pool, admitted by
 /// `permits`.
@@ -93,6 +95,19 @@ impl RoleFiles {
     pub(super) fn remove_prompt(&self, name: &str) -> std::io::Result<()> {
         let path = self.roles_path().ok_or_else(no_roles_path_io)?;
         role_prompt::remove_prompt(path, name)
+    }
+
+    /// Frees the prompt places a save touches (into `roles/removed/`) and
+    /// moves each carried prompt to its new name; see
+    /// [`role_prompt::settle_prompt_places`].
+    pub(super) fn settle_places(
+        &self,
+        before: &HashSet<String>,
+        after: &HashSet<String>,
+        carry: &[PromptCarry],
+    ) -> std::io::Result<()> {
+        let path = self.roles_path().ok_or_else(no_roles_path_io)?;
+        role_prompt::settle_prompt_places(path, before, after, carry)
     }
 
     fn roles_path(&self) -> Option<&Path> {

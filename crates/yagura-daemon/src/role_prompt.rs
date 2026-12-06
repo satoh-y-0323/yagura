@@ -6,20 +6,33 @@
 //! file permit). Nothing here carries any of a file's text into an error or a
 //! log line.
 
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use yagura_protocol::{
-    MultilineTextError, ROLE_PROMPT_MAX_BYTES, RolePromptDetail, RolePromptSummary,
+    MultilineTextError, PromptCarry, ROLE_PROMPT_MAX_BYTES, RolePromptDetail, RolePromptSummary,
     RolePromptUnreadableReason, normalize_to_lf, validate_multiline_text,
 };
 
 use crate::config_file::{ConfigFileError, read_config_file};
+use crate::roles::is_valid_role_name;
 
 /// The byte-order mark a prompt written on Windows may start with.
 const BYTE_ORDER_MARK: char = '\u{FEFF}';
 
 /// The folder beside `roles.toml` that holds the prompt files.
 const PROMPT_DIR: &str = "roles";
+
+/// The folder inside [`PROMPT_DIR`] that holds the prompt files a save took
+/// out of their places. It is not a place, so nothing in it is read.
+const REMOVED_DIR: &str = "removed";
+
+/// The extension of a prompt file.
+const PROMPT_EXT: &str = ".md";
+
+/// How many names one file is tried under in `removed/` before giving up.
+const MOVE_ASIDE_ATTEMPTS: u32 = 100;
 
 /// What a role's prompt file holds.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -171,6 +184,131 @@ pub fn remove_prompt(roles_path: &Path, name: &str) -> std::io::Result<()> {
         Err(err) if err.kind() != std::io::ErrorKind::NotFound => Err(err),
         _ => Ok(()),
     }
+}
+
+/// Frees the places a save touches, and moves each renamed row's file to its
+/// new name. Nothing is deleted or replaced.
+///
+/// The names a save touches are `before` (the table as it was), `after` (the
+/// table as saved) and every carry's `from` and `to`. Each of them whose place
+/// (a file or a directory) is not a row that kept its name moves to
+/// `removed/<name>-<UTC YYYYMMDD-HHMMSS>.md` (with `-2`, `-3`, ... when that
+/// name is taken); a name in both tables is kept unless a carry mentions it.
+/// Then each carry's file, the one taken from its `from` place, moves to its
+/// `to` place. A file under any other name is left where it is. A failure stops
+/// the work where it is: every file is in its place or in `removed/`.
+///
+/// Blocking.
+///
+/// # Errors
+///
+/// Any I/O error inspecting a place or moving a file.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "reached only through ipc's RoleFiles, which is what the lint on this function and on the move enforces"
+)]
+pub fn settle_prompt_places(
+    roles_path: &Path,
+    before: &HashSet<String>,
+    after: &HashSet<String>,
+    carry: &[PromptCarry],
+) -> std::io::Result<()> {
+    let dir = prompt_dir(roles_path)?;
+    let base_dir = dir.parent().unwrap_or(&dir);
+    let carried: HashSet<&str> = carry
+        .iter()
+        .flat_map(|c| [c.from.as_str(), c.to.as_str()])
+        .collect();
+    let mut names: Vec<&str> = before
+        .iter()
+        .chain(after)
+        .map(String::as_str)
+        .chain(carried.iter().copied())
+        .filter(|name| {
+            is_valid_role_name(name)
+                && (carried.contains(name) || !(before.contains(*name) && after.contains(*name)))
+        })
+        .collect();
+    names.sort_unstable();
+    names.dedup();
+
+    let mut moved_from: HashMap<&str, PathBuf> = HashMap::new();
+    for name in names {
+        let place = dir.join(format!("{name}{PROMPT_EXT}"));
+        match std::fs::symlink_metadata(&place) {
+            Ok(_) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(err) => return Err(err),
+        }
+        moved_from.insert(name, move_aside(base_dir, &dir, name)?);
+    }
+    for c in carry {
+        if let Some(aside) = moved_from.get(c.from.as_str()) {
+            let to_name = format!("{}{PROMPT_EXT}", c.to);
+            yagura_os::move_config_no_replace(base_dir, aside, &dir, &to_name)?;
+        }
+    }
+    Ok(())
+}
+
+/// Moves the place of `name` into `removed/` under a name that is free, and
+/// returns where it went.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "reached only through settle_prompt_places"
+)]
+fn move_aside(base_dir: &Path, dir: &Path, name: &str) -> std::io::Result<PathBuf> {
+    let removed = dir.join(REMOVED_DIR);
+    let from = dir.join(format!("{name}{PROMPT_EXT}"));
+    let stamp = utc_stamp(SystemTime::now());
+    for attempt in 1..=MOVE_ASIDE_ATTEMPTS {
+        let leaf = if attempt == 1 {
+            format!("{name}-{stamp}{PROMPT_EXT}")
+        } else {
+            format!("{name}-{stamp}-{attempt}{PROMPT_EXT}")
+        };
+        match yagura_os::move_config_no_replace(base_dir, &from, &removed, &leaf) {
+            Ok(()) => return Ok(removed.join(leaf)),
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(err) => return Err(err),
+        }
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        "no free name in removed/",
+    ))
+}
+
+/// `YYYYMMDD-HHMMSS` in UTC.
+fn utc_stamp(at: SystemTime) -> String {
+    let secs = at
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|d| i64::try_from(d.as_secs()).ok())
+        .unwrap_or(0);
+    let (days, rest) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
+    // Days since 1970-01-01 to a civil date (proleptic Gregorian, March-based
+    // years so the leap day is the last day of the year).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let day_of_era = z.rem_euclid(146_097);
+    let year_of_era =
+        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_index = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * month_index + 2) / 5 + 1;
+    let month = if month_index < 10 {
+        month_index + 3
+    } else {
+        month_index - 9
+    };
+    let year = year_of_era + era * 400 + i64::from(month <= 2);
+    format!(
+        "{year:04}{month:02}{day:02}-{:02}{:02}{:02}",
+        rest / 3_600,
+        rest % 3_600 / 60,
+        rest % 60
+    )
 }
 
 /// What tells a window its role at start-up: the role's whole text (only when

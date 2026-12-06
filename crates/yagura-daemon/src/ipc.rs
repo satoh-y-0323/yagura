@@ -2267,7 +2267,7 @@ impl IpcServer {
             Ok(ClientMessage::SaveRoles {
                 roles,
                 default_role,
-                ..
+                carry_prompts,
             }) => {
                 plan::handle_save_roles(
                     &self.config,
@@ -2276,6 +2276,7 @@ impl IpcServer {
                     state,
                     roles,
                     default_role,
+                    carry_prompts,
                 )
                 .await;
                 FrameOutcome::Continue
