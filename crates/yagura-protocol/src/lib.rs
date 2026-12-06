@@ -1252,8 +1252,9 @@ pub enum OpenWindowExclusivityError {
     /// Both `command` and `profile` were provided.
     #[error("command and profile are mutually exclusive")]
     BothProvided,
-    /// `role` was provided alongside `command`. An argv window has neither a
-    /// door nor a launch context to deliver a role through.
+    /// `role` was provided alongside `command`. An argv window has no profile,
+    /// so it declares no way to hand its CLI yagura's MCP bridge, and yagura
+    /// cannot promise the role reaches it.
     #[error("command and role are mutually exclusive")]
     RoleWithCommand,
     /// None of `command`, `profile` and `role` was provided.
@@ -2350,6 +2351,14 @@ pub struct ProfileInfo {
     /// peer does not carry the field.
     #[serde(default)]
     pub limits: Vec<ProfileLimit>,
+    /// Whether, on this host, the profile declares a way to hand its CLI the
+    /// daemon's MCP bridge: this OS's `[mcp]` table, or a registration that
+    /// registers the bridge. A window reads its own role only through that
+    /// bridge. Decided from the profile alone: a launch may still drop the
+    /// bridge, and a registration may not have been made yet. Absence decodes
+    /// as `false`.
+    #[serde(default)]
+    pub takes_role: bool,
 }
 
 fn enabled_when_absent() -> bool {

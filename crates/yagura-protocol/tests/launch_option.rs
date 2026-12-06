@@ -570,6 +570,7 @@ fn profile_info_with(
         unavailable_kind: None,
         unavailable_guidance: None,
         limits: Vec::new(),
+        takes_role: true,
     }
 }
 
@@ -583,6 +584,10 @@ fn a_profile_that_accepts_no_launch_option_reports_null_for_both() {
          omitted, the same way the other optional fields are: got {encoded}"
     );
     assert!(encoded.contains("\"effort\":null"), "got {encoded}");
+    assert!(
+        encoded.contains("\"takes_role\":true"),
+        "whether a window can be given a role is always written: got {encoded}"
+    );
     let decoded: ProfileInfo = serde_json::from_str(&encoded).expect("must decode");
     assert_eq!(decoded, info);
 }
@@ -594,6 +599,10 @@ fn a_profile_info_decodes_a_document_written_before_the_fields_existed() {
         serde_json::from_str(body).expect("a document without the new keys must decode");
     assert_eq!(decoded.model, None);
     assert_eq!(decoded.effort, None);
+    assert!(
+        !decoded.takes_role,
+        "a document that does not say a profile can take a role says it cannot"
+    );
 }
 
 #[test]

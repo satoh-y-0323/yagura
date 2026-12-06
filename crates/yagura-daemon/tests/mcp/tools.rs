@@ -2208,6 +2208,7 @@ fn sample_profile(id: &str, display_name: &str) -> ProfileInfo {
         unavailable_kind: None,
         unavailable_guidance: None,
         limits: Vec::new(),
+        takes_role: true,
     }
 }
 
@@ -2247,6 +2248,7 @@ async fn list_profiles_maps_profile_list_response_to_a_profiles_array() {
             unavailable_kind: Some(ProfileUnavailableKind::NotFound),
             unavailable_guidance: None,
             limits: Vec::new(),
+            takes_role: false,
         },
     ];
     let transport = MockTransport::with_response(Ok(DaemonMessage::ProfileList {
@@ -2276,6 +2278,10 @@ async fn list_profiles_maps_profile_list_response_to_a_profiles_array() {
     assert_eq!(entries[0]["command"], serde_json::json!(["claude"]));
     assert_eq!(entries[1]["display_name"], "Codex CLI");
     assert_eq!(entries[1]["available"], serde_json::Value::Bool(false));
+    // A boolean per profile, false included: the caller picks a profile for a
+    // role by it.
+    assert_eq!(entries[0]["takes_role"], serde_json::Value::Bool(true));
+    assert_eq!(entries[1]["takes_role"], serde_json::Value::Bool(false));
     assert_eq!(
         entries[1]["unavailable_reason"],
         "codex was not found on PATH"
@@ -2309,6 +2315,7 @@ async fn list_profiles_omits_every_key_the_daemon_left_empty() {
             unavailable_kind: None,
             unavailable_guidance: None,
             limits: Vec::new(),
+            takes_role: false,
         }],
         warnings: Vec::new(),
     }));
@@ -2322,6 +2329,7 @@ async fn list_profiles_omits_every_key_the_daemon_left_empty() {
             "available".to_string(),
             "display_name".to_string(),
             "id".to_string(),
+            "takes_role".to_string(),
         ],
         "a profile with no optional value must carry its always-present keys only -- an \
          empty command is left out the same way, got: {entry}"
@@ -4349,6 +4357,7 @@ async fn list_profiles_leaves_out_a_disabled_profile_and_keeps_the_others_in_ord
         unavailable_kind: None,
         unavailable_guidance: None,
         limits: Vec::new(),
+        takes_role: false,
     };
     let transport = MockTransport::with_response(Ok(DaemonMessage::ProfileList {
         profiles: vec![
@@ -4383,6 +4392,7 @@ async fn list_profiles_leaves_out_a_disabled_profile_and_keeps_the_others_in_ord
             "detection".to_string(),
             "display_name".to_string(),
             "id".to_string(),
+            "takes_role".to_string(),
         ],
         "a listed profile carries the same keys as before and no enabled key, got: {}",
         entries[0]
@@ -4393,6 +4403,7 @@ async fn list_profiles_leaves_out_a_disabled_profile_and_keeps_the_others_in_ord
             "available".to_string(),
             "display_name".to_string(),
             "id".to_string(),
+            "takes_role".to_string(),
         ],
         "a listed profile with no optional value carries its always-present keys only, got: {}",
         entries[1]

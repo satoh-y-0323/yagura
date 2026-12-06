@@ -69,6 +69,17 @@ fn hex(bytes: &[u8]) -> String {
 /// A profile whose child logs every byte it reads to `log`, writes what it is sent
 /// between `<` and `>` as hex, and with `gated` writes those bytes once the file exists.
 fn write_script_profile(sandbox: &Sandbox, id: &str, log: &Path, gated: Option<(&Path, &[u8])>) {
+    write_script_profile_with(sandbox, id, log, gated, "");
+}
+
+/// [`write_script_profile`], followed by `extra_tables`.
+fn write_script_profile_with(
+    sandbox: &Sandbox,
+    id: &str,
+    log: &Path,
+    gated: Option<(&Path, &[u8])>,
+    extra_tables: &str,
+) {
     let child = holder_child();
     let mut argv = vec![child, "script".to_owned(), utf8(log).to_owned()];
     if let Some((gate, bytes)) = gated {
@@ -76,7 +87,7 @@ fn write_script_profile(sandbox: &Sandbox, id: &str, log: &Path, gated: Option<(
         argv.push(hex(bytes));
     }
     let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
-    sandbox.write_probe_profile(id, &argv, "");
+    sandbox.write_probe_profile(id, &argv, extra_tables);
 }
 
 fn count(haystack: &[u8], needle: &[u8]) -> usize {
@@ -1781,7 +1792,9 @@ async fn a_window_opened_with_a_role_keeps_it_when_taken_back_from_its_row_and_f
     const ROLE: &str = "reviewer";
     let sandbox = Sandbox::new("recover-role");
     let log = sandbox.tree.path().join("input.log");
-    write_script_profile(&sandbox, "script", &log, None);
+    // A window is given a role only by a profile that declares the bridge. The one
+    // argument that injects after the log's path leaves the script ungated.
+    write_script_profile_with(&sandbox, "script", &log, None, bins::DECLARES_MCP_BRIDGE);
     let roles = sandbox.tree.make_dir("roles").join("roles.toml");
     std::fs::write(
         &roles,

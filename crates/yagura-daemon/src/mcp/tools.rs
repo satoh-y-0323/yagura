@@ -889,6 +889,7 @@ pub async fn list_profiles<T: DaemonTransport>(transport: &T) -> Result<Value, T
                         Value::String(profile.display_name),
                     );
                     obj.insert("available".to_string(), Value::Bool(profile.available));
+                    obj.insert("takes_role".to_string(), Value::Bool(profile.takes_role));
                     if let Some(detection) = profile.detection {
                         obj.insert("detection".to_string(), Value::String(detection));
                     }

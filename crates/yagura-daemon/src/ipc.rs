@@ -547,6 +547,9 @@ struct PlannedOpen {
     /// What the profile cannot do on this host
     /// ([`crate::profile::shim_limits`]).
     limits: Vec<yagura_protocol::ProfileLimit>,
+    /// Whether the profile declares a way to hand its CLI the bridge
+    /// ([`crate::profile::takes_role`]).
+    takes_role: bool,
     /// Decides, right before spawn, whether the window is handed the room's
     /// introduction.
     chat: Arc<chat::ChatRuntime>,
@@ -3090,6 +3093,7 @@ impl IpcServer {
             bridge_scan,
             bridge_deny,
             limits: launch.limits,
+            takes_role: launch.takes_role,
             chat: Arc::clone(&self.chat),
             startup_role: None,
         };
@@ -3139,6 +3143,11 @@ impl IpcServer {
                 return;
             }
         };
+        // Judged on the `Profile` the launch was planned from, before anyone is asked.
+        if role.is_some() && !planned.takes_role {
+            outbound.reply(&role_unsupported_msg());
+            return;
+        }
         // `profile_and_options_for_open` already checked `role` against the table.
         planned.startup_role = role.as_deref().map(RoleLead::pointer_to);
         let cwd = match self.registry.check_open_request(&planned.request) {
@@ -4736,6 +4745,7 @@ fn to_profile_info(entry: crate::profile::ProfileEntry) -> ProfileInfo {
         unavailable_kind: entry.unavailable_kind,
         unavailable_guidance: entry.unavailable_guidance,
         limits: entry.limits,
+        takes_role: entry.takes_role,
     }
 }
 
@@ -7329,6 +7339,17 @@ fn role_rejected_msg() -> DaemonMessage {
     DaemonMessage::Error {
         code: "invalid_argument".to_string(),
         message: "there is no such role".to_string(),
+        rejected_argument: Some(RejectedArgument::Role.wire_name().to_string()),
+    }
+}
+
+/// The refusal for a `role` paired with a launch profile that declares no way
+/// to hand its CLI yagura's bridge, so yagura cannot promise the role reaches
+/// the window. It names the argument and never the value.
+fn role_unsupported_msg() -> DaemonMessage {
+    DaemonMessage::Error {
+        code: "invalid_argument".to_string(),
+        message: "this launch profile does not declare how to give its CLI yagura's MCP bridge, so a role cannot be delivered to its window".to_string(),
         rejected_argument: Some(RejectedArgument::Role.wire_name().to_string()),
     }
 }

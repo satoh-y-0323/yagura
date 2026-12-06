@@ -84,6 +84,16 @@ pub(crate) fn roles_toml(names: &[&str], default_role: Option<&str>) -> String {
     out
 }
 
+/// [`PROFILE`]'s source: a window is given a role only by a profile that declares
+/// the bridge.
+fn role_profile_source() -> String {
+    format!(
+        "{}{}",
+        ready_child_profile_source("Role Profile"),
+        bins::DECLARES_MCP_BRIDGE
+    )
+}
+
 async fn start(tag: &str, roles_toml: &str) -> Fixture {
     start_with(tag, roles_toml, |_| {}).await
 }
@@ -97,11 +107,7 @@ pub(crate) async fn start_with(
     let dir = unique_temp_dir(tag);
     let profiles_dir = dir.join("profiles");
     std::fs::create_dir_all(&profiles_dir).expect("create profiles dir");
-    write_profile(
-        &profiles_dir,
-        PROFILE,
-        &ready_child_profile_source("Role Profile"),
-    );
+    write_profile(&profiles_dir, PROFILE, &role_profile_source());
     std::fs::write(dir.join("roles.toml"), roles_toml).expect("write roles.toml");
     let mut config = config(&dir, profiles_dir, Some(dir.join("roles.toml")));
     tweak(&mut config);
@@ -818,11 +824,7 @@ async fn a_window_opened_with_a_role_has_it_without_a_plan_store() {
     let dir = unique_temp_dir("role-prompt-chosen-no-store");
     let profiles_dir = dir.join("profiles");
     std::fs::create_dir_all(&profiles_dir).expect("create profiles dir");
-    write_profile(
-        &profiles_dir,
-        PROFILE,
-        &ready_child_profile_source("Role Profile"),
-    );
+    write_profile(&profiles_dir, PROFILE, &role_profile_source());
     std::fs::write(dir.join("roles.toml"), roles_toml(&["review"], None))
         .expect("write roles.toml");
     let mut config = config(&dir, profiles_dir, Some(dir.join("roles.toml")));

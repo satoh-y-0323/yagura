@@ -420,7 +420,8 @@ impl<T: DaemonTransport + 'static> YaguraMcpServer<T> {
             opens with the profile, model and effort of the role's row and receives the \
             role's prompt; with profile and role, the profile, model and effort you give \
             are used whole and the role only sets the prompt. A role that has no row is \
-            refused. When profile or role is used, detection and vendor are not allowed. The returned window_id lasts as long as its window does, across a daemon restart; eviction ends it. detection selects a detection \
+            refused, and so is a role with a profile whose takes_role (see list_profiles) \
+            is false, including a role alone whose row's profile is. When profile or role is used, detection and vendor are not allowed. The returned window_id lasts as long as its window does, across a daemon restart; eviction ends it. detection selects a detection \
             definition name (without extension) from the two layers list_detections \
             reports: the definitions bundled with the daemon and its detection \
             directory, where a directory definition hides a bundled one of the same \
@@ -648,7 +649,9 @@ impl<T: DaemonTransport + 'static> YaguraMcpServer<T> {
             enumeration errors; it does not mean the call failed, and profiles may still \
             be a (possibly empty) list alongside it. Entries that accept model or effort \
             carry a model / effort key whose aliases list the profile's alias-to-value \
-            pairs in file order.",
+            pairs in file order. takes_role says whether the profile declares a way to \
+            hand its CLI yagura's MCP bridge, which a window reads its role through; a \
+            role cannot be opened with a profile where it is false.",
         input_schema = schema_object(json!({
             "type": "object",
             "properties": {},

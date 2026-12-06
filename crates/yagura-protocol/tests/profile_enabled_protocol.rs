@@ -234,6 +234,7 @@ fn sample_profile(enabled: bool) -> ProfileInfo {
         unavailable_kind: None,
         unavailable_guidance: None,
         limits: Vec::new(),
+        takes_role: true,
     }
 }
 

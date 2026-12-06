@@ -10,7 +10,7 @@
 
 use crate::common;
 use crate::common::bins::{
-    argv_probe_profile_source, echo_child_command, ready_child_profile_source,
+    DECLARES_MCP_BRIDGE, argv_probe_profile_source, echo_child_command, ready_child_profile_source,
 };
 use crate::common::open_request::OpenRequest;
 
@@ -408,10 +408,12 @@ const MODEL_AXIS_ONLY: &str = "\n[model]\nargs = [\"--tier\", \"{value}\"]\n";
 
 const ROLES: &str = "schema = 1\n\n\
     [[role]]\nname = \"reviewer\"\nprofile = \"role-a\"\nmodel = \"m-a\"\neffort = \"e-a\"\n\n\
-    [[role]]\nname = \"plain\"\nprofile = \"role-a\"\n";
+    [[role]]\nname = \"plain\"\nprofile = \"role-a\"\n\n\
+    [[role]]\nname = \"bare\"\nprofile = \"role-none\"\n";
 
-/// `profile_config` plus two argv-probe profiles and a `roles.toml` (written
-/// when `roles_toml` is given, wired in when `set_roles_path` is).
+/// `profile_config` plus argv-probe profiles and a `roles.toml` (written when
+/// `roles_toml` is given, wired in when `set_roles_path` is). `role-a` and
+/// `role-b` declare the bridge a role is read through; `role-none` does not.
 fn role_config(
     dir: &Path,
     auto_approve: &[&str],
@@ -423,12 +425,17 @@ fn role_config(
     write_profile(
         &profiles_dir,
         "role-a",
-        &argv_probe_profile_source("Role A", BOTH_AXES),
+        &argv_probe_profile_source("Role A", &format!("{BOTH_AXES}{DECLARES_MCP_BRIDGE}")),
     );
     write_profile(
         &profiles_dir,
         "role-b",
-        &argv_probe_profile_source("Role B", MODEL_AXIS_ONLY),
+        &argv_probe_profile_source("Role B", &format!("{MODEL_AXIS_ONLY}{DECLARES_MCP_BRIDGE}")),
+    );
+    write_profile(
+        &profiles_dir,
+        "role-none",
+        &argv_probe_profile_source("Role None", MODEL_AXIS_ONLY),
     );
     let roles_path = dir.join("roles.toml");
     if let Some(text) = roles_toml {
@@ -542,6 +549,43 @@ async fn a_role_that_cannot_be_used_is_refused_before_anyone_is_asked_and_names_
             expect_error_naming(read_response(&mut requester).await, "invalid_argument").as_deref(),
             Some("role"),
             "role {role:?} with a profile"
+        );
+    }
+    // A valid role paired with a profile that declares no way to hand its CLI
+    // the bridge: by the role's own row, by naming such a profile, and by a
+    // profile with no declaration at all.
+    for (role, profile) in [
+        ("bare", None),
+        ("reviewer", Some("role-none")),
+        ("plain", Some(PROFILE_ID)),
+    ] {
+        send_open_role(&mut requester, role, profile).await;
+        assert_eq!(
+            expect_error_naming(read_response(&mut requester).await, "invalid_argument").as_deref(),
+            Some("role"),
+            "role {role:?} with profile {profile:?}"
+        );
+    }
+    assert_eq!(window_count(&h).await, before, "nothing may start");
+}
+
+#[tokio::test]
+async fn a_role_with_a_profile_the_daemon_does_not_list_is_profile_not_found_and_does_not_blame_the_role()
+ {
+    let dir = TempDir::new("yagura-cli-test", "open-gate-role-unlisted");
+    let roles = format!("{ROLES}\n[[role]]\nname = \"lost\"\nprofile = \"no-such-profile\"\n");
+    let config = role_config(dir.path(), &["open_window"], Some(&roles), true);
+    let h = Harness::start("open-gate-role-unlisted", config).await;
+    let mut requester = window_connection(&h).await;
+    let before = window_count(&h).await;
+
+    for (role, profile) in [("plain", Some("no-such-profile")), ("lost", None)] {
+        send_open_role(&mut requester, role, profile).await;
+        assert_ne!(
+            expect_error_naming(read_response(&mut requester).await, "profile_not_found")
+                .as_deref(),
+            Some("role"),
+            "role {role:?} with profile {profile:?}"
         );
     }
     assert_eq!(window_count(&h).await, before, "nothing may start");

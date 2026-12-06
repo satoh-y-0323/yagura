@@ -388,6 +388,7 @@ wire_sample!(struct ProfileInfo {
     unavailable_kind,
     unavailable_guidance,
     limits,
+    takes_role,
 });
 wire_sample!(struct ProfileGuidance { text, command, url });
 wire_sample!(struct ProfileLimit {

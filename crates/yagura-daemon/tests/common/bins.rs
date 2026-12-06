@@ -264,6 +264,11 @@ pub fn argv_probe_profile_source(display_name: &str, extra_tables: &str) -> Stri
     )
 }
 
+/// A profile table declaring that the daemon's MCP bridge is handed to the CLI at
+/// launch, which is what lets a window of the profile be given a role. A daemon
+/// with no bridge injects nothing, so a profile carrying it launches the same argv.
+pub const DECLARES_MCP_BRIDGE: &str = "\n[mcp]\nargs = [\"--mcp-server={server}\"]\n";
+
 /// The argv of a window whose direct child first starts a grandchild, waits
 /// until it has written its process id to `pid_file`, lives
 /// `child_lifetime_ms` more and exits `0`. No shell re-parses any value.

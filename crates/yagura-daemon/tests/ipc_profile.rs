@@ -25,7 +25,9 @@
 //! is deliberately unlikely to exist anywhere.
 
 use crate::common;
-use crate::common::bins::{argv_probe_profile_source, echo_child_command, echo_child_path};
+use crate::common::bins::{
+    DECLARES_MCP_BRIDGE, argv_probe_profile_source, echo_child_command, echo_child_path,
+};
 use crate::common::open_request::OpenRequest;
 
 use std::path::{Path, PathBuf};
@@ -41,7 +43,7 @@ use common::{
     register_approver, send, send_handoff_from_profile, write_profile,
 };
 
-use yagura_daemon::profile::ProfileOs;
+use yagura_daemon::profile::{ProfileOs, parse_profile};
 use yagura_daemon::window::InputOrigin;
 use yagura_daemon::{DaemonConfig, OpenWindowRequest, RequestedCwd};
 use yagura_os::program::ProgramLookup;
@@ -391,6 +393,143 @@ async fn list_profiles_reports_availability_and_a_reason_per_entry() {
         "the kind travels beside the reason: {unavail:?}"
     );
     assert_eq!(unavail.unavailable_guidance, None, "{unavail:?}");
+}
+
+/// The key `[mcp.<os>]` and `by_os.<os>` tables name `os` by.
+fn os_table_key(os: ProfileOs) -> &'static str {
+    match os {
+        ProfileOs::Windows => "windows",
+        ProfileOs::MacOs => "macos",
+        _ => "linux",
+    }
+}
+
+/// An operating system other than the host's, chosen by `cfg`.
+fn other_os_key() -> &'static str {
+    if cfg!(windows) { "linux" } else { "windows" }
+}
+
+/// An `[mcp_registration]` that runs `add` and reads its status from a command.
+fn registration_with_add(add: &str) -> String {
+    format!(
+        "\n[mcp_registration]\nadd = {add}\nremove = [\"mcp\", \"remove\", \"{{server}}\"]\n\n\
+         [mcp_registration.status]\nargs = [\"mcp\", \"get\", \"{{server}}\"]\nformat = \"lines\"\n\
+         command = \"Command:\"\nabsent = \"No MCP server named\"\n"
+    )
+}
+
+/// An `[mcp_registration]` with no commands, whose per-instance settings file is written
+/// from `by_os` tables: `(os key, entries)`.
+fn registration_with_entries(by_os: &[(&str, &str)]) -> String {
+    let mut table = String::from(
+        "\n[mcp_registration.status]\nfile = \".neutral/settings.json\"\nformat = \"json\"\n\
+         command = \"/mcpServers/{server}/command\"\n\n\
+         [[mcp_registration.json_entry]]\nfile = \".neutral/{server}.json\"\n",
+    );
+    for (os, entries) in by_os {
+        table.push_str(&format!(
+            "\n[mcp_registration.json_entry.by_os.{os}]\n{entries}\n"
+        ));
+    }
+    table
+}
+
+const BRIDGE_ENTRY: &str = "\"/mcpServers/{server}\" = { command = \"{bridge}\", \
+     args = [\"--for-instance\", \"{server}\"], env = \"{env_refs}\" }";
+
+const OTHER_ENTRY: &str = "\"/hooks\" = { Stop = \"hook\" }";
+
+/// Every profile of the `takes_role` cases: its id, its declaration tables, and whether a
+/// window of it can be given a role.
+fn takes_role_cases() -> Vec<(&'static str, String, bool)> {
+    let host = os_table_key(ProfileOs::host());
+    let other = other_os_key();
+    vec![
+        ("mcp-table", DECLARES_MCP_BRIDGE.to_string(), true),
+        (
+            "registered-by-command",
+            registration_with_add(
+                "[\"mcp\", \"add\", \"{server}\", \"--\", \"{bridge}\", \"--for-instance\", \"{server}\"]",
+            ),
+            true,
+        ),
+        (
+            "registered-by-entry",
+            registration_with_entries(&[(host, BRIDGE_ENTRY)]),
+            true,
+        ),
+        ("declares-nothing", String::new(), false),
+        (
+            "mcp-table-of-another-os",
+            format!("\n[mcp.{other}]\nargs = [\"--mcp-server={{server}}\"]\n"),
+            false,
+        ),
+        (
+            "registration-without-the-instance",
+            registration_with_add("[\"mcp\", \"add\", \"{server}\", \"--\", \"{bridge}\"]"),
+            false,
+        ),
+        (
+            "registration-bridge-entry-of-another-os",
+            registration_with_entries(&[(other, BRIDGE_ENTRY), (host, OTHER_ENTRY)]),
+            false,
+        ),
+    ]
+}
+
+fn takes_role_profile_source(id: &str, tables: &str) -> String {
+    format!(
+        "schema = 1\ndisplay_name = \"Case {id}\"\n\n[command]\ndefault = [\"role-program\"]\n{tables}"
+    )
+}
+
+#[tokio::test]
+async fn list_profiles_reports_whether_a_profile_declares_a_way_to_hand_its_cli_the_bridge() {
+    let tree = TempDir::new("yagura-cli-test", "ipc-profile-takes-role");
+    let bin = tree.make_dir("bin");
+    let profiles_dir = tree.make_dir("profiles");
+    let cases = takes_role_cases();
+    for (id, tables, _) in &cases {
+        write_profile(&profiles_dir, id, &takes_role_profile_source(id, tables));
+    }
+    // The two registrations that lack the bridge still register something here, so a
+    // rule reading only that would call them `true`: they are what tells the two apart.
+    for (id, tables, _) in cases.iter().filter(|(id, _, _)| {
+        [
+            "registration-without-the-instance",
+            "registration-bridge-entry-of-another-os",
+        ]
+        .contains(id)
+    }) {
+        let profile = parse_profile(id, &takes_role_profile_source(id, tables))
+            .unwrap_or_else(|err| panic!("{id} must parse: {err:?}"));
+        let registration = profile.mcp_registration.expect("a registration table");
+        assert!(registration.registers_on(ProfileOs::host()), "{id}");
+    }
+    let harness = Harness::start(
+        "ipc-profile-takes-role",
+        config_with(Some(profiles_dir), lookup_in(&bin)),
+    )
+    .await;
+    let mut client = harness.connect().await;
+
+    let (profiles, warnings) = call_list_profiles(&mut client).await;
+
+    // Every case parses and is listed, so a `false` below is a reading of its
+    // declaration and not a profile the daemon left out.
+    for (id, _, _) in &cases {
+        find_profile(&profiles, id);
+    }
+    assert_eq!(warnings, Vec::<String>::new());
+    let read: Vec<(&str, bool)> = cases
+        .iter()
+        .map(|(id, _, _)| (*id, find_profile(&profiles, id).takes_role))
+        .collect();
+    let expected: Vec<(&str, bool)> = cases
+        .iter()
+        .map(|(id, _, takes_role)| (*id, *takes_role))
+        .collect();
+    assert_eq!(read, expected);
 }
 
 #[tokio::test]

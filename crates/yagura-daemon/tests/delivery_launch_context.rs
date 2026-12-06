@@ -363,6 +363,12 @@ fn write_hook_definition(dir: &Path) {
     .expect("write the hook_child definition");
 }
 
+/// [`REGISTRATION`] on a profile that also declares the bridge, which a window
+/// given a role requires of its profile.
+fn registration_declaring_the_bridge() -> String {
+    format!("{REGISTRATION}{}", bins::DECLARES_MCP_BRIDGE)
+}
+
 fn delivery_with_context() -> String {
     format!("wake = \"none\"\n{LAUNCH_CONTEXT}\n{LAUNCH_PROMPT}")
 }
@@ -709,7 +715,11 @@ async fn a_participant_with_a_role_is_started_with_a_pointer_to_it_before_the_in
     scene.write_registered_hooks();
     scene.write_prompt("review", &body_of("review"));
     scene.write_prompt("impl", &body_of("impl"));
-    let chosen_logs = scene.profile("hc-chosen", &delivery_with_context(), REGISTRATION);
+    let chosen_logs = scene.profile(
+        "hc-chosen",
+        &delivery_with_context(),
+        &registration_declaring_the_bridge(),
+    );
     let task_logs = scene.profile("hc-task", &delivery_with_context(), REGISTRATION);
     let plain_logs = scene.profile("hc-plain", &delivery_with_context(), REGISTRATION);
     let mut user = scene.user().await;
@@ -770,7 +780,11 @@ async fn a_window_with_a_role_that_will_not_take_part_in_chat_is_started_with_th
     .await;
     scene.write_prompt("review", &body_of("review"));
     scene.write_prompt("impl", &body_of("impl"));
-    let chosen_logs = scene.profile("hc-chosen", &delivery_with_context(), REGISTRATION);
+    let chosen_logs = scene.profile(
+        "hc-chosen",
+        &delivery_with_context(),
+        &registration_declaring_the_bridge(),
+    );
     let task_logs = scene.profile("hc-task", &delivery_with_context(), REGISTRATION);
     let mut user = scene.user().await;
     let mut owner = scene.plan_owner().await;

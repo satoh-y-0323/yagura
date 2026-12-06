@@ -498,6 +498,9 @@ pub struct ProfileEntry {
     /// What the profile cannot do on this host, independent of `available`
     /// ([`shim_limits`]).
     pub limits: Vec<ProfileLimit>,
+    /// Whether the profile declares a way to hand its CLI yagura's bridge on
+    /// this host ([`takes_role`]).
+    pub takes_role: bool,
 }
 
 /// The result of enumerating the resolved profiles directory.
@@ -585,6 +588,10 @@ pub struct ProfileLaunch {
     /// What the profile cannot do on this host ([`shim_limits`]), checked
     /// before anyone is asked to approve the launch.
     pub limits: Vec<ProfileLimit>,
+    /// Whether the profile declares a way to hand its CLI yagura's bridge on
+    /// this host ([`takes_role`]), read from the same `Profile` the launch
+    /// is built from.
+    pub takes_role: bool,
 }
 
 /// A profile's `[mcp]` or `[hooks]` table: argv elements (and the settings
@@ -2782,6 +2789,20 @@ fn wake_command_unavailability(
     })
 }
 
+/// Whether `profile` declares a way to hand its CLI yagura's bridge on `os`:
+/// the single decision a listing and the check before a role-bearing launch
+/// both read. For `[mcp]` the table's presence is the declaration, since how
+/// it names the bridge is a CLI-specific string (some only an environment
+/// variable reference) that is not read.
+#[must_use]
+pub fn takes_role(profile: &Profile, os: ProfileOs) -> bool {
+    profile.launch_tables.for_os(os).mcp.is_some()
+        || profile
+            .mcp_registration
+            .as_ref()
+            .is_some_and(|registration| registration.bridges_on(os))
+}
+
 /// What `profile` cannot do on this host although it may be launchable,
 /// because its program resolves to a Windows `.cmd` / `.bat` file whose
 /// arguments the command interpreter reads as its own syntax: a `model` /
@@ -3143,6 +3164,7 @@ fn listed_entry(profile: Profile, config: &DaemonConfig) -> ProfileEntry {
         };
     let command = listed_argv(&profile, config);
     let limits = shim_limits(&profile, config);
+    let takes_role = takes_role(&profile, config.host_os);
     ProfileEntry {
         id: profile.id,
         display_name: profile.display_name,
@@ -3158,6 +3180,7 @@ fn listed_entry(profile: Profile, config: &DaemonConfig) -> ProfileEntry {
         model: launch_option_info(profile.options.model.as_ref()),
         effort: launch_option_info(profile.options.effort.as_ref()),
         limits,
+        takes_role,
     }
 }
 
@@ -3315,6 +3338,7 @@ pub fn resolve_launch(
         .as_ref()
         .and_then(|registration| registration.deny().cloned());
     let limits = shim_limits(&profile, config);
+    let takes_role = takes_role(&profile, config.host_os);
     let mut env = profile.env;
     for (key, value) in additions.env {
         env.retain(|existing, _| !existing.eq_ignore_ascii_case(&key));
@@ -3346,6 +3370,7 @@ pub fn resolve_launch(
         hook_timeouts: profile.hook_timeouts,
         delivery: profile.delivery,
         limits,
+        takes_role,
     })
 }
 

@@ -554,6 +554,15 @@ impl JsonEntrySpec {
         self.files.iter().find_map(JsonFileSpec::claim)
     }
 
+    /// Whether a bridge entry (see `is_bridge_entry`) is written on `os`.
+    #[must_use]
+    pub fn writes_bridge_entry_on(&self, os: HostOs) -> bool {
+        self.files.iter().any(|file| {
+            file.selected(os)
+                .any(|(key, value)| is_bridge_entry(key, value))
+        })
+    }
+
     /// The file holding the bridge entries of every instance, as `target`
     /// names it.
     #[must_use]
@@ -1096,6 +1105,20 @@ impl McpRegistrationSpec {
     #[must_use]
     pub fn registers_on(&self, os: HostOs) -> bool {
         self.commands.is_some() || self.owns_entries(os)
+    }
+
+    /// Whether a registration made on `os` can hand a window's CLI the
+    /// bridge: the same fact [`Self::check_names_server`] gates a
+    /// registration on, and, for a settings-file registration, that a bridge
+    /// entry is written on `os`.
+    #[must_use]
+    pub fn bridges_on(&self, os: HostOs) -> bool {
+        self.names_server
+            && (self.commands.is_some()
+                || self
+                    .json_entry
+                    .as_ref()
+                    .is_some_and(|entry| entry.writes_bridge_entry_on(os)))
     }
 
     /// Whether this row's profile converts daemon-side paths through its
