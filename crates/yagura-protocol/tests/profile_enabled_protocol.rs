@@ -336,6 +336,10 @@ fn every_unavailable_kind_is_written_in_snake_case() {
             ProfileUnavailableKind::NeedsNativeProgram,
             "needs_native_program",
         ),
+        (
+            ProfileUnavailableKind::InvalidDetection,
+            "invalid_detection",
+        ),
     ] {
         let value = as_json(&unavailable_profile(kind, None));
         assert_eq!(

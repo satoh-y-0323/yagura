@@ -99,6 +99,11 @@ pub enum ToolError {
     /// Not an argument error: repeating the same request reworded will not help.
     #[error("profile disabled: {0}")]
     ProfileDisabled(String),
+    /// The named launch profile cannot be launched right now, for the reason
+    /// `list_profiles` gives it. Not an argument error: the request is well
+    /// formed, the profile is not usable until its cause is fixed.
+    #[error("profile unavailable: {0}")]
+    ProfileUnavailable(String),
     /// The named launch profile is not one `list_profiles` currently reports.
     /// Not an argument error: the identifier names nothing this host can launch.
     #[error("profile not found: {0}")]
@@ -136,6 +141,7 @@ impl ToolError {
             Self::PlanNotApproved(_) => "plan_not_approved",
             Self::NameTaken(_) => "name_taken",
             Self::ProfileDisabled(_) => "profile_disabled",
+            Self::ProfileUnavailable(_) => "profile_unavailable",
             Self::ProfileNotFound(_) => "profile_not_found",
             Self::Internal(_) => "internal",
         }
@@ -401,6 +407,7 @@ pub(crate) fn map_daemon_error(code: &str, message: String) -> ToolError {
         "plan_not_approved" => ToolError::PlanNotApproved(message),
         "name_taken" => ToolError::NameTaken(message),
         "profile_disabled" => ToolError::ProfileDisabled(message),
+        "profile_unavailable" => ToolError::ProfileUnavailable(message),
         "profile_not_found" => ToolError::ProfileNotFound(message),
         _ => ToolError::Internal(message),
     }

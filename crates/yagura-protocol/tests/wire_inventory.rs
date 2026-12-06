@@ -1424,6 +1424,7 @@ fn profile_unavailable_kind_wire_variants() -> BTreeSet<String> {
         ProfileUnavailableKind::NoCommand,
         ProfileUnavailableKind::NoDefaultShell,
         ProfileUnavailableKind::NeedsNativeProgram,
+        ProfileUnavailableKind::InvalidDetection,
         ProfileUnavailableKind::Unknown,
     ]
     .into_iter()
@@ -1434,6 +1435,7 @@ fn profile_unavailable_kind_wire_variants() -> BTreeSet<String> {
             ProfileUnavailableKind::NoCommand => "no_command",
             ProfileUnavailableKind::NoDefaultShell => "no_default_shell",
             ProfileUnavailableKind::NeedsNativeProgram => "needs_native_program",
+            ProfileUnavailableKind::InvalidDetection => "invalid_detection",
             ProfileUnavailableKind::Unknown => "unknown",
         };
         serde_spelling(&kind, hand)

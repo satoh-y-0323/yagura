@@ -2882,7 +2882,8 @@ impl IpcServer {
     ///
     /// Returns the answer the caller must send: `profile_not_found` when the
     /// named profile is not one `list_profiles` reports, `profile_disabled`
-    /// when its `enabled` key switches it off, `unsupported` when a
+    /// when its `enabled` key switches it off, `profile_unavailable` when
+    /// `list_profiles` reports it as not launchable, `unsupported` when a
     /// supplied launch option cannot pass this host's program
     /// ([`crate::profile::shim_limits`]), `invalid_argument` for every other
     /// rejection here, none of which depends on who is asking. A
@@ -2914,7 +2915,7 @@ impl IpcServer {
                 })?;
             }
         }
-        let launch = crate::profile::resolve_launch(
+        let launch = crate::profile::resolve_launch_to_open(
             &self.config,
             profile,
             cwd.map(PathBuf::from),
@@ -5049,7 +5050,8 @@ fn error_msg(code: &str, message: &str) -> DaemonMessage {
 /// profile-addressed launch paths (`open_window_from_profile`,
 /// `open_task_window`, `send_handoff`) send through
 /// [`IpcServer::plan_from_profile`]: `UnknownProfile` is `profile_not_found`,
-/// `Disabled` is `profile_disabled`, every other variant a caller mistake
+/// `Disabled` is `profile_disabled`, `Unavailable` is `profile_unavailable`
+/// carrying the listing's reason, every other variant a caller mistake
 /// reported as `invalid_argument`.
 fn profile_launch_error_msg(err: &crate::profile::ProfileLaunchError) -> DaemonMessage {
     match err {
@@ -5058,6 +5060,9 @@ fn profile_launch_error_msg(err: &crate::profile::ProfileLaunchError) -> DaemonM
         }
         crate::profile::ProfileLaunchError::Disabled => {
             error_msg("profile_disabled", &err.to_string())
+        }
+        crate::profile::ProfileLaunchError::Unavailable(_) => {
+            error_msg("profile_unavailable", &err.to_string())
         }
         _ => error_msg("invalid_argument", &err.to_string()),
     }

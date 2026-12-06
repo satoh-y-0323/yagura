@@ -4340,7 +4340,7 @@ fn validate_open_request(
         && !is_valid_detection_name(detection)
     {
         return Err(WindowOpenError::InvalidArgument {
-            reason: format!("detection name must match [a-z0-9_-]{{1,64}}, got {detection:?}"),
+            reason: "the detection definition name is not valid".to_string(),
             argument: None,
         });
     }

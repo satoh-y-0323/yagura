@@ -1290,7 +1290,7 @@ async fn open_window_maps_an_unexpected_daemon_message_variant_to_internal() {
 
 #[test]
 fn tool_error_code_covers_every_adr_mcp_2_error_code() {
-    let cases: [(ToolError, &str); 10] = [
+    let cases: [(ToolError, &str); 11] = [
         (
             ToolError::DaemonUnavailable("x".to_string()),
             "daemon_unavailable",
@@ -1313,6 +1313,10 @@ fn tool_error_code_covers_every_adr_mcp_2_error_code() {
         (
             ToolError::ProfileDisabled("x".to_string()),
             "profile_disabled",
+        ),
+        (
+            ToolError::ProfileUnavailable("x".to_string()),
+            "profile_unavailable",
         ),
         (
             ToolError::ProfileNotFound("x".to_string()),
@@ -4447,6 +4451,80 @@ async fn a_daemon_profile_disabled_refusal_becomes_profile_disabled_carrying_the
         ToolError::ProfileDisabled(message) => assert_eq!(message, DISABLED_PROFILE_MESSAGE),
         other => panic!("expected ToolError::ProfileDisabled, got {other:?}"),
     }
+}
+
+/// The daemon's refusal for a launch profile its listing reports unavailable.
+const UNAVAILABLE_PROFILE_MESSAGE: &str = "the executable for this profile could not be found";
+
+fn profile_unavailable_error() -> DaemonMessage {
+    DaemonMessage::Error {
+        code: "profile_unavailable".to_string(),
+        message: UNAVAILABLE_PROFILE_MESSAGE.to_string(),
+        rejected_argument: None,
+    }
+}
+
+#[tokio::test]
+async fn a_daemon_profile_unavailable_refusal_becomes_profile_unavailable_carrying_the_daemons_message()
+ {
+    let transport = MockTransport::with_response(Ok(profile_unavailable_error()));
+
+    let err = open_window(&transport, profile_open_window_args("agent-b"))
+        .await
+        .expect_err("must fail");
+
+    match err {
+        ToolError::ProfileUnavailable(message) => {
+            assert_eq!(message, UNAVAILABLE_PROFILE_MESSAGE)
+        }
+        other => panic!("expected ToolError::ProfileUnavailable, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn send_handoff_relays_an_unavailable_profile_refusal_as_profile_unavailable() {
+    let transport = MockTransport::with_response(Ok(profile_unavailable_error()));
+
+    let err = send_handoff(&transport, valid_profile_handoff_args())
+        .await
+        .expect_err("must fail");
+
+    assert_eq!(err.code(), "profile_unavailable");
+    match err {
+        ToolError::ProfileUnavailable(message) => {
+            assert_eq!(message, UNAVAILABLE_PROFILE_MESSAGE)
+        }
+        other => panic!("expected ToolError::ProfileUnavailable, got {other:?}"),
+    }
+    match transport.last_sent() {
+        ClientMessage::SendHandoff { profile, .. } => {
+            assert_eq!(profile, Some("claude-code".to_string()));
+        }
+        other => panic!("expected ClientMessage::SendHandoff, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn open_task_window_relays_an_unavailable_profile_refusal_as_profile_unavailable() {
+    let transport = MockTransport::with_response(Ok(profile_unavailable_error()));
+    let args = OpenTaskWindowArgs {
+        plan_id: Some("p1".to_string()),
+        task_id: Some("t1".to_string()),
+        name: None,
+    };
+
+    let err = open_task_window(&transport, args)
+        .await
+        .expect_err("must fail");
+
+    assert_eq!(err.code(), "profile_unavailable");
+    match err {
+        ToolError::ProfileUnavailable(message) => {
+            assert_eq!(message, UNAVAILABLE_PROFILE_MESSAGE)
+        }
+        other => panic!("expected ToolError::ProfileUnavailable, got {other:?}"),
+    }
+    assert_eq!(transport.call_count(), 1);
 }
 
 #[tokio::test]

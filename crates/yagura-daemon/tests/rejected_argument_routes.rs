@@ -83,16 +83,19 @@ fn message_of(frame: &Map<String, Value>) -> &str {
         .expect("an error frame must carry a message")
 }
 
-/// A profile whose `[command]` names a program nothing resolves: every case
-/// here is refused before a spawn is ever attempted.
+/// A profile whose `[command]` names the `echo_child` fixture by absolute
+/// path, so the listing finds it available: every case here is refused on its
+/// cwd before a spawn is ever attempted.
 fn cwd_probe_profile_source(declared_cwd: Option<&Path>) -> String {
+    let program = echo_child_path();
     let cwd_line = match declared_cwd {
         Some(path) => format!("cwd = '{}'\n", path.display()),
         None => String::new(),
     };
     format!(
         "schema = 1\ndisplay_name = \"Cwd Probe\"\n{cwd_line}\n[command]\ndefault = \
-         ['rejected-argument-probe']\n"
+         ['{}']\n",
+        program.display()
     )
 }
 

@@ -448,7 +448,17 @@ async fn an_invalid_detection_name_is_reported_as_invalid_not_as_missing() {
     );
 
     let listing = list_profiles(&fixture.config);
-    let warning = entry_for(&listing, INVALID_NAME_PROFILE)
+    let entry = entry_for(&listing, INVALID_NAME_PROFILE);
+    assert!(
+        !entry.available,
+        "a profile no window can be opened from must be listed unavailable: {entry:?}"
+    );
+    assert_eq!(
+        entry.unavailable_kind,
+        Some(yagura_protocol::ProfileUnavailableKind::InvalidDetection),
+        "the listing names the kind of reason: {entry:?}"
+    );
+    let warning = entry
         .detection_warning
         .clone()
         .expect("an invalid detection name must still be reported, not silently dropped");

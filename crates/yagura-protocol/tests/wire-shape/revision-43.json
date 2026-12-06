@@ -1603,6 +1603,7 @@
       "unknown"
     ],
     "ProfileUnavailableKind": [
+      "invalid_detection",
       "metacharacter",
       "needs_native_program",
       "no_command",

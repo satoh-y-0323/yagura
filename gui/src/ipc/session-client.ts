@@ -475,6 +475,7 @@ export type ProfileUnavailableKind =
   | 'no_command'
   | 'no_default_shell'
   | 'needs_native_program'
+  | 'invalid_detection'
   | 'unknown';
 
 const PROFILE_UNAVAILABLE_KINDS: ReadonlySet<string> = new Set<ProfileUnavailableKind>([
@@ -483,6 +484,7 @@ const PROFILE_UNAVAILABLE_KINDS: ReadonlySet<string> = new Set<ProfileUnavailabl
   'no_command',
   'no_default_shell',
   'needs_native_program',
+  'invalid_detection',
 ]);
 
 /**

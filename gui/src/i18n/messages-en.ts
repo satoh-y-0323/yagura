@@ -408,6 +408,7 @@ export const messagesEn = {
       no_command: 'no command for this OS',
       no_default_shell: 'no default shell',
       needs_native_program: 'needs a different install (see Settings › Profiles)',
+      invalid_detection: 'invalid detection name',
     },
     /** A profile option that cannot be chosen: its name, then why. */
     profileChoiceUnavailable: (name: DisplayLine, why: UiText | DisplayLine): string =>
@@ -1102,6 +1103,7 @@ export const messagesEn = {
       no_default_shell: 'no default shell was found when the daemon started',
       needs_native_program:
         "yagura passes messages to this CLI as arguments, which a Windows .cmd / .bat file can't carry unchanged",
+      invalid_detection: "the profile names a detection definition by a name that isn't valid",
     },
     /** The visible text is the accessible name, so the two buttons differ for a screen reader too. */
     profileCopyCommand: 'Copy command',

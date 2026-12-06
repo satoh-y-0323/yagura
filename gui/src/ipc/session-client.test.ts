@@ -556,6 +556,28 @@ describe('invokeListProfiles', () => {
     });
   });
 
+  it('reads an invalid detection name as its own kind of reason, not as unknown', async () => {
+    invokeMock.mockResolvedValueOnce({
+      profiles: [
+        {
+          ...RAW_PROFILE,
+          available: false,
+          unavailable_reason: 'the detection definition name is not valid',
+          unavailable_kind: 'invalid_detection',
+        },
+      ],
+      warnings: [],
+    });
+
+    const result = await invokeListProfiles();
+
+    expect(result.profiles[0]).toMatchObject({
+      reason: 'the detection definition name is not valid',
+      unavailableKind: 'invalid_detection',
+      guidance: null,
+    });
+  });
+
   it('returns the warnings array unchanged', async () => {
     invokeMock.mockResolvedValueOnce({
       profiles: [],

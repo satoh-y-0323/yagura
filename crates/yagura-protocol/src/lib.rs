@@ -297,6 +297,11 @@
 //! host, and an open request that names a role together with a profile whose
 //! `takes_role` is false is refused with `invalid_argument` and
 //! `rejected_argument` `role` before any approval is asked.
+//! [`ProfileUnavailableKind`] gains `invalid_detection`, and the three requests
+//! that open a window from a profile (`open_window_from_profile`,
+//! `open_task_window` and `send_handoff`) refuse a profile `profile_list`
+//! reports as not launchable with the error code `profile_unavailable`,
+//! carrying the listed reason as the message.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -2470,6 +2475,9 @@ pub enum ProfileUnavailableKind {
     /// The profile wakes its CLI by running its program with the text as an
     /// argument, and that program is a Windows `.cmd` / `.bat` file.
     NeedsNativeProgram,
+    /// The profile names a detection definition by a name the naming rule
+    /// refuses.
+    InvalidDetection,
     /// A kind this build does not know.
     #[serde(other)]
     Unknown,

@@ -134,6 +134,10 @@ const REASON_LAUNCH_PROMPT_THROUGH_SHIM: &str = "a request handed over at launch
 /// interpreter would reinterpret the room's introduction and the note naming
 /// the window's role on the program's command line.
 const REASON_LAUNCH_CONTEXT_THROUGH_SHIM: &str = "the room's introduction and the note naming the window's role, handed over at launch, cannot pass unchanged through this profile's program, a Windows .cmd / .bat file";
+/// Reason text for [`ProfileUnavailableKind::InvalidDetection`]: the profile
+/// names a detection definition by a name the naming rule refuses. Names
+/// nothing, so it never echoes the profile's own text.
+const REASON_INVALID_DETECTION: &str = "the detection definition name is not valid";
 /// The refusal text for a profile its `enabled` key switches off: the
 /// `Display` of [`ProfileLaunchError::Disabled`] and the reason
 /// [`resolve_model_choices`] gives, so both read the same.
@@ -886,7 +890,8 @@ pub struct UnsupportedSchemaVersion(pub u32);
 
 /// Errors refusing to resolve a launch. The daemon answers
 /// [`ProfileLaunchError::UnknownProfile`] as `profile_not_found`,
-/// [`ProfileLaunchError::Disabled`] as `profile_disabled` and every other
+/// [`ProfileLaunchError::Disabled`] as `profile_disabled`,
+/// [`ProfileLaunchError::Unavailable`] as `profile_unavailable` and every other
 /// variant as `invalid_argument`.
 #[derive(Debug, Clone, Error)]
 pub enum ProfileLaunchError {
@@ -899,6 +904,10 @@ pub enum ProfileLaunchError {
     /// The profile's `enabled` key switches it off.
     #[error("{REASON_DISABLED}")]
     Disabled,
+    /// [`unavailability`] reports the profile cannot be launched right now.
+    /// Only [`resolve_launch_to_open`] returns it.
+    #[error("{}", .0.reason)]
+    Unavailable(Unavailability),
     /// The profile has a `[command]` table, but it names no argv for the
     /// current operating system. [`resolve_launch`] never returns it: such a
     /// profile is not listed, so it is [`ProfileLaunchError::UnknownProfile`].
@@ -2705,16 +2714,27 @@ impl Unavailability {
 /// callers consult, so a listing and a launch attempt never disagree, and the
 /// one place a reason's kind and its text are decided together.
 ///
-/// The reason text is one of five fixed sentences, each naming no path:
-/// executable not found, a metacharacter the command interpreter would
-/// reinterpret, no argv for this operating system, no default shell resolved,
-/// and a wake by command through a Windows `.cmd` / `.bat` file (followed by
-/// the profile's own guidance). No argv for this operating system is answered
-/// for any `profile` passed in, but never reaches a listing: [`list_profiles`]
-/// leaves such a profile out. Whether the profile is switched off
-/// ([`Profile::enabled`]) is not a reason here.
+/// The reason text is one of six fixed sentences, each naming no path:
+/// a detection definition name the naming rule refuses (checked first, since
+/// no window can be opened from it whatever the argv is), executable not
+/// found, a metacharacter the command interpreter would reinterpret, no argv
+/// for this operating system, no default shell resolved, and a wake by command
+/// through a Windows `.cmd` / `.bat` file (followed by the profile's own
+/// guidance). No argv for this operating system is answered for any `profile`
+/// passed in, but never reaches a listing: [`list_profiles`] leaves such a
+/// profile out. Whether the profile is switched off ([`Profile::enabled`]) is
+/// not a reason here.
 #[must_use]
 pub fn unavailability(profile: &Profile, config: &DaemonConfig) -> Option<Unavailability> {
+    if let Some(name) = profile.detection.as_deref()
+        && !is_valid_detection_name(name)
+    {
+        return Some(Unavailability::fixed(
+            ProfileUnavailableKind::InvalidDetection,
+            REASON_INVALID_DETECTION,
+        ));
+    }
+
     let argv = match &profile.command {
         Some(command) => match argv_for_os(command, config.host_os) {
             Some(argv) => argv,
@@ -3315,6 +3335,43 @@ pub fn resolve_launch(
     options: &LaunchOptionValues,
 ) -> Result<ProfileLaunch, ProfileLaunchError> {
     let profile = refuse_if_disabled(find_listed_profile(config, profile_id)?)?;
+    launch_from_profile(config, profile, cwd, name, options)
+}
+
+/// [`resolve_launch`] for a request that opens a new window: the profile is
+/// read once and, when [`unavailability`] reports a reason, refused with it
+/// before anything else is decided, so an open request and a listing never
+/// disagree about whether the profile can be used.
+///
+/// Kept apart from [`resolve_launch`], which also serves recovering a window
+/// after a restart and the base argv of a wake: those must not drop a live
+/// window's settings because a program is momentarily missing.
+///
+/// # Errors
+///
+/// Everything [`resolve_launch`] returns, and
+/// [`ProfileLaunchError::Unavailable`] carrying [`unavailability`]'s reason.
+pub fn resolve_launch_to_open(
+    config: &DaemonConfig,
+    profile_id: &str,
+    cwd: Option<PathBuf>,
+    name: Option<String>,
+    options: &LaunchOptionValues,
+) -> Result<ProfileLaunch, ProfileLaunchError> {
+    let profile = refuse_if_disabled(find_listed_profile(config, profile_id)?)?;
+    if let Some(found) = unavailability(&profile, config) {
+        return Err(ProfileLaunchError::Unavailable(found));
+    }
+    launch_from_profile(config, profile, cwd, name, options)
+}
+
+fn launch_from_profile(
+    config: &DaemonConfig,
+    profile: Profile,
+    cwd: Option<PathBuf>,
+    name: Option<String>,
+    options: &LaunchOptionValues,
+) -> Result<ProfileLaunch, ProfileLaunchError> {
     let mut argv = launch_argv(&profile, config)?;
     let additions = launch_option_additions(&profile.options, options)?;
     argv.extend(additions.args);

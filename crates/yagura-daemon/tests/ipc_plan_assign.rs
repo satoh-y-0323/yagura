@@ -52,11 +52,26 @@ fn write_plain_profile(dir: &Path, id: &str, display_name: &str) {
     write_profile(dir, id, &ready_child_profile_source(display_name));
 }
 
+/// `exit_with_code_command("0")` with an absolute program path on Windows, so
+/// the listing finds the program as well as the spawn does.
+#[cfg(windows)]
+fn self_exiting_argv() -> Vec<String> {
+    let system_root = std::env::var("SystemRoot").expect("SystemRoot must be set on Windows");
+    let mut argv = exit_with_code_command("0");
+    argv[0] = format!("{system_root}\\System32\\cmd.exe");
+    argv
+}
+
+#[cfg(not(windows))]
+fn self_exiting_argv() -> Vec<String> {
+    exit_with_code_command("0")
+}
+
 /// A profile whose `[command]` is a fixed self-exiting process: the profile
 /// counterpart of `exit_with_code_command`, for a task window that must exit
 /// on its own without a human closing it.
 fn write_self_exiting_profile(dir: &Path, id: &str, display_name: &str) {
-    let argv = exit_with_code_command("0");
+    let argv = self_exiting_argv();
     let elements: Vec<String> = argv.iter().map(|element| format!("'{element}'")).collect();
     let source = format!(
         "schema = 1\ndisplay_name = \"{display_name}\"\n\n[command]\ndefault = [{}]\n",
@@ -987,6 +1002,89 @@ async fn open_task_window_never_spawns_a_child_when_refused() {
     assert_eq!(
         before, after,
         "a refused open_task_window must never spawn a child"
+    );
+}
+
+/// `open_window_from_profile`, `open_task_window` and `send_handoff` all
+/// decide whether a profile can be used with the judgement `list_profiles`
+/// makes, so each refuses a profile the listing reports unavailable with the
+/// listed reason, and none opens a window.
+#[tokio::test]
+async fn the_three_opening_routes_refuse_an_unavailable_profile_with_the_listed_reason() {
+    let dir = unique_temp_dir("plan-assign-open-unavailable");
+    let profiles_dir = dir.join("profiles");
+    std::fs::create_dir_all(&profiles_dir).expect("create profiles dir");
+    let missing = common::guaranteed_nonexistent_exe_path();
+    write_profile(
+        &profiles_dir,
+        "unavailable",
+        &format!(
+            "schema = 1\ndisplay_name = \"Unavailable\"\n\n[command]\ndefault = ['{}']\n",
+            missing.display()
+        ),
+    );
+    let (h, _locks) = start_ledger(
+        "plan-assign-open-unavailable",
+        assign_config(&dir, profiles_dir, None, &[]),
+    )
+    .await;
+
+    let mut owner = h.connect().await;
+    open_and_identify(&h, &mut owner).await;
+    let plan = create_ok(
+        &mut owner,
+        "plan",
+        vec![task_with_profile("task", "unavailable")],
+    )
+    .await;
+
+    let mut caller = h.connect().await;
+    send(&mut caller, &ClientMessage::ListProfiles).await;
+    let reason = match read_response(&mut caller).await {
+        DaemonMessage::ProfileList { profiles, .. } => profiles
+            .into_iter()
+            .find(|profile| profile.id == "unavailable")
+            .and_then(|profile| {
+                assert!(!profile.available, "{profile:?}");
+                profile.unavailable_reason
+            })
+            .expect("the listing reports the profile unavailable, with a reason"),
+        other => panic!("expected profile_list, got {other:?}"),
+    };
+    let before = common::call_list_windows(&mut caller).await.len();
+
+    send(
+        &mut caller,
+        &crate::common::open_request::OpenRequest::profile("unavailable").message(),
+    )
+    .await;
+    let from_profile = expect_error(read_response(&mut caller).await, "profile_unavailable");
+    let handoff = expect_error(
+        common::call_send_handoff_from_profile(
+            &mut caller,
+            "unavailable",
+            None,
+            None,
+            "src/foo.rs",
+            "look",
+        )
+        .await,
+        "profile_unavailable",
+    );
+    let task_window = expect_error(
+        open_task_window(&mut owner, &plan.plan_id, "task", None).await,
+        "profile_unavailable",
+    );
+
+    assert_eq!(
+        (from_profile, handoff, task_window),
+        (reason.clone(), reason.clone(), reason),
+        "every route says what the listing said"
+    );
+    assert_eq!(
+        common::call_list_windows(&mut caller).await.len(),
+        before,
+        "a refused open must not open a window"
     );
 }
 

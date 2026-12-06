@@ -232,10 +232,16 @@ fn profile_source_with_no_argv_for_host() -> String {
 /// the child ever sees it; `KEPT` is not reserved and must survive.
 fn reserved_env_profile_source() -> String {
     let command = if cfg!(windows) {
-        "windows = [\"cmd.exe\", \"/c\", \"echo %YAGURA_WINDOW_ID% [%KEPT%]\"]\n"
+        // An absolute path, so the listing finds the program too.
+        let system_root = std::env::var("SystemRoot").expect("SystemRoot must be set on Windows");
+        format!(
+            "windows = ['{system_root}\\System32\\cmd.exe', \"/c\", \
+             \"echo %YAGURA_WINDOW_ID% [%KEPT%]\"]\n"
+        )
     } else {
         "linux = [\"/bin/sh\", \"-c\", \"echo $YAGURA_WINDOW_ID [$KEPT]\"]\n\
          macos = [\"/bin/sh\", \"-c\", \"echo $YAGURA_WINDOW_ID [$KEPT]\"]\n"
+            .to_string()
     };
     format!(
         "schema = 1\ndisplay_name = \"Reserved Env Launch\"\n\n[command]\n{command}\n[env]\n\
@@ -334,6 +340,38 @@ fn find_window<'a>(windows: &'a [WindowInfo], id: &str) -> &'a WindowInfo {
         .unwrap_or_else(|| panic!("window {id:?} not found in window_list: {windows:?}"))
 }
 
+/// Asserts that opening the listed `entry` is refused as `profile_unavailable`
+/// with exactly the reason the listing gave it, naming no rejected argument
+/// (as `profile_disabled` does), and that no window is opened.
+async fn expect_open_refused_as_listed(client: &mut Connection, entry: &ProfileInfo) {
+    let reason = entry
+        .unavailable_reason
+        .clone()
+        .unwrap_or_else(|| panic!("an unavailable entry carries a reason: {entry:?}"));
+    let before = call_list_windows(client).await.len();
+    let response = call_open_window_from_profile(client, &entry.id, None, None).await;
+    match response {
+        DaemonMessage::Error {
+            code,
+            message,
+            rejected_argument,
+        } => {
+            assert_eq!(code, "profile_unavailable", "{entry:?}");
+            assert_eq!(
+                message, reason,
+                "the refusal says what the listing said: {entry:?}"
+            );
+            assert_eq!(rejected_argument, None, "{entry:?}");
+        }
+        other => panic!("expected the profile_unavailable error for {entry:?}, got {other:?}"),
+    }
+    assert_eq!(
+        call_list_windows(client).await.len(),
+        before,
+        "a refused open must not open a window: {entry:?}"
+    );
+}
+
 // =============================================================================
 // Listing: availability, reason, warnings, re-read on every call
 // =============================================================================
@@ -354,6 +392,22 @@ async fn list_profiles_reports_availability_and_a_reason_per_entry() {
         "unavail",
         "schema = 1\ndisplay_name = \"Unavailable\"\n\n[command]\ndefault = \
          [\"definitely-not-present-program\"]\n",
+    );
+    write_profile(
+        &profiles_dir,
+        "no-shell",
+        "schema = 1\ndisplay_name = \"No Shell\"\n",
+    );
+    write_profile(
+        &profiles_dir,
+        "bad-detection",
+        "schema = 1\ndisplay_name = \"Bad Detection\"\ndetection = \"Not A Valid Name!\"\n\n\
+         [command]\ndefault = [\"avail-program\"]\n",
+    );
+    write_profile(
+        &profiles_dir,
+        "no-host-argv",
+        &profile_source_with_no_argv_for_host(),
     );
 
     let config = config_with(Some(profiles_dir), lookup_in(&bin));
@@ -393,6 +447,23 @@ async fn list_profiles_reports_availability_and_a_reason_per_entry() {
         "the kind travels beside the reason: {unavail:?}"
     );
     assert_eq!(unavail.unavailable_guidance, None, "{unavail:?}");
+
+    // Opening is decided by the same judgement the listing made, so it is
+    // refused for every kind of reason the listing gave, with that reason.
+    for (id, kind) in [
+        ("unavail", ProfileUnavailableKind::NotFound),
+        ("no-shell", ProfileUnavailableKind::NoDefaultShell),
+        ("bad-detection", ProfileUnavailableKind::InvalidDetection),
+    ] {
+        let entry = find_profile(&profiles, id);
+        assert_eq!(entry.unavailable_kind, Some(kind), "{entry:?}");
+        assert!(!entry.available, "{entry:?}");
+        expect_open_refused_as_listed(&mut client, entry).await;
+    }
+    // A profile with no command for this host is not listed, and stays a missing profile.
+    assert!(!profiles.iter().any(|p| p.id == "no-host-argv"));
+    let response = call_open_window_from_profile(&mut client, "no-host-argv", None, None).await;
+    expect_error(response, "profile_not_found");
 }
 
 /// The key `[mcp.<os>]` and `by_os.<os>` tables name `os` by.
@@ -546,6 +617,12 @@ async fn list_profiles_carries_a_shim_profiles_guidance_apart_from_its_reason() 
          url = \"https://a.test/native\" }\n\n[command]\ndefault = [\"shimmed\"]\n\n\
          [delivery]\nwake = \"command\"\nwake_args = [\"queue\", \"{text}\"]\n",
     );
+    write_profile(
+        &profiles_dir,
+        "metachar",
+        "schema = 1\ndisplay_name = \"Metachar\"\n\n[command]\nwindows = \
+         [\"shimmed\", \"%PATH%\"]\n",
+    );
 
     let config = DaemonConfig {
         host_os: ProfileOs::Windows,
@@ -572,6 +649,16 @@ async fn list_profiles_carries_a_shim_profiles_guidance_apart_from_its_reason() 
         }),
         "the three parts travel apart, so a client can show, copy and open each: {shimmed:?}"
     );
+
+    // Neither kind of reason can be opened around: the refusal repeats the listed reason.
+    let metachar = find_profile(&profiles, "metachar");
+    assert_eq!(
+        metachar.unavailable_kind,
+        Some(ProfileUnavailableKind::Metacharacter),
+        "{metachar:?}"
+    );
+    expect_open_refused_as_listed(&mut client, shimmed).await;
+    expect_open_refused_as_listed(&mut client, metachar).await;
 }
 
 /// A profile whose `[effort]` template quotes the value (a cmd metacharacter outside
