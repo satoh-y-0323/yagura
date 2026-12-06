@@ -71,6 +71,8 @@ use windows::Win32::Storage::FileSystem::CreateFileW;
 use windows::Win32::Storage::FileSystem::FILE_FLAGS_AND_ATTRIBUTES;
 use windows::Win32::Storage::FileSystem::FILE_SHARE_READ;
 use windows::Win32::Storage::FileSystem::FILE_SHARE_WRITE;
+use windows::Win32::Storage::FileSystem::FILE_TYPE_DISK;
+use windows::Win32::Storage::FileSystem::GetFileType;
 use windows::Win32::Storage::FileSystem::MOVE_FILE_FLAGS;
 use windows::Win32::Storage::FileSystem::MoveFileExW;
 use windows::Win32::Storage::FileSystem::OPEN_EXISTING;
@@ -480,6 +482,21 @@ pub fn write_error_shows_peer_closed(error: &std::io::Error) -> bool {
     // gives `ERROR_PIPE_NOT_CONNECTED` no kind of its own.
     error.kind() == std::io::ErrorKind::BrokenPipe
         || error.raw_os_error() == Some(ERROR_PIPE_NOT_CONNECTED.0 as i32)
+}
+
+/// Opens `path` read-only if it is a regular file. `GetFileType` on the opened
+/// handle refuses pipes, consoles and devices that `is_file` alone could miss.
+pub fn open_regular_file(path: &Path) -> std::io::Result<std::fs::File> {
+    let file = std::fs::File::open(path)?;
+    // SAFETY: the handle is owned by `file`, which outlives the call.
+    let kind = unsafe { GetFileType(HANDLE(file.as_raw_handle() as isize)) };
+    if kind != FILE_TYPE_DISK || !file.metadata()?.is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "not a regular file",
+        ));
+    }
+    Ok(file)
 }
 
 /// Moves the file or directory `from` to `to` without replacing anything.

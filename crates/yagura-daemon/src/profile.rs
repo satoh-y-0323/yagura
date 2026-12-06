@@ -3064,7 +3064,9 @@ fn read_profile(
         None => dir.join(format!("{profile_id}.toml")),
     });
     let source = match (file_name, &path) {
-        (Some(_), Some(path)) => Some(std::fs::read_to_string(path).map_err(ProfileReadError::Io)?),
+        (Some(_), Some(path)) => {
+            Some(crate::config_file::read_regular_text(path).map_err(ProfileReadError::Io)?)
+        }
         _ => None,
     };
     if shipped.is_none() && source.is_none() {

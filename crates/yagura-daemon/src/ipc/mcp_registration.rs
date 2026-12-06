@@ -1162,7 +1162,7 @@ async fn read_host_file_observation(
 }
 
 fn read_host_file(path: &Path) -> mcp_registration::StatusObservation {
-    match std::fs::read(path) {
+    match crate::config_file::read_regular_bytes(path) {
         Ok(bytes) => mcp_registration::StatusObservation::Exited {
             code: Some(0),
             stdout: bytes,
@@ -2908,7 +2908,7 @@ fn rewrite_host_file(
     missing: MissingFile,
     rewrite: impl FnOnce(&str) -> Result<Option<String>, EditError>,
 ) -> Result<Option<String>, Option<EditError>> {
-    let (content, exists) = match std::fs::read_to_string(path) {
+    let (content, exists) = match crate::config_file::read_regular_text(path) {
         Ok(content) => (content, true),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => match missing {
             MissingFile::Done => return Ok(None),

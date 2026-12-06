@@ -71,6 +71,24 @@ pub use reap_gate::ReapGate;
 pub use tree_sweep::TreeEndRest;
 pub use wsl::{WindowSide, WslSide, host_is_wsl, is_wsl, side_mark, window_side};
 
+/// Opens `path` for reading only if it is a regular file, without blocking on
+/// or otherwise acting on a special file planted at the path.
+///
+/// # Errors
+///
+/// Returns the open error as is (so a missing path is `NotFound`), and
+/// [`std::io::ErrorKind::InvalidInput`] when the path is not a regular file.
+pub fn open_regular_file(path: &Path) -> std::io::Result<std::fs::File> {
+    #[cfg(windows)]
+    {
+        platform_windows::open_regular_file(path)
+    }
+    #[cfg(not(windows))]
+    {
+        platform_unix::open_regular_file(path)
+    }
+}
+
 /// Failure of an operating-system operation behind this boundary.
 #[derive(Debug, thiserror::Error)]
 pub enum OsError {

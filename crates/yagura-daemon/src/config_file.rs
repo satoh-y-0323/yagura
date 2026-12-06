@@ -23,13 +23,27 @@ pub(crate) fn read_config_file(path: &Path) -> Result<Option<Vec<u8>>, ConfigFil
     read_config_file_up_to(path, MAX_CONFIG_FILE_BYTES)
 }
 
+/// The text of the regular file at `path`, read whole.
+pub(crate) fn read_regular_text(path: &Path) -> std::io::Result<String> {
+    let mut text = String::new();
+    yagura_os::open_regular_file(path)?.read_to_string(&mut text)?;
+    Ok(text)
+}
+
+/// The bytes of the regular file at `path`, read whole.
+pub(crate) fn read_regular_bytes(path: &Path) -> std::io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    yagura_os::open_regular_file(path)?.read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
 /// [`read_config_file`] with the cap `max_bytes`. Reads at most one byte past
 /// the cap, so an oversized file is rejected without being loaded.
 pub(crate) fn read_config_file_up_to(
     path: &Path,
     max_bytes: usize,
 ) -> Result<Option<Vec<u8>>, ConfigFileError> {
-    let file = match std::fs::File::open(path) {
+    let file = match yagura_os::open_regular_file(path) {
         Ok(file) => file,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(err) => return Err(ConfigFileError::Io(err)),

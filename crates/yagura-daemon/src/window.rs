@@ -4165,11 +4165,15 @@ fn credentials_window_id(dir: &Path) -> Option<String> {
         window_id: String,
     }
     let path = dir.join(CREDENTIALS_FILE_NAME);
-    let meta = std::fs::symlink_metadata(&path).ok()?;
-    if !meta.is_file() {
+    // A link could name another window's file, so only the folder's own file counts.
+    if std::fs::symlink_metadata(&path)
+        .ok()?
+        .file_type()
+        .is_symlink()
+    {
         return None;
     }
-    let body = std::fs::read_to_string(&path).ok()?;
+    let body = crate::config_file::read_regular_text(&path).ok()?;
     serde_json::from_str::<Named>(&body)
         .ok()
         .map(|named| named.window_id)

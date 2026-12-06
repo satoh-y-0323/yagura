@@ -69,11 +69,8 @@ pub fn advance(state_base: &Path, instance_dir: &Path) -> Option<StatusBoot> {
 /// is not (a FIFO would block the start) or that runs past
 /// [`MAX_BOOT_FILE_BYTES`] reads as none.
 fn read_recorded(path: &Path) -> Option<StatusBoot> {
-    if !std::fs::metadata(path).ok()?.is_file() {
-        return None;
-    }
     let mut content = Vec::new();
-    std::fs::File::open(path)
+    yagura_os::open_regular_file(path)
         .ok()?
         .take(MAX_BOOT_FILE_BYTES as u64 + 1)
         .read_to_end(&mut content)

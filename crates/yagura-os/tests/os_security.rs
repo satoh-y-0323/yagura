@@ -386,3 +386,42 @@ fn secure_owned_dir_and_secure_owned_file_are_a_harmless_no_op_on_windows() {
         "the file's own permissions must be unchanged by the Windows no-op"
     );
 }
+
+// ---------------------------------------------------------------------
+// open_regular_file
+// ---------------------------------------------------------------------
+
+#[tokio::test]
+async fn open_regular_file_opens_only_regular_files_and_refuses_a_named_pipe_without_blocking() {
+    let dir = TempDir::new("os-security", "open-regular");
+    let file = dir.write_file("regular.txt", "hello");
+    let mut opened = yagura_os::open_regular_file(&file).expect("a regular file must open");
+    let mut text = String::new();
+    std::io::Read::read_to_string(&mut opened, &mut text).expect("read the opened file");
+    assert_eq!(text, "hello");
+
+    assert!(
+        yagura_os::open_regular_file(dir.path()).is_err(),
+        "a directory must be refused"
+    );
+
+    let ipc = WindowsIpc;
+    let security = ipc
+        .endpoint_security()
+        .expect("endpoint_security should succeed");
+    let name = unique_endpoint_name(PIPE_PREFIX, "open-regular-pipe");
+    let _listener = ipc
+        .bind(&name, security)
+        .await
+        .expect("bind a pipe server that stays alive for the call");
+
+    let pipe_path = std::path::PathBuf::from(&name);
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(yagura_os::open_regular_file(&pipe_path).is_err());
+    });
+    let refused = rx
+        .recv_timeout(yagura_test_support::HANG_GUARD)
+        .expect("open_regular_file must not block on a named pipe");
+    assert!(refused, "a named pipe must be refused");
+}

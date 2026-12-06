@@ -1071,6 +1071,29 @@ fn lock_endpoint(endpoint: &Path) -> Result<EndpointLock, OsError> {
 /// few are plenty; the bound only keeps a churning endpoint from spinning.
 const LOCK_ATTEMPTS: usize = 8;
 
+/// Opens `path` read-only if it is a regular file. The pre-open `metadata`
+/// keeps a FIFO or device from being opened at all; the post-open check on the
+/// same handle covers a swap in between.
+pub fn open_regular_file(path: &Path) -> std::io::Result<std::fs::File> {
+    if !std::fs::metadata(path)?.is_file() {
+        return Err(not_a_regular_file());
+    }
+    // O_NONBLOCK: a FIFO swapped in must not block the open. O_NOCTTY: opening
+    // a terminal must not make it the controlling terminal of a session leader.
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY | libc::O_CLOEXEC)
+        .open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(not_a_regular_file());
+    }
+    Ok(file)
+}
+
+fn not_a_regular_file() -> std::io::Error {
+    std::io::Error::new(std::io::ErrorKind::InvalidInput, "not a regular file")
+}
+
 fn open_lock_file(lock_path: &Path) -> Result<std::fs::File, OsError> {
     // O_NONBLOCK keeps a FIFO planted at the path from blocking the open.
     // O_CLOEXEC: the lock is handed on only on purpose, to the holder's

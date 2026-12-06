@@ -165,7 +165,7 @@ pub fn set_plan_approval_required(
 }
 
 fn read_source(path: &Path) -> Result<String, PlaybookRewriteError> {
-    std::fs::read_to_string(path).map_err(|err| {
+    crate::config_file::read_regular_text(path).map_err(|err| {
         tracing::warn!("failed to read the playbook at {}: {err}", path.display());
         PlaybookRewriteError::Unreadable
     })

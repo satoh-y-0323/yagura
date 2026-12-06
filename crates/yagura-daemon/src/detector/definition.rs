@@ -567,10 +567,11 @@ pub fn parse_definition(source: &str) -> Result<Definition, DefinitionError> {
 /// Returns [`DefinitionError::Io`] if `path` cannot be read, or any of the
 /// [`parse_definition`] errors if it can be read but is rejected.
 pub fn load_definition(path: &Path) -> Result<Definition, DefinitionError> {
-    let source = std::fs::read_to_string(path).map_err(|source| DefinitionError::Io {
-        path: path.to_path_buf(),
-        source,
-    })?;
+    let source =
+        crate::config_file::read_regular_text(path).map_err(|source| DefinitionError::Io {
+            path: path.to_path_buf(),
+            source,
+        })?;
     parse_definition(&source)
 }
 

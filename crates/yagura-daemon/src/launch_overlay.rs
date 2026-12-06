@@ -202,7 +202,7 @@ pub fn host_facts(
 /// The text of `path`; `None` when it has none to read, which a missing file
 /// is not worth a word about.
 fn read_text(path: &Path) -> Option<String> {
-    match std::fs::read(path) {
+    match crate::config_file::read_regular_bytes(path) {
         Ok(bytes) => match String::from_utf8(bytes) {
             Ok(text) => Some(text),
             Err(_) => {

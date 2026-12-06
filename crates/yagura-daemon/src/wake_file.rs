@@ -182,7 +182,7 @@ pub fn answer_beside(credentials_file: &Path, name: &str) -> Option<Vec<u8>> {
     yagura_protocol::window_credentials(None, None, Some(credentials_file))?;
     let path = credentials_file.parent()?.join(answer_file_name(name));
     let mut bytes = Vec::new();
-    std::fs::File::open(path)
+    yagura_os::open_regular_file(&path)
         .ok()?
         .take(ANSWER_FILE_MAX_BYTES + 1)
         .read_to_end(&mut bytes)

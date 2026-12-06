@@ -851,7 +851,10 @@ fn remove_stale_temps(dir: &Path, prefix: &str) {
 }
 
 fn same_content(a: &Path, b: &Path) -> bool {
-    match (std::fs::read(a), std::fs::read(b)) {
+    match (
+        crate::config_file::read_regular_bytes(a),
+        crate::config_file::read_regular_bytes(b),
+    ) {
         (Ok(a), Ok(b)) => a == b,
         _ => false,
     }

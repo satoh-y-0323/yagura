@@ -499,7 +499,7 @@ pub fn apply_plans_section(config: &mut DaemonConfig, section: Option<&PlansSect
 /// path lands here) and [`PolicyError::Parse`] when its contents are not a
 /// valid playbook.
 pub fn load_policy(path: &Path) -> Result<ApprovalPolicy, PolicyError> {
-    let source = std::fs::read_to_string(path)?;
+    let source = crate::config_file::read_regular_text(path)?;
     parse_policy(&source)
 }
 

@@ -83,11 +83,15 @@ impl FsProbe for StdFsProbe {
     }
 
     fn read_small(&self, path: &Path) -> Option<String> {
-        let metadata = std::fs::metadata(path).ok()?;
-        if !metadata.is_file() || metadata.len() > READ_SMALL_MAX_BYTES {
+        use std::io::Read as _;
+
+        let mut file = yagura_os::open_regular_file(path).ok()?;
+        if file.metadata().ok()?.len() > READ_SMALL_MAX_BYTES {
             return None;
         }
-        std::fs::read_to_string(path).ok()
+        let mut text = String::new();
+        file.read_to_string(&mut text).ok()?;
+        Some(text)
     }
 
     fn canonicalize(&self, path: &Path) -> Option<PathBuf> {

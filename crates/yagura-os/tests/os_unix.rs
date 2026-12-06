@@ -2208,3 +2208,82 @@ fn files_removed_under_a_held_lock_stop_at_a_failing_socket_with_the_record_gone
     );
     drop(held);
 }
+
+// =====================================================================
+// open_regular_file
+// =====================================================================
+
+/// Opens `path` on a helper thread so a read that blocks fails the test
+/// instead of hanging it; `HANG_GUARD` is only the upper bound.
+fn open_regular_file_bounded(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    let (tx, rx) = mpsc::channel();
+    let owned = path.to_path_buf();
+    std::thread::spawn(move || {
+        let _ = tx.send(yagura_os::open_regular_file(&owned));
+    });
+    rx.recv_timeout(HANG_GUARD)
+        .unwrap_or_else(|_| panic!("open_regular_file blocked on {path:?} for {HANG_GUARD:?}"))
+}
+
+#[test]
+fn open_regular_file_opens_only_regular_files_and_refuses_special_ones_without_blocking() {
+    let dir = secure_dir();
+
+    let file = dir.path().join("regular");
+    std::fs::write(&file, b"hello").expect("write the regular file");
+    let mut opened = open_regular_file_bounded(&file).expect("a regular file must open");
+    let mut text = String::new();
+    opened
+        .read_to_string(&mut text)
+        .expect("read the opened file");
+    assert_eq!(text, "hello");
+
+    let link = dir.path().join("link");
+    std::os::unix::fs::symlink(&file, &link).expect("symlink to the regular file");
+    let mut through_link = open_regular_file_bounded(&link).expect("a symlink to a file must open");
+    let mut linked = String::new();
+    through_link
+        .read_to_string(&mut linked)
+        .expect("read through the symlink");
+    assert_eq!(linked, "hello");
+
+    let missing = dir.path().join("missing");
+    let missing_err = open_regular_file_bounded(&missing).expect_err("a missing path must fail");
+    assert_eq!(missing_err.kind(), std::io::ErrorKind::NotFound);
+
+    assert!(
+        open_regular_file_bounded(dir.path()).is_err(),
+        "a directory must be refused"
+    );
+
+    let fifo = dir.path().join("fifo");
+    let fifo_c = std::ffi::CString::new(fifo.to_str().expect("utf8 path")).expect("no NUL");
+    // SAFETY: `fifo_c` is a NUL-terminated path that outlives the call.
+    assert_eq!(unsafe { libc::mkfifo(fifo_c.as_ptr(), 0o600) }, 0);
+    assert!(
+        open_regular_file_bounded(&fifo).is_err(),
+        "a FIFO must be refused, not waited on"
+    );
+
+    use std::os::fd::FromRawFd as _;
+    // SAFETY: the calls take the descriptor just opened; the name is copied
+    // out before any other call can reuse the library's buffer.
+    let (master, slave_path) = unsafe {
+        let fd = libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY);
+        assert!(fd >= 0, "posix_openpt: {}", std::io::Error::last_os_error());
+        assert_eq!(libc::grantpt(fd), 0, "grantpt");
+        assert_eq!(libc::unlockpt(fd), 0, "unlockpt");
+        let name = libc::ptsname(fd);
+        assert!(!name.is_null(), "ptsname");
+        let path = std::ffi::CStr::from_ptr(name)
+            .to_str()
+            .expect("utf8 pty name")
+            .to_owned();
+        (std::os::fd::OwnedFd::from_raw_fd(fd), path)
+    };
+    assert!(
+        open_regular_file_bounded(std::path::Path::new(&slave_path)).is_err(),
+        "a terminal slave must be refused"
+    );
+    drop(master);
+}
