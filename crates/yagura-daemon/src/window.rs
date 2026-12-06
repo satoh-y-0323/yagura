@@ -514,8 +514,8 @@ pub enum InjectionKind {
     /// The `[delivery]` table's `launch_prompt`: hands the CLI a first
     /// request at start-up.
     LaunchPrompt,
-    /// The `[delivery]` table's `launch_context`: hands a chat participant
-    /// the room's introduction at start-up.
+    /// The `[delivery]` table's `launch_context`: hands a window the room's
+    /// introduction and the note naming its role at start-up.
     LaunchContext,
     /// The `[mcp_registration]` table's `list` or `deny`: turns the other
     /// instances' bridges off for this window.

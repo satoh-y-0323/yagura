@@ -197,7 +197,17 @@ impl RoleLead {
         };
         Self {
             full,
-            pointer: format!("[yagura role] {name}: read it with get_role."),
+            pointer: pointer_to(name),
+        }
+    }
+
+    /// The lead of role `name` for a place that never carries a role's text:
+    /// it has the pointer only, so nothing of a prompt file is read for it.
+    #[must_use]
+    pub fn pointer_to(name: &str) -> Self {
+        Self {
+            full: None,
+            pointer: pointer_to(name),
         }
     }
 
@@ -216,6 +226,10 @@ impl RoleLead {
     fn full(&self) -> Option<&str> {
         self.full.as_deref()
     }
+}
+
+fn pointer_to(name: &str) -> String {
+    format!("[yagura role] {name}: read it with get_role.")
 }
 
 /// How much room the place a start-up text goes to has for a role's text.

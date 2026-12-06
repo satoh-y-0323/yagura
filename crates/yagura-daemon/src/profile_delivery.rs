@@ -19,7 +19,8 @@ const TEXT_PLACEHOLDER: &str = "{text}";
 const SESSION_PLACEHOLDER: &str = "{session}";
 /// Where a launch prompt template takes the prompt.
 const PROMPT_PLACEHOLDER: &str = "{prompt}";
-/// Where a launch context template takes the room's introduction.
+/// Where a launch context template takes the start-up text: the room's
+/// introduction and the note naming the window's role.
 const CONTEXT_PLACEHOLDER: &str = "{context}";
 
 /// How the daemon wakes a CLI that is waiting for its user.
@@ -52,8 +53,8 @@ pub struct ProfileDelivery {
     /// The arguments that hand the CLI a first request at start-up, where
     /// `{prompt}` is filled in.
     pub launch_prompt: Option<Vec<String>>,
-    /// The arguments that hand a chat participant the room's introduction at
-    /// start-up, where `{context}` is filled in.
+    /// The arguments that hand a window the room's introduction and the note
+    /// naming its role at start-up, where `{context}` is filled in.
     pub launch_context: Option<Vec<String>>,
 }
 
@@ -345,8 +346,9 @@ pub fn launch_prompt_injection(delivery: &ProfileDelivery, prompt: &str) -> Opti
     })
 }
 
-/// The injection that hands a CLI `intro` as the room's introduction, or `None`
-/// when the profile declares no way to. Like the launch prompt, the text is put
+/// The injection that hands a CLI `intro` as its start-up text (the room's
+/// introduction and the note naming the window's role), or `None` when the
+/// profile declares no way to. Like the launch prompt, the text is put
 /// into each element of the template once and stays as written.
 #[must_use]
 pub fn launch_context_injection(delivery: &ProfileDelivery, intro: &str) -> Option<CliInjection> {

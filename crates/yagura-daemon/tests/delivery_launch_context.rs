@@ -11,20 +11,25 @@
 //! already logged it.
 
 use crate::common;
+use crate::common::bins;
 use crate::common::open_request::OpenRequest;
+use crate::inbox::{pointer_lead, unresolved_lead};
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use common::{
-    approver_base_config, composer_section_toml, detection_config, empty_lookup, read_response,
-    register_approver, registration_cwd_in, send, unique_temp_dir, wait_until_status,
-    write_profile,
+    approver_base_config, composer_section_toml, detection_config, empty_lookup, identify,
+    read_response, register_approver, registration_cwd_in, send, unique_temp_dir,
+    wait_until_status, write_profile,
 };
 use yagura_daemon::profile::ProfileOs;
+use yagura_daemon::window::OpenWindowRequest;
 use yagura_daemon::{IpcServer, WindowRegistry};
-use yagura_protocol::{ClientMessage, DaemonMessage, ProfileInfo, WindowStatus};
+use yagura_protocol::{
+    ClientMessage, DaemonMessage, PlanInfo, PlanTaskSpec, ProfileInfo, WindowStatus,
+};
 use yagura_test_support::ipc::Connection;
 use yagura_test_support::process::{
     COMPOSER_CONTINUATION_PREFIX, COMPOSER_MARKER, COMPOSER_SEPARATOR,
@@ -66,6 +71,8 @@ struct Opts<'a> {
     exclude_hook_detection: bool,
     /// `false` gives the daemon no store, so chat does not come up.
     chat_store: bool,
+    /// The `roles.toml` source; `Some` also serves the plan ledger.
+    roles: Option<&'a str>,
 }
 
 impl Default for Opts<'_> {
@@ -74,6 +81,7 @@ impl Default for Opts<'_> {
             intro: Some(INTRO),
             exclude_hook_detection: false,
             chat_store: true,
+            roles: None,
         }
     }
 }
@@ -135,6 +143,11 @@ impl Scene {
         };
         config.program_is_executable = |path| path.is_file();
         config.default_shell = None;
+        if let Some(roles) = opts.roles {
+            std::fs::write(root.join("roles.toml"), roles).expect("write roles.toml");
+            config.roles_path = Some(root.join("roles.toml"));
+            config.plan_approval_required = false;
+        }
         write_hook_definition(&root);
         let chat_intro = config.chat_intro.clone();
 
@@ -159,12 +172,17 @@ impl Scene {
             )
         };
         yagura_daemon::ipc::chat::install_intro_hook(&registry, chat.clone());
-        let server = Arc::new(IpcServer::new_with_chat(
-            registry.clone(),
-            endpoint.clone(),
-            config,
-            chat,
-        ));
+        let mut server =
+            IpcServer::new_with_chat(registry.clone(), endpoint.clone(), config.clone(), chat);
+        if opts.roles.is_some() {
+            let ledger = tokio::task::spawn_blocking(move || {
+                yagura_daemon::ipc::plan::PlanRuntime::from_config(&config, &[])
+            })
+            .await
+            .expect("PlanRuntime::from_config must not panic");
+            server = server.with_ledger(Arc::new(ledger));
+        }
+        let server = Arc::new(server);
         let handle = tokio::spawn(async move {
             let _ = server.run().await;
         });
@@ -200,6 +218,86 @@ impl Scene {
             "hooks": { "yagura": { "Stop": [{ "type": "command", "command": "run-hook" }] } }
         });
         std::fs::write(&path, entry.to_string()).expect("write the hooks entry");
+    }
+
+    fn write_prompt(&self, role: &str, text: &str) {
+        let dir = self.root.join("roles");
+        std::fs::create_dir_all(&dir).expect("create the roles directory");
+        std::fs::write(dir.join(format!("{role}.md")), text).expect("write a prompt file");
+    }
+
+    /// A connection identified as a window, which may own a plan.
+    async fn plan_owner(&self) -> Connection {
+        let window_id = self
+            .registry
+            .open(OpenWindowRequest {
+                command: bins::echo_child_command(),
+                cwd: None,
+                name: None,
+                vendor: None,
+                detection: None,
+                on_name_taken: Default::default(),
+            })
+            .await
+            .expect("the plan owner's window opens")
+            .window_id;
+        let mut owner = yagura_test_support::ipc::connect_with_retry(&self.endpoint).await;
+        identify(&mut owner, &window_id).await;
+        owner
+    }
+
+    async fn create_plan(&self, owner: &mut Connection, tasks: Vec<PlanTaskSpec>) -> PlanInfo {
+        send(
+            owner,
+            &ClientMessage::CreatePlan {
+                title: "plan".to_string(),
+                tasks,
+                ticket_ref: None,
+            },
+        )
+        .await;
+        match read_reply(owner).await {
+            DaemonMessage::PlanDetail { plan } => plan,
+            other => panic!("expected plan_detail, got {other:?}"),
+        }
+    }
+
+    /// Opens `task_id` of `plan` and returns the window once its screen waits for input.
+    async fn open_task(
+        &self,
+        owner: &mut Connection,
+        waiter: &mut Connection,
+        plan: &PlanInfo,
+        task_id: &str,
+    ) -> String {
+        send(
+            owner,
+            &ClientMessage::OpenTaskWindow {
+                plan_id: plan.plan_id.clone(),
+                task_id: task_id.to_string(),
+                name: None,
+            },
+        )
+        .await;
+        let DaemonMessage::TaskWindowOpened { window_id, .. } = read_reply(owner).await else {
+            panic!("expected task_window_opened for {task_id}");
+        };
+        wait_until_status(waiter, &window_id, WindowStatus::WaitingInput).await;
+        window_id
+    }
+
+    /// Opens a window that is given `role` and returns it once its screen waits for input.
+    async fn open_role(&self, client: &mut Connection, role: &str) -> String {
+        let request = OpenRequest {
+            role: Some(role.to_string()),
+            ..OpenRequest::default()
+        };
+        send(client, &request.message()).await;
+        let DaemonMessage::WindowOpened { window_id, .. } = read_reply(client).await else {
+            panic!("a window must open for the role {role}");
+        };
+        wait_until_status(client, &window_id, WindowStatus::WaitingInput).await;
+        window_id
     }
 
     fn logs(&self, id: &str) -> PathBuf {
@@ -287,6 +385,48 @@ fn position(argv: &[String], element: &str) -> Option<usize> {
     argv.iter().position(|arg| arg == element)
 }
 
+/// The value after `--rules`, when the argv has one.
+fn rules_value(argv: &[String]) -> Option<&str> {
+    position(argv, "--rules").and_then(|at| argv.get(at + 1).map(String::as_str))
+}
+
+/// A `roles.toml` with one row per `(name, profile)`.
+fn roles_toml(rows: &[(&str, &str)]) -> String {
+    let mut out = String::from("schema = 1\n");
+    for (name, profile) in rows {
+        out.push_str(&format!(
+            "\n[[role]]\nname = \"{name}\"\nprofile = \"{profile}\"\n"
+        ));
+    }
+    out
+}
+
+fn task(task_id: &str, role: Option<&str>, profile: &str) -> PlanTaskSpec {
+    PlanTaskSpec {
+        task_id: task_id.to_string(),
+        title: "do the thing".to_string(),
+        role: role.map(str::to_string),
+        profile: Some(profile.to_string()),
+        model: None,
+        effort: None,
+        depends_on: Vec::new(),
+        writes: vec![format!("{task_id}.txt")],
+        instruction: None,
+    }
+}
+
+/// What a prompt file holds; it must never reach an argv.
+fn body_of(role: &str) -> String {
+    format!("ROLEBODY-{role}-6L")
+}
+
+fn assert_no_body(argv: &[String], role: &str) {
+    assert!(
+        !argv.iter().any(|arg| arg.contains(&body_of(role))),
+        "the role's body is not part of the argv: {argv:?}"
+    );
+}
+
 /// Asserts the argv carries nothing of a launch context: no `--rules`, and no element
 /// holding the introduction.
 fn assert_no_launch_context(argv: &[String], intro: &str, what: &str) {
@@ -294,7 +434,7 @@ fn assert_no_launch_context(argv: &[String], intro: &str, what: &str) {
     assert!(
         !argv
             .iter()
-            .any(|arg| arg == "--rules" || arg.contains(intro)),
+            .any(|arg| arg == "--rules" || arg.contains(intro) || arg.contains("[yagura role]")),
         "{what}: nothing of the launch context is added: {argv:?}"
     );
 }
@@ -548,4 +688,147 @@ async fn a_participant_whose_program_is_a_cmd_shim_opens_without_a_launch_contex
         "the listing says the intro cannot be handed over at launch: {:?}",
         listed.limits
     );
+}
+
+// =========================================================================================
+// a window with a role is started with a pointer to it, never its body
+// =========================================================================================
+
+#[tokio::test]
+async fn a_participant_with_a_role_is_started_with_a_pointer_to_it_before_the_intro_and_never_its_body()
+ {
+    let roles = roles_toml(&[("review", "hc-chosen"), ("impl", "hc-task")]);
+    let scene = Scene::start(
+        "role-pointer",
+        Opts {
+            roles: Some(&roles),
+            ..Opts::default()
+        },
+    )
+    .await;
+    scene.write_registered_hooks();
+    scene.write_prompt("review", &body_of("review"));
+    scene.write_prompt("impl", &body_of("impl"));
+    let chosen_logs = scene.profile("hc-chosen", &delivery_with_context(), REGISTRATION);
+    let task_logs = scene.profile("hc-task", &delivery_with_context(), REGISTRATION);
+    let plain_logs = scene.profile("hc-plain", &delivery_with_context(), REGISTRATION);
+    let mut user = scene.user().await;
+    let mut owner = scene.plan_owner().await;
+    let plan = scene
+        .create_plan(
+            &mut owner,
+            vec![
+                task("t-impl", Some("impl"), "hc-task"),
+                task("t-plain", None, "hc-plain"),
+            ],
+        )
+        .await;
+
+    let chosen = scene.open_role(&mut user, "review").await;
+    let with_role = scene
+        .open_task(&mut owner, &mut user, &plan, "t-impl")
+        .await;
+    let without_role = scene
+        .open_task(&mut owner, &mut user, &plan, "t-plain")
+        .await;
+    for id in [&chosen, &with_role, &without_role] {
+        assert!(scene.delivers(id), "the registered hooks held");
+    }
+
+    for (what, logs, role) in [
+        ("a window given a role", &chosen_logs, "review"),
+        ("a task window", &task_logs, "impl"),
+    ] {
+        let argv = logged_argv(logs);
+        assert_eq!(
+            rules_value(&argv),
+            Some(format!("{}\n\n{INTRO}", pointer_lead(role)).as_str()),
+            "{what}: the pointer, a blank line, then the intro: {argv:?}"
+        );
+        assert_no_body(&argv, role);
+    }
+
+    let argv = logged_argv(&plain_logs);
+    assert_eq!(
+        rules_value(&argv),
+        Some(INTRO),
+        "a task with no role and no default row is handed the intro alone: {argv:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_window_with_a_role_that_will_not_take_part_in_chat_is_started_with_the_pointer_alone() {
+    // Its hooks entry was never written, so the window is left out of chat.
+    let roles = roles_toml(&[("review", "hc-chosen"), ("impl", "hc-task")]);
+    let scene = Scene::start(
+        "role-pointer-alone",
+        Opts {
+            roles: Some(&roles),
+            ..Opts::default()
+        },
+    )
+    .await;
+    scene.write_prompt("review", &body_of("review"));
+    scene.write_prompt("impl", &body_of("impl"));
+    let chosen_logs = scene.profile("hc-chosen", &delivery_with_context(), REGISTRATION);
+    let task_logs = scene.profile("hc-task", &delivery_with_context(), REGISTRATION);
+    let mut user = scene.user().await;
+    let mut owner = scene.plan_owner().await;
+    let plan = scene
+        .create_plan(&mut owner, vec![task("t-impl", Some("impl"), "hc-task")])
+        .await;
+
+    let chosen = scene.open_role(&mut user, "review").await;
+    let with_role = scene
+        .open_task(&mut owner, &mut user, &plan, "t-impl")
+        .await;
+    assert!(!scene.delivers(&chosen) && !scene.delivers(&with_role));
+
+    for (logs, role) in [(&chosen_logs, "review"), (&task_logs, "impl")] {
+        let argv = logged_argv(logs);
+        assert_eq!(
+            rules_value(&argv),
+            Some(pointer_lead(role).as_str()),
+            "no intro, so the pointer stands alone: {argv:?}"
+        );
+        assert!(!argv.iter().any(|arg| arg.contains(INTRO)), "{argv:?}");
+        assert_no_body(&argv, role);
+    }
+}
+
+#[tokio::test]
+async fn a_task_window_opens_with_a_pointer_that_names_no_role_when_the_roles_file_cannot_be_read()
+{
+    let roles = roles_toml(&[("impl", "hc-task")]);
+    let scene = Scene::start(
+        "role-unresolved",
+        Opts {
+            roles: Some(&roles),
+            ..Opts::default()
+        },
+    )
+    .await;
+    scene.write_registered_hooks();
+    scene.write_prompt("impl", &body_of("impl"));
+    let logs = scene.profile("hc-task", &delivery_with_context(), REGISTRATION);
+    let mut user = scene.user().await;
+    let mut owner = scene.plan_owner().await;
+    let plan = scene
+        .create_plan(&mut owner, vec![task("t-impl", Some("impl"), "hc-task")])
+        .await;
+    std::fs::write(scene.root.join("roles.toml"), "schema = [not toml")
+        .expect("make roles.toml unreadable");
+
+    let id = scene
+        .open_task(&mut owner, &mut user, &plan, "t-impl")
+        .await;
+
+    assert!(scene.delivers(&id), "the window opened and takes part");
+    let argv = logged_argv(&logs);
+    assert_eq!(
+        rules_value(&argv),
+        Some(format!("{}\n\n{INTRO}", unresolved_lead()).as_str()),
+        "the pointer names no role, and the intro still arrives: {argv:?}"
+    );
+    assert_no_body(&argv, "impl");
 }

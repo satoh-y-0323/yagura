@@ -78,6 +78,7 @@ use crate::profile_delivery::{
 };
 use crate::profile_interrupt::Marked;
 use crate::pty::{AttachGeneration, FrameSend, FrameSink, InputState, SendKey, ViewNote};
+use crate::role_prompt::{BodyRoom, RoleLead, StartupText};
 use crate::store::{self, LostWindow, StoreError};
 use crate::token::StatusToken;
 use crate::waiter::{self, StatusAt, WaitOutcome};
@@ -549,6 +550,10 @@ struct PlannedOpen {
     /// Decides, right before spawn, whether the window is handed the room's
     /// introduction.
     chat: Arc<chat::ChatRuntime>,
+    /// The role the window is opened with, as a lead that holds the pointer
+    /// only: a command line never carries a role's text. `None` for a window
+    /// with no role.
+    startup_role: Option<RoleLead>,
 }
 
 impl PlannedOpen {
@@ -3085,6 +3090,7 @@ impl IpcServer {
             bridge_deny,
             limits: launch.limits,
             chat: Arc::clone(&self.chat),
+            startup_role: None,
         };
         // Before the open is checked and described to an approver, so the
         // folder approved is the folder the window opens in.
@@ -3122,7 +3128,7 @@ impl IpcServer {
                 return;
             }
         };
-        let planned = match self
+        let mut planned = match self
             .plan_from_profile(&profile, cwd, name, on_name_taken, options)
             .await
         {
@@ -3132,6 +3138,8 @@ impl IpcServer {
                 return;
             }
         };
+        // `profile_and_options_for_open` already checked `role` against the table.
+        planned.startup_role = role.as_deref().map(RoleLead::pointer_to);
         let cwd = match self.registry.check_open_request(&planned.request) {
             Ok(cwd) => cwd,
             Err(err) => {
@@ -3372,7 +3380,7 @@ impl IpcServer {
         };
         let has_instruction = prelude.instruction.is_some();
 
-        let planned = match self
+        let mut planned = match self
             .plan_from_profile(
                 &assignment.profile,
                 Some(prelude.cwd),
@@ -3387,6 +3395,12 @@ impl IpcServer {
                 outbound.reply(&message);
                 return;
             }
+        };
+        // A table that could not be read leaves the window a lead that names no
+        // role, so it is still told to ask `get_role`.
+        planned.startup_role = match roles.as_ref() {
+            Some(_) => role_name.as_deref().map(RoleLead::pointer_to),
+            None => Some(RoleLead::unresolved()),
         };
         // Only a task with something to tell the window needs one that can
         // be handed it at launch: a window that could not be is refused before
@@ -6616,7 +6630,11 @@ fn launch_context_injection_for(
         planned
             .chat
             .launch_intro(true, planned.hooks.settle(hooks_in_argv), Some(detection));
-    if intro.is_empty() {
+    // A command line takes the pointer to the role, never its text.
+    let chosen =
+        StartupText::new(planned.startup_role.as_ref(), intro).choose(BodyRoom::PointerOnly);
+    let text = crate::role_prompt::join(chosen.role, chosen.intro);
+    if text.is_empty() {
         return None;
     }
     if planned
@@ -6625,11 +6643,11 @@ fn launch_context_injection_for(
     {
         tracing::warn!(
             profile = %planned.launch.profile,
-            "the room's introduction was left out of this launch: the program is a command interpreter shim"
+            "the start-up text (the room's introduction and the note naming the window's role) was left out of this launch: the program is a command interpreter shim"
         );
         return None;
     }
-    launch_context_injection(delivery, intro)
+    launch_context_injection(delivery, &text)
 }
 
 /// The answer to a request that opened a window.
