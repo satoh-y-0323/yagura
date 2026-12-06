@@ -108,10 +108,29 @@ going to change, and when you are done restore it and compare it byte for byte w
 - A setting a CLI takes only by its path cannot reach a CLI that runs in another environment, such
   as WSL, as the daemon's own path. Give the profile a [`[host_paths]`](../profiles/README.md#host-paths)
   table so the daemon converts the path first, rather than inlining the content to avoid one.
-- A CLI may read a hook's standard output as JSON as soon as it starts with `[` and fail the hook
-  when it does not parse, and yagura's texts can start with `[yagura ...]`. It may also require a
-  JSON answer to name the event it runs for. Give each door its own `output` template then (see
-  [Delivery](../profiles/README.md#delivery)).
+- A CLI may read a hook's standard output as JSON by its first character, and fail the hook when
+  it does not parse. Look for `{` as well as `[`: Codex CLI reads both, and Claude Code reads a text
+  that starts with `{` and ends with `}`. yagura's texts start with `[yagura ...]`, and the room's
+  introduction can start with any character. The failure is silent for yagura: the CLI drops the
+  hook and its text, the door has already printed, and the daemon counts the text as delivered
+  (see [What a door prints must be a form the CLI reads](../profiles/README.md#delivery)). A CLI
+  may also require a JSON answer to name the event it runs for. Give each door its own `output`
+  template then (see [Delivery](../profiles/README.md#delivery)).
+- A text that parses as JSON is read as control. A body that happens to be a JSON object (a room's
+  introduction of `{"decision":"block"}`, a message that is one) printed as plain stdout is taken
+  by such a CLI as its own answer, not as text for the model. A template that carries the text as
+  one JSON string, in the CLI's documented field, closes that.
+- Measure with a body shaped like yagura's, not with a convenient plain sentence: it starts with
+  `[yagura ...]` (`[yagura role] ...`, `[yagura message] ...`) and holds a newline and a double
+  quotation mark. A probe that prints "hello" passes a form that fails in use: the first
+  measurement of Codex CLI's session-start door with a plain sentence read it fine, and the
+  product's own text was dropped until the template was changed. `scripts/cli-probe/hook_probe.py`
+  prints that shape for each door of a profile (`--profile`, `--door`).
+- Put a template only on a door the profile's hooks call, and write the event's name in it out
+  (`"hookEventName":"SessionStart"`). A door run through `--deliver-context`, `--deliver-take` or
+  `--deliver-wait` names no event, so there `{event}` is `null` and a CLI that checks the name
+  rejects the answer. A `block` template on a profile with no `deliver = "block"` event is never
+  used.
 - A CLI may clear a hook's environment, and an MCP server's, down to a fixed list, so
   `YAGURA_WINDOW_ID` and `YAGURA_STATUS_TOKEN` never reach them. Look for a setting that names the
   variables to keep (Muse Code's `managed_hooks_env_vars`, or a server's `env`), and print the
@@ -199,6 +218,13 @@ going to change, and when you are done restore it and compare it byte for byte w
   the hook output's shape to `output`, the hook's output limit to `max_bytes` (in bytes of the
   output as printed), the way to wake an idle session to `wake` (and `wake_args` or the wait's exit
   code), the way to pass a start-up request to `launch_prompt`.
+- A CLI with no session-start hook whose output reaches its model gets `launch_context`: the
+  arguments that hand it the room's introduction, and for a window with a role one line that tells
+  it to call `get_role`, when it starts. The role's prompt is never put there, so a CLI that can
+  only be told at launch has to be able to call `get_role`: it needs yagura's MCP bridge, from
+  `[mcp]` or from a registration (see [Delivery](../profiles/README.md#delivery)). A CLI with
+  neither a door nor `launch_context` is told nothing of a role; its user asks the AI to call
+  `get_role`.
 - A CLI with no documented way to wake an idle session gets `wake = "none"`. Nothing is typed into
   it: what waits is handed over at its next door. Give it the doors it has -- a take at the start
   of a turn or after a tool call, and a block from the hook that runs when its turn stops

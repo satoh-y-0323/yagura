@@ -91,7 +91,7 @@ Use these words in code, docs and UI text.
 | composer | A window's input area, where text is written before it is submitted | prompt, input box |
 | handoff | A one-to-one message passing a reference and a note to another window | transfer, delegate |
 | instance | One independent copy of yagura (its own endpoint, config, state and data) | profile, environment |
-| plan, wave, role | A parent window's tasks; the dependency stages derived from them; an opaque key the user names in `roles.toml` | stage, phase |
+| plan, wave, role | A parent window's tasks; the dependency stages derived from them; a key the user names in `roles.toml` (yagura does not interpret the name), with the prompt file of the same name -- what done means and how to check it, handed to a window as opaque text. A window can be opened with a role as well as a task's | stage, phase |
 | ticket_ref | A reference, kept as an opaque string, to a ticket the user tracks outside yagura; a plan may carry one. yagura stores and shows it, and never opens or resolves it | ticket, issue |
 
 Window states are fixed to seven: `Running`, `WaitingInput`, `WaitingApproval`, `Interrupted`, `Idle`,

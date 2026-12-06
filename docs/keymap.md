@@ -181,7 +181,8 @@ The Board is a page like Settings, and the rules above hold for it with these di
 
 ### Unsaved Changes in Settings
 
-An edit you have not saved in Settings -- the role table under **Roles**, and a profile's arguments
+An edit you have not saved in Settings -- the role table under **Roles** (the prompts you have typed
+under its rows included), and a profile's arguments
 or **Model aliases** in its details under **Profiles** -- is kept as a draft until you choose
 **Save** or **Discard**. Closing the page in any of the ways above keeps it, and opening the page
 again shows it as you left it. While a draft is kept, the **Settings** button in the rail shows a
@@ -200,6 +201,12 @@ while the app runs: quitting yagura loses them without asking.
   it, with the pointer, `Enter` or `Space`, does nothing, and a menu stays open. A field that cannot
   be changed while it is being saved stays focusable and read only.
 - **Add role** and **Add argument** put focus in the new row's field.
+- A role's **Prompt** sits under its row, folded. `Enter` or `Space` on its heading opens and closes
+  it, as for any disclosure, and focus stays on the heading; `Tab` goes on into the text field. The
+  text is read from the daemon when the heading is first opened (it reads **Reading the prompt…**
+  meanwhile); a prompt you have typed is a draft like the rest of the role table. If the daemon
+  cannot be asked, the Prompt folds again and Settings gives its usual refusal. **Save** is dimmed,
+  and says why, while a prompt is longer than 16,384 bytes.
 - When the row you are in goes away, whether you removed it or an AI or another client changed
   what it shows, focus moves to the next row, else to the row before it, else to the heading of the
   section. In a row, focus goes to its main control, such as a role's name field or a card's
@@ -251,6 +258,13 @@ while the app runs: quitting yagura loses them without asking.
   read out. A reason that belongs to no
   field leaves focus where it was. While the dialog is sending, its fields stay usable and only
   **Open** or **Rename** shows that it cannot be pressed.
+- When `roles.toml` has rows, New window starts with a **Role** choice above the launch profiles,
+  on **None**. Choosing a role fills the launch profile, model and effort from its row, and the
+  window gets the role's prompt; changing those fields afterwards keeps the role, with the fields
+  you chose. While a role is chosen, **Custom command** and a launch profile that cannot take a role
+  are disabled and say why beside them, and a role whose own profile cannot take one cannot be
+  chosen. When the daemon refuses the role (there is no such row any more), the dialog stays open and
+  focus moves to the **Role** choice.
 - New window opens on the launch profile of the last window you opened from it if that profile can
   be used, else on the first profile in the list that can be used, else on **Custom command**. Right after
   it opens, yagura reads the profiles again; if you have not changed anything in the dialog or

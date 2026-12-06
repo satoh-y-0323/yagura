@@ -148,7 +148,10 @@ yagura-daemon --detection claude-code --detection-dir path/to/detection
 - `--detection <name>` selects the daemon's default `<name>.toml`, used by any
   window that does not request its own definition. The name must match
   `[a-z0-9_-]{1,64}` (it is used to build a file path, so separators, `..`,
-  uppercase and empty values are rejected). Omitted, it falls back to the
+  uppercase and empty values are rejected) and must not be a name that opens
+  a Windows device instead of a file: `con`, `prn`, `aux`, `nul`, `com0` to
+  `com9` and `lpt0` to `lpt9`, refused on every operating system so that a
+  profile reads the same on all of them. Omitted, it falls back to the
   daemon's built-in default definition (`generic-shell`). The same name
   format and lookup rules apply to a per-window `detection` selection.
 - `--detection-dir <path>` is stage 1 of the directory layer's resolution

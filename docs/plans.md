@@ -15,7 +15,9 @@ for a task with the launch profile, model and effort assigned to it.
 yagura carries no workflow of its own. It does not know what a "design" or a "review" task is, does
 not decide which role a task needs, and never starts a task by itself: the parent window decides
 what the tasks are and when to open each one. Role names are opaque strings the operator defines in
-`roles.toml`; yagura only looks them up.
+`roles.toml`; yagura only looks them up. A role may also have a prompt, the operator's definition of
+done and how to check it, which yagura hands to a window as text it never reads (see
+[Role prompts](#role-prompts)).
 
 ## Plans made from a ticket
 
@@ -247,7 +249,9 @@ of the window's doors carries, and by 2048 bytes when it is held for an approver
   [yagura task] Task <task_id> of plan <plan_id> is assigned to this window. Call get_plan with plan_id "<plan_id>" and task_id "<task_id>" to read its instruction.
   ```
 
-  Only the plan id and the task id vary; nothing from the instruction appears in the notice.
+  When the task has a role, the notice ends with one more sentence, ` Its role is <role>; read it
+  with get_role.` Only the plan id, the task id and the role name vary; nothing from the instruction
+  appears in the notice.
 - **The window reads its request with `get_plan`, narrowed by `task_id`.** A task window can read
   its own plan (see [Who can read what](#who-can-read-what)); passing `task_id` keeps the reply to
   its own task, so it does not also receive every other task's instruction.
@@ -331,7 +335,10 @@ profile = "codex-cli"
 
 - `schema` must be `1`. Unknown keys are rejected.
 - `name` uses the same rule as a task id: 1 to 64 bytes of lowercase ASCII letters, digits, `-` and
-  `_`. Names must be unique within the table.
+  `_`. Names must be unique within the table. Because the name is also the file name of the role's
+  prompt, a name that opens a Windows device (`con`, `prn`, `aux`, `nul`, `com0` to `com9`, `lpt0`
+  to `lpt9`) is refused on every operating system, so a `roles.toml` reads the same everywhere. A
+  row with such a name makes the whole table unusable, like any other invalid row.
 - `model` and `effort` follow the launch option value rule (see
   [docs/mcp-setup.md](mcp-setup.md#error-handling)). When `model` names one of the profile's
   aliases (such as `strong` above), the model it stands for is the alias's value in that profile,
@@ -344,8 +351,8 @@ profile = "codex-cli"
   on both read and save, so the table is either fully consistent or fully unusable; it is never
   silently dropped.
 - A single invalid row, or a `default_role` naming no row in the table, makes the whole table
-  unusable rather than being skipped. While the table is unusable, `list_roles` answers
-  `invalid_state`, plans still load but carry a `roles_warning`, and no task's assignment comes from
+  unusable rather than being skipped. While the table is unusable, `list_roles` and `get_role`
+  answer `invalid_state`, an `open_window` with a `role` is refused the same way, plans still load but carry a `roles_warning`, and no task's assignment comes from
   a role or from the default.
 - A profile the user has switched off (see
   [profiles/README.md](../profiles/README.md#disabling-a-profile)) still counts as existing for the
@@ -369,6 +376,108 @@ location could be resolved at all. Saving checks that every row's profile exists
 so a table keeps working after one of the profiles it names is removed (a task resolving to that
 profile is then refused when its window is opened).
 
+## Role prompts
+
+A role can carry a prompt: what done means for that role and how to check it, in the operator's own
+words. yagura does not read it for meaning. It stores the text, hands it to a window that has the
+role, and answers [`get_role`](mcp-setup.md#get_role) with it. A prompt cannot forbid anything: use
+a plan's write targets and the CLI's own permissions for that.
+
+### The prompt file
+
+- The prompt of the role `<name>` is the file `roles/<name>.md`, in the folder that holds
+  `roles.toml` (the file the daemon resolved, including through `--roles` and `YAGURA_ROLES`). A
+  file is read only for a name the table has a row for; `roles/<name>.md` of a name with no row is
+  never read.
+- The text is UTF-8, 1 to 16384 bytes once a leading byte-order mark is taken off and `\r\n` and a
+  lone `\r` are turned into `\n`. Newlines and tabs are allowed; any other control character, and
+  any character that could reorder or hide text, is refused (the rule of a task's instruction). A
+  file larger than 65536 bytes is not read at all.
+- It is written from Settings > Roles (the **Prompt** field under each row, folded until you open
+  it) and read again every time it is needed, so a file you change by hand takes effect for the
+  next window's start-up text and the next `get_role`. Saving from Settings is an approver's
+  request; no MCP tool writes a prompt.
+- A role's prompt is in one of three states, shown by Settings and by
+  [`list_roles`](mcp-setup.md#list_roles): **absent** (no file; not an error), **present** (with its
+  size in bytes), or **unreadable** with one reason, never the text or any part of it:
+
+  | Reason | The file |
+  |---|---|
+  | `io` | could not be opened or read (a folder in its place, no permission, held open by another program); an `io` that is only momentary is read fresh next time |
+  | `too_large` | is larger than 65536 bytes, or holds more than 16384 bytes of text after the changes above |
+  | `not_utf8` | is not valid UTF-8 |
+  | `empty` | holds no text once a byte-order mark is taken off |
+  | `forbidden_char` | holds a character a prompt cannot hold |
+
+  An unreadable prompt is never cut or guessed at: the window gets no text of it, only the line
+  that tells it to call `get_role`, and `get_role` answers `invalid_state` naming the reason.
+  Saving a new text from Settings replaces the file.
+- Emptying a role's Prompt field and saving deletes the file. That is the only way yagura deletes a
+  prompt file: you have just seen the text it held.
+
+### How a window gets its role
+
+Which role a window has is decided each time it is asked, in this order:
+
+1. A window opened with a `role` (the New window dialog, or `open_window`'s `role`) has that role.
+   If the row has since been removed, the window has no role; it never falls to `default_role`.
+2. A window opened for a plan task has the task's role, else `default_role`, for as long as the
+   task is still bound to the window. Changing the plan or `roles.toml` afterwards changes what the
+   window's next `get_role` and next door say.
+3. Any other window has none, and `get_role` without a name answers `invalid_argument`.
+
+A window with a role is told so when its CLI starts, and reads the rest itself:
+
+| CLI | How the window is told |
+|---|---|
+| Claude Code, Codex CLI, GitHub Copilot CLI, Muse Code | The session-start door prints the role's section ahead of the room's introduction: `[yagura role] <name>: read it again any time with get_role.` and the prompt, on the next line. |
+| Grok Build | It has no start-up door. The launch's `--rules` argument carries one line, `[yagura role] <name>: read it with get_role.`, then the introduction. The prompt itself is never put on a command line; the window reads it with `get_role`. |
+
+- **Over the limit, or no text to give:** when the role's section and the introduction together
+  would not fit one answer of the profile's `[delivery] max_bytes` (10,000 for the bundled CLIs),
+  or the role has no prompt, or its prompt is unreadable, the door prints only the line
+  `[yagura role] <name>: read it with get_role.` The prompt is never cut to fit. The line comes
+  first and is never the part that is shortened when the introduction alone is too long.
+- **When the role cannot be found out** (`roles.toml` or the plan store cannot be read), the section
+  is the single line `[yagura role] your role could not be read just now: call get_role.` The
+  introduction and anything waiting arrive as usual, and the daemon logs one warning.
+- **The task notice names the role:** `[yagura task] Task <task_id> of plan <plan_id> is assigned
+  to this window. Call get_plan with plan_id "<plan_id>" and task_id "<task_id>" to read its
+  instruction. Its role is <name>; read it with get_role.` The last sentence is added when the
+  task has a role, and does not depend on the prompt file.
+- **After the CLI compacts its conversation**, a CLI that runs its session-start door again hands
+  the section over again; for the others the role survives only through the CLI's own summary, or
+  the window reads it again with `get_role`. What each CLI was measured to do is in
+  [`scripts/cli-probe/RESULTS.md`](../scripts/cli-probe/RESULTS.md).
+- **Reading the role needs yagura's MCP server.** `get_role` is one of its tools, so a window can
+  read its role only if its CLI was given the server. See [Limits](#limits).
+
+### Choosing a role when opening a window
+
+The New window dialog has a **Role** choice (shown when `roles.toml` has rows), and
+[`open_window`](mcp-setup.md#opening-a-window-with-a-role) takes `role`. With a role alone, the
+window opens with that row's profile, model and effort. With a role and a `profile`, the profile,
+model and effort you give are used whole and the role only sets the prompt, the way a higher
+assignment is taken whole under [Assignments](#assignments). `model` or `effort` with a role but no
+profile, and a role with `command`, are refused. The approval shows `role: <name>`. The role is
+kept with the window: it survives a daemon restart, and Reopen windows opens the window again with
+it (refused if the row is gone by then).
+
+### Renaming and removing roles
+
+- **Renaming a role takes its prompt with it.** Settings sends the old and the new name with the
+  save, and the file moves to the new name.
+- **Removing a role does not delete its prompt.** A save moves the file of every name it touches
+  that is not a row that kept its name -- a removed row, the old name of a renamed row, a name a
+  new row is about to take -- to `roles/removed/<name>-<UTC YYYYMMDD-HHMMSS>.md` (`-2`, `-3` and so
+  on when that name is taken). A file there is never read and belongs to no row; move it back by
+  hand if you want it. A new row therefore always starts without a prompt, and adding a row named
+  like an old one never brings the old text back.
+- **A file you place by hand is moved aside too if its name has no row when you add the row.** Add
+  the row first, save, then put the file at `roles/<name>.md`.
+- Every file is either in its place or in `roles/removed/`: a save never overwrites one, and when it
+  stops half way nothing is lost.
+
 ## Limits
 
 | Limit | Value |
@@ -381,8 +490,35 @@ profile is then refused when its window is opened).
 | Length of one write target | 512 bytes |
 | Task instruction | 1 to 16384 bytes; newlines and tabs allowed, no other control characters and no characters that could reorder or hide text |
 | Rows in `roles.toml` | 64 |
+| Role prompt | 1 to 16384 bytes of text after normalization (a file over 65536 bytes is not read) |
 | Plan and task titles | the window name rule: 1 to 128 bytes, no forbidden characters |
 | Task ids and role names | 1 to 64 bytes of `a`-`z`, `0`-`9`, `-`, `_` |
+
+**What a role's prompt does and does not reach.**
+
+- A window reads its role through yagura's MCP server, with `get_role`. A start-up line only tells
+  it that it has a role and what to call. A window opened from a profile that declares no way to
+  hand its CLI yagura's MCP bridge on this operating system (`takes_role` is `false` in
+  [`list_profiles`](mcp-setup.md#list_profiles)) cannot be opened with a role: yagura cannot
+  promise the role reaches it. Plain shells and a profile of yours that has no `[mcp]` table and no
+  registration that passes the bridge are such profiles.
+- A profile that gets the bridge only through a registration (in the bundled set `grok-build`,
+  `wsl-grok-build` and, on Windows, `muse-code`) opens with a role whether or not you have
+  registered yagura with that CLI. Until you do (Settings > Integrations), the window is told its
+  role but cannot read it: a CLI that has no registration has none of yagura's tools at all.
+- A task's window is not refused when its row's profile declares no way to hand its CLI the
+  bridge, since a task's assignment already works that way. It opens as before; its prompt reaches
+  it only if the profile has a start-up door that prints it, and the window cannot call `get_role`.
+  Settings > Roles says so beside such a row.
+- Compaction: Claude Code (2.1.337) and Codex CLI (0.174.0) run their session-start door again
+  after compaction, so the role is handed over again. GitHub Copilot CLI (1.0.121) does not: its
+  start hook ran once, and the role reached the model afterwards only through the summary the CLI
+  wrote. Muse Code (1.4.25) answered with the role after compaction, but the run does not tell
+  whether the door ran again or the summary kept it. Grok Build's `--rules` line survives
+  compaction (it is part of the system prompt) and the window reads the prompt again with
+  `get_role`. For Copilot CLI and Muse Code, go back to this paragraph when a release documents a
+  hook that runs after compaction, or a measurement in
+  [`RESULTS.md`](../scripts/cli-probe/RESULTS.md) shows the role missing after it.
 
 There is no separate limit on dependencies: a task can depend on every other task in the plan and
 no more, since a task may not depend on itself or name the same dependency twice. The per-window
@@ -392,8 +528,9 @@ window. Reaching either plan limit refuses creation with `resource_exhausted`.
 
 ## Using the ledger from a parent window
 
-- Call `list_roles` first to see which role names the operator has defined, and put `role` on a
-  task when one fits; add `profile` (and `model` / `effort`) only when the task needs something the
+- Call `list_roles` first to see which role names the operator has defined (and which have a
+  prompt), and put `role` on a task when one fits; a window opened with `open_window`'s `role`
+  reads its own prompt with `get_role`; add `profile` (and `model` / `effort`) only when the task needs something the
   roles do not cover. The operator can override either from the GUI.
 - Split work so tasks that write the same file depend on one another. If `create_plan` reports a
   write conflict, either add the missing dependency or move the shared file into one task.
