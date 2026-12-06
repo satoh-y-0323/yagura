@@ -274,6 +274,29 @@
 //! [`PlanInfo`] carries `ticket_ref` in place of `ticket`, and
 //! [`PlanSummary::ticket_ref`] is that string in place of a workspace and a
 //! number. A reference is checked by [`validate_ticket_ref`].
+//!
+//! Revision 43 gives a window a role and a role a prompt. `get_role` reads one
+//! role's row and prompt (a named read is for any identified connection, an
+//! unnamed one reads the calling window's own role and is for a window only)
+//! and `save_role_prompt` writes or deletes one role's prompt file (approver
+//! only); both are answered with `role_detail`, which carries the row and a
+//! [`RolePromptDetail`]. `save_roles` takes `carry_prompts`
+//! ([`PromptCarry`]), the prompt files that follow a renamed row; it is
+//! omitted from the wire when empty. Each row of `role_list` carries `prompt`,
+//! a [`RolePromptSummary`] beside the four keys of the row. A prompt that
+//! cannot be read is reported by a [`RolePromptUnreadableReason`] and never by
+//! its text. `open_window_from_profile` may leave `profile` out and takes an
+//! optional `role`: a role alone opens the window from the profile its row
+//! names. Each [`RestoreCandidate`] carries the `role` its window was opened
+//! with, absent when it had none. [`validate_open_window_exclusivity`] now
+//! takes `role` and checks `command` with `role` right after `command` with
+//! `profile`, refusing it with [`OpenWindowExclusivityError::RoleWithCommand`];
+//! a role beside `detection`, `vendor` or a lone launch option is refused as a
+//! profile is. Each [`ProfileInfo`] of `profile_list` carries `takes_role`, true
+//! when the profile declares a way to hand its CLI yagura's MCP bridge on this
+//! host, and an open request that names a role together with a profile whose
+//! `takes_role` is false is refused with `invalid_argument` and
+//! `rejected_argument` `role` before any approval is asked.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -298,7 +321,7 @@ pub use screen_copy::{
 /// anything a peer can observe on the wire. It is what a peer reports when
 /// asked which wire it speaks, and what the GUI compares against before it
 /// uses a daemon at all.
-pub const PROTOCOL_REVISION: u32 = 42;
+pub const PROTOCOL_REVISION: u32 = 43;
 
 /// The largest column count, and the largest row count, a window takes.
 ///
