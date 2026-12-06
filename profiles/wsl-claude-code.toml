@@ -78,13 +78,18 @@ events = { UserPromptSubmit = 30 }
 
 # How the daemon hands text to this CLI without typing it into the composer
 # (see claude-code.toml).
+# Each door prints the JSON form: the CLI drops an answer it cannot read, hook and all,
+# and a yagura body starts with `[yagura ...` while an introduction can start with anything.
 [delivery]
-output = "plain"
 max_bytes = 10000
 wake = "wait"
 wake_stream = "stderr"
 wake_exit = 2
 launch_prompt = ["--", "{prompt}"]
+
+[delivery.output]
+context = '{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":{text}}}'
+take = '{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":{text}}}'
 
 # A Windows path is unreadable from the WSL CLI as it is. A launch names no
 # path (the injections above are inline), so the one path converted with

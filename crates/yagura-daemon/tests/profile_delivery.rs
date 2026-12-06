@@ -19,8 +19,10 @@
 use crate::common;
 use crate::common::bins::argv_probe_path;
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
+use crate::bundled_profiles::{bundled_profile_ids, shipped_hook_commands};
 use common::docs::read_doc_verbatim;
 use common::{Harness, approver_base_config, write_profile};
 use yagura_daemon::DaemonConfig;
@@ -31,6 +33,7 @@ use yagura_daemon::profile::{
     unavailability, unavailable_reason,
 };
 use yagura_daemon::profile_delivery::{ProfileDelivery, WakeMode, launch_prompt_injection};
+use yagura_daemon::profile_hook_events::HookDeliver;
 use yagura_daemon::window::{CliInjection, InjectionKind, WindowProvenance};
 use yagura_os::program::ProgramLookup;
 use yagura_protocol::{DeliveryStream, ProfileGuidance, ProfileUnavailableKind};
@@ -513,10 +516,9 @@ fn an_invalid_delivery_table_leaves_its_profile_out_of_the_listing_with_one_warn
 // =============================================================================
 
 #[test]
-fn the_claude_code_profiles_deliver_plain_text_and_wake_a_waiting_cli_through_a_wait() {
+fn the_claude_code_profiles_wake_a_waiting_cli_through_a_wait() {
     for id in ["claude-code", "wsl-claude-code"] {
         let delivery = shipped_delivery(id);
-        assert_eq!(delivery.output, every_door(OutputForm::Plain), "{id}");
         assert_eq!(delivery.wake, WakeMode::Wait, "{id}");
         assert_eq!(delivery.wake_stream, DeliveryStream::Stderr, "{id}");
         assert_eq!(delivery.wake_exit, 2, "{id}");
@@ -532,7 +534,6 @@ fn the_claude_code_profiles_deliver_plain_text_and_wake_a_waiting_cli_through_a_
 fn the_codex_profiles_wake_a_waiting_cli_by_queueing_a_message_on_its_session() {
     for id in ["codex-cli", "wsl-codex-cli"] {
         let delivery = shipped_delivery(id);
-        assert_eq!(delivery.output, every_door(OutputForm::Plain), "{id}");
         assert_eq!(
             delivery.wake,
             WakeMode::Command(strings(&[
@@ -573,6 +574,247 @@ fn the_host_codex_profile_says_how_to_get_a_build_that_is_not_a_windows_shim() {
 #[test]
 fn the_shell_profile_declares_no_delivery() {
     assert!(shipped("shell").delivery.is_none());
+}
+
+/// The doors a CLI's hook answers through.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Door {
+    Context,
+    Take,
+    Wait,
+    Block,
+}
+
+/// How a CLI reads the answer of a hook: where the text sits in the JSON it prints, and
+/// whether the answer must also name the event the hook ran for.
+struct CliForm {
+    text: &'static str,
+    names_event: bool,
+}
+
+/// The CLI's documented form for the shipped profile `id` (`wsl-` versions share it).
+fn cli_form(id: &str) -> Option<CliForm> {
+    let (text, names_event) = match id.strip_prefix("wsl-").unwrap_or(id) {
+        "codex-cli" | "claude-code" | "muse-code" => {
+            ("/hookSpecificOutput/additionalContext", true)
+        }
+        "grok-build" => ("/hookSpecificOutput/additionalContext", false),
+        "copilot-cli" => ("/additionalContext", false),
+        _ => return None,
+    };
+    Some(CliForm { text, names_event })
+}
+
+/// The bodies every wired door is measured with: yagura's own shape (it opens with `[`,
+/// holds a line break and quotes) and one that is itself a JSON object.
+const DOOR_BODIES: [&str; 3] = [
+    "[yagura role] r: read it with get_role.",
+    r#"{"continue":false}"#,
+    "[yagura chat] {\"body\":\"a\nb \\\"q\\\"\"}",
+];
+
+/// The doors the profile's hooks call, each with the event name its hook is registered
+/// under and whether the door names that event to the form (`--hook`) or not (`--deliver-*`).
+fn wired_doors(profile: &Profile) -> BTreeSet<(Door, String, bool)> {
+    let mut doors = BTreeSet::new();
+    for lines in shipped_hook_commands(profile) {
+        for (event, line) in lines {
+            let tokens: Vec<&str> = line
+                .split(|c: char| c.is_whitespace() || c == ')')
+                .filter(|token| !token.is_empty())
+                .collect();
+            for (at, token) in tokens.iter().enumerate() {
+                match *token {
+                    "--deliver-context" => {
+                        doors.insert((Door::Context, event.clone(), false));
+                    }
+                    "--deliver-take" => {
+                        doors.insert((Door::Take, event.clone(), false));
+                    }
+                    "--deliver-wait" => {
+                        doors.insert((Door::Wait, event.clone(), false));
+                    }
+                    "--hook" => {
+                        let Some(name) = tokens.get(at + 2) else {
+                            continue;
+                        };
+                        let deliver = profile
+                            .hook_events
+                            .as_ref()
+                            .and_then(|events| events.get(name))
+                            .and_then(|event| event.deliver.as_ref());
+                        let door = match deliver {
+                            Some(HookDeliver::Context) => Door::Context,
+                            Some(HookDeliver::Take) => Door::Take,
+                            Some(HookDeliver::Block) => Door::Block,
+                            _ => continue,
+                        };
+                        doors.insert((door, (*name).to_string(), true));
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    doors
+}
+
+/// Everything a wired door of `profile` prints that its CLI would not read as the text.
+fn wired_door_failures(id: &str, profile: &Profile) -> Vec<String> {
+    let mut failures = Vec::new();
+    let Some(delivery) = &profile.delivery else {
+        return failures;
+    };
+    let Some(cli) = cli_form(id) else {
+        failures.push(format!("{id}: the CLI's form is not in the table"));
+        return failures;
+    };
+    let doors = wired_doors(profile);
+    if doors.is_empty() {
+        failures.push(format!("{id}: no hook of it calls a door that prints"));
+    }
+    let spec = delivery.spec();
+    for (door, event, names_event) in doors {
+        let outputs = if names_event {
+            spec.for_event(&event).output
+        } else {
+            spec.output.clone()
+        };
+        let form = match door {
+            Door::Context => &outputs.context,
+            Door::Take => &outputs.take,
+            Door::Wait => &outputs.wait,
+            Door::Block => &outputs.block,
+        };
+        let on_stdout = door != Door::Wait || delivery.wake_stream == DeliveryStream::Stdout;
+        for body in DOOR_BODIES {
+            let at = format!("{id} {door:?} on {event} with {body:?}");
+            let printed = form.render(body);
+            if !on_stdout {
+                if printed != body {
+                    failures.push(format!(
+                        "{at}: a stderr wait prints the text itself, got {printed:?}"
+                    ));
+                }
+                continue;
+            }
+            let json = match serde_json::from_str::<serde_json::Value>(&printed) {
+                Ok(json) if json.is_object() => json,
+                _ => {
+                    failures.push(format!("{at}: not a JSON object: {printed:?}"));
+                    continue;
+                }
+            };
+            if door == Door::Block {
+                if json.pointer("/decision") != Some(&serde_json::json!("block")) {
+                    failures.push(format!("{at}: /decision is not \"block\": {printed:?}"));
+                }
+                if json.pointer("/reason") != Some(&serde_json::json!(body)) {
+                    failures.push(format!("{at}: /reason is not the text: {printed:?}"));
+                }
+                continue;
+            }
+            if json.pointer(cli.text) != Some(&serde_json::json!(body)) {
+                failures.push(format!("{at}: {} is not the text: {printed:?}", cli.text));
+            }
+            let named = json
+                .pointer("/hookSpecificOutput/hookEventName")
+                .or_else(|| json.pointer("/hookEventName"));
+            match named {
+                Some(name) if name.as_str() == Some(event.as_str()) => {}
+                Some(name) => {
+                    failures.push(format!("{at}: hookEventName is {name}, not {event:?}"));
+                }
+                None if cli.names_event => failures.push(format!("{at}: hookEventName is missing")),
+                None => {}
+            }
+        }
+    }
+    failures
+}
+
+/// What [`wired_door_failures`] finds in the shipped profile `id` once the one line of its
+/// source that starts with `line_start` is edited by `edit` (`None`: the text it looks for
+/// is not on the line). `Err` when the edit does not apply or the result is not a profile.
+fn failures_after_edit(
+    id: &str,
+    line_start: &str,
+    edit: impl Fn(&str) -> Option<String>,
+) -> Result<Vec<String>, String> {
+    let source = read_doc_verbatim(&format!("../../profiles/{id}.toml"));
+    let mut edited = String::new();
+    let mut applied = false;
+    for line in source.split_inclusive('\n') {
+        if !applied && line.starts_with(line_start) {
+            let Some(replacement) = edit(line) else {
+                return Err(format!(
+                    "{id}: the line `{line_start}` lacks the text to edit"
+                ));
+            };
+            edited.push_str(&replacement);
+            applied = true;
+        } else {
+            edited.push_str(line);
+        }
+    }
+    if !applied {
+        return Err(format!("{id}: no line starts with `{line_start}`"));
+    }
+    let profile = parse_profile(id, &edited)
+        .map_err(|err| format!("{id}: the edited source is not a profile: {err}"))?;
+    Ok(wired_door_failures(id, &profile))
+}
+
+#[test]
+fn every_door_a_shipped_hook_calls_prints_the_form_its_cli_reads() {
+    let mut failures = Vec::new();
+    for id in bundled_profile_ids() {
+        let profile = shipped(&id);
+        if profile.delivery.is_some() {
+            failures.extend(wired_door_failures(&id, &profile));
+        }
+    }
+
+    // The check must still find what it is for: each edit breaks one thing in a copy of a
+    // shipped source, and the check has to report it.
+    let edits: [(&str, Result<Vec<String>, String>); 3] = [
+        (
+            "codex-cli without its take form",
+            failures_after_edit("codex-cli", "take = ", |_| Some(String::new())),
+        ),
+        (
+            "claude-code naming no event in its context form",
+            failures_after_edit("claude-code", "context = ", |line| {
+                let from = r#""hookEventName":"SessionStart""#;
+                line.contains(from)
+                    .then(|| line.replace(from, r#""hookEventName":{event}"#))
+            }),
+        ),
+        (
+            "codex-cli with the wrong key for its context text",
+            failures_after_edit("codex-cli", "context = ", |line| {
+                let from = r#""additionalContext""#;
+                line.contains(from)
+                    .then(|| line.replace(from, r#""additionalContexts""#))
+            }),
+        ),
+    ];
+    for (what, found) in edits {
+        match found {
+            Ok(found) if found.is_empty() => {
+                failures.push(format!("the check finds nothing in {what}"));
+            }
+            Ok(_) => {}
+            Err(why) => failures.push(format!("the edit for {what} did not apply: {why}")),
+        }
+    }
+
+    assert!(
+        failures.is_empty(),
+        "{} problems:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
 }
 
 /// Every number a `[hooks]` argument gives as `additionalContextLimit=`.

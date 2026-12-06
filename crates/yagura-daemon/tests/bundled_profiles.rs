@@ -303,7 +303,7 @@ fn wsl_codex_cli_windows_argv_execs_the_cli_through_a_fixed_wrapper() {
 // ---------------------------------------------------------------------
 
 /// The ids of every `profiles/*.toml` this repository ships, sorted.
-fn bundled_profile_ids() -> Vec<String> {
+pub(crate) fn bundled_profile_ids() -> Vec<String> {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../profiles");
     let mut ids: Vec<String> = std::fs::read_dir(&dir)
         .unwrap_or_else(|err| panic!("the bundled profiles directory must be readable: {err}"))
@@ -453,12 +453,12 @@ const OLD_DOOR_FLAGS: [&str; 5] = [
 ];
 
 /// One hook command line with the event it runs for.
-type HookLine = (String, String);
+pub(crate) type HookLine = (String, String);
 
 /// Every hook a profile ships, as one list of command lines per way it is written: the
 /// registration's `json_entry` rendered for each OS, the `[hooks]` arguments, and each
 /// shell's command lines of a `[hooks]` directory's `hooks.json`.
-fn shipped_hook_commands(profile: &Profile) -> Vec<Vec<HookLine>> {
+pub(crate) fn shipped_hook_commands(profile: &Profile) -> Vec<Vec<HookLine>> {
     let mut renderings = Vec::new();
     if let Some(spec) = profile
         .mcp_registration
@@ -524,6 +524,20 @@ fn shipped_hook_commands(profile: &Profile) -> Vec<Vec<HookLine>> {
         if !lines.is_empty() {
             renderings.push(lines);
         }
+        // The hooks a CLI reads from a settings document the profile carries as its
+        // `config_file` or as an inline `args` element.
+        for document in spec.config_file.iter().chain(&spec.args) {
+            let Some(hooks) = settings_hooks(document) else {
+                continue;
+            };
+            let mut lines = Vec::new();
+            for (event, groups) in &hooks {
+                collect_command_lines(event, groups, &mut lines);
+            }
+            if !lines.is_empty() {
+                renderings.push(lines);
+            }
+        }
         if let Some(hooks_json) = spec
             .config_dir
             .as_ref()
@@ -547,6 +561,18 @@ fn shipped_hook_commands(profile: &Profile) -> Vec<Vec<HookLine>> {
         }
     }
     renderings
+}
+
+/// The `hooks` object of `document` when it is a JSON settings document, with the
+/// placeholders a launch fills in (the denied bridges) read as empty.
+fn settings_hooks(document: &str) -> Option<serde_json::Map<String, serde_json::Value>> {
+    let text = document.trim();
+    if !text.starts_with('{') {
+        return None;
+    }
+    let value: serde_json::Value =
+        serde_json::from_str(&text.replace("{denied_bridges}", "[]")).ok()?;
+    value.get("hooks")?.as_object().cloned()
 }
 
 /// Adds the command line (command, then `args`) of every handler under `value`.
