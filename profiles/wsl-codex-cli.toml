@@ -70,8 +70,8 @@ args = [
 # config (the `entries` of `[mcp_registration.toml_set]` below), so the
 # daemon injects these only while that registration holds. Checked with
 # codex 0.158.0 inside WSL.
-# Each hook calls `--hook wsl-codex-cli <Event>`; `additionalContextLimit` is the
-# delivery table's `max_bytes`.
+# Each hook calls `--hook wsl-codex-cli <Event>`; `additionalContextLimit` counts
+# tokens (about 4 bytes each); keep the delivery table's `max_bytes` at or below 4 times it.
 [hooks]
 args = [
   "-c", "hooks.SessionStart=[{hooks=[{type='command',command='yagura-daemon.exe --hook wsl-codex-cli SessionStart',additionalContextLimit=10000}]}]",

@@ -154,6 +154,8 @@ home. Before the first measurement with a CLI:
 The CLI may also write its own records of the folders it was started in (trusted folders, session
 history). Count those too and clean them up when the measurements end.
 
+The record file a probe writes holds the whole input the CLI gave the hook: the prompt you typed, absolute paths and the session id. While you measure, type only text made for the measurement; when you are done, delete the probe folder as a whole, and do not share it.
+
 ## When to run it
 
 When a `Checked with <version>` line in `profiles/*.toml` is about to be rewritten, run the items the

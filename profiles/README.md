@@ -502,7 +502,7 @@ is legible) rather than being hidden -- with one exception: a profile with no
 argv at all for this operating system (kind 3 below) does not exist here at
 all, and is left out of the listing entirely rather than shown as
 unavailable (see [OS-specific `[command]` selection](#os-specific-command-selection)).
-The reason is always one of five kinds, and never names a path or a user
+The reason is always one of six kinds, and never names a path or a user
 name:
 
 1. the executable could not be found
@@ -518,6 +518,14 @@ name:
    follows the fixed sentence as `text command (see url)`, and is also
    carried on its own beside the reason, in three parts, so a client can
    show them apart
+6. the profile's `detection` names a detection definition by a name the
+   naming rule refuses (see
+   [Selecting a definition](../crates/yagura-daemon/detection/README.md#selecting-a-definition))
+
+An unavailable profile is also refused when a request opens a window from it:
+`open_window`, `send_handoff` and `open_task_window` answer
+`profile_unavailable` with the same reason, and nothing starts. The listing and
+the request judge the same thing.
 
 An available profile can still be unable to carry one launch option or a
 start-up request on this host; that is a separate fact, listed as the
@@ -1837,7 +1845,7 @@ block = '{"decision":"block","reason":{text}}'
 | Key | Meaning |
 | --- | --- |
 | `output` | How a door prints the text. `"plain"` (the default) prints it as it is. Anything else is a JSON template that contains `{text}`: the text is inserted as a JSON string (quoted and escaped), and the template must still be valid JSON with it in. A template may also carry `{event}`, filled in with the name of the event the door runs for, as a JSON string (`null` for a door that names none). A CLI that wants its hook output wrapped in a structure takes this form. One string applies to every door. A table `[delivery.output]` gives each door its own, keyed `context` (`--deliver-context`, and a [hook event](#hook-events) with `deliver = "context"`), `take` (`--deliver-take`, and `deliver = "take"`), `wait` (`--deliver-wait`) and `block` (`deliver = "block"`), each value following the same rule; a door the table leaves out prints plain, and any other key fails the table. A CLI that checks a hook's output against the event the hook ran for takes this form. Use `"plain"` on a door's stdout only when the CLI's own documentation says it does not read that stdout as JSON; see the paragraph *What a door prints must be a form the CLI reads* below. `{event}` is `null` on a door the CLI's hook reaches through `--deliver-*` (no event named), so a template there writes the event's name out |
-| `max_bytes` | The most bytes one answer carries (default 10000): the UTF-8 of the output in the form the door prints, JSON escapes and the room's introduction included, and for a wake command the arguments that carry `{text}` (a `{session}` counted as 128 bytes; an `{event}` as the longest event name, 64). Texts are never cut; the ones that do not fit wait for the next answer, and one that fits no answer of the profile's forms is refused when it is sent. Where the CLI limits a hook's output itself, set this to that limit. The older `max_chars` is read as that many bytes, with a warning naming `max_bytes`, and is ignored, with a warning, beside `max_bytes` |
+| `max_bytes` | The most bytes one answer carries (default 10000): the UTF-8 of the output in the form the door prints, JSON escapes and the room's introduction included, and for a wake command the arguments that carry `{text}` (a `{session}` counted as 128 bytes; an `{event}` as the longest event name, 64). Texts are never cut; the ones that do not fit wait for the next answer, and one that fits no answer of the profile's forms is refused when it is sent. Where the CLI limits a hook's output itself, set this to that limit. A limit the CLI counts in tokens is not a byte count: take about 4 bytes to a token and keep `max_bytes` at or below 4 times it. The older `max_chars` is read as that many bytes, with a warning naming `max_bytes`, and is ignored, with a warning, beside `max_bytes` |
 | `wake` | How a CLI that is waiting for input is woken. `"none"` (the default): it is not; what waits is handed over at the CLI's next door -- its next turn, a tool call, or the end of a turn with a [block](#hook-events). `"wait"`: the CLI leaves a wait registered through the `--deliver-wait` door and the daemon answers it (see "Asking for the wait again" below). `"command"`: the daemon runs the profile's own program with `wake_args` |
 | `wake_args` | Required with `wake = "command"` and rejected otherwise. The arguments the program is run with; each is a non-empty argv element, at least one contains `{text}`, and `{session}` stands for the session identifier a hook reported with `--report-session` (or a [hook event](#hook-events)'s `session`). The command runs once the CLI has reported its session, so not before its first turn |
 | `wake_stream`, `wake_exit` | For `wake = "wait"`: the stream an answered wait prints on and the exit code it ends with. The CLI's own hook documentation says which code wakes it |

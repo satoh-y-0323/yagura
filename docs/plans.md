@@ -411,7 +411,9 @@ a plan's write targets and the CLI's own permissions for that.
 
   An unreadable prompt is never cut or guessed at: the window gets no text of it, only the line
   that tells it to call `get_role`, and `get_role` answers `invalid_state` naming the reason.
-  Saving a new text from Settings replaces the file.
+  Saving a new text from Settings over a file it could not read moves that file to
+  `roles/removed/` first and then writes the text; the text it could read, which you have just
+  seen, is replaced.
 - Emptying a role's Prompt field and saving deletes the file. That is the only way yagura deletes a
   prompt file: you have just seen the text it held.
 
@@ -475,6 +477,18 @@ it (refused if the row is gone by then).
   like an old one never brings the old text back.
 - **A file you place by hand is moved aside too if its name has no row when you add the row.** Add
   the row first, save, then put the file at `roles/<name>.md`.
+- **Saving the table is all or nothing.** When a step fails, the daemon puts the table and the
+  files back and answers `the role table was not saved`, and nothing has changed. If a file could
+  not be put back as well, the answer says so (`the role table was not saved; some prompt files
+  could not be put back and are in roles/removed/`) and the file is in `roles/removed/`.
+- **A save that stops half way is finished at the next start.** While a save moves files, the
+  daemon keeps a record of it at `roles/.save-in-progress.json`. If the daemon ends meanwhile, the
+  next start (or the next save of the roles, if that comes first) finishes the save or undoes it,
+  and removes the record. A record it cannot trust -- unreadable, too large, of another version,
+  or naming something a save could not have -- is removed without moving any file, and a warning
+  says so. While an earlier save cannot be finished, a new save from Settings is refused with
+  `an earlier save of the roles is not finished; the daemon log names the files`; reading the roles
+  still works.
 - Every file is either in its place or in `roles/removed/`: a save never overwrites one, and when it
   stops half way nothing is lost.
 
@@ -492,7 +506,7 @@ it (refused if the row is gone by then).
 | Rows in `roles.toml` | 64 |
 | Role prompt | 1 to 16384 bytes of text after normalization (a file over 65536 bytes is not read) |
 | Plan and task titles | the window name rule: 1 to 128 bytes, no forbidden characters |
-| Task ids and role names | 1 to 64 bytes of `a`-`z`, `0`-`9`, `-`, `_` |
+| Task ids and role names | 1 to 64 bytes of `a`-`z`, `0`-`9`, `-`, `_`; a role name is not a Windows device name |
 
 **What a role's prompt does and does not reach.**
 
