@@ -248,7 +248,6 @@
   import { CHAT_DRAWER_WIDTH } from '../chat/chat-drawer-width';
   import {
     initialLaunchChoice,
-    initialRoleChoice,
     profileChoiceAfterReload,
     roleChoices,
     roleLaunchValues,
@@ -4195,7 +4194,7 @@
       offeredProfileOptions,
       initialLaunchChoice(offeredProfileOptions, profileMemory.read().profileId)
     );
-    roleInput = initialRoleChoice({ roles, default_role: defaultRole }) ?? '';
+    roleInput = '';
     isAddDialogOpen = true;
     void reloadAddDialogProfiles(addDialogOpening);
   }

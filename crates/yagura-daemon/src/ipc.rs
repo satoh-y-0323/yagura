@@ -3238,7 +3238,7 @@ impl IpcServer {
             return Err(plan::auth_failed_msg());
         }
         if !crate::roles::is_valid_role_name(role) {
-            return Err(role_rejected_msg());
+            return Err(window_role::no_such_role_msg(Some(RejectedArgument::Role)));
         }
         let (roles, _profiles) =
             plan::load_role_and_profile_state_blocking(&self.config, &self.role_and_profile_reads)
@@ -3246,7 +3246,7 @@ impl IpcServer {
         let table = roles.map_err(|err| error_msg("invalid_state", &err.to_string()))?;
         let row = table
             .select(crate::roles::RoleChoice::Named(role))
-            .ok_or_else(role_rejected_msg)?;
+            .ok_or_else(|| window_role::no_such_role_msg(Some(RejectedArgument::Role)))?;
         match profile {
             Some(profile) => Ok((profile, options)),
             None if options.model.is_some() || options.effort.is_some() => Err(exclusivity_msg(
@@ -7363,16 +7363,6 @@ fn envelope_from(requester: Option<&WindowInfo>) -> EnvelopeFrom {
 /// same to a caller.
 fn deny_no_approver(tool: DestructiveTool) -> DaemonMessage {
     deny_msg(tool, DenyReason::ApprovalRequired)
-}
-
-/// The refusal for a `role` that no row of `roles.toml` answers to. It names
-/// the argument and never the value.
-fn role_rejected_msg() -> DaemonMessage {
-    DaemonMessage::Error {
-        code: "invalid_argument".to_string(),
-        message: "there is no such role".to_string(),
-        rejected_argument: Some(RejectedArgument::Role.wire_name().to_string()),
-    }
 }
 
 /// The refusal for a `role` paired with a launch profile that declares no way

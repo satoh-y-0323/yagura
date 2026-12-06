@@ -20,7 +20,6 @@ use crate::profile_hook_events::{
     HookDeliver, HookEffect, HookEvent, HookOrigin, is_hook_event_name,
 };
 use crate::profile_interrupt::{AiMeans, HookStops, ProfileInterrupt, TurnRole};
-use crate::role_prompt::StartupText;
 use crate::window::WindowEntry;
 
 use super::inbox::{HeldSlot, StopEnd, answer_read, answer_read_ending};
@@ -240,11 +239,7 @@ impl IpcServer {
             self.record_hook_status(&entry, status, profile_id, name);
         }
         let taken = match event.deliver {
-            Some(HookDeliver::Context) if reads => {
-                let role = self.startup_role_lead(&entry).await;
-                let startup = StartupText::new(role.as_ref(), self.chat.intro_for(&entry));
-                entry.inbox().read_context(&startup, Some(&spec))
-            }
+            Some(HookDeliver::Context) if reads => self.read_startup(&entry, Some(&spec)).await,
             Some(HookDeliver::Take) if reads => entry.inbox().read_take(Some(&spec)),
             _ => DoorRead::silent(),
         };

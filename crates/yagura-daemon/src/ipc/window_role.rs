@@ -6,10 +6,11 @@
 //! a window that should have a role is never told it has none by mistake.
 
 use crate::control::RequestOrigin;
+use crate::inbox::{DeliverySpec, DoorRead};
 use crate::plan_permit::{TaskBindingRead, read_task_binding};
-use crate::role_prompt::{RoleLead, RolePrompt};
+use crate::role_prompt::{RoleLead, RolePrompt, StartupText};
 use crate::roles::{RoleChoice, RoleRow, RolesError};
-use crate::window::{RoleOrigin, WindowEntry};
+use crate::window::{RejectedArgument, RoleOrigin, WindowEntry};
 use yagura_protocol::DaemonMessage;
 
 use super::role_files::with_role_files;
@@ -132,7 +133,7 @@ impl IpcServer {
     /// it could not be found out, so the window is told to ask `get_role`.
     ///
     /// The one way a door learns a window's role.
-    pub(super) async fn startup_role_lead(&self, entry: &WindowEntry) -> Option<RoleLead> {
+    async fn startup_role_lead(&self, entry: &WindowEntry) -> Option<RoleLead> {
         match self.resolve_role(RoleQuery::Window(entry)).await {
             Ok(Some(ResolvedRole { row, prompt })) => Some(RoleLead::named(&row.name, &prompt)),
             Ok(None) => None,
@@ -145,6 +146,22 @@ impl IpcServer {
                 Some(RoleLead::unresolved())
             }
         }
+    }
+
+    /// What a window's context door reads: the start-up text for its role and
+    /// chat intro, then whatever parcels wait. `spec` is the delivery table of
+    /// the profile that asked, `None` for the window's own.
+    ///
+    /// Lives here, beside [`Self::startup_role_lead`], so the hook door and
+    /// the bridge door build the text the same way.
+    pub(super) async fn read_startup(
+        &self,
+        entry: &WindowEntry,
+        spec: Option<&DeliverySpec>,
+    ) -> DoorRead {
+        let role = self.startup_role_lead(entry).await;
+        let startup = StartupText::new(role.as_ref(), self.chat.intro_for(entry));
+        entry.inbox().read_context(&startup, spec)
     }
 
     /// Answers `get_role`: any identified connection may read a role by name;
@@ -162,7 +179,7 @@ impl IpcServer {
         let resolved = match name {
             Some(name) => {
                 if !crate::roles::is_valid_role_name(&name) {
-                    outbound.reply(&error_msg("invalid_argument", "the role name is not valid"));
+                    outbound.reply(&role_name_not_valid_msg(None));
                     return;
                 }
                 self.resolve_role(RoleQuery::Named(&name)).await
@@ -176,7 +193,7 @@ impl IpcServer {
                     return;
                 };
                 let Some(entry) = self.registry.get(window_id) else {
-                    outbound.reply(&no_such_role_msg());
+                    outbound.reply(&no_such_role_msg(None));
                     return;
                 };
                 self.resolve_role(RoleQuery::Window(&entry)).await
@@ -187,14 +204,29 @@ impl IpcServer {
                 role: plan::wire_role(&row),
                 prompt: prompt.into_detail(),
             }),
-            Ok(None) => outbound.reply(&no_such_role_msg()),
+            Ok(None) => outbound.reply(&no_such_role_msg(None)),
             Err(err) => outbound.reply(&resolve_error_msg(err)),
         }
     }
 }
 
-fn no_such_role_msg() -> DaemonMessage {
-    error_msg("invalid_argument", "there is no such role")
+/// The refusal for a role no row of `roles.toml` answers to. It names the
+/// argument when there is one and never the value.
+pub(super) fn no_such_role_msg(argument: Option<RejectedArgument>) -> DaemonMessage {
+    role_refusal("there is no such role", argument)
+}
+
+/// The refusal for a role name that is not a valid name at all.
+pub(super) fn role_name_not_valid_msg(argument: Option<RejectedArgument>) -> DaemonMessage {
+    role_refusal("the role name is not valid", argument)
+}
+
+fn role_refusal(message: &str, argument: Option<RejectedArgument>) -> DaemonMessage {
+    DaemonMessage::Error {
+        code: "invalid_argument".to_string(),
+        message: message.to_string(),
+        rejected_argument: argument.map(|argument| argument.wire_name().to_string()),
+    }
 }
 
 /// The answer for a role that could not be found out.

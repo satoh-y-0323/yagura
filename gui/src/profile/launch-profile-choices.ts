@@ -6,7 +6,7 @@
  */
 import { sanitizeForDisplay, type DisplayLine } from '../display/untrusted-text';
 import type { UiText } from '../display/ui-text';
-import type { RoleEntry, RoleInfo, RoleTable } from '../ipc/plan-boundary';
+import type { RoleEntry, RoleInfo } from '../ipc/plan-boundary';
 import type {
   LaunchOptionInfo,
   ProfileCapability,
@@ -272,14 +272,6 @@ export function roleChoices(
       unavailableReason: null,
     };
   });
-}
-
-/**
- * The role the picker opens on: none. The table's default role is for tasks
- * that name no role, not for a window the user opens by hand.
- */
-export function initialRoleChoice(_table: RoleTable): string | null {
-  return null;
 }
 
 /** What choosing a role fills in below it: the row's profile, model and effort as text. */

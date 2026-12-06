@@ -15,7 +15,7 @@ import {
   formatPathForDisplay,
   sanitizeForDisplay,
 } from '../display/untrusted-text';
-import type { RoleInfo, RolePromptSummary, RoleTable } from '../ipc/plan-boundary';
+import type { RoleInfo, RolePromptSummary } from '../ipc/plan-boundary';
 import type {
   LaunchOptionAliasInfo,
   LaunchOptionInfo,
@@ -25,7 +25,6 @@ import type {
 import {
   customRoleBlock,
   initialLaunchChoice,
-  initialRoleChoice,
   launchOptionAxes,
   launchOptionLimit,
   mappedLaunchOptionValues,
@@ -489,16 +488,6 @@ describe('roleChoices: what the Role picker offers', () => {
 
     expect(odd?.name).toBe('te\u202Ester');
     expect(String(odd?.label)).toContain('te\\u{202E}ster');
-  });
-});
-
-describe('initialRoleChoice: the Role picker opens on None', () => {
-  it('opens on none, with or without a default role in the table', () => {
-    const withDefault: RoleTable = { roles: ROLE_ROWS, default_role: 'implementer' };
-    const without: RoleTable = { roles: ROLE_ROWS, default_role: null };
-
-    expect(initialRoleChoice(withDefault)).toBeNull();
-    expect(initialRoleChoice(without)).toBeNull();
   });
 });
 

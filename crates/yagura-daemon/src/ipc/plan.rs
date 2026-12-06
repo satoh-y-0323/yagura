@@ -43,6 +43,7 @@ use crate::window::{WindowLiveness, WindowRegistry};
 
 use super::role_files::with_role_files;
 use super::store_gate::{StoreAccessError, StoreGate};
+use super::window_role::{no_such_role_msg, role_name_not_valid_msg};
 use super::{Outbound, approver_only_msg, error_msg, window_not_found_msg};
 
 /// [`super::chat::ChatRuntime`]'s counterpart for the plan ledger: the store
@@ -1564,7 +1565,7 @@ pub(super) async fn handle_save_role_prompt(
         return;
     }
     if !is_valid_role_name(&name) {
-        outbound.reply(&error_msg("invalid_argument", "the role name is not valid"));
+        outbound.reply(&role_name_not_valid_msg(None));
         return;
     }
 
@@ -1603,7 +1604,7 @@ pub(super) async fn handle_save_role_prompt(
             outbound.reply(&error_msg("invalid_state", &err.to_string()));
         }
         Some(PromptSave::NoRow) => {
-            outbound.reply(&error_msg("invalid_argument", "there is no such role"));
+            outbound.reply(&no_such_role_msg(None));
         }
         Some(PromptSave::Invalid) => outbound.reply(&error_msg(
             "invalid_argument",
