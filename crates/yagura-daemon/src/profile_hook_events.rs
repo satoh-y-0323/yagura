@@ -84,7 +84,8 @@ impl HookEffect {
 /// What a hook's event asks the daemon to read from the window's inbox.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HookDeliver {
-    /// The room's introduction and what is waiting, left in the inbox.
+    /// The window's role (whole, or a line that points to it), the room's
+    /// introduction and what is waiting, left in the inbox.
     Context,
     /// What is waiting, taken out of the inbox.
     Take,

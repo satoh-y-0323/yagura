@@ -529,6 +529,112 @@ async fn a_hook_without_the_skip_value_records_status_and_session_and_prints_in_
     wait_until_status(&mut client, &setup.window_id, WindowStatus::Running).await;
 }
 
+// --- a context hook carries the window's role, as the doors do ---------------------------
+
+/// A profile whose start-up hook delivers the context, limited to `max_bytes`.
+fn context_profile_source(max_bytes: usize) -> String {
+    format!(
+        "schema = 1\ndisplay_name = \"Hook Door Context\"\n\n\
+         [command]\ndefault = ['{}']\n\n\
+         [delivery]\nmax_bytes = {max_bytes}\n\n\
+         [hook_events]\nSessionStart = {{ deliver = \"context\" }}\n",
+        common::bins::echo_child_path().display()
+    )
+}
+
+/// The text a `SessionStart` hook of `profile_id` prints in `window_id`.
+async fn start_up_text(setup: &Setup, window_id: &str, profile_id: &str) -> String {
+    let (output, written) = setup
+        .run_in(
+            window_id,
+            &["--hook", profile_id, "SessionStart"],
+            b"{}".to_vec(),
+        )
+        .await;
+    assert!(written.is_ok(), "{written:?}");
+    assert_eq!(output.status.code(), Some(0), "{}", describe(&output));
+    String::from_utf8_lossy(&output.stdout)
+        .trim_end_matches(['\r', '\n'])
+        .to_string()
+}
+
+#[tokio::test]
+async fn a_context_hook_prints_the_windows_role_in_full_or_as_a_pointer_before_the_intro() {
+    use crate::inbox::{INTRO, full_lead, pointer_lead, profile_delivery};
+
+    let roles_dir = unique_temp_dir("hook-door-roles");
+    std::fs::create_dir_all(roles_dir.join("roles")).expect("create the roles directory");
+    std::fs::write(
+        roles_dir.join("roles.toml"),
+        crate::role_prompt::roles_toml(&["review"], None),
+    )
+    .expect("write roles.toml");
+    let body = "B".repeat(300);
+    std::fs::write(roles_dir.join("roles").join("review.md"), &body).expect("write the prompt");
+    let roles_path = roles_dir.join("roles.toml");
+    let setup = Setup::start_with_config(Screen::Idle, false, move |config| {
+        config.roles_path = Some(roles_path);
+        config.chat_intro = INTRO.into();
+    })
+    .await;
+
+    let full = format!("{}\n{body}", full_lead("review"));
+    let exact = full.len() + "\n\n".len() + INTRO.len();
+    write_profile(
+        &setup.profiles_dir,
+        "hook-door-context",
+        &context_profile_source(exact),
+    );
+    write_profile(
+        &setup.profiles_dir,
+        "hook-door-context-narrow",
+        &context_profile_source(exact - 1),
+    );
+    let open = |role: Option<&'static str>| {
+        let h = &setup.h;
+        async move {
+            h.registry
+                .open_with_extra_env(
+                    yagura_daemon::OpenWindowRequest {
+                        command: bins::echo_child_command(),
+                        cwd: None,
+                        name: None,
+                        vendor: None,
+                        detection: None,
+                        on_name_taken: Default::default(),
+                    },
+                    Vec::new(),
+                    Vec::new(),
+                    WindowProvenance {
+                        role: role.map(str::to_string),
+                        delivery: Some(profile_delivery("max_bytes = 10000")),
+                        ..WindowProvenance::default()
+                    },
+                )
+                .await
+                .expect("the window opens")
+                .window_id
+        }
+    };
+    let with_role = open(Some("review")).await;
+    let without = open(None).await;
+
+    assert_eq!(
+        start_up_text(&setup, &with_role, "hook-door-context").await,
+        format!("{full}\n\n{INTRO}")
+    );
+    assert_eq!(
+        start_up_text(&setup, &with_role, "hook-door-context-narrow").await,
+        format!("{}\n\n{INTRO}", pointer_lead("review")),
+        "one byte over the profile's limit: the pointer, and no part of the text"
+    );
+    assert_eq!(
+        start_up_text(&setup, &without, "hook-door-context").await,
+        INTRO,
+        "a window with no role is told nothing about one"
+    );
+}
+
 #[tokio::test]
 async fn a_hook_of_a_profile_the_daemon_does_not_list_prints_nothing_and_exits_zero() {
     let setup = Setup::start().await;

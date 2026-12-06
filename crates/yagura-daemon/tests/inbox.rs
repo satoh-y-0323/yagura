@@ -27,6 +27,7 @@ use yagura_protocol::{ClientMessage, DaemonMessage, DeliveryStream, WindowStatus
 use yagura_test_support::ipc::Connection;
 
 use crate::hooks_injection::{credentials_folder_of, until_gone};
+use crate::role_prompt::{roles_toml, start_with};
 use crate::send_message_lifecycle::{
     open_wake_window, outcome_of, register_wait, send_queued, state_of, wake_file_of, withdraw,
 };
@@ -129,7 +130,7 @@ async fn unknown_window(h: &Harness, client: &mut Connection) -> String {
     id
 }
 
-fn deposit(h: &Harness, window_id: &str, key: &str, text: &str) -> Vec<Parcel> {
+pub(crate) fn deposit(h: &Harness, window_id: &str, key: &str, text: &str) -> Vec<Parcel> {
     h.registry
         .get(window_id)
         .expect("window exists")
@@ -188,7 +189,7 @@ fn take_msg(window_id: &str) -> ClientMessage {
     door_read(window_id, VALID_TOKEN, "take")
 }
 
-fn context_msg(window_id: &str) -> ClientMessage {
+pub(crate) fn context_msg(window_id: &str) -> ClientMessage {
     door_read(window_id, VALID_TOKEN, "context")
 }
 
@@ -198,7 +199,7 @@ fn wait_msg(window_id: &str) -> ClientMessage {
 
 /// Reads through a door as a hook does: on a connection of its own, printing what it was
 /// answered with and saying so before it ends.
-async fn read(h: &Harness, msg: &ClientMessage) -> DaemonMessage {
+pub(crate) async fn read(h: &Harness, msg: &ClientMessage) -> DaemonMessage {
     let mut door = h.connect().await;
     let answer = call_door(&mut door, msg).await;
     if matches!(answer, DaemonMessage::Delivery { .. }) {
@@ -541,6 +542,292 @@ async fn an_empty_intro_leaves_the_context_with_the_parcels_only() {
     deposit(&h, &id, "a", "PARCEL-ALPHA");
     let (context, _, _) = expect_delivery(read(&h, &context_msg(&id)).await);
     assert!(context.contains("PARCEL-ALPHA"));
+}
+
+// --- a window's role in the context -----------------------------------------
+
+/// The intro every role case runs with.
+pub(crate) const INTRO: &str = "WELCOME-INTRO";
+
+pub(crate) fn with_intro(config: &mut DaemonConfig) {
+    config.chat_intro = INTRO.into();
+}
+
+/// The first line of a role's text, when the whole text is handed over.
+pub(crate) fn full_lead(name: &str) -> String {
+    format!("[yagura role] {name}: read it again any time with get_role.")
+}
+
+/// The one line that stands for a role's text the answer does not carry.
+pub(crate) fn pointer_lead(name: &str) -> String {
+    format!("[yagura role] {name}: read it with get_role.")
+}
+
+/// The one line that stands for a role that could not be found out.
+pub(crate) fn unresolved_lead() -> &'static str {
+    "[yagura role] your role could not be read just now: call get_role."
+}
+
+/// What a start-up context read answers in `window_id`.
+pub(crate) async fn context_of(h: &Harness, window_id: &str) -> String {
+    let (text, stream, code) = expect_delivery(read(h, &context_msg(window_id)).await);
+    assert_eq!(stream, DeliveryStream::Stdout);
+    assert_eq!(code, 0);
+    text
+}
+
+/// An unidentified window opened with `role` (none when `None`), whose profile
+/// limits an answer to `max_bytes`.
+async fn role_window(h: &Harness, role: Option<&str>, max_bytes: usize) -> String {
+    h.registry
+        .open_with_extra_env(
+            OpenWindowRequest {
+                command: bins::echo_child_command(),
+                cwd: None,
+                name: None,
+                vendor: None,
+                detection: None,
+                on_name_taken: Default::default(),
+            },
+            Vec::new(),
+            Vec::new(),
+            WindowProvenance {
+                role: role.map(str::to_string),
+                delivery: Some(profile_delivery(&format!("max_bytes = {max_bytes}"))),
+                ..WindowProvenance::default()
+            },
+        )
+        .await
+        .expect("the window opens")
+        .window_id
+}
+
+const WIDE: usize = 10_000;
+
+#[tokio::test]
+async fn the_context_leads_with_the_windows_role_in_full_then_the_intro_then_the_parcels() {
+    let f = start_with(
+        "inbox-role-full",
+        &roles_toml(&["review"], None),
+        with_intro,
+    )
+    .await;
+    f.write_prompt("review", b"ROLE-BODY\nsecond line");
+    let h = &f.harness;
+    let id = role_window(h, Some("review"), WIDE).await;
+    deposit(h, &id, "a", "PARCEL-ALPHA");
+
+    assert_eq!(
+        context_of(h, &id).await,
+        format!(
+            "{}\nROLE-BODY\nsecond line\n\n{INTRO}\n\nPARCEL-ALPHA",
+            full_lead("review")
+        )
+    );
+    assert_eq!(pending(h, &id), 0);
+}
+
+#[tokio::test]
+async fn the_whole_role_text_is_handed_over_only_while_it_and_the_intro_fit_the_limit() {
+    let f = start_with(
+        "inbox-role-limit",
+        &roles_toml(&["review"], None),
+        with_intro,
+    )
+    .await;
+    let body = "B".repeat(300);
+    f.write_prompt("review", body.as_bytes());
+    let h = &f.harness;
+    let full = format!("{}\n{body}", full_lead("review"));
+    let exact = full.len() + "\n\n".len() + INTRO.len();
+
+    let fits = role_window(h, Some("review"), exact).await;
+    assert_eq!(context_of(h, &fits).await, format!("{full}\n\n{INTRO}"));
+    let over = role_window(h, Some("review"), exact - 1).await;
+    assert_eq!(
+        context_of(h, &over).await,
+        format!("{}\n\n{INTRO}", pointer_lead("review")),
+        "one byte over: the pointer, and no part of the text"
+    );
+}
+
+#[tokio::test]
+async fn a_role_whose_text_is_absent_or_unreadable_is_a_pointer_in_the_context() {
+    let f = start_with(
+        "inbox-role-pointer",
+        &roles_toml(&["absent", "broken"], None),
+        with_intro,
+    )
+    .await;
+    f.write_prompt("broken", &[0xFF, 0xFE, b'x']);
+    let h = &f.harness;
+
+    for role in ["absent", "broken"] {
+        let id = role_window(h, Some(role), WIDE).await;
+        assert_eq!(
+            context_of(h, &id).await,
+            format!("{}\n\n{INTRO}", pointer_lead(role)),
+            "role {role}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_long_intro_is_cut_behind_the_role_notice_and_never_cuts_into_it() {
+    let f = start_with(
+        "inbox-role-long-intro",
+        &roles_toml(&["review"], None),
+        |c| c.chat_intro = "I".repeat(500),
+    )
+    .await;
+    f.write_prompt("review", "B".repeat(400).as_bytes());
+    let h = &f.harness;
+    let id = role_window(h, Some("review"), 200).await;
+
+    let context = context_of(h, &id).await;
+    assert!(
+        context.starts_with(&format!(
+            "{}
+
+",
+            pointer_lead("review")
+        )),
+        "{context:?}"
+    );
+    assert!(context.len() <= 200, "{}", context.len());
+    assert!(
+        context.ends_with('I'),
+        "the intro is what is cut: {context:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_parcel_that_does_not_fit_behind_the_role_notice_is_never_cut_and_waits_whole() {
+    let f = start_with(
+        "inbox-role-parcel-waits",
+        &roles_toml(&["review"], None),
+        |c| c.chat_intro = "I".repeat(130),
+    )
+    .await;
+    f.write_prompt("review", "B".repeat(400).as_bytes());
+    let h = &f.harness;
+    let id = role_window(h, Some("review"), 200).await;
+    let parcel = "P".repeat(50);
+    let kept = deposit(h, &id, "a", &parcel);
+    assert!(
+        kept.is_empty(),
+        "the intro and the parcel fit without the role notice"
+    );
+
+    let context = context_of(h, &id).await;
+    assert_eq!(
+        context,
+        format!(
+            "{}
+
+{}",
+            pointer_lead("review"),
+            "I".repeat(130)
+        )
+    );
+    assert!(!context.contains('P'), "the parcel did not fit behind it");
+    assert_eq!(pending(h, &id), 1, "so it waits whole");
+    assert!(take(h, &id).await.contains(&parcel));
+    assert_eq!(pending(h, &id), 0);
+}
+
+#[tokio::test]
+async fn an_empty_intro_leaves_no_separator_after_the_role() {
+    let f = start_with(
+        "inbox-role-empty-intro",
+        &roles_toml(&["review", "absent"], None),
+        |c| c.chat_intro = String::new(),
+    )
+    .await;
+    f.write_prompt("review", b"ROLE-BODY");
+    let h = &f.harness;
+
+    let id = role_window(h, Some("review"), WIDE).await;
+    let full = format!("{}\nROLE-BODY", full_lead("review"));
+    assert_eq!(context_of(h, &id).await, full);
+    deposit(h, &id, "a", "PARCEL-ALPHA");
+    assert_eq!(context_of(h, &id).await, format!("{full}\n\nPARCEL-ALPHA"));
+
+    let absent = role_window(h, Some("absent"), WIDE).await;
+    assert_eq!(context_of(h, &absent).await, pointer_lead("absent"));
+}
+
+#[tokio::test]
+async fn a_window_with_no_role_origin_has_no_role_in_its_context_whatever_the_table_holds() {
+    let f = start_with(
+        "inbox-role-none",
+        &roles_toml(&["review"], Some("review")),
+        with_intro,
+    )
+    .await;
+    f.write_prompt("review", b"ROLE-BODY");
+    let h = &f.harness;
+    let id = role_window(h, None, WIDE).await;
+
+    assert_eq!(context_of(h, &id).await, INTRO);
+}
+
+#[tokio::test]
+async fn a_role_whose_row_is_gone_leaves_the_context_without_one_and_not_the_default_row() {
+    let f = start_with(
+        "inbox-role-row-gone",
+        &roles_toml(&["impl", "review"], Some("impl")),
+        with_intro,
+    )
+    .await;
+    f.write_prompt("impl", b"impl prompt");
+    f.write_prompt("review", b"review prompt");
+    let h = &f.harness;
+    let id = role_window(h, Some("review"), WIDE).await;
+    assert_eq!(
+        context_of(h, &id).await,
+        format!("{}\nreview prompt\n\n{INTRO}", full_lead("review")),
+        "precondition: the role reads while its row is there"
+    );
+
+    std::fs::write(f.roles_path(), roles_toml(&["impl"], Some("impl")))
+        .expect("rewrite roles.toml without the window's row");
+    assert_eq!(context_of(h, &id).await, INTRO);
+}
+
+#[tokio::test]
+async fn a_role_that_cannot_be_found_out_is_a_call_to_get_role_and_the_intro_and_parcels_still_come()
+ {
+    let f = start_with(
+        "inbox-role-unresolved",
+        &roles_toml(&["review"], None),
+        with_intro,
+    )
+    .await;
+    f.write_prompt("review", b"review prompt");
+    let h = &f.harness;
+    let with_role = role_window(h, Some("review"), WIDE).await;
+    let without = role_window(h, None, WIDE).await;
+    assert_eq!(
+        context_of(h, &with_role).await,
+        format!("{}\nreview prompt\n\n{INTRO}", full_lead("review")),
+        "precondition: the role reads while roles.toml does"
+    );
+
+    std::fs::write(f.roles_path(), "this is [[ not toml").expect("break roles.toml");
+    deposit(h, &with_role, "a", "PARCEL-ALPHA");
+    deposit(h, &without, "a", "PARCEL-BETA");
+
+    assert_eq!(
+        context_of(h, &with_role).await,
+        format!("{}\n\n{INTRO}\n\nPARCEL-ALPHA", unresolved_lead()),
+        "an answer, not an error"
+    );
+    assert_eq!(
+        context_of(h, &without).await,
+        format!("{INTRO}\n\nPARCEL-BETA"),
+        "a window with no role origin is told nothing about one"
+    );
 }
 
 // --- an unknown window ------------------------------------------------------

@@ -3341,6 +3341,12 @@ impl IpcServer {
             .as_ref()
             .map(|table| table.role_and_default_for(prelude.role.as_deref()))
             .unwrap_or_default();
+        // The row the assignment above comes from names the task's role; the
+        // notice names it whether or not the row has a prompt file.
+        let role_name = roles
+            .as_ref()
+            .and_then(|table| table.select(crate::roles::RoleChoice::Task(prelude.role.as_deref())))
+            .map(|row| row.name.clone());
         let resolved = crate::plan::resolve_assignment(
             prelude.user.as_ref(),
             prelude.parent.as_ref(),
@@ -3425,6 +3431,7 @@ impl IpcServer {
             plan_id,
             task_id,
             has_instruction,
+            role_name,
             resolved,
         };
         self.open_when_permitted(outbound, state, &description, move |verdict| async move {
@@ -6027,6 +6034,7 @@ struct TaskWindowOpen {
     plan_id: String,
     task_id: String,
     has_instruction: bool,
+    role_name: Option<String>,
     resolved: crate::plan::ResolvedAssignment,
 }
 
@@ -6048,12 +6056,13 @@ async fn open_task_window(job: TaskWindowOpen, permit: Permit<OpenWindow>) {
         plan_id,
         task_id,
         has_instruction,
+        role_name,
         resolved,
     } = job;
     // Handed over as the launch prompt only, so a window started again from
     // what is stored is never handed the task a second time.
     if has_instruction {
-        let notice = compose_task_notice(&plan_id, &task_id);
+        let notice = compose_task_notice(&plan_id, &task_id, role_name.as_deref());
         let Some(prompt) = planned
             .delivery
             .as_ref()

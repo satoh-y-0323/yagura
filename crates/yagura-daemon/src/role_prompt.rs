@@ -172,3 +172,121 @@ pub fn remove_prompt(roles_path: &Path, name: &str) -> std::io::Result<()> {
         _ => Ok(()),
     }
 }
+
+/// What tells a window its role at start-up: the role's whole text (only when
+/// it was read), and the one line that stands for it otherwise.
+///
+/// Only this module builds one, so the lines are the same wherever a
+/// start-up text is composed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RoleLead {
+    full: Option<String>,
+    pointer: String,
+}
+
+impl RoleLead {
+    /// The lead of role `name` whose prompt read as `prompt`. The whole text
+    /// exists only for a prompt that was read.
+    #[must_use]
+    pub fn named(name: &str, prompt: &RolePrompt) -> Self {
+        let full = match prompt {
+            RolePrompt::Present(text) => Some(format!(
+                "[yagura role] {name}: read it again any time with get_role.\n{text}"
+            )),
+            RolePrompt::Absent | RolePrompt::Unreadable(_) => None,
+        };
+        Self {
+            full,
+            pointer: format!("[yagura role] {name}: read it with get_role."),
+        }
+    }
+
+    /// The lead of a role that could not be found out: it names no role and
+    /// has no text.
+    #[must_use]
+    pub fn unresolved() -> Self {
+        Self {
+            full: None,
+            pointer: "[yagura role] your role could not be read just now: call get_role."
+                .to_string(),
+        }
+    }
+
+    /// The whole text. Only [`BodyRoom::Within`] reaches it.
+    fn full(&self) -> Option<&str> {
+        self.full.as_deref()
+    }
+}
+
+/// How much room the place a start-up text goes to has for a role's text.
+#[derive(Clone, Copy)]
+pub enum BodyRoom<'a> {
+    /// The place carries text up to `max_bytes` as `measure` counts it.
+    Within {
+        /// The most bytes one answer carries.
+        max_bytes: usize,
+        /// The bytes `text` takes once printed.
+        measure: &'a dyn Fn(&str) -> usize,
+    },
+    /// The place must never carry a role's text (a command line).
+    PointerOnly,
+}
+
+/// A start-up text's role part and intro, as they are to be printed: the role
+/// part is never cut, the intro may be.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Chosen<'a> {
+    /// The role's lead; empty when the window has no role.
+    pub role: &'a str,
+    /// The room's intro; empty when there is none.
+    pub intro: &'a str,
+}
+
+/// What a window is told when it starts: its role, then the room's intro.
+#[derive(Debug, Clone, Copy)]
+pub struct StartupText<'a> {
+    role: Option<&'a RoleLead>,
+    intro: &'a str,
+}
+
+impl<'a> StartupText<'a> {
+    /// The text for a window with `role` (none when it has none) and `intro`.
+    #[must_use]
+    pub fn new(role: Option<&'a RoleLead>, intro: &'a str) -> Self {
+        Self { role, intro }
+    }
+
+    /// The one rule for what of the role goes where: where the whole text may
+    /// go, it does when it and the intro fit together; every other case is
+    /// the pointer.
+    #[must_use]
+    pub fn choose(&self, room: BodyRoom<'_>) -> Chosen<'a> {
+        let Some(lead) = self.role else {
+            return Chosen {
+                role: "",
+                intro: self.intro,
+            };
+        };
+        let role = match room {
+            BodyRoom::Within { max_bytes, measure } => lead
+                .full()
+                .filter(|full| measure(&join(full, self.intro)) <= max_bytes)
+                .unwrap_or(&lead.pointer),
+            BodyRoom::PointerOnly => &lead.pointer,
+        };
+        Chosen {
+            role,
+            intro: self.intro,
+        }
+    }
+}
+
+/// `lead`, then `intro` after a separator when both are there.
+#[must_use]
+pub(crate) fn join(lead: &str, intro: &str) -> String {
+    match (lead.is_empty(), intro.is_empty()) {
+        (true, _) => intro.to_string(),
+        (false, true) => lead.to_string(),
+        (false, false) => format!("{lead}{}{intro}", crate::inbox::SEPARATOR),
+    }
+}

@@ -27,11 +27,12 @@ use tokio::sync::{oneshot, watch};
 use yagura_protocol::{DaemonMessage, DeliveryStream, WindowStatus, WithdrawOutcome};
 
 use crate::parcel_store::{ChatDelivery, InboxKeeper, KeptParcel, RowEnd, Written};
+use crate::role_prompt::{BodyRoom, StartupText};
 use crate::waiter::StatusAt;
 use crate::window::task_report::TaskReport;
 
 /// Between two parcels, and between the intro and the first parcel.
-const SEPARATOR: &str = "\n\n";
+pub(crate) const SEPARATOR: &str = "\n\n";
 
 /// Where a template, and a wake argument, take the text.
 const TEXT_PLACEHOLDER: &str = "{text}";
@@ -1087,23 +1088,26 @@ impl Shared {
     /// takes them.
     fn take_for_wait(&self, state: &mut State) -> (Vec<Held>, String) {
         let form = &self.spec.output.wait;
-        self.take_within(state, "", self.spec.max_bytes, |text| {
+        self.take_within(state, ("", ""), self.spec.max_bytes, |text| {
             form.printed_len(text)
         })
     }
 
     /// Takes the parcels that fit within `limit` bytes once `printed_len`
-    /// measures their text, oldest first, behind `intro` when there is one. A
-    /// parcel is never cut: the first one that does not fit stays for the
-    /// next answer.
+    /// measures their text, oldest first, behind `lead` (never cut) and
+    /// `intro` when there are any. A parcel is never cut: the first one that
+    /// does not fit stays for the next answer.
     fn take_within(
         &self,
         state: &mut State,
-        intro: &str,
+        (lead, intro): (&str, &str),
         limit: usize,
         printed_len: impl Fn(&str) -> usize,
     ) -> (Vec<Held>, String) {
-        let mut text = longest_prefix_within(intro, limit, &printed_len).to_string();
+        let kept = longest_prefix_within(intro, limit, |prefix| {
+            printed_len(&crate::role_prompt::join(lead, prefix))
+        });
+        let mut text = crate::role_prompt::join(lead, kept);
         let mut taken = Vec::new();
         while let Some(front) = state.parcels.front().filter(|held| held.written) {
             let separator = if text.is_empty() { "" } else { SEPARATOR };
@@ -1818,19 +1822,26 @@ impl Inbox {
         self.shared.lock().waiter.is_some()
     }
 
-    /// The answer for a CLI's start-up: `intro`, then the parcels that fit
-    /// behind it, answering by `spec` or the inbox's own. The parcels it
-    /// carries are held for its door.
-    pub fn read_context(&self, intro: &str, spec: Option<&DeliverySpec>) -> DoorRead {
+    /// The answer for a CLI's start-up: the window's role and intro as
+    /// `startup` says, then the parcels that fit behind them, answering by
+    /// `spec` or the inbox's own. The role's lead is never cut, the intro is
+    /// cut to what is left of the limit. The parcels it carries are held for
+    /// its door.
+    pub fn read_context(&self, startup: &StartupText<'_>, spec: Option<&DeliverySpec>) -> DoorRead {
         let spec = spec.unwrap_or(&self.shared.spec);
-        self.read(intro, &spec.output.context, spec.max_bytes)
+        let form = &spec.output.context;
+        let chosen = startup.choose(BodyRoom::Within {
+            max_bytes: spec.max_bytes,
+            measure: &|text| form.printed_len(text),
+        });
+        self.read((chosen.role, chosen.intro), form, spec.max_bytes)
     }
 
     /// The answer for the start of a turn: the parcels that fit in one
     /// answer, held for its door, as [`Self::read_context`] answers.
     pub fn read_take(&self, spec: Option<&DeliverySpec>) -> DoorRead {
         let spec = spec.unwrap_or(&self.shared.spec);
-        self.read("", &spec.output.take, spec.max_bytes)
+        self.read(("", ""), &spec.output.take, spec.max_bytes)
     }
 
     /// The block of a stop: the parcels that fit in one answer, held for its
@@ -1838,7 +1849,7 @@ impl Inbox {
     /// in any status, as the other doors do: the CLI's own hook asks.
     pub fn read_block(&self, spec: Option<&DeliverySpec>) -> DoorRead {
         let spec = spec.unwrap_or(&self.shared.spec);
-        self.read("", &spec.output.block, spec.max_bytes)
+        self.read(("", ""), &spec.output.block, spec.max_bytes)
     }
 
     /// How this inbox's window answers at its doors.
@@ -1847,11 +1858,11 @@ impl Inbox {
         &self.shared.spec
     }
 
-    fn read(&self, intro: &str, form: &OutputForm, limit: usize) -> DoorRead {
+    fn read(&self, lead_intro: (&str, &str), form: &OutputForm, limit: usize) -> DoorRead {
         let mut state = self.shared.lock();
         let (taken, text) = self
             .shared
-            .take_within(&mut state, intro, limit, |text| form.printed_len(text));
+            .take_within(&mut state, lead_intro, limit, |text| form.printed_len(text));
         DoorRead {
             message: self.shared.read_message(form, &text),
             hold: self.shared.hold(&mut state, taken),
@@ -1937,7 +1948,9 @@ impl Inbox {
         let spec = &self.shared.spec;
         let held = self
             .shared
-            .take_within(&mut state, "", spec.max_bytes, |text| spec.push_len(text))
+            .take_within(&mut state, ("", ""), spec.max_bytes, |text| {
+                spec.push_len(text)
+            })
             .0;
         let first = held.first()?;
         for carried in &held {

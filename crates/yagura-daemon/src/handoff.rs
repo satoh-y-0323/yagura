@@ -517,7 +517,8 @@ const TASK_NOTICE_MARKER: &str = "[yagura task]";
 /// Composes the one-line `[yagura task]` notice `open_task_window` writes
 /// into a task's window once it accepts input: names `plan_id` and
 /// `task_id` and tells the receiver to read the assigned request through
-/// `get_plan`. Never takes the request's own text, so the body a task
+/// `get_plan`, and names its `role` (a validated token) when it has one.
+/// Never takes the request's own text, so the body a task
 /// carries cannot reach this line by construction.
 ///
 /// # Examples
@@ -525,17 +526,21 @@ const TASK_NOTICE_MARKER: &str = "[yagura task]";
 /// ```
 /// use yagura_daemon::handoff::compose_task_notice;
 ///
-/// let notice = compose_task_notice("plan-1", "build-parser");
+/// let notice = compose_task_notice("plan-1", "build-parser", Some("review"));
 /// assert!(notice.starts_with("[yagura task] "));
 /// assert!(notice.contains("plan-1"));
 /// assert!(notice.contains("build-parser"));
+/// assert!(notice.ends_with(" Its role is review; read it with get_role."));
 /// ```
 #[must_use]
-pub fn compose_task_notice(plan_id: &str, task_id: &str) -> String {
+pub fn compose_task_notice(plan_id: &str, task_id: &str, role: Option<&str>) -> String {
+    let role = role
+        .map(|name| format!(" Its role is {name}; read it with get_role."))
+        .unwrap_or_default();
     format!(
         "{TASK_NOTICE_MARKER} Task {task_id} of plan {plan_id} is assigned to this window. \
          Call get_plan with plan_id \"{plan_id}\" and task_id \"{task_id}\" to read its \
-         instruction."
+         instruction.{role}"
     )
 }
 

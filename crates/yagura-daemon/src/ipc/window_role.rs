@@ -7,7 +7,7 @@
 
 use crate::control::RequestOrigin;
 use crate::plan_permit::{TaskBindingRead, read_task_binding};
-use crate::role_prompt::RolePrompt;
+use crate::role_prompt::{RoleLead, RolePrompt};
 use crate::roles::{RoleChoice, RoleRow, RolesError};
 use crate::window::{RoleOrigin, WindowEntry};
 use yagura_protocol::DaemonMessage;
@@ -38,6 +38,17 @@ pub(super) enum RoleResolveError {
     Store,
     /// The role files could not be accessed at all.
     Gate,
+}
+
+impl RoleResolveError {
+    /// What went wrong, without any value from the files.
+    fn kind(&self) -> &'static str {
+        match self {
+            Self::Roles(_) => "roles",
+            Self::Store => "store",
+            Self::Gate => "gate",
+        }
+    }
 }
 
 /// The row a query selects, owned so it can cross to the blocking pool.
@@ -114,6 +125,26 @@ impl IpcServer {
         .await
         .ok_or(RoleResolveError::Gate)?;
         found.map_err(RoleResolveError::Roles)
+    }
+
+    /// What a window's start-up text says of its role: `None` when it has
+    /// none, the role's lead when it has, and a lead that names no role when
+    /// it could not be found out, so the window is told to ask `get_role`.
+    ///
+    /// The one way a door learns a window's role.
+    pub(super) async fn startup_role_lead(&self, entry: &WindowEntry) -> Option<RoleLead> {
+        match self.resolve_role(RoleQuery::Window(entry)).await {
+            Ok(Some(ResolvedRole { row, prompt })) => Some(RoleLead::named(&row.name, &prompt)),
+            Ok(None) => None,
+            Err(err) => {
+                tracing::warn!(
+                    window_id = entry.window_id(),
+                    failure = err.kind(),
+                    "a window's role could not be found out for its start-up text"
+                );
+                Some(RoleLead::unresolved())
+            }
+        }
     }
 
     /// Answers `get_role`: any identified connection may read a role by name;

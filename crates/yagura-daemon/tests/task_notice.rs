@@ -43,6 +43,7 @@ fn ledger_config(dir: &Path, profiles_dir: PathBuf, detection_dir: &Path) -> Dae
     DaemonConfig {
         store_db_path_resolved: Some(dir.join("plan.db")),
         profiles_dir: Some(profiles_dir),
+        roles_path: Some(dir.join("roles.toml")),
         approval_policy: Some(policy(&["open_window"])),
         // This file measures the `[yagura task]` notice, not the review
         // gate: the plan created here must not start pending.
@@ -118,7 +119,27 @@ struct Scene {
 }
 
 async fn scene(tag: &str, detection: &str) -> Scene {
+    scene_with_roles(tag, detection, None, &[]).await
+}
+
+/// [`scene`] with a `roles.toml` (`None` leaves the file absent) and the prompt
+/// files `prompts` lists as `(role, text)` beside it.
+async fn scene_with_roles(
+    tag: &str,
+    detection: &str,
+    roles_toml: Option<&str>,
+    prompts: &[(&str, &str)],
+) -> Scene {
     let dir = unique_temp_dir(tag);
+    if let Some(roles_toml) = roles_toml {
+        std::fs::write(dir.join("roles.toml"), roles_toml).expect("write roles.toml");
+    }
+    for (role, text) in prompts {
+        let path = dir.join("roles").join(format!("{role}.md"));
+        std::fs::create_dir_all(path.parent().expect("a prompt has a folder"))
+            .expect("create the roles folder");
+        std::fs::write(path, text).expect("write a prompt file");
+    }
     let profiles_dir = dir.join("profiles");
     let detection_dir = dir.join("detection");
     std::fs::create_dir_all(&profiles_dir).expect("create profiles dir");
@@ -197,10 +218,19 @@ async fn read_ledger_reply(client: &mut Connection) -> DaemonMessage {
 }
 
 fn task(task_id: &str, profile: &str, instruction: Option<&str>) -> PlanTaskSpec {
+    task_with_role(task_id, None, profile, instruction)
+}
+
+fn task_with_role(
+    task_id: &str,
+    role: Option<&str>,
+    profile: &str,
+    instruction: Option<&str>,
+) -> PlanTaskSpec {
     PlanTaskSpec {
         task_id: task_id.to_string(),
         title: "do the thing".to_string(),
-        role: None,
+        role: role.map(str::to_string),
         profile: Some(profile.to_string()),
         model: None,
         effort: None,
@@ -474,4 +504,112 @@ async fn a_task_notice_is_delivered_with_a_time_once_its_window_has_started() {
     );
     started_with(&logs).await;
     h.registry.terminate_all().await;
+}
+
+// --- A task's role is named in the notice -----------------------------------
+
+/// A `roles.toml` with a row per name on the scene's profile.
+fn roles_toml(names: &[&str], default_role: Option<&str>) -> String {
+    let mut out = String::from("schema = 1\n");
+    if let Some(default_role) = default_role {
+        out.push_str(&format!("default_role = \"{default_role}\"\n"));
+    }
+    for name in names {
+        out.push_str(&format!(
+            "\n[[role]]\nname = \"{name}\"\nprofile = \"tn-profile\"\n"
+        ));
+    }
+    out
+}
+
+/// What the notice of `task_id` was started with, for a plan whose only task is
+/// `task_id` with `role` and an instruction.
+async fn notice_started_with(scene: Scene, role: Option<&str>) -> (Option<String>, Vec<String>) {
+    let Scene { h, mut owner, logs } = scene;
+    let plan = create_ok(
+        &mut owner,
+        "plan",
+        vec![task_with_role(
+            "t1",
+            role,
+            "tn-profile",
+            Some("do the special thing"),
+        )],
+    )
+    .await;
+    send_open_task_window(&mut owner, &plan.plan_id, "t1", "tn-role-window").await;
+    expect_task_window_opened(read_ledger_reply(&mut owner).await);
+    let (argv, prompt) = started_with(&logs).await;
+    let expected = prompt.map(|prompt| {
+        assert!(
+            prompt.starts_with(&expected_notice(&plan.plan_id, "t1")),
+            "the notice keeps its fixed wording first: {prompt:?}"
+        );
+        prompt[expected_notice(&plan.plan_id, "t1").len()..].to_string()
+    });
+    h.registry.terminate_all().await;
+    (expected, argv)
+}
+
+#[tokio::test]
+async fn a_notice_names_the_tasks_role_whether_or_not_the_role_has_a_prompt_file() {
+    for (tag, prompts) in [
+        ("tn-role-no-file", Vec::new()),
+        ("tn-role-file", vec![("review", "ROLE-BODY-TN")]),
+    ] {
+        let scene = scene_with_roles(
+            tag,
+            READY_DETECTION,
+            Some(&roles_toml(&["review"], None)),
+            &prompts,
+        )
+        .await;
+        let (rest, argv) = notice_started_with(scene, Some("review")).await;
+        assert_eq!(
+            rest.as_deref(),
+            Some(" Its role is review; read it with get_role."),
+            "{tag}"
+        );
+        assert!(
+            !argv.iter().any(|arg| arg.contains("ROLE-BODY-TN")),
+            "the role's text never reaches the window's argv: {argv:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_notice_names_the_default_role_when_the_task_names_none() {
+    let scene = scene_with_roles(
+        "tn-role-default",
+        READY_DETECTION,
+        Some(&roles_toml(&["impl"], Some("impl"))),
+        &[],
+    )
+    .await;
+    let (rest, _) = notice_started_with(scene, None).await;
+    assert_eq!(
+        rest.as_deref(),
+        Some(" Its role is impl; read it with get_role.")
+    );
+}
+
+#[tokio::test]
+async fn a_notice_names_no_role_when_no_row_is_found_or_the_table_cannot_be_read() {
+    for (tag, roles, role) in [
+        (
+            "tn-role-no-row",
+            Some(roles_toml(&["review"], None)),
+            Some("docs"),
+        ),
+        ("tn-role-no-table", None, Some("review")),
+        (
+            "tn-role-broken-table",
+            Some("this is [[ not toml".to_string()),
+            Some("review"),
+        ),
+    ] {
+        let scene = scene_with_roles(tag, READY_DETECTION, roles.as_deref(), &[]).await;
+        let (rest, _) = notice_started_with(scene, role).await;
+        assert_eq!(rest.as_deref(), Some(""), "{tag}");
+    }
 }

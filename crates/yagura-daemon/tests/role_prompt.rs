@@ -16,6 +16,8 @@ use crate::common::open_request::OpenRequest;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use crate::inbox::{INTRO, context_of, full_lead, unresolved_lead, with_intro};
+
 use common::{
     Harness, approver_base_config, expect_error, identify, policy, read_response,
     register_approver, send, unique_temp_dir, write_profile,
@@ -32,23 +34,23 @@ const PROFILE: &str = "role-profile";
 /// Content that must never come back in an answer or an error.
 const SECRET: &str = "SECRET-BODY";
 
-struct Fixture {
-    harness: Harness,
+pub(crate) struct Fixture {
+    pub(crate) harness: Harness,
     _locks: Arc<LockTable>,
-    dir: PathBuf,
+    pub(crate) dir: PathBuf,
 }
 
 impl Fixture {
-    fn roles_path(&self) -> PathBuf {
+    pub(crate) fn roles_path(&self) -> PathBuf {
         self.dir.join("roles.toml")
     }
 
     /// Where the prompt of `name` lives: `roles/<name>.md` beside `roles.toml`.
-    fn prompt_path(&self, name: &str) -> PathBuf {
+    pub(crate) fn prompt_path(&self, name: &str) -> PathBuf {
         self.dir.join("roles").join(format!("{name}.md"))
     }
 
-    fn write_prompt(&self, name: &str, content: &[u8]) {
+    pub(crate) fn write_prompt(&self, name: &str, content: &[u8]) {
         let path = self.prompt_path(name);
         std::fs::create_dir_all(path.parent().expect("a prompt path has a parent"))
             .expect("the roles directory must be creatable");
@@ -67,7 +69,7 @@ fn config(dir: &Path, profiles_dir: PathBuf, roles_path: Option<PathBuf>) -> Dae
 }
 
 /// A `roles.toml` with one row per name, all on [`PROFILE`].
-fn roles_toml(names: &[&str], default_role: Option<&str>) -> String {
+pub(crate) fn roles_toml(names: &[&str], default_role: Option<&str>) -> String {
     let mut out = String::from("schema = 1\n");
     if let Some(default_role) = default_role {
         out.push_str(&format!("default_role = \"{default_role}\"\n"));
@@ -81,6 +83,15 @@ fn roles_toml(names: &[&str], default_role: Option<&str>) -> String {
 }
 
 async fn start(tag: &str, roles_toml: &str) -> Fixture {
+    start_with(tag, roles_toml, |_| {}).await
+}
+
+/// [`start`], with the daemon's configuration changed by `tweak` first.
+pub(crate) async fn start_with(
+    tag: &str,
+    roles_toml: &str,
+    tweak: impl FnOnce(&mut DaemonConfig),
+) -> Fixture {
     let dir = unique_temp_dir(tag);
     let profiles_dir = dir.join("profiles");
     std::fs::create_dir_all(&profiles_dir).expect("create profiles dir");
@@ -90,11 +101,9 @@ async fn start(tag: &str, roles_toml: &str) -> Fixture {
         &ready_child_profile_source("Role Profile"),
     );
     std::fs::write(dir.join("roles.toml"), roles_toml).expect("write roles.toml");
-    let (harness, locks) = Harness::start_with_ledger(
-        tag,
-        config(&dir, profiles_dir, Some(dir.join("roles.toml"))),
-    )
-    .await;
+    let mut config = config(&dir, profiles_dir, Some(dir.join("roles.toml")));
+    tweak(&mut config);
+    let (harness, locks) = Harness::start_with_ledger(tag, config).await;
     Fixture {
         harness,
         _locks: locks,
@@ -122,7 +131,7 @@ async fn approver_connection(h: &Harness) -> Connection {
     client
 }
 
-async fn window_connection(h: &Harness) -> Connection {
+pub(crate) async fn window_connection(h: &Harness) -> Connection {
     let window_id = h.open(bins::echo_child_command(), None).await;
     identified_connection(h, &window_id).await
 }
@@ -191,7 +200,7 @@ fn row_json(name: &str, prompt: Value) -> Value {
     })
 }
 
-fn plan_task(task_id: &str, role: Option<&str>, profile: Option<&str>) -> PlanTaskSpec {
+pub(crate) fn plan_task(task_id: &str, role: Option<&str>, profile: Option<&str>) -> PlanTaskSpec {
     PlanTaskSpec {
         task_id: task_id.to_string(),
         title: "do the thing".to_string(),
@@ -205,7 +214,7 @@ fn plan_task(task_id: &str, role: Option<&str>, profile: Option<&str>) -> PlanTa
     }
 }
 
-async fn create_plan(owner: &mut Connection, tasks: Vec<PlanTaskSpec>) -> PlanInfo {
+pub(crate) async fn create_plan(owner: &mut Connection, tasks: Vec<PlanTaskSpec>) -> PlanInfo {
     match request(
         owner,
         &ClientMessage::CreatePlan {
@@ -229,6 +238,16 @@ async fn open_task_window(
     plan: &PlanInfo,
     task_id: &str,
 ) -> Connection {
+    let window_id = open_task_window_id(owner, plan, task_id).await;
+    identified_connection(h, &window_id).await
+}
+
+/// Opens `task_id` of `plan` as a window and returns its id.
+pub(crate) async fn open_task_window_id(
+    owner: &mut Connection,
+    plan: &PlanInfo,
+    task_id: &str,
+) -> String {
     let reply = request(
         owner,
         &ClientMessage::OpenTaskWindow {
@@ -241,7 +260,7 @@ async fn open_task_window(
     let DaemonMessage::TaskWindowOpened { window_id, .. } = reply else {
         panic!("expected task_window_opened, got {reply:?}");
     };
-    identified_connection(h, &window_id).await
+    window_id
 }
 
 // --- the three states and why a file is unreadable -----------------------
@@ -742,6 +761,12 @@ async fn a_daemon_without_a_plan_store_has_no_role_for_a_task_window_and_that_is
 /// Opens a window that is given `role`, and returns a connection identified
 /// as it.
 async fn open_with_role(h: &Harness, role: &str) -> Connection {
+    let window_id = open_with_role_id(h, role).await;
+    identified_connection(h, &window_id).await
+}
+
+/// Opens a window that is given `role` and returns its id.
+pub(crate) async fn open_with_role_id(h: &Harness, role: &str) -> String {
     let mut opener = window_connection(h).await;
     send(
         &mut opener,
@@ -755,7 +780,7 @@ async fn open_with_role(h: &Harness, role: &str) -> Connection {
     let DaemonMessage::WindowOpened { window_id, .. } = read_response(&mut opener).await else {
         panic!("a window must open for the role {role:?}");
     };
-    identified_connection(h, &window_id).await
+    window_id
 }
 
 #[tokio::test]
@@ -1000,4 +1025,177 @@ async fn save_role_prompt_works_when_roles_toml_is_given_as_a_bare_relative_path
     );
     let (_, read_back) = expect_detail(get_role(&mut approver, Some("tester")).await);
     assert_eq!(read_back, prompt);
+}
+
+// --- a window's role in the context its CLI starts with --------------------
+
+#[tokio::test]
+async fn a_task_window_starts_with_its_tasks_role_else_the_default_row_in_full() {
+    let f = start_with(
+        "role-prompt-door-task",
+        &roles_toml(&["impl", "review"], Some("impl")),
+        with_intro,
+    )
+    .await;
+    f.write_prompt("impl", b"impl prompt");
+    f.write_prompt("review", b"review prompt");
+    let h = &f.harness;
+    let mut owner = window_connection(h).await;
+    let plan = create_plan(
+        &mut owner,
+        vec![
+            plan_task("t-review", Some("review"), None),
+            plan_task("t-none", None, None),
+            plan_task("t-unknown", Some("docs"), None),
+        ],
+    )
+    .await;
+
+    for (task, role, text) in [
+        ("t-review", "review", "review prompt"),
+        ("t-none", "impl", "impl prompt"),
+        ("t-unknown", "impl", "impl prompt"),
+    ] {
+        let window_id = open_task_window_id(&mut owner, &plan, task).await;
+        assert_eq!(
+            context_of(h, &window_id).await,
+            format!("{}\n{text}\n\n{INTRO}", full_lead(role)),
+            "task {task}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_window_opened_with_a_role_starts_with_it_in_full() {
+    let f = start_with(
+        "role-prompt-door-chosen",
+        &roles_toml(&["impl", "review"], Some("impl")),
+        with_intro,
+    )
+    .await;
+    f.write_prompt("impl", b"impl prompt");
+    f.write_prompt("review", b"review prompt");
+    let window_id = open_with_role_id(&f.harness, "review").await;
+
+    assert_eq!(
+        context_of(&f.harness, &window_id).await,
+        format!("{}\nreview prompt\n\n{INTRO}", full_lead("review"))
+    );
+}
+
+#[tokio::test]
+async fn the_next_start_up_shows_a_role_the_plan_the_table_or_the_prompt_file_changed() {
+    let f = start_with(
+        "role-prompt-door-next",
+        &roles_toml(&["impl", "review"], Some("impl")),
+        with_intro,
+    )
+    .await;
+    f.write_prompt("impl", b"impl prompt");
+    f.write_prompt("review", b"review prompt");
+    let h = &f.harness;
+    let mut owner = window_connection(h).await;
+    let plan = create_plan(
+        &mut owner,
+        vec![
+            plan_task("t-a", Some("review"), None),
+            plan_task("t-b", None, None),
+        ],
+    )
+    .await;
+    let a = open_task_window_id(&mut owner, &plan, "t-a").await;
+    let b = open_task_window_id(&mut owner, &plan, "t-b").await;
+    let shows = |role: &str, text: &str| format!("{}\n{text}\n\n{INTRO}", full_lead(role));
+    assert_eq!(context_of(h, &a).await, shows("review", "review prompt"));
+
+    f.write_prompt("review", b"review prompt, edited");
+    assert_eq!(
+        context_of(h, &a).await,
+        shows("review", "review prompt, edited")
+    );
+
+    std::fs::write(
+        f.roles_path(),
+        roles_toml(&["impl", "review"], Some("review")),
+    )
+    .expect("rewrite roles.toml with another default row");
+    assert_eq!(
+        context_of(h, &b).await,
+        shows("review", "review prompt, edited"),
+        "a task that names no role follows the default row as it is now"
+    );
+
+    let reply = request(
+        &mut owner,
+        &ClientMessage::UpdatePlan {
+            plan_id: plan.plan_id.clone(),
+            title: None,
+            tasks: vec![
+                plan_task("t-a", Some("impl"), None),
+                plan_task("t-b", None, None),
+            ],
+        },
+    )
+    .await;
+    assert!(
+        matches!(reply, DaemonMessage::PlanDetail { .. }),
+        "precondition: the owner changed the task's role, got {reply:?}"
+    );
+    assert_eq!(context_of(h, &a).await, shows("impl", "impl prompt"));
+
+    let reply = request(
+        &mut owner,
+        &ClientMessage::UpdatePlan {
+            plan_id: plan.plan_id.clone(),
+            title: None,
+            tasks: vec![plan_task("t-b", None, None)],
+        },
+    )
+    .await;
+    assert!(
+        matches!(reply, DaemonMessage::PlanDetail { .. }),
+        "precondition: the owner dropped the task, got {reply:?}"
+    );
+    assert_eq!(
+        context_of(h, &a).await,
+        INTRO,
+        "a window whose task is no longer bound to it has no role"
+    );
+}
+
+#[tokio::test]
+// Takes the plan table away with raw SQL, which only tests may do.
+#[allow(clippy::disallowed_methods)]
+async fn a_task_window_whose_plan_cannot_be_read_is_told_to_call_get_role_and_still_gets_its_intro()
+{
+    let f = start_with(
+        "role-prompt-door-store-fails",
+        &roles_toml(&["review"], None),
+        with_intro,
+    )
+    .await;
+    f.write_prompt("review", b"review prompt");
+    let h = &f.harness;
+    let mut owner = window_connection(h).await;
+    let plan = create_plan(
+        &mut owner,
+        vec![plan_task("t-review", Some("review"), None)],
+    )
+    .await;
+    let window_id = open_task_window_id(&mut owner, &plan, "t-review").await;
+    assert_eq!(
+        context_of(h, &window_id).await,
+        format!("{}\nreview prompt\n\n{INTRO}", full_lead("review")),
+        "precondition: the role reads"
+    );
+
+    rusqlite::Connection::open(f.dir.join("plan.db"))
+        .expect("open a second connection to the plan store")
+        .execute_batch("ALTER TABLE plan_task RENAME TO plan_task_induced_gone;")
+        .expect("rename the task table away");
+
+    assert_eq!(
+        context_of(h, &window_id).await,
+        format!("{}\n\n{INTRO}", unresolved_lead())
+    );
 }

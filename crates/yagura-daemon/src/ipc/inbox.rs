@@ -18,6 +18,7 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 use yagura_protocol::{DaemonMessage, Door, WindowStatus};
 
 use crate::inbox::{DoorHold, DoorRead, Wait, silence};
+use crate::role_prompt::StartupText;
 use crate::window::WindowEntry;
 
 use super::{ConnectionState, IpcServer, Outbound, hook::HookRead, pending_waits_exhausted_msg};
@@ -262,8 +263,9 @@ impl IpcServer {
         let hook_timeout_sec = Self::window_hook_timeout(&entry, &door);
         match door {
             Door::Context => {
-                let intro = self.chat.intro_for(&entry);
-                let read = entry.inbox().read_context(intro, None);
+                let role = self.startup_role_lead(&entry).await;
+                let startup = StartupText::new(role.as_ref(), self.chat.intro_for(&entry));
+                let read = entry.inbox().read_context(&startup, None);
                 answer_read(&entry, outbound, read, &state.held_read, hook_timeout_sec);
             }
             Door::Take => {
