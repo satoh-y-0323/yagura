@@ -53,5 +53,7 @@ export type OpenWindowSubmission =
       name: string | undefined;
       model: string | undefined;
       effort: string | undefined;
+      /** The role the window is opened with, which gives it its prompt. */
+      role: string | undefined;
     }
   | { kind: 'custom'; tokens: string[]; cwd: string | undefined; name: string | undefined };

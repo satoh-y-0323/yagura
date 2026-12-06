@@ -417,6 +417,8 @@ export interface OpenWindowRequest {
   model?: string | undefined;
   /** The effort level; requires `profile`. */
   effort?: string | undefined;
+  /** The role whose prompt the window is given; sent only when not empty. */
+  role?: string | undefined;
   /** What to do when the name is taken; the core refuses when absent. */
   onNameTaken?: OnNameTaken | undefined;
 }
@@ -557,6 +559,8 @@ export interface ProfileEntry {
   enabled: boolean;
   /** What the profile cannot do on this host, apart from `available`; empty from a daemon that predates the field. */
   limits: ProfileLimit[];
+  /** Whether yagura can hand a window of this profile a role; false from a daemon that does not say. */
+  takesRole: boolean;
 }
 
 /** Result of `invokeListProfiles`. */
@@ -743,7 +747,7 @@ export async function invokeSetPlanApprovalRequired(
  * The command is an argument vector, never a shell string, so nothing in it
  * can be interpreted by a shell (CWE-78).
  *
- * `name`, `detection`, `profile`, `vendor`, `model`, `effort` and
+ * `name`, `detection`, `profile`, `vendor`, `model`, `effort`, `role` and
  * `onNameTaken` are omitted from the call entirely when absent or empty,
  * rather than sent as `null`:
  * the core distinguishes "not provided" from an empty string, and value
@@ -754,7 +758,8 @@ export async function invokeSetPlanApprovalRequired(
  * @throws when the core rejects the request or the reply fails validation.
  */
 export async function invokeOpenWindow(request: OpenWindowRequest): Promise<OpenWindowResult> {
-  const { command, cwd, name, detection, profile, vendor, model, effort, onNameTaken } = request;
+  const { command, cwd, name, detection, profile, vendor, model, effort, role, onNameTaken } =
+    request;
   const args: Record<string, unknown> = { command, cwd };
   for (const [key, value] of [
     ['name', name],
@@ -763,6 +768,7 @@ export async function invokeOpenWindow(request: OpenWindowRequest): Promise<Open
     ['vendor', vendor],
     ['model', model],
     ['effort', effort],
+    ['role', role],
     ['on_name_taken', onNameTaken],
   ] as const) {
     if (value !== undefined && value !== '') {
@@ -834,7 +840,22 @@ function narrowProfileEntry(value: unknown, context: string): ProfileEntry {
     effort: narrowLaunchOptionInfo(readOwnField(record, 'effort'), `${context}.profiles.effort`),
     enabled: narrowProfileEnabled(readOwnField(record, 'enabled'), `${context}.profiles.enabled`),
     limits: narrowProfileLimits(readOwnField(record, 'limits'), `${context}.profiles.limits`),
+    takesRole: narrowTakesRole(
+      readOwnField(record, 'takes_role'),
+      `${context}.profiles.takes_role`
+    ),
   };
+}
+
+/** A daemon that predates the field reports no role path, so a missing key reads as false. */
+function narrowTakesRole(value: unknown, context: string): boolean {
+  if (value === undefined) {
+    return false;
+  }
+  if (typeof value !== 'boolean') {
+    throw new BoundaryError(`${context}: expected a boolean`);
+  }
+  return value;
 }
 
 /**

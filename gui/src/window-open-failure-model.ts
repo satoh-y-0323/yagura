@@ -23,6 +23,9 @@ const WORKING_DIRECTORY_ARGUMENT = 'cwd';
 /** The argument name the core reports for a refused window name. */
 const NAME_ARGUMENT = 'name';
 
+/** The argument name the core reports for a refused role. */
+const ROLE_ARGUMENT = 'role';
+
 /**
  * Builds the line shown when a window could not be opened.
  *
@@ -80,7 +83,7 @@ export function shouldDropRememberedCwd(failure: CommandFailure): boolean {
  *
  * @param failure why the attempt failed
  */
-export function openFailureField(failure: CommandFailure): 'cwd' | 'name' | null {
+export function openFailureField(failure: CommandFailure): 'cwd' | 'name' | 'role' | null {
   if (failure.kind !== 'rejected') {
     return null;
   }
@@ -89,6 +92,8 @@ export function openFailureField(failure: CommandFailure): 'cwd' | 'name' | null
       return 'cwd';
     case NAME_ARGUMENT:
       return 'name';
+    case ROLE_ARGUMENT:
+      return 'role';
     default:
       return null;
   }

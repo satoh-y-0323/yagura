@@ -2,7 +2,7 @@
   let instanceCount = 0;
 
   /** The field a refused submission is tied to; `null` ties it to none. */
-  type FailedField = 'cwd' | 'name' | 'command' | null;
+  type FailedField = 'cwd' | 'name' | 'command' | 'role' | null;
 </script>
 
 <script lang="ts">
@@ -10,8 +10,13 @@
 
   import { commandFailureOf } from '../command-failure-model';
   import type { UiText } from '../display/ui-text';
-  import type { DisplayLine } from '../display/untrusted-text';
-  import { launchOptionAxes, mappedLaunchOptionValues } from '../profile/launch-profile-choices';
+  import { sanitizeForDisplay, type DisplayLine } from '../display/untrusted-text';
+  import {
+    launchOptionAxes,
+    mappedLaunchOptionValues,
+    roleOpenRequest,
+    type RoleChoice,
+  } from '../profile/launch-profile-choices';
   import { buttons, errors, forms } from '../ui-messages';
   import { describeWindowOpenFailure, openFailureField } from '../window-open-failure-model';
   import type {
@@ -64,6 +69,12 @@
   export let profileValue: string = '';
   /** Reports a new launch profile selection back to the caller. */
   export let onProfileChange: (value: string) => void;
+  /** The roles to offer; none leaves the Role picker out. */
+  export let roleOptions: RoleChoice[] = [];
+  /** The role currently picked, held by the caller; `''` is none. */
+  export let roleValue: string = '';
+  /** Reports a new role selection back to the caller; with no roles to offer nothing calls it. */
+  export let onRoleChange: (value: string) => void;
   /**
    * Reports that the user edited a value only this dialog holds: the Custom
    * command or the window name. The caller counts it as the opening's input,
@@ -100,6 +111,8 @@
   const nameId = `${idPrefix}name`;
   const cwdErrorId = `${idPrefix}cwd-error`;
   const nameErrorId = `${idPrefix}name-error`;
+  const roleId = `${idPrefix}role`;
+  const roleErrorId = `${idPrefix}role-error`;
   const commandId = `${idPrefix}command`;
   const commandErrorId = `${idPrefix}command-error`;
   const commandHelpId = `${idPrefix}command-help`;
@@ -115,6 +128,7 @@
   let commandField: HTMLTextAreaElement | null = null;
   let cwdField: HTMLInputElement | null = null;
   let nameField: HTMLInputElement | null = null;
+  let roleField: HTMLSelectElement | null = null;
   let form: HTMLFormElement | null = null;
 
   /** The profile the selection names, `null` while Custom is selected. */
@@ -122,6 +136,7 @@
   $: cwdFailure = failure?.field === 'cwd' ? failure.line : null;
   $: nameFailure = failure?.field === 'name' ? failure.line : null;
   $: commandFailure = failure?.field === 'command' ? failure.line : null;
+  $: roleFailure = failure?.field === 'role' ? failure.line : null;
   $: formFailure = failure !== null && failure.field === null ? failure.line : null;
   // What the daemon names an unnamed window: the profile's own name, else nothing it can be told.
   $: namePlaceholder = selectedProfile?.displayName ?? forms.namePlaceholder;
@@ -164,6 +179,23 @@
   function buildSubmission(): OpenWindowSubmission | null {
     const cwd = cwdValue || undefined;
     const name = nameInput.trim() || undefined;
+    if (profileValue !== '' && roleValue !== '') {
+      // What was entered below wins over the role's own; the role then gives the prompt only.
+      const request = roleOpenRequest(
+        roleValue,
+        { profile: profileValue, model: modelValue, effort: effortValue },
+        profileOptions
+      );
+      return {
+        kind: 'profile',
+        profile: request.profile,
+        cwd,
+        name,
+        model: request.model,
+        effort: request.effort,
+        role: request.role,
+      };
+    }
     if (profileValue !== '') {
       // A field is sent only for an axis the profile maps and can take here,
       // and only when it holds text: a value typed then hidden or disabled by
@@ -174,7 +206,7 @@
       });
       const model = mapped.model !== '' ? mapped.model : undefined;
       const effort = mapped.effort !== '' ? mapped.effort : undefined;
-      return { kind: 'profile', profile: profileValue, cwd, name, model, effort };
+      return { kind: 'profile', profile: profileValue, cwd, name, model, effort, role: undefined };
     }
     // One line is one token, so a path containing spaces needs no quoting.
     const tokens = commandInput
@@ -224,7 +256,14 @@
       return;
     }
     await tick();
-    const target = field === 'cwd' ? cwdField : field === 'name' ? nameField : commandField;
+    const target =
+      field === 'cwd'
+        ? cwdField
+        : field === 'name'
+          ? nameField
+          : field === 'role'
+            ? roleField
+            : commandField;
     target?.focus();
   }
 
@@ -299,12 +338,40 @@
       </div>
     {/if}
 
+    {#if roleOptions.length > 0}
+      <div class="dialog-field">
+        <label class="dialog-label" for={roleId}>{forms.roleLabel}</label>
+        <select
+          id={roleId}
+          bind:this={roleField}
+          value={roleValue}
+          on:change={(event) => onRoleChange(selectedValue(event))}
+          aria-invalid={roleFailure !== null ? 'true' : undefined}
+          aria-describedby={roleFailure !== null ? roleErrorId : undefined}
+        >
+          <option value="">{forms.roleNoneOption}</option>
+          {#each roleOptions as option (option.name)}
+            <option value={option.name} disabled={option.unavailableReason !== null}
+              >{option.label}</option
+            >
+          {/each}
+        </select>
+        {#if roleFailure !== null}
+          <span class="field-error" id={roleErrorId} role="alert">
+            <Icon name="circle-exclamation-point" size="sm" />
+            <span>{roleFailure}</span>
+          </span>
+        {/if}
+      </div>
+    {/if}
+
     <ProfileChoiceList
       bind:this={profileList}
       {profileOptions}
       {profileValue}
       {onProfileChange}
       customLabel={forms.customCommand}
+      roleChosen={roleValue !== ''}
     />
 
     {#if profileValue !== ''}
@@ -346,6 +413,10 @@
         {/if}
         <span class="form-help" id={commandHelpId}>{forms.commandHelp}</span>
       </div>
+    {/if}
+
+    {#if roleValue !== ''}
+      <span class="form-help">{forms.roleFilledHint(sanitizeForDisplay(roleValue))}</span>
     {/if}
 
     <div class="dialog-field">

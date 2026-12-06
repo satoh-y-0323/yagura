@@ -21,7 +21,7 @@
   import type { UiText } from '../display/ui-text';
   import type { DisplayLine } from '../display/untrusted-text';
   import type { LaunchOptionAlias, ShippedModelProfiles } from '../ipc/model-boundary';
-  import type { RoleEntry, RoleInfo } from '../ipc/plan-boundary';
+  import type { RoleDetail, RoleEntry, RoleInfo } from '../ipc/plan-boundary';
   import type { ApprovalSettingsInfo } from '../ipc/session-client';
   import type {
     McpRegistrationAction,
@@ -69,6 +69,10 @@
   /** The role a task without a role of its own falls back to, `null` for none. */
   export let defaultRole: string | null;
   export let onSaveRoles: (roles: RoleEntry[], defaultRole: string | null) => void;
+  /** Reads one role's row and prompt, for the prompt field of a role row. */
+  export let onReadRole: (name: string) => Promise<RoleDetail>;
+  /** Tells that a role's prompt could not be read. */
+  export let onReadRoleFailure: (error: unknown) => void;
   /** Whether a save of the role table is in flight. */
   export let isSavingRoles: boolean;
   /** The launch profiles a role's profile is chosen from: the enabled ones. */
@@ -204,6 +208,9 @@
             onSave={onSaveRoles}
             isSaving={isSavingRoles}
             profileOptions={roleProfileOptions}
+            knownProfiles={profileOptions}
+            {onReadRole}
+            onReadFailure={onReadRoleFailure}
             {drafts}
             {onPutDraft}
             {onDiscardDraft}

@@ -283,6 +283,7 @@ function profileWire(overrides: Wire = {}): Wire {
     model: { aliases: [{ alias: 'fast', value: 'm' }] },
     effort: null,
     enabled: false,
+    takes_role: true,
     ...overrides,
   };
 }
@@ -314,6 +315,7 @@ describe('invokeListProfiles', () => {
       effort: null,
       enabled: false,
       limits: [],
+      takesRole: true,
     });
     expect(result.warnings).toEqual(['w']);
   });

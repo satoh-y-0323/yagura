@@ -2,7 +2,8 @@
  * TS-boundary contract for the plan-ledger bridge: the ten Tauri commands
  * the WebView calls (`list_plans`, `get_plan`, `delete_plan`,
  * `set_task_assignment`, `clear_task_assignment`, `set_plan_owner`,
- * `approve_plan`, `mark_plan_seen`, `list_roles`, `save_roles`) and the subscription to `session://plan-changed`
+ * `approve_plan`, `mark_plan_seen`, `list_roles`, `save_roles`), the two commands that read and
+ * write one role's prompt (`get_role`, `save_role_prompt`) and the subscription to `session://plan-changed`
  * (`SESSION_EVENT.planChanged`).
  *
  * `@tauri-apps/api/core` and `@tauri-apps/api/event` are mocked, so every
@@ -28,15 +29,17 @@ vi.mock('@tauri-apps/api/event', () => ({
 }));
 
 import { BoundaryError, SESSION_EVENT } from './session-boundary';
-import type { PlanInfo, RoleEntry, RoleTable, TaskAssignment } from './plan-boundary';
+import type { PlanInfo, PromptCarry, RoleEntry, RoleTable, TaskAssignment } from './plan-boundary';
 import {
   invokeApprovePlan,
   invokeClearTaskAssignment,
   invokeDeletePlan,
   invokeGetPlan,
+  invokeGetRole,
   invokeListPlans,
   invokeListRoles,
   invokeMarkPlanSeen,
+  invokeSaveRolePrompt,
   invokeSaveRoles,
   invokeSetPlanOwner,
   invokeSetTaskAssignment,
@@ -94,13 +97,14 @@ function planSummaryWire(overrides: Record<string, unknown> = {}): Record<string
   };
 }
 
-/** A well-formed `RoleEntry` wire row. */
+/** A well-formed row of a role list reply: the role's four keys with the state of its prompt. */
 function roleEntryWire(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     name: 'review',
     profile: 'codex-cli',
     model: null,
     effort: null,
+    prompt: { state: 'absent' },
     ...overrides,
   };
 }
@@ -285,11 +289,43 @@ describe('invokeSaveRoles', () => {
     const roles: RoleEntry[] = [
       { name: 'review', profile: 'codex-cli', model: null, effort: null },
     ];
-    invokeMock.mockResolvedValueOnce({ roles });
+    invokeMock.mockResolvedValueOnce({ roles: roles.map((role) => roleEntryWire({ ...role })) });
 
-    await invokeSaveRoles(roles, null);
+    await invokeSaveRoles(roles, null, []);
 
     expect(invokeMock).toHaveBeenCalledWith('save_roles', { roles, default_role: null });
+  });
+
+  it('sends the prompts that follow renamed rows as carry_prompts, from then to, in the order given', async () => {
+    const roles: RoleEntry[] = [
+      { name: 'b', profile: 'codex-cli', model: null, effort: null },
+      { name: 'd', profile: 'codex-cli', model: null, effort: null },
+    ];
+    const carries: PromptCarry[] = [
+      { from: 'a', to: 'b' },
+      { from: 'c', to: 'd' },
+    ];
+    invokeMock.mockResolvedValueOnce({ roles: [] });
+
+    await invokeSaveRoles(roles, 'b', carries);
+
+    expect(invokeMock).toHaveBeenCalledWith('save_roles', {
+      roles,
+      default_role: 'b',
+      carry_prompts: [
+        { from: 'a', to: 'b' },
+        { from: 'c', to: 'd' },
+      ],
+    });
+  });
+
+  it('leaves carry_prompts out of the call when no row was renamed', async () => {
+    invokeMock.mockResolvedValueOnce({ roles: [] });
+
+    await invokeSaveRoles([], null, []);
+
+    const [, args] = invokeMock.mock.calls[0] as [string, Record<string, unknown>];
+    expect(Object.prototype.hasOwnProperty.call(args, 'carry_prompts')).toBe(false);
   });
 
   it('narrows the reply into the stored role rows', async () => {
@@ -297,7 +333,8 @@ describe('invokeSaveRoles', () => {
 
     const stored = await invokeSaveRoles(
       [{ name: 'review', profile: 'codex-cli', model: null, effort: null }],
-      null
+      null,
+      []
     );
 
     expect(stored.roles[0]?.effort).toBe('high');
@@ -368,9 +405,12 @@ describe('the default role through the role commands', () => {
     const roles: RoleEntry[] = [
       { name: 'review', profile: 'codex-cli', model: null, effort: null },
     ];
-    invokeMock.mockResolvedValueOnce({ roles, default_role: 'review' });
+    invokeMock.mockResolvedValueOnce({
+      roles: roles.map((role) => roleEntryWire({ ...role })),
+      default_role: 'review',
+    });
 
-    await invokeSaveRoles(roles, 'review');
+    await invokeSaveRoles(roles, 'review', []);
 
     expect(invokeMock).toHaveBeenCalledWith('save_roles', { roles, default_role: 'review' });
   });
@@ -380,7 +420,8 @@ describe('the default role through the role commands', () => {
 
     const stored: RoleTable = await invokeSaveRoles(
       [{ name: 'review', profile: 'codex-cli', model: null, effort: null }],
-      'review'
+      'review',
+      []
     );
 
     expect(stored.default_role).toBeNull();
@@ -438,5 +479,80 @@ describe('subscribePlanChanged', () => {
     cancel();
 
     expect(unlistenMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+/** A well-formed reply to `get_role` and `save_role_prompt`. */
+function roleDetailWire(prompt: unknown): Record<string, unknown> {
+  return { role: { name: 'tester', profile: 'codex-cli', model: null, effort: null }, prompt };
+}
+
+describe('invokeGetRole', () => {
+  it('calls get_role with the name of the role to read', async () => {
+    invokeMock.mockResolvedValueOnce(roleDetailWire({ state: 'absent' }));
+
+    await invokeGetRole('tester');
+
+    expect(invokeMock).toHaveBeenCalledWith('get_role', { name: 'tester' });
+  });
+
+  it('narrows the reply into the role row and the state of its prompt', async () => {
+    invokeMock.mockResolvedValueOnce(
+      roleDetailWire({ state: 'present', text: 'Done when it ships.' })
+    );
+
+    const detail = await invokeGetRole('tester');
+
+    expect(detail.role.name).toBe('tester');
+    expect(detail.prompt).toEqual({ state: 'present', text: 'Done when it ships.' });
+  });
+
+  it('hands an unreadable prompt back as a state, not as a failure', async () => {
+    invokeMock.mockResolvedValueOnce(roleDetailWire({ state: 'unreadable', reason: 'too_large' }));
+
+    await expect(invokeGetRole('tester')).resolves.toMatchObject({
+      prompt: { state: 'unreadable', reason: 'too_large' },
+    });
+  });
+
+  it('rejects with BoundaryError when the reply fails validation', async () => {
+    invokeMock.mockResolvedValueOnce(roleDetailWire({ state: 'sealed' }));
+
+    await expect(invokeGetRole('tester')).rejects.toThrow(BoundaryError);
+  });
+});
+
+describe('invokeSaveRolePrompt', () => {
+  it('calls save_role_prompt with the role name and the text to write', async () => {
+    invokeMock.mockResolvedValueOnce(roleDetailWire({ state: 'present', text: 'New text' }));
+
+    await invokeSaveRolePrompt('tester', 'New text');
+
+    expect(invokeMock).toHaveBeenCalledWith('save_role_prompt', {
+      name: 'tester',
+      text: 'New text',
+    });
+  });
+
+  it('sends a null text, which deletes the prompt file', async () => {
+    invokeMock.mockResolvedValueOnce(roleDetailWire({ state: 'absent' }));
+
+    await invokeSaveRolePrompt('tester', null);
+
+    expect(invokeMock).toHaveBeenCalledWith('save_role_prompt', { name: 'tester', text: null });
+  });
+
+  it('narrows the reply into the role row and the prompt as it stands afterwards', async () => {
+    invokeMock.mockResolvedValueOnce(roleDetailWire({ state: 'present', text: 'New text' }));
+
+    const detail = await invokeSaveRolePrompt('tester', 'New text');
+
+    expect(detail.prompt).toEqual({ state: 'present', text: 'New text' });
+  });
+
+  it('rejects with BoundaryError when the reply fails validation', async () => {
+    invokeMock.mockResolvedValueOnce({ role: 7, prompt: { state: 'absent' } });
+
+    await expect(invokeSaveRolePrompt('tester', null)).rejects.toThrow(BoundaryError);
   });
 });

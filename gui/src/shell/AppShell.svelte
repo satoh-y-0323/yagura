@@ -177,6 +177,8 @@
     invokeListRoles,
     invokeMarkPlanSeen,
     invokeSaveRoles,
+    invokeSaveRolePrompt,
+    invokeGetRole,
     invokeSetPlanOwner,
     invokeSetTaskAssignment,
     subscribePlanChanged,
@@ -244,7 +246,13 @@
   import { SIDEBAR_WIDTH } from '../layout/sidebar-width';
   import { clampStoredWidth, createStoredWidth } from '../layout/stored-width';
   import { CHAT_DRAWER_WIDTH } from '../chat/chat-drawer-width';
-  import { initialLaunchChoice, profileChoiceAfterReload } from '../profile/launch-profile-choices';
+  import {
+    initialLaunchChoice,
+    initialRoleChoice,
+    profileChoiceAfterReload,
+    roleChoices,
+    roleLaunchValues,
+  } from '../profile/launch-profile-choices';
   import { offeredProfiles } from '../profile/offered-profiles';
   import {
     createBrowserProfileMemoryDeps,
@@ -307,8 +315,8 @@
     settingsSectionScope,
     type SettingsSection,
   } from '../settings/settings-sections';
-  import { keyedRows } from '../settings/keyed-rows';
-  import { roleDraftRows } from '../plans/roles-editor-model';
+  import { keyedRows, keyedValues } from '../settings/keyed-rows';
+  import { roleDraftRows, rowsAfterRoleSave, saveRoleTable } from '../plans/roles-editor-model';
   import {
     argumentsDraftKey,
     discardDraft,
@@ -476,6 +484,8 @@
   // than owning the value itself.
   let modelInput = '';
   let effortInput = '';
+  // The role the dialog opens the window with; '' is none.
+  let roleInput = '';
   // Each opening of the dialog gets its own number, so a profile reload
   // started from one opening is never applied to a later one.
   let addDialogOpening = 0;
@@ -1004,6 +1014,8 @@
   // switched on. Settings needs the full list -- it is where a disabled one
   // is switched back on -- so it alone is handed the unfiltered profileOptions.
   $: offeredProfileOptions = offeredProfiles(profileOptions);
+  // The Role picker lists every role of the table, judged against every listed profile.
+  $: roleOptions = roleChoices(roles, profileOptions);
   $: detectionOptions = detectionChoices(detectionNames, detectionInput);
   $: openFolders = openFolderCards($registry.windows, $registry.tabOrder);
   $: sourceState = {
@@ -1789,16 +1801,36 @@
 
   async function saveRoles(next: RoleEntry[], nextDefaultRole: string | null): Promise<void> {
     const sent = draftValue(settingsDrafts, rolesDraftKey());
+    const sentRows = sent?.rows ?? [];
     isSavingRoles = true;
+    let failures: { name: string; error: unknown }[];
     try {
-      ({ roles, default_role: defaultRole } = await invokeSaveRoles(next, nextDefaultRole));
+      const saved = await saveRoleTable(
+        { saveRoles: invokeSaveRoles, saveRolePrompt: invokeSaveRolePrompt },
+        { table: next, defaultRole: nextDefaultRole, rows: keyedValues(sentRows) }
+      );
+      ({ roles, default_role: defaultRole } = saved.table);
+      failures = saved.failures;
     } catch (error) {
       reportOperationFailure(settings.rolesSection, error);
       return;
     } finally {
       isSavingRoles = false;
     }
-    settleSentDraft(rolesDraftKey(), sent);
+    for (const failure of failures) {
+      reportOperationFailure(settings.rolesSection, failure.error);
+    }
+    // The saved table is stored: each row is now saved under the name it was sent with,
+    // and a prompt that was written is what its field was opened on.
+    const now = draftValue(settingsDrafts, rolesDraftKey());
+    if (now !== null) {
+      settingsDrafts = putDraft(
+        settingsDrafts,
+        rolesDraftKey(),
+        { rows: rowsAfterRoleSave(now.rows, sentRows, failures), defaultRole: now.defaultRole },
+        { rows: keyedRows(roleDraftRows(roles)), defaultRole }
+      );
+    }
     settleRolesDraft();
     // The table decides which assignment each task resolves to, so the shown
     // plan and every plan holding drafts are stale as well; a plan in both is read once.
@@ -3822,6 +3854,7 @@
         profile: launch.profile,
         model: launch.model ?? undefined,
         effort: launch.effort ?? undefined,
+        role: launch.role ?? undefined,
         onNameTaken: launch.onNameTaken,
       });
     }
@@ -4084,6 +4117,7 @@
           profile: input.profile,
           model: input.model,
           effort: input.effort,
+          role: input.role,
         });
       } else {
         // Fail closed: a submission kind this function does not know opens
@@ -4132,6 +4166,7 @@
     profileInput = '';
     modelInput = '';
     effortInput = '';
+    roleInput = '';
     isAddDialogOpen = false;
   }
 
@@ -4148,6 +4183,7 @@
       offeredProfileOptions,
       initialLaunchChoice(offeredProfileOptions, profileMemory.read().profileId)
     );
+    roleInput = initialRoleChoice({ roles, default_role: defaultRole }) ?? '';
     isAddDialogOpen = true;
     void reloadAddDialogProfiles(addDialogOpening);
   }
@@ -4204,7 +4240,21 @@
     profileInput = '';
     modelInput = '';
     effortInput = '';
+    roleInput = '';
     isAddDialogOpen = false;
+  }
+
+  // Choosing a role fills the profile, model and effort below; changing any of them
+  // afterwards wins, and the role then gives the window its prompt only.
+  function handleRoleChange(value: string): void {
+    roleInput = value;
+    addDialogTouched = true;
+    const values = roleLaunchValues(roles, value);
+    if (values !== null) {
+      profileInput = values.profile;
+      modelInput = values.model;
+      effortInput = values.effort;
+    }
   }
 
   function handleDetectionChange(value: string): void {
@@ -4671,6 +4721,9 @@
             onSaveRoles={(next: RoleEntry[], nextDefaultRole: string | null) =>
               void saveRoles(next, nextDefaultRole)}
             {isSavingRoles}
+            onReadRole={invokeGetRole}
+            onReadRoleFailure={(error: unknown) =>
+              reportOperationFailure(settings.rolesSection, error)}
             roleProfileOptions={offeredProfileOptions}
             {profileSaves}
             updateFailure={profileUpdateFailure}
@@ -4794,6 +4847,9 @@
   profileOptions={offeredProfileOptions}
   profileValue={profileInput}
   onProfileChange={handleProfileChange}
+  {roleOptions}
+  roleValue={roleInput}
+  onRoleChange={handleRoleChange}
   onFieldEdit={() => (addDialogTouched = true)}
   onSubmitAttempt={() => (addDialogSubmitted = true)}
   profileWarning={profileListWarning}

@@ -278,6 +278,13 @@ describe('openFailureField: a refusal is tied to the field the daemon named', ()
     expect(openFailureField(failure)).toBe('name');
   });
 
+  it('ties a refused role to the Role picker, and does not drop the remembered folder for it', () => {
+    const failure = rejection('role', 'no role of that name');
+
+    expect(openFailureField(failure)).toBe('role');
+    expect(shouldDropRememberedCwd(failure)).toBe(false);
+  });
+
   it.each([['command'], ['detection'], ['profile'], ['vendor']])(
     'ties a refusal of %s to no field',
     (argument) => {

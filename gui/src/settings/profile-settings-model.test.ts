@@ -41,6 +41,7 @@ function option(overrides: Partial<ProfileOption> = {}): ProfileOption {
     effort: null,
     enabled: true,
     limits: [],
+    takesRole: true,
     ...overrides,
   };
 }
@@ -62,7 +63,14 @@ const GUIDANCE = guidance(
 );
 
 function role(name: string, profile: string): RoleInfo {
-  return { name, displayName: sanitizeForDisplay(name), profile, model: null, effort: null };
+  return {
+    name,
+    displayName: sanitizeForDisplay(name),
+    profile,
+    model: null,
+    effort: null,
+    prompt: { state: 'absent' },
+  };
 }
 
 const ROLES: RoleInfo[] = [

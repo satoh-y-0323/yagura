@@ -6,6 +6,7 @@
  */
 import { sanitizeForDisplay, type DisplayLine } from '../display/untrusted-text';
 import type { UiText } from '../display/ui-text';
+import type { RoleEntry, RoleInfo, RoleTable } from '../ipc/plan-boundary';
 import type {
   LaunchOptionInfo,
   ProfileCapability,
@@ -26,6 +27,8 @@ export interface LaunchProfile {
   effort: LaunchOptionInfo | null;
   /** What the profile cannot do on this host, apart from `available`. */
   limits: readonly ProfileLimit[];
+  /** Whether yagura can hand a window of this profile a role. */
+  takesRole: boolean;
 }
 
 /** One option a profile select renders. */
@@ -222,4 +225,122 @@ export function mappedLaunchOptionValues(
     model: profile.model === null || isLimited(profile, 'model') ? '' : values.model,
     effort: profile.effort === null || isLimited(profile, 'effort') ? '' : values.effort,
   };
+}
+
+/** One option of the Role picker: the role, how it reads, and why it cannot be chosen when it cannot. */
+export interface RoleChoice {
+  name: string;
+  label: UiText | DisplayLine;
+  unavailableReason: UiText | null;
+}
+
+/**
+ * The Role picker's options, one per role in table order; none when the
+ * table has no row. A role whose profile the list holds and which gives its
+ * windows no way to read a role cannot be chosen. A profile the list does
+ * not hold is not judged: it is told by its id and the daemon refuses the
+ * launch itself.
+ */
+export function roleChoices(
+  roles: readonly RoleInfo[],
+  profiles: readonly Pick<LaunchProfile, 'id' | 'displayName' | 'takesRole'>[]
+): RoleChoice[] {
+  return roles.map((role) => {
+    const profile = profiles.find((entry) => entry.id === role.profile);
+    const profileName = profile?.displayName ?? sanitizeForDisplay(role.profile);
+    if (profile !== undefined && !profile.takesRole) {
+      return {
+        name: role.name,
+        label: forms.roleChoiceUnavailable(
+          role.displayName,
+          profileName,
+          forms.roleUnavailableReason
+        ),
+        unavailableReason: forms.roleUnavailableReason,
+      };
+    }
+    const parts: DisplayLine[] = [profileName];
+    if (role.model !== null) {
+      parts.push(sanitizeForDisplay(role.model));
+    }
+    if (role.effort !== null) {
+      parts.push(sanitizeForDisplay(role.effort));
+    }
+    return {
+      name: role.name,
+      label: forms.roleChoiceLabel(role.displayName, parts, role.prompt.state),
+      unavailableReason: null,
+    };
+  });
+}
+
+/**
+ * The role the picker opens on: none. The table's default role is for tasks
+ * that name no role, not for a window the user opens by hand.
+ */
+export function initialRoleChoice(_table: RoleTable): string | null {
+  return null;
+}
+
+/** What choosing a role fills in below it: the row's profile, model and effort as text. */
+export function roleLaunchValues(
+  roles: readonly RoleEntry[],
+  name: string
+): (LaunchOptionValues & { profile: string }) | null {
+  const role = roles.find((entry) => entry.name === name);
+  if (role === undefined) {
+    return null;
+  }
+  return { profile: role.profile, model: role.model ?? '', effort: role.effort ?? '' };
+}
+
+/** What a launch with a role sends. */
+export interface RoleOpenRequest {
+  role: string;
+  profile: string;
+  model: string | undefined;
+  effort: string | undefined;
+}
+
+/**
+ * What a launch with `role` sends: the profile, model and effort as entered
+ * below, which win over the role's own once changed, and the role, which then
+ * only gives the window its prompt. Text of an axis the profile does not map
+ * is left out, as in every other launch.
+ */
+export function roleOpenRequest(
+  role: string,
+  entered: LaunchOptionValues & { profile: string },
+  profiles: readonly LaunchProfile[]
+): RoleOpenRequest {
+  const mapped = mappedLaunchOptionValues(profiles, entered.profile, entered);
+  return {
+    role,
+    profile: entered.profile,
+    model: mapped.model !== '' ? mapped.model : undefined,
+    effort: mapped.effort !== '' ? mapped.effort : undefined,
+  };
+}
+
+/** Why a launch profile cannot be chosen while a role is: the line beside it, and the full reason. */
+export interface ProfileRoleBlock {
+  short: UiText;
+  why: UiText;
+}
+
+/** The block on `profileId` while a role is chosen; `null` for a profile that can take one or that is not listed. */
+export function profileRoleBlock(
+  profiles: readonly Pick<LaunchProfile, 'id' | 'takesRole'>[],
+  profileId: string
+): ProfileRoleBlock | null {
+  const profile = profiles.find((entry) => entry.id === profileId);
+  if (profile === undefined || profile.takesRole) {
+    return null;
+  }
+  return { short: forms.profileRoleBlockShort, why: forms.profileRoleBlockWhy };
+}
+
+/** Why the Custom command cannot be chosen while a role is. */
+export function customRoleBlock(): UiText {
+  return forms.customRoleBlock;
 }

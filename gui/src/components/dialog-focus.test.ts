@@ -206,6 +206,7 @@ function restoreEntry(position: number, name: string): RestoreEntry {
     displayProfile: null,
     model: null,
     effort: null,
+    role: null,
   };
 }
 
@@ -234,6 +235,7 @@ function renderAddWindow(): string {
       onDetectionChange: noop,
       onLoadDetections: noop,
       onProfileChange: noop,
+      onRoleChange: noop,
       onFieldEdit: noop,
       onSubmitAttempt: noop,
       onModelChange: noop,

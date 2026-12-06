@@ -28,7 +28,7 @@ const CLAUDE = 'claude-code';
 const CODEX = 'codex-cli';
 
 function role(name: string, profile = CODEX): RoleDraftRow {
-  return { name, profile, model: '', effort: '' };
+  return { name, profile, model: '', effort: '', loadedName: name, prompt: null };
 }
 
 function roles(names: readonly string[], defaultRole: string | null = null): RolesDraft {
@@ -382,5 +382,109 @@ describe('the unsaved summary', () => {
       saved
     );
     expect(summaryOf(drafts)).toEqual({ any: true, sections: ['profiles'], profiles: [CLAUDE] });
+  });
+});
+
+describe('the prompt a role row holds in the draft', () => {
+  const key = rolesDraftKey();
+
+  /** The saved table: every row loaded under its name, no prompt field opened. */
+  const saved = (): RolesDraft => roles(['planner', 'reviewer'], 'planner');
+
+  /** `table` with the prompt of its first row replaced. */
+  function withFirstPrompt(table: RolesDraft, prompt: RoleDraftRow['prompt']): RolesDraft {
+    const first = table.rows[0];
+    if (first === undefined) {
+      throw new Error('the table has no rows');
+    }
+    return { ...table, rows: editKeyedRow(table.rows, first.id, { ...first.value, prompt }) };
+  }
+
+  it('is no edit while the text is what was read: a field only opened, or an edit taken back', () => {
+    const before = saved();
+    const opened = withFirstPrompt(before, {
+      base: 'Done when it ships.',
+      text: 'Done when it ships.',
+      unreadable: null,
+    });
+
+    expect(draftValue(putDraft(emptySettingsDrafts(), key, opened, before), key)).toBeNull();
+  });
+
+  it('is an unsaved edit of the role table once the text differs from what was read, and nothing else is', () => {
+    const before = saved();
+    const edited = withFirstPrompt(before, { base: 'orig', text: 'changed', unreadable: null });
+
+    const drafts = putDraft(emptySettingsDrafts(), key, edited, before);
+
+    expect(draftValue(drafts, key)).toBe(edited);
+    expect(summaryOf(drafts)).toEqual({ any: true, sections: ['roles'], profiles: [] });
+  });
+
+  it('is an edit when a field over an unreadable file is written, and none while it is left empty', () => {
+    const before = saved();
+    const left = withFirstPrompt(before, { base: '', text: '', unreadable: 'too_large' });
+    const written = withFirstPrompt(before, { base: '', text: 'fresh', unreadable: 'too_large' });
+
+    expect(draftValue(putDraft(emptySettingsDrafts(), key, left, before), key)).toBeNull();
+    expect(draftValue(putDraft(emptySettingsDrafts(), key, written, before), key)).not.toBeNull();
+  });
+
+  it('is compared by the text typed, so two different texts are two different edits', () => {
+    const before = saved();
+    const one = withFirstPrompt(before, { base: 'orig', text: 'one', unreadable: null });
+    const other = withFirstPrompt(before, { base: 'orig', text: 'other', unreadable: null });
+    const drafts = putDraft(emptySettingsDrafts(), key, one, before);
+
+    expect(draftValue(settleDraft(drafts, key, other), key)).not.toBeNull();
+    expect(draftValue(settleDraft(drafts, key, one), key)).toBeNull();
+  });
+
+  it('keeps a prompt edit made after the save began, and ends the draft when nothing was edited since', () => {
+    const before = saved();
+    const sent = withFirstPrompt(before, { base: 'orig', text: 'sent text', unreadable: null });
+    const later = withFirstPrompt(before, {
+      base: 'orig',
+      text: 'sent text, then more',
+      unreadable: null,
+    });
+
+    const untouched = putDraft(emptySettingsDrafts(), key, sent, before);
+    const editedAgain = putDraft(emptySettingsDrafts(), key, later, before);
+
+    expect(draftValue(settleDraft(untouched, key, sent), key)).toBeNull();
+    expect(draftValue(settleDraft(editedAgain, key, sent), key)).not.toBeNull();
+  });
+
+  it('treats a row added in this draft as different from a saved row of the same name', () => {
+    // Deleting a row and adding one of that name saves as an empty prompt: the saved file moves aside.
+    const before = saved();
+    const replaced: RolesDraft = {
+      ...before,
+      rows: [...before.rows.slice(0, 1), ...keyedRows([{ ...role('reviewer'), loadedName: null }])],
+    };
+
+    expect(draftValue(putDraft(emptySettingsDrafts(), key, replaced, before), key)).not.toBeNull();
+  });
+
+  it('keeps a draft that renames a row against a table that already holds the new name, which a save would still carry the old name for', () => {
+    const before = saved();
+    const first = before.rows[0];
+    if (first === undefined) {
+      throw new Error('the table has no rows');
+    }
+    const renamed: RolesDraft = {
+      ...before,
+      defaultRole: null,
+      rows: editKeyedRow(before.rows, first.id, { ...first.value, name: 'architect' }),
+    };
+    const arrived: RolesDraft = {
+      rows: keyedRows([role('architect'), role('reviewer')]),
+      defaultRole: null,
+    };
+    const drafts = putDraft(emptySettingsDrafts(), key, renamed, before);
+
+    expect(draftValue(settleDraft(drafts, key, arrived), key)).not.toBeNull();
+    expect(draftValue(settleDraft(drafts, key, renamed), key)).toBeNull();
   });
 });

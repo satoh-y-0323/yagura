@@ -18,6 +18,7 @@ import {
   narrowPlanChanged,
   narrowPlanInfo,
   narrowPlanList,
+  narrowRoleDetail,
   narrowRoleList,
   type AssignmentSource,
   type PlanChanged,
@@ -27,6 +28,7 @@ import {
   type ReportOutcome,
   type ReviewMark,
   type RoleEntry,
+  type RolePromptUnreadableReason,
   type RoleTable,
   type TaskReport,
 } from './plan-boundary';
@@ -116,13 +118,14 @@ function planSummaryWire(overrides: Record<string, unknown> = {}): Record<string
   };
 }
 
-/** A well-formed `RoleEntry` wire row. */
+/** A well-formed row of a role list reply: the role's four keys with the state of its prompt. */
 function roleEntryWire(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     name: 'review',
     profile: 'codex-cli',
     model: null,
     effort: null,
+    prompt: { state: 'absent' },
     ...overrides,
   };
 }
@@ -738,6 +741,7 @@ describe('the values a plan reply keeps', () => {
       profile: 'codex-cli',
       model: 'm',
       effort: 'low',
+      prompt: { state: 'absent' },
     });
   });
 });
@@ -849,5 +853,142 @@ describe('the ticket reference a plan summary row was made with', () => {
     }).map((row) => row.ticket_ref);
     expect(joiner).toBe('ABC\\u{200D}12');
     expect(tag).toBe('ABC\\u{E0041}12');
+  });
+});
+
+/** The reasons a prompt file can be unreadable, as the wire names them. */
+const UNREADABLE_REASONS: readonly RolePromptUnreadableReason[] = [
+  'io',
+  'too_large',
+  'not_utf8',
+  'empty',
+  'forbidden_char',
+];
+
+describe('the state of the prompt a role row carries', () => {
+  it('reads a role without a prompt file as absent', () => {
+    const [role] = narrowRoleList({
+      roles: [roleEntryWire({ prompt: { state: 'absent' } })],
+    }).roles;
+    expect(role?.prompt).toEqual({ state: 'absent' });
+  });
+
+  it('reads a prompt that was read as present, with its size in bytes and no text', () => {
+    const [role] = narrowRoleList({
+      roles: [roleEntryWire({ prompt: { state: 'present', bytes: 1842 } })],
+    }).roles;
+    expect(role?.prompt).toEqual({ state: 'present', bytes: 1842 });
+  });
+
+  it.each(UNREADABLE_REASONS)('reads an unreadable prompt with the reason %s', (reason) => {
+    const [role] = narrowRoleList({
+      roles: [roleEntryWire({ prompt: { state: 'unreadable', reason } })],
+    }).roles;
+    expect(role?.prompt).toEqual({ state: 'unreadable', reason });
+  });
+
+  it('keeps the state of each row with that row, in the order the rows arrived', () => {
+    const { roles } = narrowRoleList({
+      roles: [
+        roleEntryWire({ name: 'a', prompt: { state: 'present', bytes: 3 } }),
+        roleEntryWire({ name: 'b', prompt: { state: 'absent' } }),
+        roleEntryWire({ name: 'c', prompt: { state: 'unreadable', reason: 'io' } }),
+      ],
+    });
+    expect(roles.map((role) => [role.name, role.prompt.state])).toEqual([
+      ['a', 'present'],
+      ['b', 'absent'],
+      ['c', 'unreadable'],
+    ]);
+  });
+
+  it.each([
+    ['no prompt key', undefined],
+    ['a prompt that is null', null],
+    ['a prompt that is text', 'present'],
+    ['a state this build does not know', { state: 'sealed' }],
+    ['a state that is not text', { state: 3 }],
+    ['a present prompt without its size', { state: 'present' }],
+    ['a present prompt whose size is negative', { state: 'present', bytes: -1 }],
+    ['a present prompt whose size is not a whole number', { state: 'present', bytes: 1.5 }],
+    ['a present prompt whose size is text', { state: 'present', bytes: '12' }],
+    ['an unreadable prompt without a reason', { state: 'unreadable' }],
+    [
+      'an unreadable prompt with a reason this build does not know',
+      { state: 'unreadable', reason: 'cosmic_ray' },
+    ],
+    ['an unreadable prompt whose reason is not text', { state: 'unreadable', reason: 4 }],
+  ])('refuses a row with %s', (_label, prompt) => {
+    const wire = roleEntryWire();
+    if (prompt === undefined) {
+      delete wire['prompt'];
+    } else {
+      wire['prompt'] = prompt;
+    }
+    expect(() => narrowRoleList({ roles: [wire] })).toThrow(BoundaryError);
+  });
+});
+
+/** A well-formed reply to `get_role` and `save_role_prompt`: the role's row and the state of its prompt file. */
+function roleDetailWire(
+  prompt: unknown,
+  role: Record<string, unknown> = {
+    name: 'review',
+    profile: 'codex-cli',
+    model: 'opus',
+    effort: null,
+  }
+): Record<string, unknown> {
+  return { role, prompt };
+}
+
+describe('narrowRoleDetail', () => {
+  it('reads the role row and an absent prompt', () => {
+    const detail = narrowRoleDetail(roleDetailWire({ state: 'absent' }));
+    expect(detail.role).toEqual({
+      name: 'review',
+      profile: 'codex-cli',
+      model: 'opus',
+      effort: null,
+    });
+    expect(detail.prompt).toEqual({ state: 'absent' });
+  });
+
+  it('keeps the text of a present prompt exactly as the daemon sent it, for the user to edit', () => {
+    // Not folded or escaped: this is the value of an edit field, never rendered as a line.
+    const text = '# Done when\n- tests pass\n\n  indented\t\u202Ehidden\u200B end \u0007';
+    expect(narrowRoleDetail(roleDetailWire({ state: 'present', text })).prompt).toEqual({
+      state: 'present',
+      text,
+    });
+  });
+
+  it.each(UNREADABLE_REASONS)('reads an unreadable prompt with the reason %s', (reason) => {
+    expect(narrowRoleDetail(roleDetailWire({ state: 'unreadable', reason })).prompt).toEqual({
+      state: 'unreadable',
+      reason,
+    });
+  });
+
+  it.each([
+    ['a reply that is not an object', 'review'],
+    ['a reply without a role', { prompt: { state: 'absent' } }],
+    ['a reply without a prompt', { role: { name: 'review', profile: 'codex-cli' } }],
+    ['a role row without a name', roleDetailWire({ state: 'absent' }, { profile: 'codex-cli' })],
+    [
+      'a role row whose profile is not text',
+      roleDetailWire({ state: 'absent' }, { name: 'r', profile: 4 }),
+    ],
+    ['a prompt state this build does not know', roleDetailWire({ state: 'sealed' })],
+    ['a present prompt without its text', roleDetailWire({ state: 'present' })],
+    ['a present prompt whose text is not text', roleDetailWire({ state: 'present', text: 12 })],
+    ['a present prompt that carries only a size', roleDetailWire({ state: 'present', bytes: 3 })],
+    ['an unreadable prompt without a reason', roleDetailWire({ state: 'unreadable' })],
+    [
+      'an unreadable prompt with an unknown reason',
+      roleDetailWire({ state: 'unreadable', reason: 'cosmic_ray' }),
+    ],
+  ])('refuses %s', (_label, wire) => {
+    expect(() => narrowRoleDetail(wire)).toThrow(BoundaryError);
   });
 });

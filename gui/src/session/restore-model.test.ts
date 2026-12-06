@@ -50,6 +50,7 @@ function makeEntry(overrides: Partial<RestoreEntry> = {}): RestoreEntry {
     profile: null,
     model: null,
     effort: null,
+    role: null,
     ...overrides,
   };
   return {
@@ -508,8 +509,36 @@ describe('restoreLaunchOf', () => {
       name: 'main',
       model: 'opus',
       effort: 'high',
+      role: null,
       onNameTaken: 'number',
     });
+  });
+
+  it('opens a candidate that recorded a role from its profile with that role', () => {
+    const candidate = makeEntry({
+      profile: 'codex-cli',
+      model: 'gpt-6',
+      effort: 'medium',
+      role: 'implementer',
+    });
+
+    expect(restoreLaunchOf(candidate)).toEqual({
+      kind: 'profile',
+      profile: 'codex-cli',
+      cwd: '/home/user/project',
+      name: 'main',
+      model: 'gpt-6',
+      effort: 'medium',
+      role: 'implementer',
+      onNameTaken: 'number',
+    });
+  });
+
+  it('opens a candidate that recorded a role but no profile from its argv, which carries no role', () => {
+    const launch = restoreLaunchOf(makeEntry({ profile: null, role: 'implementer' }));
+
+    expect(launch.kind).toBe('argv');
+    expect(launch).not.toHaveProperty('role');
   });
 
   it('leaves model and effort null when the candidate recorded none', () => {
@@ -522,6 +551,7 @@ describe('restoreLaunchOf', () => {
       name: 'main',
       model: null,
       effort: null,
+      role: null,
       onNameTaken: 'number',
     });
   });

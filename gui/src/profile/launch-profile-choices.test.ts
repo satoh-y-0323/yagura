@@ -3,7 +3,9 @@
  * profile select offers, the model / effort fields the chosen profile maps,
  * and which launch-option text is kept for the chosen profile. The window
  * dialog, the role table and the plan board's assignment editor all read
- * these, so the three cannot drift apart.
+ * these, so the three cannot drift apart. Also what the window dialog's Role
+ * picker offers, fills in and sends, and which launch profiles it leaves out
+ * while a role is chosen.
  */
 import { describe, expect, it } from 'vitest';
 
@@ -13,6 +15,7 @@ import {
   formatPathForDisplay,
   sanitizeForDisplay,
 } from '../display/untrusted-text';
+import type { RoleInfo, RolePromptSummary, RoleTable } from '../ipc/plan-boundary';
 import type {
   LaunchOptionAliasInfo,
   LaunchOptionInfo,
@@ -20,13 +23,19 @@ import type {
   ProfileLimit,
 } from '../ipc/session-client';
 import {
+  customRoleBlock,
   initialLaunchChoice,
+  initialRoleChoice,
   launchOptionAxes,
   launchOptionLimit,
   mappedLaunchOptionValues,
   profileChoiceAfterReload,
   profileChoiceLabel,
   profileChoices,
+  profileRoleBlock,
+  roleChoices,
+  roleLaunchValues,
+  roleOpenRequest,
 } from './launch-profile-choices';
 import { forms } from '../ui-messages';
 
@@ -35,7 +44,8 @@ function profile(
   displayName: string,
   model: LaunchOptionInfo | null,
   effort: LaunchOptionInfo | null,
-  reason: string | null = null
+  reason: string | null = null,
+  takesRole = true
 ): ProfileEntry {
   return {
     id,
@@ -53,6 +63,7 @@ function profile(
     effort,
     enabled: true,
     limits: [],
+    takesRole,
   };
 }
 
@@ -381,5 +392,212 @@ describe('profileChoiceAfterReload', () => {
   it('applies no answer that arrives after the dialog closed or reopened', () => {
     expect(profileChoiceAfterReload({ ...untouched, openNow: null })).toBeNull();
     expect(profileChoiceAfterReload({ ...untouched, openNow: 4 })).toBeNull();
+  });
+});
+
+/** A role row as the daemon reported it, with the state of its prompt. */
+function roleRow(
+  name: string,
+  profileId: string,
+  model: string | null,
+  effort: string | null,
+  prompt: RolePromptSummary
+): RoleInfo {
+  return { name, displayName: sanitizeForDisplay(name), profile: profileId, model, effort, prompt };
+}
+
+const GPT_EFFORT: LaunchOptionInfo = { aliases: [alias('medium', 'medium')] };
+
+/** The launch profiles of the role pickers' examples: Shell hands its windows no way to read a role. */
+const ROLE_PROFILES: ProfileEntry[] = [
+  profile('claude-code', 'Claude Code', CLAUDE_MODEL, CLAUDE_EFFORT),
+  profile('codex-cli', 'Codex', CODEX_MODEL, GPT_EFFORT),
+  profile('copilot-cli', 'Copilot', null, null),
+  profile('grok-build', 'Grok Build', null, null),
+  profile('shell', 'Shell', null, null, null, false),
+];
+
+const ROLE_ROWS: RoleInfo[] = [
+  roleRow('owner', 'claude-code', 'opus', 'high', { state: 'present', bytes: 1842 }),
+  roleRow('implementer', 'codex-cli', 'gpt-6', 'medium', { state: 'present', bytes: 3174 }),
+  roleRow('reviewer', 'copilot-cli', null, null, { state: 'absent' }),
+  roleRow('tester', 'grok-build', 'grok-4', null, { state: 'unreadable', reason: 'too_large' }),
+  roleRow('notes', 'shell', null, null, { state: 'absent' }),
+];
+
+describe('roleChoices: what the Role picker offers', () => {
+  it('offers no choice at all when the role table has no row or could not be read', () => {
+    expect(roleChoices([], ROLE_PROFILES)).toEqual([]);
+  });
+
+  it('offers each role under its own name, in the order of the table', () => {
+    expect(roleChoices(ROLE_ROWS, ROLE_PROFILES).map((choice) => choice.name)).toEqual([
+      'owner',
+      'implementer',
+      'reviewer',
+      'tester',
+      'notes',
+    ]);
+  });
+
+  it("reads out each role's profile, model and effort, and whether it has a prompt", () => {
+    const labels = roleChoices(ROLE_ROWS, ROLE_PROFILES).map((choice) => String(choice.label));
+
+    expect(labels.slice(0, 4)).toEqual([
+      'owner · Claude Code · opus · high · prompt',
+      'implementer · Codex · gpt-6 · medium · prompt',
+      'reviewer · Copilot',
+      "tester · Grok Build · grok-4 · can't read prompt",
+    ]);
+  });
+
+  it('leaves a role out of reach, with its reason, when its profile gives its windows no way to read a role', () => {
+    const [owner, , , , notes] = roleChoices(ROLE_ROWS, ROLE_PROFILES);
+
+    expect(owner?.unavailableReason).toBeNull();
+    expect(notes?.unavailableReason).toBe(
+      "its profile doesn't set up yagura's MCP, which roles are read through"
+    );
+    expect(String(notes?.label)).toBe(
+      "notes · Shell — its profile doesn't set up yagura's MCP, which roles are read through"
+    );
+  });
+
+  it('makes only the roles with such a profile unavailable', () => {
+    const unavailable = roleChoices(ROLE_ROWS, ROLE_PROFILES)
+      .filter((choice) => choice.unavailableReason !== null)
+      .map((choice) => choice.name);
+
+    expect(unavailable).toEqual(['notes']);
+  });
+
+  it('does not leave out of reach a role whose profile the list does not hold, and names that profile by its id', () => {
+    const [gone] = roleChoices(
+      [roleRow('ghost', 'removed-profile', null, null, { state: 'absent' })],
+      ROLE_PROFILES
+    );
+
+    expect(gone?.unavailableReason).toBeNull();
+    expect(String(gone?.label)).toBe('ghost · removed-profile');
+  });
+
+  it('writes out the hidden characters of a role name rather than passing them on', () => {
+    const [odd] = roleChoices(
+      [roleRow('te\u202Ester', 'codex-cli', null, null, { state: 'absent' })],
+      ROLE_PROFILES
+    );
+
+    expect(odd?.name).toBe('te\u202Ester');
+    expect(String(odd?.label)).toContain('te\\u{202E}ster');
+  });
+});
+
+describe('initialRoleChoice: the Role picker opens on None', () => {
+  it('opens on none, with or without a default role in the table', () => {
+    const withDefault: RoleTable = { roles: ROLE_ROWS, default_role: 'implementer' };
+    const without: RoleTable = { roles: ROLE_ROWS, default_role: null };
+
+    expect(initialRoleChoice(withDefault)).toBeNull();
+    expect(initialRoleChoice(without)).toBeNull();
+  });
+});
+
+describe('roleLaunchValues: what choosing a role fills in below', () => {
+  it("fills in the role's profile, model and effort", () => {
+    expect(roleLaunchValues(ROLE_ROWS, 'implementer')).toEqual({
+      profile: 'codex-cli',
+      model: 'gpt-6',
+      effort: 'medium',
+    });
+  });
+
+  it('fills a model or effort the role does not set as blank text', () => {
+    expect(roleLaunchValues(ROLE_ROWS, 'reviewer')).toEqual({
+      profile: 'copilot-cli',
+      model: '',
+      effort: '',
+    });
+  });
+
+  it('fills in nothing for a role the table does not hold', () => {
+    expect(roleLaunchValues(ROLE_ROWS, 'missing')).toBeNull();
+  });
+});
+
+describe('roleOpenRequest: what a window opened with a role sends', () => {
+  const implementer = (): { profile: string; model: string; effort: string } => {
+    const values = roleLaunchValues(ROLE_ROWS, 'implementer');
+    if (values === null) {
+      throw new Error('the role row is missing');
+    }
+    return values;
+  };
+
+  it("opens with the role's own profile, model and effort while they are left as filled in", () => {
+    expect(roleOpenRequest('implementer', implementer(), ROLE_PROFILES)).toEqual({
+      role: 'implementer',
+      profile: 'codex-cli',
+      model: 'gpt-6',
+      effort: 'medium',
+    });
+  });
+
+  it('opens with what was changed below, and keeps the role, which then gives the window its prompt only', () => {
+    const changed = { ...implementer(), profile: 'claude-code', model: 'opus', effort: 'high' };
+
+    expect(roleOpenRequest('implementer', changed, ROLE_PROFILES)).toEqual({
+      role: 'implementer',
+      profile: 'claude-code',
+      model: 'opus',
+      effort: 'high',
+    });
+  });
+
+  it('sends a model or effort left blank as none', () => {
+    const request = roleOpenRequest(
+      'implementer',
+      { profile: 'codex-cli', model: '', effort: '' },
+      ROLE_PROFILES
+    );
+
+    expect(request.model).toBeUndefined();
+    expect(request.effort).toBeUndefined();
+  });
+
+  it('drops the text of an axis the chosen profile does not map, as every other launch does', () => {
+    const request = roleOpenRequest(
+      'reviewer',
+      { profile: 'copilot-cli', model: 'left over', effort: 'left over' },
+      ROLE_PROFILES
+    );
+
+    expect(request).toEqual({
+      role: 'reviewer',
+      profile: 'copilot-cli',
+      model: undefined,
+      effort: undefined,
+    });
+  });
+});
+
+describe('what is left out of reach while a role is chosen', () => {
+  it('rules out a launch profile that gives its windows no way to read a role, saying so in short and in full', () => {
+    const block = profileRoleBlock(ROLE_PROFILES, 'shell');
+
+    expect(block).not.toBeNull();
+    expect(String(block?.short)).toBe("Can't take a role");
+    expect(String(block?.why)).toBe(
+      "Can't take a role: roles are read through yagura's MCP, and this profile doesn't set it up for its windows, at launch or by registration. Set Role to None to choose it."
+    );
+  });
+
+  it('rules out no profile that does give its windows a way, nor one the list does not hold, nor Custom by this rule', () => {
+    expect(profileRoleBlock(ROLE_PROFILES, 'codex-cli')).toBeNull();
+    expect(profileRoleBlock(ROLE_PROFILES, 'removed-profile')).toBeNull();
+    expect(profileRoleBlock(ROLE_PROFILES, '')).toBeNull();
+  });
+
+  it('rules out the Custom command, whose window no profile sets up to read a role', () => {
+    expect(String(customRoleBlock())).toBe('Not with a role');
   });
 });

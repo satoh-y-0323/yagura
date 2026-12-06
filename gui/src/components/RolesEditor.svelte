@@ -11,14 +11,22 @@
   import LaunchProfileFields from './LaunchProfileFields.svelte';
   import UnsavedNotice from './UnsavedNotice.svelte';
   import type { ProfileOption } from './add-window-dialog-types';
-  import type { RoleEntry } from '../ipc/plan-boundary';
+  import { sanitizeForDisplay } from '../display/untrusted-text';
+  import type { RoleDetail, RoleEntry, RoleInfo } from '../ipc/plan-boundary';
   import { assignmentFromEditor } from '../plans/plan-board-model';
   import { mappedLaunchOptionValues } from '../profile/launch-profile-choices';
   import {
     defaultRoleAfterEdit,
     defaultRoleChoices,
+    openRolePromptField,
     roleDraftRows,
     roleLaunchNote,
+    rolePromptCounter,
+    rolePromptNote,
+    rolePromptOverLimit,
+    rolePromptRowMark,
+    rolePromptSaveBlock,
+    rolePromptUnreadableLine,
   } from '../plans/roles-editor-model';
   import {
     addKeyedRow,
@@ -34,6 +42,7 @@
     shownValue,
     type DiscardDraft,
     type PutDraft,
+    type RoleDraftPrompt,
     type RoleDraftRow,
     type RolesDraft,
     type SettingsDrafts,
@@ -43,7 +52,7 @@
 
   keepFocus();
 
-  export let roles: readonly RoleEntry[];
+  export let roles: readonly RoleInfo[];
   /** The role a task without a role of its own falls back to, `null` for none. */
   export let defaultRole: string | null;
   export let onSave: (roles: RoleEntry[], defaultRole: string | null) => void;
@@ -51,6 +60,12 @@
   export let isSaving: boolean;
   /** The launch profiles a row's profile is chosen from. */
   export let profileOptions: ProfileOption[];
+  /** Every launch profile the daemon lists, enabled or not: whether its windows can read a role is a fact of the profile. */
+  export let knownProfiles: readonly ProfileOption[];
+  /** Reads one role's row and prompt from the daemon. */
+  export let onReadRole: (name: string) => Promise<RoleDetail>;
+  /** Tells that a prompt could not be read, so its field stays closed. */
+  export let onReadFailure: (error: unknown) => void;
   export let drafts: SettingsDrafts;
   export let onPutDraft: PutDraft;
   export let onDiscardDraft: DiscardDraft;
@@ -83,13 +98,97 @@
     );
   }
 
-  function editRow(row: KeyedRow<RoleDraftRow>, field: keyof RoleDraftRow, value: string): void {
+  function editRow(
+    row: KeyedRow<RoleDraftRow>,
+    field: 'name' | 'profile' | 'model' | 'effort',
+    value: string
+  ): void {
     editRows(editKeyedRow(shown.rows, row.id, { ...row.value, [field]: value }));
+  }
+
+  // A prompt field that is open: which rows show theirs, which are being read,
+  // and what was read into a field not edited yet. A field holding an edit
+  // lives in the draft instead. A table that arrives ends every read and
+  // closes the fields not holding an edit, so none shows a file that changed.
+  let openRows: ReadonlySet<string> = new Set();
+  let readingRows: ReadonlySet<string> = new Set();
+  let readPrompts: ReadonlyMap<string, RoleDraftPrompt> = new Map();
+  let readEpoch = 0;
+  $: dropReads(roles);
+
+  function dropReads(_table: readonly RoleInfo[]): void {
+    readEpoch += 1;
+    readingRows = new Set();
+    readPrompts = new Map();
+    openRows = new Set([...openRows].filter((id) => draftPrompt(id) !== null));
+  }
+
+  function draftPrompt(id: string): RoleDraftPrompt | null {
+    return shown.rows.find((row) => row.id === id)?.value.prompt ?? null;
+  }
+
+  function rowPrompt(id: string): RoleDraftPrompt | null {
+    return draftPrompt(id) ?? readPrompts.get(id) ?? null;
+  }
+
+  function withId(set: ReadonlySet<string>, id: string, present: boolean): ReadonlySet<string> {
+    const next = new Set(set);
+    if (present) {
+      next.add(id);
+    } else {
+      next.delete(id);
+    }
+    return next;
+  }
+
+  async function togglePrompt(row: KeyedRow<RoleDraftRow>, event: Event): Promise<void> {
+    const target = event.currentTarget;
+    if (!(target instanceof HTMLDetailsElement) || target.open === openRows.has(row.id)) {
+      return;
+    }
+    const isOpen = target.open;
+    openRows = withId(openRows, row.id, isOpen);
+    if (!isOpen || rowPrompt(row.id) !== null) {
+      return;
+    }
+    const epoch = readEpoch;
+    readingRows = withId(readingRows, row.id, true);
+    const opening = await openRolePromptField(onReadRole, row.value);
+    if (epoch !== readEpoch) {
+      return;
+    }
+    readingRows = withId(readingRows, row.id, false);
+    if (opening.kind === 'failed') {
+      openRows = withId(openRows, row.id, false);
+      onReadFailure(opening.error);
+      return;
+    }
+    readPrompts = new Map(readPrompts).set(row.id, opening.prompt);
+  }
+
+  function typePrompt(row: KeyedRow<RoleDraftRow>, text: string): void {
+    const prompt = rowPrompt(row.id);
+    if (prompt === null) {
+      return;
+    }
+    editRows(editKeyedRow(shown.rows, row.id, { ...row.value, prompt: { ...prompt, text } }));
+  }
+
+  function typedPrompt(event: Event): string {
+    const target = event.currentTarget;
+    return target instanceof HTMLTextAreaElement ? target.value : '';
   }
 
   // Adding a row names it as what to show next, so focus goes to its name field.
   function addRow(): void {
-    const rows = addKeyedRow(shown.rows, { name: '', profile: '', model: '', effort: '' });
+    const rows = addKeyedRow(shown.rows, {
+      name: '',
+      profile: '',
+      model: '',
+      effort: '',
+      loadedName: null,
+      prompt: null,
+    });
     editRows(rows);
     const added = rows[rows.length - 1];
     if (added !== undefined) {
@@ -133,7 +232,7 @@
   {#if hasDraft}
     <UnsavedNotice
       text={settings.unsavedRoles}
-      saveBlock={isSaving ? settings.saving : null}
+      saveBlock={isSaving ? settings.saving : rolePromptSaveBlock(keyedValues(shown.rows))}
       discardBlock={isSaving ? settings.saving : null}
       onSave={save}
       onDiscard={() => onDiscardDraft(KEY)}
@@ -143,6 +242,10 @@
     <ul class="roles-editor__rows">
       {#each shown.rows as row (row.id)}
         {@const note = roleLaunchNote(profileOptions, row.value.profile)}
+        {@const prompt = rowPrompt(row.id)}
+        {@const mark = rolePromptRowMark(row.value, prompt, roles, knownProfiles)}
+        {@const promptNote = rolePromptNote(knownProfiles, row.value.profile)}
+        {@const fieldName = sanitizeForDisplay(row.value.name)}
         <li class="roles-editor__row" data-focus-scope={roleScope(row.id)}>
           <label class="dialog-field roles-editor__name"
             ><span class="dialog-label">{forms.nameLabel}</span><input
@@ -174,6 +277,62 @@
           {#if note !== null}
             <span class="roles-editor__note">{note}</span>
           {/if}
+          <details
+            class="roles-editor__prompt"
+            open={openRows.has(row.id)}
+            on:toggle={(event) => void togglePrompt(row, event)}
+          >
+            <summary class="roles-editor__prompt-summary" data-focus-part="prompt">
+              <Icon name="chevron-right" size="sm" />
+              {plans.rolePromptSummary}
+              <span
+                class="roles-editor__chip"
+                class:is-on={mark.tone === 'on'}
+                class:is-warn={mark.tone === 'warn'}>{mark.text}</span
+              >
+            </summary>
+            {#if prompt === null}
+              {#if readingRows.has(row.id)}
+                <p class="roles-editor__hint">{plans.rolePromptReading}</p>
+              {/if}
+            {:else}
+              <div class="roles-editor__prompt-body">
+                {#if prompt.unreadable !== null}
+                  <div class="roles-editor__warn" role="status">
+                    <Icon name="triangle-exclamation-point" size="sm" />
+                    <span
+                      >{rolePromptUnreadableLine(
+                        sanitizeForDisplay(row.value.loadedName ?? row.value.name),
+                        prompt.unreadable
+                      )}</span
+                    >
+                  </div>
+                {/if}
+                {#if promptNote !== null}
+                  <p class="roles-editor__hint">{promptNote}</p>
+                {/if}
+                <textarea
+                  class="dialog-input roles-editor__textarea"
+                  value={prompt.text}
+                  on:input={(event) => typePrompt(row, typedPrompt(event))}
+                  placeholder={plans.rolePromptPlaceholder}
+                  aria-label={plans.rolePromptFieldLabel(fieldName)}
+                  spellcheck="false"
+                  rows="8"></textarea>
+                <div class="roles-editor__meta">
+                  <span>{plans.rolePromptSavedAs(fieldName)}</span>
+                  <span class:is-over={rolePromptOverLimit(prompt.text)}
+                    >{rolePromptCounter(prompt.text)}</span
+                  >
+                </div>
+                <ul class="roles-editor__hints">
+                  <li>{plans.rolePromptDelivery}</li>
+                  <li>{plans.rolePromptAdvice}</li>
+                  <li>{plans.rolePromptFiles}</li>
+                </ul>
+              </div>
+            {/if}
+          </details>
         </li>
       {/each}
     </ul>
@@ -235,6 +394,105 @@
     font-size: var(--text-xs);
     color: var(--fg-warning);
     overflow-wrap: anywhere;
+  }
+
+  .roles-editor__prompt {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+
+  .roles-editor__prompt-summary {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1_5);
+    padding: var(--space-0_5) var(--space-1);
+    border-radius: var(--radius-sm);
+    color: var(--fg-muted);
+    font-size: var(--text-xs);
+    list-style: none;
+    cursor: pointer;
+  }
+
+  .roles-editor__prompt-summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .roles-editor__prompt-summary:focus-visible {
+    outline: var(--line-width-strong) solid var(--ring);
+    outline-offset: var(--ring-offset);
+  }
+
+  .roles-editor__prompt[open] .roles-editor__prompt-summary :global(.icon) {
+    rotate: 90deg;
+  }
+
+  .roles-editor__chip {
+    padding: 0 var(--space-2);
+    border-radius: var(--radius-full);
+    background-color: var(--bg-hover);
+    color: var(--fg-muted);
+    font-size: var(--text-2xs);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .roles-editor__chip.is-on {
+    background-color: var(--bg-mark);
+    color: var(--accent);
+  }
+
+  .roles-editor__chip.is-warn {
+    background-color: var(--st-approval-tint);
+    color: var(--fg-warning);
+  }
+
+  .roles-editor__prompt-body {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1_5);
+    margin-top: var(--space-1_5);
+  }
+
+  .roles-editor__warn {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-1_5);
+    padding: var(--space-1_5) var(--space-2);
+    border-radius: var(--radius-sm);
+    background-color: var(--st-approval-tint);
+    color: var(--fg-warning);
+    font-size: var(--text-xs);
+    overflow-wrap: anywhere;
+  }
+
+  .roles-editor__textarea {
+    min-height: 9.5rem;
+    resize: vertical;
+    font-family: var(--font-mono);
+  }
+
+  .roles-editor__meta {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: var(--space-1_5);
+    color: var(--fg-muted);
+    font-size: var(--text-xs);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .roles-editor__meta .is-over {
+    color: var(--danger);
+    font-weight: var(--weight-semibold);
+  }
+
+  .roles-editor__hints {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-0_5);
+    margin: 0;
+    padding-left: 1.1em;
+    color: var(--fg-muted);
+    font-size: var(--text-xs);
   }
 
   .roles-editor__default {

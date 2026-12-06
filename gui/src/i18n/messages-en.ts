@@ -20,6 +20,9 @@ const PLAN_STILL_RUNS_WITHOUT_REVIEW = 'It still runs new plans without review.'
 /** What sets the parts of one line apart, held once so every such line is spelled alike. */
 const PART_SEPARATOR = ' · ';
 
+/** Counts are written with thousands grouped, as "16,384". */
+const COUNT = new Intl.NumberFormat('en-US');
+
 /** The words around a name, which the maker joins with the name. */
 export interface TitleWords {
   before: string;
@@ -434,6 +437,39 @@ export const messagesEn = {
     /** Under a disabled launch-option field: why it cannot be used with the chosen profile here. */
     modelLimited: "A model can't be set for this profile on this computer.",
     effortLimited: "An effort level can't be set for this profile on this computer.",
+    /** The New window dialog's Role picker, which comes before the launch profiles. */
+    roleLabel: 'Role',
+    roleNoneOption: 'None',
+    /** A role option: its name, the profile and options it opens with, then whether it has a prompt. */
+    roleChoiceLabel: (
+      name: DisplayLine,
+      parts: readonly (UiText | DisplayLine)[],
+      prompt: 'present' | 'absent' | 'unreadable'
+    ): string =>
+      [
+        name,
+        ...parts,
+        ...(prompt === 'present'
+          ? ['prompt']
+          : prompt === 'unreadable'
+            ? ["can't read prompt"]
+            : []),
+      ].join(PART_SEPARATOR),
+    /** A role option that cannot be chosen: its name and profile, then why. */
+    roleChoiceUnavailable: (
+      name: DisplayLine,
+      profile: DisplayLine,
+      why: UiText | DisplayLine
+    ): string => `${name}${PART_SEPARATOR}${profile} — ${why}`,
+    roleUnavailableReason: "its profile doesn't set up yagura's MCP, which roles are read through",
+    /** Under the launch fields once a role is chosen. */
+    roleFilledHint: (role: DisplayLine): string =>
+      `Filled in from the ${role} role. Change them to open with your choice; the role still gives the window its prompt.`,
+    /** Beside a launch profile that cannot be chosen while a role is. */
+    profileRoleBlockShort: "Can't take a role",
+    profileRoleBlockWhy:
+      "Can't take a role: roles are read through yagura's MCP, and this profile doesn't set it up for its windows, at launch or by registration. Set Role to None to choose it.",
+    customRoleBlock: 'Not with a role',
   },
 
   themes: {
@@ -957,6 +993,50 @@ export const messagesEn = {
         guidance === null ? '' : ` ${guidance}`
       }`,
 
+    // A role row's prompt: the folded mark, the field, the counter and the notes.
+    rolePromptSummary: 'Prompt',
+    rolePromptMarkNone: 'No prompt',
+    rolePromptMarkUnreadable: "Can't read",
+    rolePromptMarkNotRead: 'Not read',
+    /** The size on a folded row: bytes below 1 KB, else kilobytes of 1,024 bytes with one decimal. */
+    rolePromptSize: (bytes: number): string =>
+      bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KB`,
+    rolePromptCounter: (bytes: number, limit: number): string =>
+      `${COUNT.format(bytes)} / ${COUNT.format(limit)} bytes`,
+    /** Under the field: where the text is saved. A row with no name yet has no file name to show. */
+    rolePromptSavedAs: (name: DisplayLine): string =>
+      name.length === 0
+        ? 'Saved in roles/ next to roles.toml, under the role name'
+        : `Saved as roles/${name}.md next to roles.toml`,
+    rolePromptPlaceholder: 'What done means for this role, and how to check it.',
+    rolePromptFieldLabel: (name: DisplayLine): string => `Prompt for ${name}`,
+    rolePromptReading: 'Reading the prompt…',
+    rolePromptDelivery:
+      "A window gets this text when it starts. Over 10,000 bytes (the bundled CLIs' limit), or in Grok, it gets a line telling it to read the text with get_role instead.",
+    rolePromptAdvice:
+      "Write what done means and how to check it. A prompt cannot forbid anything; use the plan's writes and the CLI's permissions for that.",
+    rolePromptFiles:
+      'Renaming this role takes its prompt with it. Removing the role moves its prompt to roles/removed/; nothing is deleted.',
+    /** Over the field of a row whose profile does not set up yagura's MCP. */
+    rolePromptNotRead:
+      "Windows of this profile may never see this prompt: it doesn't set up yagura's MCP for them. Pick a launch profile that does, or keep this text for later.",
+    /** Why a prompt file could not be read, by kind; every line names the file and what saving does. */
+    rolePromptUnreadable: {
+      io: (name: DisplayLine): string =>
+        `roles/${name}.md could not be opened or read, so windows with this role get no prompt. Saving here replaces the file.`,
+      too_large: (name: DisplayLine, limit: number): string =>
+        `roles/${name}.md is larger than ${COUNT.format(limit)} bytes, so windows with this role get no prompt. Saving here replaces the file.`,
+      not_utf8: (name: DisplayLine): string =>
+        `roles/${name}.md is not UTF-8 text, so windows with this role get no prompt. Saving here replaces the file.`,
+      empty: (name: DisplayLine): string =>
+        `roles/${name}.md has no text in it, so windows with this role get no prompt. Saving here replaces the file.`,
+      forbidden_char: (name: DisplayLine): string =>
+        `roles/${name}.md has a character a prompt can't hold, so windows with this role get no prompt. Saving here replaces the file.`,
+    },
+    /** Shown where Save is, while a prompt is over the limit. */
+    rolePromptTooLarge: (limit: number): string =>
+      `A prompt is over ${COUNT.format(limit)} bytes. Shorten it before saving.`,
+
     // A profile's Model aliases in Settings: the model each alias of the profile stands for.
     modelAliasColumn: 'Alias',
     modelValueColumn: 'Model',
@@ -1037,7 +1117,7 @@ export const messagesEn = {
       effort: 'an effort level',
       launch_prompt:
         "a request at launch, so it can't be used for task windows or for a handoff that opens a new window",
-      launch_context: "the room's introduction at launch",
+      launch_context: "the room's introduction and the note naming the window's role, at launch",
     },
     profileLimitGuide: 'More information',
     profileCopyLimitGuide: 'Copy address of the page',

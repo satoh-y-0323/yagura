@@ -7,8 +7,19 @@
  * ends. The shell holds the drafts as one immutable value. No IPC, no DOM.
  */
 import type { LaunchOptionAlias } from '../ipc/model-boundary';
+import type { RolePromptUnreadableReason } from '../ipc/plan-boundary';
 import type { KeyedRow } from './keyed-rows';
 import type { SettingsSection } from './settings-sections';
+
+/** The prompt field of a role row once it has been opened. */
+export interface RoleDraftPrompt {
+  /** The text the field was opened on, which an edit is measured against. */
+  base: string;
+  /** The text in the field now. */
+  text: string;
+  /** Why the file could not be read, when the field was opened over a file that could not be; else `null`. */
+  unreadable: RolePromptUnreadableReason | null;
+}
 
 /** One row of the role table being edited: every field is text, blank meaning not set. */
 export interface RoleDraftRow {
@@ -16,6 +27,10 @@ export interface RoleDraftRow {
   profile: string;
   model: string;
   effort: string;
+  /** The name the saved table holds this row under; `null` for a row added in this draft. */
+  loadedName: string | null;
+  /** The prompt field, `null` until it is opened. */
+  prompt: RoleDraftPrompt | null;
 }
 
 /** The role table being edited: its rows and the Default role picker's choice. */
@@ -77,12 +92,19 @@ function sameRows<T>(
   );
 }
 
+/** The text a save would write for the row, `null` when its prompt field holds no edit. */
+function editedPrompt(row: RoleDraftRow): string | null {
+  return row.prompt !== null && row.prompt.text !== row.prompt.base ? row.prompt.text : null;
+}
+
 function sameRole(left: RoleDraftRow, right: RoleDraftRow): boolean {
   return (
     left.name === right.name &&
     left.profile === right.profile &&
     left.model === right.model &&
-    left.effort === right.effort
+    left.effort === right.effort &&
+    left.loadedName === right.loadedName &&
+    editedPrompt(left) === editedPrompt(right)
   );
 }
 

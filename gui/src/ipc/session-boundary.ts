@@ -2012,6 +2012,8 @@ export interface RestoreEntry {
   model: string | null;
   /** The `effort` launch option recorded with the launch, `null` when none was. */
   effort: string | null;
+  /** The role the window was opened with, `null` when it had none. */
+  role: string | null;
 }
 
 /** `value` as a `string[]`, or `null` when it is not an array of strings. */
@@ -2071,6 +2073,7 @@ function tryNarrowRestoreCandidate(value: unknown): RestoreEntry | null {
   const profile = readLenientOptionalString(readOwnField(record, 'profile'));
   const model = readLenientOptionalString(readOwnField(record, 'model'));
   const effort = readLenientOptionalString(readOwnField(record, 'effort'));
+  const role = readLenientOptionalString(readOwnField(record, 'role'));
   return {
     position,
     command,
@@ -2088,6 +2091,7 @@ function tryNarrowRestoreCandidate(value: unknown): RestoreEntry | null {
     displayProfile: profile === null ? null : sanitizeForDisplay(profile),
     model,
     effort,
+    role,
   };
 }
 

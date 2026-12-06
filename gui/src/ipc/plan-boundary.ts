@@ -159,10 +159,48 @@ export interface RoleEntry {
   effort: string | null;
 }
 
+/** Why a role's prompt file could not be read. A closed set mirroring the Rust enum. */
+export type RolePromptUnreadableReason =
+  'io' | 'too_large' | 'not_utf8' | 'empty' | 'forbidden_char';
+
+const UNREADABLE_REASON_VALUES: readonly RolePromptUnreadableReason[] = [
+  'io',
+  'too_large',
+  'not_utf8',
+  'empty',
+  'forbidden_char',
+];
+
+/** The state of a role's prompt as a list row carries it: the size, never the text. */
+export type RolePromptSummary =
+  | { state: 'absent' }
+  | { state: 'present'; bytes: number }
+  | { state: 'unreadable'; reason: RolePromptUnreadableReason };
+
+/** The state of a role's prompt as `get_role` carries it: the text, for the user to edit. */
+export type RolePromptDetail =
+  | { state: 'absent' }
+  | { state: 'present'; text: string }
+  | { state: 'unreadable'; reason: RolePromptUnreadableReason };
+
+/** A prompt file that follows a renamed role: the name it was saved under and the name it moves to. */
+export interface PromptCarry {
+  from: string;
+  to: string;
+}
+
+/** One role row with the state of its prompt file, as `get_role` and `save_role_prompt` reply. */
+export interface RoleDetail {
+  role: RoleEntry;
+  prompt: RolePromptDetail;
+}
+
 /** One row of the role table as the daemon reported it. */
 export interface RoleInfo extends RoleEntry {
   /** `name` for display. */
   displayName: DisplayLine;
+  /** The state of the role's prompt file. */
+  prompt: RolePromptSummary;
 }
 
 /** The role-to-assignment table together with the role used when a task names none. */
@@ -250,9 +288,74 @@ export function narrowRoleList(value: unknown): RoleTable {
       profile: requireString(row, 'profile', rolesContext),
       model: readOptionalString(row, 'model', rolesContext),
       effort: readOptionalString(row, 'effort', rolesContext),
+      prompt: narrowPromptSummary(readOwnField(row, 'prompt'), `${rolesContext}.prompt`),
     };
   });
   return { roles, default_role: readOptionalString(record, 'default_role', context) };
+}
+
+/**
+ * Validates the reply to `get_role` and `save_role_prompt`. The prompt text is
+ * the value of an edit field, so it is kept exactly as sent.
+ *
+ * @throws {BoundaryError} when the reply does not match the contract.
+ */
+export function narrowRoleDetail(value: unknown): RoleDetail {
+  const context = 'role_detail';
+  const record = requireRecord(value, context);
+  const roleContext = `${context}.role`;
+  const role = requireRecord(readOwnField(record, 'role'), roleContext);
+  return {
+    role: {
+      name: requireString(role, 'name', roleContext),
+      profile: requireString(role, 'profile', roleContext),
+      model: readOptionalString(role, 'model', roleContext),
+      effort: readOptionalString(role, 'effort', roleContext),
+    },
+    prompt: narrowPromptDetail(readOwnField(record, 'prompt'), `${context}.prompt`),
+  };
+}
+
+function narrowPromptSummary(value: unknown, context: string): RolePromptSummary {
+  const record = requireRecord(value, context);
+  const state = requireString(record, 'state', context);
+  switch (state) {
+    case 'absent':
+      return { state };
+    case 'present':
+      return { state, bytes: requireNonNegativeInteger(record, 'bytes', context) };
+    case 'unreadable':
+      return { state, reason: requireUnreadableReason(record, context) };
+    default:
+      throw new BoundaryError(`${context}.state: unrecognized state "${state}"`);
+  }
+}
+
+function narrowPromptDetail(value: unknown, context: string): RolePromptDetail {
+  const record = requireRecord(value, context);
+  const state = requireString(record, 'state', context);
+  switch (state) {
+    case 'absent':
+      return { state };
+    case 'present':
+      return { state, text: requireString(record, 'text', context) };
+    case 'unreadable':
+      return { state, reason: requireUnreadableReason(record, context) };
+    default:
+      throw new BoundaryError(`${context}.state: unrecognized state "${state}"`);
+  }
+}
+
+function requireUnreadableReason(
+  record: UntrustedRecord,
+  context: string
+): RolePromptUnreadableReason {
+  const value = requireString(record, 'reason', context);
+  const reason = UNREADABLE_REASON_VALUES.find((candidate) => candidate === value);
+  if (reason === undefined) {
+    throw new BoundaryError(`${context}.reason: unrecognized reason "${value}"`);
+  }
+  return reason;
 }
 
 /**

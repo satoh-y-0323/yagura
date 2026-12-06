@@ -15,10 +15,13 @@ import {
   narrowPlanChanged,
   narrowPlanInfo,
   narrowPlanList,
+  narrowRoleDetail,
   narrowRoleList,
   type PlanChanged,
   type PlanInfo,
   type PlanSummary,
+  type PromptCarry,
+  type RoleDetail,
   type RoleEntry,
   type RoleTable,
   type TaskAssignment,
@@ -134,18 +137,45 @@ export async function invokeListRoles(): Promise<RoleTable> {
 
 /**
  * Replaces the whole role-to-assignment table and its default role; `null`
- * clears the default.
+ * clears the default. `carryPrompts` names the prompt files that follow a
+ * renamed row; the key is left out of the call when there are none.
  *
  * @returns the table as the daemon stored it.
  * @throws when the core rejects the table or the reply fails validation.
  */
 export async function invokeSaveRoles(
   roles: RoleEntry[],
-  defaultRole: string | null
+  defaultRole: string | null,
+  carryPrompts: readonly PromptCarry[]
 ): Promise<RoleTable> {
-  return narrowRoleList(
-    await invokeDaemonCommand('save_roles', { roles, default_role: defaultRole })
-  );
+  const args =
+    carryPrompts.length === 0
+      ? { roles, default_role: defaultRole }
+      : {
+          roles,
+          default_role: defaultRole,
+          carry_prompts: carryPrompts.map(({ from, to }) => ({ from, to })),
+        };
+  return narrowRoleList(await invokeDaemonCommand('save_roles', args));
+}
+
+/**
+ * Reads one role's row together with its prompt, for the user to edit.
+ *
+ * @throws when the core rejects the request or the reply fails validation.
+ */
+export async function invokeGetRole(name: string): Promise<RoleDetail> {
+  return narrowRoleDetail(await invokeDaemonCommand('get_role', { name }));
+}
+
+/**
+ * Writes one role's prompt file; a `null` text deletes it.
+ *
+ * @returns the role's row and its prompt as stored afterwards.
+ * @throws when the core rejects the request or the reply fails validation.
+ */
+export async function invokeSaveRolePrompt(name: string, text: string | null): Promise<RoleDetail> {
+  return narrowRoleDetail(await invokeDaemonCommand('save_role_prompt', { name, text }));
 }
 
 /**

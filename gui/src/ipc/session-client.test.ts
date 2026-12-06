@@ -453,6 +453,7 @@ describe('invokeListProfiles', () => {
     available: true,
     unavailable_reason: null,
     command: ['codex'],
+    takes_role: true,
   };
 
   it('invokes list_profiles with no arguments', async () => {
@@ -485,6 +486,7 @@ describe('invokeListProfiles', () => {
         effort: null,
         enabled: true,
         limits: [],
+        takesRole: true,
       },
     ]);
   });
@@ -629,6 +631,47 @@ describe('invokeListProfiles', () => {
       ['a number', 0],
     ])('rejects with BoundaryError when enabled is %s', async (_label, enabled) => {
       invokeMock.mockResolvedValueOnce({ profiles: [{ ...RAW_PROFILE, enabled }], warnings: [] });
+
+      await expect(invokeListProfiles()).rejects.toThrow(BoundaryError);
+    });
+  });
+
+  /**
+   * `takes_role` says whether a window of the profile is given a way to read
+   * its role. A reply that predates the field cannot promise it, so a missing
+   * key reads as false; any present non-boolean is a contract violation.
+   */
+  describe('takes_role', () => {
+    it.each([true, false])('carries an explicit takes_role: %s through', async (takesRole) => {
+      invokeMock.mockResolvedValueOnce({
+        profiles: [{ ...RAW_PROFILE, takes_role: takesRole }],
+        warnings: [],
+      });
+
+      const result = await invokeListProfiles();
+
+      expect(result.profiles[0]?.takesRole).toBe(takesRole);
+    });
+
+    it('reads a missing takes_role key as false', async () => {
+      const withoutKey: Record<string, unknown> = { ...RAW_PROFILE };
+      delete withoutKey['takes_role'];
+      invokeMock.mockResolvedValueOnce({ profiles: [withoutKey], warnings: [] });
+
+      const result = await invokeListProfiles();
+
+      expect(result.profiles[0]?.takesRole).toBe(false);
+    });
+
+    it.each([
+      ['a string', 'true'],
+      ['a number', 1],
+      ['null', null],
+    ])('rejects with BoundaryError when takes_role is %s', async (_label, takesRole) => {
+      invokeMock.mockResolvedValueOnce({
+        profiles: [{ ...RAW_PROFILE, takes_role: takesRole }],
+        warnings: [],
+      });
 
       await expect(invokeListProfiles()).rejects.toThrow(BoundaryError);
     });
@@ -1132,5 +1175,59 @@ describe('subscribeSession', () => {
     expect(onExitA).toHaveBeenCalledTimes(1);
     expect(onExitB).toHaveBeenCalledTimes(0);
     expect(app.onBoundaryError).toHaveBeenCalledTimes(0);
+  });
+});
+
+/**
+ * The optional `role` field of `invokeOpenWindow`'s request follows the same
+ * "omitted, not null, when absent or empty" rule as the other optional fields.
+ */
+describe('invokeOpenWindow: role field', () => {
+  const WINDOW_ID = 'w1-k3f9xa';
+
+  it('sends role as part of the open_window call when provided, alone', async () => {
+    invokeMock.mockResolvedValueOnce({ window_id: WINDOW_ID, detection_warning: null });
+
+    await invokeOpenWindow({ command: [], role: 'implementer' });
+
+    expect(invokeMock).toHaveBeenCalledWith('open_window', {
+      command: [],
+      cwd: undefined,
+      role: 'implementer',
+    });
+  });
+
+  it('sends role beside the profile and launch options that win over the role row', async () => {
+    invokeMock.mockResolvedValueOnce({ window_id: WINDOW_ID, detection_warning: null });
+
+    await invokeOpenWindow({
+      command: [],
+      cwd: 'C:\\work',
+      profile: 'codex-cli',
+      role: 'implementer',
+      model: 'strong',
+      effort: 'high',
+    });
+
+    expect(invokeMock).toHaveBeenCalledWith('open_window', {
+      command: [],
+      cwd: 'C:\\work',
+      profile: 'codex-cli',
+      role: 'implementer',
+      model: 'strong',
+      effort: 'high',
+    });
+  });
+
+  it.each([
+    ['empty', ''],
+    ['absent', undefined],
+  ])('leaves role out of the call entirely when it is %s', async (_label, role) => {
+    invokeMock.mockResolvedValueOnce({ window_id: WINDOW_ID, detection_warning: null });
+
+    await invokeOpenWindow({ command: ['claude'], role });
+
+    const [, args] = invokeMock.mock.calls[0] as [string, Record<string, unknown>];
+    expect(Object.prototype.hasOwnProperty.call(args, 'role')).toBe(false);
   });
 });

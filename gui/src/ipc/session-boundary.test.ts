@@ -1036,6 +1036,27 @@ describe('narrowRestoreCandidateList', () => {
     });
   });
 
+  it('keeps the role a window was opened with, so a restore can open it again with that role', () => {
+    const [entry] = narrowRestoreCandidateList([
+      candidate({ profile: 'codex-cli', role: 'tester' }),
+    ]);
+    expect(entry?.role).toBe('tester');
+  });
+
+  it.each([
+    ['missing', undefined],
+    ['null', null],
+    ['not text', 7],
+  ])('reads a role that is %s as none, without dropping the row', (_label, role) => {
+    const raw = candidate({ profile: 'codex-cli' });
+    if (role !== undefined) {
+      raw['role'] = role;
+    }
+    const entries = narrowRestoreCandidateList([raw]);
+    expect(entries).toHaveLength(1);
+    expect(entries[0]?.role).toBeNull();
+  });
+
   it('exports MAX_DISPLAY_FIELD_CHARS as 4096', () => {
     expect(MAX_DISPLAY_FIELD_CHARS).toBe(4096);
   });

@@ -318,6 +318,7 @@ export type RestoreLaunch =
       name: string;
       model: string | null;
       effort: string | null;
+      role: string | null;
       onNameTaken: OnNameTaken;
     }
   | {
@@ -343,6 +344,7 @@ export function restoreLaunchOf(candidate: RestoreEntry): RestoreLaunch {
       name: candidate.name,
       model: candidate.model,
       effort: candidate.effort,
+      role: candidate.role,
       onNameTaken: RESTORE_ON_NAME_TAKEN,
     };
   }

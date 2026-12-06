@@ -10,11 +10,17 @@
    * It holds no state of its own; a choice is reported through the callback.
    */
   import type { UiText } from '../display/ui-text';
-  import { profileChoices, unavailableText } from '../profile/launch-profile-choices';
+  import {
+    customRoleBlock,
+    profileChoices,
+    profileRoleBlock,
+    unavailableText,
+  } from '../profile/launch-profile-choices';
   import { forms } from '../ui-messages';
   import type { ProfileOption } from './add-window-dialog-types';
   import Icon from './Icon.svelte';
   import { keepFocus } from './focus-keeper';
+  import { tooltip } from './tooltip';
 
   keepFocus();
 
@@ -26,6 +32,8 @@
   export let onProfileChange: (value: string) => void;
   /** The label of the trailing Custom row. */
   export let customLabel: UiText;
+  /** Whether a role is chosen, which leaves out the profiles and the Custom row that cannot take one. */
+  export let roleChosen: boolean = false;
 
   instanceCount += 1;
   const groupName = `profile-choice-${String(instanceCount)}`;
@@ -49,39 +57,55 @@
       )}
       {@const isChosen = choice.id === profileValue}
       {@const whyId = `${groupName}-why-${index}`}
+      {@const block = roleChosen ? profileRoleBlock(profileOptions, choice.id) : null}
+      {@const blocked = !choice.available || block !== null}
       <label
         class="profile-choice"
         class:is-selected={choice.id === profileValue}
-        class:is-unavailable={!choice.available}
+        class:is-unavailable={blocked}
+        use:tooltip={block === null ? undefined : { text: block.why }}
       >
         <input
           type="radio"
           name={groupName}
           value={choice.id}
           checked={isChosen}
-          disabled={!choice.available && !isChosen}
-          aria-disabled={!choice.available && isChosen ? 'true' : undefined}
-          aria-describedby={why === null ? undefined : whyId}
+          disabled={blocked && !isChosen}
+          aria-disabled={blocked && isChosen ? 'true' : undefined}
+          aria-describedby={why === null && block === null ? undefined : whyId}
           on:change={() => onProfileChange(choice.id)}
         />
         <span class="profile-choice__name">{choice.displayName}</span>
-        {#if why !== null}
+        {#if why !== null || block !== null}
           <span id={whyId} class="profile-choice__why">
             <Icon name="triangle-exclamation-point" size="sm" />
-            {why}
+            {block?.short ?? why}
           </span>
         {/if}
       </label>
     {/each}
-    <label class="profile-choice profile-choice--custom" class:is-selected={profileValue === ''}>
+    <label
+      class="profile-choice profile-choice--custom"
+      class:is-selected={profileValue === ''}
+      class:is-unavailable={roleChosen}
+    >
       <input
         type="radio"
         name={groupName}
         value=""
         checked={profileValue === ''}
+        disabled={roleChosen && profileValue !== ''}
+        aria-disabled={roleChosen && profileValue === '' ? 'true' : undefined}
+        aria-describedby={roleChosen ? `${groupName}-custom-why` : undefined}
         on:change={() => onProfileChange('')}
       />
       <span class="profile-choice__name">{customLabel}</span>
+      {#if roleChosen}
+        <span id={`${groupName}-custom-why`} class="profile-choice__why">
+          <Icon name="triangle-exclamation-point" size="sm" />
+          {customRoleBlock()}
+        </span>
+      {/if}
     </label>
   </div>
 </fieldset>

@@ -53,6 +53,7 @@ function profileEntry(overrides: Partial<ProfileEntry> = {}): ProfileEntry {
     effort: null,
     enabled: true,
     limits: [],
+    takesRole: true,
     ...overrides,
   };
 }
