@@ -68,7 +68,8 @@ def render_profile(path, door, text):
 
 
 def read_input():
-    raw = sys.stdin.read()
+    # A hook's input is UTF-8 JSON whatever the console's code page is.
+    raw = sys.stdin.buffer.read().decode("utf-8", errors="replace")
     try:
         return json.loads(raw)
     except json.JSONDecodeError:
