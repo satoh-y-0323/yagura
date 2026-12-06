@@ -294,6 +294,8 @@ pub struct RoleDetailReply {
     pub role: yagura_protocol::RoleEntry,
     /// The state of the role's prompt file.
     pub prompt: yagura_protocol::RolePromptDetail,
+    /// True when the save set aside a prompt the sender had not seen.
+    pub moved_aside: bool,
 }
 
 /// The reply of [`list_model_choices`]: the daemon accepted the request, and
@@ -1444,8 +1446,9 @@ pub async fn get_role(
 /// Writes (`text` present) or deletes (`text` absent) one role's prompt file
 /// and returns the role as it stands afterwards.
 ///
-/// The text is passed through unvalidated: the daemon is the authority on
-/// what a prompt may hold.
+/// `seen_text` is the prompt the WebView last saw (absent when it saw none).
+/// The text and `seen_text` are passed through unvalidated: the daemon is the
+/// authority on what a prompt may hold.
 ///
 /// # Errors
 /// Returns a [`CommandFailure`] when the daemon cannot be reached or
@@ -1455,9 +1458,10 @@ pub async fn save_role_prompt(
     app: AppHandle,
     name: String,
     text: Option<String>,
+    seen_text: Option<String>,
     pool: State<'_, Arc<ConnectionPool>>,
 ) -> Result<RoleDetailReply, CommandFailure> {
-    pool.save_role_prompt(&app, name, text)
+    pool.save_role_prompt(&app, name, text, seen_text)
         .await
         .map_err(CommandFailure::from)
 }

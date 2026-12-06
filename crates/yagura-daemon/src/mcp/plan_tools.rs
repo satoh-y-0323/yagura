@@ -251,7 +251,7 @@ pub async fn get_role<T: DaemonTransport>(
         .await
         .map_err(map_transport_error)?;
     match response {
-        DaemonMessage::RoleDetail { role, prompt } => {
+        DaemonMessage::RoleDetail { role, prompt, .. } => {
             let prompt = match prompt {
                 RolePromptDetail::Absent => Value::Null,
                 RolePromptDetail::Present { text } => Value::String(text),

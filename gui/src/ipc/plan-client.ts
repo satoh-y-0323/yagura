@@ -169,13 +169,20 @@ export async function invokeGetRole(name: string): Promise<RoleDetail> {
 }
 
 /**
- * Writes one role's prompt file; a `null` text deletes it.
+ * Writes one role's prompt file; a `null` text deletes it. `seen` is the text the sender
+ * last saw there (`null` when it saw none).
  *
  * @returns the role's row and its prompt as stored afterwards.
  * @throws when the core rejects the request or the reply fails validation.
  */
-export async function invokeSaveRolePrompt(name: string, text: string | null): Promise<RoleDetail> {
-  return narrowRoleDetail(await invokeDaemonCommand('save_role_prompt', { name, text }));
+export async function invokeSaveRolePrompt(
+  name: string,
+  text: string | null,
+  seen: string | null
+): Promise<RoleDetail> {
+  return narrowRoleDetail(
+    await invokeDaemonCommand('save_role_prompt', { name, text, seen_text: seen })
+  );
 }
 
 /**

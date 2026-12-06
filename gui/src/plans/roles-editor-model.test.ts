@@ -595,7 +595,7 @@ describe('rolePromptWrites: the prompts a save writes after the table', () => {
   it('writes the typed text of a row whose text changed, under the name the row has now', () => {
     const row = typed(draftRow('b', { loadedName: 'a' }), 'new text', 'old text');
 
-    expect(rolePromptWrites([row])).toEqual([{ name: 'b', text: 'new text' }]);
+    expect(rolePromptWrites([row])).toEqual([{ name: 'b', text: 'new text', seen: 'old text' }]);
   });
 
   it('writes only the rows that changed, in row order', () => {
@@ -606,15 +606,15 @@ describe('rolePromptWrites: the prompts a save writes after the table', () => {
     ];
 
     expect(rolePromptWrites(rows)).toEqual([
-      { name: 'a', text: 'first' },
-      { name: 'c', text: 'third' },
+      { name: 'a', text: 'first', seen: null },
+      { name: 'c', text: 'third', seen: null },
     ]);
   });
 
   it('deletes the prompt of a row whose field was emptied, by writing null', () => {
     const row = typed(draftRow('a'), '', 'was here');
 
-    expect(rolePromptWrites([row])).toEqual([{ name: 'a', text: null }]);
+    expect(rolePromptWrites([row])).toEqual([{ name: 'a', text: null, seen: 'was here' }]);
   });
 
   it('writes nothing for a field typed into and then taken back to what it was', () => {
@@ -623,21 +623,25 @@ describe('rolePromptWrites: the prompts a save writes after the table', () => {
         typed(draftRow('a'), 'edited', 'orig'),
         typed(draftRow('b'), 'orig', 'orig'),
       ])
-    ).toEqual([{ name: 'a', text: 'edited' }]);
+    ).toEqual([{ name: 'a', text: 'edited', seen: 'orig' }]);
   });
 
   it('leaves an unreadable file alone until something is written over it', () => {
     const untouched = draftRow('a', { prompt: { base: '', text: '', unreadable: 'too_large' } });
     const replaced = draftRow('b', { prompt: { base: '', text: 'fresh', unreadable: 'not_utf8' } });
 
-    expect(rolePromptWrites([untouched, replaced])).toEqual([{ name: 'b', text: 'fresh' }]);
+    expect(rolePromptWrites([untouched, replaced])).toEqual([
+      { name: 'b', text: 'fresh', seen: null },
+    ]);
   });
 
   it('writes the text of a row added in this draft under its name, and nothing for one left empty', () => {
     const filled = typed(draftRow('fresh', { loadedName: null }), 'hello', '');
     const empty = draftRow('blank', { loadedName: null, prompt: openedOn('') });
 
-    expect(rolePromptWrites([filled, empty])).toEqual([{ name: 'fresh', text: 'hello' }]);
+    expect(rolePromptWrites([filled, empty])).toEqual([
+      { name: 'fresh', text: 'hello', seen: null },
+    ]);
   });
 
   it('never writes under the old name of a renamed row, and a deleted row is not asked about at all', () => {
@@ -694,9 +698,11 @@ describe('saveRoleTable: the table first, then the prompts that changed', () => 
 
     expect(log).toEqual(['save_roles', 'save_role_prompt b', 'save_role_prompt c']);
     expect(port.saveRoles).toHaveBeenCalledWith(TABLE, 'c', [{ from: 'a', to: 'b' }]);
+    // Each write carries the text its field was opened on (a renamed row's
+    // was read under its old name); a field opened on nothing carries null.
     expect(port.saveRolePrompt.mock.calls).toEqual([
-      ['b', 'new b'],
-      ['c', 'new c'],
+      ['b', 'new b', 'old b'],
+      ['c', 'new c', null],
     ]);
   });
 
@@ -847,7 +853,9 @@ describe('rowsAfterRoleSave: the draft that is left once save_roles succeeded (D
     expect(failed?.loadedName).toBe('b');
     expect(failed?.prompt).toEqual({ base: 'old b', text: 'new b', unreadable: null });
     expect(byName(after, 'c')?.prompt).toEqual({ base: 'new c', text: 'new c', unreadable: null });
-    expect(rolePromptWrites(keyedValues(after))).toEqual([{ name: 'b', text: 'new b' }]);
+    expect(rolePromptWrites(keyedValues(after))).toEqual([
+      { name: 'b', text: 'new b', seen: 'old b' },
+    ]);
     expect(rolePromptCarries(keyedValues(after))).toEqual([]);
   });
 
@@ -876,8 +884,8 @@ describe('rowsAfterRoleSave: the draft that is left once save_roles succeeded (D
       unreadable: null,
     });
     expect(rolePromptWrites(keyedValues(after))).toEqual([
-      { name: 'b', text: 'new b, then more' },
-      { name: 'd', text: 'd text, edited' },
+      { name: 'b', text: 'new b, then more', seen: 'new b' },
+      { name: 'd', text: 'd text, edited', seen: 'd text' },
     ]);
     expect(byName(after, 'c')).toMatchObject({ profile: 'claude-code', effort: 'high' });
   });

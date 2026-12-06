@@ -792,6 +792,7 @@ async fn plan_and_role_requests_hand_back_what_the_daemon_answered() {
 "
             .to_owned(),
         },
+        moved_aside: false,
     };
     let (read, sent) = tokio::join!(
         client.get_role(Some("dev".to_owned())),
@@ -828,7 +829,11 @@ async fn plan_and_role_requests_hand_back_what_the_daemon_answered() {
     assert_eq!(sent, ClientMessage::GetRole { name: None });
 
     let (written, sent) = tokio::join!(
-        client.save_role_prompt("dev".to_owned(), Some("Done when it builds.".to_owned())),
+        client.save_role_prompt(
+            "dev".to_owned(),
+            Some("Done when it builds.".to_owned()),
+            Some("Done when it compiles.".to_owned())
+        ),
         answer(
             &generation,
             &mut peer,
@@ -841,12 +846,13 @@ async fn plan_and_role_requests_hand_back_what_the_daemon_answered() {
         ClientMessage::SaveRolePrompt {
             name: "dev".to_owned(),
             text: Some("Done when it builds.".to_owned()),
+            seen_text: Some("Done when it compiles.".to_owned()),
         }
     );
     assert!(written.is_ok(), "got {written:?}");
 
     let (_, sent) = tokio::join!(
-        client.save_role_prompt("dev".to_owned(), None),
+        client.save_role_prompt("dev".to_owned(), None, None),
         answer(
             &generation,
             &mut peer,
@@ -859,6 +865,7 @@ async fn plan_and_role_requests_hand_back_what_the_daemon_answered() {
         ClientMessage::SaveRolePrompt {
             name: "dev".to_owned(),
             text: None,
+            seen_text: None,
         }
     );
 }

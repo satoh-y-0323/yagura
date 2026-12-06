@@ -393,6 +393,7 @@ fn client_message_save_role_prompt_round_trips_with_and_without_text() {
     let write = ClientMessage::SaveRolePrompt {
         name: "tester".to_string(),
         text: Some("Run the gates.\nReport the numbers.".to_string()),
+        seen_text: Some("Run the gates.".to_string()),
     };
     assert_eq!(
         as_json(&write),
@@ -400,6 +401,7 @@ fn client_message_save_role_prompt_round_trips_with_and_without_text() {
             "type": "save_role_prompt",
             "name": "tester",
             "text": "Run the gates.\nReport the numbers.",
+            "seen_text": "Run the gates.",
         })
     );
     assert_eq!(
@@ -411,7 +413,13 @@ fn client_message_save_role_prompt_round_trips_with_and_without_text() {
     let remove = ClientMessage::SaveRolePrompt {
         name: "tester".to_string(),
         text: None,
+        seen_text: None,
     };
+    assert_eq!(
+        as_json(&remove),
+        json!({ "type": "save_role_prompt", "name": "tester", "text": null }),
+        "a None seen_text is left out of the frame"
+    );
     assert_eq!(
         decode_client_message(&encode_client_message(&remove))
             .expect("save_role_prompt without text must round trip"),
@@ -421,6 +429,14 @@ fn client_message_save_role_prompt_round_trips_with_and_without_text() {
     assert_eq!(
         decode_client_message(br#"{"type":"save_role_prompt","name":"tester","text":null}"#)
             .expect("an explicit null text must decode"),
+        remove,
+        "an omitted seen_text must decode to None: nothing was read"
+    );
+    assert_eq!(
+        decode_client_message(
+            br#"{"type":"save_role_prompt","name":"tester","text":null,"seen_text":null}"#
+        )
+        .expect("an explicit null seen_text must decode"),
         remove
     );
 }
@@ -627,6 +643,48 @@ fn role_detail_carries_each_prompt_state_in_its_wire_shape() {
 }
 
 #[test]
+fn role_detail_moved_aside_is_left_out_when_false_and_read_back_when_true() {
+    let plain = role_detail_frame(json!({ "state": "absent" }));
+    let decoded = decode_daemon_message(plain.to_string().as_bytes())
+        .expect("a role_detail without moved_aside must decode");
+    assert!(
+        matches!(
+            decoded,
+            DaemonMessage::RoleDetail {
+                moved_aside: false,
+                ..
+            }
+        ),
+        "an omitted moved_aside must decode to false, got {decoded:?}"
+    );
+    assert_eq!(
+        as_json(&decoded),
+        plain,
+        "a false moved_aside must not be written"
+    );
+
+    let mut moved = role_detail_frame(json!({ "state": "absent" }));
+    moved["moved_aside"] = json!(true);
+    let decoded = decode_daemon_message(moved.to_string().as_bytes())
+        .expect("a role_detail with moved_aside must decode");
+    assert!(
+        matches!(
+            decoded,
+            DaemonMessage::RoleDetail {
+                moved_aside: true,
+                ..
+            }
+        ),
+        "moved_aside: true must decode to true, got {decoded:?}"
+    );
+    assert_eq!(as_json(&decoded), moved);
+    assert_eq!(
+        decode_daemon_message(&encode_daemon_message(&decoded)).expect("must round trip"),
+        decoded
+    );
+}
+
+#[test]
 fn an_unreadable_prompt_names_one_of_exactly_five_reasons() {
     for reason in ["io", "too_large", "not_utf8", "empty", "forbidden_char"] {
         let frame = role_detail_frame(json!({ "state": "unreadable", "reason": reason }));
@@ -677,6 +735,13 @@ fn a_role_list_row_is_the_four_role_keys_and_the_prompt_state_side_by_side() {
                 "model": null,
                 "effort": null,
                 "prompt": { "state": "unreadable", "reason": "not_utf8" },
+            },
+            {
+                "name": "moved",
+                "profile": "claude-code",
+                "model": null,
+                "effort": null,
+                "prompt": { "state": "waiting" },
             },
         ],
     });

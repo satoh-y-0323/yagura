@@ -1076,9 +1076,14 @@ impl IpcClient {
         &self,
         name: String,
         text: Option<String>,
+        seen_text: Option<String>,
     ) -> Result<RoleDetailReply, IpcError> {
-        self.request_role_detail(&ClientMessage::SaveRolePrompt { name, text })
-            .await
+        self.request_role_detail(&ClientMessage::SaveRolePrompt {
+            name,
+            text,
+            seen_text,
+        })
+        .await
     }
 
     /// Asks for the models `profile`'s `model` launch option can take. The

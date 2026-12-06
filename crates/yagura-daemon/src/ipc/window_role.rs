@@ -203,6 +203,7 @@ impl IpcServer {
             Ok(Some(ResolvedRole { row, prompt })) => outbound.reply(&DaemonMessage::RoleDetail {
                 role: plan::wire_role(&row),
                 prompt: prompt.into_detail(),
+                moved_aside: false,
             }),
             Ok(None) => outbound.reply(&no_such_role_msg(None)),
             Err(err) => outbound.reply(&resolve_error_msg(err)),

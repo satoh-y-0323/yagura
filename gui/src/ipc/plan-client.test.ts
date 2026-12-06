@@ -526,26 +526,43 @@ describe('invokeSaveRolePrompt', () => {
   it('calls save_role_prompt with the role name and the text to write', async () => {
     invokeMock.mockResolvedValueOnce(roleDetailWire({ state: 'present', text: 'New text' }));
 
-    await invokeSaveRolePrompt('tester', 'New text');
+    await invokeSaveRolePrompt('tester', 'New text', 'Old text');
 
     expect(invokeMock).toHaveBeenCalledWith('save_role_prompt', {
       name: 'tester',
       text: 'New text',
+      seen_text: 'Old text',
     });
   });
 
   it('sends a null text, which deletes the prompt file', async () => {
     invokeMock.mockResolvedValueOnce(roleDetailWire({ state: 'absent' }));
 
-    await invokeSaveRolePrompt('tester', null);
+    await invokeSaveRolePrompt('tester', null, 'Old text');
 
-    expect(invokeMock).toHaveBeenCalledWith('save_role_prompt', { name: 'tester', text: null });
+    expect(invokeMock).toHaveBeenCalledWith('save_role_prompt', {
+      name: 'tester',
+      text: null,
+      seen_text: 'Old text',
+    });
+  });
+
+  it('sends a null seen_text when the field was opened on no text', async () => {
+    invokeMock.mockResolvedValueOnce(roleDetailWire({ state: 'present', text: 'New text' }));
+
+    await invokeSaveRolePrompt('tester', 'New text', null);
+
+    expect(invokeMock).toHaveBeenCalledWith('save_role_prompt', {
+      name: 'tester',
+      text: 'New text',
+      seen_text: null,
+    });
   });
 
   it('narrows the reply into the role row and the prompt as it stands afterwards', async () => {
     invokeMock.mockResolvedValueOnce(roleDetailWire({ state: 'present', text: 'New text' }));
 
-    const detail = await invokeSaveRolePrompt('tester', 'New text');
+    const detail = await invokeSaveRolePrompt('tester', 'New text', null);
 
     expect(detail.prompt).toEqual({ state: 'present', text: 'New text' });
   });
@@ -553,6 +570,6 @@ describe('invokeSaveRolePrompt', () => {
   it('rejects with BoundaryError when the reply fails validation', async () => {
     invokeMock.mockResolvedValueOnce({ role: 7, prompt: { state: 'absent' } });
 
-    await expect(invokeSaveRolePrompt('tester', null)).rejects.toThrow(BoundaryError);
+    await expect(invokeSaveRolePrompt('tester', null, null)).rejects.toThrow(BoundaryError);
   });
 });

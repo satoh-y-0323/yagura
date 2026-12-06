@@ -377,8 +377,8 @@ answer_table! {
             roles,
             default_role,
         }),
-        RoleDetail { role, prompt } => RoleDetail:
-            Reply::RoleDetail(RoleDetailReply { role, prompt }),
+        RoleDetail { role, prompt, moved_aside } => RoleDetail:
+            Reply::RoleDetail(RoleDetailReply { role, prompt, moved_aside }),
         TaskWindowOpened { plan_id, task_id, window_id, assignment, .. } => TaskWindowOpened:
             Reply::TaskWindowOpened(TaskWindowOpenedReply {
                 plan_id,

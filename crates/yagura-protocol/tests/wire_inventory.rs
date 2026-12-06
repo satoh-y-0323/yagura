@@ -776,7 +776,11 @@ fn client_message_corpus() -> Vec<ClientMessage> {
             carry_prompts,
         }),
         wire_sample!(ClientMessage::GetRole { name }),
-        wire_sample!(ClientMessage::SaveRolePrompt { name, text }),
+        wire_sample!(ClientMessage::SaveRolePrompt {
+            name,
+            text,
+            seen_text,
+        }),
         wire_sample!(ClientMessage::SetTaskAssignment {
             plan_id,
             task_id,
@@ -1038,7 +1042,11 @@ fn daemon_message_corpus() -> Vec<DaemonMessage> {
             roles,
             default_role,
         }),
-        wire_sample!(DaemonMessage::RoleDetail { role, prompt }),
+        wire_sample!(DaemonMessage::RoleDetail {
+            role,
+            prompt,
+            moved_aside,
+        }),
         wire_sample!(DaemonMessage::TaskWindowOpened {
             plan_id,
             task_id,
@@ -1845,6 +1853,7 @@ fn role_prompt_summary_wire_variants() -> BTreeSet<String> {
         RolePromptSummary::Unreadable {
             reason: RolePromptUnreadableReason::Io,
         },
+        RolePromptSummary::Waiting,
     ]
     .into_iter()
     .map(|summary| {
@@ -1852,6 +1861,7 @@ fn role_prompt_summary_wire_variants() -> BTreeSet<String> {
             RolePromptSummary::Absent => "absent",
             RolePromptSummary::Present { .. } => "present",
             RolePromptSummary::Unreadable { .. } => "unreadable",
+            RolePromptSummary::Waiting => "waiting",
         };
         serde_state_spelling(&summary, hand)
     })

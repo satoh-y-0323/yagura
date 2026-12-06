@@ -211,6 +211,8 @@ export function rolePromptCarries(rows: readonly RoleDraftRow[]): PromptCarry[] 
 export interface RolePromptWrite {
   name: string;
   text: string | null;
+  /** The text the field was opened on, `null` when that was empty. */
+  seen: string | null;
 }
 
 /**
@@ -223,7 +225,11 @@ export function rolePromptWrites(rows: readonly RoleDraftRow[]): RolePromptWrite
   const writes: RolePromptWrite[] = [];
   for (const row of rows) {
     if (row.prompt !== null && row.prompt.text !== row.prompt.base) {
-      writes.push({ name: row.name, text: row.prompt.text === '' ? null : row.prompt.text });
+      writes.push({
+        name: row.name,
+        text: row.prompt.text === '' ? null : row.prompt.text,
+        seen: row.prompt.base === '' ? null : row.prompt.base,
+      });
     }
   }
   return writes;
@@ -236,7 +242,7 @@ export interface RoleSavePorts {
     defaultRole: string | null,
     carries: PromptCarry[]
   ) => Promise<RoleTable>;
-  saveRolePrompt: (name: string, text: string | null) => Promise<RoleDetail>;
+  saveRolePrompt: (name: string, text: string | null, seen: string | null) => Promise<RoleDetail>;
 }
 
 /** What a save of the role table came to. */
@@ -277,7 +283,8 @@ export async function saveRoleTable(
   const written = new Map<string, RolePromptSummary>();
   for (const write of rolePromptWrites(input.rows)) {
     try {
-      written.set(write.name, summaryOfDetail(await ports.saveRolePrompt(write.name, write.text)));
+      const detail = await ports.saveRolePrompt(write.name, write.text, write.seen);
+      written.set(write.name, summaryOfDetail(detail));
     } catch (error) {
       failures.push({ name: write.name, error });
     }

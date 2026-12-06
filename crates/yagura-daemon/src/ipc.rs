@@ -2278,15 +2278,22 @@ impl IpcServer {
                 self.handle_get_role(outbound, state.origin(), name).await;
                 FrameOutcome::Continue
             }
-            Ok(ClientMessage::SaveRolePrompt { name, text }) => {
+            Ok(ClientMessage::SaveRolePrompt {
+                name,
+                text,
+                seen_text,
+            }) => {
                 plan::handle_save_role_prompt(
                     &self.config,
                     &self.role_and_profile_reads,
                     &self.role_files_write,
                     outbound,
                     state,
-                    name,
-                    text,
+                    plan::RolePromptWrite {
+                        name,
+                        text,
+                        seen_text,
+                    },
                 )
                 .await;
                 FrameOutcome::Continue

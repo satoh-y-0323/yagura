@@ -326,6 +326,7 @@
       },
       "save_role_prompt": {
         "name": "string",
+        "seen_text": "string",
         "text": "string",
         "type": "string"
       },
@@ -1289,6 +1290,7 @@
         ]
       },
       "role_detail": {
+        "moved_aside": "boolean",
         "prompt": {
           "state": "string",
           "text": "string"
@@ -1633,7 +1635,8 @@
     "RolePromptSummary": [
       "absent",
       "present",
-      "unreadable"
+      "unreadable",
+      "waiting"
     ],
     "RolePromptUnreadableReason": [
       "empty",

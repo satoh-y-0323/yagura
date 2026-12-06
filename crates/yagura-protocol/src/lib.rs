@@ -296,7 +296,11 @@
 //! when the profile declares a way to hand its CLI yagura's MCP bridge on this
 //! host, and an open request that names a role together with a profile whose
 //! `takes_role` is false is refused with `invalid_argument` and
-//! `rejected_argument` `role` before any approval is asked.
+//! `rejected_argument` `role` before any approval is asked. `save_role_prompt`
+//! takes `seen_text`, the prompt the sender last saw (omitted when it saw
+//! none), `role_detail` carries `moved_aside` (omitted when false), and a
+//! [`RolePromptSummary`] gains `waiting` for a prompt file that has not been
+//! read yet.
 //! [`ProfileUnavailableKind`] gains `invalid_detection`, and the three requests
 //! that open a window from a profile (`open_window_from_profile`,
 //! `open_task_window` and `send_handoff`) refuse a profile `profile_list`
@@ -3566,6 +3570,11 @@ pub enum ClientMessage {
         /// frame with the key left out reads as a delete.
         #[serde(default)]
         text: Option<String>,
+        /// The prompt text the sender last saw for this role. `None` means it
+        /// saw no prompt. Omitted from the wire when `None`. Not capped by
+        /// the wire.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seen_text: Option<String>,
     },
     /// Sets the user's assignment override for one task; answered with
     /// [`DaemonMessage::PlanDetail`].
@@ -4355,6 +4364,10 @@ pub enum DaemonMessage {
         role: RoleEntry,
         /// The state of the role's prompt file, with its text when readable.
         prompt: RolePromptDetail,
+        /// True when the save set aside a prompt the sender had not seen.
+        /// Omitted from the wire when false.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        moved_aside: bool,
     },
     /// Response to [`ClientMessage::OpenTaskWindow`].
     TaskWindowOpened {
@@ -5500,6 +5513,8 @@ pub enum RolePromptSummary {
         /// Why.
         reason: RolePromptUnreadableReason,
     },
+    /// The prompt file has not been read yet.
+    Waiting,
 }
 
 /// One row of [`DaemonMessage::RoleList`]: a [`RoleEntry`] and the state of

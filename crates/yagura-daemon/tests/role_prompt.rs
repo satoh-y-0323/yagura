@@ -171,6 +171,7 @@ async fn save_role_prompt(
         &ClientMessage::SaveRolePrompt {
             name: name.to_string(),
             text: text.map(str::to_string),
+            seen_text: None,
         },
     )
     .await
@@ -180,7 +181,7 @@ async fn save_role_prompt(
 /// carries them.
 fn expect_detail(msg: DaemonMessage) -> (Value, Value) {
     match msg {
-        DaemonMessage::RoleDetail { role, prompt } => (
+        DaemonMessage::RoleDetail { role, prompt, .. } => (
             serde_json::to_value(role).expect("a role row must serialize"),
             serde_json::to_value(prompt).expect("a prompt state must serialize"),
         ),

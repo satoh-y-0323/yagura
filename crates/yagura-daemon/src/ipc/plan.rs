@@ -1527,6 +1527,19 @@ fn bad_carry_msg() -> DaemonMessage {
     error_msg("invalid_argument", "the prompt carry is not valid")
 }
 
+/// The three fields of a `save_role_prompt` request.
+pub(super) struct RolePromptWrite {
+    pub name: String,
+    /// `None` deletes the prompt file.
+    pub text: Option<String>,
+    /// The prompt the sender last saw; `None` means it saw none.
+    #[expect(
+        dead_code,
+        reason = "the save rule that compares it lands in a later layer"
+    )]
+    pub seen_text: Option<String>,
+}
+
 /// What a `save_role_prompt` request came to.
 enum PromptSave {
     /// `roles.toml` cannot be read.
@@ -1553,9 +1566,9 @@ pub(super) async fn handle_save_role_prompt(
     write_lock: &tokio::sync::Mutex<()>,
     outbound: &Arc<Outbound>,
     state: &super::ConnectionState,
-    name: String,
-    text: Option<String>,
+    write: RolePromptWrite,
 ) {
+    let RolePromptWrite { name, text, .. } = write;
     if let Err(refusal) = control::require_approver(state.origin()) {
         outbound.reply(&approver_only_msg(refusal));
         return;
@@ -1599,6 +1612,7 @@ pub(super) async fn handle_save_role_prompt(
         Some(PromptSave::Saved(row, prompt)) => outbound.reply(&DaemonMessage::RoleDetail {
             role: wire_role(&row),
             prompt: prompt.into_detail(),
+            moved_aside: false,
         }),
         Some(PromptSave::Roles(err)) => {
             outbound.reply(&error_msg("invalid_state", &err.to_string()));

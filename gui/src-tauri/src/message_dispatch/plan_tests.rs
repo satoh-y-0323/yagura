@@ -150,6 +150,7 @@ fn reply_for_classifies_role_list_as_a_role_list_reply() {
         listed(RolePromptSummary::Unreadable {
             reason: RolePromptUnreadableReason::NotUtf8,
         }),
+        listed(RolePromptSummary::Waiting),
     ];
     let result = reply_for(DaemonMessage::RoleList {
         roles: roles.clone(),
@@ -175,6 +176,10 @@ fn reply_for_classifies_role_list_as_a_role_list_reply() {
             assert_eq!(
                 reply["roles"][2]["prompt"],
                 serde_json::json!({ "state": "unreadable", "reason": "not_utf8" })
+            );
+            assert_eq!(
+                reply["roles"][3]["prompt"],
+                serde_json::json!({ "state": "waiting" })
             );
         }
         other => panic!("expected a RoleList reply, got {other:?}"),
@@ -246,15 +251,36 @@ fn reply_for_classifies_role_detail_and_hands_each_prompt_state_to_the_webview()
         let result = reply_for(DaemonMessage::RoleDetail {
             role: sample_role_entry(),
             prompt,
+            moved_aside: false,
         });
         match result {
             Some((PendingKind::RoleDetail, Reply::RoleDetail(got))) => {
                 let reply = serde_json::to_value(got).expect("serialize");
                 assert_eq!(reply["role"]["name"], "review");
                 assert_eq!(reply["prompt"], wire);
+                assert_eq!(
+                    reply["moved_aside"], false,
+                    "a plain answer must carry no move"
+                );
             }
             other => panic!("expected a RoleDetail reply, got {other:?}"),
         }
+    }
+
+    let moved = reply_for(DaemonMessage::RoleDetail {
+        role: sample_role_entry(),
+        prompt: RolePromptDetail::Absent,
+        moved_aside: true,
+    });
+    match moved {
+        Some((PendingKind::RoleDetail, Reply::RoleDetail(got))) => {
+            let reply = serde_json::to_value(got).expect("serialize");
+            assert_eq!(
+                reply["moved_aside"], true,
+                "an answer that set a file aside must hand that to the GUI"
+            );
+        }
+        other => panic!("expected a RoleDetail reply, got {other:?}"),
     }
 }
 

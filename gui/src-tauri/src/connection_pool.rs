@@ -660,8 +660,12 @@ impl ConnectionPool {
         app: &impl GuiHost,
         name: String,
         text: Option<String>,
+        seen_text: Option<String>,
     ) -> Result<RoleDetailReply, IpcError> {
-        self.control(app).await?.save_role_prompt(name, text).await
+        self.control(app)
+            .await?
+            .save_role_prompt(name, text, seen_text)
+            .await
     }
 
     /// Asks for the models a profile's `model` launch option can take,
