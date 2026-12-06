@@ -128,8 +128,18 @@
   }
 
   function rowPrompt(id: string): RoleDraftPrompt | null {
-    return draftPrompt(id) ?? readPrompts.get(id) ?? null;
+    return prompts.get(id) ?? null;
   }
+
+  // Legacy reactivity tracks only what the statement itself names, so the
+  // template reads this map instead of calling rowPrompt.
+  function promptsByRow(
+    rows: readonly KeyedRow<RoleDraftRow>[],
+    read: ReadonlyMap<string, RoleDraftPrompt>
+  ): ReadonlyMap<string, RoleDraftPrompt | null> {
+    return new Map(rows.map((row) => [row.id, row.value.prompt ?? read.get(row.id) ?? null]));
+  }
+  $: prompts = promptsByRow(shown.rows, readPrompts);
 
   function withId(set: ReadonlySet<string>, id: string, present: boolean): ReadonlySet<string> {
     const next = new Set(set);
@@ -242,7 +252,7 @@
     <ul class="roles-editor__rows">
       {#each shown.rows as row (row.id)}
         {@const note = roleLaunchNote(profileOptions, row.value.profile)}
-        {@const prompt = rowPrompt(row.id)}
+        {@const prompt = prompts.get(row.id) ?? null}
         {@const mark = rolePromptRowMark(row.value, prompt, roles, knownProfiles)}
         {@const promptNote = rolePromptNote(knownProfiles, row.value.profile)}
         {@const fieldName = sanitizeForDisplay(row.value.name)}
