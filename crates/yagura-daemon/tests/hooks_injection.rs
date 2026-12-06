@@ -22,7 +22,7 @@ use common::{
 };
 use yagura_daemon::DaemonConfig;
 use yagura_daemon::profile::ProfileOs;
-use yagura_protocol::{ClientMessage, DaemonMessage};
+use yagura_protocol::DaemonMessage;
 use yagura_test_support::ipc::Connection;
 use yagura_test_support::paths::TempDir;
 
@@ -1008,7 +1008,7 @@ fn wake_config(profiles_dir: PathBuf, config_dir: &Path) -> DaemonConfig {
 async fn close(client: &mut Connection, window_id: &str) {
     send(
         client,
-        &ClientMessage::CloseWindow {
+        &yagura_protocol::ClientMessage::CloseWindow {
             window_id: window_id.to_string(),
             force: None,
         },
