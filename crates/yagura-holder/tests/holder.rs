@@ -222,7 +222,7 @@ async fn record_in(
 ) -> HolderRecord {
     let deadline = Instant::now() + yagura_test_support::HANG_GUARD;
     loop {
-        if let Ok(record) = read_holder_record(holders, window_id)
+        if let Ok(record) = read_holder_record(holders, window_id, yagura_os::open_regular_file)
             && satisfied(&record)
         {
             return record;
@@ -1019,8 +1019,12 @@ async fn the_holder_tells_on_stdout_when_it_is_ready_and_a_failed_one_does_not()
     );
 
     // Once the notice is out, the record is there and the endpoint answers.
-    let record = read_holder_record(&rig.holders_dir(), &rig.window_id)
-        .expect("the record is written before the notice");
+    let record = read_holder_record(
+        &rig.holders_dir(),
+        &rig.window_id,
+        yagura_os::open_regular_file,
+    )
+    .expect("the record is written before the notice");
     let (_peer, _) = Peer::welcomed(&record.endpoint).await;
     let rest = tokio::time::timeout(
         yagura_test_support::HANG_GUARD,

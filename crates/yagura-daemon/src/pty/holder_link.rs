@@ -1032,8 +1032,11 @@ fn end_unconnected_holder(holder: &HolderProcess, files: &HolderFiles<'_>) -> bo
     // Watched before anything can end it, so its end is not missed.
     let exit = holder.watch_exit();
     #[cfg(unix)]
-    if let Ok(record) = read_holder_record(files.holders_dir, files.window_id)
-        && sweeps_before_killing_holder(watcher_liveness(files.window_id, &record))
+    if let Ok(record) = read_holder_record(
+        files.holders_dir,
+        files.window_id,
+        yagura_os::open_regular_file,
+    ) && sweeps_before_killing_holder(watcher_liveness(files.window_id, &record))
     {
         // No scope is killed by name: the holder runs, and the scope bound to
         // its own, if made, ends as it is killed.
@@ -1142,7 +1145,7 @@ impl HolderAt<'_> {
                 return Err(PtyError::SpawnFailed);
             }
         }
-        let record = read_holder_record(self.holders_dir, self.window_id).map_err(|error| {
+        let record = read_holder_record(self.holders_dir, self.window_id, yagura_os::open_regular_file).map_err(|error| {
             tracing::warn!(window_id = self.window_id, %error, "cannot read the window holder's record");
             PtyError::SpawnFailed
         })?;

@@ -200,7 +200,12 @@ async fn open_tree_window(
     pid_file: &Path,
 ) -> (String, Vec<Watch>) {
     let window_id = daemon.open_profile_window(sandbox, profile).await;
-    let record = read_holder_record(&sandbox.holders_dir(), &window_id).unwrap_or_else(|error| {
+    let record = read_holder_record(
+        &sandbox.holders_dir(),
+        &window_id,
+        yagura_os::open_regular_file,
+    )
+    .unwrap_or_else(|error| {
         panic!(
             "the window's holder must keep its record in the instance's holders folder: \
              {error}; daemon log:\n{}",
@@ -390,7 +395,8 @@ async fn a_library_registry_that_goes_away_unclosed_ends_every_tree_and_holder()
         })
         .expect("the library host's holders folder");
     host.holders = Some(holders.clone());
-    let record = read_holder_record(&holders, &window_id).expect("the holder's record");
+    let record = read_holder_record(&holders, &window_id, yagura_os::open_regular_file)
+        .expect("the holder's record");
     let mut watches = vec![
         Watch::new("holder", record.holder_pid),
         Watch::new(

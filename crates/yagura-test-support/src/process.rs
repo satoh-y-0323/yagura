@@ -359,8 +359,11 @@ pub fn end_recorded_holders(holders_dir: &Path, instance: Option<&std::ffi::OsSt
         let Some(window_id) = path.file_stem().and_then(|stem| stem.to_str()) else {
             continue;
         };
-        if let Ok(record) = yagura_protocol::holder::read_holder_record(holders_dir, window_id)
-            && let Some(holder) = end_recorded_holder(holders_dir, instance, &record)
+        if let Ok(record) = yagura_protocol::holder::read_holder_record(
+            holders_dir,
+            window_id,
+            yagura_os::open_regular_file,
+        ) && let Some(holder) = end_recorded_holder(holders_dir, instance, &record)
         {
             ended.push(holder);
         }

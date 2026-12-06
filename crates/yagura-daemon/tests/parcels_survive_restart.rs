@@ -683,7 +683,7 @@ async fn a_lost_windows_kept_parcel_stays_with_its_row_and_a_closed_windows_does
         DaemonMessage::WindowClosed { .. } => {}
         other => panic!("expected window_closed, got {other:?}"),
     }
-    let record = read_holder_record(&sandbox.holders_dir(), &lost)
+    let record = read_holder_record(&sandbox.holders_dir(), &lost, yagura_os::open_regular_file)
         .expect("the lost window's holder must keep its record");
     first.kill_keeping_windows();
     assert!(

@@ -160,7 +160,9 @@ impl Rig {
     async fn record(&self) -> HolderRecord {
         let deadline = Instant::now() + yagura_test_support::HANG_GUARD;
         loop {
-            if let Ok(record) = read_holder_record(&self.holders, &self.window_id) {
+            if let Ok(record) =
+                read_holder_record(&self.holders, &self.window_id, yagura_os::open_regular_file)
+            {
                 return record;
             }
             assert!(Instant::now() < deadline, "no holder record");

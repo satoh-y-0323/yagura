@@ -1410,14 +1410,26 @@ pub fn holder_record_path(holders_dir: &Path, window_id: &str) -> io::Result<Pat
     holder_file(holders_dir, window_id, "json")
 }
 
-/// Reads the record of `window_id`'s holder.
+/// Reads the record of `window_id`'s holder, opened by `open`.
+///
+/// The directory is writable by every process of the user, so the caller
+/// passes an opener that refuses what is not a regular file (as
+/// `yagura_os::open_regular_file` does) instead of waiting on a FIFO; this
+/// crate does not depend on the OS layer.
 ///
 /// # Errors
 ///
-/// The error of reading the file, or [`io::ErrorKind::InvalidData`] when it
-/// is not a record.
-pub fn read_holder_record(holders_dir: &Path, window_id: &str) -> io::Result<HolderRecord> {
-    let text = std::fs::read(holder_record_path(holders_dir, window_id)?)?;
+/// The error of opening or reading the file, or [`io::ErrorKind::InvalidData`]
+/// when it is not a record.
+pub fn read_holder_record(
+    holders_dir: &Path,
+    window_id: &str,
+    open: impl FnOnce(&Path) -> io::Result<std::fs::File>,
+) -> io::Result<HolderRecord> {
+    use std::io::Read as _;
+
+    let mut text = Vec::new();
+    open(&holder_record_path(holders_dir, window_id)?)?.read_to_end(&mut text)?;
     serde_json::from_slice(&text).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
 }
 

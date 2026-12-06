@@ -205,7 +205,12 @@ fn rows(text: &str) -> Vec<String> {
 }
 
 fn record_of(sandbox: &Sandbox, window_id: &str) -> HolderRecord {
-    read_holder_record(&sandbox.holders_dir(), window_id).unwrap_or_else(|error| {
+    read_holder_record(
+        &sandbox.holders_dir(),
+        window_id,
+        yagura_os::open_regular_file,
+    )
+    .unwrap_or_else(|error| {
         panic!(
             "the window {window_id}'s holder must keep its record: {error}; daemon log:\n{}",
             sandbox.daemon_log()
@@ -2637,15 +2642,19 @@ async fn records_of_dead_holders_without_rows_are_removed_and_are_no_candidates(
     let mut first = sandbox.start().await;
     let with_starts = first.open_profile_window(&sandbox, "script").await;
     let without_starts = first.open_profile_window(&sandbox, "script").await;
+    // On Unix its record is made a FIFO, which the next start must refuse instead of
+    // waiting on.
+    let not_a_file = first.open_profile_window(&sandbox, "script").await;
     let mut names = Vec::new();
-    for window_id in [&with_starts, &without_starts] {
+    for window_id in [&with_starts, &without_starts, &not_a_file] {
         names.push(listed(&mut first, &sandbox, window_id).await.name);
     }
     let records = [
         record_of(&sandbox, &with_starts),
         record_of(&sandbox, &without_starts),
+        record_of(&sandbox, &not_a_file),
     ];
-    let _endpoints = KilledEndpoints::new(&sandbox, &[&with_starts, &without_starts]);
+    let _endpoints = KilledEndpoints::new(&sandbox, &[&with_starts, &without_starts, &not_a_file]);
     first.kill_keeping_windows();
     for record in &records {
         let child = handle_of(record.child_pid.unwrap(), record.child_start.as_deref());
@@ -2669,10 +2678,17 @@ async fn records_of_dead_holders_without_rows_are_removed_and_are_no_candidates(
         encode_holder_record(&earlier),
     )
     .unwrap();
+    #[cfg(unix)]
+    {
+        let record_path = holder_record_path(&sandbox.holders_dir(), &not_a_file).unwrap();
+        std::fs::remove_file(&record_path).unwrap();
+        let made = Command::new("mkfifo").arg(&record_path).status().unwrap();
+        assert!(made.success(), "mkfifo must make the record's FIFO");
+    }
     let db = store_db(&sandbox);
     {
         let conn = rusqlite::Connection::open(&db).unwrap();
-        for window_id in [&with_starts, &without_starts] {
+        for window_id in [&with_starts, &without_starts, &not_a_file] {
             conn.execute("DELETE FROM windows WHERE window_id = ?1", [window_id])
                 .unwrap();
         }
@@ -2687,6 +2703,8 @@ async fn records_of_dead_holders_without_rows_are_removed_and_are_no_candidates(
             .into_iter()
             .map(|info| info.window_id)
             .collect();
+        // The FIFO record is unreadable, so its window is left as it is; only the start
+        // finishing and the readable records being cleared are measured.
         for (window_id, name) in [&with_starts, &without_starts].into_iter().zip(&names) {
             let left = holder_files(&sandbox, window_id);
             if !left.is_empty() {
@@ -3279,7 +3297,8 @@ async fn a_served_window_whose_watcher_and_then_holder_died_has_its_tree_ended()
         .wait_for_scrollback(&window_id, IGNORING_MARKER.as_bytes())
         .await;
     let holders_dir = private_holders_dir(&window_id);
-    let record = read_holder_record(&holders_dir, &window_id).unwrap();
+    let record =
+        read_holder_record(&holders_dir, &window_id, yagura_os::open_regular_file).unwrap();
     let leader = EndOnDrop(Some(handle_of(
         record.child_pid.expect("the record names the child"),
         record.child_start.as_deref(),

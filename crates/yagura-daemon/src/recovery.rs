@@ -178,7 +178,7 @@ fn finish_under_lock(files: &HolderFiles<'_>) {
     if !record_is_removable(window_id, &record_path) {
         return;
     }
-    match read_holder_record(files.holders_dir, window_id) {
+    match read_holder_record(files.holders_dir, window_id, yagura_os::open_regular_file) {
         Ok(record) if record.window_id != window_id || record.endpoint != endpoint => {
             tracing::warn!(
                 window_id,
@@ -497,7 +497,7 @@ impl Judge<'_> {
     /// `window_id`'s holder record; `None` when there is none, `Err` when it
     /// cannot be read or names another window.
     fn record(&self, window_id: &str) -> Result<Option<HolderRecord>, ()> {
-        match read_holder_record(self.holders_dir, window_id) {
+        match read_holder_record(self.holders_dir, window_id, yagura_os::open_regular_file) {
             Ok(record) if record.window_id == window_id => Ok(Some(record)),
             Ok(_) => {
                 tracing::warn!(window_id, "a window holder's record names another window");

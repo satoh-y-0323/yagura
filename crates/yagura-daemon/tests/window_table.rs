@@ -617,7 +617,8 @@ async fn a_windows_token_is_in_its_holders_launch_record_and_in_no_file() {
     .await;
 
     let holders_dir = holders_dir_of(&window_id);
-    let record = read_holder_record(&holders_dir, &window_id).expect("the holder's record");
+    let record = read_holder_record(&holders_dir, &window_id, yagura_os::open_regular_file)
+        .expect("the holder's record");
     // Read before the Hello below displaces the daemon: a holder that awaits no successor
     // ends, removing its record, once that connection closes.
     #[cfg(target_os = "linux")]
