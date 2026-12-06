@@ -179,7 +179,12 @@ pub fn answer_beside(credentials_file: &Path, name: &str) -> Option<Vec<u8>> {
     if !crate::profile_hook_events::is_hook_event_name(name) {
         return None;
     }
-    yagura_protocol::window_credentials(None, None, Some(credentials_file))?;
+    yagura_protocol::window_credentials(
+        None,
+        None,
+        Some(credentials_file),
+        yagura_os::open_regular_file,
+    )?;
     let path = credentials_file.parent()?.join(answer_file_name(name));
     let mut bytes = Vec::new();
     yagura_os::open_regular_file(&path)

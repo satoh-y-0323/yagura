@@ -533,11 +533,16 @@ fn single_flag_value<'a>(args: &'a [String], flag: &'a str) -> Option<&'a String
 /// [`CREDENTIALS_FILE_MAX_BYTES`] and neither field is empty; otherwise `None`,
 /// i.e. outside any window. An empty value is no value, since a CLI can only
 /// spell "unset" as empty.
+///
+/// `open` opens the file, only when the environment does not decide. This crate
+/// does not depend on the operating-system layer, so the caller passes the open
+/// that refuses anything but a regular file (`yagura_os::open_regular_file`).
 #[must_use]
 pub fn window_credentials(
     env_window_id: Option<std::ffi::OsString>,
     env_token: Option<std::ffi::OsString>,
     file: Option<&std::path::Path>,
+    open: impl FnOnce(&std::path::Path) -> std::io::Result<std::fs::File>,
 ) -> Option<WindowCredentials> {
     let from_env = |value: Option<std::ffi::OsString>| {
         value
@@ -547,7 +552,7 @@ pub fn window_credentials(
     if let (Some(window_id), Some(token)) = (from_env(env_window_id), from_env(env_token)) {
         return Some(WindowCredentials { window_id, token });
     }
-    read_credentials_file(file?)
+    read_credentials_file(file?, open)
 }
 
 /// This process's command line without the program name. An argument that is
@@ -565,17 +570,24 @@ pub fn process_args() -> Vec<String> {
 }
 
 /// [`window_credentials`] over this process's environment and the
-/// `--credentials` argument of `args`.
+/// `--credentials` argument of `args`; `open` is as for [`window_credentials`].
 #[must_use]
-pub fn process_window_credentials(args: &[String]) -> Option<WindowCredentials> {
+pub fn process_window_credentials(
+    args: &[String],
+    open: impl FnOnce(&std::path::Path) -> std::io::Result<std::fs::File>,
+) -> Option<WindowCredentials> {
     window_credentials(
         std::env::var_os(WINDOW_ID_ENV),
         std::env::var_os(STATUS_TOKEN_ENV),
         credentials_path_arg(args).as_deref(),
+        open,
     )
 }
 
-fn read_credentials_file(path: &std::path::Path) -> Option<WindowCredentials> {
+fn read_credentials_file(
+    path: &std::path::Path,
+    open: impl FnOnce(&std::path::Path) -> std::io::Result<std::fs::File>,
+) -> Option<WindowCredentials> {
     use std::io::Read;
 
     #[derive(Deserialize)]
@@ -585,7 +597,7 @@ fn read_credentials_file(path: &std::path::Path) -> Option<WindowCredentials> {
     }
 
     let mut bytes = Vec::new();
-    std::fs::File::open(path)
+    open(path)
         .ok()?
         .take(CREDENTIALS_FILE_MAX_BYTES + 1)
         .read_to_end(&mut bytes)
@@ -6105,11 +6117,15 @@ mod credentials_tests {
         }
     }
 
+    fn open_file(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+        std::fs::File::open(path)
+    }
+
     #[test]
     fn the_environment_pair_wins_and_an_empty_value_is_no_value() {
         let scratch = Scratch::new("env-wins");
         let file = scratch.file_with("env-wins.json", r#"{"window_id":"f","token":"ft"}"#);
-        let from_env = window_credentials(os("w"), os("t"), Some(&file)).expect("claim");
+        let from_env = window_credentials(os("w"), os("t"), Some(&file), open_file).expect("claim");
         assert_eq!(
             (from_env.window_id.as_str(), from_env.token.as_str()),
             ("w", "t")
@@ -6120,11 +6136,12 @@ mod credentials_tests {
             (os(""), os("")),
             (None, os("t")),
         ] {
-            let claim = window_credentials(id, token, Some(&file)).expect("falls to the file");
+            let claim =
+                window_credentials(id, token, Some(&file), open_file).expect("falls to the file");
             assert_eq!(claim.window_id, "f");
         }
-        assert_eq!(window_credentials(os(""), os(""), None), None);
-        assert_eq!(window_credentials(None, None, None), None);
+        assert_eq!(window_credentials(os(""), os(""), None, open_file), None);
+        assert_eq!(window_credentials(None, None, None, open_file), None);
     }
 
     #[test]
@@ -6144,7 +6161,7 @@ mod credentials_tests {
         ];
         for path in cases {
             assert_eq!(
-                window_credentials(None, None, Some(&path)),
+                window_credentials(None, None, Some(&path), open_file),
                 None,
                 "{path:?}"
             );

@@ -202,7 +202,7 @@ fn read_reconnect_section(
 
     // A missing file is a legitimate case (the file is never seeded); every
     // other open error is a read failure.
-    let file = match std::fs::File::open(&path) {
+    let file = match yagura_os::open_regular_file(&path) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             return (Some(ClientConfigFailure::NotFound), None);

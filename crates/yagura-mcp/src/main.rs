@@ -21,7 +21,7 @@ fn main() -> ExitCode {
     // `--profile <id>` names the profile whose registration or launch started
     // this relay, which the daemon matches against the window's.
     let args = yagura_protocol::process_args();
-    let window = process_window_credentials(&args);
+    let window = process_window_credentials(&args, yagura_os::open_regular_file);
     let declaration = declaration_arg(&args);
 
     let window_server = std::env::var_os(WINDOW_SERVER_ENV);

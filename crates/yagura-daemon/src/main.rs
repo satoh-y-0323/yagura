@@ -82,7 +82,7 @@ fn main() -> Result<ExitCode> {
     // registered hooks run in every session of the CLI. A window of the other
     // side's daemon is judged first, by its side alone: credentials found there
     // belong to a window no daemon of this side knows.
-    let credentials = process_window_credentials(&args);
+    let credentials = process_window_credentials(&args, yagura_os::open_regular_file);
     if cli::names_hook_door(&args)
         && (window_of_unreachable_side()
             || credentials.is_none()
@@ -1187,8 +1187,9 @@ fn launch_overlay(args: &[String]) -> std::result::Result<String, String> {
     use yagura_daemon::launch_overlay::{DoorInputError, MAX_DOOR_INPUT_BYTES, read_door_input};
 
     cli::parse_args(args).map_err(|error| error.without_values())?;
-    let WindowCredentials { window_id, token } = process_window_credentials(args)
-        .ok_or_else(|| "the window's credentials are not in its environment".to_string())?;
+    let WindowCredentials { window_id, token } =
+        process_window_credentials(args, yagura_os::open_regular_file)
+            .ok_or_else(|| "the window's credentials are not in its environment".to_string())?;
     let namespace = cli::resolve_instance_id(std::env::var_os("YAGURA_INSTANCE"))
         .map_err(|_| "YAGURA_INSTANCE names no instance".to_string())?;
     let mut input = Vec::new();

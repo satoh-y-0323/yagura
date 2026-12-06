@@ -133,7 +133,7 @@ pub fn load_keymap(base_dir: &Path) -> KeymapLoadResult {
 
     // A missing file is a legitimate case (most installs never create
     // keymap.toml); every other open error is a read failure.
-    let file = match std::fs::File::open(&path) {
+    let file = match yagura_os::open_regular_file(&path) {
         Ok(f) => f,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             return KeymapLoadResult::empty(KeymapFailure::NotFound);

@@ -2489,6 +2489,18 @@ async fn the_start_keeps_what_belongs_to_windows_that_stay_and_clears_the_rest()
         format!("{{\"window_id\":\"{STRAY}\",\"token\":\"{OTHER_TOKEN}\"}}"),
     )
     .unwrap();
+    // A link could name another window's file: this folder's file is a link to a running
+    // window's, so the folder names no window and is swept.
+    let linked_folder = mcp_dir.join(format!("credentials-{}", "1".repeat(32)));
+    #[cfg(unix)]
+    {
+        std::fs::create_dir_all(&linked_folder).unwrap();
+        std::os::unix::fs::symlink(
+            taken_folder.join("credentials.json"),
+            linked_folder.join("credentials.json"),
+        )
+        .unwrap();
+    }
     let db = store_db(&sandbox);
     let owners = [
         ("plan-taken", taken.as_str()),
@@ -2543,6 +2555,7 @@ async fn the_start_keeps_what_belongs_to_windows_that_stay_and_clears_the_rest()
             ),
             (&lost_folder, false, "the lost window"),
             (&stray_folder, false, "no window"),
+            (&linked_folder, false, "a link to a window's file"),
         ] {
             if folder.exists() != kept {
                 problems.push(format!(

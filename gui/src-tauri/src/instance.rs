@@ -202,12 +202,24 @@ pub fn write_webview_store_record(
 ) -> std::io::Result<()> {
     let path = instance_dir.join(WEBVIEW_STORE_RECORD_FILE);
     let line = format!("{}\n", hyphenated_uuid(identifier));
-    if std::fs::read(&path).is_ok_and(|existing| existing == line.as_bytes()) {
+    if record_is(&path, line.as_bytes()) {
         return Ok(());
     }
     // Written aside and renamed over the record, so a failed write never
     // empties it; the caller has already narrowed `instance_dir`.
     yagura_os::replace_config_file(instance_dir, instance_dir, WEBVIEW_STORE_RECORD_FILE, line)
+}
+
+/// Whether `path` is a regular file holding exactly `expected`. The record is
+/// beside a profile the user can write, so a special file there is not read.
+fn record_is(path: &Path, expected: &[u8]) -> bool {
+    use std::io::Read as _;
+    let Ok(file) = yagura_os::open_regular_file(path) else {
+        return false;
+    };
+    let mut existing = Vec::new();
+    let limit = u64::try_from(expected.len()).map_or(u64::MAX, |len| len.saturating_add(1));
+    file.take(limit).read_to_end(&mut existing).is_ok() && existing == expected
 }
 
 fn hyphenated_uuid(bytes: [u8; 16]) -> String {
