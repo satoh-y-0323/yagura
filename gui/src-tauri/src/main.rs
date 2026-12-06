@@ -272,6 +272,8 @@ fn main() -> anyhow::Result<()> {
             commands::mark_plan_seen,
             commands::list_roles,
             commands::save_roles,
+            commands::get_role,
+            commands::save_role_prompt,
             commands::list_model_choices,
             commands::save_model_aliases,
             commands::set_profile_enabled,

@@ -18,7 +18,8 @@ use std::sync::Arc;
 use tokio::sync::Mutex;
 use yagura_protocol::{
     ClientMessage, DefaultPalettes, LaunchOptionAlias, McpRegistrationAction, OnNameTaken, Palette,
-    PlanInfo, PlanSummary, RoleEntry, TaskAssignment, TerminalSize, WindowInfo, WindowStatus,
+    PlanInfo, PlanSummary, PromptCarry, RoleEntry, TaskAssignment, TerminalSize, WindowInfo,
+    WindowStatus,
 };
 
 use crate::commands::{
@@ -26,7 +27,8 @@ use crate::commands::{
     DaemonHealthReply, DetectionListReply, McpRegistrationRequestedReply,
     McpRegistrationsListedReply, ModelAliasesSavedReply, ModelChoicesRequestedReply,
     OpenWindowReply, ProfileCommandSetReply, ProfileDetailReply, ProfileEnabledSetReply,
-    ProfileListReply, RestoreCandidateListReply, RoleListReply, UpdateWindowLayoutReply,
+    ProfileListReply, RestoreCandidateListReply, RoleDetailReply, RoleListReply,
+    UpdateWindowLayoutReply,
 };
 use crate::events::{DaemonCompatibilityPayload, DaemonConnectedPayload};
 use crate::frame_mailbox::FrameMailbox;
@@ -626,11 +628,40 @@ impl ConnectionPool {
         app: &impl GuiHost,
         roles: Vec<RoleEntry>,
         default_role: Option<String>,
+        carry_prompts: Vec<PromptCarry>,
     ) -> Result<RoleListReply, IpcError> {
         self.control(app)
             .await?
-            .save_roles(roles, default_role)
+            .save_roles(roles, default_role, carry_prompts)
             .await
+    }
+
+    /// Reads one role's row and prompt, through the control connection.
+    ///
+    /// # Errors
+    /// Returns [`IpcError`] when the daemon cannot be reached or rejects the
+    /// request.
+    pub async fn get_role(
+        &self,
+        app: &impl GuiHost,
+        name: Option<String>,
+    ) -> Result<RoleDetailReply, IpcError> {
+        self.control(app).await?.get_role(name).await
+    }
+
+    /// Writes or deletes one role's prompt file, through the control
+    /// connection: the daemon accepts the write only from the approver.
+    ///
+    /// # Errors
+    /// Returns [`IpcError`] when the daemon cannot be reached or rejects the
+    /// write.
+    pub async fn save_role_prompt(
+        &self,
+        app: &impl GuiHost,
+        name: String,
+        text: Option<String>,
+    ) -> Result<RoleDetailReply, IpcError> {
+        self.control(app).await?.save_role_prompt(name, text).await
     }
 
     /// Asks for the models a profile's `model` launch option can take,
@@ -844,17 +875,19 @@ impl ConnectionPool {
     }
 
     /// Opens a new window from a launch profile, which supplies the command,
-    /// the detection definition and the vendor badge.
+    /// the detection definition and the vendor badge. A `role` without a
+    /// `profile` takes the profile from the role's row.
     ///
     /// # Errors
     /// Returns [`IpcError`] when the daemon cannot be reached, does not know
-    /// the profile, or refuses to open the window.
+    /// the profile or role, or refuses to open the window.
     // One parameter per `open_window` wire argument, plus the host.
     #[allow(clippy::too_many_arguments)]
     pub async fn open_window_from_profile(
         &self,
         app: &impl GuiHost,
-        profile: String,
+        profile: Option<String>,
+        role: Option<String>,
         cwd: Option<String>,
         name: Option<String>,
         on_name_taken: OnNameTaken,
@@ -863,7 +896,7 @@ impl ConnectionPool {
     ) -> Result<OpenWindowReply, IpcError> {
         self.control(app)
             .await?
-            .open_window_from_profile(profile, cwd, name, on_name_taken, model, effort)
+            .open_window_from_profile(profile, role, cwd, name, on_name_taken, model, effort)
             .await
     }
 

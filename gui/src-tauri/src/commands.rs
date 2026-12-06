@@ -279,11 +279,21 @@ pub struct PlanListReply {
 /// daemon stores it, wrapped in `roles` like the daemon's own `RoleList`.
 #[derive(Debug, serde::Serialize)]
 pub struct RoleListReply {
-    /// Every row of the role table.
-    pub roles: Vec<yagura_protocol::RoleEntry>,
+    /// Every row of the role table, each with the state of its prompt file.
+    pub roles: Vec<yagura_protocol::RoleListEntry>,
     /// The row a task falls back on when its own role gives none, `None`
     /// when the table names no default.
     pub default_role: Option<String>,
+}
+
+/// The reply of [`get_role`] and [`save_role_prompt`]: one role's row and the
+/// state of its prompt file, as the daemon's `RoleDetail` carries them.
+#[derive(Debug, serde::Serialize)]
+pub struct RoleDetailReply {
+    /// The role's row.
+    pub role: yagura_protocol::RoleEntry,
+    /// The state of the role's prompt file.
+    pub prompt: yagura_protocol::RolePromptDetail,
 }
 
 /// The reply of [`list_model_choices`]: the daemon accepted the request, and
@@ -520,7 +530,9 @@ pub async fn list_profiles(
 ///
 /// `profile` is mutually exclusive with `command`, `detection` and `vendor`,
 /// which the profile itself supplies; the combination is refused here rather
-/// than resolved silently, matching the MCP tool of the same name.
+/// than resolved silently, matching the MCP tool of the same name. A `role`
+/// stands on the profile's side: its row supplies the profile when none is
+/// given, so it is refused with `command`, `detection` and `vendor` too.
 ///
 /// # Errors
 /// Returns a [`CommandFailure`] when the daemon cannot be reached, the
@@ -537,6 +549,7 @@ pub async fn open_window(
     name: Option<String>,
     detection: Option<String>,
     profile: Option<String>,
+    role: Option<String>,
     vendor: Option<String>,
     model: Option<String>,
     effort: Option<String>,
@@ -549,29 +562,32 @@ pub async fn open_window(
         name.as_deref(),
         detection.as_deref(),
         profile.as_deref(),
+        role.as_deref(),
         vendor.as_deref(),
         model.as_deref(),
         effort.as_deref(),
     )?;
-    match profile {
-        Some(profile) => pool
-            .open_window_from_profile(&app, profile, cwd, name, on_name_taken, model, effort)
+    if profile.is_none() && role.is_none() {
+        pool.open_window(&app, command, cwd, name, on_name_taken, detection, vendor)
             .await
-            .map_err(CommandFailure::from),
-        None => pool
-            .open_window(&app, command, cwd, name, on_name_taken, detection, vendor)
+            .map_err(CommandFailure::from)
+    } else {
+        pool.open_window_from_profile(&app, profile, role, cwd, name, on_name_taken, model, effort)
             .await
-            .map_err(CommandFailure::from),
+            .map_err(CommandFailure::from)
     }
 }
 
 /// The argument checks [`open_window`] runs before it reaches the pool,
 /// kept apart from the command (which needs `State`) so they are testable.
+// One parameter per `open_window` argument the checks read.
+#[allow(clippy::too_many_arguments)]
 fn check_open_window_arguments(
     command: &[String],
     name: Option<&str>,
     detection: Option<&str>,
     profile: Option<&str>,
+    role: Option<&str>,
     vendor: Option<&str>,
     model: Option<&str>,
     effort: Option<&str>,
@@ -579,6 +595,7 @@ fn check_open_window_arguments(
     validate_open_window_exclusivity(
         !command.is_empty(),
         profile,
+        role,
         detection,
         vendor,
         model.is_some() || effort.is_some(),
@@ -1399,9 +1416,48 @@ pub async fn save_roles(
     app: AppHandle,
     roles: Vec<yagura_protocol::RoleEntry>,
     default_role: Option<String>,
+    carry_prompts: Option<Vec<yagura_protocol::PromptCarry>>,
     pool: State<'_, Arc<ConnectionPool>>,
 ) -> Result<RoleListReply, CommandFailure> {
-    pool.save_roles(&app, roles, default_role)
+    pool.save_roles(&app, roles, default_role, carry_prompts.unwrap_or_default())
+        .await
+        .map_err(CommandFailure::from)
+}
+
+/// Reads one role's row and prompt. `name` is passed through as given: the
+/// daemon decides what an absent one means for this connection.
+///
+/// # Errors
+/// Returns a [`CommandFailure`] when the daemon cannot be reached or
+/// rejects the request.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn get_role(
+    app: AppHandle,
+    name: Option<String>,
+    pool: State<'_, Arc<ConnectionPool>>,
+) -> Result<RoleDetailReply, CommandFailure> {
+    pool.get_role(&app, name)
+        .await
+        .map_err(CommandFailure::from)
+}
+
+/// Writes (`text` present) or deletes (`text` absent) one role's prompt file
+/// and returns the role as it stands afterwards.
+///
+/// The text is passed through unvalidated: the daemon is the authority on
+/// what a prompt may hold.
+///
+/// # Errors
+/// Returns a [`CommandFailure`] when the daemon cannot be reached or
+/// rejects the write.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn save_role_prompt(
+    app: AppHandle,
+    name: String,
+    text: Option<String>,
+    pool: State<'_, Arc<ConnectionPool>>,
+) -> Result<RoleDetailReply, CommandFailure> {
+    pool.save_role_prompt(&app, name, text)
         .await
         .map_err(CommandFailure::from)
 }

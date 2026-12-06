@@ -321,7 +321,8 @@ async fn window_requests_hand_back_what_the_daemon_answered() {
 
     let (opened, sent) = tokio::join!(
         client.open_window_from_profile(
-            "shell".to_owned(),
+            Some("shell".to_owned()),
+            Some("reviewer".to_owned()),
             None,
             None,
             Default::default(),
@@ -342,7 +343,8 @@ async fn window_requests_hand_back_what_the_daemon_answered() {
     assert_eq!(
         sent,
         ClientMessage::OpenWindowFromProfile {
-            profile: "shell".to_owned(),
+            profile: Some("shell".to_owned()),
+            role: Some("reviewer".to_owned()),
             cwd: None,
             name: None,
             model: Some("fast".to_owned()),
@@ -351,6 +353,42 @@ async fn window_requests_hand_back_what_the_daemon_answered() {
         }
     );
     assert_eq!(opened.expect("open_window_from_profile").window_id, "w3");
+
+    // A role alone is enough: its row supplies the profile.
+    let (opened, sent) = tokio::join!(
+        client.open_window_from_profile(
+            None,
+            Some("reviewer".to_owned()),
+            None,
+            None,
+            Default::default(),
+            None,
+            None,
+        ),
+        answer(
+            &generation,
+            &mut peer,
+            PendingKind::OpenWindow,
+            Ok(Reply::WindowOpened(OpenWindowReply {
+                window_id: "w4".to_owned(),
+                name: None,
+                detection_warning: None,
+            }))
+        )
+    );
+    assert_eq!(
+        sent,
+        ClientMessage::OpenWindowFromProfile {
+            profile: None,
+            role: Some("reviewer".to_owned()),
+            cwd: None,
+            name: None,
+            model: None,
+            effort: None,
+            on_name_taken: Default::default(),
+        }
+    );
+    assert_eq!(opened.expect("open_window_from_profile").window_id, "w4");
 
     // The daemon's stored name, not the requested one, is what comes back.
     let (renamed, sent) = tokio::join!(
@@ -708,6 +746,120 @@ async fn plan_and_role_requests_hand_back_what_the_daemon_answered() {
     assert_eq!(
         roles.expect("list_roles").default_role.as_deref(),
         Some("dev")
+    );
+
+    let (saved, sent) = tokio::join!(
+        client.save_roles(
+            Vec::new(),
+            None,
+            vec![yagura_protocol::PromptCarry {
+                from: "dev".to_owned(),
+                to: "build".to_owned(),
+            }],
+        ),
+        answer(
+            &generation,
+            &mut peer,
+            PendingKind::RoleList,
+            Ok(Reply::RoleList(RoleListReply {
+                roles: Vec::new(),
+                default_role: None,
+            }))
+        )
+    );
+    assert_eq!(
+        sent,
+        ClientMessage::SaveRoles {
+            roles: Vec::new(),
+            default_role: None,
+            carry_prompts: vec![yagura_protocol::PromptCarry {
+                from: "dev".to_owned(),
+                to: "build".to_owned(),
+            }],
+        }
+    );
+    assert!(saved.is_ok(), "got {saved:?}");
+
+    let detail = || crate::commands::RoleDetailReply {
+        role: yagura_protocol::RoleEntry {
+            name: "dev".to_owned(),
+            profile: "shell".to_owned(),
+            model: None,
+            effort: None,
+        },
+        prompt: yagura_protocol::RolePromptDetail::Present {
+            text: "Done when the tests pass.
+"
+            .to_owned(),
+        },
+    };
+    let (read, sent) = tokio::join!(
+        client.get_role(Some("dev".to_owned())),
+        answer(
+            &generation,
+            &mut peer,
+            PendingKind::RoleDetail,
+            Ok(Reply::RoleDetail(detail()))
+        )
+    );
+    assert_eq!(
+        sent,
+        ClientMessage::GetRole {
+            name: Some("dev".to_owned()),
+        }
+    );
+    let read = serde_json::to_value(read.expect("get_role")).expect("serialize");
+    assert_eq!(read["role"]["name"], "dev");
+    assert_eq!(
+        read["prompt"],
+        serde_json::json!({ "state": "present", "text": "Done when the tests pass.
+" })
+    );
+
+    let (_, sent) = tokio::join!(
+        client.get_role(None),
+        answer(
+            &generation,
+            &mut peer,
+            PendingKind::RoleDetail,
+            Ok(Reply::RoleDetail(detail()))
+        )
+    );
+    assert_eq!(sent, ClientMessage::GetRole { name: None });
+
+    let (written, sent) = tokio::join!(
+        client.save_role_prompt("dev".to_owned(), Some("Done when it builds.".to_owned())),
+        answer(
+            &generation,
+            &mut peer,
+            PendingKind::RoleDetail,
+            Ok(Reply::RoleDetail(detail()))
+        )
+    );
+    assert_eq!(
+        sent,
+        ClientMessage::SaveRolePrompt {
+            name: "dev".to_owned(),
+            text: Some("Done when it builds.".to_owned()),
+        }
+    );
+    assert!(written.is_ok(), "got {written:?}");
+
+    let (_, sent) = tokio::join!(
+        client.save_role_prompt("dev".to_owned(), None),
+        answer(
+            &generation,
+            &mut peer,
+            PendingKind::RoleDetail,
+            Ok(Reply::RoleDetail(detail()))
+        )
+    );
+    assert_eq!(
+        sent,
+        ClientMessage::SaveRolePrompt {
+            name: "dev".to_owned(),
+            text: None,
+        }
     );
 }
 

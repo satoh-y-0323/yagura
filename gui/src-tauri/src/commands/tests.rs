@@ -226,22 +226,41 @@ fn refused_here(reason: impl std::fmt::Display) -> (serde_json::Value, serde_jso
 #[test]
 fn open_window_arguments_accept_a_bare_command() {
     assert_eq!(
-        check_open_window_arguments(&command_line(), None, None, None, None, None, None),
+        check_open_window_arguments(&command_line(), None, None, None, None, None, None, None),
         Ok(())
     );
 }
 
 #[test]
 fn open_window_arguments_reject_neither_a_command_nor_a_profile() {
-    assert!(check_open_window_arguments(&[], None, None, None, None, None, None).is_err());
+    assert!(check_open_window_arguments(&[], None, None, None, None, None, None, None).is_err());
 }
 
 #[test]
 fn open_window_arguments_reject_a_model_without_a_profile() {
-    let checked =
-        check_open_window_arguments(&command_line(), None, None, None, None, Some("m"), None);
-    let reason = validate_open_window_exclusivity(true, None, None, None, true)
+    let checked = check_open_window_arguments(
+        &command_line(),
+        None,
+        None,
+        None,
+        None,
+        None,
+        Some("m"),
+        None,
+    );
+    let reason = validate_open_window_exclusivity(true, None, None, None, None, true)
         .expect_err("launch options without a profile are refused");
+    assert_eq!(
+        kind_and_text(checked.expect_err("refused")),
+        refused_here(reason)
+    );
+
+    // A role supplies a whole profile, model and effort set, so a model
+    // alongside it without a profile is refused for the same reason.
+    let checked =
+        check_open_window_arguments(&[], None, None, None, Some("r"), None, Some("m"), None);
+    let reason = validate_open_window_exclusivity(false, None, Some("r"), None, None, true)
+        .expect_err("a model beside a role alone is refused");
     assert_eq!(
         kind_and_text(checked.expect_err("refused")),
         refused_here(reason)
@@ -250,9 +269,17 @@ fn open_window_arguments_reject_a_model_without_a_profile() {
 
 #[test]
 fn open_window_arguments_reject_an_effort_without_a_profile() {
-    let checked =
-        check_open_window_arguments(&command_line(), None, None, None, None, None, Some("e"));
-    let reason = validate_open_window_exclusivity(true, None, None, None, true)
+    let checked = check_open_window_arguments(
+        &command_line(),
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        Some("e"),
+    );
+    let reason = validate_open_window_exclusivity(true, None, None, None, None, true)
         .expect_err("launch options without a profile are refused");
     assert_eq!(
         kind_and_text(checked.expect_err("refused")),
@@ -263,15 +290,60 @@ fn open_window_arguments_reject_an_effort_without_a_profile() {
 #[test]
 fn open_window_arguments_accept_launch_options_with_a_profile() {
     assert_eq!(
-        check_open_window_arguments(&[], None, None, Some("p"), None, Some("m"), Some("e")),
+        check_open_window_arguments(&[], None, None, Some("p"), None, None, Some("m"), Some("e")),
+        Ok(())
+    );
+}
+
+#[test]
+fn open_window_arguments_take_a_role_as_the_profile_side() {
+    let checked = check_open_window_arguments(
+        &command_line(),
+        None,
+        None,
+        None,
+        Some("r"),
+        None,
+        None,
+        None,
+    );
+    let reason = validate_open_window_exclusivity(true, None, Some("r"), None, None, false)
+        .expect_err("a role beside a command is refused");
+    assert_eq!(
+        kind_and_text(checked.expect_err("refused")),
+        refused_here(reason)
+    );
+    assert_eq!(
+        check_open_window_arguments(&[], None, None, None, Some("r"), None, None, None),
+        Ok(())
+    );
+    assert_eq!(
+        check_open_window_arguments(
+            &[],
+            None,
+            None,
+            Some("p"),
+            Some("r"),
+            None,
+            Some("m"),
+            Some("e")
+        ),
         Ok(())
     );
 }
 
 #[test]
 fn open_window_arguments_reject_an_empty_window_name() {
-    let checked =
-        check_open_window_arguments(&command_line(), Some(""), None, None, None, None, None);
+    let checked = check_open_window_arguments(
+        &command_line(),
+        Some(""),
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+    );
     let reason = validate_window_name("").expect_err("an empty name is refused");
     assert_eq!(
         kind_and_text(checked.expect_err("refused")),

@@ -19,8 +19,9 @@ use crate::commands::{
     DaemonHealthReply, DetectionListReply, McpRegistrationRequestedReply,
     McpRegistrationsListedReply, ModelAliasesSavedReply, ModelChoicesRequestedReply,
     OpenWindowReply, ProfileCommandSetReply, ProfileDetailReply, ProfileEnabledSetReply,
-    ProfileListReply, RestoreCandidateListReply, RoleListReply, TaskWindowOpenedReply,
-    ToolAutoApproveReply, UpdateWindowLayoutReply, mcp_registration_action_str,
+    ProfileListReply, RestoreCandidateListReply, RoleDetailReply, RoleListReply,
+    TaskWindowOpenedReply, ToolAutoApproveReply, UpdateWindowLayoutReply,
+    mcp_registration_action_str,
 };
 use crate::constants::READ_CHUNK_LEN;
 use crate::events::{
@@ -376,6 +377,8 @@ answer_table! {
             roles,
             default_role,
         }),
+        RoleDetail { role, prompt } => RoleDetail:
+            Reply::RoleDetail(RoleDetailReply { role, prompt }),
         TaskWindowOpened { plan_id, task_id, window_id, assignment, .. } => TaskWindowOpened:
             Reply::TaskWindowOpened(TaskWindowOpenedReply {
                 plan_id,

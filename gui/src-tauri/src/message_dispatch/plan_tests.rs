@@ -9,7 +9,8 @@
 
 use yagura_protocol::{
     AssignmentSource, DaemonMessage, PlanInfo, PlanSummary, PlanTaskInfo, ResolvedAssignment,
-    RoleEntry, TaskAssignment,
+    RoleEntry, RoleListEntry, RolePromptDetail, RolePromptSummary, RolePromptUnreadableReason,
+    TaskAssignment,
 };
 
 use crate::commands::{PlanListReply, RoleListReply, TaskWindowOpenedReply};
@@ -89,6 +90,13 @@ fn sample_role_entry() -> RoleEntry {
     }
 }
 
+fn listed(prompt: RolePromptSummary) -> RoleListEntry {
+    RoleListEntry {
+        role: sample_role_entry(),
+        prompt,
+    }
+}
+
 #[test]
 fn reply_for_classifies_plan_detail_as_a_plan_detail_reply() {
     let plan = sample_plan_info();
@@ -136,7 +144,13 @@ fn reply_for_classifies_plan_deleted_as_a_plan_deleted_reply() {
 
 #[test]
 fn reply_for_classifies_role_list_as_a_role_list_reply() {
-    let roles = vec![sample_role_entry()];
+    let roles = vec![
+        listed(RolePromptSummary::Absent),
+        listed(RolePromptSummary::Present { bytes: 1842 }),
+        listed(RolePromptSummary::Unreadable {
+            reason: RolePromptUnreadableReason::NotUtf8,
+        }),
+    ];
     let result = reply_for(DaemonMessage::RoleList {
         roles: roles.clone(),
         default_role: None,
@@ -145,6 +159,23 @@ fn reply_for_classifies_role_list_as_a_role_list_reply() {
         Some((PendingKind::RoleList, Reply::RoleList(got))) => {
             let got: RoleListReply = got;
             assert_eq!(got.roles, roles);
+            // The WebView reads each row flat, with the prompt state beside
+            // the role's own keys.
+            let reply = serde_json::to_value(got).expect("serialize");
+            assert_eq!(reply["roles"][0]["name"], "review");
+            assert_eq!(reply["roles"][0]["profile"], "codex-cli");
+            assert_eq!(
+                reply["roles"][0]["prompt"],
+                serde_json::json!({ "state": "absent" })
+            );
+            assert_eq!(
+                reply["roles"][1]["prompt"],
+                serde_json::json!({ "state": "present", "bytes": 1842 })
+            );
+            assert_eq!(
+                reply["roles"][2]["prompt"],
+                serde_json::json!({ "state": "unreadable", "reason": "not_utf8" })
+            );
         }
         other => panic!("expected a RoleList reply, got {other:?}"),
     }
@@ -152,7 +183,7 @@ fn reply_for_classifies_role_list_as_a_role_list_reply() {
 
 #[test]
 fn reply_for_keeps_the_default_role_of_a_role_list() {
-    let roles = vec![sample_role_entry()];
+    let roles = vec![listed(RolePromptSummary::Absent)];
     let result = reply_for(DaemonMessage::RoleList {
         roles: roles.clone(),
         default_role: Some("review".to_owned()),
@@ -170,7 +201,7 @@ fn reply_for_keeps_the_default_role_of_a_role_list() {
 #[test]
 fn reply_for_reports_no_default_role_when_the_table_has_none() {
     let result = reply_for(DaemonMessage::RoleList {
-        roles: vec![sample_role_entry()],
+        roles: vec![listed(RolePromptSummary::Absent)],
         default_role: None,
     });
     match result {
@@ -179,6 +210,51 @@ fn reply_for_reports_no_default_role_when_the_table_has_none() {
             assert_eq!(got.default_role, None);
         }
         other => panic!("expected a RoleList reply, got {other:?}"),
+    }
+}
+
+#[test]
+fn reply_for_classifies_role_detail_and_hands_each_prompt_state_to_the_webview() {
+    let mut cases = vec![
+        (
+            RolePromptDetail::Absent,
+            serde_json::json!({ "state": "absent" }),
+        ),
+        (
+            RolePromptDetail::Present {
+                text: "Done when the tests pass.
+"
+                .to_owned(),
+            },
+            serde_json::json!({ "state": "present", "text": "Done when the tests pass.
+" }),
+        ),
+    ];
+    for (reason, wire) in [
+        (RolePromptUnreadableReason::Io, "io"),
+        (RolePromptUnreadableReason::TooLarge, "too_large"),
+        (RolePromptUnreadableReason::NotUtf8, "not_utf8"),
+        (RolePromptUnreadableReason::Empty, "empty"),
+        (RolePromptUnreadableReason::ForbiddenChar, "forbidden_char"),
+    ] {
+        cases.push((
+            RolePromptDetail::Unreadable { reason },
+            serde_json::json!({ "state": "unreadable", "reason": wire }),
+        ));
+    }
+    for (prompt, wire) in cases {
+        let result = reply_for(DaemonMessage::RoleDetail {
+            role: sample_role_entry(),
+            prompt,
+        });
+        match result {
+            Some((PendingKind::RoleDetail, Reply::RoleDetail(got))) => {
+                let reply = serde_json::to_value(got).expect("serialize");
+                assert_eq!(reply["role"]["name"], "review");
+                assert_eq!(reply["prompt"], wire);
+            }
+            other => panic!("expected a RoleDetail reply, got {other:?}"),
+        }
     }
 }
 

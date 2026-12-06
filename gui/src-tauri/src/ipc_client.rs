@@ -24,8 +24,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use yagura_os::{IpcTransport, OsError, PeerAuth, PlatformIpc, default_endpoint};
 use yagura_protocol::{
     ApprovalRequest, ClientMessage, DefaultPalettes, LaunchOptionAlias, McpRegistrationAction,
-    OnNameTaken, PlanInfo, PlanSummary, RoleEntry, StatusBoot, TaskAssignment, TerminalSize,
-    WindowInfo,
+    OnNameTaken, PlanInfo, PlanSummary, PromptCarry, RoleEntry, StatusBoot, TaskAssignment,
+    TerminalSize, WindowInfo,
 };
 
 use crate::commands::{
@@ -33,8 +33,8 @@ use crate::commands::{
     DaemonHealthReply, DetectionListReply, McpRegistrationRequestedReply,
     McpRegistrationsListedReply, ModelAliasesSavedReply, ModelChoicesRequestedReply,
     OpenWindowReply, ProfileCommandSetReply, ProfileDetailReply, ProfileEnabledSetReply,
-    ProfileListReply, RestoreCandidateListReply, RoleListReply, TaskWindowOpenedReply,
-    UpdateWindowLayoutReply,
+    ProfileListReply, RestoreCandidateListReply, RoleDetailReply, RoleListReply,
+    TaskWindowOpenedReply, UpdateWindowLayoutReply,
 };
 use crate::events::{
     ApprovalRegistrationRefusedPayload, ApprovalRequestedPayload, ApprovalResetPayload,
@@ -245,6 +245,9 @@ pub(crate) enum PendingKind {
     /// Both role requests wait under one tag: the daemon answers reading and
     /// saving the table with the same `role_list` frame.
     RoleList,
+    /// Reading a role and writing its prompt wait under one tag: the daemon
+    /// answers both with the same `role_detail` frame.
+    RoleDetail,
     TaskWindowOpened,
     ListModelChoices,
     SaveModelAliases,
@@ -307,6 +310,7 @@ pub(crate) enum Reply {
     /// The id of the plan the daemon deleted.
     PlanDeleted(String),
     RoleList(RoleListReply),
+    RoleDetail(RoleDetailReply),
     // This client never sends `open_task_window`, so no request method reads
     // the value; the variant keeps the frame classified like every other reply.
     #[allow(dead_code)]
@@ -638,14 +642,18 @@ impl IpcClient {
 
     /// Opens a new window from a launch profile, which supplies the command,
     /// the detection definition and the vendor badge. `cwd` and `name`
-    /// override the profile's own defaults when present.
+    /// override the profile's own defaults when present. A `role` without a
+    /// `profile` takes the profile from the role's row.
     ///
     /// # Errors
     /// Returns [`IpcError`] when the daemon cannot be reached, does not know
-    /// the profile, or refuses to open the window.
+    /// the profile or role, or refuses to open the window.
+    // One parameter per `open_window_from_profile` wire argument.
+    #[allow(clippy::too_many_arguments)]
     pub async fn open_window_from_profile(
         &self,
-        profile: String,
+        profile: Option<String>,
+        role: Option<String>,
         cwd: Option<String>,
         name: Option<String>,
         on_name_taken: OnNameTaken,
@@ -654,6 +662,7 @@ impl IpcClient {
     ) -> Result<OpenWindowReply, IpcError> {
         let message = ClientMessage::OpenWindowFromProfile {
             profile,
+            role,
             cwd,
             name,
             model,
@@ -1026,7 +1035,8 @@ impl IpcClient {
     }
 
     /// Replaces the whole role-to-assignment table, default role included,
-    /// and returns it as stored.
+    /// and returns it as stored. `carry_prompts` names the prompt files that
+    /// follow a renamed row.
     ///
     /// # Errors
     /// Returns [`IpcError`] when the daemon cannot be reached, speaks another
@@ -1035,12 +1045,40 @@ impl IpcClient {
         &self,
         roles: Vec<RoleEntry>,
         default_role: Option<String>,
+        carry_prompts: Vec<PromptCarry>,
     ) -> Result<RoleListReply, IpcError> {
         self.request_role_list(&ClientMessage::SaveRoles {
             roles,
             default_role,
+            carry_prompts,
         })
         .await
+    }
+
+    /// Reads one role's row and prompt; `None` names the calling window's own
+    /// role.
+    ///
+    /// # Errors
+    /// Returns [`IpcError`] when the daemon cannot be reached, speaks another
+    /// wire revision, or rejects the request.
+    pub async fn get_role(&self, name: Option<String>) -> Result<RoleDetailReply, IpcError> {
+        self.request_role_detail(&ClientMessage::GetRole { name })
+            .await
+    }
+
+    /// Writes (`text` present) or deletes (`text` absent) one role's prompt
+    /// file and returns the role as it stands afterwards.
+    ///
+    /// # Errors
+    /// Returns [`IpcError`] when the daemon cannot be reached, speaks another
+    /// wire revision, or rejects the write.
+    pub async fn save_role_prompt(
+        &self,
+        name: String,
+        text: Option<String>,
+    ) -> Result<RoleDetailReply, IpcError> {
+        self.request_role_detail(&ClientMessage::SaveRolePrompt { name, text })
+            .await
     }
 
     /// Asks for the models `profile`'s `model` launch option can take. The
@@ -1287,6 +1325,17 @@ impl IpcClient {
     async fn request_role_list(&self, message: &ClientMessage) -> Result<RoleListReply, IpcError> {
         match self.request(message, PendingKind::RoleList).await? {
             Reply::RoleList(table) => Ok(table),
+            _ => Err(IpcError::UnexpectedReply),
+        }
+    }
+
+    /// One round trip for a request the daemon answers with `role_detail`.
+    async fn request_role_detail(
+        &self,
+        message: &ClientMessage,
+    ) -> Result<RoleDetailReply, IpcError> {
+        match self.request(message, PendingKind::RoleDetail).await? {
+            Reply::RoleDetail(detail) => Ok(detail),
             _ => Err(IpcError::UnexpectedReply),
         }
     }
