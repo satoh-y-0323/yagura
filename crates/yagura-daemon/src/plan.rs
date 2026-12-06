@@ -216,7 +216,7 @@ pub enum PlanError {
     /// The same `task_id` was declared more than once.
     #[error("task_id is duplicated within the plan")]
     DuplicateTaskId,
-    /// A role name failed [`is_valid_token`].
+    /// A role name failed [`crate::roles::is_valid_role_name`].
     #[error("role name is invalid")]
     InvalidRoleName,
     /// `model` or `effort` was set without a `profile`.
@@ -489,7 +489,7 @@ pub fn validate_plan(
             errors.push(PlanError::InvalidTitle);
         }
         if let Some(role) = &t.role
-            && !is_valid_token(role)
+            && !crate::roles::is_valid_role_name(role)
         {
             errors.push(PlanError::InvalidRoleName);
         }

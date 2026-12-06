@@ -259,7 +259,7 @@ fn pc_v1_rejects_a_task_title_over_the_window_name_byte_limit() {
 }
 
 #[test]
-fn pc_v1_rejects_a_role_name_outside_the_token_charset() {
+fn pc_v1_rejects_a_role_name_the_role_rule_refuses() {
     let mut t = task("a");
     t.role = Some("Bad-Role!".to_string());
     let spec = plan_of(vec![t]);
@@ -269,6 +269,21 @@ fn pc_v1_rejects_a_role_name_outside_the_token_charset() {
             .iter()
             .any(|e| matches!(e, PlanError::InvalidRoleName))
     );
+
+    // Token-shaped names that open a Windows device are refused too.
+    for device in ["con", "nul", "lpt9"] {
+        let mut t = task("a");
+        t.role = Some(device.to_string());
+        let spec = plan_of(vec![t]);
+        let errors = validate_plan(&spec, no_profiles)
+            .expect_err("a role name that opens a device is rejected");
+        assert!(
+            errors
+                .iter()
+                .any(|e| matches!(e, PlanError::InvalidRoleName)),
+            "{device}"
+        );
+    }
 }
 
 // --- dependencies ----------------------------------------------------
