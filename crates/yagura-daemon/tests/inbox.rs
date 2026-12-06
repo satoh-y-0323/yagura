@@ -699,6 +699,11 @@ async fn a_long_intro_is_cut_behind_the_role_notice_and_never_cuts_into_it() {
         context.ends_with('I'),
         "the intro is what is cut: {context:?}"
     );
+
+    // A limit below the notice itself: the notice still comes whole (a cut
+    // one could read as another role's name), and the intro is all that goes.
+    let tiny = role_window(h, Some("review"), 1).await;
+    assert_eq!(context_of(h, &tiny).await, pointer_lead("review"));
 }
 
 #[tokio::test]

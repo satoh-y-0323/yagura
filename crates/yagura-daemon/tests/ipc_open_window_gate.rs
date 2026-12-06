@@ -406,7 +406,7 @@ const BOTH_AXES: &str =
 /// Only the model axis mapped: a row's effort cannot be applied to it.
 const MODEL_AXIS_ONLY: &str = "\n[model]\nargs = [\"--tier\", \"{value}\"]\n";
 
-const ROLES: &str = "schema = 1\n\n\
+const ROLES: &str = "schema = 1\ndefault_role = \"plain\"\n\n\
     [[role]]\nname = \"reviewer\"\nprofile = \"role-a\"\nmodel = \"m-a\"\neffort = \"e-a\"\n\n\
     [[role]]\nname = \"plain\"\nprofile = \"role-a\"\n\n\
     [[role]]\nname = \"bare\"\nprofile = \"role-none\"\n";
@@ -536,7 +536,8 @@ async fn a_role_that_cannot_be_used_is_refused_before_anyone_is_asked_and_names_
     let mut requester = window_connection(&h).await;
     let before = window_count(&h).await;
 
-    // No row, a name the rule refuses, and the empty name.
+    // No row (while `default_role` is set), a name the rule refuses, and the
+    // empty name.
     for role in ["ghost", "bad/name", ""] {
         send_open_role(&mut requester, role, None).await;
         assert_eq!(
@@ -549,6 +550,14 @@ async fn a_role_that_cannot_be_used_is_refused_before_anyone_is_asked_and_names_
             expect_error_naming(read_response(&mut requester).await, "invalid_argument").as_deref(),
             Some("role"),
             "role {role:?} with a profile"
+        );
+        // A profile that can carry a role: only the row check can refuse
+        // here, and `default_role` must not stand in for the missing row.
+        send_open_role(&mut requester, role, Some("role-a")).await;
+        assert_eq!(
+            expect_error_naming(read_response(&mut requester).await, "invalid_argument").as_deref(),
+            Some("role"),
+            "role {role:?} with a profile that can carry a role"
         );
     }
     // A valid role paired with a profile that declares no way to hand its CLI
