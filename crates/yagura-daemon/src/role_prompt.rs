@@ -328,6 +328,11 @@ fn removed_leaf(name: &str, stamp: &str, attempt: u32) -> String {
     }
 }
 
+/// Whether `leaf` is a name [`removed_leaf`] gives `name`'s file at `stamp`.
+pub(crate) fn is_removed_leaf(leaf: &str, name: &str, stamp: &str) -> bool {
+    (1..=MOVE_ASIDE_ATTEMPTS).any(|attempt| removed_leaf(name, stamp, attempt) == leaf)
+}
+
 /// The first name in `removed/` that nothing holds yet for `name` at `stamp`.
 /// Nothing is created or moved.
 ///

@@ -14,8 +14,8 @@ use tokio::sync::Semaphore;
 
 use crate::config::DaemonConfig;
 use crate::profile::{self, ProfileListing};
-use crate::role_prompt::{self, PromptPlaces, RolePrompt, ValidPrompt};
-use crate::role_save::{self, Convergence, DiskOps, MovePlan, SaveOutcome};
+use crate::role_prompt::{self, RolePrompt, ValidPrompt};
+use crate::role_save::{self, Convergence, DiskOps, MovePlan, SaveOps, SaveOutcome};
 use crate::roles::{self, RolesError, RolesSource, RolesTable, TableWrite};
 use yagura_protocol::PromptCarry;
 
@@ -94,19 +94,19 @@ impl RoleFiles {
     }
 
     /// Finishes or undoes a save that stopped part way, if a record says one
-    /// did; see [`role_save::converge`]. False while a record is still left,
-    /// which a new save must not be started over.
+    /// did; see [`role_save::converge`]. `Unfinished` while a record is still
+    /// left, which a new save must not be started over.
     ///
     /// Folders that cannot be resolved count as settled: the save itself
     /// resolves them next and answers with its own error.
-    pub(super) fn settle_saves(&self) -> bool {
+    pub(super) fn settle_saves(&self) -> Convergence {
         let Some(path) = self.roles_path() else {
-            return true;
+            return Convergence::Settled;
         };
-        let (Ok(places), Ok(ops)) = (PromptPlaces::of_table(path), DiskOps::new(path)) else {
-            return true;
+        let Ok(ops) = DiskOps::new(path) else {
+            return Convergence::Settled;
         };
-        role_save::converge(&ops, &places) == Convergence::Settled
+        role_save::converge(&ops)
     }
 
     /// Saves `write` as `roles.toml` and moves the prompt files the save
@@ -124,16 +124,9 @@ impl RoleFiles {
         carry: &[PromptCarry],
     ) -> std::io::Result<SaveOutcome> {
         let path = self.roles_path().ok_or_else(no_roles_path_io)?;
-        let places = PromptPlaces::of_table(path)?;
         let ops = DiskOps::new(path)?;
         let Some(previous) = previous else {
-            return Ok(role_save::execute(
-                &ops,
-                &places,
-                &MovePlan::default(),
-                None,
-                write,
-            ));
+            return Ok(role_save::execute(&ops, &MovePlan::default(), None, write));
         };
         let old_names: HashSet<String> = previous
             .table
@@ -141,8 +134,13 @@ impl RoleFiles {
             .iter()
             .map(|row| row.name.clone())
             .collect();
-        let plan = match MovePlan::resolve(&places, &old_names, new_names, carry, SystemTime::now())
-        {
+        let plan = match MovePlan::resolve(
+            ops.places(),
+            &old_names,
+            new_names,
+            carry,
+            SystemTime::now(),
+        ) {
             Ok(plan) => plan,
             Err(err) => {
                 tracing::warn!(error = %err, "the prompt files a save touches could not be inspected");
@@ -151,7 +149,6 @@ impl RoleFiles {
         };
         Ok(role_save::execute(
             &ops,
-            &places,
             &plan,
             previous.text.as_deref(),
             write,

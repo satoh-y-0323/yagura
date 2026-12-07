@@ -2,9 +2,9 @@
 //!
 //! A save frees the prompt places it touches (into `roles/removed/`), writes
 //! `roles.toml`, then carries each renamed row's file to its new name. The
-//! table's write is the one commit point; everything before and after it is a
-//! move that never replaces anything, so a failure undoes the moves in
-//! reverse and the answer says what is in effect.
+//! table's write is the commit point: a failure before it undoes the freeing,
+//! and from it on the save only goes forward, so the answer and the direction
+//! settling takes later can never point opposite ways.
 //!
 //! The order is: record the intent, free the places, write the table, mark the
 //! record `committed`, carry the files, remove the record. The record is
@@ -23,19 +23,20 @@
 //! }
 //! ```
 //!
-//! `stage` is `pending` (before the table is written), `committed` (the table
-//! is written, the files are being carried) or `rolling_back` (a carry failed
-//! and the save is being undone). `old_roles` is `null` when there was no
-//! `roles.toml`. Each `leaf` is a name in `roles/removed/`.
+//! `stage` is `pending` (the record is written; no file has been carried) or
+//! `committed` (the table is written, the files are being carried). `old_roles`
+//! is `null` when there was no `roles.toml`. Each `leaf` is a name in
+//! `roles/removed/`.
 //!
 //! The file operations are behind [`SaveOps`] so a test can fail the n-th one;
 //! the product passes [`DiskOps`]. A save that moves nothing writes the table
 //! alone and needs no record.
 //!
 //! A record that is still on disk when no save is running belongs to a save
-//! the daemon did not finish. [`converge`] reads it and, from the stage and
-//! the table in effect, finishes the carry (`committed`) or undoes the save
-//! (`pending`, `rolling_back`); it can run any number of times.
+//! that did not finish. [`converge`] reads it and, from the stage and the table
+//! in effect, goes forward (carries the files) or backward (puts the freed
+//! files back); it can run any number of times. A file that cannot be moved
+//! stays in `roles/removed/` and the record stays, so the next run moves it.
 
 use std::collections::HashSet;
 use std::io;
@@ -47,7 +48,7 @@ use yagura_protocol::PromptCarry;
 
 use crate::config_file::{ConfigFileError, MAX_CONFIG_FILE_BYTES, read_config_file_up_to};
 use crate::config_rewrite::{self, RewriteError};
-use crate::role_prompt::{PromptPlaces, free_removed_leaf, utc_stamp};
+use crate::role_prompt::{PromptPlaces, free_removed_leaf, is_removed_leaf, utc_stamp};
 use crate::roles::{MAX_ROLE_ROWS, TableWrite, is_valid_role_name};
 
 /// The save record's file name inside `roles/`.
@@ -64,13 +65,14 @@ const MAX_RECORD_NAMES: usize = 3 * MAX_ROLE_ROWS;
 /// JSON escapes its quotes and line breaks) and a generous allowance per name.
 const MAX_RECORD_BYTES: usize = 2 * 2 * MAX_CONFIG_FILE_BYTES + MAX_RECORD_NAMES * 512;
 
-/// How far a save got.
+/// How far a save got, as the record on disk says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Stage {
+    /// No file has been carried.
     Pending,
+    /// The table is written; carrying has begun or may begin.
     Committed,
-    RollingBack,
 }
 
 /// A prompt place freed into `roles/removed/`.
@@ -155,23 +157,6 @@ fn is_stamp(stamp: &str) -> bool {
             && time.len() == 6
             && date.bytes().chain(time.bytes()).all(|b| b.is_ascii_digit())
     })
-}
-
-/// Whether `leaf` is a name `removed/` gives role `name`'s file at `stamp`:
-/// `<name>-<stamp>[-<number>].md`.
-fn is_removed_leaf(leaf: &str, name: &str, stamp: &str) -> bool {
-    let Some(rest) = leaf
-        .strip_prefix(name)
-        .and_then(|rest| rest.strip_prefix('-'))
-        .and_then(|rest| rest.strip_prefix(stamp))
-        .and_then(|rest| rest.strip_suffix(".md"))
-    else {
-        return false;
-    };
-    rest.is_empty()
-        || rest
-            .strip_prefix('-')
-            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// What a save moves: the places to free and the files to carry, decided
@@ -264,12 +249,12 @@ fn names_to_free(
 
 /// The file operations a save is made of.
 pub(crate) trait SaveOps {
+    /// The prompt places the operations work on.
+    fn places(&self) -> &PromptPlaces;
     /// Moves `from` to `to_dir/to_name`, never replacing anything.
     fn move_file(&self, from: &Path, to_dir: &Path, to_name: &str) -> io::Result<()>;
     /// Replaces `roles.toml` with `content`.
     fn write_table(&self, content: &str) -> io::Result<()>;
-    /// Puts `roles.toml` back as `previous` (removes it when there was none).
-    fn restore_table(&self, previous: Option<&str>) -> io::Result<()>;
     /// Replaces the save record.
     fn write_record(&self, record: &SaveRecord) -> io::Result<()>;
     /// Removes the save record; one that is not there is not an error.
@@ -285,7 +270,7 @@ pub(crate) trait SaveOps {
 pub(crate) enum RecordRead {
     Absent,
     Present(SaveRecord),
-    /// A file that is no record this code could have written, with why.
+    /// Something that is no record this code could have written, with why.
     Unusable(&'static str),
 }
 
@@ -333,19 +318,16 @@ impl DiskOps {
     reason = "the move is reached only through ipc's RoleFiles, which clippy.toml enforces for the functions that build and run a save"
 )]
 impl SaveOps for DiskOps {
+    fn places(&self) -> &PromptPlaces {
+        &self.places
+    }
+
     fn move_file(&self, from: &Path, to_dir: &Path, to_name: &str) -> io::Result<()> {
         yagura_os::move_config_no_replace(&self.places.dirs.base_dir, from, to_dir, to_name)
     }
 
     fn write_table(&self, content: &str) -> io::Result<()> {
         self.replace_table(content)
-    }
-
-    fn restore_table(&self, previous: Option<&str>) -> io::Result<()> {
-        match previous {
-            Some(text) => self.replace_table(text),
-            None => ignore_not_found(std::fs::remove_file(&self.roles_path)),
-        }
     }
 
     fn write_record(&self, record: &SaveRecord) -> io::Result<()> {
@@ -359,16 +341,19 @@ impl SaveOps for DiskOps {
     }
 
     fn remove_record(&self) -> io::Result<()> {
-        ignore_not_found(std::fs::remove_file(
-            self.places.dirs.leaf_dir.join(RECORD_FILE),
-        ))
+        ignore_not_found(std::fs::remove_file(record_path(&self.places)))
     }
 
     fn read_record(&self) -> io::Result<RecordRead> {
-        let path = self.places.dirs.leaf_dir.join(RECORD_FILE);
+        let path = record_path(&self.places);
         let bytes = match read_config_file_up_to(&path, MAX_RECORD_BYTES) {
             Ok(Some(bytes)) => bytes,
             Ok(None) => return Ok(RecordRead::Absent),
+            // Not a regular file (a folder, a pipe): no record this code could
+            // have written, and nothing to read.
+            Err(ConfigFileError::Io(err)) if err.kind() == io::ErrorKind::InvalidInput => {
+                return Ok(RecordRead::Unusable("not a regular file"));
+            }
             Err(ConfigFileError::Io(err)) => return Err(err),
             Err(ConfigFileError::TooLarge) => return Ok(RecordRead::Unusable("too large")),
         };
@@ -388,6 +373,11 @@ impl SaveOps for DiskOps {
             Err(ConfigFileError::TooLarge) => Ok(TableRead::Unusable),
         }
     }
+}
+
+/// Where the save record lives.
+fn record_path(places: &PromptPlaces) -> PathBuf {
+    places.dirs.leaf_dir.join(RECORD_FILE)
 }
 
 fn ignore_not_found(result: io::Result<()>) -> io::Result<()> {
@@ -414,40 +404,263 @@ fn present(path: &Path) -> io::Result<bool> {
 }
 
 /// What a save came to, which is also what is in effect afterwards.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum SaveOutcome {
-    /// The new table is in effect and every file is where it belongs.
-    Saved,
+    /// The new table is in effect and the save only goes forward from here.
+    /// `waiting` names the rows whose file is in `roles/removed/`, not yet
+    /// moved to the row's place; the record stays until the next
+    /// [`converge`] moves them. Empty when every file is where it belongs.
+    Saved { waiting: Vec<String> },
     /// The old table is in effect. `files_left` is true when some freed files
-    /// could not be put back and are in `roles/removed/`.
+    /// are still in `roles/removed/`.
     NotSaved { files_left: bool },
-    /// The new table is in effect but a carried file could not be returned to
-    /// `removed/`: it stays where the carry put it or in `removed/`, and the
-    /// record stays for the next start to finish.
-    Stuck,
+}
+
+/// Which way the files of a save move: carried to their new names
+/// (`Forward`), put back where they were (`Backward`), or not moved at all
+/// because the record cannot be trusted (`Drop`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Direction {
+    Forward,
+    Backward,
+    Drop,
+}
+
+/// Which of the two tables a save involves is in effect.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Table {
+    Old,
+    New,
+    /// The two are the same text.
+    Both,
+    /// Neither: something wrote the table since.
+    Neither,
+}
+
+/// The one rule that decides the direction, from the stage the record on disk
+/// says and the table in effect. A save that fails and settling a record left
+/// on disk both ask it, so they can never disagree.
+///
+/// Once the table is the new one (or the record says `committed`) the save is
+/// past its commit point and only goes forward; a `pending` record carried
+/// nothing, so a table that is still the old one is undone.
+fn direction(stage: Stage, table: Table) -> Direction {
+    match (stage, table) {
+        (Stage::Pending, Table::New) | (Stage::Committed, Table::New | Table::Both) => {
+            Direction::Forward
+        }
+        (Stage::Pending, Table::Old | Table::Both) => Direction::Backward,
+        (_, Table::Neither) | (Stage::Committed, Table::Old) => Direction::Drop,
+    }
+}
+
+/// The table in effect after a save wrote (or failed to write) `new`.
+/// `replace_config_file` leaves its target alone when it fails.
+fn table_after_write(previous: Option<&str>, new: &str, written: bool) -> Table {
+    if previous == Some(new) {
+        Table::Both
+    } else if written {
+        Table::New
+    } else {
+        Table::Old
+    }
+}
+
+/// One file that is to move out of `roles/removed/` to a prompt place.
+struct Transfer {
+    /// The role whose place the file goes to.
+    name: String,
+    from: PathBuf,
+    to: PathBuf,
+}
+
+/// The files `record` moves in `direction`, in the order they are tried:
+/// carried files to their new names (`Forward`), freed files back to their
+/// own places in reverse order (`Backward`).
+fn transfers(places: &PromptPlaces, record: &SaveRecord, direction: Direction) -> Vec<Transfer> {
+    let removed = places.removed_dir();
+    match direction {
+        Direction::Forward => record
+            .carry
+            .iter()
+            .filter_map(|carry| {
+                let leaf = record.leaf_of(&carry.from)?;
+                Some(Transfer {
+                    name: carry.to.clone(),
+                    from: removed.join(leaf),
+                    to: places.place(&carry.to),
+                })
+            })
+            .collect(),
+        Direction::Backward => record
+            .aside
+            .iter()
+            .rev()
+            .map(|aside| Transfer {
+                name: aside.name.clone(),
+                from: removed.join(&aside.leaf),
+                to: places.place(&aside.name),
+            })
+            .collect(),
+        Direction::Drop => Vec::new(),
+    }
+}
+
+/// What a [`Transfer`] stands at.
+enum Look {
+    /// Nothing is in `removed/` any more.
+    Done,
+    /// The file is in `removed/` and the place it belongs to holds something
+    /// else, which is never replaced.
+    Blocked,
+    /// The file is in `removed/` and its place is empty.
+    Ready,
+    /// The disk could not tell.
+    Unknown(io::Error),
+}
+
+fn look(transfer: &Transfer) -> Look {
+    match present(&transfer.from) {
+        Ok(false) => return Look::Done,
+        Ok(true) => {}
+        Err(err) => return Look::Unknown(err),
+    }
+    match present(&transfer.to) {
+        Ok(true) => Look::Blocked,
+        Ok(false) => Look::Ready,
+        Err(err) => Look::Unknown(err),
+    }
+}
+
+/// How many of a record's files are not yet where `direction` puts them.
+struct Survey {
+    /// The rows whose file waits in `removed/` for its place (the place is
+    /// empty, or the disk could not say, which counts as waiting).
+    waiting: Vec<String>,
+    /// Whether any file is still in `removed/`, a blocked one included.
+    left: bool,
+}
+
+/// The one count of the files that wait to move into their places, whichever
+/// way `direction` goes. A transfer the disk cannot tell about is logged (the
+/// record's path, the file's path, the error) and counts as waiting.
+fn survey(places: &PromptPlaces, record: &SaveRecord, direction: Direction) -> Survey {
+    let mut survey = Survey {
+        waiting: Vec::new(),
+        left: false,
+    };
+    for transfer in transfers(places, record, direction) {
+        match look(&transfer) {
+            Look::Done => {}
+            Look::Blocked => survey.left = true,
+            Look::Ready => {
+                survey.left = true;
+                survey.waiting.push(transfer.name);
+            }
+            Look::Unknown(err) => {
+                tracing::warn!(
+                    error = %err,
+                    record = %record_path(places).display(),
+                    file = %transfer.from.display(),
+                    "a prompt file could not be looked at and is counted as waiting"
+                );
+                survey.left = true;
+                survey.waiting.push(transfer.name);
+            }
+        }
+    }
+    survey
+}
+
+/// How far a run of one direction got.
+struct Went {
+    waiting: Vec<String>,
+    left: bool,
+    /// The record is gone: every file is moved or left where its place is
+    /// taken.
+    settled: bool,
+}
+
+/// Moves every file of `record` in `direction` that is in `removed/` and has
+/// an empty place, then removes the record when none waits. One file that
+/// cannot move does not stop the others. The record's stage on disk must
+/// already allow the direction (`committed` for `Forward`).
+fn run(ops: &impl SaveOps, record: &SaveRecord, direction: Direction) -> Went {
+    let places = ops.places();
+    for transfer in transfers(places, record, direction) {
+        match look(&transfer) {
+            Look::Ready => {
+                let to_name = PromptPlaces::file_name(&transfer.name);
+                if let Err(err) = ops.move_file(&transfer.from, &places.dirs.leaf_dir, &to_name) {
+                    tracing::warn!(
+                        error = %err,
+                        record = %record_path(places).display(),
+                        from = %transfer.from.display(),
+                        to = %transfer.to.display(),
+                        "a prompt file could not be moved to its place"
+                    );
+                }
+            }
+            Look::Blocked => tracing::warn!(
+                record = %record_path(places).display(),
+                from = %transfer.from.display(),
+                to = %transfer.to.display(),
+                "a prompt file is not moved: its place is taken; it stays in removed/"
+            ),
+            Look::Done | Look::Unknown(_) => {}
+        }
+    }
+    let Survey { waiting, left } = survey(places, record, direction);
+    let settled = waiting.is_empty() && remove_record(ops, places);
+    Went {
+        waiting,
+        left,
+        settled,
+    }
+}
+
+/// Removes the record; false (and logged) when that failed.
+fn remove_record(ops: &impl SaveOps, places: &PromptPlaces) -> bool {
+    match ops.remove_record() {
+        Ok(()) => true,
+        Err(err) => {
+            tracing::warn!(
+                error = %err,
+                record = %record_path(places).display(),
+                "the save record could not be removed"
+            );
+            false
+        }
+    }
 }
 
 /// Runs the save of `write` over the moves in `plan`; `previous` is the text
 /// of `roles.toml` before the save (`None` when there was none).
 ///
-/// The first failure stops the save and undoes what was done; see
-/// [`SaveOutcome`] for what each ending leaves. Blocking.
+/// The table's write is the commit point. A failure before it, or a table
+/// write that fails, puts the freed files back and answers
+/// [`SaveOutcome::NotSaved`]. Once the table is written the save only goes
+/// forward: a failure after it answers [`SaveOutcome::Saved`] with the rows
+/// whose file is not yet carried, and leaves the record for [`converge`].
+/// Blocking.
 pub(crate) fn execute(
     ops: &impl SaveOps,
-    places: &PromptPlaces,
     plan: &MovePlan,
     previous: Option<&str>,
     write: &TableWrite,
 ) -> SaveOutcome {
     if plan.is_empty() {
         return match ops.write_table(write.as_str()) {
-            Ok(()) => SaveOutcome::Saved,
+            Ok(()) => SaveOutcome::Saved {
+                waiting: Vec::new(),
+            },
             Err(err) => {
                 tracing::warn!(error = %err, "the role table could not be written");
                 SaveOutcome::NotSaved { files_left: false }
             }
         };
     }
+    let places = ops.places();
     let removed = places.removed_dir();
     let mut record = SaveRecord {
         version: RECORD_VERSION,
@@ -460,189 +673,108 @@ pub(crate) fn execute(
     };
     if let Err(err) = ops.write_record(&record) {
         tracing::warn!(error = %err, "the save record could not be written");
-        return roll_back(ops, places, &record, false);
+        return SaveOutcome::NotSaved { files_left: false };
     }
     for aside in &record.aside {
         if let Err(err) = ops.move_file(&places.place(&aside.name), &removed, &aside.leaf) {
             tracing::warn!(error = %err, "a prompt file could not be freed");
-            return roll_back(ops, places, &record, false);
+            return after_failure(
+                ops,
+                &record,
+                table_after_write(previous, write.as_str(), false),
+            );
         }
     }
     if let Err(err) = ops.write_table(write.as_str()) {
         tracing::warn!(error = %err, "the role table could not be written");
-        return roll_back(ops, places, &record, false);
-    }
-    record.stage = Stage::Committed;
-    if let Err(err) = ops.write_record(&record) {
-        tracing::warn!(error = %err, "the save record could not be marked committed");
-        return roll_back(ops, places, &record, true);
-    }
-    for carry in &record.carry {
-        let Some(leaf) = record.leaf_of(&carry.from) else {
-            continue;
-        };
-        let moved = ops.move_file(
-            &removed.join(leaf),
-            &places.dirs.leaf_dir,
-            &PromptPlaces::file_name(&carry.to),
+        return after_failure(
+            ops,
+            &record,
+            table_after_write(previous, write.as_str(), false),
         );
-        if let Err(err) = moved {
-            tracing::warn!(error = %err, "a prompt file could not be carried to its new name");
-            record.stage = Stage::RollingBack;
-            if let Err(err) = ops.write_record(&record) {
-                tracing::warn!(error = %err, "the save record could not be marked rolling back");
-                warn_left_in_removed(places, &record);
-                return SaveOutcome::Stuck;
-            }
-            return roll_back(ops, places, &record, true);
-        }
     }
-    if let Err(err) = ops.remove_record() {
-        tracing::warn!(error = %err, "the save record could not be removed");
+    let table = table_after_write(previous, write.as_str(), true);
+    let committed = SaveRecord {
+        stage: Stage::Committed,
+        ..record.clone()
+    };
+    if let Err(err) = ops.write_record(&committed) {
+        // Not tried again: the same write would fail the same way. The record
+        // stays `pending`, so nothing is carried until a later run marks it.
+        tracing::warn!(
+            error = %err,
+            record = %record_path(places).display(),
+            "the save record could not be marked committed"
+        );
+        return after_failure(ops, &record, table);
     }
-    SaveOutcome::Saved
-}
-
-/// How far [`undo`] got.
-enum Undone {
-    /// Every carried and freed file is back and the table is as it was.
-    All,
-    /// Some freed files are still in `removed/` (the others are back).
-    FilesLeft,
-    /// A carried file or the table could not be put back; nothing after it ran.
-    Stuck,
-}
-
-/// Undoes a save from what is on disk: carried files go back to `removed/`,
-/// the table goes back (when `table_is_new`), and freed files go back to
-/// their places. It stops at the first carried file or the table that cannot
-/// be put back, since going on would let a row's place hold another row's
-/// file; a freed file that cannot be put back does not stop the others. The
-/// record is left for the caller.
-fn undo(
-    ops: &impl SaveOps,
-    places: &PromptPlaces,
-    record: &SaveRecord,
-    table_is_new: bool,
-) -> Undone {
-    let removed = places.removed_dir();
-    // A carry starts only after the record says `committed`, so a record
-    // still `pending` has carried nothing and what sits at a `to` is not ours.
-    let carried_any = record.stage != Stage::Pending;
-    for carry in record.carry.iter().rev().filter(|_| carried_any) {
-        let Some(leaf) = record.leaf_of(&carry.from) else {
-            continue;
-        };
-        let carried = places.place(&carry.to);
-        // What is at `to` came from a carry only once `to`'s own file has been
-        // freed; before that it is `to`'s original and stays.
-        let to_freed = match record.leaf_of(&carry.to) {
-            Some(to_leaf) => present(&removed.join(to_leaf)),
-            None => Ok(true),
-        };
-        let back = match (present(&carried), present(&removed.join(leaf)), to_freed) {
-            (Ok(true), Ok(false), Ok(true)) => ops.move_file(&carried, &removed, leaf),
-            (Ok(_), Ok(_), Ok(_)) => continue,
-            (Err(err), _, _) | (_, Err(err), _) | (_, _, Err(err)) => Err(err),
-        };
-        if let Err(err) = back {
-            tracing::warn!(
-                error = %err,
-                from = %carried.display(),
-                to = %removed.join(leaf).display(),
-                "a carried prompt file could not be put back"
-            );
-            warn_left_in_removed(places, record);
-            return Undone::Stuck;
-        }
-    }
-    if table_is_new && let Err(err) = ops.restore_table(record.old_roles.as_deref()) {
-        tracing::warn!(error = %err, "the role table could not be put back");
-        warn_left_in_removed(places, record);
-        return Undone::Stuck;
-    }
-    let mut files_left = false;
-    for aside in record.aside.iter().rev() {
-        let freed = removed.join(&aside.leaf);
-        let place = places.place(&aside.name);
-        let back = match (present(&freed), present(&place)) {
-            (Ok(false), _) => continue,
-            (Ok(true), Ok(false)) => ops.move_file(
-                &freed,
-                &places.dirs.leaf_dir,
-                &PromptPlaces::file_name(&aside.name),
-            ),
-            (Ok(true), Ok(true)) => Err(io::Error::new(
-                io::ErrorKind::AlreadyExists,
-                "the place is taken",
-            )),
-            (Err(err), _) | (_, Err(err)) => Err(err),
-        };
-        if let Err(err) = back {
-            tracing::warn!(
-                error = %err,
-                from = %freed.display(),
-                to = %place.display(),
-                "a freed prompt file could not be put back"
-            );
-            files_left = true;
-        }
-    }
-    if files_left {
-        Undone::FilesLeft
-    } else {
-        Undone::All
+    record = committed;
+    let went = run(ops, &record, Direction::Forward);
+    SaveOutcome::Saved {
+        waiting: went.waiting,
     }
 }
 
-/// Undoes a save that failed in this process and removes its record once
-/// everything is back; see [`undo`].
-fn roll_back(
-    ops: &impl SaveOps,
-    places: &PromptPlaces,
-    record: &SaveRecord,
-    table_is_new: bool,
-) -> SaveOutcome {
-    match undo(ops, places, record, table_is_new) {
-        Undone::Stuck => SaveOutcome::Stuck,
-        Undone::FilesLeft => SaveOutcome::NotSaved { files_left: true },
-        Undone::All => {
-            if let Err(err) = ops.remove_record() {
-                tracing::warn!(error = %err, "the save record could not be removed");
-            }
-            SaveOutcome::NotSaved { files_left: false }
-        }
+/// The answer after a failure, with the stage on disk in `record` and the
+/// table in effect: the direction is the one settling would take.
+fn after_failure(ops: &impl SaveOps, record: &SaveRecord, table: Table) -> SaveOutcome {
+    match direction(record.stage, table) {
+        Direction::Forward => SaveOutcome::Saved {
+            waiting: survey(ops.places(), record, Direction::Forward).waiting,
+        },
+        // `Drop` cannot follow a save's own failure (the table is one of the
+        // two it wrote); the files are left alone either way.
+        Direction::Backward | Direction::Drop => SaveOutcome::NotSaved {
+            files_left: run(ops, record, Direction::Backward).left,
+        },
     }
 }
 
 /// Whether a save record is still waiting for the next [`converge`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Convergence {
     /// No record is left: nothing was pending, or it has been settled.
     Settled,
     /// A record is left (the log names the files): a new save must not start.
-    Unfinished,
+    /// `waiting` names the rows whose file is in `removed/`, waiting for its
+    /// place; it is empty when the record is left for another reason.
+    Unfinished { waiting: Vec<String> },
+}
+
+impl Convergence {
+    fn unfinished() -> Self {
+        Self::Unfinished {
+            waiting: Vec::new(),
+        }
+    }
 }
 
 /// Settles the save a stopped daemon left, if a record says one was running.
 /// Safe to run again after any stop: every step looks at what is on disk
 /// before it moves anything, and nothing is replaced.
 ///
-/// The table in effect decides what the record may be used for. A record
-/// that is not one this code could have written, or that finds a table the
-/// save did not write (the user edited it while the daemon was down), moves
-/// nothing and is dropped, the files it named staying in `removed/`. A
-/// `committed` record carries each file still in `removed/` to its new name;
-/// a `pending` or `rolling_back` one undoes the save. The record is removed
-/// last, so a stop in the middle is settled by the next run. Blocking.
-pub(crate) fn converge(ops: &impl SaveOps, places: &PromptPlaces) -> Convergence {
+/// The table in effect and the record's stage decide the direction (see
+/// [`direction`]). A record that is not one this code could have written, or
+/// that finds a table the save did not write (the user edited it while the
+/// daemon was down), moves nothing and is dropped, the files it named staying
+/// in `removed/`. A record whose table is the new one is carried forward (a
+/// `pending` one is marked `committed` first, so a carry never runs under a
+/// `pending` record); one whose table is the old one puts the freed files
+/// back. The record is removed last, so a stop in the middle is settled by the
+/// next run. Blocking.
+pub(crate) fn converge(ops: &impl SaveOps) -> Convergence {
+    let places = ops.places();
     let record = match ops.read_record() {
         Ok(RecordRead::Absent) => return Convergence::Settled,
         Ok(RecordRead::Present(record)) => record,
         Ok(RecordRead::Unusable(why)) => return drop_record(ops, why),
         Err(err) => {
-            tracing::warn!(error = %err, "the save record could not be read");
-            return Convergence::Unfinished;
+            tracing::warn!(
+                error = %err,
+                record = %record_path(places).display(),
+                "the save record could not be read"
+            );
+            return Convergence::unfinished();
         }
     };
     if let Err(why) = record.check() {
@@ -651,8 +783,12 @@ pub(crate) fn converge(ops: &impl SaveOps, places: &PromptPlaces) -> Convergence
     let table = match ops.read_table() {
         Ok(table) => table,
         Err(err) => {
-            tracing::warn!(error = %err, "the role table could not be read to settle a save");
-            return Convergence::Unfinished;
+            tracing::warn!(
+                error = %err,
+                record = %record_path(places).display(),
+                "the role table could not be read to settle a save"
+            );
+            return Convergence::unfinished();
         }
     };
     let is_old = match (&table, &record.old_roles) {
@@ -661,69 +797,41 @@ pub(crate) fn converge(ops: &impl SaveOps, places: &PromptPlaces) -> Convergence
         _ => false,
     };
     let is_new = matches!(&table, TableRead::Text(text) if *text == record.new_roles);
-    if record.stage == Stage::Committed {
-        // The table is written before `committed` is, so a committed save
-        // finds the new one; anything else was written since.
-        if !is_new {
-            return drop_record(ops, "a table the save did not write");
-        }
-        return finish(ops, places, &record);
-    }
-    if !is_old && !is_new {
-        return drop_record(ops, "a table the save did not write");
-    }
-    match undo(ops, places, &record, is_new) {
-        Undone::All => remove_settled_record(ops),
-        Undone::FilesLeft | Undone::Stuck => Convergence::Unfinished,
-    }
-}
-
-/// Carries every file of a `committed` record that is still in `removed/` to
-/// its new name, then removes the record.
-fn finish(ops: &impl SaveOps, places: &PromptPlaces, record: &SaveRecord) -> Convergence {
-    let removed = places.removed_dir();
-    for carry in &record.carry {
-        let Some(leaf) = record.leaf_of(&carry.from) else {
-            continue;
-        };
-        let from = removed.join(leaf);
-        let to = places.place(&carry.to);
-        let moved = match (present(&from), present(&to)) {
-            (Ok(false), _) => continue,
-            (Ok(true), Ok(false)) => ops.move_file(
-                &from,
-                &places.dirs.leaf_dir,
-                &PromptPlaces::file_name(&carry.to),
-            ),
-            (Ok(true), Ok(true)) => {
+    let table = match (is_old, is_new) {
+        (true, true) => Table::Both,
+        (true, false) => Table::Old,
+        (false, true) => Table::New,
+        (false, false) => Table::Neither,
+    };
+    let direction = direction(record.stage, table);
+    let went = match direction {
+        Direction::Drop => return drop_record(ops, "a table the save did not write"),
+        Direction::Backward => run(ops, &record, direction),
+        Direction::Forward => {
+            let committed = SaveRecord {
+                stage: Stage::Committed,
+                ..record.clone()
+            };
+            if record.stage == Stage::Pending
+                && let Err(err) = ops.write_record(&committed)
+            {
                 tracing::warn!(
-                    from = %from.display(),
-                    to = %to.display(),
-                    "a prompt file is not carried: its new place is taken"
+                    error = %err,
+                    record = %record_path(places).display(),
+                    "the save record could not be marked committed"
                 );
-                continue;
+                return Convergence::Unfinished {
+                    waiting: survey(places, &record, direction).waiting,
+                };
             }
-            (Err(err), _) | (_, Err(err)) => Err(err),
-        };
-        if let Err(err) = moved {
-            tracing::warn!(
-                error = %err,
-                from = %from.display(),
-                to = %to.display(),
-                "a prompt file could not be carried to its new name"
-            );
-            return Convergence::Unfinished;
+            run(ops, &committed, direction)
         }
-    }
-    remove_settled_record(ops)
-}
-
-fn remove_settled_record(ops: &impl SaveOps) -> Convergence {
-    match ops.remove_record() {
-        Ok(()) => Convergence::Settled,
-        Err(err) => {
-            tracing::warn!(error = %err, "the save record could not be removed");
-            Convergence::Unfinished
+    };
+    if went.settled {
+        Convergence::Settled
+    } else {
+        Convergence::Unfinished {
+            waiting: went.waiting,
         }
     }
 }
@@ -733,24 +841,13 @@ fn remove_settled_record(ops: &impl SaveOps) -> Convergence {
 fn drop_record(ops: &impl SaveOps, why: &str) -> Convergence {
     tracing::warn!(
         reason = why,
+        record = %record_path(ops.places()).display(),
         "an earlier save record cannot be used and is dropped; the files it freed stay in roles/removed/"
     );
-    remove_settled_record(ops)
-}
-
-/// Names, in the log, each freed file that is still in `removed/` and the
-/// place it belongs to.
-fn warn_left_in_removed(places: &PromptPlaces, record: &SaveRecord) {
-    let removed = places.removed_dir();
-    for aside in &record.aside {
-        let freed = removed.join(&aside.leaf);
-        if present(&freed).unwrap_or(true) {
-            tracing::warn!(
-                from = %freed.display(),
-                to = %places.place(&aside.name).display(),
-                "a prompt file is still in removed/"
-            );
-        }
+    if remove_record(ops, ops.places()) {
+        Convergence::Settled
+    } else {
+        Convergence::unfinished()
     }
 }
 
@@ -784,6 +881,17 @@ mod tests {
         after: &'static [&'static str],
         carry: &'static [(&'static str, &'static str)],
         places: &'static [(&'static str, Place)],
+        /// Files `removed/` already holds before the save, as (role name,
+        /// text): each is named as that role's file moved aside at the save's
+        /// own time, so the save's move of the same name has to take another.
+        removed: &'static [(&'static str, &'static str)],
+    }
+
+    /// The time every save in these tests runs at.
+    const NOW_SECS: u64 = 1_709_251_199;
+
+    fn now() -> SystemTime {
+        UNIX_EPOCH + Duration::from_secs(NOW_SECS)
     }
 
     const SCENARIOS: &[Scenario] = &[
@@ -792,6 +900,7 @@ mod tests {
             before: &["alpha", "beta"],
             after: &["gamma", "beta"],
             carry: &[("alpha", "gamma")],
+            removed: &[],
             places: &[
                 ("alpha", Place::File("alpha body")),
                 ("beta", Place::File("beta body")),
@@ -802,6 +911,7 @@ mod tests {
             before: &["alpha", "beta"],
             after: &["alpha", "beta"],
             carry: &[("alpha", "beta"), ("beta", "alpha")],
+            removed: &[],
             places: &[
                 ("alpha", Place::File("alpha body")),
                 ("beta", Place::File("beta body")),
@@ -812,6 +922,7 @@ mod tests {
             before: &["alpha", "beta"],
             after: &["beta", "alpha"],
             carry: &[("alpha", "beta"), ("beta", "alpha")],
+            removed: &[],
             places: &[
                 ("alpha", Place::File("alpha body")),
                 ("beta", Place::File("beta body")),
@@ -822,6 +933,7 @@ mod tests {
             before: &["alpha", "beta"],
             after: &["alpha"],
             carry: &[],
+            removed: &[],
             places: &[
                 ("alpha", Place::File("alpha body")),
                 ("beta", Place::File("beta body")),
@@ -832,6 +944,7 @@ mod tests {
             before: &["alpha"],
             after: &["alpha", "gamma"],
             carry: &[],
+            removed: &[],
             places: &[
                 ("alpha", Place::File("alpha body")),
                 ("gamma", Place::File("stale gamma")),
@@ -842,6 +955,7 @@ mod tests {
             before: &["alpha"],
             after: &["gamma"],
             carry: &[("alpha", "gamma")],
+            removed: &[],
             places: &[
                 ("alpha", Place::File("alpha body")),
                 ("gamma", Place::File("stale gamma")),
@@ -852,13 +966,26 @@ mod tests {
             before: &["alpha", "beta"],
             after: &["alpha", "gamma"],
             carry: &[("beta", "gamma")],
+            removed: &[],
             places: &[("alpha", Place::File("alpha body")), ("beta", Place::Dir)],
+        },
+        Scenario {
+            label: "rename while the first free name in removed/ is taken",
+            before: &["alpha", "beta"],
+            after: &["gamma", "beta"],
+            carry: &[("alpha", "gamma")],
+            removed: &[("alpha", "an earlier alpha")],
+            places: &[
+                ("alpha", Place::File("alpha body")),
+                ("beta", Place::File("beta body")),
+            ],
         },
         Scenario {
             label: "nothing to move",
             before: &["alpha"],
             after: &["alpha"],
             carry: &[],
+            removed: &[],
             places: &[],
         },
     ];
@@ -978,6 +1105,13 @@ mod tests {
                 }
             }
         }
+        if !sc.removed.is_empty() {
+            std::fs::create_dir_all(places.removed_dir()).expect("create removed/");
+            for (name, text) in sc.removed {
+                let leaf = format!("{name}-{}.md", utc_stamp(now()));
+                std::fs::write(places.removed_dir().join(leaf), text).expect("write removed/");
+            }
+        }
         Setup {
             root,
             roles_path,
@@ -999,6 +1133,34 @@ mod tests {
     }
 
     impl FaultyOps<'_> {
+        /// P8: a carry (a file freed from one row's place, put under another
+        /// row's name) runs only while the record on disk says `committed`.
+        fn check_carry_follows_commit(&self, from: &Path, to_dir: &Path, to_name: &str) {
+            let stamp = utc_stamp(now());
+            let from_removed = from.parent() == Some(self.places.removed_dir().as_path());
+            let leaf = from
+                .file_name()
+                .and_then(|leaf| leaf.to_str())
+                .unwrap_or("");
+            let is_carry = from_removed
+                && to_dir == self.places.dirs.leaf_dir
+                && self.sc.carry.iter().any(|(carried, to)| {
+                    to_name == PromptPlaces::file_name(to) && is_removed_leaf(leaf, carried, &stamp)
+                });
+            if !is_carry {
+                return;
+            }
+            let on_disk = match self.inner.read_record() {
+                Ok(RecordRead::Present(record)) => Some(record.stage),
+                _ => None,
+            };
+            if on_disk != Some(Stage::Committed) {
+                self.violations.borrow_mut().push(format!(
+                    "move_file: {leaf} is carried to {to_name} while the record on disk is {on_disk:?}"
+                ));
+            }
+        }
+
         /// P5: each row of the table in effect has, at its place, nothing or
         /// a file that belongs to that row.
         fn check_places(&self, what: &str) {
@@ -1058,7 +1220,12 @@ mod tests {
     }
 
     impl SaveOps for FaultyOps<'_> {
+        fn places(&self) -> &PromptPlaces {
+            self.places
+        }
+
         fn move_file(&self, from: &Path, to_dir: &Path, to_name: &str) -> io::Result<()> {
+            self.check_carry_follows_commit(from, to_dir, to_name);
             self.step("move_file")?;
             self.inner.move_file(from, to_dir, to_name)
         }
@@ -1066,11 +1233,6 @@ mod tests {
         fn write_table(&self, content: &str) -> io::Result<()> {
             self.step("write_table")?;
             self.inner.write_table(content)
-        }
-
-        fn restore_table(&self, previous: Option<&str>) -> io::Result<()> {
-            self.step("restore_table")?;
-            self.inner.restore_table(previous)
         }
 
         fn write_record(&self, record: &SaveRecord) -> io::Result<()> {
@@ -1114,6 +1276,10 @@ mod tests {
     }
 
     impl SaveOps for CrashOps {
+        fn places(&self) -> &PromptPlaces {
+            self.inner.places()
+        }
+
         fn move_file(&self, from: &Path, to_dir: &Path, to_name: &str) -> io::Result<()> {
             self.step()?;
             self.inner.move_file(from, to_dir, to_name)
@@ -1122,11 +1288,6 @@ mod tests {
         fn write_table(&self, content: &str) -> io::Result<()> {
             self.step()?;
             self.inner.write_table(content)
-        }
-
-        fn restore_table(&self, previous: Option<&str>) -> io::Result<()> {
-            self.step()?;
-            self.inner.restore_table(previous)
         }
 
         fn write_record(&self, record: &SaveRecord) -> io::Result<()> {
@@ -1163,7 +1324,7 @@ mod tests {
             &names(sc.before),
             &names(sc.after),
             &carry_of(sc),
-            UNIX_EPOCH + Duration::from_secs(1_709_251_199),
+            now(),
         )
         .expect("the plan resolves");
         let table = RolesTable {
@@ -1198,7 +1359,7 @@ mod tests {
             violations: RefCell::default(),
         };
         let (plan, write, before_text) = plan_and_write(sc, &setup);
-        let outcome = execute(&ops, &setup.places, &plan, Some(&before_text), &write);
+        let outcome = execute(&ops, &plan, Some(&before_text), &write);
         let log = ops.log.into_inner();
         let violations = ops.violations.into_inner();
         Ran {
@@ -1232,6 +1393,7 @@ mod tests {
         }
         found.sort();
         let mut expected: Vec<Vec<u8>> = originals(sc).into_values().collect();
+        expected.extend(sc.removed.iter().map(|(_, text)| text.as_bytes().to_vec()));
         expected.sort();
         assert_eq!(found, expected, "{}: P1 ({why})", sc.label);
     }
@@ -1244,6 +1406,79 @@ mod tests {
         std::fs::read_to_string(&ran.setup.roles_path).expect("read roles.toml")
     }
 
+    /// P7: what the answer says is in effect is where settling leads (a saved
+    /// save settles into what an untroubled one leaves), and settling again
+    /// changes nothing. Settles with operations that never fail.
+    fn assert_settling_leads_where_the_answer_says(
+        sc: &Scenario,
+        ran: &Ran,
+        golden: &BTreeMap<String, Vec<u8>>,
+        label: &str,
+    ) {
+        let saved = matches!(ran.outcome, SaveOutcome::Saved { .. });
+        let ops = FaultyOps {
+            inner: DiskOps::new(&ran.setup.roles_path).expect("build the operations"),
+            sc,
+            places: &ran.setup.places,
+            roles_path: &ran.setup.roles_path,
+            fail_at: BTreeSet::new(),
+            count: Cell::new(0),
+            log: RefCell::default(),
+            violations: RefCell::default(),
+        };
+        let first = converge(&ops);
+        let expected = table_text(if saved { sc.after } else { sc.before });
+        assert_eq!(
+            roles_text(ran),
+            expected,
+            "{label}: P7 (answered {:?}; settling leads elsewhere)",
+            ran.outcome
+        );
+        let settled = snapshot(ran.setup.root.path());
+        if saved {
+            assert_eq!(
+                without_record(settled.clone()),
+                without_record(golden.clone()),
+                "{label}: P7 (settling a saved save finishes it)"
+            );
+            assert_eq!(first, Convergence::Settled, "{label}: P7 (settled)");
+        }
+        let again = converge(&ops);
+        assert_eq!(again, first, "{label}: P7 (settling again)");
+        assert_eq!(
+            snapshot(ran.setup.root.path()),
+            settled,
+            "{label}: P7 (settling again changes nothing)"
+        );
+        assert_eq!(
+            ops.violations.into_inner(),
+            Vec::<String>::new(),
+            "{label}: P5/P8 while settling"
+        );
+    }
+
+    /// Whether the file the scenario carries to row `to` is in `removed/`,
+    /// under a name that file's role was freed by.
+    fn carried_file_is_in_removed(sc: &Scenario, ran: &Ran, to: &str) -> bool {
+        let Some((from, _)) = sc.carry.iter().find(|(_, carried_to)| *carried_to == to) else {
+            return false;
+        };
+        let Some(bytes) = originals(sc).get(from).cloned() else {
+            return false;
+        };
+        let stamp = utc_stamp(now());
+        let Ok(entries) = std::fs::read_dir(ran.setup.places.removed_dir()) else {
+            return false;
+        };
+        entries.filter_map(Result::ok).any(|entry| {
+            let path = entry.path();
+            path.file_name()
+                .and_then(|leaf| leaf.to_str())
+                .is_some_and(|leaf| is_removed_leaf(leaf, from, &stamp))
+                && fingerprint(&path).as_deref() == Some(bytes.as_slice())
+        })
+    }
+
     /// The properties every ending shares.
     fn assert_ending(sc: &Scenario, ran: &Ran, golden: &BTreeMap<String, Vec<u8>>, why: &str) {
         let label = format!("{} ({why})", sc.label);
@@ -1251,17 +1486,30 @@ mod tests {
         assert_nothing_lost(sc, ran, why);
         let now = snapshot(ran.setup.root.path());
         match ran.outcome {
-            SaveOutcome::Saved => {
+            SaveOutcome::Saved { ref waiting } => {
                 assert_eq!(roles_text(ran), table_text(sc.after), "{label}: P4");
-                assert_eq!(
-                    without_record(now),
-                    without_record(golden.clone()),
-                    "{label}: a saved save leaves what an untroubled one does"
-                );
-            }
-            SaveOutcome::Stuck => {
-                assert_eq!(roles_text(ran), table_text(sc.after), "{label}: P4");
-                assert!(record_exists(ran), "{label}: a stuck save keeps its record");
+                if waiting.is_empty() {
+                    assert_eq!(
+                        without_record(now),
+                        without_record(golden.clone()),
+                        "{label}: a saved save leaves what an untroubled one does"
+                    );
+                } else {
+                    assert!(
+                        record_exists(ran),
+                        "{label}: a save with files waiting keeps its record"
+                    );
+                    for name in waiting {
+                        assert!(
+                            fingerprint(&ran.setup.places.place(name)).is_none(),
+                            "{label}: the place of {name} is empty"
+                        );
+                        assert!(
+                            carried_file_is_in_removed(sc, ran, name),
+                            "{label}: the file waiting for {name} is in removed/"
+                        );
+                    }
+                }
             }
             SaveOutcome::NotSaved { files_left } => {
                 assert_eq!(roles_text(ran), table_text(sc.before), "{label}: P4");
@@ -1276,35 +1524,68 @@ mod tests {
                 }
             }
         }
+        assert_settling_leads_where_the_answer_says(sc, ran, golden, &label);
+    }
+
+    /// The answer of a save that left nothing waiting.
+    fn saved_whole() -> SaveOutcome {
+        SaveOutcome::Saved {
+            waiting: Vec::new(),
+        }
     }
 
     fn golden(sc: &Scenario) -> (BTreeMap<String, Vec<u8>>, Vec<String>) {
         let ran = run(sc, &[]);
-        assert_eq!(ran.outcome, SaveOutcome::Saved, "{}", sc.label);
+        assert_eq!(ran.outcome, saved_whole(), "{}", sc.label);
         assert!(!record_exists(&ran), "{}: no record is left", sc.label);
         assert_eq!(ran.violations, Vec::<String>::new(), "{}: P5", sc.label);
         (snapshot(ran.setup.root.path()), ran.log)
     }
 
     #[test]
-    fn every_single_failure_changes_nothing_or_only_loses_the_last_cleanup() {
+    fn a_single_failure_before_the_commit_point_changes_nothing_and_after_it_saves() {
         for sc in SCENARIOS {
             let (golden, log) = golden(sc);
+            // The table's write is the commit point; where the table's bytes do
+            // not change, the record's `committed` mark is.
+            let commit_op = if table_text(sc.before) == table_text(sc.after) {
+                "write_record(Committed)"
+            } else {
+                "write_table"
+            };
+            let commit_point = log
+                .iter()
+                .position(|op| op == commit_op)
+                .or_else(|| log.iter().position(|op| op == "write_table"))
+                .map(|index| index + 1)
+                .expect("the save writes the table");
+            let marked_at = log
+                .iter()
+                .position(|op| op == "write_record(Committed)")
+                .map(|index| index + 1);
             for n in 1..=log.len() {
                 let ran = run(sc, &[n]);
                 let why = format!("op {n} ({}) fails", log[n - 1]);
                 assert_ending(sc, &ran, &golden, &why);
-                let last_cleanup = n == log.len() && log[n - 1] == "remove_record";
-                if last_cleanup {
-                    assert_eq!(ran.outcome, SaveOutcome::Saved, "{}: {why}", sc.label);
+                let carried_to: Vec<String> =
+                    sc.carry.iter().map(|(_, to)| (*to).to_owned()).collect();
+                let expected = if n <= commit_point {
+                    SaveOutcome::NotSaved { files_left: false }
                 } else {
-                    assert_eq!(
-                        ran.outcome,
-                        SaveOutcome::NotSaved { files_left: false },
-                        "{}: {why}",
-                        sc.label
-                    );
-                }
+                    let waiting = match log[n - 1].as_str() {
+                        // The save is over but the record's removal.
+                        "remove_record" => Vec::new(),
+                        // Nothing is carried while the record cannot say so.
+                        "write_record(Committed)" => carried_to,
+                        // The carries run in order, one move each.
+                        _ => {
+                            let index = n - marked_at.expect("a record is marked") - 1;
+                            vec![carried_to[index].clone()]
+                        }
+                    };
+                    SaveOutcome::Saved { waiting }
+                };
+                assert_eq!(ran.outcome, expected, "{}: {why}", sc.label);
             }
         }
     }
@@ -1329,33 +1610,24 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_carry_marks_the_record_before_it_undoes_anything() {
-        let sc = &SCENARIOS[0];
-        let (_, log) = golden(sc);
-        let carry_move = log
-            .iter()
-            .rposition(|op| op == "move_file")
-            .expect("the save carries a file");
-        let ran = run(sc, &[carry_move + 1]);
-        let marked = ran
-            .log
-            .iter()
-            .position(|op| op == "write_record(RollingBack)")
-            .expect("the record is marked rolling back");
-        let restored = ran
-            .log
-            .iter()
-            .position(|op| op == "restore_table")
-            .expect("the table is put back");
-        assert!(marked < restored, "{:?}", ran.log);
-    }
-
-    #[test]
     fn a_save_that_stops_anywhere_is_finished_or_undone_by_settling_and_settling_again_changes_nothing()
      {
         for sc in SCENARIOS {
             let (golden, log) = golden(sc);
             let golden = without_record(golden);
+            // The table's write is the commit point; where the table's bytes do
+            // not change, the record's `committed` mark is.
+            let commit_op = if table_text(sc.before) == table_text(sc.after) {
+                "write_record(Committed)"
+            } else {
+                "write_table"
+            };
+            let commit_point = log
+                .iter()
+                .position(|op| op == commit_op)
+                .or_else(|| log.iter().position(|op| op == "write_table"))
+                .map(|index| index + 1)
+                .expect("the save writes the table");
             for n in 1..=log.len() {
                 let setup = setup(sc);
                 let initial = without_record(snapshot(setup.root.path()));
@@ -1365,7 +1637,7 @@ mod tests {
                     count: Cell::new(0),
                 };
                 let (plan, write, before_text) = plan_and_write(sc, &setup);
-                execute(&crashing, &setup.places, &plan, Some(&before_text), &write);
+                execute(&crashing, &plan, Some(&before_text), &write);
 
                 let ops = FaultyOps {
                     inner: DiskOps::new(&setup.roles_path).expect("build the operations"),
@@ -1378,15 +1650,10 @@ mod tests {
                     violations: RefCell::default(),
                 };
                 let why = format!("the daemon stopped before op {n} ({})", log[n - 1]);
-                assert_eq!(
-                    converge(&ops, &setup.places),
-                    Convergence::Settled,
-                    "{}: {why}",
-                    sc.label
-                );
+                assert_eq!(converge(&ops), Convergence::Settled, "{}: {why}", sc.label);
                 let violations = ops.violations.into_inner();
                 let ran = Ran {
-                    outcome: SaveOutcome::Saved,
+                    outcome: saved_whole(),
                     log: Vec::new(),
                     violations,
                     setup,
@@ -1405,14 +1672,22 @@ mod tests {
                     sc.label
                 );
                 let settled = without_record(snapshot(ran.setup.root.path()));
-                assert!(
-                    settled == initial || settled == golden,
-                    "{}: {why}: neither the old state nor the saved one",
-                    sc.label
-                );
+                if n > commit_point {
+                    assert_eq!(
+                        settled, golden,
+                        "{}: {why}: past the commit point the save is finished",
+                        sc.label
+                    );
+                } else {
+                    assert_eq!(
+                        settled, initial,
+                        "{}: {why}: before the commit point the save is undone",
+                        sc.label
+                    );
+                }
 
                 let again = DiskOps::new(&ran.setup.roles_path).expect("build the operations");
-                assert_eq!(converge(&again, &ran.setup.places), Convergence::Settled);
+                assert_eq!(converge(&again), Convergence::Settled);
                 assert_eq!(
                     without_record(snapshot(ran.setup.root.path())),
                     settled,
@@ -1424,17 +1699,30 @@ mod tests {
     }
 
     /// Writes `record` over the one the scenario's save left, with `sc`'s old
-    /// table in effect, and settles.
-    fn settle_with(sc: &Scenario, record: &serde_json::Value) -> (Convergence, Ran) {
+    /// table in effect, and settles. With `alpha_freed`, alpha's file is
+    /// already in `removed/` under the name the records below give it.
+    fn settle_with(
+        sc: &Scenario,
+        record: &serde_json::Value,
+        alpha_freed: bool,
+    ) -> (Convergence, Ran) {
         let setup = setup(sc);
+        if alpha_freed {
+            std::fs::create_dir_all(setup.places.removed_dir()).expect("create removed/");
+            std::fs::rename(
+                setup.places.place("alpha"),
+                setup.places.removed_dir().join("alpha-20261206-225110.md"),
+            )
+            .expect("free alpha");
+        }
         let record_path = setup.places.dirs.leaf_dir.join(RECORD_FILE);
         std::fs::write(&record_path, serde_json::to_vec(record).expect("serialize"))
             .expect("write the record");
         let initial = snapshot(setup.root.path());
         let ops = DiskOps::new(&setup.roles_path).expect("build the operations");
-        let converged = converge(&ops, &setup.places);
+        let converged = converge(&ops);
         let ran = Ran {
-            outcome: SaveOutcome::Saved,
+            outcome: saved_whole(),
             log: Vec::new(),
             violations: Vec::new(),
             setup,
@@ -1497,7 +1785,7 @@ mod tests {
             ("an array", json!([1, 2, 3])),
         ];
         for (label, record) in cases {
-            let (converged, ran) = settle_with(sc, &record);
+            let (converged, ran) = settle_with(sc, &record, false);
             assert_eq!(converged, Convergence::Settled, "{label}");
             assert!(!record_exists(&ran), "{label}: the record is dropped");
             assert_eq!(
@@ -1508,70 +1796,34 @@ mod tests {
         }
 
         // The same record, well formed, is used (a control for the cases above).
-        let (converged, ran) = settle_with(sc, &good("pending"));
+        let (converged, ran) = settle_with(sc, &good("pending"), false);
         assert_eq!(converged, Convergence::Settled);
         assert!(!record_exists(&ran));
+
+        // A record of a stage no save writes is dropped too, though what it
+        // names is there to be moved; the same record at a stage a save writes
+        // is used and puts the freed file back.
+        let (converged, ran) = settle_with(sc, &with("stage", json!("rolling_back")), true);
+        assert_eq!(converged, Convergence::Settled, "a stage no save writes");
+        assert!(!record_exists(&ran), "a stage no save writes: dropped");
+        assert_eq!(
+            snapshot(ran.setup.root.path()),
+            without_record(ran.initial.clone()),
+            "a stage no save writes: nothing moved"
+        );
+        let (converged, ran) = settle_with(sc, &good("pending"), true);
+        assert_eq!(converged, Convergence::Settled);
+        assert_eq!(
+            std::fs::read(ran.setup.places.place("alpha")).expect("alpha is put back"),
+            b"alpha body"
+        );
 
         let setup = setup(sc);
         std::fs::write(setup.places.dirs.leaf_dir.join(RECORD_FILE), b"{ not json")
             .expect("write a broken record");
         let ops = DiskOps::new(&setup.roles_path).expect("build the operations");
-        assert_eq!(converge(&ops, &setup.places), Convergence::Settled);
+        assert_eq!(converge(&ops), Convergence::Settled);
         assert!(!setup.places.dirs.leaf_dir.join(RECORD_FILE).exists());
-    }
-
-    #[test]
-    fn a_rolling_back_save_whose_only_carry_cannot_be_put_back_is_stuck_and_keeps_the_new_table() {
-        // One carry (alpha to gamma) already landed; the first move of the
-        // undoing, the carry's own return, fails.
-        let sc = &SCENARIOS[0];
-        let setup = setup(sc);
-        let removed = setup.places.removed_dir();
-        std::fs::create_dir_all(&removed).expect("create removed/");
-        std::fs::rename(setup.places.place("alpha"), setup.places.place("gamma"))
-            .expect("carry alpha to gamma");
-        std::fs::write(&setup.roles_path, table_text(sc.after)).expect("write the new table");
-        let record = json!({
-            "version": 1,
-            "stage": "rolling_back",
-            "stamp": "20261206-225110",
-            "old_roles": table_text(sc.before),
-            "new_roles": table_text(sc.after),
-            "aside": [{ "name": "alpha", "leaf": "alpha-20261206-225110.md" }],
-            "carry": [{ "from": "alpha", "to": "gamma" }]
-        });
-        let record_path = setup.places.dirs.leaf_dir.join(RECORD_FILE);
-        std::fs::write(
-            &record_path,
-            serde_json::to_vec(&record).expect("serialize"),
-        )
-        .expect("write the record");
-        let ops = FaultyOps {
-            inner: DiskOps::new(&setup.roles_path).expect("build the operations"),
-            sc,
-            places: &setup.places,
-            roles_path: &setup.roles_path,
-            fail_at: BTreeSet::from([1]),
-            count: Cell::new(0),
-            log: RefCell::default(),
-            violations: RefCell::default(),
-        };
-        assert_eq!(converge(&ops, &setup.places), Convergence::Unfinished);
-        assert_eq!(
-            std::fs::read_to_string(&setup.roles_path).expect("read roles.toml"),
-            table_text(sc.after),
-            "the table is not put back over a carry that stayed"
-        );
-        assert_eq!(
-            ops.log.into_inner(),
-            ["move_file"],
-            "nothing runs after the failed return"
-        );
-        assert!(record_path.exists(), "the record stays");
-        assert_eq!(
-            std::fs::read(setup.places.place("gamma")).expect("read gamma"),
-            b"alpha body"
-        );
     }
 
     #[test]
@@ -1595,7 +1847,7 @@ mod tests {
         .expect("write the record");
         let ops = DiskOps::new(&setup.roles_path).expect("build the operations");
 
-        assert_eq!(converge(&ops, &setup.places), Convergence::Settled);
+        assert_eq!(converge(&ops), Convergence::Settled);
 
         assert_eq!(
             std::fs::read(setup.places.place("gamma")).expect("the file stays"),
@@ -1607,6 +1859,99 @@ mod tests {
         );
     }
 
+    fn alpha_record() -> SaveRecord {
+        SaveRecord {
+            version: RECORD_VERSION,
+            stage: Stage::Committed,
+            stamp: "20261206-225110".to_owned(),
+            old_roles: None,
+            new_roles: String::new(),
+            aside: vec![Aside {
+                name: "alpha".to_owned(),
+                leaf: "alpha-20261206-225110.md".to_owned(),
+            }],
+            carry: vec![CarryMove {
+                from: "alpha".to_owned(),
+                to: "gamma".to_owned(),
+            }],
+        }
+    }
+
+    #[test]
+    fn a_file_waiting_for_its_place_is_counted_the_same_way_going_either_direction() {
+        let setup = setup(&SCENARIOS[0]);
+        let places = &setup.places;
+        let record = alpha_record();
+        let waiting = |direction| survey(places, &record, direction).waiting;
+        let left = |direction| survey(places, &record, direction).left;
+        let freed = places.removed_dir().join("alpha-20261206-225110.md");
+
+        // Nothing was freed: nothing waits, nothing is left.
+        for direction in [Direction::Forward, Direction::Backward] {
+            assert_eq!(waiting(direction), Vec::<String>::new());
+            assert!(!left(direction));
+        }
+
+        // Freed, both places empty: the file waits for its place either way
+        // (carried to `gamma`, or put back to `alpha`).
+        std::fs::create_dir_all(places.removed_dir()).expect("create removed/");
+        std::fs::rename(places.place("alpha"), &freed).expect("free alpha");
+        assert_eq!(waiting(Direction::Forward), ["gamma"]);
+        assert_eq!(waiting(Direction::Backward), ["alpha"]);
+        assert!(left(Direction::Forward) && left(Direction::Backward));
+
+        // `gamma` is taken: carrying has nowhere to go, putting back still does.
+        std::fs::write(places.place("gamma"), "put there by hand").expect("take gamma");
+        assert_eq!(waiting(Direction::Forward), Vec::<String>::new());
+        assert!(left(Direction::Forward), "the file stays in removed/");
+        assert_eq!(waiting(Direction::Backward), ["alpha"]);
+
+        // `alpha` is taken too: nothing waits, the file stays in removed/.
+        std::fs::write(places.place("alpha"), "put there by hand").expect("take alpha");
+        assert_eq!(waiting(Direction::Backward), Vec::<String>::new());
+        assert!(left(Direction::Backward));
+
+        // Nothing is counted for a record that moves nothing.
+        assert_eq!(waiting(Direction::Drop), Vec::<String>::new());
+        assert!(!left(Direction::Drop));
+
+        std::fs::remove_file(&freed).expect("remove the freed file");
+        for direction in [Direction::Forward, Direction::Backward] {
+            assert!(!left(direction));
+        }
+    }
+
+    /// A place the disk cannot say anything about is counted as waiting, not
+    /// as done. Needs a folder the test's user cannot look into, which a user
+    /// with every right (root) always can: then there is nothing to measure.
+    #[cfg(unix)]
+    #[test]
+    fn a_place_the_disk_cannot_be_looked_at_counts_as_waiting() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let setup = setup(&SCENARIOS[0]);
+        let places = &setup.places;
+        let record = alpha_record();
+        std::fs::create_dir_all(places.removed_dir()).expect("create removed/");
+        std::fs::rename(
+            places.place("alpha"),
+            places.removed_dir().join("alpha-20261206-225110.md"),
+        )
+        .expect("free alpha");
+        let folder = &places.dirs.leaf_dir;
+        std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o000))
+            .expect("close the folder");
+        let blind = std::fs::symlink_metadata(places.removed_dir()).is_err();
+        let found = survey(places, &record, Direction::Backward);
+        std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o755))
+            .expect("open the folder");
+        if !blind {
+            return;
+        }
+        assert_eq!(found.waiting, ["alpha"]);
+        assert!(found.left);
+    }
+
     #[test]
     fn the_record_is_written_in_the_documented_form() {
         let root = TempDir::new("yagura-role-save-unit", "record");
@@ -1614,7 +1959,7 @@ mod tests {
         let ops = DiskOps::new(&roles_path).expect("build the operations");
         let record = SaveRecord {
             version: RECORD_VERSION,
-            stage: Stage::RollingBack,
+            stage: Stage::Committed,
             stamp: "20261206-225110".to_owned(),
             old_roles: None,
             new_roles: "schema = 1\n".to_owned(),
@@ -1638,7 +1983,7 @@ mod tests {
             written,
             json!({
                 "version": 1,
-                "stage": "rolling_back",
+                "stage": "committed",
                 "stamp": "20261206-225110",
                 "old_roles": null,
                 "new_roles": "schema = 1\n",

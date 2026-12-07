@@ -1331,9 +1331,10 @@ fn moved_away(f: &Fixture, name: &str) -> Vec<PathBuf> {
         .collect()
 }
 
-/// The regular files that make up the role table: `roles.toml` and everything
-/// under `roles/` (prompts, `removed/`, a save's record), by relative path and
-/// bytes. Empty directories and permissions are not compared.
+/// The files that make up the role table: `roles.toml` and everything under
+/// `roles/` (prompts, `removed/`, a save's record), by relative path and bytes
+/// (a file that is not a regular one stands as a fixed text). Empty
+/// directories and permissions are not compared.
 fn roles_files(f: &Fixture) -> BTreeMap<String, Vec<u8>> {
     fn walk(dir: &Path, prefix: &str, out: &mut BTreeMap<String, Vec<u8>>) {
         let Ok(read) = std::fs::read_dir(dir) else {
@@ -1344,8 +1345,11 @@ fn roles_files(f: &Fixture) -> BTreeMap<String, Vec<u8>> {
             let key = format!("{prefix}/{}", entry.file_name().to_string_lossy());
             if entry.file_type().expect("file type").is_dir() {
                 walk(&entry.path(), &key, out);
-            } else {
+            } else if std::fs::metadata(entry.path()).is_ok_and(|meta| meta.is_file()) {
                 out.insert(key, std::fs::read(entry.path()).expect("read a roles file"));
+            } else {
+                // Reading a FIFO would wait for a writer.
+                out.insert(key, b"<not a regular file>".to_vec());
             }
         }
     }
@@ -1744,6 +1748,8 @@ struct Recovery {
     /// Whether the record must be gone (false where the design leaves a
     /// record that cannot be read unspecified).
     record_gone: bool,
+    /// Whether a FIFO stands where the record would (Unix only).
+    record_is_fifo: bool,
 }
 
 fn pairs(files: &[(&str, &str)]) -> Vec<(String, String)> {
@@ -1769,6 +1775,7 @@ fn recovery(
         expect: pairs(expect),
         never: Vec::new(),
         record_gone: true,
+        record_is_fifo: false,
     }
 }
 
@@ -1779,6 +1786,34 @@ fn place(dir: &Path, rel: &str, content: &[u8]) {
     std::fs::write(path, content).expect("place a file");
 }
 
+#[cfg(unix)]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "the fixture runs mkfifo once and waits for it to finish"
+)]
+fn make_fifo(path: &Path) {
+    std::fs::create_dir_all(path.parent().expect("a record has a parent")).expect("create roles/");
+    let made = std::process::Command::new("mkfifo")
+        .arg(path)
+        .status()
+        .expect("run mkfifo");
+    assert!(made.success(), "mkfifo");
+}
+
+#[cfg(not(unix))]
+fn make_fifo(_path: &Path) {
+    panic!("a FIFO is a Unix file");
+}
+
+/// Puts the scene's record (or a FIFO in its place) under the config root.
+fn put_record(dir: &Path, fifo: bool, bytes: &[u8]) {
+    if fifo {
+        make_fifo(&dir.join(RECORD_KEY));
+    } else {
+        place(dir, RECORD_KEY, bytes);
+    }
+}
+
 /// Runs one scene and returns what did not hold (empty when it all held).
 async fn settle(s: &Recovery) -> Vec<String> {
     let mut problems = Vec::new();
@@ -1786,6 +1821,7 @@ async fn settle(s: &Recovery) -> Vec<String> {
     let at_start = matches!(s.when, When::Start);
     let placed = s.placed.clone();
     let record_for_start = record_bytes.clone();
+    let fifo = s.record_is_fifo;
     let f = start_with(&format!("role-recover-{}", s.scene), &s.roles, move |c| {
         let dir = c
             .roles_path
@@ -1797,7 +1833,7 @@ async fn settle(s: &Recovery) -> Vec<String> {
             place(&dir, rel, text.as_bytes());
         }
         if at_start {
-            place(&dir, RECORD_KEY, &record_for_start);
+            put_record(&dir, fifo, &record_for_start);
         }
     })
     .await;
@@ -1811,7 +1847,7 @@ async fn settle(s: &Recovery) -> Vec<String> {
             }
         }
         When::Writer(names) => {
-            place(&f.dir, RECORD_KEY, &record_bytes);
+            put_record(&f.dir, fifo, &record_bytes);
             let answer = save_roles(&mut approver, names, &[]).await;
             if !matches!(answer, DaemonMessage::RoleList { .. }) {
                 problems.push(format!("the first writer was refused: {answer:?}"));
@@ -1906,21 +1942,40 @@ async fn a_start_up_finishes_or_undoes_a_save_that_stopped_part_way_and_refuses_
             &[(&la, "alpha body")],
             &[("roles.toml", &old), ("roles/alpha.md", "alpha body")],
         ),
-        // Undone: the table was already written when it stopped.
+        // Finished: the table was already written when it stopped, which is
+        // past the commit point.
         recovery(
             "pending-after-the-table",
             &new,
             rename("pending"),
             &[(&la, "alpha body")],
-            &[("roles.toml", &old), ("roles/alpha.md", "alpha body")],
+            &[("roles.toml", &new), ("roles/gamma.md", "alpha body")],
         ),
-        // Undone: the carry had already put the file under the new name.
+        // Past the commit point, but the new name holds a file someone put
+        // there: it stays, and the freed file stays in removed/.
         recovery(
-            "rolling-back-after-the-carry",
+            "pending-after-the-table-target-taken",
             &new,
-            rename("rolling_back"),
-            &[("roles/gamma.md", "alpha body")],
-            &[("roles.toml", &old), ("roles/alpha.md", "alpha body")],
+            rename("pending"),
+            &[(&la, "alpha body"), ("roles/gamma.md", "put there by hand")],
+            &[
+                ("roles.toml", &new),
+                ("roles/gamma.md", "put there by hand"),
+                (&la, "alpha body"),
+            ],
+        ),
+        // Undone, but the original place holds a file someone put there: both
+        // files stay and the record is dropped.
+        recovery(
+            "pending-the-original-place-taken",
+            &old,
+            rename("pending"),
+            &[(&la, "alpha body"), ("roles/alpha.md", "put there by hand")],
+            &[
+                ("roles.toml", &old),
+                ("roles/alpha.md", "put there by hand"),
+                (&la, "alpha body"),
+            ],
         ),
         // Finished: the carry never started.
         recovery(
@@ -1966,13 +2021,6 @@ async fn a_start_up_finishes_or_undoes_a_save_that_stopped_part_way_and_refuses_
             &same,
             swap("pending"),
             &[(&la, "a body"), (&lb, "b body")],
-            &a_b,
-        ),
-        recovery(
-            "swap-rolling-back-one-carried",
-            &same,
-            swap("rolling_back"),
-            &[("roles/beta.md", "a body"), (&lb, "b body")],
             &a_b,
         ),
         // The same bytes, but committed: forward, not back.
@@ -2104,7 +2152,8 @@ async fn the_first_role_writing_request_settles_a_save_that_stopped_part_way_bef
         r.when = When::Writer(vec![name]);
         r
     };
-    settle_all(vec![
+    #[cfg_attr(not(unix), allow(unused_mut))]
+    let mut scenes = vec![
         // Only the record was left: a save of the same table is not an error and
         // moves nothing.
         writer(
@@ -2131,6 +2180,21 @@ async fn the_first_role_writing_request_settles_a_save_that_stopped_part_way_bef
             &[("roles/alpha.md", "alpha body")],
             "alpha",
         ),
-    ])
-    .await;
+    ];
+    // A FIFO where the record belongs is no record a save wrote: it is dropped
+    // and the save goes through.
+    #[cfg(unix)]
+    {
+        let mut fifo = writer(
+            "writer-record-is-a-fifo",
+            &old,
+            rename("pending"),
+            &[],
+            &[],
+            "alpha",
+        );
+        fifo.record_is_fifo = true;
+        scenes.push(fifo);
+    }
+    settle_all(scenes).await;
 }

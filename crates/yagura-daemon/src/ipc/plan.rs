@@ -35,7 +35,7 @@ use crate::plan_store::{
 };
 use crate::profile;
 use crate::role_prompt::{RolePrompt, ValidPrompt};
-use crate::role_save::SaveOutcome;
+use crate::role_save::{Convergence, SaveOutcome};
 use crate::roles::{self, RoleChoice, RoleRow, RolesError, RolesTable, is_valid_role_name};
 use crate::store::StoreError;
 use crate::window::task_report::ReportChange;
@@ -1381,8 +1381,9 @@ fn carry_is_well_formed(carry: &[PromptCarry], new_names: &HashSet<&str>) -> boo
 /// table and `carry_prompts`) move to `roles/removed/` unless a row keeps its
 /// name, the table is written, and each `carry_prompts` entry's file moves to
 /// its new name (see [`crate::role_save`]). A file under any other name stays.
-/// A failure along the way is undone, and the answer then says the table was
-/// not saved. Refusals say nothing of the names.
+/// A failure before the table is written is undone, and the answer then says
+/// the table was not saved; from the write on the save only goes forward.
+/// Refusals say nothing of the names.
 ///
 /// `write_lock` is held from the first read to the answer, so no other write
 /// to the role files runs in between.
@@ -1419,7 +1420,7 @@ pub(super) async fn handle_save_roles(
     };
     let _writing = write_lock.lock().await;
     let saved = with_role_files(config, permits, move |files| {
-        if !files.settle_saves() {
+        if files.settle_saves() != Convergence::Settled {
             return Err(RolesSaveFailure::EarlierSaveUnfinished);
         }
         // Read before the write: the rows a carry may name, and the names the
@@ -1457,9 +1458,10 @@ pub(super) async fn handle_save_roles(
             SaveOutcome::NotSaved { files_left } => {
                 return Err(RolesSaveFailure::NotSaved { files_left });
             }
-            // A save that could not undo itself leaves the new table in
-            // effect, and the answer says so; the log names the files.
-            SaveOutcome::Saved | SaveOutcome::Stuck => {}
+            // Past the commit point the new table is in effect, and the answer
+            // says so; a file not yet carried waits in `removed/` for the next
+            // settling (the log names it).
+            SaveOutcome::Saved { .. } => {}
         }
         let listed: Vec<RoleListEntry> = roles
             .into_iter()
@@ -1584,7 +1586,7 @@ pub(super) async fn handle_save_role_prompt(
 
     let _writing = write_lock.lock().await;
     let saved = with_role_files(config, permits, move |files| {
-        if !files.settle_saves() {
+        if files.settle_saves() != Convergence::Settled {
             return PromptSave::EarlierSaveUnfinished;
         }
         let table = match files.roles() {
