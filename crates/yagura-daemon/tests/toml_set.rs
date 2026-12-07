@@ -124,7 +124,18 @@ fn a_missing_table_is_refused_and_not_created() {
             matches!(result, Err(TomlSetError::TableNotFound)),
             "{path:?}: got {result:?}"
         );
+        assert_eq!(
+            yagura_daemon::toml_set::table_keys(source, &path).ok(),
+            Some(Vec::new()),
+            "{path:?}: a table that is not there has no keys"
+        );
     }
+    // A name that holds a value rather than a table cannot be listed as one.
+    let result = yagura_daemon::toml_set::table_keys(
+        "[mcp_servers]\nyagura = \"not a table\"\n",
+        &table(&["mcp_servers", "yagura"]),
+    );
+    assert!(result.is_err(), "got {result:?}");
 }
 
 #[test]
@@ -155,4 +166,8 @@ fn a_table_name_holding_a_dot_is_one_key_not_two() {
         "[mcp_servers.a.b]\ncommand = \"nested\"\n\n[mcp_servers.\"a.b\"]\ncommand = \"quoted\"\n\
          tool_timeout_sec = 86400\n"
     );
+    let mut keys = yagura_daemon::toml_set::table_keys(source, &table(&["mcp_servers"]))
+        .expect("mcp_servers is a table");
+    keys.sort();
+    assert_eq!(keys, ["a", "a.b"], "a name holding a dot is one key");
 }

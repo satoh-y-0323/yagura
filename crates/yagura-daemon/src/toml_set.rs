@@ -139,17 +139,25 @@ pub fn edits_hold(source: &str, edits: &[TableEdit<'_>]) -> Result<bool, TomlSet
     }))
 }
 
-/// Whether `source` holds a table at `table` (each segment one literal key).
+/// The keys of the table at `table` (each segment one literal key, never
+/// split on `.`). A table that is not there has none.
 ///
 /// # Errors
 ///
-/// Returns [`TomlSetError::Unparsable`] when `source` does not parse.
-pub fn table_exists(source: &str, table: &[String]) -> Result<bool, TomlSetError> {
+/// Returns [`TomlSetError::Unparsable`] when `source` does not parse, and
+/// [`TomlSetError::NotATable`] when a segment of `table` holds a value that
+/// is not a table.
+pub fn table_keys(source: &str, table: &[String]) -> Result<Vec<String>, TomlSetError> {
     let document: toml::Table = source.parse().map_err(|_| TomlSetError::Unparsable)?;
-    Ok(table
-        .iter()
-        .try_fold(&document, |table, segment| table.get(segment)?.as_table())
-        .is_some())
+    let mut current = &document;
+    for segment in table {
+        match current.get(segment) {
+            None => return Ok(Vec::new()),
+            Some(toml::Value::Table(next)) => current = next,
+            Some(_) => return Err(TomlSetError::NotATable),
+        }
+    }
+    Ok(current.keys().cloned().collect())
 }
 
 /// Walks `path` through nested tables starting at `root`: each segment is

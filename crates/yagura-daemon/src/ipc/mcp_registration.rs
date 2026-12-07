@@ -402,7 +402,7 @@ fn entries_preview(
         os: config.host_os,
         daemon,
         bridge: bridge.map(str::to_string),
-        remove_shared: false,
+        shared: SharedRemoval::Unchecked,
     };
     SettingsEdit::of(spec, target)
         .iter()
@@ -788,7 +788,7 @@ async fn entries_context(
         os,
         daemon,
         bridge,
-        remove_shared: false,
+        shared: SharedRemoval::Unchecked,
     }))
 }
 
@@ -817,6 +817,7 @@ async fn read_entries_with(
     } else {
         ClaimRead::Free
     };
+    let places = row.spec.registration_places(target, os);
     let mut consented = false;
     let mut differ = Vec::new();
     for edit in &edits {
@@ -852,7 +853,7 @@ async fn read_entries_with(
             Some(Err(_)) => return EntriesReading::settled(EntriesRead::Unreadable),
         };
         if let Some(text) = content.as_deref() {
-            consented |= edit.holds_instance_key(target, os, text);
+            consented |= edit.holds_instance_key(places.as_deref(), target, os, text);
         }
         if let Some(file_claim) = edit.claim() {
             claim = match content.as_deref().map(parse_json_document) {
@@ -1946,7 +1947,7 @@ async fn run_operation(
             os,
             daemon: None,
             bridge: None,
-            remove_shared: shared_entries_removable(config, source).await,
+            shared: shared_removal(config, source).await,
         };
         let edits = ordered(
             SettingsEdit::of(&source.spec, &source.target),
@@ -2023,7 +2024,7 @@ async fn run_operation(
         os,
         daemon,
         bridge: Some(bridge),
-        remove_shared: false,
+        shared: SharedRemoval::Unchecked,
     };
     let set = set_edits(
         config,
@@ -2131,23 +2132,64 @@ async fn read_json_with(
     file: &str,
     timeout: std::time::Duration,
 ) -> JsonFile {
+    match read_text_with(config, tools, env, file, timeout).await {
+        TextFile::Missing => JsonFile::Missing,
+        TextFile::Text(text) => {
+            parse_json_document(&text).map_or(JsonFile::Unreadable, JsonFile::Document)
+        }
+        TextFile::Unreadable => JsonFile::Unreadable,
+    }
+}
+
+/// What a settings file read as text came back with.
+enum TextFile {
+    /// The file is not there.
+    Missing,
+    Text(String),
+    /// It could not be read, or is not UTF-8.
+    Unreadable,
+}
+
+/// Reads `file` as text, through the row's own `files.read` tool when it has
+/// one.
+async fn read_text_file(
+    config: &DaemonConfig,
+    spec: &mcp_registration::McpRegistrationSpec,
+    env: &[(OsString, OsString)],
+    file: &str,
+) -> TextFile {
+    read_text_with(
+        config,
+        spec.file_tools(),
+        env,
+        file,
+        config.mcp_registration_timeout,
+    )
+    .await
+}
+
+/// [`read_text_file`] through `tools` alone, a tool bounded by `timeout`.
+async fn read_text_with(
+    config: &DaemonConfig,
+    tools: Option<&FileTools>,
+    env: &[(OsString, OsString)],
+    file: &str,
+    timeout: std::time::Duration,
+) -> TextFile {
     let absent_exit = tools.and_then(FileTools::absent_exit);
     match read_file_with(config, tools, env, file, timeout).await {
-        Ok(mcp_registration::StatusObservation::FileMissing) => JsonFile::Missing,
+        Ok(mcp_registration::StatusObservation::FileMissing) => TextFile::Missing,
         Ok(mcp_registration::StatusObservation::Exited { code, .. })
             if absent_exit.is_some() && code == absent_exit =>
         {
-            JsonFile::Missing
+            TextFile::Missing
         }
         Ok(mcp_registration::StatusObservation::Exited {
             code: Some(0),
             stdout,
             ..
-        }) => std::str::from_utf8(&stdout)
-            .ok()
-            .and_then(parse_json_document)
-            .map_or(JsonFile::Unreadable, JsonFile::Document),
-        _ => JsonFile::Unreadable,
+        }) => String::from_utf8(stdout).map_or(TextFile::Unreadable, TextFile::Text),
+        _ => TextFile::Unreadable,
     }
 }
 
@@ -2190,48 +2232,57 @@ fn claim_refusal(source: &RowSource, pointer: &str) -> String {
     format!("`{file}` already holds another value at `{pointer}`; nothing was written")
 }
 
-/// Whether a removal also takes out the entries every instance shares: only
-/// while the claim holds this registration's own value and no other
-/// instance's bridge entry is left. Any doubt (a file that cannot be read, a
-/// bridge that is not configured) keeps them.
-async fn shared_entries_removable(config: &DaemonConfig, source: &RowSource) -> bool {
-    let Some(json_entry) = source.spec.json_entry() else {
-        return false;
-    };
-    let (Some(claim), Some(bridge_file)) =
-        (json_entry.claim(), json_entry.bridge_file(&source.target))
+/// What a removal does with the entries every instance shares: they go only
+/// while nothing is left to serve another instance, that is, while no
+/// other instance's registration is in any of the row's registration places
+/// ([`mcp_registration::McpRegistrationSpec::registration_places`], the same
+/// places [`SettingsEdit::holds_instance_key`] reads this instance from) and,
+/// when the row claims an entry, the claim holds this registration's own
+/// value. Any doubt (a place that cannot be derived or read, a claim that
+/// cannot be told) keeps them.
+async fn shared_removal(config: &DaemonConfig, source: &RowSource) -> SharedRemoval {
+    let Some(places) = source
+        .spec
+        .registration_places(&source.target, config.host_os)
     else {
-        return false;
+        return SharedRemoval::Unchecked;
     };
-    let Some(bridge_name) = config
-        .mcp_bridge
-        .as_deref()
-        .and_then(Path::file_name)
-        .and_then(std::ffi::OsStr::to_str)
-    else {
-        return false;
-    };
-    let JsonFile::Document(claim_document) =
-        read_json_file(config, &source.spec, &source.env, claim.file()).await
-    else {
-        return false;
-    };
-    if !claim.is_held_by_us(&claim_document) {
-        return false;
+    if places.is_empty() {
+        // Nothing here is shared: there is no other instance to serve.
+        return SharedRemoval::Remove;
     }
-    let bridge_document = if bridge_file == claim.file() {
-        claim_document
-    } else {
-        let JsonFile::Document(document) =
-            read_json_file(config, &source.spec, &source.env, &bridge_file).await
+    if let Some(claim) = source
+        .spec
+        .json_entry()
+        .and_then(mcp_registration::JsonEntrySpec::claim)
+    {
+        match read_json_file(config, &source.spec, &source.env, claim.file()).await {
+            JsonFile::Document(document) if claim.is_held_by_us(&document) => {}
+            JsonFile::Document(document) if claim.is_held_by_another(&document) => {
+                return SharedRemoval::ClaimHeld(claim.file().to_string());
+            }
+            JsonFile::Document(_) | JsonFile::Missing | JsonFile::Unreadable => {
+                return SharedRemoval::Unchecked;
+            }
+        }
+    }
+    let mut remaining = BTreeSet::new();
+    for place in &places {
+        let TextFile::Text(content) =
+            read_text_file(config, &source.spec, &source.env, place.file()).await
         else {
-            return false;
+            return SharedRemoval::Unchecked;
         };
-        document
-    };
-    json_entry
-        .other_bridges(&bridge_document, bridge_name, source.target.server())
-        .is_some_and(|others| others.is_empty())
+        let Some(others) = place.other_instances_in(&content, source.target.server()) else {
+            return SharedRemoval::Unchecked;
+        };
+        remaining.extend(others);
+    }
+    if remaining.is_empty() {
+        SharedRemoval::Remove
+    } else {
+        SharedRemoval::OthersRemain(remaining.into_iter().collect())
+    }
 }
 
 /// The daemon path the row's owned entries name, as its CLI's environment
@@ -2366,9 +2417,47 @@ struct EditContext {
     /// The path to the bridge, as the CLI's own environment sees it. `None`
     /// when it is not known.
     bridge: Option<String>,
-    /// Whether a removal takes out the entries every instance shares as well
-    /// as this instance's own.
-    remove_shared: bool,
+    /// What a removal does with the entries every instance shares. Read by a
+    /// removal alone; every other context leaves it [`SharedRemoval::Unchecked`].
+    shared: SharedRemoval,
+}
+
+/// What a removal does with the entries every instance shares, decided once
+/// for the row ([`shared_removal`]) and read by every edit of it, whatever
+/// the file format.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum SharedRemoval {
+    /// They go with this instance's own: nothing shared is left to serve
+    /// another instance.
+    Remove,
+    /// They stay: these other instances' registrations remain (sorted, without
+    /// repeats).
+    OthersRemain(Vec<String>),
+    /// They stay: the claim in this file holds another value.
+    ClaimHeld(String),
+    /// They stay: whether another instance still uses them could not be told.
+    Unchecked,
+}
+
+impl SharedRemoval {
+    fn takes_shared(&self) -> bool {
+        matches!(self, Self::Remove)
+    }
+
+    /// Why the shared entries stay, for a step's output; `None` when they go.
+    fn kept_because(&self) -> Option<String> {
+        match self {
+            Self::Remove => None,
+            Self::OthersRemain(names) => Some(format!(
+                "since other instances' registrations remain: {}",
+                names.join(", ")
+            )),
+            Self::ClaimHeld(file) => Some(format!("since its claim in {file} holds another value")),
+            Self::Unchecked => Some(
+                "since whether another instance still uses them could not be checked".to_string(),
+            ),
+        }
+    }
 }
 
 impl EditContext {
@@ -2529,22 +2618,37 @@ impl SettingsEdit {
         matches!(self, Self::Json(file, _) if file.names_bridge(os))
     }
 
-    /// Whether `content` holds a key this instance's Remove takes out: one of
-    /// the JSON file's own entries, or -- for a TOML file owning entries --
-    /// the instance's own table, which the CLI's own removal takes out.
+    /// Whether the edit's entries are shared by every instance on `os`.
+    fn shares_entries(&self, os: yagura_os::program::HostOs) -> bool {
+        match self {
+            Self::Toml(toml_set) => toml_set.shares_entries_on(os),
+            Self::Json(file, _) => file.shares_entries_on(os),
+        }
+    }
+
+    /// Whether `content` holds a key this instance's Remove takes out, which is
+    /// what lets a rewrite put the entries back. For a shared edit that is
+    /// this instance's name among the registrations in `places`, the one
+    /// place [`shared_removal`] reads the other instances from; `None` places
+    /// (none could be derived) hold no key. For an edit of the instance's own
+    /// file, one of the JSON file's own entries.
     fn holds_instance_key(
         &self,
+        places: Option<&[mcp_registration::RegistrationPlace]>,
         target: &mcp_registration::RegistrationTarget,
         os: yagura_os::program::HostOs,
         content: &str,
     ) -> bool {
+        if self.shares_entries(os) {
+            return places.is_some_and(|places| {
+                places.iter().any(|place| {
+                    place.file() == self.file() && place.registers(content, target.server())
+                })
+            });
+        }
         match self {
-            Self::Toml(toml_set) => {
-                toml_set.has_entries()
-                    && toml_set
-                        .instance_table(target)
-                        .is_some_and(|table| toml_set::table_exists(content, &table) == Ok(true))
-            }
+            // A TOML edit that owns entries on `os` always shares them.
+            Self::Toml(_) => false,
             Self::Json(file, _) => {
                 json_entry::any_present(content, &file.removal_keys(target, os, false)) == Ok(true)
             }
@@ -2623,12 +2727,16 @@ impl SettingsEdit {
                 toml_set::apply_edits(&cleared, &edits).map_err(EditError::Toml)?
             }
             (Self::Toml(toml_set), EditChange::RemoveEntries) => {
-                let mut tables: Vec<Vec<String>> = toml_set
-                    .entry_edits(context.os)
-                    .into_iter()
-                    .map(|edit| edit.table)
-                    .collect();
-                tables.extend(toml_set.retired_tables(context.os));
+                // Retired keys are no instance's current ones: they always go.
+                let mut tables = toml_set.retired_tables(context.os);
+                if context.shared.takes_shared() {
+                    tables.extend(
+                        toml_set
+                            .entry_edits(context.os)
+                            .into_iter()
+                            .map(|edit| edit.table),
+                    );
+                }
                 toml_set::remove_tables(content, &tables).map_err(EditError::Toml)?
             }
             (Self::Json(file, _), EditChange::Set | EditChange::SetEntries) => {
@@ -2637,7 +2745,7 @@ impl SettingsEdit {
             }
             (Self::Json(file, _), EditChange::RemoveEntries) => json_entry::remove_entries(
                 content,
-                &file.removal_keys(&context.target, context.os, context.remove_shared),
+                &file.removal_keys(&context.target, context.os, context.shared.takes_shared()),
             )
             .map_err(EditError::Json)?,
         };
@@ -2727,10 +2835,15 @@ impl SettingsEdit {
                         "set its entries under [{}] of {file}",
                         entries.unwrap_or_default()
                     ),
-                    EditChange::RemoveEntries => format!(
-                        "removed its entries under [{}] of {file}",
-                        entries.unwrap_or_default()
-                    ),
+                    EditChange::RemoveEntries => {
+                        let under = entries.unwrap_or_default();
+                        match context.shared.kept_because() {
+                            None => format!("removed its entries under [{under}] of {file}"),
+                            Some(reason) => format!(
+                                "left the shared entries under [{under}] in {file}, {reason}"
+                            ),
+                        }
+                    }
                 }
             }
             Self::Json(spec, _) => match change {
@@ -2739,14 +2852,13 @@ impl SettingsEdit {
                     spec.label(target, context.os)
                 ),
                 EditChange::RemoveEntries => {
-                    let keys = spec.removal_keys(target, context.os, context.remove_shared);
-                    if keys.is_empty() {
-                        format!(
-                            "left the shared entries {} in {file}, since another instance may still use them",
+                    let keys = spec.removal_keys(target, context.os, context.shared.takes_shared());
+                    match context.shared.kept_because() {
+                        Some(reason) if keys.is_empty() => format!(
+                            "left the shared entries {} in {file}, {reason}",
                             spec.label(target, context.os)
-                        )
-                    } else {
-                        format!("removed its entries {} from {file}", keys.join(", "))
+                        ),
+                        _ => format!("removed its entries {} from {file}", keys.join(", ")),
                     }
                 }
             },
@@ -3009,6 +3121,8 @@ async fn run_edit_via_files(
             // Nothing to write; a file already left empty is still deleted.
             if edit.deletes_when_left(empty, &content) {
                 delete_via_files(config, row, edit, context, verify_argv, &mut steps).await;
+            } else {
+                describe_on_last(&mut steps, edit.describe(change, context));
             }
             return EditOutcome::Applied(steps);
         }
@@ -3036,8 +3150,18 @@ async fn run_edit_via_files(
     }
     if deletes {
         delete_via_files(config, row, edit, context, verify_argv, &mut steps).await;
+    } else {
+        describe_on_last(&mut steps, edit.describe(change, context));
     }
     EditOutcome::Applied(steps)
+}
+
+/// Puts what the edit changed on the last file step, as a host edit's single
+/// step carries it; the file's content never appears there.
+fn describe_on_last(steps: &mut [McpRegistrationStep], output: String) {
+    if let Some(last) = steps.last_mut() {
+        last.output = output;
+    }
 }
 
 /// Deletes the emptied owned file through the row's replace tool and reads it
@@ -3082,9 +3206,7 @@ async fn delete_via_files(
     if deletion != Deletion::Deleted {
         tracing::warn!(?deletion, "an emptied settings file was not deleted");
     }
-    if let Some(last) = steps.last_mut() {
-        last.output = edit.describe_deletion(context, deletion);
-    }
+    describe_on_last(steps, edit.describe_deletion(context, deletion));
 }
 
 /// One step's own child-process outcome: the wire

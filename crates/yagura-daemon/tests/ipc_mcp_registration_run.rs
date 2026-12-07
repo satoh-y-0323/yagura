@@ -986,16 +986,36 @@ async fn a_foreign_row_edits_its_settings_file_through_its_own_read_and_replace_
     let layout = Layout::new("mcpreg-run-x7");
     let stub = stub_str();
     let bridge = layout.bridge_str();
-    let home = layout.home_dir_str();
+    // The foreign environment's home is not the daemon's: the settings file the
+    // row edits is the one under this directory, and the file of the same
+    // relative path under the daemon's own home is a decoy that holds no
+    // registration.
+    let foreign_home = layout.root.join("foreign-home");
+    std::fs::create_dir_all(&foreign_home).expect("create the foreign home");
+    let home = foreign_home
+        .to_str()
+        .expect("foreign home is UTF-8")
+        .to_string();
+    let decoy = layout.home_dir.join(WSL_TOML_FILE);
+    std::fs::create_dir_all(decoy.parent().expect("decoy has a parent")).expect("create decoy dir");
+    std::fs::write(&decoy, USER_SETTINGS_TOML).expect("seed the decoy");
     seed_registry(&layout.state_dir, &[]);
     let (state_key, state_value) = state_env(&layout);
+    let shared_entries_table = wsl_files_toml_set_table(&home, WSL_TOML_FILE).replace(
+        HOST_CONFIRM_LINE,
+        &format!("{HOST_CONFIRM_LINE}{ENTRIES_WITH_RETIRED}"),
+    );
+    assert!(
+        shared_entries_table.contains(ENTRIES_WITH_RETIRED),
+        "the fixture must carry the shared entries: {shared_entries_table}"
+    );
     write_profile(
         &layout.profiles_dir,
         "golf",
         &mcp_cli_stub_profile_with_table(
             "Golf",
             "",
-            &wsl_files_toml_set_table(&home, WSL_TOML_FILE),
+            &shared_entries_table,
             &[
                 (state_key, state_value.as_str()),
                 ("MCP_CLI_STUB_TOML_TABLE_PATH", WSL_TOML_FILE),
@@ -1039,16 +1059,27 @@ async fn a_foreign_row_edits_its_settings_file_through_its_own_read_and_replace_
         ]
     );
 
-    // Only the probe and add steps carry visible output; the file steps
-    // never carry the file's content.
+    // The read step shows nothing; the write step names what it set, as a
+    // host edit does, and never carries the file's content.
     assert!(!result.steps[0].output.is_empty());
     assert!(!result.steps[1].output.is_empty());
     assert!(result.steps[2].output.is_empty());
-    assert!(result.steps[3].output.is_empty());
+    let written = &result.steps[3].output;
+    assert!(
+        written.ends_with(&format!("of {WSL_TOML_FILE}")),
+        "{written}"
+    );
+    for value in ["86400", "sha256:current"] {
+        assert!(!written.contains(value), "{written}");
+    }
 
-    let edited =
-        std::fs::read_to_string(layout.home_dir.join(WSL_TOML_FILE)).expect("read edited file");
-    let document: toml::Value = edited.parse().expect("the edited file parses as TOML");
+    let read_foreign_settings = || -> toml::Value {
+        std::fs::read_to_string(foreign_home.join(WSL_TOML_FILE))
+            .expect("read edited file")
+            .parse()
+            .expect("the edited file parses as TOML")
+    };
+    let document = read_foreign_settings();
     assert_eq!(
         document
             .get("mcp_servers")
@@ -1056,6 +1087,59 @@ async fn a_foreign_row_edits_its_settings_file_through_its_own_read_and_replace_
             .and_then(|table| table.get("tool_timeout_sec"))
             .and_then(toml::Value::as_integer),
         Some(86400)
+    );
+    assert_eq!(
+        trusted_hash_of(&document, CURRENT_KEY),
+        Some("sha256:current"),
+        "{document}"
+    );
+
+    // Another instance registers through the same foreign file; the default
+    // instance's Remove then leaves the shared entries, judged from the file
+    // the row's own read tool returns.
+    let dev_daemon = Harness::start(
+        "mcpreg-run-x7-dev",
+        DaemonConfig {
+            instance_id: Some("dev".to_string()),
+            ..registration_config(&layout, Some(layout.bridge.clone()))
+        },
+    )
+    .await;
+    let mut dev_approver = approver_connection(&dev_daemon).await;
+    let (_, registered) = run_and_collect(
+        &mut dev_approver,
+        "golf",
+        McpRegistrationAction::Register,
+        1,
+    )
+    .await;
+    assert!(registered.error.is_none(), "{registered:?}");
+    assert_eq!(
+        registered_servers(&read_foreign_settings()),
+        ["yagura", "yagura-dev"]
+    );
+
+    let (_, removed) =
+        run_and_collect(&mut approver, "golf", McpRegistrationAction::Remove, 2).await;
+    assert!(removed.error.is_none(), "{removed:?}");
+    let document = read_foreign_settings();
+    assert_eq!(registered_servers(&document), ["yagura-dev"], "{document}");
+    assert_eq!(
+        trusted_hash_of(&document, CURRENT_KEY),
+        Some("sha256:current"),
+        "another instance's registration remains in the foreign file: {document}"
+    );
+    assert_has_step(
+        &removed,
+        &format!(
+            "left the shared entries under [hooks.state] in {WSL_TOML_FILE}, since other \
+             instances' registrations remain: yagura-dev"
+        ),
+    );
+    assert_eq!(
+        std::fs::read_to_string(&decoy).expect("read the decoy"),
+        USER_SETTINGS_TOML,
+        "the daemon's own home is never read or written for a foreign row"
     );
 }
 
@@ -2176,7 +2260,7 @@ async fn two_instances_keep_the_shared_entries_until_the_last_one_is_removed() {
             .is_some()
     );
     let kept = format!(
-        "left the shared entries /hooks in {MANAGED_HOOKS_FILE}, since another instance may still use them"
+        "left the shared entries /hooks in {MANAGED_HOOKS_FILE}, since other instances' registrations remain: yagura-dev"
     );
     assert!(
         removed.steps.iter().any(|step| step.output == kept),
@@ -2376,44 +2460,276 @@ async fn register_takes_out_the_retired_keys_and_writes_the_current_ones() {
     assert_user_content_kept(&document);
 }
 
-#[tokio::test]
-async fn remove_takes_out_the_retired_keys_with_the_current_ones() {
-    let layout = Layout::new("mcpreg-run-retired-remove");
-    let bridge = layout.bridge_str();
-    seed_registry(&layout.state_dir, &[("yagura", &bridge, &[])]);
-    let registered = format!(
-        "{USER_SETTINGS_TOML}{EARLIER_REGISTRATION_TOML}\n\
-         [mcp_servers.yagura]\n\
-         command = {}\n\
-         args = []\n\
-         tool_timeout_sec = 86400\n",
-        toml::Value::String(bridge.clone())
+/// The first-level tables of the settings file, edited in place and written
+/// back: the way a user (or another tool) changes the file between two runs.
+fn edit_host_settings(layout: &Layout, edit: impl FnOnce(&mut toml::Table)) {
+    let toml::Value::Table(mut document) = read_host_settings(layout) else {
+        panic!("the settings file is a table at its top level");
+    };
+    edit(&mut document);
+    seed_host_settings(
+        layout,
+        &toml::to_string(&document).expect("encode the settings file"),
     );
-    seed_host_settings(&layout, &registered);
+}
+
+fn table_mut<'a>(parent: &'a mut toml::Table, key: &str) -> &'a mut toml::Table {
+    parent
+        .get_mut(key)
+        .and_then(toml::Value::as_table_mut)
+        .unwrap_or_else(|| panic!("{key} is a table"))
+}
+
+/// The names under `[mcp_servers]`, in the order the document lists them.
+fn registered_servers(document: &toml::Value) -> Vec<String> {
+    document
+        .get("mcp_servers")
+        .and_then(toml::Value::as_table)
+        .map(|servers| servers.keys().cloned().collect())
+        .unwrap_or_default()
+}
+
+fn trusted_hash_of<'a>(document: &'a toml::Value, key: &str) -> Option<&'a str> {
+    document
+        .get("hooks")
+        .and_then(|hooks| hooks.get("state"))
+        .and_then(|state| state.get(key))
+        .and_then(|entry| entry.get("trusted_hash"))
+        .and_then(toml::Value::as_str)
+}
+
+fn assert_has_step(result: &RunResult, expected: &str) {
+    assert!(
+        result.steps.iter().any(|step| step.output == expected),
+        "no step says {expected:?}: {:?}",
+        result
+            .steps
+            .iter()
+            .map(|step| &step.output)
+            .collect::<Vec<_>>()
+    );
+}
+
+/// [`retired_entries_profile`] whose table keeps `{server}` inside a segment,
+/// so no table of other registrations can be derived from it.
+fn unplaceable_entries_profile(layout: &Layout, display_name: &str) -> String {
+    const SERVER_TABLE: &str = "table = [\"mcp_servers\", \"{server}\"]\n";
+    let source = retired_entries_profile(layout, display_name);
+    assert!(
+        source.contains(SERVER_TABLE),
+        "the fixture must name the table the registration owns: {source}"
+    );
+    source.replace(SERVER_TABLE, "table = [\"mcp_servers\", \"x-{server}\"]\n")
+}
+
+#[tokio::test]
+async fn two_instances_keep_the_hook_trust_until_the_last_one_is_removed() {
+    let layout = Layout::new("mcpreg-run-retired-two");
+    let bridge = layout.bridge_str();
+    seed_registry(&layout.state_dir, &[]);
+    seed_host_settings(&layout, USER_SETTINGS_TOML);
     write_profile(
         &layout.profiles_dir,
         "sierra",
         &retired_entries_profile(&layout, "Sierra"),
     );
-    let h = Harness::start(
-        "mcpreg-run-retired-remove",
+    write_profile(
+        &layout.profiles_dir,
+        "tango",
+        &unplaceable_entries_profile(&layout, "Tango"),
+    );
+    let default_daemon = Harness::start(
+        "mcpreg-run-retired-two-default",
         registration_config(&layout, Some(layout.bridge.clone())),
     )
     .await;
-    let mut approver = approver_connection(&h).await;
+    let dev_daemon = Harness::start(
+        "mcpreg-run-retired-two-dev",
+        DaemonConfig {
+            instance_id: Some("dev".to_string()),
+            ..registration_config(&layout, Some(layout.bridge.clone()))
+        },
+    )
+    .await;
+    let mut default_approver = approver_connection(&default_daemon).await;
+    let mut dev_approver = approver_connection(&dev_daemon).await;
 
-    let (_, result) =
-        run_and_collect(&mut approver, "sierra", McpRegistrationAction::Remove, 1).await;
-    assert!(result.error.is_none(), "{result:?}");
-    assert_eq!(result.status.state, McpRegistrationState::NotRegistered);
-
+    for (approver, context) in [
+        (&mut default_approver, "default"),
+        (&mut dev_approver, "dev"),
+    ] {
+        let (_, result) =
+            run_and_collect(approver, "sierra", McpRegistrationAction::Register, 1).await;
+        assert!(result.error.is_none(), "{context}: {result:?}");
+        assert_eq!(result.status.state, McpRegistrationState::Registered);
+    }
     let document = read_host_settings(&layout);
-    let state = hooks_state(&document);
-    for owned in std::iter::once(CURRENT_KEY).chain(RETIRED_KEYS) {
+    assert_eq!(
+        registered_servers(&document),
+        ["yagura", "yagura-dev"],
+        "{document}"
+    );
+    assert_eq!(
+        trusted_hash_of(&document, CURRENT_KEY),
+        Some("sha256:current"),
+        "{document}"
+    );
+    edit_host_settings(&layout, |document| {
+        let state = table_mut(table_mut(document, "hooks"), "state");
+        for (key, hash) in RETIRED_KEYS.iter().zip(["sha256:one", "sha256:two"]) {
+            let entry: toml::Table =
+                toml::from_str(&format!("trusted_hash = \"{hash}\"\n")).expect("an entry parses");
+            state.insert((*key).to_string(), toml::Value::Table(entry));
+        }
+    });
+
+    // The default instance leaves while another instance's registration
+    // remains: the trust that instance's windows need stays, the retired
+    // keys no instance uses go.
+    let (_, removed) = run_and_collect(
+        &mut default_approver,
+        "sierra",
+        McpRegistrationAction::Remove,
+        2,
+    )
+    .await;
+    assert!(removed.error.is_none(), "{removed:?}");
+    assert_eq!(removed.status.state, McpRegistrationState::NotRegistered);
+    let document = read_host_settings(&layout);
+    assert_eq!(
+        trusted_hash_of(&document, CURRENT_KEY),
+        Some("sha256:current"),
+        "another instance's registration remains, so its hook trust stays: {document}"
+    );
+    for retired in RETIRED_KEYS {
         assert!(
-            !state.contains_key(owned),
-            "Remove takes out every key the registration wrote, retired ones too: {document}"
+            !hooks_state(&document).contains_key(retired),
+            "a retired key goes whether or not another registration remains: {document}"
         );
     }
+    assert_eq!(registered_servers(&document), ["yagura-dev"], "{document}");
     assert_user_content_kept(&document);
+    assert_has_step(
+        &removed,
+        &format!(
+            "left the shared entries under [hooks.state] in {HOST_TOML_FILE}, since other \
+             instances' registrations remain: yagura-dev"
+        ),
+    );
+
+    // A registration nobody owns any more (its instance is gone) is still a
+    // registration: the shared entries stay, and the step names it so the
+    // user can take it out.
+    edit_host_settings(&layout, |document| {
+        let ghost: toml::Table = toml::from_str("command = \"nothing\"\n").expect("a table parses");
+        table_mut(document, "mcp_servers")
+            .insert("yagura-ghost".to_string(), toml::Value::Table(ghost));
+    });
+    let (_, removed) = run_and_collect(
+        &mut dev_approver,
+        "sierra",
+        McpRegistrationAction::Remove,
+        2,
+    )
+    .await;
+    assert!(removed.error.is_none(), "{removed:?}");
+    let document = read_host_settings(&layout);
+    assert_eq!(
+        trusted_hash_of(&document, CURRENT_KEY),
+        Some("sha256:current"),
+        "{document}"
+    );
+    assert_eq!(
+        registered_servers(&document),
+        ["yagura-ghost"],
+        "{document}"
+    );
+    assert_has_step(
+        &removed,
+        &format!(
+            "left the shared entries under [hooks.state] in {HOST_TOML_FILE}, since other \
+             instances' registrations remain: yagura-ghost"
+        ),
+    );
+
+    // The last Remove, with no other registration, takes the shared entries
+    // out even when the file holds another value for the key: no value tells
+    // the registration apart from the user's own.
+    let (_, registered) = run_and_collect(
+        &mut dev_approver,
+        "sierra",
+        McpRegistrationAction::Register,
+        3,
+    )
+    .await;
+    assert!(registered.error.is_none(), "{registered:?}");
+    edit_host_settings(&layout, |document| {
+        table_mut(document, "mcp_servers").remove("yagura-ghost");
+        let state = table_mut(table_mut(document, "hooks"), "state");
+        let stale: toml::Table =
+            toml::from_str("trusted_hash = \"sha256:stale\"\n").expect("an entry parses");
+        for key in std::iter::once(CURRENT_KEY).chain(RETIRED_KEYS) {
+            state.insert(key.to_string(), toml::Value::Table(stale.clone()));
+        }
+    });
+    let document = read_host_settings(&layout);
+    assert_eq!(registered_servers(&document), ["yagura-dev"], "{document}");
+    assert_eq!(
+        trusted_hash_of(&document, CURRENT_KEY),
+        Some("sha256:stale"),
+        "{document}"
+    );
+    let (_, removed) = run_and_collect(
+        &mut dev_approver,
+        "sierra",
+        McpRegistrationAction::Remove,
+        4,
+    )
+    .await;
+    assert!(removed.error.is_none(), "{removed:?}");
+    assert_eq!(removed.status.state, McpRegistrationState::NotRegistered);
+    let document = read_host_settings(&layout);
+    for owned in std::iter::once(CURRENT_KEY).chain(RETIRED_KEYS) {
+        assert!(
+            !hooks_state(&document).contains_key(owned),
+            "the last Remove takes out every key the registration wrote, whatever its value: \
+             {document}"
+        );
+    }
+    assert_eq!(registered_servers(&document), Vec::<String>::new());
+    assert_user_content_kept(&document);
+    assert_has_step(
+        &removed,
+        &format!("removed its entries under [hooks.state] of {HOST_TOML_FILE}"),
+    );
+
+    // A row whose table of registrations cannot be derived leaves the shared
+    // entries rather than guess that no other registration remains.
+    seed_registry(&layout.state_dir, &[("yagura", &bridge, &[])]);
+    seed_host_settings(
+        &layout,
+        &format!("{USER_SETTINGS_TOML}{EARLIER_REGISTRATION_TOML}"),
+    );
+    let (_, removed) = run_and_collect(
+        &mut default_approver,
+        "tango",
+        McpRegistrationAction::Remove,
+        3,
+    )
+    .await;
+    assert!(removed.error.is_none(), "{removed:?}");
+    let document = read_host_settings(&layout);
+    assert_eq!(
+        trusted_hash_of(&document, CURRENT_KEY),
+        Some("sha256:stale"),
+        "{document}"
+    );
+    assert_user_content_kept(&document);
+    assert_has_step(
+        &removed,
+        &format!(
+            "left the shared entries under [hooks.state] in {HOST_TOML_FILE}, since whether \
+             another instance still uses them could not be checked"
+        ),
+    );
 }

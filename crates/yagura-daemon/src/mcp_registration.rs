@@ -188,17 +188,6 @@ impl TomlSetSpec {
         substitute_all(&self.table, "{server}", target.server())
     }
 
-    /// [`TomlSetSpec::table`] when it names `{server}`: a table of this
-    /// instance's own, which the CLI's own removal takes out. `None` when the
-    /// table is shared by every instance.
-    #[must_use]
-    pub fn instance_table(&self, target: &RegistrationTarget) -> Option<Vec<String>> {
-        self.table
-            .iter()
-            .any(|segment| segment.contains(SERVER_PLACEHOLDER))
-            .then(|| self.table(target))
-    }
-
     /// The keys and values to set, exactly as the profile declared them.
     #[must_use]
     pub fn values(&self) -> &toml::Table {
@@ -296,6 +285,29 @@ impl TomlSetSpec {
             })
             .collect()
     }
+
+    /// Whether the entries this edit owns on `os` are shared by every
+    /// instance: a `toml_set` entry carries no `{server}`, whichever instance
+    /// writes it.
+    #[must_use]
+    pub fn shares_entries_on(&self, os: HostOs) -> bool {
+        !self.entry_edits(os).is_empty()
+    }
+
+    /// The table holding every instance's registration when `table` ends in
+    /// exactly `{server}` below tables that name no instance (`mcp_servers`
+    /// for `["mcp_servers", "{server}"]`). `None` when it does not, so no
+    /// table tells which instances are registered.
+    #[must_use]
+    pub fn registrations_table(&self) -> Option<Vec<String>> {
+        let (last, parent) = self.table.split_last()?;
+        (last == SERVER_PLACEHOLDER
+            && !parent.is_empty()
+            && !parent
+                .iter()
+                .any(|segment| segment.contains(SERVER_PLACEHOLDER)))
+        .then(|| parent.to_vec())
+    }
 }
 
 const SERVER_PLACEHOLDER: &str = "{server}";
@@ -311,9 +323,8 @@ struct BridgeEntry {
     /// JSON Pointer to the object holding every instance's bridge entry; empty
     /// when they are top-level entries of the document.
     items: String,
-    /// JSON Pointer, inside one such entry, to the string holding `{bridge}`.
-    command: String,
-    /// The arguments beside `command` (its sibling `args`), as templates.
+    /// The arguments beside the bridge's command (its sibling `args`), as
+    /// templates.
     args: Vec<String>,
 }
 
@@ -502,6 +513,17 @@ impl JsonFileSpec {
             .collect()
     }
 
+    /// Whether the file holds entries written on `os` that every instance
+    /// shares: it is not one instance's own file, and an entry has no
+    /// `{server}` in its key.
+    #[must_use]
+    pub fn shares_entries_on(&self, os: HostOs) -> bool {
+        !self.is_per_instance()
+            && self
+                .selected(os)
+                .any(|(key, _)| !key.contains(SERVER_PLACEHOLDER))
+    }
+
     /// The keys a removal takes out on `os`: the entries of this instance
     /// alone, plus the shared ones when `shared` says they go too.
     #[must_use]
@@ -576,33 +598,85 @@ impl JsonEntrySpec {
             .map(|file| file.file(target))
     }
 
-    /// The names, in the order `document` holds them, of the registered
-    /// servers that are yagura's bridge for some instance other than the one
-    /// named `keep`. Decided the way [`ListSpec::other_bridges`] decides it.
-    ///
-    /// `None` when the registration has no bridge entry, or `document` holds
-    /// something other than an object where the bridge entries belong.
+    /// Whether some file holds entries written on `os` that every instance
+    /// shares.
     #[must_use]
-    pub fn other_bridges(
-        &self,
-        document: &JsonValue,
-        bridge_file_name: &str,
-        keep: &str,
-    ) -> Option<Vec<String>> {
+    pub fn shares_entries_on(&self, os: HostOs) -> bool {
+        self.files.iter().any(|file| file.shares_entries_on(os))
+    }
+
+    /// The object holding every instance's bridge entry, in the file holding
+    /// it. `None` when the registration has no bridge entry.
+    #[must_use]
+    fn registrations_place(&self, target: &RegistrationTarget) -> Option<RegistrationPlace> {
         let entry = self.bridge_entry.as_ref()?;
-        let Some(items) = document.pointer(&entry.items) else {
-            return Some(Vec::new());
-        };
-        let named = items
-            .as_object()?
-            .iter()
-            .map(|(name, item)| (name.as_str(), item));
-        Some(other_bridge_names(
-            named,
-            &entry.command,
-            bridge_file_name,
-            keep,
-        ))
+        Some(RegistrationPlace::Json {
+            file: self.bridge_file(target)?,
+            items: entry.items.clone(),
+        })
+    }
+}
+
+/// Where a settings file keeps the registrations of every instance: the one
+/// place both "this instance is registered" (what lets a rewrite put its
+/// entries back) and "another instance still is" (what keeps the shared
+/// entries on a removal) are read from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RegistrationPlace {
+    /// The tables directly under `table` of the TOML file `file`.
+    Toml { file: String, table: Vec<String> },
+    /// The members of the object at the JSON Pointer `items` of `file`.
+    Json { file: String, items: String },
+}
+
+impl RegistrationPlace {
+    /// The home-relative path of the file holding the registrations.
+    #[must_use]
+    pub fn file(&self) -> &str {
+        match self {
+            Self::Toml { file, .. } | Self::Json { file, .. } => file,
+        }
+    }
+
+    /// The names registered here in `content`, the text of [`Self::file`].
+    /// None are registered when the table or object is not there; `None`
+    /// when `content` does not parse or holds something other than a table
+    /// or an object where the registrations belong.
+    #[must_use]
+    pub fn names_in(&self, content: &str) -> Option<Vec<String>> {
+        match self {
+            Self::Toml { table, .. } => crate::toml_set::table_keys(content, table).ok(),
+            Self::Json { items, .. } => {
+                let document = parse_json_document(content)?;
+                match document.pointer(items) {
+                    None => Some(Vec::new()),
+                    Some(members) => Some(members.as_object()?.keys().cloned().collect()),
+                }
+            }
+        }
+    }
+
+    /// Whether `name` is registered here in `content`.
+    #[must_use]
+    pub fn registers(&self, content: &str, name: &str) -> bool {
+        self.names_in(content)
+            .is_some_and(|names| names.iter().any(|registered| registered == name))
+    }
+
+    /// The names registered here in `content` that are the bridge of an
+    /// instance other than the one named `keep`, sorted and without repeats
+    /// ([`RegistrationTarget::is_other_bridge_server`]). `None` as
+    /// [`Self::names_in`].
+    #[must_use]
+    pub fn other_instances_in(&self, content: &str, keep: &str) -> Option<Vec<String>> {
+        let mut others: Vec<String> = self
+            .names_in(content)?
+            .into_iter()
+            .filter(|name| RegistrationTarget::is_other_bridge_server(name, keep))
+            .collect();
+        others.sort();
+        others.dedup();
+        Some(others)
     }
 }
 
@@ -1089,6 +1163,38 @@ impl McpRegistrationSpec {
     pub fn owns_entries(&self, os: HostOs) -> bool {
         self.toml_set.as_ref().is_some_and(TomlSetSpec::has_entries)
             || self.owns_json_entries_on(os)
+    }
+
+    /// The places this row keeps the registrations of every instance, derived
+    /// from the entries it shares on `os`: none when it shares none. `None`
+    /// when it shares entries but some edit does not say where the
+    /// registrations are, so nothing tells whether another instance still
+    /// uses them.
+    #[must_use]
+    pub fn registration_places(
+        &self,
+        target: &RegistrationTarget,
+        os: HostOs,
+    ) -> Option<Vec<RegistrationPlace>> {
+        let mut places = Vec::new();
+        if let Some(toml_set) = self
+            .toml_set
+            .as_ref()
+            .filter(|set| set.shares_entries_on(os))
+        {
+            places.push(RegistrationPlace::Toml {
+                file: toml_set.file().to_string(),
+                table: toml_set.registrations_table()?,
+            });
+        }
+        if let Some(json_entry) = self
+            .json_entry
+            .as_ref()
+            .filter(|entry| entry.shares_entries_on(os))
+        {
+            places.push(json_entry.registrations_place(target)?);
+        }
+        Some(places)
     }
 
     /// Whether the `json_entry` writes an entry on `os`.
@@ -2266,7 +2372,6 @@ fn build_json_entry(raw: RawJsonEntries) -> Result<JsonEntrySpec, McpRegistratio
                 .unwrap_or_default();
             Some(BridgeEntry {
                 items: items.strip_suffix('/').unwrap_or(items).to_string(),
-                command,
                 args,
             })
         });
