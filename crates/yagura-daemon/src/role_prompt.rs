@@ -246,19 +246,26 @@ fn with_warn_memory<R>(f: impl FnOnce(&mut WarnMemory) -> R) -> R {
     f(guard.get_or_insert_with(WarnMemory::default))
 }
 
-/// Writes the prompt of role `name`, replacing a prompt that was read. Anything
-/// else in the place (a file that cannot be read, a folder) is first moved
-/// into `removed/` and put back if the write fails. `name` must already
-/// satisfy [`crate::roles::is_valid_role_name`].
+/// Writes the prompt of role `name`. The place is replaced in place only when
+/// it holds a readable prompt equal to `seen_text` (the text the sender last
+/// saw); anything else there is first moved into `removed/` (see
+/// [`set_aside_unless_seen`]) and put back if the write fails. Returns whether
+/// something was moved aside. `name` must already satisfy
+/// [`crate::roles::is_valid_role_name`].
 ///
 /// Blocking.
 ///
 /// # Errors
 ///
 /// Any I/O error resolving, securing, moving aside or replacing the file.
-pub fn write_prompt(roles_path: &Path, name: &str, prompt: &ValidPrompt) -> std::io::Result<()> {
+pub fn write_prompt(
+    roles_path: &Path,
+    name: &str,
+    prompt: &ValidPrompt,
+    seen_text: Option<&str>,
+) -> std::io::Result<bool> {
     let places = PromptPlaces::of_table(roles_path)?;
-    let aside = set_unreadable_aside(&places, name)?;
+    let aside = set_aside_unless_seen(&places, name, seen_text)?;
     let written = yagura_os::replace_config_file(
         &places.dirs.base_dir,
         &places.dirs.leaf_dir,
@@ -267,13 +274,15 @@ pub fn write_prompt(roles_path: &Path, name: &str, prompt: &ValidPrompt) -> std:
     );
     if written.is_err() {
         put_back(&places, name, aside);
+        return written.map(|()| false);
     }
-    written
+    Ok(aside.is_some())
 }
 
-/// Deletes the prompt of role `name`; a prompt that is not there is not an
-/// error, and one that cannot be read is moved into `removed/` instead of
-/// being deleted. `name` must already satisfy
+/// Deletes the prompt of role `name` when the place holds a readable prompt
+/// equal to `seen_text`; anything else there is moved into `removed/` instead
+/// (see [`set_aside_unless_seen`]), and a place that is empty is not an error.
+/// Returns whether something was moved aside. `name` must already satisfy
 /// [`crate::roles::is_valid_role_name`].
 ///
 /// Blocking.
@@ -281,27 +290,55 @@ pub fn write_prompt(roles_path: &Path, name: &str, prompt: &ValidPrompt) -> std:
 /// # Errors
 ///
 /// Any I/O error other than the file not existing.
-pub fn remove_prompt(roles_path: &Path, name: &str) -> std::io::Result<()> {
+pub fn remove_prompt(
+    roles_path: &Path,
+    name: &str,
+    seen_text: Option<&str>,
+) -> std::io::Result<bool> {
     let places = PromptPlaces::of_table(roles_path)?;
-    if set_unreadable_aside(&places, name)?.is_some() {
-        return Ok(());
+    if set_aside_unless_seen(&places, name, seen_text)?.is_some() {
+        return Ok(true);
     }
     match std::fs::remove_file(places.place(name)) {
         Err(err) if err.kind() != std::io::ErrorKind::NotFound => Err(err),
-        _ => Ok(()),
+        _ => Ok(false),
     }
 }
 
-/// Moves the place of `name` into `removed/` when something is there that is
-/// not a readable prompt, and returns where it went.
-fn set_unreadable_aside(places: &PromptPlaces, name: &str) -> std::io::Result<Option<PathBuf>> {
+/// The one rule for what a save may replace: the place is left for the save to
+/// replace only when it is empty or holds a readable prompt equal to
+/// `seen_text`. Anything else (another text, an unreadable file, a folder) is
+/// moved into `removed/` first, and the path it went to is returned.
+///
+/// The guarantee holds for the text the daemon judged: a writer outside the
+/// daemon's writer lock may change the place between the judgement and the
+/// replacement, and that text is replaced outside the rule.
+fn set_aside_unless_seen(
+    places: &PromptPlaces,
+    name: &str,
+    seen_text: Option<&str>,
+) -> std::io::Result<Option<PathBuf>> {
     match inspect(&places.place(name)) {
-        Inspected::Absent | Inspected::Present(_) => Ok(None),
-        Inspected::Unreadable(..) => move_aside(places, name, SystemTime::now()).map(Some),
+        Inspected::Absent => Ok(None),
+        Inspected::Present(text) if seen_matches(seen_text, &text) => Ok(None),
+        Inspected::Present(_) | Inspected::Unreadable(..) => {
+            move_aside(places, name, SystemTime::now()).map(Some)
+        }
     }
 }
 
-/// Puts a file [`set_unreadable_aside`] moved back without replacing what is
+/// Whether `seen_text`, normalized as a saved prompt is, is `current`. A text
+/// no prompt could hold (too large, empty, forbidden characters) matches
+/// nothing; one over the size limit is not normalized at all.
+fn seen_matches(seen_text: Option<&str>, current: &str) -> bool {
+    let Some(seen) = seen_text else { return false };
+    if seen.len() > ROLE_PROMPT_MAX_BYTES {
+        return false;
+    }
+    ValidPrompt::new(seen).is_ok_and(|ValidPrompt(seen)| seen == current)
+}
+
+/// Puts a file [`set_aside_unless_seen`] moved back without replacing what is
 /// in the place now; when it cannot be put back it stays in `removed/`.
 #[allow(
     clippy::disallowed_methods,

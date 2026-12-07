@@ -10,7 +10,7 @@ use std::collections::HashSet;
 use std::path::Path;
 use std::time::SystemTime;
 
-use tokio::sync::Semaphore;
+use tokio::sync::{Mutex, Semaphore};
 
 use crate::config::DaemonConfig;
 use crate::profile::{self, ProfileListing};
@@ -42,6 +42,65 @@ where
     tokio::task::spawn_blocking(move || f(&RoleFiles { config }))
         .await
         .ok()
+}
+
+/// What a read learned about the save record: either it settled the record
+/// itself, or it lost the write lock and only looked.
+pub(super) enum Settling {
+    /// The write lock was taken and the record settled; the rows still
+    /// waiting for their place.
+    Settled(Vec<String>),
+    /// The write lock was held by someone else, so nothing was moved.
+    Lost,
+}
+
+impl Settling {
+    /// The rows whose file waits in `roles/removed/` for its place, from the
+    /// settling or, when it was lost, from the record and the disk as they
+    /// stand.
+    pub(super) fn waiting(self, files: &RoleFiles) -> Vec<String> {
+        match self {
+            Self::Settled(waiting) => waiting,
+            Self::Lost => files.waiting_saves(),
+        }
+    }
+}
+
+/// Runs a read of the role files after settling a save that stopped part way,
+/// when `write_lock` can be taken without waiting.
+///
+/// The lock is tried before the permit is asked for, the order a writer takes
+/// them in. A read that loses the lock does not wait for the writer: it reads
+/// the places as they are, which may hold a file the winner is still moving
+/// (the text is never lost), and its [`Settling`] says so.
+pub(super) async fn with_settled_role_files<R, F>(
+    config: &DaemonConfig,
+    permits: &Semaphore,
+    write_lock: &Mutex<()>,
+    f: F,
+) -> Option<R>
+where
+    R: Send + 'static,
+    F: FnOnce(&RoleFiles, Settling) -> R + Send + 'static,
+{
+    // The guard stays in this future, not in the blocking closure, which must
+    // be `'static`; the lock is held until the read has answered either way.
+    let guard = write_lock.try_lock().ok();
+    let holds_lock = guard.is_some();
+    let answer = with_role_files(config, permits, move |files| {
+        let settling = if holds_lock {
+            match files.settle_saves() {
+                Convergence::Settled => Settling::Settled(Vec::new()),
+                Convergence::Unfinished { waiting } => Settling::Settled(waiting),
+            }
+        } else {
+            Settling::Lost
+        };
+        f(files, settling)
+    })
+    .await;
+    drop(guard);
+    answer
 }
 
 /// Access to the role files, valid only inside the closure
@@ -109,6 +168,18 @@ impl RoleFiles {
         role_save::converge(&ops)
     }
 
+    /// The rows whose file waits in `roles/removed/` for its place, from the
+    /// save record and the disk as they stand; moves nothing.
+    pub(super) fn waiting_saves(&self) -> Vec<String> {
+        let Some(path) = self.roles_path() else {
+            return Vec::new();
+        };
+        let Ok(ops) = DiskOps::new(path) else {
+            return Vec::new();
+        };
+        role_save::pending_waiting(&ops)
+    }
+
     /// Saves `write` as `roles.toml` and moves the prompt files the save
     /// touches: the places the old and new tables and `carry` name are freed
     /// into `roles/removed/`, and each carried file goes to its new name; see
@@ -155,16 +226,27 @@ impl RoleFiles {
         ))
     }
 
-    /// Writes the prompt of role `name`, which must be a valid role name.
-    pub(super) fn write_prompt(&self, name: &str, prompt: &ValidPrompt) -> std::io::Result<()> {
+    /// Writes the prompt of role `name`, which must be a valid role name, over
+    /// the text `seen_text` names; returns whether a file was moved aside.
+    pub(super) fn write_prompt(
+        &self,
+        name: &str,
+        prompt: &ValidPrompt,
+        seen_text: Option<&str>,
+    ) -> std::io::Result<bool> {
         let path = self.roles_path().ok_or_else(no_roles_path_io)?;
-        role_prompt::write_prompt(path, name, prompt)
+        role_prompt::write_prompt(path, name, prompt, seen_text)
     }
 
-    /// Deletes the prompt of role `name`, which must be a valid role name.
-    pub(super) fn remove_prompt(&self, name: &str) -> std::io::Result<()> {
+    /// Deletes the prompt of role `name`, which must be a valid role name, when
+    /// it is the text `seen_text` names; returns whether a file was moved aside.
+    pub(super) fn remove_prompt(
+        &self,
+        name: &str,
+        seen_text: Option<&str>,
+    ) -> std::io::Result<bool> {
         let path = self.roles_path().ok_or_else(no_roles_path_io)?;
-        role_prompt::remove_prompt(path, name)
+        role_prompt::remove_prompt(path, name, seen_text)
     }
 
     fn roles_path(&self) -> Option<&Path> {
@@ -174,4 +256,93 @@ impl RoleFiles {
 
 fn no_roles_path_io() -> std::io::Error {
     std::io::Error::other("no roles file is resolved")
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+    use yagura_test_support::paths::TempDir;
+
+    use super::*;
+
+    const STAMP: &str = "20261206-225110";
+    const LEAF: &str = "alpha-20261206-225110.md";
+
+    /// A save of `alpha` renamed to `gamma` that stopped after the table was
+    /// written and before the file was carried.
+    fn stopped_save() -> (TempDir, DaemonConfig) {
+        let dir = TempDir::new("yagura", "role-files-settling");
+        let new = "schema = 1\n\n[[role]]\nname = \"gamma\"\nprofile = \"p\"\n";
+        let old = "schema = 1\n\n[[role]]\nname = \"alpha\"\nprofile = \"p\"\n";
+        let roles_path = dir.path().join("roles.toml");
+        std::fs::write(&roles_path, new).expect("write the table");
+        let removed = dir.path().join("roles").join("removed");
+        std::fs::create_dir_all(&removed).expect("create removed/");
+        std::fs::write(removed.join(LEAF), "alpha body").expect("place the freed file");
+        let record = json!({
+            "version": 1,
+            "stage": "committed",
+            "stamp": STAMP,
+            "old_roles": old,
+            "new_roles": new,
+            "aside": [{"name": "alpha", "leaf": LEAF}],
+            "carry": [{"from": "alpha", "to": "gamma"}],
+        });
+        std::fs::write(
+            dir.path().join("roles").join(".save-in-progress.json"),
+            serde_json::to_vec(&record).expect("serialize the record"),
+        )
+        .expect("write the record");
+        let config = DaemonConfig {
+            roles_path: Some(roles_path),
+            ..DaemonConfig::default()
+        };
+        (dir, config)
+    }
+
+    #[tokio::test]
+    async fn a_read_that_takes_the_lock_settles_the_save_before_it_reads() {
+        let (dir, config) = stopped_save();
+        let (settled, waiting) = with_settled_role_files(
+            &config,
+            &Semaphore::new(1),
+            &Mutex::new(()),
+            |files, settling| {
+                let settled = matches!(settling, Settling::Settled(_));
+                (settled, settling.waiting(files))
+            },
+        )
+        .await
+        .expect("the read runs");
+        assert!(settled);
+        assert!(waiting.is_empty());
+        assert!(!dir.path().join("roles/.save-in-progress.json").exists());
+        assert_eq!(
+            std::fs::read(dir.path().join("roles/gamma.md")).expect("the carried file"),
+            b"alpha body"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_read_that_loses_the_lock_moves_nothing_and_names_the_waiting_row() {
+        let (dir, config) = stopped_save();
+        let write_lock = Mutex::new(());
+        let _held = write_lock.lock().await;
+        let (lost, waiting) = with_settled_role_files(
+            &config,
+            &Semaphore::new(1),
+            &write_lock,
+            |files, settling| {
+                let lost = matches!(settling, Settling::Lost);
+                (lost, settling.waiting(files))
+            },
+        )
+        .await
+        .expect("the read runs");
+        assert!(lost);
+        assert_eq!(waiting, ["gamma"]);
+        assert!(dir.path().join("roles/.save-in-progress.json").exists());
+        assert!(dir.path().join("roles/removed").join(LEAF).exists());
+        assert!(!dir.path().join("roles/gamma.md").exists());
+    }
 }

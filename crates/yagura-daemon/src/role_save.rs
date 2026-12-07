@@ -454,6 +454,22 @@ fn direction(stage: Stage, table: Table) -> Direction {
     }
 }
 
+/// Which of the record's two tables the table read from disk is.
+fn table_in_effect(table: &TableRead, record: &SaveRecord) -> Table {
+    let is_old = match (table, &record.old_roles) {
+        (TableRead::Absent, None) => true,
+        (TableRead::Text(text), Some(old)) => text == old,
+        _ => false,
+    };
+    let is_new = matches!(table, TableRead::Text(text) if *text == record.new_roles);
+    match (is_old, is_new) {
+        (true, true) => Table::Both,
+        (true, false) => Table::Old,
+        (false, true) => Table::New,
+        (false, false) => Table::Neither,
+    }
+}
+
 /// The table in effect after a save wrote (or failed to write) `new`.
 /// `replace_config_file` leaves its target alone when it fails.
 fn table_after_write(previous: Option<&str>, new: &str, written: bool) -> Table {
@@ -791,19 +807,7 @@ pub(crate) fn converge(ops: &impl SaveOps) -> Convergence {
             return Convergence::unfinished();
         }
     };
-    let is_old = match (&table, &record.old_roles) {
-        (TableRead::Absent, None) => true,
-        (TableRead::Text(text), Some(old)) => text == old,
-        _ => false,
-    };
-    let is_new = matches!(&table, TableRead::Text(text) if *text == record.new_roles);
-    let table = match (is_old, is_new) {
-        (true, true) => Table::Both,
-        (true, false) => Table::Old,
-        (false, true) => Table::New,
-        (false, false) => Table::Neither,
-    };
-    let direction = direction(record.stage, table);
+    let direction = direction(record.stage, table_in_effect(&table, &record));
     let went = match direction {
         Direction::Drop => return drop_record(ops, "a table the save did not write"),
         Direction::Backward => run(ops, &record, direction),
@@ -834,6 +838,24 @@ pub(crate) fn converge(ops: &impl SaveOps) -> Convergence {
             waiting: went.waiting,
         }
     }
+}
+
+/// The rows whose file waits in `removed/` for its place, from the record and
+/// the disk as they are now. Moves nothing and removes nothing, so it is safe
+/// beside a save or a [`converge`] that is running; empty when no record is
+/// left, when the record cannot be used, or when it cannot be read. Blocking.
+pub(crate) fn pending_waiting(ops: &impl SaveOps) -> Vec<String> {
+    let Ok(RecordRead::Present(record)) = ops.read_record() else {
+        return Vec::new();
+    };
+    if record.check().is_err() {
+        return Vec::new();
+    }
+    let Ok(table) = ops.read_table() else {
+        return Vec::new();
+    };
+    let direction = direction(record.stage, table_in_effect(&table, &record));
+    survey(ops.places(), &record, direction).waiting
 }
 
 /// Drops a record that is not to be used. Nothing it names is touched, so

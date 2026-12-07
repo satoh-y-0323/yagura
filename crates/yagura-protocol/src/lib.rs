@@ -5513,7 +5513,8 @@ pub enum RolePromptSummary {
         /// Why.
         reason: RolePromptUnreadableReason,
     },
-    /// The prompt file has not been read yet.
+    /// The role's prompt is in `roles/removed/`, waiting for a save that
+    /// stopped part way to be settled; the role's own place is not read.
     Waiting,
 }
 

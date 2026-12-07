@@ -161,32 +161,55 @@ async fn get_role(client: &mut Connection, name: Option<&str>) -> DaemonMessage 
     .await
 }
 
+/// A save of `name`'s prompt by a sender that saw no prompt there.
 async fn save_role_prompt(
     client: &mut Connection,
     name: &str,
     text: Option<&str>,
+) -> DaemonMessage {
+    save_role_prompt_seeing(client, name, text, None).await
+}
+
+/// A save of `name`'s prompt by a sender that last read `seen` there.
+async fn save_role_prompt_seeing(
+    client: &mut Connection,
+    name: &str,
+    text: Option<&str>,
+    seen: Option<&str>,
 ) -> DaemonMessage {
     request(
         client,
         &ClientMessage::SaveRolePrompt {
             name: name.to_string(),
             text: text.map(str::to_string),
-            seen_text: None,
+            seen_text: seen.map(str::to_string),
         },
     )
     .await
 }
 
-/// The row and the prompt state of a `role_detail` answer, as the wire
-/// carries them.
-fn expect_detail(msg: DaemonMessage) -> (Value, Value) {
+/// The row, the prompt state and the moved-aside flag of a `role_detail`
+/// answer; the row and the state as the wire carries them.
+fn expect_detail_and_aside(msg: DaemonMessage) -> (Value, Value, bool) {
     match msg {
-        DaemonMessage::RoleDetail { role, prompt, .. } => (
+        DaemonMessage::RoleDetail {
+            role,
+            prompt,
+            moved_aside,
+        } => (
             serde_json::to_value(role).expect("a role row must serialize"),
             serde_json::to_value(prompt).expect("a prompt state must serialize"),
+            moved_aside,
         ),
         other => panic!("expected role_detail, got {other:?}"),
     }
+}
+
+/// The row and the prompt state of a `role_detail` answer, as the wire
+/// carries them.
+fn expect_detail(msg: DaemonMessage) -> (Value, Value) {
+    let (row, prompt, _) = expect_detail_and_aside(msg);
+    (row, prompt)
 }
 
 /// The answer's rows, each as the wire carries it.
@@ -923,17 +946,36 @@ async fn save_role_prompt_writes_the_normalized_text_where_get_role_reads_it_and
     let (_, read_back) = expect_detail(get_role(&mut approver, Some("tester")).await);
     assert_eq!(read_back, prompt);
 
+    // The sender saw what is there, so the file is replaced or deleted in its
+    // place and nothing goes to removed/.
     let exactly_the_limit = "a".repeat(16 * 1024);
-    let (_, prompt) =
-        expect_detail(save_role_prompt(&mut approver, "tester", Some(&exactly_the_limit)).await);
+    let (_, prompt, moved_aside) = expect_detail_and_aside(
+        save_role_prompt_seeing(
+            &mut approver,
+            "tester",
+            Some(&exactly_the_limit),
+            Some(
+                "line one
+line two
+line three",
+            ),
+        )
+        .await,
+    );
     assert_eq!(prompt["state"], json!("present"), "16 KiB is allowed");
+    assert!(!moved_aside, "a replaced text the sender saw is not moved");
+    assert!(removed_names(&f).is_empty(), "nothing went to removed/");
 
-    let (_, prompt) = expect_detail(save_role_prompt(&mut approver, "tester", None).await);
+    let (_, prompt, moved_aside) = expect_detail_and_aside(
+        save_role_prompt_seeing(&mut approver, "tester", None, Some(&exactly_the_limit)).await,
+    );
     assert_eq!(prompt, json!({ "state": "absent" }));
+    assert!(!moved_aside, "a deleted text the sender saw is not moved");
     assert!(
         !f.prompt_path("tester").exists(),
         "None deletes the prompt file"
     );
+    assert!(removed_names(&f).is_empty(), "nothing went to removed/");
 
     let (_, prompt) = expect_detail(save_role_prompt(&mut approver, "tester", None).await);
     assert_eq!(
@@ -952,15 +994,74 @@ async fn save_role_prompt_writes_the_normalized_text_where_get_role_reads_it_and
     .expect("decoy");
     let unreadable: &[u8] = &[0xFF, 0xFE, b'x'];
     f.write_prompt("tester", unreadable);
-    let (_, prompt) =
-        expect_detail(save_role_prompt(&mut approver, "tester", Some("fresh text")).await);
+    let (_, prompt, moved_aside) = expect_detail_and_aside(
+        save_role_prompt(&mut approver, "tester", Some("fresh text")).await,
+    );
     assert_eq!(prompt, json!({ "state": "present", "text": "fresh text" }));
+    assert!(
+        moved_aside,
+        "an unreadable file that was set aside is said so"
+    );
     let moved = moved_away(&f, "tester");
     assert_eq!(moved.len(), 1, "the unreadable file is in removed/ once");
     assert_eq!(std::fs::read(&moved[0]).expect("moved file"), unreadable);
     assert_eq!(
         std::fs::read(f.prompt_path("tester")).expect("the prompt file must exist"),
         b"fresh text"
+    );
+
+    // The sender saw this very text: it is replaced, not set aside.
+    let (_, prompt, moved_aside) = expect_detail_and_aside(
+        save_role_prompt_seeing(
+            &mut approver,
+            "tester",
+            Some("second text"),
+            Some("fresh text"),
+        )
+        .await,
+    );
+    assert_eq!(prompt, json!({ "state": "present", "text": "second text" }));
+    assert!(!moved_aside, "a text the sender saw is replaced in place");
+    assert_eq!(moved_away(&f, "tester").len(), 1, "removed/ did not grow");
+
+    // The sender saw another text than the one there: the one there is kept in
+    // removed/ before the new text is written.
+    let (_, prompt, moved_aside) = expect_detail_and_aside(
+        save_role_prompt_seeing(
+            &mut approver,
+            "tester",
+            Some("third text"),
+            Some("an older text"),
+        )
+        .await,
+    );
+    assert_eq!(prompt, json!({ "state": "present", "text": "third text" }));
+    assert!(moved_aside, "a text the sender did not see is moved aside");
+    let moved = moved_away(&f, "tester");
+    assert_eq!(moved.len(), 2, "the unseen text is in removed/");
+    let kept: Vec<Vec<u8>> = moved
+        .iter()
+        .map(|path| std::fs::read(path).expect("moved file"))
+        .collect();
+    assert!(
+        kept.contains(&b"second text".to_vec()),
+        "the unseen text is kept whole: {kept:?}"
+    );
+
+    // A delete by a sender that saw no text never removes one that is there.
+    let (_, prompt, moved_aside) =
+        expect_detail_and_aside(save_role_prompt(&mut approver, "tester", None).await);
+    assert_eq!(prompt, json!({ "state": "absent" }));
+    assert!(moved_aside, "the delete moved the unseen text aside");
+    assert!(!f.prompt_path("tester").exists(), "the place is empty");
+    let kept: Vec<Vec<u8>> = moved_away(&f, "tester")
+        .iter()
+        .map(|path| std::fs::read(path).expect("moved file"))
+        .collect();
+    assert_eq!(kept.len(), 3, "the unseen text is in removed/");
+    assert!(
+        kept.contains(&b"third text".to_vec()),
+        "the unseen text is kept whole: {kept:?}"
     );
 }
 
@@ -1726,11 +1827,26 @@ fn record(stage: &str, old: &str, new: &str, aside: &[&str], carry: &[(&str, &st
 }
 
 enum When {
-    /// The record is on disk before the daemon starts.
+    /// The record is on disk before the daemon starts; the first request, a
+    /// `list_roles`, must settle it.
     Start,
+    /// The record appears after start-up; the first request, a `get_role` of
+    /// this name, must settle it.
+    Reader(&'static str),
     /// The record appears after start-up; the first role-writing request (a
     /// `save_roles` of these names) must settle it.
     Writer(Vec<&'static str>),
+}
+
+/// What stands where the record would.
+enum RecordForm {
+    /// The record's own bytes.
+    File,
+    /// A FIFO (made only on Unix).
+    #[cfg_attr(not(unix), allow(dead_code, reason = "no scene makes a FIFO off Unix"))]
+    Fifo,
+    /// A folder with a file in it, which is no record a save wrote.
+    Folder,
 }
 
 struct Recovery {
@@ -1748,8 +1864,11 @@ struct Recovery {
     /// Whether the record must be gone (false where the design leaves a
     /// record that cannot be read unspecified).
     record_gone: bool,
-    /// Whether a FIFO stands where the record would (Unix only).
-    record_is_fifo: bool,
+    /// What stands where the record would.
+    record_form: RecordForm,
+    /// Whether the record cannot be settled and stays: a save of the table is
+    /// then refused and a save of a prompt is accepted.
+    blocked: bool,
 }
 
 fn pairs(files: &[(&str, &str)]) -> Vec<(String, String)> {
@@ -1775,7 +1894,8 @@ fn recovery(
         expect: pairs(expect),
         never: Vec::new(),
         record_gone: true,
-        record_is_fifo: false,
+        record_form: RecordForm::File,
+        blocked: false,
     }
 }
 
@@ -1805,12 +1925,12 @@ fn make_fifo(_path: &Path) {
     panic!("a FIFO is a Unix file");
 }
 
-/// Puts the scene's record (or a FIFO in its place) under the config root.
-fn put_record(dir: &Path, fifo: bool, bytes: &[u8]) {
-    if fifo {
-        make_fifo(&dir.join(RECORD_KEY));
-    } else {
-        place(dir, RECORD_KEY, bytes);
+/// Puts the scene's record (or what stands in its place) under the config root.
+fn put_record(dir: &Path, form: &RecordForm, bytes: &[u8]) {
+    match form {
+        RecordForm::File => place(dir, RECORD_KEY, bytes),
+        RecordForm::Fifo => make_fifo(&dir.join(RECORD_KEY)),
+        RecordForm::Folder => place(dir, &format!("{RECORD_KEY}/inside"), b"not a record"),
     }
 }
 
@@ -1819,9 +1939,10 @@ async fn settle(s: &Recovery) -> Vec<String> {
     let mut problems = Vec::new();
     let record_bytes = serde_json::to_vec(&s.record).expect("a record serializes");
     let at_start = matches!(s.when, When::Start);
+    // Only a writer rewrites roles.toml.
+    let table_rewritten = matches!(s.when, When::Writer(_));
     let placed = s.placed.clone();
     let record_for_start = record_bytes.clone();
-    let fifo = s.record_is_fifo;
     let f = start_with(&format!("role-recover-{}", s.scene), &s.roles, move |c| {
         let dir = c
             .roles_path
@@ -1833,7 +1954,7 @@ async fn settle(s: &Recovery) -> Vec<String> {
             place(&dir, rel, text.as_bytes());
         }
         if at_start {
-            put_record(&dir, fifo, &record_for_start);
+            put_record(&dir, &s.record_form, &record_for_start);
         }
     })
     .await;
@@ -1846,25 +1967,45 @@ async fn settle(s: &Recovery) -> Vec<String> {
                 problems.push(format!("list_roles did not answer role_list: {first:?}"));
             }
         }
+        When::Reader(name) => {
+            put_record(&f.dir, &s.record_form, &record_bytes);
+            let first = get_role(&mut approver, Some(name)).await;
+            if !matches!(first, DaemonMessage::RoleDetail { .. }) {
+                problems.push(format!("get_role did not answer role_detail: {first:?}"));
+            }
+        }
         When::Writer(names) => {
-            put_record(&f.dir, fifo, &record_bytes);
+            put_record(&f.dir, &s.record_form, &record_bytes);
             let answer = save_roles(&mut approver, names, &[]).await;
             if !matches!(answer, DaemonMessage::RoleList { .. }) {
                 problems.push(format!("the first writer was refused: {answer:?}"));
             }
         }
     }
+    if s.blocked {
+        let refused = save_roles(&mut approver, &["alpha"], &[]).await;
+        match refused {
+            DaemonMessage::Error { code, message, .. }
+                if code == "internal"
+                    && message.starts_with("an earlier save of the roles is not finished") => {}
+            other => problems.push(format!("a save of the table was not refused: {other:?}")),
+        }
+        let accepted = save_role_prompt(&mut approver, "alpha", Some("written")).await;
+        if !matches!(accepted, DaemonMessage::RoleDetail { .. }) {
+            problems.push(format!("a save of a prompt was not accepted: {accepted:?}"));
+        }
+    }
     let mut actual = roles_files(&f);
     if actual.remove(RECORD_KEY).is_some() && s.record_gone {
         problems.push("the record is still there".to_string());
     }
-    if !at_start {
+    if table_rewritten {
         actual.remove("roles.toml");
     }
     let mut want: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     for (rel, text) in &s.expect {
         if rel == "roles.toml" || rel.starts_with("roles/") {
-            if at_start || rel != "roles.toml" {
+            if !table_rewritten || rel != "roles.toml" {
                 want.insert(rel.clone(), text.as_bytes().to_vec());
             }
         } else {
@@ -1911,7 +2052,7 @@ async fn settle_all(scenes: Vec<Recovery>) {
 }
 
 #[tokio::test]
-async fn a_start_up_finishes_or_undoes_a_save_that_stopped_part_way_and_refuses_a_record_it_cannot_trust()
+async fn the_first_read_of_the_roles_finishes_or_undoes_a_save_that_stopped_part_way_and_drops_a_record_it_cannot_trust()
  {
     let old = roles_toml(&["alpha"], None);
     let new = roles_toml(&["gamma"], None);
@@ -1985,6 +2126,19 @@ async fn a_start_up_finishes_or_undoes_a_save_that_stopped_part_way_and_refuses_
             &[(&la, "alpha body")],
             &[("roles.toml", &new), ("roles/gamma.md", "alpha body")],
         ),
+        // Finished by the first read, whichever read it is: the daemon is up
+        // before the record appears.
+        {
+            let mut reader = recovery(
+                "reader-committed-carry-not-started",
+                &new,
+                rename("committed"),
+                &[(&la, "alpha body")],
+                &[("roles.toml", &new), ("roles/gamma.md", "alpha body")],
+            );
+            reader.when = When::Reader("gamma");
+            reader
+        },
         // Finished before: only the last record removal failed.
         recovery(
             "committed-carry-all-done",
@@ -2133,6 +2287,25 @@ async fn a_start_up_finishes_or_undoes_a_save_that_stopped_part_way_and_refuses_
     );
     scenes.push(oversize_names);
 
+    // Something that is no record stands where the record belongs: the daemon
+    // does not delete it, a save of the table is refused until it is cleared,
+    // and a save of a prompt does not depend on it.
+    let mut folder = recovery(
+        "record-is-a-folder",
+        &old,
+        rename("pending"),
+        &[],
+        &[
+            ("roles.toml", &old),
+            (&format!("{RECORD_KEY}/inside"), "not a record"),
+            ("roles/alpha.md", "written"),
+        ],
+    );
+    folder.record_form = RecordForm::Folder;
+    folder.record_gone = false;
+    folder.blocked = true;
+    scenes.push(folder);
+
     settle_all(scenes).await;
 }
 
@@ -2193,8 +2366,77 @@ async fn the_first_role_writing_request_settles_a_save_that_stopped_part_way_bef
             &[],
             "alpha",
         );
-        fifo.record_is_fifo = true;
+        fifo.record_form = RecordForm::Fifo;
         scenes.push(fifo);
     }
     settle_all(scenes).await;
+}
+
+// --- a prompt file that cannot be moved yet is shown as waiting ------------
+
+/// Windows only: a file opened without sharing cannot be moved, which is the one
+/// way the standard library lets a test fail a move at a chosen point.
+#[cfg(windows)]
+#[tokio::test]
+async fn a_prompt_file_that_cannot_be_moved_yet_is_listed_as_waiting_and_moves_once_it_can() {
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::sync::Mutex;
+
+    let old = roles_toml(&["alpha"], None);
+    let new = roles_toml(&["gamma"], None);
+    let la = format!("roles/removed/{}", leaf("alpha"));
+    let rename = |stage: &str| record(stage, &old, &new, &["alpha"], &[("alpha", "gamma")]);
+    // (scene, the table on disk, the record, the row whose file waits)
+    let scenes = [
+        ("forward", &new, rename("committed"), "gamma"),
+        ("backward", &old, rename("pending"), "alpha"),
+    ];
+    for (scene, table, rec, row) in scenes {
+        let held = Arc::new(Mutex::new(None));
+        let slot = Arc::clone(&held);
+        let record_bytes = serde_json::to_vec(&rec).expect("a record serializes");
+        let freed = la.clone();
+        let f = start_with(&format!("role-wait-{scene}"), table, move |c| {
+            let dir = c
+                .roles_path
+                .as_ref()
+                .and_then(|p| p.parent())
+                .expect("a roles path has a parent")
+                .to_path_buf();
+            place(&dir, &freed, b"alpha body");
+            place(&dir, RECORD_KEY, &record_bytes);
+            let file = std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .share_mode(0)
+                .open(dir.join(&freed))
+                .expect("open the freed file without sharing");
+            *slot.lock().expect("the slot") = Some(file);
+        })
+        .await;
+        let mut approver = approver_connection(&f.harness).await;
+
+        let rows = expect_rows(request(&mut approver, &ClientMessage::ListRoles).await);
+        assert_eq!(
+            row_state(&rows, row),
+            json!({ "state": "waiting" }),
+            "[{scene}] a file that cannot be moved is waiting for its place"
+        );
+        assert!(
+            f.dir.join(RECORD_KEY).exists(),
+            "[{scene}] the record stays while a file waits"
+        );
+
+        drop(held.lock().expect("the slot").take());
+        let rows = expect_rows(request(&mut approver, &ClientMessage::ListRoles).await);
+        assert_eq!(
+            row_state(&rows, row),
+            json!({ "state": "present", "bytes": "alpha body".len() }),
+            "[{scene}] the file is moved once it can be"
+        );
+        assert!(
+            !roles_files(&f).contains_key(RECORD_KEY),
+            "[{scene}] the record is gone once nothing waits"
+        );
+    }
 }

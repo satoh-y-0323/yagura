@@ -13,7 +13,7 @@ use crate::roles::{RoleChoice, RoleRow, RolesError};
 use crate::window::{RejectedArgument, RoleOrigin, WindowEntry};
 use yagura_protocol::DaemonMessage;
 
-use super::role_files::with_role_files;
+use super::role_files::with_settled_role_files;
 use super::store_gate::StoreAccessError;
 use super::{IpcServer, Outbound, error_msg, plan};
 
@@ -108,10 +108,11 @@ impl IpcServer {
                 }
             },
         };
-        let found = with_role_files(
+        let found = with_settled_role_files(
             &self.config,
             &self.role_and_profile_reads,
-            move |files| -> Result<Option<ResolvedRole>, RolesError> {
+            &self.role_files_write,
+            move |files, _settling| -> Result<Option<ResolvedRole>, RolesError> {
                 let table = files.roles()?;
                 let choice = match &selection {
                     Selection::Named(name) => RoleChoice::Named(name),

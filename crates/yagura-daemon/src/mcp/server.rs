@@ -992,8 +992,10 @@ impl<T: DaemonTransport + 'static> YaguraMcpServer<T> {
     #[tool(
         description = "Lists the role-to-assignment table: every row's role name, launch \
             profile, and optional model and effort, and the state of its prompt file \
-            (absent; present with its size in bytes; or unreadable with the reason), never \
-            the prompt text -- read that with get_role. An empty table (no roles.toml \
+            (absent; present with its size in bytes; unreadable with the reason; or waiting: \
+            the file is in roles/removed/ and waits to be moved to this name's place), never \
+            the prompt text -- read that with get_role. Reading may first finish a save that \
+            stopped part way. An empty table (no roles.toml \
             configured, or none saved yet) returns an empty list rather than an error. A \
             task naming a role with no matching row here resolves with no role-sourced \
             assignment.",
@@ -1015,7 +1017,8 @@ impl<T: DaemonTransport + 'static> YaguraMcpServer<T> {
             name. prompt is null when the role has no prompt file. A prompt file that cannot \
             be read is invalid_state, naming only the reason (io, too_large, not_utf8, empty \
             or forbidden_char). A calling window with no role, and a name that is not a role \
-            of the table, are invalid_argument. Read-only; no approval is needed.",
+            of the table, are invalid_argument. Reading may first finish a save that stopped \
+            part way. Otherwise read-only; no approval is needed.",
         input_schema = schema_object(json!({
             "type": "object",
             "properties": {
