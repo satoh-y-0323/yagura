@@ -182,7 +182,7 @@ mod windows {
         let image_grace = grace(step.image_grace_ms, DEFAULT_IMAGE_GRACE);
 
         // Stage 0: what an earlier update moved aside and nothing runs now.
-        sweep_retired(dir);
+        sweep_retired(dir, SHIPPED_FILE_NAMES);
         // Stage 1: the GUI, asked to close the way a session end does.
         install_dir::shut_down_gui_images(&[dir.join(GUI)]).context("cannot close the GUI")?;
         // Stage 2: the daemons that serve an endpoint, asked before anything is ended.
@@ -306,9 +306,13 @@ mod windows {
             .collect()
     }
 
-    fn sweep_retired(dir: &Path) {
-        if let Err(error) = retired_files::remove_unheld_retired(dir, SHIPPED_FILE_NAMES) {
-            eprintln!("cannot sweep the retired files: {error}");
+    /// Removes the `.old-<n>` copies of `names` in `dir` that no process runs.
+    fn sweep_retired(dir: &Path, names: &[&str]) {
+        if let Err(error) = retired_files::remove_unheld_retired(dir, names) {
+            eprintln!(
+                "cannot sweep the retired copies in {}: {error}",
+                dir.display()
+            );
         }
     }
 
@@ -510,9 +514,7 @@ mod windows {
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
                 Err(error) => eprintln!("cannot remove a copy of the daemon: {error}"),
             }
-            if let Err(error) = retired_files::remove_unheld_retired(&dir, &[REPORT_EXE_NAME]) {
-                eprintln!("cannot sweep the retired copies of the daemon: {error}");
-            }
+            sweep_retired(&dir, &[REPORT_EXE_NAME]);
         }
     }
 }
