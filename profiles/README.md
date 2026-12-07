@@ -2168,9 +2168,12 @@ hooks only once something is written into its own files (see
   `retired` lists keys an earlier version wrote under `under` and this one
   no longer does -- the bundled Codex profiles list the trust of two
   `UserPromptSubmit` handlers they no longer have -- each list picked like
-  the sets. Register, Update, Remove and a rewrite take those tables out; the
-  state read does not look at them, so one left behind does not make the row
-  differ. A key must not be empty.
+  the sets. Register, Update, Remove and a rewrite always take those tables
+  out; the state read does not look at them, so one left behind does not make
+  the row differ. The tables of the current sets are shared by every instance
+  of the CLI: Remove takes them out by the rule of
+  [Shared entries and the claim](#shared-entries-and-the-claim). A key must
+  not be empty.
 - `json_entry` writes entries of a JSON object, one element per file: `file`
   is home-relative and `entries` names each entry. `file` may carry
   `{server}`, its only placeholder, for a CLI whose hooks file has no place
@@ -2240,9 +2243,15 @@ such a row with the files it writes and their entries in place of a command.
 
 **Shared entries and the claim.** An entry whose key has no `{server}`, in a
 file whose name has none either, is the same for every instance, so a CLI that has room for only one such value --
-Muse Code's `managed_hooks_path` -- can serve all of them. A registration with
-shared entries must name one of them as its `claim`: a shared entry holding a
-plain value, at most one per registration.
+Muse Code's `managed_hooks_path` -- can serve all of them. The `toml_set.entries`
+tables are shared in the same way when the table of the instance's own
+registration is the `{server}` child of a table that holds the registrations of
+every instance (Codex's `[mcp_servers.<name>]` under `[mcp_servers]`); a
+`toml_set` whose registration table cannot be told this way is never taken out
+while it holds entries, and the step says it could not check. A registration
+with shared `json_entry` entries must name one of them as its `claim`: a shared
+entry holding a plain value, at most one per registration. A `toml_set` has no
+claim.
 
 - Register and Update read the claimed entry first. When the file holds
   another value there -- one of the user's own -- nothing is written, the
@@ -2251,12 +2260,19 @@ plain value, at most one per registration.
   [Registering from the GUI](../docs/mcp-setup.md#registering-from-the-gui)).
   When it holds no value or this registration's own, the shared entries are
   written over.
-- Remove takes out this instance's entries, and the shared ones only when the
-  claim holds this registration's value and no other instance's bridge entry
-  is left -- an entry named `yagura` or `yagura-<instance>` whose command is a
-  yagura bridge, in the settings file. A file that cannot be read keeps them. While another instance is left,
-  the step says `left the shared entries <keys> in <file>, since another
-  instance may still use them`. A file that holds shared entries is shared too,
+- Remove takes out this instance's entries, and the shared ones only when no
+  other instance's registration is left: an entry named `yagura` or
+  `yagura-<instance>` among the registrations (the settings file's `mcpServers`,
+  or Codex's `[mcp_servers]`). Only the name decides; the entry's command is not
+  looked at. For a `json_entry` the claim must also hold this registration's
+  value. A file that cannot be read, or a place that is not what it should be,
+  keeps them. The step then says why, naming the registrations that remain:
+  `left the shared entries <keys> in <file>, since other instances'
+  registrations remain: <names>` (for a `toml_set`, `left the shared entries
+  under [<under>] in <file>, ...`), `... since its claim in <claim file> holds
+  another value`, or `... since whether another instance still uses them could
+  not be checked`. A registration whose owner is gone keeps them as well, by its
+  name, until the CLI's own remove takes it out. A file that holds shared entries is shared too,
   so it is not deleted: the files, and any object the removal empties, stay
   (a shared hooks file ends as `{}` after the last instance).
 
@@ -2458,8 +2474,9 @@ bundled `codex-cli` and `wsl-codex-cli` tables' `add` drops any key its own
 their `[mcp_registration.toml_set]` writes them back once, right after `add`. Update
 checks the claim, then runs the steps of Remove and then those of Register.
 Remove runs `remove` (when the CLI has commands), then takes out the owned
-entries (`toml_set.entries`, `json_entry`); it leaves `toml_set.values`
-alone.
+entries (`toml_set.entries`, `json_entry`) -- the shared ones by the rule of
+[Shared entries and the claim](#shared-entries-and-the-claim) -- and always the
+`retired` tables; it leaves `toml_set.values` alone.
 
 ## WSL profiles
 
