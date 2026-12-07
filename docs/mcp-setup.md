@@ -331,7 +331,8 @@ While they stay, the step names the registrations that kept them, or says why it
 <names>` (Muse Code: `left the shared entries <label> in <file>, ...`), `... since its claim in <file>
 holds another value`, or `... since whether another instance still uses them could not be checked`.
 When Remove cannot read the file that tells it, it keeps them. Neither Muse Code file is deleted:
-`yagura-managed-hooks.json` holds hooks that name no instance, so it belongs to every instance, and after the last instance's Remove it stays as
+`yagura-managed-hooks.json` holds hooks that name no instance, so it belongs to every instance, and
+after the last instance's Remove it stays as
 `{}` (and `settings.json` keeps your other settings, and any object the removal emptied, such as
 `mcpServers`, as `{}`). Once the last instance is removed, `settings.json` no longer points at it,
 and you may delete it yourself.
