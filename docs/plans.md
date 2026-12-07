@@ -359,7 +359,9 @@ profile = "codex-cli"
   save check below: a role naming a disabled profile saves and loads exactly like any other row, and
   only opening a window through it is refused, as `profile_disabled`
   ([docs/mcp-setup.md](mcp-setup.md#open_task_window)). Opening a window through a role whose
-  profile has since been removed is refused as `profile_not_found`.
+  profile has since been removed is refused as `profile_not_found`, and one whose profile
+  [`list_profiles`](mcp-setup.md#list_profiles) reports with `available: false` is refused as
+  `profile_unavailable`, the same as naming that profile directly.
 
 The daemon finds the file in this order:
 
@@ -397,9 +399,10 @@ a plan's write targets and the CLI's own permissions for that.
   it) and read again every time it is needed, so a file you change by hand takes effect for the
   next window's start-up text and the next `get_role`. Saving from Settings is an approver's
   request; no MCP tool writes a prompt.
-- A role's prompt is in one of three states, shown by Settings and by
+- A role's prompt is in one of four states, shown by Settings and by
   [`list_roles`](mcp-setup.md#list_roles): **absent** (no file; not an error), **present** (with its
-  size in bytes), or **unreadable** with one reason, never the text or any part of it:
+  size in bytes), **unreadable** with one reason, never the text or any part of it, or **waiting**
+  (see below):
 
   | Reason | The file |
   |---|---|
@@ -411,11 +414,25 @@ a plan's write targets and the CLI's own permissions for that.
 
   An unreadable prompt is never cut or guessed at: the window gets no text of it, only the line
   that tells it to call `get_role`, and `get_role` answers `invalid_state` naming the reason.
-  Saving a new text from Settings over a file it could not read moves that file to
-  `roles/removed/` first and then writes the text; the text it could read, which you have just
-  seen, is replaced.
-- Emptying a role's Prompt field and saving deletes the file. That is the only way yagura deletes a
-  prompt file: you have just seen the text it held.
+- A prompt is **waiting** when its text is in `roles/removed/` and an unfinished save of the role
+  table has not yet moved it to this name's place (see
+  [Renaming and removing roles](#renaming-and-removing-roles)). The place itself is not read, so
+  `get_role` answers `null` for the role and a window opened meanwhile is told its name without the
+  text. The text is not lost; the next request that reads or saves the roles moves it, once whatever
+  stopped the move (usually another program holding the file open) is gone.
+- **Settings saves a prompt only over the text it showed you.** The save carries the text the field
+  held when you opened it (nothing, if there was no file). If the place now holds exactly that text,
+  or nothing, the save replaces it, or deletes it when you emptied the field. If it holds anything
+  else -- a text changed by hand after you opened the field, a file that could not be read, a folder
+  -- the daemon first moves that file to `roles/removed/` (the file is put back if the write then
+  fails), then writes your text, and Settings says the earlier text was moved aside. Nothing is
+  overwritten unseen. Deleting by emptying the field is the only way yagura deletes a prompt file,
+  and only over the text you saw.
+  - So a file you change by hand takes effect at once, but a save from Settings over it, from a
+    field opened before the change, leaves your version in `roles/removed/` rather than replacing it.
+  - The guarantee is about the text the daemon compared. A program outside the daemon that writes
+    the file in the instant between the comparison and the replacement is not covered, and its text
+    is replaced without being set aside.
 
 ### How a window gets its role
 
@@ -477,18 +494,40 @@ it (refused if the row is gone by then).
   like an old one never brings the old text back.
 - **A file you place by hand is moved aside too if its name has no row when you add the row.** Add
   the row first, save, then put the file at `roles/<name>.md`.
-- **Saving the table is all or nothing.** When a step fails, the daemon puts the table and the
-  files back and answers `the role table was not saved`, and nothing has changed. If a file could
-  not be put back as well, the answer says so (`the role table was not saved; some prompt files
-  could not be put back and are in roles/removed/`) and the file is in `roles/removed/`.
-- **A save that stops half way is finished at the next start.** While a save moves files, the
-  daemon keeps a record of it at `roles/.save-in-progress.json`. If the daemon ends meanwhile, the
-  next start (or the next save of the roles, if that comes first) finishes the save or undoes it,
-  and removes the record. A record it cannot trust -- unreadable, too large, of another version,
-  or naming something a save could not have -- is removed without moving any file, and a warning
-  says so. While an earlier save cannot be finished, a new save from Settings is refused with
-  `an earlier save of the roles is not finished; the daemon log names the files`; reading the roles
-  still works.
+- **Saving the table is all or nothing up to one point, and goes only forward after it.** The point
+  is the moment the new `roles.toml` has been written.
+  - A step that fails **before** it is undone: the daemon puts the table and the files back and
+    answers `the role table was not saved`, and nothing has changed. If a file could not be put
+    back as well, the answer says so (`the role table was not saved; some prompt files could not be
+    put back and are in roles/removed/`) and the file is in `roles/removed/`.
+  - A step that fails **after** it is not undone: the table is saved and the answer says so. A
+    prompt that could not be moved to its new name is in `roles/removed/` and its row reads
+    **waiting** (see [Role prompts](#role-prompts)); the text is not lost.
+- **A save that stops half way is finished by the next request that uses the role files.** While a
+  save moves files, the daemon keeps a record of it at `roles/.save-in-progress.json`. If the save
+  stops meanwhile (the daemon ends, or a move fails after the point above), the next request that
+  reads or saves the roles -- `list_roles`, `get_role`, Settings > Roles, saving the roles, or
+  opening a window that has a role -- finishes the save (or undoes it, if it stopped before the
+  point) and removes the record. Nothing waits for the daemon to be started again.
+  - A request that reads while another request is writing the roles does not wait for it and does
+    not settle the save itself, so for that moment it may read a prompt as absent or waiting that
+    the writer is about to put in place. The next request reads it as it is.
+  - A record it cannot trust -- unreadable, too large, of another version, a special file such as a pipe, or
+    naming something a save could not have -- is removed without moving any file, and a warning
+    says so.
+  - While an earlier save cannot be finished, a new save of the role table from Settings is refused
+    with `an earlier save of the roles is not finished; the daemon log names the files`; reading
+    the roles still works, and saving one role's prompt is not refused (the rule in
+    [Role prompts](#role-prompts) keeps it safe).
+  - **To solve a record that stays:** the daemon log names the record and each file it could not
+    move. A record stays only when the record itself cannot be read (an I/O error, such as another
+    program holding it), the table cannot be read, a move fails (the usual cause is a program
+    holding a prompt file open, or a folder you cannot write), or the record cannot be deleted.
+    When the cause is gone, the next request that uses the role files finishes the save. To go on
+    sooner, delete the record file: no file moves, and nothing is lost (a text left in
+    `roles/removed/` can be moved back by hand; a row whose text is there reads as having no
+    prompt). If the record's place holds a folder rather than a file, the daemon does not delete
+    it; delete it by hand.
 - Every file is either in its place or in `roles/removed/`: a save never overwrites one, and when it
   stops half way nothing is lost.
 
