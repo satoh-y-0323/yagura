@@ -51,7 +51,15 @@ counts, not just the exit code.
 
 Each crate's integration tests build as one binary named after the crate (`daemon`, `mcp`, `os`, ...):
 `tests/main.rs` lists every file in `tests/` as a `mod`, and a file it does not list is not built.
-Run one file's tests with `cargo test -p yagura-daemon --test daemon <file>::`.
+Run one file's tests with `cargo test -p yagura-daemon --test daemon <file>::`. A file for one operating
+system gets a `#[cfg(...)]` on its `mod` line.
+
+The tests of one binary share a process and run in parallel. Do not change process-wide state
+(environment variables, the working directory, tracing globals) in a test, do not count processes by
+image name, and name a test that relaunches its own binary with `yagura_test_support::process::libtest_name`.
+
+On Windows a running process locks its executable, so `cargo build` cannot replace it. Rebuild with
+`scripts/stash-rebuild` (see its README) while a daemon or an MCP bridge is running.
 
 ## Design rules
 
@@ -70,11 +78,22 @@ These are review requirements. A change that breaks one is rejected even if it w
 5. **No terminal multiplexer.** Do not depend on tmux or screen; yagura has its own PTY management.
 6. **State detection fails safe.** When the state cannot be told, it is `Unknown`, never a guessed
    `Idle` or `Running`. In `Unknown`, nothing that could misfire runs (automatic delivery,
-   `wait_for_status` completion, `interrupt_window`). `close_window` stays allowed.
+   `wait_for_status` completion, `interrupt_window`). `close_window` stays allowed. Prefer a CLI's
+   structured source (hooks, JSON output) for its state; matching PTY text is the fallback.
 7. **Keep the daemon/GUI process boundary.** The GUI never owns a PTY or a child process; it goes
    through IPC. The MCP bridge and any other client are thin layers over the same IPC.
 8. **No `unwrap()` / `expect()` / `panic!` in production code.** Propagate errors (`thiserror` for
    typed errors, `anyhow` at the top). Tests may unwrap.
+9. **No model API calls and no API keys.** yagura does not call a model API or hold a key, and does not
+   add features that favor a single vendor.
+10. **Treat outside input as untrusted.** Arguments of IPC requests and Tauri commands, and values read
+    from config files and the store, are validated in Rust (type, range, path) before use. Keep the
+    Tauri capabilities minimal and explicit.
+11. **Do not block an async runtime thread.** Run blocking calls on the blocking pool (`spawn_blocking`).
+12. **Keep raw PTY output, credentials and API keys out of logs and crash reports.**
+13. **Look at a new dependency's maintenance and license** before adding it, especially for PTY handling,
+    process control and serialization.
+14. **Factor similar logic into one place** instead of copying it.
 
 ## Vocabulary
 
@@ -103,7 +122,11 @@ Window states are fixed to seven: `Running`, `WaitingInput`, `WaitingApproval`, 
 - **Write only what a reader of this repository can understand.** No internal ticket numbers, no
   references to private planning notes or to the tools you used to do the work, no personal names,
   e-mail addresses or user-specific paths (use placeholders such as `C:\Users\someone`). This applies
-  to code, comments, tests, test messages, docs, commit messages and the CHANGELOG.
+  to code, comments, tests, test messages, docs, commit messages and the CHANGELOG. Do not name a
+  project you studied for ideas; use the principle.
+- **State a fact in one place** and point to it from everywhere else.
+- **Log and error messages are English**; user-facing UI text comes from the i18n resources
+  (`gui/src/i18n/messages-en.ts`).
 - **Comments say why, briefly.** One or two lines on a non-obvious decision, invariant, workaround or OS
   quirk. Do not restate the code, tell history ("used to"), or defend the change to a reviewer. Do not
   write facts that rot with nearby edits: line numbers, counts, copies of code from other files. Refer
@@ -112,7 +135,10 @@ Window states are fixed to seven: `Running`, `WaitingInput`, `WaitingApproval`, 
   commented-out code. `TODO` only with an issue number.
 - **MCP tool names and arguments are a public contract.** Tool names are `snake_case`, verb then object
   (`open_window`, `send_chat`). Changing a tool name or argument, the IPC protocol or a stored schema is
-  a breaking change: record it in the CHANGELOG and in the version.
+  a breaking change: record it in the CHANGELOG and in the version. If a contract forces a distorted
+  fix, change the contract instead (safety boundaries and approval gates are not relaxed this way).
+  Field names that cross IPC, MCP or storage are `snake_case`, Rust is the source of truth, TypeScript
+  mirrors the serde names, and any conversion lives at one boundary.
 - **Commits**: English, one purpose per commit, formatting separate from behavior. `CHANGELOG.md`
   describes what users see, in the present tense.
 
@@ -127,6 +153,15 @@ Window states are fixed to seven: `Running`, `WaitingInput`, `WaitingApproval`, 
   only for a safety boundary (rendering of user-supplied strings, the IPC, approval and permission
   gates, resource limits) or an external contract (the IPC wire format, MCP tool names, names shared
   between Rust and TypeScript). Layout and wiring are checked by running the app.
+- **Before writing a test, see whether an existing test can take one more check.** Delete the tests a
+  new property makes redundant and name the remaining test that measures each deleted property. Every
+  safety-boundary and fail-safe property stays measured by some test.
+- **Guard an invariant with a type, a lint or the compiler where you can.** After adding such a rule,
+  put one violation in and confirm it fails. Show that a scan test fails by breaking its target in a
+  copy, never in the real file.
+- **A test that needs a PTY runs a small script or a fixed-output command as the child**, not a real CLI.
+- **Do not leave a failing test skipped or ignored**: fix it, or link an issue that says why and when it
+  returns. (A test that is only the child process of another test is the exception.)
 - **Do not add a dependency only for tests.**
 - **Do not synchronize with sleeps.** Wait on an event or a state the code exposes, not on wall-clock
   time.
@@ -135,8 +170,14 @@ Window states are fixed to seven: `Running`, `WaitingInput`, `WaitingApproval`, 
 
 - Before fixing a defect or a review finding, write its root cause in one sentence. Pick the fix that
   removes that cause, even when it touches more code. Do not reword, wrap or swap mechanisms just to
-  make a finding or a test go away.
+  make a finding or a test go away. When a mechanism added to fix a defect fails the same way a second
+  time, do not replace it again: question the premise it rests on.
 - Confirm the cause against the source and a reproduction before you change code, and show afterwards
-  that the cause is gone, not just that the check is green.
+  that the cause is gone, not just that the check is green. Do not close a failure as "the environment"
+  or "flaky" before reproducing it; read what the failing run left behind and find the mechanism.
+- Check a premise against the code (callers and definitions) before writing it into a design, and
+  measure the boundaries (shrinking, reverting, other modes, simultaneous changes) before designing a
+  general rule from one example. Before adding a distinction, category or term, check that some behavior
+  depends on it today. Compare a recommendation with how other applications behave before making it.
 - If only a workaround is possible, say why and leave an issue that names the condition for coming
   back to it.
