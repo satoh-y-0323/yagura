@@ -2603,7 +2603,7 @@ impl SettingsEdit {
     /// Whether the edit owns entries on `os`.
     fn owns_entries_on(&self, os: yagura_os::program::HostOs) -> bool {
         match self {
-            Self::Toml(toml_set) => !toml_set.entry_edits(os).is_empty(),
+            Self::Toml(toml_set) => toml_set.shares_entries_on(os),
             Self::Json(file, _) => file.owns_entries_on(os),
         }
     }
