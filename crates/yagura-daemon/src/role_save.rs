@@ -1141,20 +1141,56 @@ mod tests {
         }
     }
 
-    /// Fails the operations whose 1-based numbers are in `fail_at`, after
-    /// checking that the table in effect owns every place a row has.
+    /// Which of the operations (numbered from 1) do not reach the disk.
+    enum Fault {
+        /// Exactly these fail; the rest run.
+        FailAt(BTreeSet<usize>),
+        /// A daemon that stops: from this one on, nothing reaches the disk,
+        /// and what the save tries afterwards (its own undoing included)
+        /// changes nothing.
+        StopFrom(usize),
+    }
+
+    impl Fault {
+        fn never() -> Self {
+            Self::FailAt(BTreeSet::new())
+        }
+
+        fn hits(&self, n: usize) -> bool {
+            match self {
+                Self::FailAt(at) => at.contains(&n),
+                Self::StopFrom(from) => n >= *from,
+            }
+        }
+    }
+
+    /// Applies `fault` to the operations, after checking that the table in
+    /// effect owns every place a row has.
     struct FaultyOps<'a> {
         inner: DiskOps,
         sc: &'a Scenario,
         places: &'a PromptPlaces,
         roles_path: &'a Path,
-        fail_at: BTreeSet<usize>,
+        fault: Fault,
         count: Cell<usize>,
         log: RefCell<Vec<String>>,
         violations: RefCell<Vec<String>>,
     }
 
-    impl FaultyOps<'_> {
+    impl<'a> FaultyOps<'a> {
+        fn new(sc: &'a Scenario, setup: &'a Setup, fault: Fault) -> Self {
+            Self {
+                inner: DiskOps::new(&setup.roles_path).expect("build the operations"),
+                sc,
+                places: &setup.places,
+                roles_path: &setup.roles_path,
+                fault,
+                count: Cell::new(0),
+                log: RefCell::default(),
+                violations: RefCell::default(),
+            }
+        }
+
         /// P8: a carry (a file freed from one row's place, put under another
         /// row's name) runs only while the record on disk says `committed`.
         fn check_carry_follows_commit(&self, from: &Path, to_dir: &Path, to_name: &str) {
@@ -1233,7 +1269,7 @@ mod tests {
             let n = self.count.get() + 1;
             self.count.set(n);
             self.log.borrow_mut().push(what.to_owned());
-            if self.fail_at.contains(&n) {
+            if self.fault.hits(n) {
                 Err(io::Error::other("injected failure"))
             } else {
                 Ok(())
@@ -1264,61 +1300,6 @@ mod tests {
 
         fn remove_record(&self) -> io::Result<()> {
             self.step("remove_record")?;
-            self.inner.remove_record()
-        }
-
-        fn read_record(&self) -> io::Result<RecordRead> {
-            self.inner.read_record()
-        }
-
-        fn read_table(&self) -> io::Result<TableRead> {
-            self.inner.read_table()
-        }
-    }
-
-    /// The operations of a daemon that stops: from the `crash_at`-th write
-    /// on, nothing reaches the disk, and what the save tries afterwards (its
-    /// own undoing included) changes nothing.
-    struct CrashOps {
-        inner: DiskOps,
-        crash_at: usize,
-        count: Cell<usize>,
-    }
-
-    impl CrashOps {
-        fn step(&self) -> io::Result<()> {
-            let n = self.count.get() + 1;
-            self.count.set(n);
-            if n >= self.crash_at {
-                Err(io::Error::other("the daemon stopped"))
-            } else {
-                Ok(())
-            }
-        }
-    }
-
-    impl SaveOps for CrashOps {
-        fn places(&self) -> &PromptPlaces {
-            self.inner.places()
-        }
-
-        fn move_file(&self, from: &Path, to_dir: &Path, to_name: &str) -> io::Result<()> {
-            self.step()?;
-            self.inner.move_file(from, to_dir, to_name)
-        }
-
-        fn write_table(&self, content: &str) -> io::Result<()> {
-            self.step()?;
-            self.inner.write_table(content)
-        }
-
-        fn write_record(&self, record: &SaveRecord) -> io::Result<()> {
-            self.step()?;
-            self.inner.write_record(record)
-        }
-
-        fn remove_record(&self) -> io::Result<()> {
-            self.step()?;
             self.inner.remove_record()
         }
 
@@ -1370,16 +1351,7 @@ mod tests {
     fn run(sc: &Scenario, fail_at: &[usize]) -> Ran {
         let setup = setup(sc);
         let initial = snapshot(setup.root.path());
-        let ops = FaultyOps {
-            inner: DiskOps::new(&setup.roles_path).expect("build the operations"),
-            sc,
-            places: &setup.places,
-            roles_path: &setup.roles_path,
-            fail_at: fail_at.iter().copied().collect(),
-            count: Cell::new(0),
-            log: RefCell::default(),
-            violations: RefCell::default(),
-        };
+        let ops = FaultyOps::new(sc, &setup, Fault::FailAt(fail_at.iter().copied().collect()));
         let (plan, write, before_text) = plan_and_write(sc, &setup);
         let outcome = execute(&ops, &plan, Some(&before_text), &write);
         let log = ops.log.into_inner();
@@ -1438,16 +1410,7 @@ mod tests {
         label: &str,
     ) {
         let saved = matches!(ran.outcome, SaveOutcome::Saved { .. });
-        let ops = FaultyOps {
-            inner: DiskOps::new(&ran.setup.roles_path).expect("build the operations"),
-            sc,
-            places: &ran.setup.places,
-            roles_path: &ran.setup.roles_path,
-            fail_at: BTreeSet::new(),
-            count: Cell::new(0),
-            log: RefCell::default(),
-            violations: RefCell::default(),
-        };
+        let ops = FaultyOps::new(sc, &ran.setup, Fault::never());
         let first = converge(&ops);
         let expected = table_text(if saved { sc.after } else { sc.before });
         assert_eq!(
@@ -1653,24 +1616,11 @@ mod tests {
             for n in 1..=log.len() {
                 let setup = setup(sc);
                 let initial = without_record(snapshot(setup.root.path()));
-                let crashing = CrashOps {
-                    inner: DiskOps::new(&setup.roles_path).expect("build the operations"),
-                    crash_at: n,
-                    count: Cell::new(0),
-                };
+                let crashing = FaultyOps::new(sc, &setup, Fault::StopFrom(n));
                 let (plan, write, before_text) = plan_and_write(sc, &setup);
                 execute(&crashing, &plan, Some(&before_text), &write);
 
-                let ops = FaultyOps {
-                    inner: DiskOps::new(&setup.roles_path).expect("build the operations"),
-                    sc,
-                    places: &setup.places,
-                    roles_path: &setup.roles_path,
-                    fail_at: BTreeSet::new(),
-                    count: Cell::new(0),
-                    log: RefCell::default(),
-                    violations: RefCell::default(),
-                };
+                let ops = FaultyOps::new(sc, &setup, Fault::never());
                 let why = format!("the daemon stopped before op {n} ({})", log[n - 1]);
                 assert_eq!(converge(&ops), Convergence::Settled, "{}: {why}", sc.label);
                 let violations = ops.violations.into_inner();
@@ -1720,6 +1670,26 @@ mod tests {
         }
     }
 
+    const STAMP: &str = "20261206-225110";
+
+    /// The name `removed/` gives `name`'s file at [`STAMP`] when it is the first.
+    fn first_leaf(places: &PromptPlaces, name: &str) -> String {
+        free_removed_leaf(places, name, STAMP).expect("a free name")
+    }
+
+    /// The record of `sc`'s save (alpha freed, then carried to gamma) at `stage`.
+    fn record(sc: &Scenario, places: &PromptPlaces, stage: &str) -> serde_json::Value {
+        json!({
+            "version": 1,
+            "stage": stage,
+            "stamp": STAMP,
+            "old_roles": table_text(sc.before),
+            "new_roles": table_text(sc.after),
+            "aside": [{ "name": "alpha", "leaf": first_leaf(places, "alpha") }],
+            "carry": [{ "from": "alpha", "to": "gamma" }]
+        })
+    }
+
     /// Writes `record` over the one the scenario's save left, with `sc`'s old
     /// table in effect, and settles. With `alpha_freed`, alpha's file is
     /// already in `removed/` under the name the records below give it.
@@ -1730,10 +1700,11 @@ mod tests {
     ) -> (Convergence, Ran) {
         let setup = setup(sc);
         if alpha_freed {
+            let freed_leaf = first_leaf(&setup.places, "alpha");
             std::fs::create_dir_all(setup.places.removed_dir()).expect("create removed/");
             std::fs::rename(
                 setup.places.place("alpha"),
-                setup.places.removed_dir().join("alpha-20261206-225110.md"),
+                setup.places.removed_dir().join(freed_leaf),
             )
             .expect("free alpha");
         }
@@ -1756,24 +1727,19 @@ mod tests {
     #[test]
     fn a_record_this_code_could_not_have_written_is_dropped_and_moves_nothing() {
         let sc = &SCENARIOS[0];
-        let good = |stage: &str| {
-            json!({
-                "version": 1,
-                "stage": stage,
-                "stamp": "20261206-225110",
-                "old_roles": table_text(sc.before),
-                "new_roles": table_text(sc.after),
-                "aside": [{ "name": "alpha", "leaf": "alpha-20261206-225110.md" }],
-                "carry": [{ "from": "alpha", "to": "gamma" }]
-            })
-        };
+        let probe = setup(sc);
+        let places = &probe.places;
+        let good = |stage: &str| record(sc, places, stage);
         let with = |key: &str, value: serde_json::Value| {
             let mut record = good("pending");
             record[key] = value;
             record
         };
         let too_many: Vec<serde_json::Value> = (0..=MAX_RECORD_NAMES)
-            .map(|i| json!({ "name": format!("n{i}"), "leaf": format!("n{i}-20261206-225110.md") }))
+            .map(|i| {
+                let name = format!("n{i}");
+                json!({ "leaf": first_leaf(places, &name), "name": name })
+            })
             .collect();
         let cases = [
             ("a version from the future", with("version", json!(2))),
@@ -1786,14 +1752,14 @@ mod tests {
                 "a leaf of another name",
                 with(
                     "aside",
-                    json!([{ "name": "alpha", "leaf": "beta-20261206-225110.md" }]),
+                    json!([{ "name": "alpha", "leaf": first_leaf(places, "beta") }]),
                 ),
             ),
             (
                 "a leaf with a path",
                 with(
                     "aside",
-                    json!([{ "name": "alpha", "leaf": "../alpha-20261206-225110.md" }]),
+                    json!([{ "name": "alpha", "leaf": format!("../{}", first_leaf(places, "alpha")) }]),
                 ),
             ),
             (
@@ -1851,16 +1817,8 @@ mod tests {
     #[test]
     fn settling_a_pending_save_leaves_a_file_someone_put_at_the_carry_target() {
         let sc = &SCENARIOS[0];
-        let record = json!({
-            "version": 1,
-            "stage": "pending",
-            "stamp": "20261206-225110",
-            "old_roles": table_text(sc.before),
-            "new_roles": table_text(sc.after),
-            "aside": [{ "name": "alpha", "leaf": "alpha-20261206-225110.md" }],
-            "carry": [{ "from": "alpha", "to": "gamma" }]
-        });
         let setup = setup(sc);
+        let record = record(sc, &setup.places, "pending");
         std::fs::write(setup.places.place("gamma"), "put there by hand").expect("place a file");
         std::fs::write(
             setup.places.dirs.leaf_dir.join(RECORD_FILE),
@@ -1881,16 +1839,16 @@ mod tests {
         );
     }
 
-    fn alpha_record() -> SaveRecord {
+    fn alpha_record(places: &PromptPlaces) -> SaveRecord {
         SaveRecord {
             version: RECORD_VERSION,
             stage: Stage::Committed,
-            stamp: "20261206-225110".to_owned(),
+            stamp: STAMP.to_owned(),
             old_roles: None,
             new_roles: String::new(),
             aside: vec![Aside {
                 name: "alpha".to_owned(),
-                leaf: "alpha-20261206-225110.md".to_owned(),
+                leaf: first_leaf(places, "alpha"),
             }],
             carry: vec![CarryMove {
                 from: "alpha".to_owned(),
@@ -1903,10 +1861,10 @@ mod tests {
     fn a_file_waiting_for_its_place_is_counted_the_same_way_going_either_direction() {
         let setup = setup(&SCENARIOS[0]);
         let places = &setup.places;
-        let record = alpha_record();
+        let record = alpha_record(places);
         let waiting = |direction| survey(places, &record, direction).waiting;
         let left = |direction| survey(places, &record, direction).left;
-        let freed = places.removed_dir().join("alpha-20261206-225110.md");
+        let freed = places.removed_dir().join(first_leaf(places, "alpha"));
 
         // Nothing was freed: nothing waits, nothing is left.
         for direction in [Direction::Forward, Direction::Backward] {
@@ -1953,11 +1911,11 @@ mod tests {
 
         let setup = setup(&SCENARIOS[0]);
         let places = &setup.places;
-        let record = alpha_record();
+        let record = alpha_record(places);
         std::fs::create_dir_all(places.removed_dir()).expect("create removed/");
         std::fs::rename(
             places.place("alpha"),
-            places.removed_dir().join("alpha-20261206-225110.md"),
+            places.removed_dir().join(first_leaf(places, "alpha")),
         )
         .expect("free alpha");
         let folder = &places.dirs.leaf_dir;
@@ -1980,19 +1938,8 @@ mod tests {
         let roles_path = root.path().join("roles.toml");
         let ops = DiskOps::new(&roles_path).expect("build the operations");
         let record = SaveRecord {
-            version: RECORD_VERSION,
-            stage: Stage::Committed,
-            stamp: "20261206-225110".to_owned(),
-            old_roles: None,
             new_roles: "schema = 1\n".to_owned(),
-            aside: vec![Aside {
-                name: "alpha".to_owned(),
-                leaf: "alpha-20261206-225110.md".to_owned(),
-            }],
-            carry: vec![CarryMove {
-                from: "alpha".to_owned(),
-                to: "gamma".to_owned(),
-            }],
+            ..alpha_record(&PromptPlaces::of_table(&roles_path).expect("the places resolve"))
         };
 
         ops.write_record(&record).expect("write the record");
