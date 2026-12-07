@@ -31,6 +31,7 @@ pub mod foreground;
 mod force_kill;
 pub mod gui_presence;
 pub mod hook_path;
+pub mod install_dir;
 pub mod instance;
 pub mod login_shell;
 pub mod mcp_bridge;
@@ -43,6 +44,7 @@ mod process_identity;
 pub mod program;
 pub mod pty;
 mod reap_gate;
+pub mod retired_files;
 mod tree_sweep;
 #[cfg(windows)]
 pub mod webview;

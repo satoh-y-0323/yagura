@@ -8,12 +8,14 @@
 // terms of the raw named-pipe types that `clippy.toml` bans everywhere else.
 #![allow(clippy::disallowed_types)]
 
+mod bounded_wait;
 mod child;
 mod command_line;
 pub(crate) mod conpty;
 pub(crate) mod desktop_notice;
 mod endpoint_lock;
 pub(crate) mod gui_presence;
+pub(crate) mod install_dir;
 mod job;
 mod spawn;
 mod tree_end;

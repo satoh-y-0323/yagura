@@ -26,13 +26,12 @@ use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use windows::Win32::Foundation::{HANDLE, WAIT_FAILED, WAIT_OBJECT_0, WAIT_TIMEOUT};
+use windows::Win32::Foundation::HANDLE;
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
-use windows::Win32::System::SystemServices::MAXIMUM_WAIT_OBJECTS;
-use windows::Win32::System::Threading::{INFINITE, WaitForMultipleObjects};
 
+use super::bounded_wait::{BoundedWait, MAX_HANDLES, wait_any};
 use super::child::ChildProcess;
 use super::command_line::win32_error_to_io;
 use super::job::JobObject;
@@ -149,7 +148,7 @@ impl Roster {
 /// Every process, as `(id, creator's id)`, from one snapshot. The creator's
 /// id is only where to look: the snapshot can name an id that has since
 /// passed to another process.
-fn list_processes() -> io::Result<Vec<(u32, u32)>> {
+pub(super) fn list_processes() -> io::Result<Vec<(u32, u32)>> {
     // SAFETY: the call takes plain values and returns a new handle or an
     // error.
     let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }
@@ -182,22 +181,6 @@ fn list_processes() -> io::Result<Vec<(u32, u32)>> {
         // SAFETY: as above.
         next = unsafe { Process32NextW(handle, &mut entry) };
     }
-}
-
-/// How far `deadline` is, as a wait's milliseconds rounded up; `None` once
-/// it has passed. No deadline, or one too far off to count, waits for ever.
-fn wait_millis(deadline: Option<Instant>) -> Option<u32> {
-    let Some(deadline) = deadline else {
-        return Some(INFINITE);
-    };
-    let left = deadline.saturating_duration_since(Instant::now());
-    if left.is_zero() {
-        return None;
-    }
-    let millis = left
-        .as_nanos()
-        .div_ceil(Duration::from_millis(1).as_nanos());
-    Some(u32::try_from(millis).unwrap_or(INFINITE))
 }
 
 /// The rounds of the sweep: what it has held, ended and waits for.
@@ -269,24 +252,16 @@ impl OwnerRounds for Owner<'_> {
                 .roster
                 .members_mut()
                 .filter(|member| member.waiting)
-                .take(MAXIMUM_WAIT_OBJECTS as usize)
+                .take(MAX_HANDLES)
                 .map(|member| member.handle.raw_handle())
                 .collect();
             if handles.is_empty() {
                 return Ok(Waited::Nothing);
             }
-            let Some(millis) = wait_millis(deadline) else {
-                return Ok(Waited::TimedOut);
-            };
             // SAFETY: each handle is open until the member holding it is
             // dropped, which is after this call.
-            let event = unsafe { WaitForMultipleObjects(&handles, false, millis) };
-            if event == WAIT_TIMEOUT {
+            if unsafe { wait_any(&handles, deadline) }? == BoundedWait::TimedOut {
                 return Ok(Waited::TimedOut);
-            }
-            let signalled = event.0.wrapping_sub(WAIT_OBJECT_0.0);
-            if event == WAIT_FAILED || signalled as usize >= handles.len() {
-                return Err(io::Error::last_os_error());
             }
         }
     }

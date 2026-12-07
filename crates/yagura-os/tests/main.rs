@@ -18,6 +18,8 @@ mod gui_presence;
 mod holder_endpoint;
 mod hook_path;
 mod host_os;
+#[cfg(windows)]
+mod install_dir_windows;
 mod instance;
 mod ipc_close;
 mod login_shell;
@@ -31,6 +33,7 @@ mod process_identity;
 mod program_resolution;
 mod pty_unix;
 mod reap_gate;
+mod retired_files;
 mod spawn_fd_inheritance;
 #[cfg(unix)]
 mod tree_end_unix;
