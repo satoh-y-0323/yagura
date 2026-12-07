@@ -3102,7 +3102,10 @@ async fn run_edit_via_files(
     let absent = absent_exit.is_some() && read_code == absent_exit;
     let content = if absent {
         match edit.missing_file(change) {
-            MissingFile::Done => return EditOutcome::Applied(steps),
+            MissingFile::Done => {
+                describe_on_last(&mut steps, edit.describe(change, context));
+                return EditOutcome::Applied(steps);
+            }
             MissingFile::Fail => return EditOutcome::Failed(steps, read_failure),
             MissingFile::StartFrom(seed) => seed.to_string(),
         }

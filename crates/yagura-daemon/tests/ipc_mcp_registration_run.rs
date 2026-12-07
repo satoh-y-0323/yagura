@@ -1141,6 +1141,21 @@ async fn a_foreign_row_edits_its_settings_file_through_its_own_read_and_replace_
         USER_SETTINGS_TOML,
         "the daemon's own home is never read or written for a foreign row"
     );
+
+    // A Remove that finds no file through the row's read tool has nothing to
+    // write, and still says what it left.
+    std::fs::remove_file(foreign_home.join(WSL_TOML_FILE)).expect("remove the foreign file");
+    let (_, removed) =
+        run_and_collect(&mut dev_approver, "golf", McpRegistrationAction::Remove, 3).await;
+    assert!(removed.error.is_none(), "{removed:?}");
+    assert!(
+        removed
+            .steps
+            .last()
+            .is_some_and(|step| !step.output.is_empty()),
+        "the last step names what the Remove did: {:?}",
+        removed.steps
+    );
 }
 
 #[tokio::test]
@@ -2141,7 +2156,7 @@ async fn a_named_instance_whose_bridge_entry_is_not_told_its_server_is_refused_b
 }
 
 #[tokio::test]
-async fn a_claim_holding_another_value_refuses_register_and_update_and_changes_no_byte() {
+async fn a_claim_holding_another_value_refuses_register_and_update_and_is_kept_by_remove() {
     let layout = Layout::new("mcpreg-run-cl-claim");
     let theirs_settings =
         "{\n  \"managed_hooks_path\": \"theirs.json\",\n  \"theme\": \"dark\"\n}\n";
@@ -2188,6 +2203,25 @@ async fn a_claim_holding_another_value_refuses_register_and_update_and_changes_n
             result.status
         );
     }
+
+    // Remove keeps the user's value and the shared file it points at too.
+    let (_, removed) =
+        run_and_collect(&mut approver, "tango", McpRegistrationAction::Remove, 3).await;
+    assert!(removed.error.is_none(), "{removed:?}");
+    assert_eq!(
+        std::fs::read_to_string(home_file(&layout, SETTINGS_FILE)).expect("read settings"),
+        theirs_settings
+    );
+    assert_eq!(
+        std::fs::read_to_string(home_file(&layout, MANAGED_HOOKS_FILE)).expect("read hooks"),
+        theirs_hooks
+    );
+    assert_has_step(
+        &removed,
+        &format!(
+            "left the shared entries /hooks in {MANAGED_HOOKS_FILE}, since its claim in {SETTINGS_FILE} holds another value"
+        ),
+    );
 }
 
 #[tokio::test]
@@ -2272,11 +2306,47 @@ async fn two_instances_keep_the_shared_entries_until_the_last_one_is_removed() {
             .collect::<Vec<_>>()
     );
 
+    // With the claim gone from the settings file, whether the shared file is
+    // still in use cannot be told: Remove keeps it.
+    let mut settings = read_home_json(&layout, SETTINGS_FILE);
+    settings
+        .as_object_mut()
+        .expect("settings is an object")
+        .remove("managed_hooks_path");
+    seed_home_file(&layout, SETTINGS_FILE, &settings.to_string());
     let (_, removed) = run_and_collect(
         &mut dev_approver,
         "uniform",
         McpRegistrationAction::Remove,
-        2,
+        3,
+    )
+    .await;
+    assert!(removed.error.is_none(), "{removed:?}");
+    assert!(
+        read_home_json(&layout, MANAGED_HOOKS_FILE)
+            .pointer("/hooks")
+            .is_some()
+    );
+    assert_has_step(
+        &removed,
+        &format!(
+            "left the shared entries /hooks in {MANAGED_HOOKS_FILE}, since whether another instance still uses them could not be checked"
+        ),
+    );
+    let (_, registered) = run_and_collect(
+        &mut dev_approver,
+        "uniform",
+        McpRegistrationAction::Register,
+        4,
+    )
+    .await;
+    assert!(registered.error.is_none(), "{registered:?}");
+
+    let (_, removed) = run_and_collect(
+        &mut dev_approver,
+        "uniform",
+        McpRegistrationAction::Remove,
+        5,
     )
     .await;
     assert!(removed.error.is_none(), "{removed:?}");

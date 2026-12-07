@@ -669,14 +669,7 @@ impl RegistrationPlace {
     /// [`Self::names_in`].
     #[must_use]
     pub fn other_instances_in(&self, content: &str, keep: &str) -> Option<Vec<String>> {
-        let mut others: Vec<String> = self
-            .names_in(content)?
-            .into_iter()
-            .filter(|name| RegistrationTarget::is_other_bridge_server(name, keep))
-            .collect();
-        others.sort();
-        others.dedup();
-        Some(others)
+        Some(sorted_other_bridges(self.names_in(content)?, keep))
     }
 }
 
@@ -943,18 +936,29 @@ pub fn other_instance_bridges(
     instances: &[yagura_os::InstanceNamespace],
     keep: &str,
 ) -> Vec<String> {
-    let mut names: Vec<String> = std::iter::once(RegistrationTarget::for_instance(None))
-        .chain(
-            instances
-                .iter()
-                .map(|namespace| RegistrationTarget::for_instance(namespace.id())),
-        )
-        .map(|target| target.server)
+    sorted_other_bridges(
+        std::iter::once(RegistrationTarget::for_instance(None))
+            .chain(
+                instances
+                    .iter()
+                    .map(|namespace| RegistrationTarget::for_instance(namespace.id())),
+            )
+            .map(|target| target.server),
+        keep,
+    )
+}
+
+/// The names in `names` that are the bridge of an instance other than the one
+/// named `keep` ([`RegistrationTarget::is_other_bridge_server`]), sorted and
+/// without repeats.
+fn sorted_other_bridges(names: impl IntoIterator<Item = String>, keep: &str) -> Vec<String> {
+    let mut others: Vec<String> = names
+        .into_iter()
         .filter(|name| RegistrationTarget::is_other_bridge_server(name, keep))
         .collect();
-    names.sort();
-    names.dedup();
-    names
+    others.sort();
+    others.dedup();
+    others
 }
 
 /// A validated `[mcp_registration.deny]` table: how the CLI spells one server
