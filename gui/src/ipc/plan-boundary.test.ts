@@ -880,6 +880,13 @@ describe('the state of the prompt a role row carries', () => {
     expect(role?.prompt).toEqual({ state: 'present', bytes: 1842 });
   });
 
+  it('reads a prompt that waits to be moved into place as waiting, with no size and no text', () => {
+    const [role] = narrowRoleList({
+      roles: [roleEntryWire({ prompt: { state: 'waiting' } })],
+    }).roles;
+    expect(role?.prompt).toEqual({ state: 'waiting' });
+  });
+
   it.each(UNREADABLE_REASONS)('reads an unreadable prompt with the reason %s', (reason) => {
     const [role] = narrowRoleList({
       roles: [roleEntryWire({ prompt: { state: 'unreadable', reason } })],
@@ -952,6 +959,23 @@ describe('narrowRoleDetail', () => {
       effort: null,
     });
     expect(detail.prompt).toEqual({ state: 'absent' });
+  });
+
+  it('reads moved_aside as the flag it was sent as, and as false when the reply omits it', () => {
+    const wire = roleDetailWire({ state: 'present', text: 'x' });
+    expect(narrowRoleDetail({ ...wire, moved_aside: true }).moved_aside).toBe(true);
+    expect(narrowRoleDetail({ ...wire, moved_aside: false }).moved_aside).toBe(false);
+    expect(narrowRoleDetail(wire).moved_aside).toBe(false);
+  });
+
+  it.each([
+    ['text', 'true'],
+    ['a number', 1],
+    ['null', null],
+  ])('refuses a moved_aside that is %s', (_label, moved) => {
+    expect(() =>
+      narrowRoleDetail({ ...roleDetailWire({ state: 'absent' }), moved_aside: moved })
+    ).toThrow(BoundaryError);
   });
 
   it('keeps the text of a present prompt exactly as the daemon sent it, for the user to edit', () => {

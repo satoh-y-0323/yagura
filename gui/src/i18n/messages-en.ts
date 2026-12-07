@@ -445,16 +445,18 @@ export const messagesEn = {
     roleChoiceLabel: (
       name: DisplayLine,
       parts: readonly (UiText | DisplayLine)[],
-      prompt: 'present' | 'absent' | 'unreadable'
+      prompt: 'present' | 'absent' | 'waiting' | 'unreadable'
     ): string =>
       [
         name,
         ...parts,
         ...(prompt === 'present'
           ? ['prompt']
-          : prompt === 'unreadable'
-            ? ["can't read prompt"]
-            : []),
+          : prompt === 'waiting'
+            ? ['prompt waiting']
+            : prompt === 'unreadable'
+              ? ["can't read prompt"]
+              : []),
       ].join(PART_SEPARATOR),
     /** A role option that cannot be chosen: its name and profile, then why. */
     roleChoiceUnavailable: (
@@ -999,6 +1001,8 @@ export const messagesEn = {
     rolePromptMarkNone: 'No prompt',
     rolePromptMarkUnreadable: "Can't read",
     rolePromptMarkNotRead: 'Not read',
+    /** On a folded row whose prompt file waits in roles/removed/, to be moved into place or back. */
+    rolePromptMarkWaiting: 'Waiting',
     /** The size on a folded row: bytes below 1 KB, else kilobytes of 1,024 bytes with one decimal. */
     rolePromptSize: (bytes: number): string =>
       bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KB`,
@@ -1034,6 +1038,24 @@ export const messagesEn = {
       forbidden_char: (name: DisplayLine): string =>
         `roles/${name}.md has a character a prompt can't hold, so windows with this role get no prompt. Saving here moves it to roles/removed/ first.`,
     },
+    /** Over the field of a row whose prompt waits in roles/removed/; the file name is the row's own. */
+    rolePromptWaiting: (name: DisplayLine): string =>
+      `This role's prompt is still in roles/removed/: it couldn't be moved to roles/${name}.md, perhaps because another program has the file open. yagura moves it the next time it reads the roles. Saving here keeps that text in roles/removed/.`,
+    /** After a save of the roles, naming the rows whose prompt waits to be moved. */
+    roleSavedWaitingTitle: (names: readonly DisplayLine[]): string =>
+      names.length === 1
+        ? `Saved the roles. The prompt of ${names[0]} is waiting to be moved.`
+        : `Saved the roles. The prompts of ${names.slice(0, -1).join(', ')} and ${names[names.length - 1]} are waiting to be moved.`,
+    roleSavedWaitingDetail: (names: readonly DisplayLine[]): string =>
+      names.length === 1
+        ? `It's in roles/removed/ and couldn't be moved to roles/${names[0]}.md, perhaps because another program has the file open. yagura moves it the next time it reads the roles.`
+        : "They're in roles/removed/ and couldn't be moved to their roles/<name>.md files, perhaps because another program has them open. yagura moves them the next time it reads the roles.",
+    /** After a save of one prompt that found text it had not seen and moved it aside. */
+    rolePromptSavedTitle: (name: DisplayLine): string => `Saved the prompt for ${name}.`,
+    rolePromptMovedAsideDetail: (name: DisplayLine): string =>
+      `roles/${name}.md had changed since you opened it, so the earlier text was moved to roles/removed/. Nothing was deleted.`,
+    /** One sentence for the notification log, which keeps a single line per event. */
+    roleSaveNoticeSentence: (title: UiText, detail: UiText): string => `${title} ${detail}`,
     /** Shown where Save is, while a prompt is over the limit. */
     rolePromptTooLarge: (limit: number): string =>
       `A prompt is over ${COUNT.format(limit)} bytes. Shorten it before saving.`,

@@ -119,6 +119,8 @@ export function rolePromptMark(
       return plans.rolePromptMarkNone;
     case 'present':
       return plans.rolePromptSize(prompt.bytes);
+    case 'waiting':
+      return plans.rolePromptMarkWaiting;
     case 'unreadable':
       return plans.rolePromptMarkUnreadable;
   }
@@ -149,6 +151,19 @@ export function rolePromptUnreadableLine(
     case 'forbidden_char':
       return plans.rolePromptUnreadable.forbidden_char(name);
   }
+}
+
+/** Why the prompt of the role `name` is not in `roles/{name}.md` yet, and what saving does about it. */
+export function rolePromptWaitingLine(name: DisplayLine): UiText {
+  return plans.rolePromptWaiting(name);
+}
+
+/** Whether the saved table says the prompt of `row` waits to be moved into place. */
+export function rolePromptWaits(
+  row: RoleDraftRow,
+  saved: readonly RolePromptSavedState[]
+): boolean {
+  return saved.some((entry) => entry.name === row.loadedName && entry.prompt.state === 'waiting');
 }
 
 /** How opening a row's prompt field ended. */
@@ -251,6 +266,8 @@ export interface RoleSaveResult {
   table: RoleTable;
   /** The prompts that could not be written, by the name each was written under. */
   failures: { name: string; error: unknown }[];
+  /** The rows whose prompt write moved text the user had not seen to `roles/removed/`. */
+  movedAside: string[];
 }
 
 function summaryOfDetail(detail: RoleDetail): RolePromptSummary {
@@ -280,11 +297,15 @@ export async function saveRoleTable(
     rolePromptCarries(input.rows)
   );
   const failures: RoleSaveResult['failures'] = [];
+  const movedAside: string[] = [];
   const written = new Map<string, RolePromptSummary>();
   for (const write of rolePromptWrites(input.rows)) {
     try {
       const detail = await ports.saveRolePrompt(write.name, write.text, write.seen);
       written.set(write.name, summaryOfDetail(detail));
+      if (detail.moved_aside) {
+        movedAside.push(write.name);
+      }
     } catch (error) {
       failures.push({ name: write.name, error });
     }
@@ -293,7 +314,41 @@ export async function saveRoleTable(
     const prompt = written.get(role.name);
     return prompt === undefined ? role : { ...role, prompt };
   });
-  return { table: { ...stored, roles }, failures };
+  return { table: { ...stored, roles }, failures, movedAside };
+}
+
+/** What a save tells the user beyond what the rows show, in the tone it is told in. */
+export interface RoleSaveNotice {
+  tone: 'warning' | 'info';
+  title: UiText;
+  detail: UiText;
+}
+
+/**
+ * The notices a save leaves: one warning naming the rows whose prompt waits to
+ * be moved into place, and one note for each prompt whose earlier text was moved aside.
+ */
+export function roleSaveNotices(result: RoleSaveResult): RoleSaveNotice[] {
+  const notices: RoleSaveNotice[] = [];
+  const waiting = result.table.roles
+    .filter((role) => role.prompt.state === 'waiting')
+    .map((role) => sanitizeForDisplay(role.name));
+  if (waiting.length > 0) {
+    notices.push({
+      tone: 'warning',
+      title: plans.roleSavedWaitingTitle(waiting),
+      detail: plans.roleSavedWaitingDetail(waiting),
+    });
+  }
+  for (const name of result.movedAside) {
+    const shown = sanitizeForDisplay(name);
+    notices.push({
+      tone: 'info',
+      title: plans.rolePromptSavedTitle(shown),
+      detail: plans.rolePromptMovedAsideDetail(shown),
+    });
+  }
+  return notices;
 }
 
 /**
@@ -335,7 +390,8 @@ export interface RolePromptRowMark {
 /**
  * What a row's prompt mark says, from the state of its field when it is open
  * and else from the saved table's state for the name the row was saved under.
- * An unreadable file stays unreadable until something is written over it.
+ * An unreadable file stays unreadable, and a prompt that waits stays waiting,
+ * until something is written over it.
  */
 export function rolePromptRowMark(
   row: RoleDraftRow,
@@ -343,11 +399,15 @@ export function rolePromptRowMark(
   saved: readonly RolePromptSavedState[],
   profiles: readonly Pick<LaunchProfile, 'id' | 'takesRole'>[]
 ): RolePromptRowMark {
+  const savedState: RolePromptSummary = saved.find((entry) => entry.name === row.loadedName)
+    ?.prompt ?? { state: 'absent' };
   let state: RolePromptSummary;
   if (prompt === null) {
-    state = saved.find((entry) => entry.name === row.loadedName)?.prompt ?? { state: 'absent' };
+    state = savedState;
   } else if (prompt.unreadable !== null && prompt.text === prompt.base) {
     state = { state: 'unreadable', reason: prompt.unreadable };
+  } else if (savedState.state === 'waiting' && prompt.text === prompt.base) {
+    state = savedState;
   } else if (prompt.text === '') {
     state = { state: 'absent' };
   } else {

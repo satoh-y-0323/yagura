@@ -274,6 +274,13 @@ const CLASSIFIERS: Record<NoticeKey, (facts: NoticeFacts) => NoticeClass> = {
     category: 'reconnected',
   }),
   'operation-failure': () => ({ ...FAILED_ACTION_WARNING, tone: 'error' }),
+  // Says where text a save left behind went, so the user does not lose work: not a row the user can switch off.
+  'role-save-result': () => ({
+    blocking: false,
+    tone: 'info',
+    dismissible: true,
+    category: null,
+  }),
   'window-exit': (facts) => ({
     blocking: false,
     tone: facts.exitCode === 0 ? 'info' : 'warning',

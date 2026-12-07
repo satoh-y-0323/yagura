@@ -273,6 +273,10 @@ describe('rolePromptMark: what a folded row says about its prompt', () => {
     expect(rolePromptMark({ state: 'present', bytes: 1842 }, profiles, 'codex-cli')).toBe('1.8 KB');
   });
 
+  it('says a prompt is waiting when its file waits in roles/removed/ to be moved into place', () => {
+    expect(rolePromptMark({ state: 'waiting' }, profiles, 'codex-cli')).toBe('Waiting');
+  });
+
   it('says there is no prompt when there is no file', () => {
     expect(rolePromptMark({ state: 'absent' }, profiles, 'codex-cli')).toBe('No prompt');
   });
@@ -291,6 +295,7 @@ describe('rolePromptMark: what a folded row says about its prompt', () => {
       { state: 'absent' },
       { state: 'present', bytes: 1842 },
       { state: 'unreadable', reason: 'io' },
+      { state: 'waiting' },
     ];
     for (const state of states) {
       expect(rolePromptMark(state, profiles, 'plain-shell')).toBe('Not read');
@@ -320,6 +325,10 @@ describe('rolePromptMark: what a folded row says about its prompt', () => {
       expect(
         rolePromptRowMark(row, null, saved({ state: 'unreadable', reason: 'io' }), profiles)
       ).toEqual({ text: "Can't read", tone: 'warn' });
+      expect(rolePromptRowMark(row, null, saved({ state: 'waiting' }), profiles)).toEqual({
+        text: 'Waiting',
+        tone: 'warn',
+      });
     });
 
     it('follows a renamed row to the name it was saved under', () => {
@@ -452,11 +461,36 @@ describe('rolePromptUnreadableLine: why a prompt file could not be read, by kind
   });
 });
 
+// The names below (rolePromptWaitingLine, roleSaveNotices, RoleSaveResult.movedAside) are
+// not fixed by any design line; they are read inside each test so a different name fails only that test.
+describe('the line above the field of a row whose prompt is waiting', () => {
+  it('says where the text is, why it is not in place yet, and what saving does to it', async () => {
+    const model = (await import('./roles-editor-model')) as unknown as {
+      rolePromptWaitingLine: (name: ReturnType<typeof sanitizeForDisplay>) => string;
+    };
+
+    expect(model.rolePromptWaitingLine(sanitizeForDisplay('tester'))).toBe(
+      "This role's prompt is still in roles/removed/: it couldn't be moved to roles/tester.md, perhaps because another program has the file open. yagura moves it the next time it reads the roles. Saving here keeps that text in roles/removed/."
+    );
+  });
+
+  it('writes out the hidden characters of the name rather than passing them on', async () => {
+    const model = (await import('./roles-editor-model')) as unknown as {
+      rolePromptWaitingLine: (name: ReturnType<typeof sanitizeForDisplay>) => string;
+    };
+
+    expect(model.rolePromptWaitingLine(sanitizeForDisplay('te‮ster'))).toContain(
+      'roles/te\\u{202E}ster.md'
+    );
+  });
+});
+
 describe('openRolePromptField: a field is read under the name the row was loaded with', () => {
   function detail(prompt: RoleDetail['prompt']): RoleDetail {
     return {
       role: { name: 'whatever', profile: 'codex-cli', model: null, effort: null },
       prompt,
+      moved_aside: false,
     };
   }
 
@@ -681,6 +715,7 @@ describe('saveRoleTable: the table first, then the prompts that changed', () => 
       return Promise.resolve({
         role: { name, profile: 'codex-cli', model: null, effort: null },
         prompt,
+        moved_aside: false,
       });
     });
     return { saveRoles, saveRolePrompt };
@@ -771,6 +806,7 @@ describe('saveRoleTable: the table first, then the prompts that changed', () => 
       return Promise.resolve({
         role: { name, profile: 'codex-cli', model: null, effort: null },
         prompt: text === null ? { state: 'absent' } : { state: 'present', text },
+        moved_aside: false,
       });
     });
     const rows = [typed(draftRow('b'), 'one', ''), typed(draftRow('c'), 'two', '')];
@@ -781,6 +817,76 @@ describe('saveRoleTable: the table first, then the prompts that changed', () => 
     expect(result.table.roles.map((role) => role.name)).toEqual(['b', 'c']);
     expect(result.table.roles[1]?.prompt).toEqual({ state: 'present', bytes: 3 });
     expect(log).toEqual(['save_roles', 'save_role_prompt b', 'save_role_prompt c']);
+  });
+
+  async function saveMovingAside(asideFor: string[]) {
+    const port = ports([]);
+    port.saveRolePrompt.mockImplementation((name, text) =>
+      Promise.resolve({
+        role: { name, profile: 'codex-cli', model: null, effort: null },
+        prompt: text === null ? { state: 'absent' } : { state: 'present', text },
+        moved_aside: asideFor.includes(name),
+      })
+    );
+    const rows = [typed(draftRow('b'), 'one', 'seen'), typed(draftRow('c'), 'two', 'seen')];
+    return saveRoleTable(port, { table: TABLE, defaultRole: null, rows });
+  }
+
+  it('lists the rows whose earlier text the daemon moved aside, and no other', async () => {
+    const result = (await saveMovingAside(['c'])) as unknown as { movedAside: string[] };
+    const none = (await saveMovingAside([])) as unknown as { movedAside: string[] };
+
+    expect(result.movedAside).toEqual(['c']);
+    expect(none.movedAside).toEqual([]);
+  });
+
+  it('says in a warning that a prompt waits to be moved, naming the row and where the text is', async () => {
+    const model = (await import('./roles-editor-model')) as unknown as {
+      roleSaveNotices: (
+        result: Awaited<ReturnType<typeof saveRoleTable>>
+      ) => { tone: string; title: string; detail: string | null }[];
+    };
+    const port = ports([], { c: { state: 'waiting' } });
+    const result = await saveRoleTable(port, {
+      table: TABLE,
+      defaultRole: null,
+      rows: [draftRow('b'), draftRow('c')],
+    });
+
+    expect(model.roleSaveNotices(result)).toEqual([
+      {
+        tone: 'warning',
+        title: 'Saved the roles. The prompt of c is waiting to be moved.',
+        detail:
+          "It's in roles/removed/ and couldn't be moved to roles/c.md, perhaps because another program has the file open. yagura moves it the next time it reads the roles.",
+      },
+    ]);
+  });
+
+  it('says in an info notice that the text found in the way was moved aside and nothing was deleted', async () => {
+    const model = (await import('./roles-editor-model')) as unknown as {
+      roleSaveNotices: (
+        result: unknown
+      ) => { tone: string; title: string; detail: string | null }[];
+    };
+    const result = await saveMovingAside(['b']);
+
+    expect(model.roleSaveNotices(result)).toEqual([
+      {
+        tone: 'info',
+        title: 'Saved the prompt for b.',
+        detail:
+          'roles/b.md had changed since you opened it, so the earlier text was moved to roles/removed/. Nothing was deleted.',
+      },
+    ]);
+  });
+
+  it('says nothing when no prompt waits and none was moved aside', async () => {
+    const model = (await import('./roles-editor-model')) as unknown as {
+      roleSaveNotices: (result: unknown) => unknown[];
+    };
+
+    expect(model.roleSaveNotices(await saveMovingAside([]))).toEqual([]);
   });
 });
 

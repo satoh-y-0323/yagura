@@ -18,6 +18,7 @@ import { classifyNotice, type NoticeText } from './notice-model';
 export type EventKey =
   | 'daemon-reconnected'
   | 'operation-failure'
+  | 'role-save-result'
   | 'window-exit'
   | 'restore-load-failed'
   | 'restore-not-restored';

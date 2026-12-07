@@ -27,6 +27,8 @@
     rolePromptRowMark,
     rolePromptSaveBlock,
     rolePromptUnreadableLine,
+    rolePromptWaitingLine,
+    rolePromptWaits,
   } from '../plans/roles-editor-model';
   import {
     addKeyedRow,
@@ -314,6 +316,16 @@
                       >{rolePromptUnreadableLine(
                         sanitizeForDisplay(row.value.loadedName ?? row.value.name),
                         prompt.unreadable
+                      )}</span
+                    >
+                  </div>
+                {/if}
+                {#if rolePromptWaits(row.value, roles)}
+                  <div class="roles-editor__warn" role="status">
+                    <Icon name="triangle-exclamation-point" size="sm" />
+                    <span
+                      >{rolePromptWaitingLine(
+                        sanitizeForDisplay(row.value.loadedName ?? row.value.name)
                       )}</span
                     >
                   </div>

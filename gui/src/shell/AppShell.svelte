@@ -315,7 +315,12 @@
     type SettingsSection,
   } from '../settings/settings-sections';
   import { keyedRows, keyedValues } from '../settings/keyed-rows';
-  import { roleDraftRows, rowsAfterRoleSave, saveRoleTable } from '../plans/roles-editor-model';
+  import {
+    roleDraftRows,
+    roleSaveNotices,
+    rowsAfterRoleSave,
+    saveRoleTable,
+  } from '../plans/roles-editor-model';
   import {
     argumentsDraftKey,
     discardDraft,
@@ -1803,6 +1808,7 @@
     const sentRows = sent?.rows ?? [];
     isSavingRoles = true;
     let failures: { name: string; error: unknown }[];
+    let notices: ReturnType<typeof roleSaveNotices>;
     try {
       const saved = await saveRoleTable(
         { saveRoles: invokeSaveRoles, saveRolePrompt: invokeSaveRolePrompt },
@@ -1810,15 +1816,30 @@
       );
       ({ roles, default_role: defaultRole } = saved.table);
       failures = saved.failures;
+      notices = roleSaveNotices(saved);
     } catch (error) {
       reportOperationFailure(settings.rolesSection, error);
-      await rereadRolesQuietly();
+      // The stored table may differ from the rows on screen; re-read it
+      // without a second notification for the same failure.
+      await readRoles((readError) =>
+        console.error('re-reading the role table after a failed save failed', readError)
+      );
       return;
     } finally {
       isSavingRoles = false;
     }
     for (const failure of failures) {
       reportOperationFailure(settings.rolesSection, failure.error);
+    }
+    for (const notice of notices) {
+      recordEvent({
+        key: 'role-save-result',
+        tone: notice.tone,
+        text: plansText.roleSaveNoticeSentence(notice.title, notice.detail),
+        parts: null,
+        toast: true,
+        windowId: null,
+      });
     }
     // The saved table is stored: each row is now saved under the name it was sent with,
     // and a prompt that was written is what its field was opened on.
@@ -1840,23 +1861,14 @@
     ]);
   }
 
-  async function readRoles(): Promise<void> {
+  async function readRoles(
+    onFailure: (error: unknown) => void = (error) => reportOperationFailure(nav.plans, error)
+  ): Promise<void> {
     try {
       ({ roles, default_role: defaultRole } = await invokeListRoles());
       settleRolesDraft();
     } catch (error) {
-      reportOperationFailure(nav.plans, error);
-    }
-  }
-
-  // After a failed save the stored table may differ from the rows on screen; re-read it
-  // without a second notification for the same failure.
-  async function rereadRolesQuietly(): Promise<void> {
-    try {
-      ({ roles, default_role: defaultRole } = await invokeListRoles());
-      settleRolesDraft();
-    } catch (error) {
-      console.error('re-reading the role table after a failed save failed', error);
+      onFailure(error);
     }
   }
 

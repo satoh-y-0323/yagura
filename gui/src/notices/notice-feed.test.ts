@@ -116,6 +116,17 @@ function record(s: Shell, event: NewEvent): void {
   s.memory = next.memory;
 }
 
+function saveResultEvent(text: string): NewEvent {
+  return {
+    key: 'role-save-result',
+    tone: 'info',
+    text: sanitizeForDisplay(text),
+    parts: null,
+    toast: true,
+    windowId: null,
+  };
+}
+
 function setup(
   key: StateNoticeKey,
   title: string,
@@ -609,6 +620,22 @@ describe('notice feed: one card per kind of event', () => {
     run(s);
     record(s, failureEvent('operation-failure', sanitizeForDisplay('failure-1')));
     expect(titles(run(s))).toEqual(['exit-w-a', 'failure-1']);
+  });
+
+  it('keeps what a save left behind apart from a failed action, and shows it whatever the table says', () => {
+    const s = shell();
+    record(s, failureEvent('operation-failure', sanitizeForDisplay('failure-1')));
+    run(s);
+    record(s, saveResultEvent('saved-1'));
+    expect(titles(run(s))).toEqual(['failure-1', 'saved-1']);
+
+    const off = shell();
+    off.prefs = allOff();
+    record(off, failureEvent('operation-failure', sanitizeForDisplay('failure-2')));
+    record(off, saveResultEvent('saved-2'));
+    const out = run(off);
+    expect(titles(out)).toEqual(['saved-2']);
+    expect(out.announce.polite).toContain('saved-2');
   });
 
   it('gives the folded card the heaviest tone among its events', () => {

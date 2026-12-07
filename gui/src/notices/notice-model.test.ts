@@ -337,6 +337,13 @@ const CLASSES: Record<NoticeKey, readonly { facts: NoticeFacts; expected: Notice
       expected: { blocking: false, tone: 'error', dismissible: true, category: 'failed-actions' },
     },
   ],
+  // Where a save left text is not a row the table can switch off.
+  'role-save-result': [
+    {
+      facts: {},
+      expected: { blocking: false, tone: 'info', dismissible: true, category: null },
+    },
+  ],
   'window-exit': [
     {
       facts: { exitCode: 0 },

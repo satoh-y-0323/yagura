@@ -450,6 +450,14 @@ describe('roleChoices: what the Role picker offers', () => {
     ]);
   });
 
+  it('reads out a role whose prompt waits to be moved into place as prompt waiting', () => {
+    const waiting = roleRow('reviewer', 'copilot-cli', null, null, { state: 'waiting' });
+
+    expect(String(roleChoices([waiting], ROLE_PROFILES)[0]?.label)).toBe(
+      'reviewer · Copilot · prompt waiting'
+    );
+  });
+
   it('leaves a role out of reach, with its reason, when its profile gives its windows no way to read a role', () => {
     const [owner, , , , notes] = roleChoices(ROLE_ROWS, ROLE_PROFILES);
 

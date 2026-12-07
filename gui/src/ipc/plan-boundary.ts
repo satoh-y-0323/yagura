@@ -175,6 +175,7 @@ const UNREADABLE_REASON_VALUES: readonly RolePromptUnreadableReason[] = [
 export type RolePromptSummary =
   | { state: 'absent' }
   | { state: 'present'; bytes: number }
+  | { state: 'waiting' }
   | { state: 'unreadable'; reason: RolePromptUnreadableReason };
 
 /** The state of a role's prompt as `get_role` carries it: the text, for the user to edit. */
@@ -193,6 +194,8 @@ export interface PromptCarry {
 export interface RoleDetail {
   role: RoleEntry;
   prompt: RolePromptDetail;
+  /** Whether a save moved text it had not seen to `roles/removed/`. */
+  moved_aside: boolean;
 }
 
 /** One row of the role table as the daemon reported it. */
@@ -313,6 +316,7 @@ export function narrowRoleDetail(value: unknown): RoleDetail {
       effort: readOptionalString(role, 'effort', roleContext),
     },
     prompt: narrowPromptDetail(readOwnField(record, 'prompt'), `${context}.prompt`),
+    moved_aside: readFlag(record, 'moved_aside', context),
   };
 }
 
@@ -324,6 +328,8 @@ function narrowPromptSummary(value: unknown, context: string): RolePromptSummary
       return { state };
     case 'present':
       return { state, bytes: requireNonNegativeInteger(record, 'bytes', context) };
+    case 'waiting':
+      return { state };
     case 'unreadable':
       return { state, reason: requireUnreadableReason(record, context) };
     default:
