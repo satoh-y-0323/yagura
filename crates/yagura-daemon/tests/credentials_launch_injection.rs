@@ -591,8 +591,10 @@ async fn muse_code_starts_with_its_bridge_and_hooks_at_launch_only_on_linux_and_
         let profiles_dir = tree.make_dir("profiles");
         let mcp_dir = tree.make_dir("mcp");
         let logs = tree.make_dir("logs");
+        // The daemon reads the program with the simulated host's rules, where only
+        // `/` separates a path; Windows spawns either form.
         let cli = vec![
-            env!("CARGO_BIN_EXE_hook_child").to_string(),
+            env!("CARGO_BIN_EXE_hook_child").replace('\\', "/"),
             COMPOSER_MARKER.to_string(),
             COMPOSER_SEPARATOR.to_string(),
             COMPOSER_CONTINUATION_PREFIX.to_string(),
