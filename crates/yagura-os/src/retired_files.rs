@@ -62,8 +62,9 @@ pub fn remove_unheld_retired(dir: &Path, names: &[&str]) -> io::Result<()> {
     Ok(())
 }
 
-/// Whether `file_name` is `<name>.old-<n>`.
-fn is_retired_of(file_name: &str, name: &str) -> bool {
+/// Whether `file_name` is `<name>.old-<n>` (`n` a number).
+#[must_use]
+pub fn is_retired_of(file_name: &str, name: &str) -> bool {
     file_name
         .strip_prefix(name)
         .and_then(|rest| rest.strip_prefix(RETIRED_INFIX))

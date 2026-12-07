@@ -296,21 +296,14 @@ mod windows {
             .flatten()
             .filter(|entry| {
                 let name = entry.file_name();
-                name.to_str().is_some_and(is_retired_shipped_name)
+                name.to_str().is_some_and(|file_name| {
+                    SHIPPED_FILE_NAMES
+                        .iter()
+                        .any(|shipped| retired_files::is_retired_of(file_name, shipped))
+                })
             })
             .map(|entry| entry.path())
             .collect()
-    }
-
-    fn is_retired_shipped_name(file_name: &str) -> bool {
-        SHIPPED_FILE_NAMES.iter().any(|name| {
-            file_name
-                .strip_prefix(name)
-                .and_then(|rest| rest.strip_prefix(".old-"))
-                .is_some_and(|number| {
-                    !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
-                })
-        })
     }
 
     fn sweep_retired(dir: &Path) {
