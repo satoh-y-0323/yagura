@@ -672,8 +672,7 @@ pub fn resolve_profiles_dir(
 /// `seed_config_file` seeds the default playbook into.
 ///
 /// Unlike [`resolve_detection_dir`], stage (3) is returned whether or not
-/// `roles.toml` already exists on disk: the caller may be about to create it
-/// (`crate::roles::save_roles`).
+/// `roles.toml` already exists on disk: the caller may be about to create it.
 ///
 /// The caller supplies all three path inputs, so this function reads
 /// neither the environment nor the filesystem.

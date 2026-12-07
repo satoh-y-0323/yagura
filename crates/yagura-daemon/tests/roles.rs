@@ -14,18 +14,18 @@
 //! - `MAX_ROLE_ROWS: usize` (the 64-row limit)
 //! - `read_roles(path: &Path) -> Result<RolesTable, RolesError>` (no
 //!   `profile_exists` parameter: reading never checks profile existence)
-//! - `save_roles(path: &Path, table: &RolesTable, profile_exists: impl Fn(&str)
-//!   -> bool) -> Result<(), RolesError>`
+//! - `prepare_save(table: &RolesTable, profile_exists: impl Fn(&str) -> bool)
+//!   -> Result<TableWrite, RolesError>` (validates and serializes; writes nothing)
 //!
-//! `read_roles` and `save_roles` share the same shape rules (schema, token
+//! `read_roles` and `prepare_save` share the same shape rules (schema, token
 //! shape, duplicate names, launch-option-value shape, row limit); only
-//! `save_roles` also checks `profile_exists`.
+//! `prepare_save` also checks `profile_exists`.
 
 use std::path::Path;
 
 use yagura_daemon::plan::Assignment;
 use yagura_daemon::roles::{
-    MAX_ROLE_ROWS, RoleChoice, RoleRow, RolesError, RolesTable, read_roles, save_roles,
+    MAX_ROLE_ROWS, RoleChoice, RoleRow, RolesError, RolesTable, prepare_save, read_roles,
 };
 use yagura_test_support::paths::TempDir;
 
@@ -320,11 +320,11 @@ fn read_roles_rejects_the_whole_table_when_only_one_row_among_several_is_invalid
 }
 
 // ---------------------------------------------------------------------
-// save_roles
+// prepare_save
 // ---------------------------------------------------------------------
 
 #[test]
-fn save_roles_writes_a_valid_table_and_it_round_trips_through_read_roles() {
+fn prepare_save_serializes_a_valid_table_and_it_round_trips_through_read_roles() {
     let dir = TempDir::new("yagura-roles-test", "save-round-trip");
     let path = roles_path(&dir);
     let table = RolesTable {
@@ -345,17 +345,14 @@ fn save_roles_writes_a_valid_table_and_it_round_trips_through_read_roles() {
         default_role: None,
     };
 
-    let result = save_roles(&path, &table, |_profile| true);
-    assert!(
-        result.is_ok(),
-        "saving a valid table must succeed: {result:?}"
-    );
-
-    let on_disk = std::fs::read_to_string(&path).expect("saved roles.toml must exist");
+    let prepared =
+        prepare_save(&table, |_profile| true).expect("saving a valid table must succeed");
+    let on_disk = prepared.as_str();
     assert!(
         on_disk.contains("schema = 1"),
         "the saved file must carry schema = 1, got:\n{on_disk}"
     );
+    write(&path, on_disk);
 
     let read_back = read_roles(&path).expect("the saved file must itself be readable");
     assert_eq!(
@@ -365,12 +362,7 @@ fn save_roles_writes_a_valid_table_and_it_round_trips_through_read_roles() {
 }
 
 #[test]
-fn save_roles_rejects_an_unknown_profile_and_leaves_the_file_untouched() {
-    let dir = TempDir::new("yagura-roles-test", "save-unknown-profile");
-    let path = roles_path(&dir);
-    let original = "schema = 1\n\n[[role]]\nname = \"kept\"\nprofile = \"codex-cli\"\n";
-    write(&path, original);
-
+fn prepare_save_rejects_an_unknown_profile() {
     let table = RolesTable {
         rows: vec![RoleRow {
             name: "impl".to_string(),
@@ -381,26 +373,15 @@ fn save_roles_rejects_an_unknown_profile_and_leaves_the_file_untouched() {
         default_role: None,
     };
 
-    let result = save_roles(&path, &table, |_profile| false);
+    let result = prepare_save(&table, |_profile| false);
     assert!(
         result.is_err(),
         "saving a row whose profile does not exist must be rejected: {result:?}"
     );
-
-    let on_disk = std::fs::read_to_string(&path).expect("original file must still exist");
-    assert_eq!(
-        on_disk, original,
-        "a rejected save must not touch the file on disk at all"
-    );
 }
 
 #[test]
-fn save_roles_rejects_the_same_shape_violations_as_read_roles_and_leaves_the_file_untouched() {
-    let dir = TempDir::new("yagura-roles-test", "save-invalid-shape");
-    let path = roles_path(&dir);
-    let original = "schema = 1\n\n[[role]]\nname = \"kept\"\nprofile = \"codex-cli\"\n";
-    write(&path, original);
-
+fn prepare_save_rejects_the_same_shape_violations_as_read_roles() {
     let table = RolesTable {
         rows: vec![RoleRow {
             name: "Invalid Name".to_string(),
@@ -411,27 +392,16 @@ fn save_roles_rejects_the_same_shape_violations_as_read_roles_and_leaves_the_fil
         default_role: None,
     };
 
-    let result = save_roles(&path, &table, |_profile| true);
+    let result = prepare_save(&table, |_profile| true);
     assert!(
         result.is_err(),
         "an invalid role name must be rejected on save, the same rule read_roles enforces: \
          {result:?}"
     );
-
-    let on_disk = std::fs::read_to_string(&path).expect("original file must still exist");
-    assert_eq!(
-        on_disk, original,
-        "a rejected save must not touch the file on disk at all"
-    );
 }
 
 #[test]
-fn save_roles_rejects_a_role_named_after_a_windows_device_and_leaves_the_file_untouched() {
-    let dir = TempDir::new("yagura-roles-test", "save-device-name");
-    let path = roles_path(&dir);
-    let original = "schema = 1\n\n[[role]]\nname = \"kept\"\nprofile = \"codex-cli\"\n";
-    write(&path, original);
-
+fn prepare_save_rejects_a_role_named_after_a_windows_device() {
     for name in DEVICE_ROLE_NAMES {
         let table = RolesTable {
             rows: vec![RoleRow {
@@ -442,29 +412,22 @@ fn save_roles_rejects_a_role_named_after_a_windows_device_and_leaves_the_file_un
             }],
             default_role: None,
         };
-        let result = save_roles(&path, &table, |_profile| true);
+        let result = prepare_save(&table, |_profile| true);
         assert!(
             result.is_err(),
             "the role name {name} must be refused on save, as on read: {result:?}"
-        );
-        assert_eq!(
-            std::fs::read_to_string(&path).expect("original file must still exist"),
-            original,
-            "a refused save must not touch the file on disk at all"
         );
     }
 }
 
 #[test]
-fn save_roles_rejects_one_row_over_the_limit() {
-    let dir = TempDir::new("yagura-roles-test", "save-row-limit");
-    let path = roles_path(&dir);
+fn prepare_save_rejects_one_row_over_the_limit() {
     let table = RolesTable {
         rows: rows_with_n_distinct_entries(MAX_ROLE_ROWS + 1),
         default_role: None,
     };
 
-    let result = save_roles(&path, &table, |_profile| true);
+    let result = prepare_save(&table, |_profile| true);
     assert!(
         result.is_err(),
         "MAX_ROLE_ROWS + 1 rows must be rejected on save, the same limit read_roles enforces: \

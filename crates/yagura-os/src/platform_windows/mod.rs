@@ -485,7 +485,8 @@ pub fn write_error_shows_peer_closed(error: &std::io::Error) -> bool {
 }
 
 /// Opens `path` read-only if it is a regular file. `GetFileType` on the opened
-/// handle refuses pipes, consoles and devices that `is_file` alone could miss.
+/// handle refuses pipes, consoles and devices that `is_file` alone could miss;
+/// the open comes first, so a named pipe is connected to once and closed at once.
 pub fn open_regular_file(path: &Path) -> std::io::Result<std::fs::File> {
     let file = std::fs::File::open(path)?;
     // SAFETY: the handle is owned by `file`, which outlives the call.

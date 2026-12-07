@@ -2,7 +2,7 @@
 //! into a [`crate::plan::Assignment`] a caller resolves a task's role name
 //! against.
 //!
-//! `read_roles` and `prepare_save` (and `save_roles`, which writes what it prepares) share the same row-shape rules (schema,
+//! `read_roles` and `prepare_save` share the same row-shape rules (schema,
 //! token shape, duplicate names, launch-option-value shape, the
 //! [`MAX_ROLE_ROWS`] limit); only `prepare_save` also checks that `profile`
 //! names a profile that actually exists, since a reader must not go down
@@ -16,7 +16,6 @@ use thiserror::Error;
 use yagura_protocol::{is_reserved_device_name, is_valid_token, validate_launch_option_value};
 
 use crate::config_file::{ConfigFileError, read_config_file};
-use crate::config_rewrite::{self, RewriteError};
 use crate::plan::Assignment;
 
 /// Maximum number of `[[role]]` rows a table may declare.
@@ -291,8 +290,10 @@ pub struct RolesSource {
 /// for a row failing shape validation, and [`RolesError::UnknownDefaultRole`]
 /// when `default_role` names no row. Any single violation rejects the whole
 /// table.
+// Shares its body with `read_roles_source`; callers reach both through `RoleFiles`.
+#[allow(clippy::disallowed_methods)]
 pub fn read_roles(path: &Path) -> Result<RolesTable, RolesError> {
-    read_source(path).map(|source| source.table)
+    read_roles_source(path).map(|source| source.table)
 }
 
 /// [`read_roles`], keeping the text the table was read from, so a save can put
@@ -302,10 +303,6 @@ pub fn read_roles(path: &Path) -> Result<RolesTable, RolesError> {
 ///
 /// The same as [`read_roles`].
 pub fn read_roles_source(path: &Path) -> Result<RolesSource, RolesError> {
-    read_source(path)
-}
-
-fn read_source(path: &Path) -> Result<RolesSource, RolesError> {
     let bytes = match read_config_file(path) {
         Ok(Some(bytes)) => bytes,
         Ok(None) => {
@@ -389,31 +386,4 @@ pub fn prepare_save(
     let content =
         toml::to_string(&raw).map_err(|err| RolesError::Io(std::io::Error::other(err)))?;
     Ok(TableWrite { content })
-}
-
-/// Validates `table` with [`prepare_save`] and, only if every row passes,
-/// writes it to `path` through [`yagura_os::replace_config_file`].
-///
-/// `path` is made absolute first; the directory containing it is then
-/// hardened as the [`yagura_os::replace_config_file`] `leaf_dir` under its
-/// parent as `base_dir`, the `<config base>/<namespace>` boundary
-/// `resolve_roles_path` composes.
-///
-/// # Errors
-///
-/// The errors of [`prepare_save`], and [`RolesError::Io`] when the replacement
-/// write fails.
-pub fn save_roles(
-    path: &Path,
-    table: &RolesTable,
-    profile_exists: impl Fn(&str) -> bool,
-) -> Result<(), RolesError> {
-    let write = prepare_save(table, profile_exists)?;
-    config_rewrite::replace_file("roles", path, write.as_str()).map_err(|err| match err {
-        RewriteError::Io(err) => RolesError::Io(err),
-        RewriteError::RewriteFailed => RolesError::Io(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "roles path has no parent directory or a non-UTF-8 file name",
-        )),
-    })
 }

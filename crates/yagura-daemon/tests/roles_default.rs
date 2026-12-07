@@ -12,7 +12,7 @@
 use std::path::{Path, PathBuf};
 
 use yagura_daemon::plan::{Assignment, AssignmentSource, resolve_assignment};
-use yagura_daemon::roles::{RoleChoice, RoleRow, RolesError, RolesTable, read_roles, save_roles};
+use yagura_daemon::roles::{RoleChoice, RoleRow, RolesError, RolesTable, prepare_save, read_roles};
 use yagura_test_support::paths::TempDir;
 
 fn roles_path(dir: &TempDir) -> PathBuf {
@@ -126,13 +126,14 @@ fn read_roles_rejects_a_default_role_that_is_not_a_token() {
 // --- save ----------------------------------------------------------------
 
 #[test]
-fn save_roles_writes_the_default_role_and_it_round_trips_through_read_roles() {
+fn prepare_save_writes_the_default_role_and_it_round_trips_through_read_roles() {
     let dir = TempDir::new("yagura-roles-default", "save-round-trip");
     let path = roles_path(&dir);
 
-    save_roles(&path, &table(Some("review")), any_profile_exists)
+    let prepared = prepare_save(&table(Some("review")), any_profile_exists)
         .expect("a default naming an existing row must save");
-    let written = std::fs::read_to_string(&path).expect("the saved file must be readable");
+    let written = prepared.as_str();
+    write(&path, written);
     assert!(
         written.contains("default_role"),
         "the saved document must carry the default_role key: {written}"
@@ -144,12 +145,14 @@ fn save_roles_writes_the_default_role_and_it_round_trips_through_read_roles() {
 }
 
 #[test]
-fn save_roles_without_a_default_role_writes_no_default_role_key() {
+fn prepare_save_without_a_default_role_writes_no_default_role_key() {
     let dir = TempDir::new("yagura-roles-default", "save-none");
     let path = roles_path(&dir);
 
-    save_roles(&path, &table(None), any_profile_exists).expect("a table without a default saves");
-    let written = std::fs::read_to_string(&path).expect("the saved file must be readable");
+    let prepared =
+        prepare_save(&table(None), any_profile_exists).expect("a table without a default saves");
+    let written = prepared.as_str();
+    write(&path, written);
     assert!(
         !written.contains("default_role"),
         "an absent default must not be written, so an older build still reads the file: {written}"
@@ -161,14 +164,9 @@ fn save_roles_without_a_default_role_writes_no_default_role_key() {
 }
 
 #[test]
-fn save_roles_rejects_an_unknown_or_malformed_default_role_and_leaves_the_file_untouched() {
-    let dir = TempDir::new("yagura-roles-default", "save-rejected");
-    let path = roles_path(&dir);
-    let original = toml_with_default("impl");
-    write(&path, &original);
-
+fn prepare_save_rejects_an_unknown_or_malformed_default_role() {
     for bad in ["docs", "not a token!"] {
-        let err = save_roles(&path, &table(Some(bad)), any_profile_exists)
+        let err = prepare_save(&table(Some(bad)), any_profile_exists)
             .expect_err("a default naming no row must be refused");
         assert!(
             matches!(err, RolesError::UnknownDefaultRole),
@@ -177,11 +175,6 @@ fn save_roles_rejects_an_unknown_or_malformed_default_role_and_leaves_the_file_u
         assert!(
             !err.to_string().contains(bad),
             "the refusal must not echo the rejected value: {err}"
-        );
-        assert_eq!(
-            std::fs::read_to_string(&path).expect("the file must still be readable"),
-            original,
-            "a refused save must not touch the file"
         );
     }
 }

@@ -71,8 +71,13 @@ pub use reap_gate::ReapGate;
 pub use tree_sweep::TreeEndRest;
 pub use wsl::{WindowSide, WslSide, host_is_wsl, is_wsl, side_mark, window_side};
 
-/// Opens `path` for reading only if it is a regular file, without blocking on
-/// or otherwise acting on a special file planted at the path.
+/// Opens `path` for reading only if it is a regular file.
+///
+/// On Unix a path that is not a regular file is refused before it is opened, so
+/// a special file planted at the path is never opened. On Windows the path is
+/// opened first and refused by `GetFileType` afterwards: a named pipe at the
+/// path is connected to once and closed at once, without being read from or
+/// blocked on.
 ///
 /// # Errors
 ///
