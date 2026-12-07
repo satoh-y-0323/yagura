@@ -12,9 +12,11 @@ import {
   daemonReconnectedEvent,
   dismissEvent,
   failureEvent,
+  roleSaveResultEvent,
   windowExitEvent,
 } from './event-log';
 import type { EventLog, GoneWindow, NewEvent } from './event-log';
+import type { RoleSaveNotice } from '../plans/roles-editor-model';
 
 // Binding the facade to the dummy locale proves the event's text and parts are
 // the card's sentence, not a copy of it.
@@ -221,6 +223,29 @@ describe('daemonReconnectedEvent', () => {
     'makes no event from %s to %s',
     (before, after) => {
       expect(daemonReconnectedEvent(before, after)).toBeNull();
+    }
+  );
+});
+
+describe('roleSaveResultEvent', () => {
+  // The tone a save's notice is told in is the tone the logged event carries.
+  it.each(['warning', 'info'] as const)(
+    'carries a %s notice as it is, as a pop-up about no window',
+    (tone) => {
+      const notice: RoleSaveNotice = {
+        tone,
+        title: dummyMessages.plans.rolePromptSavedTitle(sanitizeForDisplay('b')),
+        detail: dummyMessages.plans.rolePromptMovedAsideDetail(sanitizeForDisplay('b')),
+      };
+
+      expect(roleSaveResultEvent(notice)).toEqual({
+        key: 'role-save-result',
+        tone,
+        text: dummyMessages.plans.roleSaveNoticeSentence(notice.title, notice.detail),
+        parts: null,
+        toast: true,
+        windowId: null,
+      });
     }
   );
 });

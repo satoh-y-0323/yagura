@@ -299,8 +299,9 @@
 //! `rejected_argument` `role` before any approval is asked. `save_role_prompt`
 //! takes `seen_text`, the prompt the sender last saw (omitted when it saw
 //! none), `role_detail` carries `moved_aside` (omitted when false), and a
-//! [`RolePromptSummary`] gains `waiting` for a prompt file that has not been
-//! read yet.
+//! [`RolePromptSummary`] gains `waiting` for a prompt that sits in
+//! `roles/removed/` until a save that stopped part way is settled (the role's
+//! own place is not read).
 //! [`ProfileUnavailableKind`] gains `invalid_detection`, and the three requests
 //! that open a window from a profile (`open_window_from_profile`,
 //! `open_task_window` and `send_handoff`) refuse a profile `profile_list`

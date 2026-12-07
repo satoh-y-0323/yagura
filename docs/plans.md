@@ -522,7 +522,9 @@ it (refused if the row is gone by then).
   - **To solve a record that stays:** the daemon log names the record and each file it could not
     move. A record stays only when the record itself cannot be read (an I/O error, such as another
     program holding it), the table cannot be read, a move fails (the usual cause is a program
-    holding a prompt file open, or a folder you cannot write), or the record cannot be deleted.
+    holding a prompt file open, or a folder you cannot write), the record cannot be marked as
+    committed once the table is written (a record you cannot write to, such as a full disk), or
+    the record cannot be deleted.
     When the cause is gone, the next request that uses the role files finishes the save. To go on
     sooner, delete the record file: no file moves, and nothing is lost (a text left in
     `roles/removed/` can be moved back by hand; a row whose text is there reads as having no

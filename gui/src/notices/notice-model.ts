@@ -62,6 +62,8 @@ export interface NoticeFacts {
   daemonRecovery?: DaemonRecoveryStatus;
   /** The exit code of the window that ended, `null` when it is not known. */
   exitCode?: number | null;
+  /** The tone a save of the roles tells its result in; `info` when not given. */
+  roleSaveTone?: 'info' | 'warning';
 }
 
 /** A status change of daemon recovery, with the generation that orders it. */
@@ -275,9 +277,9 @@ const CLASSIFIERS: Record<NoticeKey, (facts: NoticeFacts) => NoticeClass> = {
   }),
   'operation-failure': () => ({ ...FAILED_ACTION_WARNING, tone: 'error' }),
   // Says where text a save left behind went, so the user does not lose work: not a row the user can switch off.
-  'role-save-result': () => ({
+  'role-save-result': (facts) => ({
     blocking: false,
-    tone: 'info',
+    tone: facts.roleSaveTone ?? 'info',
     dismissible: true,
     category: null,
   }),

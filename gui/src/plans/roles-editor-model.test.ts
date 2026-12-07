@@ -44,6 +44,7 @@ import {
   rolePromptRowMark,
   rolePromptSaveBlock,
   rolePromptUnreadableLine,
+  rolePromptWaits,
   rolePromptWrites,
   saveRoleTable,
   type RoleSavePorts,
@@ -380,6 +381,24 @@ describe('rolePromptMark: what a folded row says about its prompt', () => {
       expect(rolePromptRowMark(row, { ...unreadable, text: 'new' }, [], profiles)).toEqual({
         text: '3 B',
         tone: 'on',
+      });
+    });
+
+    // The saved table is not updated by opening a field, but get_role settles the move first:
+    // a body it read is in place, so the older table's `waiting` no longer holds.
+    it('stops saying waiting once the open field was read from a body, and keeps saying it while nothing was read', () => {
+      const waiting = saved({ state: 'waiting' });
+      const waits = (prompt: RoleDraftRow['prompt']) => ({
+        mark: rolePromptRowMark(row, prompt, waiting, profiles).text,
+        line: rolePromptWaits(row, prompt, waiting),
+      });
+
+      expect(waits(null)).toEqual({ mark: 'Waiting', line: true });
+      expect(waits(openedOn(''))).toEqual({ mark: 'Waiting', line: true });
+      expect(waits(openedOn('body'))).toEqual({ mark: '4 B', line: false });
+      expect(waits({ base: '', text: '', unreadable: 'io' })).toEqual({
+        mark: "Can't read",
+        line: true,
       });
     });
 

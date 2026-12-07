@@ -343,6 +343,10 @@ const CLASSES: Record<NoticeKey, readonly { facts: NoticeFacts; expected: Notice
       facts: {},
       expected: { blocking: false, tone: 'info', dismissible: true, category: null },
     },
+    {
+      facts: { roleSaveTone: 'warning' },
+      expected: { blocking: false, tone: 'warning', dismissible: true, category: null },
+    },
   ],
   'window-exit': [
     {

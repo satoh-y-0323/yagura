@@ -10,8 +10,10 @@ import {
   banners,
   describeExitedWindow,
   describeExitedWindowParts,
+  plans,
   type TitleParts,
 } from '../ui-messages';
+import type { RoleSaveNotice } from '../plans/roles-editor-model';
 import { classifyNotice, type NoticeText } from './notice-model';
 
 /** The kinds of event the log records. */
@@ -124,6 +126,21 @@ export function failureEvent(key: FailureEventKey, text: NoticeText): NewEvent {
     key,
     tone: classifyNotice(key, {}).tone,
     text,
+    parts: null,
+    toast: true,
+    windowId: null,
+  };
+}
+
+/**
+ * Makes the event for what a save of the roles tells the user.
+ * @param notice what the save left to tell, with the tone it is told in
+ */
+export function roleSaveResultEvent(notice: RoleSaveNotice): NewEvent {
+  return {
+    key: 'role-save-result',
+    tone: classifyNotice('role-save-result', { roleSaveTone: notice.tone }).tone,
+    text: plans.roleSaveNoticeSentence(notice.title, notice.detail),
     parts: null,
     toast: true,
     windowId: null,

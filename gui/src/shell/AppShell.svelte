@@ -55,6 +55,7 @@
     daemonReconnectedEvent,
     dismissEvent,
     failureEvent,
+    roleSaveResultEvent,
     windowExitEvent,
     type EventLog,
     type FailureEventKey,
@@ -1832,14 +1833,7 @@
       reportOperationFailure(settings.rolesSection, failure.error);
     }
     for (const notice of notices) {
-      recordEvent({
-        key: 'role-save-result',
-        tone: notice.tone,
-        text: plansText.roleSaveNoticeSentence(notice.title, notice.detail),
-        parts: null,
-        toast: true,
-        windowId: null,
-      });
+      recordEvent(roleSaveResultEvent(notice));
     }
     // The saved table is stored: each row is now saved under the name it was sent with,
     // and a prompt that was written is what its field was opened on.

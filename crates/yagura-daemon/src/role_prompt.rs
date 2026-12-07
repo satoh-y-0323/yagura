@@ -664,6 +664,28 @@ mod tests {
     }
 
     #[test]
+    fn seen_text_is_compared_as_a_saved_prompt_is_normalized() {
+        let current = "a\nb\nc";
+
+        assert!(seen_matches(Some("\u{FEFF}a\r\nb\rc"), current));
+        assert!(seen_matches(Some(current), current));
+        assert!(!seen_matches(None, current));
+        assert!(!seen_matches(Some("a\nb\nd"), current));
+        assert!(!seen_matches(Some(""), ""), "a text no prompt could hold");
+        assert!(!seen_matches(Some("a\0b"), "a\0b"), "forbidden characters");
+    }
+
+    #[test]
+    fn a_seen_text_over_the_limit_as_written_matches_nothing_even_if_it_would_fit_normalized() {
+        let seen = "a\r\n".repeat(ROLE_PROMPT_MAX_BYTES / 3 + 1);
+        let current = "a\n".repeat(ROLE_PROMPT_MAX_BYTES / 3 + 1);
+        assert!(seen.len() > ROLE_PROMPT_MAX_BYTES);
+        assert!(current.len() <= ROLE_PROMPT_MAX_BYTES);
+
+        assert!(!seen_matches(Some(&seen), &current));
+    }
+
+    #[test]
     fn a_path_is_warned_about_once_per_reason_and_again_after_it_reads() {
         use RolePromptUnreadableReason::{Io, NotUtf8};
         let mut memory = WarnMemory::default();

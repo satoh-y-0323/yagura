@@ -320,7 +320,7 @@
                     >
                   </div>
                 {/if}
-                {#if rolePromptWaits(row.value, roles)}
+                {#if rolePromptWaits(row.value, prompt, roles)}
                   <div class="roles-editor__warn" role="status">
                     <Icon name="triangle-exclamation-point" size="sm" />
                     <span

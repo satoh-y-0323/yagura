@@ -158,12 +158,25 @@ export function rolePromptWaitingLine(name: DisplayLine): UiText {
   return plans.rolePromptWaiting(name);
 }
 
-/** Whether the saved table says the prompt of `row` waits to be moved into place. */
+/**
+ * Whether the prompt of a row still waits to be moved into place: the saved
+ * table says so, and the open field (`prompt`, `null` while closed) has not
+ * read a body since. Opening a field settles the move first, so a body it read
+ * is in place and the older table's word no longer holds.
+ */
+function promptStillWaits(saved: RolePromptSummary, prompt: RoleDraftPrompt | null): boolean {
+  const readBody = prompt !== null && prompt.unreadable === null && prompt.base !== '';
+  return saved.state === 'waiting' && !readBody;
+}
+
+/** Whether the prompt of `row`, with its open field `prompt` (`null` while closed), waits to be moved into place. */
 export function rolePromptWaits(
   row: RoleDraftRow,
+  prompt: RoleDraftPrompt | null,
   saved: readonly RolePromptSavedState[]
 ): boolean {
-  return saved.some((entry) => entry.name === row.loadedName && entry.prompt.state === 'waiting');
+  const entry = saved.find((candidate) => candidate.name === row.loadedName);
+  return entry !== undefined && promptStillWaits(entry.prompt, prompt);
 }
 
 /** How opening a row's prompt field ended. */
@@ -406,7 +419,7 @@ export function rolePromptRowMark(
     state = savedState;
   } else if (prompt.unreadable !== null && prompt.text === prompt.base) {
     state = { state: 'unreadable', reason: prompt.unreadable };
-  } else if (savedState.state === 'waiting' && prompt.text === prompt.base) {
+  } else if (promptStillWaits(savedState, prompt) && prompt.text === prompt.base) {
     state = savedState;
   } else if (prompt.text === '') {
     state = { state: 'absent' };
