@@ -1466,6 +1466,10 @@ pub struct DerivedStatus {
 }
 
 /// The [`DerivedStatus::differs_in`] name of the server's registered
+/// executable: present when the registration names another bridge.
+pub const DIFFERS_IN_COMMAND: &str = "command";
+
+/// The [`DerivedStatus::differs_in`] name of the server's registered
 /// arguments.
 pub const DIFFERS_IN_ARGS: &str = "args";
 
@@ -1680,7 +1684,7 @@ fn derive_from_output(
                 None => command_matches(expected_bridge, actual, has_probe, platform),
             };
             if !command_same {
-                differs_in.push("command".to_string());
+                differs_in.push(DIFFERS_IN_COMMAND.to_string());
             }
             if let Some(args_pointer) = &status.args_pointer {
                 // A CLI may leave out an empty argument list.
@@ -1709,7 +1713,7 @@ fn derive_from_output(
                 None => return unknown(REASON_COMMAND_UNREADABLE),
             };
             if !command_matches(expected_bridge, actual, has_probe, platform) {
-                differs_in.push("command".to_string());
+                differs_in.push(DIFFERS_IN_COMMAND.to_string());
             }
             if let Some(args_line) = &status.args_line {
                 let argv = spec.render_server_argv(target, expected_bridge);

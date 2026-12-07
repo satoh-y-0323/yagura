@@ -41,7 +41,7 @@ mod hook;
 mod inbox;
 mod listing_turn;
 mod mcp_change;
-mod mcp_registration;
+pub(crate) mod mcp_registration;
 mod model;
 mod notice_queue;
 mod permit;

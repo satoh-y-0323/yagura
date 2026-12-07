@@ -16,6 +16,7 @@ pub mod holder_host;
 pub mod host_paths;
 pub mod inbox;
 pub mod input_encode;
+pub mod installer_step;
 pub mod ipc;
 pub mod json_entry;
 pub mod launch_overlay;

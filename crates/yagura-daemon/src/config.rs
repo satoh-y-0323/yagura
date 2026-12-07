@@ -795,18 +795,23 @@ pub const REPORT_EXE_NAME: &str = if cfg!(windows) {
 ///
 /// A hard link when the filesystem allows one, otherwise a copy; either is
 /// staged under a temporary name and renamed over the target, so a hook never
-/// runs a half-written file. On Unix every directory from below `report_base`
-/// down to `dir` is narrowed to owner-only, as under the state directory.
+/// runs a half-written file. A target a process runs and that differs from
+/// `exe` is moved aside to `<name>.old-<n>` first, and the `.old-<n>` copies
+/// nothing runs any more are removed. On Unix every directory from below
+/// `report_base` down to `dir` is narrowed to owner-only, as under the state
+/// directory.
 ///
 /// # Errors
 ///
 /// A description of the step that failed: `dir` could not be created (for
 /// example a file is in its place), `exe` could be neither linked nor
-/// copied, or the rename failed while the target still differs from `exe`.
+/// copied, or the target still differs from `exe` after it could be neither
+/// replaced nor moved aside.
 pub fn prepare_report_dir(report_base: &Path, dir: &Path, exe: &Path) -> Result<(), String> {
     yagura_os::secure_owned_dir(report_base, dir)?;
     std::fs::create_dir_all(dir)
         .map_err(|err| format!("failed to create {}: {err}", dir.display()))?;
+    remove_retired(dir, &[REPORT_EXE_NAME]);
     let target = dir.join(REPORT_EXE_NAME);
     let temp_prefix = format!(".{REPORT_EXE_NAME}.tmp-");
     remove_stale_temps(dir, &temp_prefix);
@@ -825,15 +830,52 @@ pub fn prepare_report_dir(report_base: &Path, dir: &Path, exe: &Path) -> Result<
     match std::fs::rename(&temp, &target) {
         Ok(()) => Ok(()),
         Err(err) => {
-            let _ = std::fs::remove_file(&temp);
             // Windows refuses to replace a file whose image is running, which is
             // the case when the target is already a link to this very executable.
             if same_content(&target, exe) {
-                Ok(())
-            } else {
-                Err(format!("failed to replace {}: {err}", target.display()))
+                let _ = std::fs::remove_file(&temp);
+                return Ok(());
             }
+            // A running image of another content can still be moved aside; what
+            // cannot be (a file held open without delete sharing) is an error.
+            let placed = move_aside_and_place(&temp, &target);
+            let _ = std::fs::remove_file(&temp);
+            placed.map_err(|_| format!("failed to replace {}: {err}", target.display()))
         }
+    }
+}
+
+/// Moves the file `target` to its `.old-<n>` name and renames `temp` to
+/// `target`; puts `target` back when the second rename fails. Only a file is
+/// moved aside: anything else at the name is no copy of the daemon.
+fn move_aside_and_place(temp: &Path, target: &Path) -> std::io::Result<()> {
+    if !std::fs::symlink_metadata(target)?.is_file() {
+        return Err(std::io::Error::other("not a file"));
+    }
+    let retired = yagura_os::retired_files::retired_path(target);
+    std::fs::rename(target, &retired)?;
+    if let Err(err) = std::fs::rename(temp, target) {
+        if let Err(back) = std::fs::rename(&retired, target) {
+            tracing::warn!(%back, path = %target.display(), "cannot put a file back under its name");
+        }
+        return Err(err);
+    }
+    Ok(())
+}
+
+/// Blocking: removes the `.old-<n>` copies of `names` in `dir` that no
+/// process runs any more.
+fn remove_retired(dir: &Path, names: &[&str]) {
+    if let Err(error) = yagura_os::retired_files::remove_unheld_retired(dir, names) {
+        tracing::warn!(%error, dir = %dir.display(), "cannot sweep the retired copies");
+    }
+}
+
+/// Blocking: removes, beside `exe`, the `.old-<n>` copies of the files the
+/// installer ships that no process runs any more.
+pub fn remove_retired_beside_executable(exe: &Path) {
+    if let Some(dir) = exe.parent() {
+        remove_retired(dir, yagura_os::install_dir::SHIPPED_FILE_NAMES);
     }
 }
 

@@ -1273,3 +1273,131 @@ fn print_answer_reads_as_a_hook_door_whose_name_is_checked_and_which_takes_no_sk
         "the answer door is a hook door, silent outside a window"
     );
 }
+
+// =============================================================================
+// --installer-step: the installer's own command and its arguments
+// =============================================================================
+
+const INSTALLER_STEPS: [&str; 7] = [
+    "mode",
+    "survey",
+    "stop-install",
+    "stop-update",
+    "stop-uninstall",
+    "copy-materials",
+    "unregister",
+];
+
+const STEP_DIR: &str = "C:/yagura/app";
+const STEP_RESULT: &str = "C:/out/result.txt";
+
+fn step_args(step: &str) -> Vec<String> {
+    args(&[
+        "--installer-step",
+        step,
+        "--install-dir",
+        STEP_DIR,
+        "--result",
+        STEP_RESULT,
+    ])
+}
+
+#[test]
+fn parse_args_reads_an_installer_step_as_a_command_of_its_own_carrying_its_paths() {
+    for step in INSTALLER_STEPS {
+        let command = parse_args(&step_args(step))
+            .unwrap_or_else(|error| panic!("--installer-step {step} must parse: {error:?}"));
+        assert!(
+            !matches!(command, CliCommand::Run { .. } | CliCommand::Shutdown),
+            "--installer-step {step} must not run the daemon or shut one down, got {command:?}"
+        );
+        let shown = format!("{command:?}");
+        for path in [STEP_DIR, STEP_RESULT] {
+            assert!(
+                shown.contains(path),
+                "--installer-step {step} must carry {path}, got {shown}"
+            );
+        }
+    }
+}
+
+#[test]
+fn parse_args_carries_the_materials_directory_and_the_three_grace_periods_of_a_step() {
+    let mut line = step_args("stop-install");
+    line.extend(args(&[
+        "--materials",
+        "C:/materials/copy",
+        "--daemon-grace-ms",
+        "5001",
+        "--holder-grace-ms",
+        "3002",
+        "--image-grace-ms",
+        "3003",
+    ]));
+    let command = parse_args(&line).expect("a step with its optional arguments must parse");
+    let shown = format!("{command:?}");
+    for carried in ["C:/materials/copy", "5001", "3002", "3003"] {
+        assert!(shown.contains(carried), "{carried} is lost in {shown}");
+    }
+}
+
+#[test]
+fn parse_args_rejects_an_installer_step_that_is_unknown_or_lacks_a_required_argument() {
+    assert!(
+        parse_args(&step_args("stop-install")).is_ok(),
+        "control: the complete form parses"
+    );
+    for (what, line) in [
+        ("an unknown step", step_args("stop-everything")),
+        (
+            "no --install-dir",
+            args(&["--installer-step", "stop-install", "--result", STEP_RESULT]),
+        ),
+        (
+            "no --result",
+            args(&[
+                "--installer-step",
+                "stop-install",
+                "--install-dir",
+                STEP_DIR,
+            ]),
+        ),
+        ("no step name", args(&["--installer-step"])),
+        (
+            "no --install-dir value",
+            args(&[
+                "--installer-step",
+                "stop-install",
+                "--result",
+                STEP_RESULT,
+                "--install-dir",
+            ]),
+        ),
+    ] {
+        assert!(
+            parse_args(&line).is_err(),
+            "{what} must be refused: {line:?}"
+        );
+    }
+}
+
+#[test]
+fn parse_args_keeps_an_installer_step_apart_from_the_other_client_commands() {
+    assert!(
+        parse_args(&step_args("survey")).is_ok(),
+        "control: the step alone parses"
+    );
+    for other in [
+        &["--shutdown"][..],
+        &["--emit-status", "running"],
+        &["--deliver-context"],
+    ] {
+        let mut line = step_args("survey");
+        line.extend(args(other));
+        assert_eq!(
+            parse_args(&line),
+            Err(CliError::ConflictingCommands),
+            "--installer-step beside {other:?}"
+        );
+    }
+}

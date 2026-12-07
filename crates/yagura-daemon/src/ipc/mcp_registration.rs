@@ -1883,6 +1883,80 @@ fn unconfirmed_toml_set(
         .then(|| REASON_TOML_SET_UNCONFIRMED.to_string())
 }
 
+/// What [`remove_rows_registering`] did.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct RowsRemoved {
+    /// Rows whose registration was removed.
+    pub(crate) removed: usize,
+    /// Rows registered for the bridge whose removal failed.
+    pub(crate) failed: usize,
+}
+
+/// Removes the registration of every row `config`'s profiles describe whose CLI
+/// has this instance registered with `bridge`. A row not registered with it, or
+/// whose state cannot be read, is left alone.
+///
+/// This is the installer's way to remove registrations once the install folder
+/// is gone, so it never goes through a connection's approval: the registrations
+/// it removes name an executable that no longer exists. It reads each row's
+/// registration only, never the entries the row owns, so no read rewrites a
+/// settings file.
+pub(crate) async fn remove_rows_registering(config: &DaemonConfig, bridge: &str) -> RowsRemoved {
+    let permits = Semaphore::new(1);
+    let (_roles, profile_listing) = load_role_and_profile_state_blocking(config, &permits).await;
+    let sources = {
+        let config = config.clone();
+        let bridge = bridge.to_string();
+        tokio::task::spawn_blocking(move || build_rows(&config, profile_listing, Some(&bridge)).1)
+            .await
+            .unwrap_or_default()
+    };
+    let mut done = RowsRemoved::default();
+    for source in sources {
+        if !registers_bridge(config, &source, bridge).await {
+            continue;
+        }
+        match run_operation(config, &source, McpRegistrationAction::Remove)
+            .await
+            .1
+        {
+            None => done.removed += 1,
+            Some(reason) => {
+                tracing::warn!(profile = %source.profile, reason, "cannot remove a registration");
+                done.failed += 1;
+            }
+        }
+    }
+    done
+}
+
+/// Whether `source`'s CLI reports this instance registered with `bridge` (or with
+/// it and another value differing), as
+/// the row's own environment sees the path.
+async fn registers_bridge(config: &DaemonConfig, source: &RowSource, bridge: &str) -> bool {
+    let observed_bridge = match resolve_probe(config, source, bridge).await {
+        ProbeOutcome::NoProbe => bridge.to_string(),
+        ProbeOutcome::Bridge(converted) => converted,
+        _ => return false,
+    };
+    match read_status_observation(config, source).await {
+        Ok(observation) => {
+            let derived = derive(source, &observation, &observed_bridge);
+            match derived.state {
+                mcp_registration::RegistrationState::Registered => true,
+                // A registration that names this bridge but holds another value
+                // (an old timeout) still calls the removed executable.
+                mcp_registration::RegistrationState::Differs => !derived
+                    .differs_in
+                    .iter()
+                    .any(|part| part == mcp_registration::DIFFERS_IN_COMMAND),
+                _ => false,
+            }
+        }
+        Err(_) => false,
+    }
+}
+
 /// Runs one operation against `source`:
 /// - Register: the claim check -> `[probe]` (when the row has one) -> `add`
 ///   (when the CLI has commands) -> `[daemon probe]` (when an edit names the

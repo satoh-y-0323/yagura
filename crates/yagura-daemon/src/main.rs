@@ -33,8 +33,8 @@ use yagura_daemon::child_env::{
 };
 use yagura_daemon::cli::{self, CliCommand, HOOK_STDIN_DRAIN_GRACE};
 use yagura_daemon::config::{
-    StartupParts, log_dir, prepare_report_dir, registration_cwd, report_dir,
-    resolve_default_window_cwd, resolve_input_echo_window_ms, resolve_max_windows,
+    StartupParts, log_dir, prepare_report_dir, registration_cwd, remove_retired_beside_executable,
+    report_dir, resolve_default_window_cwd, resolve_input_echo_window_ms, resolve_max_windows,
     resolve_resize_redraw_window_ms, resolve_status_token_override,
 };
 use yagura_daemon::control::{self, ApprovalPolicy};
@@ -109,6 +109,10 @@ fn main() -> Result<ExitCode> {
     // Answers what the window's open left, so it answers while no daemon runs.
     if let CliCommand::PrintAnswer { name } = &command {
         return Ok(print_answer(&args, name));
+    }
+    // Resolves no instance and creates none: a step names the folder it works on.
+    if let CliCommand::InstallerStep(step) = command {
+        return Ok(yagura_daemon::installer_step::run(&step));
     }
 
     // Before any thread or child exists: a daemon holds a few descriptors for
@@ -228,6 +232,9 @@ async fn async_main(
         }
         CliCommand::PrintAnswer { .. } => {
             anyhow::bail!("--print-answer is not run as one of the daemon's commands")
+        }
+        CliCommand::InstallerStep(_) => {
+            anyhow::bail!("--installer-step is not run as one of the daemon's commands")
         }
         // `--detection` / `--detection-dir` / `--playbook` /
         // `--profiles-dir` / `--approver-exe` / `--roles`
@@ -784,6 +791,10 @@ fn resolve_mcp_bridge(platform: yagura_os::program::Platform) -> Option<PathBuf>
 /// [`prepare_report_dir`]). `None`, with one warning, when it cannot be
 /// prepared: windows then open with their `PATH` unchanged.
 fn resolve_report_dir(namespace: &yagura_os::InstanceNamespace) -> Option<PathBuf> {
+    // The start waits for this, so the sweeps are over before the first request.
+    if let Ok(exe) = std::env::current_exe() {
+        remove_retired_beside_executable(&exe);
+    }
     let prepared = yagura_os::default_report_base_dir()
         .ok_or_else(|| "failed to resolve the report directory's base".to_string())
         .and_then(|base| {

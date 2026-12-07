@@ -15,9 +15,12 @@ use crate::common;
 
 use std::path::{Path, PathBuf};
 
+use common::bins::install_window_runtime;
 use common::real_daemon::{RunningDaemon, Sandbox, daemon_base_dirs, daemon_bin};
 use yagura_daemon::config::{REPORT_EXE_NAME, prepare_report_dir};
+use yagura_os::install_dir::SHIPPED_FILE_NAMES;
 use yagura_test_support::paths::TempDir;
+use yagura_test_support::process::install_exe;
 
 // --- fixtures --------------------------------------------------------------
 
@@ -243,8 +246,9 @@ fn a_report_executable_that_cannot_be_replaced_and_is_not_the_daemon_is_an_error
     assert!(prepare_report_dir(&state, &dir, &exe).is_err());
 }
 
-// A running image refuses a rename over it; holding the file open without delete
-// sharing reproduces that refusal.
+// A file held open without delete sharing refuses a rename over it and a move aside
+// alike, so it stands for a file that can be neither replaced nor retired. A running
+// image is different: it can be moved aside (see `running_image`).
 #[cfg(windows)]
 mod in_use {
     use std::os::windows::fs::OpenOptionsExt;
@@ -286,6 +290,171 @@ mod in_use {
 
         assert!(prepare_report_dir(&state, &dir, &exe).is_err());
     }
+}
+
+// =============================================================================
+// A copy moved aside because a process ran it, and one nothing runs, are swept
+// =============================================================================
+
+/// The names in `dir`, sorted.
+fn names_in(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn retired_copies_nothing_runs_are_removed_when_the_report_folder_is_prepared() {
+    let (_tree, state, dir, exe) = report_fixture("retired-swept");
+    let target = dir.join(REPORT_EXE_NAME);
+    std::fs::write(&target, b"an older daemon").unwrap();
+    for number in 1..=2 {
+        std::fs::write(
+            dir.join(format!("{REPORT_EXE_NAME}.old-{number}")),
+            b"moved aside by an earlier version",
+        )
+        .unwrap();
+    }
+
+    prepare_report_dir(&state, &dir, &exe).unwrap();
+
+    assert_eq!(names_in(&dir), vec![REPORT_EXE_NAME.to_string()]);
+    assert_eq!(
+        std::fs::read(&target).unwrap(),
+        std::fs::read(&exe).unwrap()
+    );
+}
+
+// A process runs the file at the report folder's name. On Windows that file cannot be
+// written over but can be moved aside; on Unix it can simply be replaced.
+mod running_image {
+    use std::path::Path;
+    use std::process::{Child, Command, Stdio};
+
+    use yagura_daemon::config::{REPORT_EXE_NAME, prepare_report_dir};
+    use yagura_test_support::process::install_exe;
+
+    use super::common::bins::echo_child_path;
+    use super::{names_in, report_fixture};
+
+    /// A process whose image is `path`, kept alive by the stdin it holds open; ended
+    /// when dropped.
+    struct Running(Child);
+
+    impl Running {
+        fn start(path: &Path) -> Self {
+            // The test is the child's owner and ends it itself; no daemon is involved.
+            #[allow(clippy::disallowed_methods)]
+            let child = Command::new(path)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap();
+            Self(child)
+        }
+    }
+
+    impl Drop for Running {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_running_report_executable_is_moved_aside_for_the_new_one_and_swept_once_it_ends() {
+        let (_tree, state, dir, exe) = report_fixture("running-image");
+        let target = dir.join(REPORT_EXE_NAME);
+        install_exe(&echo_child_path(), &target);
+        let image = std::fs::read(&target).unwrap();
+        let running = Running::start(&target);
+
+        assert_eq!(prepare_report_dir(&state, &dir, &exe), Ok(()));
+
+        let retired = format!("{REPORT_EXE_NAME}.old-1");
+        assert_eq!(
+            std::fs::read(&target).unwrap(),
+            std::fs::read(&exe).unwrap(),
+            "the new executable must stand at the report folder's name"
+        );
+        assert_eq!(
+            names_in(&dir),
+            vec![REPORT_EXE_NAME.to_string(), retired.clone()]
+        );
+        assert_eq!(
+            std::fs::read(dir.join(&retired)).unwrap(),
+            image,
+            "the file moved aside is the image the process runs"
+        );
+
+        drop(running);
+        assert_eq!(prepare_report_dir(&state, &dir, &exe), Ok(()));
+        assert_eq!(
+            names_in(&dir),
+            vec![REPORT_EXE_NAME.to_string()],
+            "once nothing runs the retired copy, preparing the folder removes it"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_running_report_executable_is_replaced_in_place_and_nothing_is_moved_aside() {
+        let (_tree, state, dir, exe) = report_fixture("running-image");
+        let target = dir.join(REPORT_EXE_NAME);
+        install_exe(&echo_child_path(), &target);
+        let _running = Running::start(&target);
+
+        assert_eq!(prepare_report_dir(&state, &dir, &exe), Ok(()));
+
+        assert_eq!(names_in(&dir), vec![REPORT_EXE_NAME.to_string()]);
+        assert_eq!(
+            std::fs::read(&target).unwrap(),
+            std::fs::read(&exe).unwrap()
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_start_removes_the_retired_copies_beside_its_executable_and_in_the_report_folder() {
+    let sandbox = Sandbox::new("start-sweeps-retired");
+    sandbox.write_path_probe_profile("probe", "");
+    let install = sandbox.tree.make_dir("install");
+    install_window_runtime(&install);
+    let bin = install.join(EXE_NAME);
+    install_exe(&daemon_bin(), &bin);
+    let swept: Vec<PathBuf> = SHIPPED_FILE_NAMES
+        .iter()
+        .map(|name| install.join(format!("{name}.old-1")))
+        .chain([sandbox
+            .report_dir()
+            .join(format!("{REPORT_EXE_NAME}.old-1"))])
+        .collect();
+    let kept = install.join("notes.txt.old-1");
+    std::fs::create_dir_all(sandbox.report_dir()).unwrap();
+    for path in swept.iter().chain([&kept]) {
+        std::fs::write(path, b"moved aside by an earlier version").unwrap();
+    }
+    let mut daemon = sandbox.start_bin(&bin).await;
+
+    // A window has opened, so the start is over.
+    daemon.probed_path(&sandbox, "probe").await;
+
+    for path in &swept {
+        assert!(
+            !path.exists(),
+            "a start must remove the retired copy nothing runs: {}",
+            path.display()
+        );
+    }
+    assert!(
+        kept.exists(),
+        "only the shipped names' retired copies are swept"
+    );
 }
 
 // =============================================================================

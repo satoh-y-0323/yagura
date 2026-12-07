@@ -70,6 +70,7 @@ mod inbox;
 mod input_bounds_wire;
 mod input_echo_wiring;
 mod input_encode_table;
+mod installer_steps;
 mod instance_resolution;
 mod instruction_notice_ledger;
 mod ipc_approval_live;

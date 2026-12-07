@@ -13,8 +13,9 @@
 //! `--playbook` / `--profiles-dir` / `--approver-exe` / `--roles`
 //! configure the daemon itself and are ignored on the client-side paths -- `--emit-status`,
 //! `--deliver-context`, `--deliver-take`, `--deliver-wait`, `--report-session`,
-//! `--hook`, `--print-answer` and `--shutdown` -- none of which starts a detection engine or an approval gate,
-//! just as `--source` qualifies `--emit-status` only.
+//! `--hook`, `--print-answer`, `--shutdown` and `--installer-step` -- none of which starts a detection engine or an approval gate,
+//! just as `--source` qualifies `--emit-status` only. `--install-dir`, `--result`,
+//! `--materials` and the three `--*-grace-ms` flags qualify `--installer-step` only.
 
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -124,6 +125,75 @@ pub enum CliCommand {
         /// The hook event the answer is for.
         name: String,
     },
+    /// Run one step the installer asks of the app before or after it writes
+    /// into its install folder (`--installer-step`).
+    InstallerStep(InstallerStep),
+}
+
+/// What an installer step does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InstallerStepKind {
+    /// Answer whether the uninstaller runs as part of an update (`mode`).
+    Mode,
+    /// Count what runs from the install folder without stopping any of it
+    /// (`survey`).
+    Survey,
+    /// Stop and move aside what stands in the way of the files (`stop-*`).
+    Stop(StopMode),
+    /// Copy what unregistering needs out of the app's data (`copy-materials`).
+    CopyMaterials,
+    /// Take the registrations that point into the removed install folder out
+    /// of the CLIs (`unregister`).
+    Unregister,
+}
+
+/// What the stop steps make room for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StopMode {
+    /// A first install, or one over a copy that was not uninstalled first.
+    Install,
+    /// The uninstall that precedes an update.
+    Update,
+    /// The app is being removed.
+    Uninstall,
+}
+
+impl InstallerStepKind {
+    fn from_name(name: &str) -> Option<Self> {
+        Some(match name {
+            "mode" => Self::Mode,
+            "survey" => Self::Survey,
+            "stop-install" => Self::Stop(StopMode::Install),
+            "stop-update" => Self::Stop(StopMode::Update),
+            "stop-uninstall" => Self::Stop(StopMode::Uninstall),
+            "copy-materials" => Self::CopyMaterials,
+            "unregister" => Self::Unregister,
+            _ => return None,
+        })
+    }
+}
+
+/// One `--installer-step` command line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstallerStep {
+    /// What the step does.
+    pub kind: InstallerStepKind,
+    /// The folder the installer writes into (`--install-dir`).
+    pub install_dir: PathBuf,
+    /// The file the step writes what it found to (`--result`).
+    pub result_file: PathBuf,
+    /// The folder `copy-materials` writes to and `unregister` reads from
+    /// (`--materials`).
+    pub materials: Option<PathBuf>,
+    /// How long a daemon may take to end after being asked to, in
+    /// milliseconds (`--daemon-grace-ms`).
+    pub daemon_grace_ms: Option<u64>,
+    /// How long the processes of the windows may take to end
+    /// (`--holder-grace-ms`).
+    pub holder_grace_ms: Option<u64>,
+    /// How long the other processes running a file of the folder may take to
+    /// end (`--image-grace-ms`).
+    pub image_grace_ms: Option<u64>,
 }
 
 impl CliCommand {
@@ -144,7 +214,8 @@ impl CliCommand {
             | Self::Shutdown
             | Self::Hook { .. }
             | Self::LaunchOverlay
-            | Self::PrintAnswer { .. } => None,
+            | Self::PrintAnswer { .. }
+            | Self::InstallerStep(_) => None,
         }
     }
 
@@ -162,7 +233,8 @@ impl CliCommand {
             | Self::Shutdown
             | Self::Hook { .. }
             | Self::LaunchOverlay
-            | Self::PrintAnswer { .. } => None,
+            | Self::PrintAnswer { .. }
+            | Self::InstallerStep(_) => None,
         }
     }
 }
@@ -228,6 +300,9 @@ fn door_time_left(hook_timeout_sec: Option<u64>, elapsed: Duration) -> Option<Du
     hook_timeout_sec.map(|seconds| Duration::from_secs(seconds).saturating_sub(elapsed))
 }
 
+/// The flag of the installer's step command ([`CliCommand::InstallerStep`]).
+pub const INSTALLER_STEP_FLAG: &str = "--installer-step";
+
 /// The flag of the overlay door ([`CliCommand::LaunchOverlay`]).
 pub const LAUNCH_OVERLAY_FLAG: &str = "--launch-overlay";
 
@@ -288,7 +363,7 @@ pub enum CliError {
     /// Two mutually exclusive commands were requested at once.
     #[error(
         "only one of --shutdown, --emit-status, --deliver-context, --deliver-take, \
-         --deliver-wait, --report-session, --hook and --print-answer may be given"
+         --deliver-wait, --report-session, --hook, --print-answer and --installer-step may be given"
     )]
     ConflictingCommands,
 }
@@ -350,6 +425,12 @@ pub fn parse_args(args: &[String]) -> Result<CliCommand, CliError> {
     let mut profiles_dir_arg: Option<PathBuf> = None;
     let mut approver_exe_arg: Option<PathBuf> = None;
     let mut roles_arg: Option<PathBuf> = None;
+    let mut installer_step: Option<InstallerStepKind> = None;
+    let mut install_dir_arg: Option<PathBuf> = None;
+    let mut result_arg: Option<PathBuf> = None;
+    let mut materials_arg: Option<PathBuf> = None;
+    // `--daemon-grace-ms`, `--holder-grace-ms`, `--image-grace-ms`, in this order.
+    let mut grace_args: [Option<u64>; 3] = [None; 3];
 
     let mut remaining = args.iter();
     while let Some(arg) = remaining.next() {
@@ -464,15 +545,68 @@ pub fn parse_args(args: &[String]) -> Result<CliCommand, CliError> {
                 approver_exe_arg = Some(next_path(&mut remaining, "--approver-exe")?);
             }
             "--roles" => roles_arg = Some(next_path(&mut remaining, "--roles")?),
+            INSTALLER_STEP_FLAG => {
+                let name = next_value(&mut remaining, INSTALLER_STEP_FLAG)?;
+                if installer_step.is_some() {
+                    return Err(CliError::RepeatedArgument(INSTALLER_STEP_FLAG.to_string()));
+                }
+                installer_step = Some(
+                    InstallerStepKind::from_name(name)
+                        .ok_or_else(|| invalid(INSTALLER_STEP_FLAG, name))?,
+                );
+            }
+            "--install-dir" => install_dir_arg = Some(next_path(&mut remaining, "--install-dir")?),
+            "--result" => result_arg = Some(next_path(&mut remaining, "--result")?),
+            "--materials" => materials_arg = Some(next_path(&mut remaining, "--materials")?),
+            flag @ ("--daemon-grace-ms" | "--holder-grace-ms" | "--image-grace-ms") => {
+                let value = next_value(&mut remaining, flag)?;
+                let milliseconds = value.parse::<u64>().map_err(|_| invalid(flag, value))?;
+                let slot = match flag {
+                    "--daemon-grace-ms" => 0,
+                    "--holder-grace-ms" => 1,
+                    _ => 2,
+                };
+                grace_args[slot] = Some(milliseconds);
+            }
             other => return Err(CliError::UnknownArgument(other.to_string())),
         }
     }
 
     let requested = usize::from(shutdown)
         + usize::from(emit_status.is_some())
-        + usize::from(hook_door.is_some());
+        + usize::from(hook_door.is_some())
+        + usize::from(installer_step.is_some());
     if requested > 1 {
         return Err(CliError::ConflictingCommands);
+    }
+    if let Some(kind) = installer_step {
+        let missing = |flag: &str| CliError::MissingValue {
+            flag: flag.to_string(),
+        };
+        let [daemon_grace_ms, holder_grace_ms, image_grace_ms] = grace_args;
+        return Ok(CliCommand::InstallerStep(InstallerStep {
+            kind,
+            install_dir: install_dir_arg.ok_or_else(|| missing("--install-dir"))?,
+            result_file: result_arg.ok_or_else(|| missing("--result"))?,
+            materials: materials_arg,
+            daemon_grace_ms,
+            holder_grace_ms,
+            image_grace_ms,
+        }));
+    }
+    // These flags qualify a step and mean nothing beside any other command.
+    if let Some(flag) = [
+        ("--install-dir", install_dir_arg.is_some()),
+        ("--result", result_arg.is_some()),
+        ("--materials", materials_arg.is_some()),
+        ("--daemon-grace-ms", grace_args[0].is_some()),
+        ("--holder-grace-ms", grace_args[1].is_some()),
+        ("--image-grace-ms", grace_args[2].is_some()),
+    ]
+    .into_iter()
+    .find_map(|(flag, given)| given.then_some(flag))
+    {
+        return Err(CliError::UnknownArgument(flag.to_string()));
     }
     if let Some(door) = hook_door {
         // The pointers of a `--hook` door come from its profile alone; the
