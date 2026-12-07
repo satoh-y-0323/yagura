@@ -403,8 +403,8 @@ export interface RolePromptRowMark {
 /**
  * What a row's prompt mark says, from the state of its field when it is open
  * and else from the saved table's state for the name the row was saved under.
- * An unreadable file stays unreadable, and a prompt that waits stays waiting,
- * until something is written over it.
+ * An unreadable file stays unreadable until something is written over it; a
+ * prompt that waits stays waiting until its open field has read the text.
  */
 export function rolePromptRowMark(
   row: RoleDraftRow,
