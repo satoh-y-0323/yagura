@@ -321,16 +321,17 @@ instance's registration is left (see
 hook trust stays, since the other instance's windows need it to run their hooks. For Muse Code it
 takes out the instance's server entry, and the entries every instance shares -- `managed_hooks_path`
 and `managed_hooks_env_vars` in `settings.json`, and the hooks in `yagura-managed-hooks.json` --
-only when no other server entry named `yagura` or `yagura-<instance>` is left in `settings.json`; the
-entry's command is not looked at. Remove goes by those names alone, so a registration whose owner is
+only when no other server entry named `yagura` or `yagura-<instance>` is left in `settings.json`
+and `managed_hooks_path` still holds yagura's own value, so a path of your own is never taken out;
+the entry's command is not looked at. Remove goes by those names alone, so a registration whose owner is
 gone (an instance that was deleted without its Remove) keeps the shared entries too; take it out with
 the CLI's own remove (for example `codex mcp remove <name>`) and the next Remove takes them out.
 While they stay, the step names the registrations that kept them, or says why it could not tell:
 `left the shared entries under [hooks.state] in <file>, since other instances' registrations remain:
-<names>` (Muse Code: `left the shared entries <keys> in <file>, ...`), `... since its claim in <file>
+<names>` (Muse Code: `left the shared entries <label> in <file>, ...`), `... since its claim in <file>
 holds another value`, or `... since whether another instance still uses them could not be checked`.
-When Remove cannot read the file that tells it, it keeps them. Neither Muse Code file is deleted: `yagura-managed-hooks.json` holds hooks that
-name no instance, so it belongs to every instance, and after the last instance's Remove it stays as
+When Remove cannot read the file that tells it, it keeps them. Neither Muse Code file is deleted:
+`yagura-managed-hooks.json` holds hooks that name no instance, so it belongs to every instance, and after the last instance's Remove it stays as
 `{}` (and `settings.json` keeps your other settings, and any object the removal emptied, such as
 `mcpServers`, as `{}`). Once the last instance is removed, `settings.json` no longer points at it,
 and you may delete it yourself.

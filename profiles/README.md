@@ -2172,7 +2172,7 @@ hooks only once something is written into its own files (see
   out; the state read does not look at them, so one left behind does not make
   the row differ. The tables of the current sets are shared by every instance
   of the CLI: Remove takes them out by the rule of
-  [Shared entries and the claim](#shared-entries-and-the-claim). A key must
+  [Shared entries and the claim](#mcp-registration). A key must
   not be empty.
 - `json_entry` writes entries of a JSON object, one element per file: `file`
   is home-relative and `entries` names each entry. `file` may carry
@@ -2267,8 +2267,9 @@ claim.
   looked at. For a `json_entry` the claim must also hold this registration's
   value. A file that cannot be read, or a place that is not what it should be,
   keeps them. The step then says why, naming the registrations that remain:
-  `left the shared entries <keys> in <file>, since other instances'
-  registrations remain: <names>` (for a `toml_set`, `left the shared entries
+  `left the shared entries <label> in <file>, since other instances'
+  registrations remain: <names>` (`<label>` names the entries by their
+  pointers, such as `/hooks`; for a `toml_set`, `left the shared entries
   under [<under>] in <file>, ...`), `... since its claim in <claim file> holds
   another value`, or `... since whether another instance still uses them could
   not be checked`. A registration whose owner is gone keeps them as well, by its
@@ -2475,7 +2476,7 @@ their `[mcp_registration.toml_set]` writes them back once, right after `add`. Up
 checks the claim, then runs the steps of Remove and then those of Register.
 Remove runs `remove` (when the CLI has commands), then takes out the owned
 entries (`toml_set.entries`, `json_entry`) -- the shared ones by the rule of
-[Shared entries and the claim](#shared-entries-and-the-claim) -- and always the
+[Shared entries and the claim](#mcp-registration) -- and always the
 `retired` tables; it leaves `toml_set.values` alone.
 
 ## WSL profiles
