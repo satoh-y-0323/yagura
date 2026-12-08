@@ -53,9 +53,9 @@ pub const OPEN_CONSOLE_EXE_NAME: &str = crate::bundled_conpty_pins::OPEN_CONSOLE
 pub const CONPTY_DLL_NAME: &str = crate::bundled_conpty_pins::CONPTY_DLL_NAME;
 
 /// The files the installer writes into the install directory: the app's own
-/// binary, each sidecar and each bundled resource. This is the one place a
-/// shipped name's table row is written, and each carries whether it is shared, so a name
-/// cannot be added without choosing.
+/// binary, each sidecar and each bundled resource. Every row says whether the
+/// name is shared with other software, so a name cannot be added without
+/// choosing.
 pub const SHIPPED_FILES: &[ShippedFile] = &[
     ShippedFile {
         name: GUI_EXE_NAME,
