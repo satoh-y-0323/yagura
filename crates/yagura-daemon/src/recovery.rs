@@ -11,8 +11,8 @@
 //! removed. A `lost` row an earlier start offered is removed before the step
 //! judges, once its holder's record is gone ([`expire_offered_candidates`]);
 //! a record a `lost` row still has is cleared by the step without signalling
-//! or waiting for anything ([`clear_lost_record`]). What the start
-//! sweeps away afterwards is decided by the [`Remaining`] windows this step
+//! or waiting for anything ([`clear_lost_record`]). What the start sweeps away
+//! afterwards is decided by the [`Remaining`] windows this step
 //! returns. Once the daemon accepts
 //! connections, each window's own link lets itself into its holder; no window
 //! waits for another, and nothing waits for them all.
@@ -76,8 +76,9 @@ impl OwnedHolderFiles {
 }
 
 /// What follows the known end of a window's holder, the same for the three
-/// ways it is known to have ended (closed, killed here, or found gone): on Unix, on a thread of its
-/// own, the holder's endpoint lock is taken once every process holding it
+/// ways it is known to have ended (closed, killed here, or found gone): on
+/// Unix, on a thread of its own, the holder's endpoint lock is taken once
+/// every process holding it
 /// (the holder and its watcher) has let it go; under that lock a record still
 /// there has the child's tree ended from outside it, without waiting for any
 /// of it, and the holder's files are removed. `keep` is held until then.
@@ -153,30 +154,14 @@ pub(crate) fn clear_lost_record(files: &HolderFiles<'_>) {
 
 #[cfg(unix)]
 fn clear_lost_record_under_lock(files: &HolderFiles<'_>) {
-    use std::os::unix::fs::FileTypeExt as _;
-
     use yagura_os::OsError;
-    use yagura_os::platform_unix::{
-        endpoint_lock_path, lock_endpoint, remove_endpoint_files_under_lock,
-    };
+    use yagura_os::platform_unix::lock_endpoint;
 
     let window_id = files.window_id;
-    let Ok(record_path) = holder_record_path(files.holders_dir, window_id) else {
+    let Some(paths) = HolderPaths::with_files_left(files) else {
         return;
     };
-    let Some(endpoint) = derived_endpoint(files) else {
-        return;
-    };
-    let socket = Path::new(&endpoint);
-    let lock_path = endpoint_lock_path(socket);
-    // Taking the lock creates its file, so nothing is locked when nothing is left.
-    let left = [record_path.as_path(), socket, lock_path.as_path()]
-        .iter()
-        .any(|path| std::fs::symlink_metadata(path).is_ok());
-    if !left {
-        return;
-    }
-    let lock = match lock_endpoint(socket) {
+    let lock = match lock_endpoint(paths.socket()) {
         Ok(lock) => lock,
         Err(OsError::EndpointHeld(_)) => {
             tracing::info!(
@@ -190,21 +175,13 @@ fn clear_lost_record_under_lock(files: &HolderFiles<'_>) {
             return;
         }
     };
-    if !record_is_removable(window_id, &record_path) {
+    if !record_is_removable(window_id, &paths.record_path) {
         return;
     }
-    match read_holder_record(files.holders_dir, window_id, yagura_os::open_regular_file) {
-        Ok(record) if record.window_id != window_id || record.endpoint != endpoint => {
-            tracing::warn!(
-                window_id,
-                "a window holder's record names another window or endpoint; its files are left in \
-                 place"
-            );
-            return;
-        }
+    match read_record_naming(files, &paths.endpoint) {
         Ok(_) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => {
+        Err(RecordProblem::Foreign) => return,
+        Err(RecordProblem::Unreadable(error)) => {
             tracing::warn!(
                 window_id,
                 %error,
@@ -213,15 +190,100 @@ fn clear_lost_record_under_lock(files: &HolderFiles<'_>) {
             return;
         }
     }
-    if std::fs::symlink_metadata(socket).is_ok_and(|meta| !meta.file_type().is_socket()) {
+    remove_files_under_lock(window_id, &paths, lock);
+}
+
+/// The files a holder leaves: its record, and the endpoint's socket and lock
+/// file. Derived from the holders directory and the window id, never read from
+/// the record.
+#[cfg(unix)]
+struct HolderPaths {
+    record_path: PathBuf,
+    endpoint: String,
+    lock_path: PathBuf,
+}
+
+#[cfg(unix)]
+impl HolderPaths {
+    /// The paths of `files`' holder, when any of the three is still there:
+    /// taking the lock creates its file, so nothing is locked when nothing is left.
+    fn with_files_left(files: &HolderFiles<'_>) -> Option<Self> {
+        let record_path = holder_record_path(files.holders_dir, files.window_id).ok()?;
+        let endpoint = derived_endpoint(files)?;
+        let lock_path = yagura_os::platform_unix::endpoint_lock_path(Path::new(&endpoint));
+        let paths = Self {
+            record_path,
+            endpoint,
+            lock_path,
+        };
+        [
+            paths.record_path.as_path(),
+            paths.socket(),
+            paths.lock_path.as_path(),
+        ]
+        .iter()
+        .any(|path| std::fs::symlink_metadata(path).is_ok())
+        .then_some(paths)
+    }
+
+    fn socket(&self) -> &Path {
+        Path::new(&self.endpoint)
+    }
+}
+
+/// Why a holder's record is not one to act on.
+#[cfg(unix)]
+enum RecordProblem {
+    /// It names another window or endpoint (already logged).
+    Foreign,
+    Unreadable(std::io::Error),
+}
+
+/// The record `files`' holder left, when there is one and it names this window
+/// and `endpoint`; `Ok(None)` when it is gone.
+#[cfg(unix)]
+fn read_record_naming(
+    files: &HolderFiles<'_>,
+    endpoint: &str,
+) -> Result<Option<HolderRecord>, RecordProblem> {
+    let window_id = files.window_id;
+    match read_holder_record(files.holders_dir, window_id, yagura_os::open_regular_file) {
+        Ok(record) if record.window_id != window_id || record.endpoint != endpoint => {
+            tracing::warn!(
+                window_id,
+                "a window holder's record names another window or endpoint; its files are left in                  place"
+            );
+            Err(RecordProblem::Foreign)
+        }
+        Ok(record) => Ok(Some(record)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(RecordProblem::Unreadable(error)),
+    }
+}
+
+/// Removes the holder's files while `lock` is held, unless its endpoint is
+/// something other than a socket.
+#[cfg(unix)]
+fn remove_files_under_lock(
+    window_id: &str,
+    paths: &HolderPaths,
+    lock: yagura_os::platform_unix::EndpointLock,
+) {
+    use std::os::unix::fs::FileTypeExt as _;
+
+    if std::fs::symlink_metadata(paths.socket()).is_ok_and(|meta| !meta.file_type().is_socket()) {
         tracing::warn!(
             window_id,
             "a window holder's endpoint is not a socket; its files are left in place"
         );
         return;
     }
-    if let Err(error) = remove_endpoint_files_under_lock(&record_path, socket, &lock_path) {
-        tracing::warn!(window_id, %error, "cannot remove a lost window's holder files");
+    if let Err(error) = yagura_os::platform_unix::remove_endpoint_files_under_lock(
+        &paths.record_path,
+        paths.socket(),
+        &paths.lock_path,
+    ) {
+        tracing::warn!(window_id, %error, "cannot remove a window holder's files");
     }
     drop(lock);
 }
@@ -248,28 +310,13 @@ fn record_is_removable(window_id: &str, record_path: &Path) -> bool {
 /// Blocking, without a bound: see [`finish_after_holder`].
 #[cfg(unix)]
 fn finish_under_lock(files: &HolderFiles<'_>) {
-    use std::os::unix::fs::FileTypeExt as _;
-
-    use yagura_os::platform_unix::{
-        endpoint_lock_path, lock_endpoint_blocking, remove_endpoint_files_under_lock,
-    };
+    use yagura_os::platform_unix::lock_endpoint_blocking;
 
     let window_id = files.window_id;
-    let Ok(record_path) = holder_record_path(files.holders_dir, window_id) else {
+    let Some(paths) = HolderPaths::with_files_left(files) else {
         return;
     };
-    let Some(endpoint) = derived_endpoint(files) else {
-        return;
-    };
-    let socket = Path::new(&endpoint);
-    let lock_path = endpoint_lock_path(socket);
-    let left = [record_path.as_path(), socket, lock_path.as_path()]
-        .iter()
-        .any(|path| std::fs::symlink_metadata(path).is_ok());
-    if !left {
-        return;
-    }
-    let lock = match lock_endpoint_blocking(socket) {
+    let lock = match lock_endpoint_blocking(paths.socket()) {
         Ok(Some(lock)) => lock,
         // Its last holder removed the lock file on the way out, after the rest.
         Ok(None) => return,
@@ -278,36 +325,18 @@ fn finish_under_lock(files: &HolderFiles<'_>) {
             return;
         }
     };
-    if !record_is_removable(window_id, &record_path) {
+    if !record_is_removable(window_id, &paths.record_path) {
         return;
     }
-    match read_holder_record(files.holders_dir, window_id, yagura_os::open_regular_file) {
-        Ok(record) if record.window_id != window_id || record.endpoint != endpoint => {
-            tracing::warn!(
-                window_id,
-                "a window holder's record names another window or endpoint; its files are left in \
-                 place"
-            );
-            return;
+    match read_record_naming(files, &paths.endpoint) {
+        Ok(Some(record)) => end_recorded_tree(window_id, &record),
+        Ok(None) => {}
+        Err(RecordProblem::Foreign) => return,
+        Err(RecordProblem::Unreadable(error)) => {
+            tracing::warn!(window_id, %error, "cannot read a window holder's record");
         }
-        Ok(record) => end_recorded_tree(window_id, &record),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => tracing::warn!(window_id, %error, "cannot read a window holder's record"),
     }
-    match std::fs::symlink_metadata(socket) {
-        Ok(meta) if !meta.file_type().is_socket() => {
-            tracing::warn!(
-                window_id,
-                "a window holder's endpoint is not a socket; its files are left in place"
-            );
-            return;
-        }
-        _ => {}
-    }
-    if let Err(error) = remove_endpoint_files_under_lock(&record_path, socket, &lock_path) {
-        tracing::warn!(window_id, %error, "cannot remove a gone holder's files");
-    }
-    drop(lock);
+    remove_files_under_lock(window_id, &paths, lock);
 }
 
 /// The endpoint a window's holder serves, derived from the instance, the
@@ -401,8 +430,8 @@ impl Remaining {
 /// connected and `Unknown`, and its link lets itself into the holder once
 /// `begin` turns `true`; a window whose holder is gone becomes `lost` and its
 /// holder's files are removed, and those a `lost` row still has are cleared
-/// without signalling or waiting for anything; an `opening` row whose holder never started the child is
-/// removed. Returns the windows that remain.
+/// without signalling or waiting for anything; an `opening` row whose holder
+/// never started the child is removed. Returns the windows that remain.
 pub async fn take_back_windows(
     registry: &Arc<WindowRegistry>,
     begin: watch::Receiver<bool>,

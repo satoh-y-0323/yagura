@@ -5,10 +5,10 @@
 //!
 //! A step names the folder it works on and the file it writes its findings to
 //! (`key=value` lines, UTF-16LE without a byte order mark, which the installer
-//! reads whatever the code page); it resolves no instance and creates none. The operating
-//! system's part is `yagura_os::install_dir`; this module only orders it. The
-//! steps exist on Windows alone, the one platform where a file in use is locked
-//! against being written.
+//! reads whatever the code page); it resolves no instance and creates none.
+//! The operating system's part is `yagura_os::install_dir`; this module only
+//! orders it. The steps exist on Windows alone, the one platform where a file
+//! in use is locked against being written.
 //!
 //! The stop steps open no daemon's pipe. A process that could start a file of the
 //! folder from a name outside it is chosen before that name changes, held across
@@ -17,8 +17,7 @@
 //! outside the folder an outside process could start the daemon from are cut off,
 //! and the copies the cut leaves are removed even while a process runs them (the
 //! file keeps the folder's name). A file name other distributions ship too is
-//! ended, moved or removed only in a folder the app's own files show to be the
-//! app's.
+//! ended only in a folder the app's own files show to be the app's.
 
 use std::process::ExitCode;
 

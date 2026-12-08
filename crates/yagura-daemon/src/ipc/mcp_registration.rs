@@ -462,39 +462,36 @@ async fn registration_status(
 ) -> (mcp_registration::DerivedStatus, String) {
     let observed =
         |observation: mcp_registration::StatusObservation| derive(source, &observation, bridge);
-    match resolve_probe(config, source, bridge).await {
-        ProbeOutcome::NoProbe => {
-            let derived = match read_status_observation(config, source).await {
-                Ok(observation) => derive(source, &observation, bridge),
-                Err(reason) => refused_status(reason),
-            };
-            (derived, bridge.to_string())
+    // Only these two outcomes go on to read the CLI's own status; the rest are
+    // answered by the probe alone, with the bridge path as it was given.
+    let observed_bridge = match resolve_probe(config, source, bridge).await {
+        ProbeOutcome::NoProbe => bridge.to_string(),
+        ProbeOutcome::Bridge(probed) => probed,
+        ProbeOutcome::Refused(reason) => return (refused_status(reason), bridge.to_string()),
+        ProbeOutcome::NotInstalled => {
+            let derived = observed(mcp_registration::StatusObservation::NotInstalled);
+            return (derived, bridge.to_string());
         }
-        ProbeOutcome::Bridge(probed) => {
-            let derived = match read_status_observation(config, source).await {
-                Ok(observation) => derive(source, &observation, &probed),
-                Err(reason) => refused_status(reason),
-            };
-            (derived, probed)
+        ProbeOutcome::Unusable => {
+            return (
+                mcp_registration::probe_output_unusable(),
+                bridge.to_string(),
+            );
         }
-        ProbeOutcome::Refused(reason) => (refused_status(reason), bridge.to_string()),
-        ProbeOutcome::NotInstalled => (
-            observed(mcp_registration::StatusObservation::NotInstalled),
-            bridge.to_string(),
-        ),
-        ProbeOutcome::Unusable => (
-            mcp_registration::probe_output_unusable(),
-            bridge.to_string(),
-        ),
-        ProbeOutcome::TimedOut => (
-            observed(mcp_registration::StatusObservation::TimedOut),
-            bridge.to_string(),
-        ),
-        ProbeOutcome::OutputTooLarge => (
-            observed(mcp_registration::StatusObservation::OutputTooLarge),
-            bridge.to_string(),
-        ),
-    }
+        ProbeOutcome::TimedOut => {
+            let derived = observed(mcp_registration::StatusObservation::TimedOut);
+            return (derived, bridge.to_string());
+        }
+        ProbeOutcome::OutputTooLarge => {
+            let derived = observed(mcp_registration::StatusObservation::OutputTooLarge);
+            return (derived, bridge.to_string());
+        }
+    };
+    let derived = match read_status_observation(config, source).await {
+        Ok(observation) => derive(source, &observation, &observed_bridge),
+        Err(reason) => refused_status(reason),
+    };
+    (derived, observed_bridge)
 }
 
 /// `derived`, with the entries the row owns (a `toml_set`'s `entries`, a
