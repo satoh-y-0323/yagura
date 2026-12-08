@@ -7,10 +7,12 @@
 //! `WindowInfo.layout_json`.
 //!
 //! `ListRestoreCandidates` is answered from `DaemonConfig::store_db_path_resolved`:
-//! the candidates are the window table's `lost` rows. Tests needing candidates seed a
-//! database with `rusqlite::Connection::open` and point a `DaemonConfig` at that field.
-//! The table is untrusted input (another process of the same user can write it), so a
-//! corrupt row costs only itself and a read warns once per kind of damage.
+//! the candidates are the window table's `lost` rows, and only while the window table is
+//! wired in, since a row it returns must be marked as offered. Tests needing candidates
+//! seed a database with `rusqlite::Connection::open`, point a `DaemonConfig` at that field
+//! and wire the same database into the registry. The table is untrusted input (another
+//! process of the same user can write it), so a corrupt row costs only itself and a read
+//! warns once per kind of damage.
 
 use crate::common;
 
@@ -61,8 +63,38 @@ fn names(candidates: &[RestoreCandidate]) -> Vec<&str> {
     candidates.iter().map(|c| c.name.as_str()).collect()
 }
 
+/// The `(name, offered)` of every row of the window table at `db` in `state`, in the order
+/// the windows opened. The database is opened read-only, as another reader of it would.
+fn offered_marks(db: &Path, state: &str) -> Vec<(String, i64)> {
+    let conn = store::open_readonly(db).expect("the window table must open read-only");
+    let mut statement = conn
+        .prepare("SELECT name, offered FROM windows WHERE state = ?1 ORDER BY opened_seq")
+        .expect("the window table must keep an offered mark per row");
+    statement
+        .query_map([state], |row| Ok((row.get(0)?, row.get(1)?)))
+        .expect("the marks must be readable")
+        .map(|row| row.expect("a mark must read back"))
+        .collect()
+}
+
+/// The names of the rows of the window table at `db` marked as offered, in the order the
+/// windows opened, whatever their state.
+fn offered_names(db: &Path) -> Vec<String> {
+    let conn = store::open_readonly(db).expect("the window table must open read-only");
+    let mut statement = conn
+        .prepare("SELECT name FROM windows WHERE offered = 1 ORDER BY opened_seq")
+        .expect("the window table must keep an offered mark per row");
+    statement
+        .query_map([], |row| row.get(0))
+        .expect("the marks must be readable")
+        .map(|row| row.expect("a name must read back"))
+        .collect()
+}
+
 /// The candidates are the `lost` rows only, in the order the windows opened, and one read
-/// returns at most the row limit, bounded by a bound SQL parameter rather than a cast.
+/// returns at most the row limit, bounded by a bound SQL parameter rather than a cast. Past
+/// the limit the most recently opened rows are the ones kept, and only the rows a read
+/// returned are marked as offered: the older ones stay unmarked for a later start.
 #[tokio::test]
 async fn list_restore_candidates_returns_the_lost_rows_in_open_order_up_to_the_limit() {
     let db = temp_store_db("ipc-restore-lost-rows");
@@ -93,20 +125,23 @@ async fn list_restore_candidates_returns_the_lost_rows_in_open_order_up_to_the_l
         }
         conn.execute(
             "UPDATE windows SET role = ?1 WHERE window_id = ?2",
-            rusqlite::params!["reviewer", seeded_id(0)],
+            rusqlite::params!["reviewer", seeded_id(seeded - limit)],
         )
         .expect("a window opened with a role records it in its row");
     }
 
     let harness = Harness::start("ipc-restore-lost-rows", config_with_store(db.path.clone())).await;
+    store::wire_into(&harness.registry, Some(db.path.clone()));
     let mut client = harness.connect().await;
     let read = candidates(&mut client).await;
-    let expected: Vec<String> = (0..limit).map(|index| format!("lost-{index:03}")).collect();
+    let expected: Vec<String> = (seeded - limit..seeded)
+        .map(|index| format!("lost-{index:03}"))
+        .collect();
     assert_eq!(
         names(&read),
         expected.iter().map(String::as_str).collect::<Vec<_>>(),
-        "the candidates must be the first lost rows in the order the windows opened, at most \
-         the row limit; an opening or live row is never one"
+        "the candidates must be the most recently opened lost rows in the order the windows \
+         opened, at most the row limit; an opening or live row is never one"
     );
     assert_eq!(
         read.iter()
@@ -116,12 +151,22 @@ async fn list_restore_candidates_returns_the_lost_rows_in_open_order_up_to_the_l
         [Some("reviewer"), None],
         "a lost window's role comes back as the candidate's role, and a window without one has none"
     );
+    // The mark is written before the answer, so a read of the table after it is settled.
+    assert_eq!(
+        offered_names(&db.path),
+        expected,
+        "exactly the rows the read returned must be marked as offered: not the older lost \
+         rows it left out, and not an opening or live row"
+    );
 
     drop(harness);
 }
 
+/// With persistence disabled the answer is empty and normal, whether no store path is
+/// resolved or the path is there but the window table was never wired in (its start-up
+/// failed): a row read then could not be marked as offered, so it would be offered for good.
 #[tokio::test]
-async fn list_restore_candidates_with_no_resolved_path_returns_an_empty_normal_response() {
+async fn list_restore_candidates_with_persistence_disabled_returns_an_empty_normal_response() {
     let harness = Harness::start("ipc-restore-no-path", DaemonConfig::default()).await;
     let mut client = harness.connect().await;
 
@@ -139,6 +184,31 @@ async fn list_restore_candidates_with_no_resolved_path_returns_an_empty_normal_r
         }
         other => panic!("expected a normal (empty) restore_candidate_list, got {other:?}"),
     }
+    drop(harness);
+
+    let db = temp_store_db("ipc-restore-no-table");
+    create_schema(&db.path);
+    {
+        let conn = rusqlite::Connection::open(&db.path).expect("a seed connection must open");
+        insert_lost_window(&conn, &seeded_id(0), "lost-without-a-table");
+    }
+    let harness = Harness::start("ipc-restore-no-table", config_with_store(db.path.clone())).await;
+    let mut client = harness.connect().await;
+    send(&mut client, &ClientMessage::ListRestoreCandidates).await;
+    match read_response(&mut client).await {
+        DaemonMessage::RestoreCandidateList {
+            windows,
+            taken_at_epoch_s,
+        } => {
+            assert!(
+                windows.is_empty(),
+                "a store path whose window table is not wired in must answer an empty, non-error response: {:?}",
+                names(&windows)
+            );
+            assert_eq!(taken_at_epoch_s, None);
+        }
+        other => panic!("expected a normal (empty) restore_candidate_list, got {other:?}"),
+    }
 
     drop(harness);
 }
@@ -147,7 +217,9 @@ async fn list_restore_candidates_with_no_resolved_path_returns_an_empty_normal_r
 async fn list_restore_candidates_with_a_nonexistent_database_returns_an_internal_error() {
     let missing_dir = unique_temp_dir("ipc-restore-missing-db");
     let missing = missing_dir.join("does-not-exist.db");
+    let wired = temp_store_db("ipc-restore-missing-db-wired");
     let harness = Harness::start("ipc-restore-missing-db", config_with_store(missing)).await;
+    store::wire_into(&harness.registry, Some(wired.path.clone()));
     let mut client = harness.connect().await;
 
     send(&mut client, &ClientMessage::ListRestoreCandidates).await;
@@ -386,6 +458,7 @@ async fn list_restore_candidates_truncates_from_the_row_that_exceeds_the_reply_b
     }
 
     let harness = Harness::start("ipc-restore-budget", config_with_store(db.path.clone())).await;
+    store::wire_into(&harness.registry, Some(db.path.clone()));
     let mut client = harness.connect().await;
 
     send(&mut client, &ClientMessage::ListRestoreCandidates).await;
@@ -394,18 +467,28 @@ async fn list_restore_candidates_truncates_from_the_row_that_exceeds_the_reply_b
             assert_eq!(
                 windows.len(),
                 2,
-                "3 rows of ~950 KiB each must exceed the 2 MiB reply budget after the third, \
-                 leaving exactly the first two"
+                "3 rows of ~950 KiB each must exceed the 2 MiB reply budget with the oldest, \
+                 leaving exactly the two most recently opened"
             );
             assert_eq!(
                 names(&windows),
-                vec!["row-0", "row-1"],
-                "truncation must cut off from the row that exceeds the budget, in open \
-                 order, keeping a contiguous prefix"
+                vec!["row-1", "row-2"],
+                "truncation must cut off the oldest row, keeping a contiguous run of the \
+                 most recently opened rows in open order"
             );
         }
         other => panic!("expected restore_candidate_list, got {other:?}"),
     }
+    assert_eq!(
+        offered_marks(&db.path, "lost"),
+        vec![
+            ("row-0".to_owned(), 0),
+            ("row-1".to_owned(), 1),
+            ("row-2".to_owned(), 1)
+        ],
+        "only the rows the answer returned are marked as offered; the one the budget cut off \
+         is read but not returned, so it stays for a later start"
+    );
 
     // The connection must remain usable after a truncated response.
     send(&mut client, &ClientMessage::Ping).await;
@@ -530,6 +613,33 @@ async fn a_corrupt_lost_row_costs_only_itself_and_each_read_warns_once_per_kind(
             log.get(before..).unwrap_or_default()
         );
     }
+    // A row the read cannot return is as final as one it returned, so none stays unmarked
+    // to be offered for good and, when the newest rows are all such rows, to hold the
+    // older candidates back.
+    let marks = offered_marks(&db, "lost");
+    assert_eq!(
+        marks
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .collect::<Vec<_>>(),
+        vec![
+            "good-first",
+            "not-json",
+            "blob-command",
+            "not-an-array",
+            "oversized-command",
+            "layout-at-limit",
+            "layout-over-limit",
+            "layout-blob",
+            "layout-invalid-utf8",
+            "good-last"
+        ],
+        "the seeded lost rows must all still be in the window table"
+    );
+    assert!(
+        marks.iter().all(|(_, offered)| *offered == 1),
+        "every lost row, returned or skipped, must be marked as offered: {marks:?}"
+    );
     drop(daemon);
 }
 
@@ -565,6 +675,7 @@ async fn a_saved_name_comes_back_trimmed_or_replaced_when_nothing_visible_is_lef
         config_with_store(db.path.clone()),
     )
     .await;
+    store::wire_into(&harness.registry, Some(db.path.clone()));
     let mut client = harness.connect().await;
     let read = candidates(&mut client).await;
     assert_eq!(

@@ -849,7 +849,9 @@ fn legacy_snapshot_rows_read_profile_model_effort_as_none_after_migrating_forwar
     yagura_daemon::recovery::move_0_3_candidates(&mut conn, None)
         .expect("the 0.3 store's last windows must move into lost rows");
 
-    let rows = store::read_lost_windows(&conn).expect("read_lost_windows must succeed");
+    let rows = store::read_lost_windows(&conn)
+        .expect("read_lost_windows must succeed")
+        .windows;
     assert_eq!(rows.len(), 1);
     assert_eq!(
         rows[0].profile, None,
@@ -884,7 +886,9 @@ fn lost_rows_written_with_profile_launch_metadata_round_trip_through_read_lost_w
     )
     .expect("seed a row carrying profile launch metadata");
 
-    let rows = store::read_lost_windows(&conn).expect("read_lost_windows must succeed");
+    let rows = store::read_lost_windows(&conn)
+        .expect("read_lost_windows must succeed")
+        .windows;
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].profile.as_deref(), Some("with-options"));
     assert_eq!(rows[0].model.as_deref(), Some("alpha"));

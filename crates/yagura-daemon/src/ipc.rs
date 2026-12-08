@@ -79,7 +79,7 @@ use crate::profile_delivery::{
 use crate::profile_interrupt::Marked;
 use crate::pty::{AttachGeneration, FrameSend, FrameSink, InputState, SendKey, ViewNote};
 use crate::role_prompt::{BodyRoom, RoleLead, StartupText};
-use crate::store::{self, LostWindow, StoreError};
+use crate::store::{self, LostWindow, LostWindows, StoreError};
 use crate::token::StatusToken;
 use crate::waiter::{self, StatusAt, WaitOutcome};
 use crate::window::{
@@ -2552,13 +2552,22 @@ impl IpcServer {
     /// the windows whose holder ended without their being closed. A window
     /// taken back, or open now, has no `lost` row, so it is never one.
     ///
-    /// Read-only: the store is opened read-only and nothing is written.
+    /// The store is read through a read-only connection; then the rows the
+    /// answer carries, and the rows that could not be carried, are marked as
+    /// offered, before the answer is sent, so a start after this one removes
+    /// them. The rows left out of the answer by the read's bound or the reply
+    /// budget are not marked: they were not offered.
     ///
-    /// Persistence being disabled (no resolved path) is a normal, empty
-    /// answer rather than an error: a first run has nothing to restore, and
-    /// there is nothing for the client to do about it.
+    /// Persistence being disabled (no resolved path, or no window table
+    /// because the store could not be opened) is a normal, empty answer rather
+    /// than an error: a first run has nothing to restore, there is nothing
+    /// for the client to do about it, and a candidate that could not be marked
+    /// would be offered for good.
     async fn handle_list_restore_candidates(&self, outbound: &Outbound) {
-        let Some(db_path) = self.config.store_db_path_resolved.clone() else {
+        let (Some(db_path), Some(table)) = (
+            self.config.store_db_path_resolved.clone(),
+            self.registry.window_table(),
+        ) else {
             outbound.reply(&DaemonMessage::RestoreCandidateList {
                 windows: Vec::new(),
                 taken_at_epoch_s: None,
@@ -2572,11 +2581,34 @@ impl IpcServer {
         let read = tokio::task::spawn_blocking(move || read_lost_windows(&db_path)).await;
 
         let message = match read {
-            Ok(Ok(rows)) => DaemonMessage::RestoreCandidateList {
-                windows: within_reply_budget(rows.into_iter().map(to_restore_candidate).collect()),
-                // A lost row records no time.
-                taken_at_epoch_s: None,
-            },
+            Ok(Ok(LostWindows {
+                windows,
+                unreturnable,
+            })) => {
+                let budgeted = within_reply_budget(
+                    windows
+                        .into_iter()
+                        .map(|row| (row.opened_seq, to_restore_candidate(row)))
+                        .collect(),
+                );
+                let marks = budgeted
+                    .kept
+                    .iter()
+                    .map(|(opened_seq, _)| *opened_seq)
+                    .chain(budgeted.unreturnable)
+                    .chain(unreturnable)
+                    .collect();
+                table.mark_offered(marks).await;
+                DaemonMessage::RestoreCandidateList {
+                    windows: budgeted
+                        .kept
+                        .into_iter()
+                        .map(|(_, candidate)| candidate)
+                        .collect(),
+                    // A lost row records no time.
+                    taken_at_epoch_s: None,
+                }
+            }
             Ok(Err(err)) => {
                 tracing::warn!(error = %err, "failed to read the restore candidates");
                 error_msg("internal", RESTORE_READ_FAILED_MESSAGE)
@@ -4706,11 +4738,11 @@ impl IpcServer {
     }
 }
 
-/// Reads the `lost` windows through the store's non-destructive read port
+/// Reads the `lost` windows through the store's read-only port
 /// (`open_readonly` + `read_lost_windows`).
 ///
 /// Blocking: SQLite work only, run inside `spawn_blocking`.
-fn read_lost_windows(db_path: &Path) -> Result<Vec<LostWindow>, StoreError> {
+fn read_lost_windows(db_path: &Path) -> Result<LostWindows, StoreError> {
     let conn = store::open_readonly(db_path)?;
     store::read_lost_windows(&conn)
 }
@@ -4770,22 +4802,36 @@ fn to_profile_info(entry: crate::profile::ProfileEntry) -> ProfileInfo {
     }
 }
 
-/// Keeps the leading candidates whose summed JSON byte length stays within
-/// [`RESTORE_REPLY_BUDGET_BYTES`].
+/// The candidates of one answer, each with the identity of its row.
+struct Budgeted {
+    /// The candidates that fit, in ascending `position` order.
+    kept: Vec<(i64, RestoreCandidate)>,
+    /// The rows of candidates that cannot be serialized, which no answer can
+    /// carry.
+    unreturnable: Vec<i64>,
+}
+
+/// Keeps the trailing candidates whose summed JSON byte length stays within
+/// [`RESTORE_REPLY_BUDGET_BYTES`], each with its row's `opened_seq` so what is
+/// kept and what is marked as offered come from one list.
 ///
-/// `candidates` arrives in ascending `position` order, so the kept part is
-/// always a contiguous low-position prefix: the restore UI shows the windows
-/// that were opened first rather than an arbitrary subset. A candidate that
-/// cannot be serialized at all (not reachable for the `String`-only shape,
-/// kept so a future field type cannot turn into a panic) is dropped the same
-/// way. Either kind of loss warns once for the whole call.
-fn within_reply_budget(candidates: Vec<RestoreCandidate>) -> Vec<RestoreCandidate> {
+/// `candidates` arrives in ascending `position` order and is filled from its
+/// end, so the kept part is always a contiguous high-position suffix, still in
+/// ascending order: the restore UI shows the windows that were opened most
+/// recently rather than an arbitrary subset. A candidate that cannot be
+/// serialized at all (not reachable for the `String`-only shape, kept so a
+/// future field type cannot turn into a panic) is left out the same way, and
+/// its identity is returned. Either kind of loss warns once for the whole
+/// call.
+fn within_reply_budget(candidates: Vec<(i64, RestoreCandidate)>) -> Budgeted {
     let mut kept = Vec::with_capacity(candidates.len());
+    let mut unreturnable = Vec::new();
     let mut used = 0usize;
     let mut dropped = false;
-    for candidate in candidates {
+    for (opened_seq, candidate) in candidates.into_iter().rev() {
         let Ok(encoded) = serde_json::to_string(&candidate) else {
             dropped = true;
+            unreturnable.push(opened_seq);
             continue;
         };
         used = used.saturating_add(encoded.len());
@@ -4793,15 +4839,16 @@ fn within_reply_budget(candidates: Vec<RestoreCandidate>) -> Vec<RestoreCandidat
             dropped = true;
             break;
         }
-        kept.push(candidate);
+        kept.push((opened_seq, candidate));
     }
+    kept.reverse();
     if dropped {
         tracing::warn!(
             kept = kept.len(),
             "truncated the restore candidates to stay within the reply budget"
         );
     }
-    kept
+    Budgeted { kept, unreturnable }
 }
 
 /// The `child_exited` gate: the window's confirmed status is the single

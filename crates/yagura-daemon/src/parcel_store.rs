@@ -10,7 +10,8 @@
 //! ([`Written`]), and a caller that answers for an accepted one answers by
 //! that. A parcel is kept only while its window has a row in the window
 //! table, and leaves with that row (a trigger of the schema), so a closed
-//! window's parcels are gone and a `lost` window's stay.
+//! window's parcels are gone and a `lost` window's stay until its row is
+//! removed, at the start after the one that offered it.
 //!
 //! The rows are written on a thread of their own, over a connection of their
 //! own, like the window table's. A write's transaction holds no other wait:

@@ -1699,7 +1699,8 @@ fn a_command_json_row_at_exactly_the_byte_limit_is_still_returned() {
 
     let conn = store::open_readonly(&db.path).expect("open_readonly must succeed");
     let rows = store::read_lost_windows(&conn)
-        .expect("a well-formed row at exactly the byte limit must read back normally");
+        .expect("a well-formed row at exactly the byte limit must read back normally")
+        .windows;
 
     assert_eq!(
         rows.len(),

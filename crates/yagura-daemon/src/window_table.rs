@@ -11,6 +11,10 @@
 //! The rows are written on a thread of their own, over a connection of their
 //! own; a next daemon reads them back once, as it starts
 //! ([`WindowTable::rows`]), to take back the windows they name.
+//!
+//! A `lost` row stays as a restore candidate until a start after the one that
+//! offered it: the row of a candidate an answer carried is marked
+//! ([`WindowTable::mark_offered`]), and that next start removes it.
 
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -377,6 +381,10 @@ enum Command {
         removed: Vec<String>,
         reply: oneshot::Sender<()>,
     },
+    Offered {
+        opened_seqs: Vec<i64>,
+        reply: oneshot::Sender<()>,
+    },
     Reserve {
         window_id: String,
         values: WindowValues,
@@ -476,6 +484,21 @@ impl WindowTable {
             removed,
             reply,
         }) {
+            // A writer that is gone has written nothing more.
+            let _ = written.await;
+        }
+    }
+
+    /// Marks the `lost` rows `opened_seqs` name as offered, and returns once
+    /// that is written: a later start removes them. A row that is not `lost`
+    /// is left as it is. A failed write is warned and the rows stay, to be
+    /// offered again.
+    pub(crate) async fn mark_offered(&self, opened_seqs: Vec<i64>) {
+        if opened_seqs.is_empty() {
+            return;
+        }
+        let (reply, written) = oneshot::channel();
+        if self.send(Command::Offered { opened_seqs, reply }) {
             // A writer that is gone has written nothing more.
             let _ = written.await;
         }
@@ -593,6 +616,18 @@ fn row_values(row: &rusqlite::Row<'_>) -> rusqlite::Result<WindowValues> {
 const MARK_LOST_SQL: &str = "UPDATE windows SET state = 'lost' \
      WHERE window_id = ?1 AND state IN ('opening', 'live')";
 
+/// Marks the `lost` rows `opened_seqs` name as offered, all or none.
+fn mark_offered_rows(conn: &Connection, opened_seqs: &[i64]) -> rusqlite::Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    for opened_seq in opened_seqs {
+        tx.execute_fixed(
+            "UPDATE windows SET offered = 1 WHERE opened_seq = ?1 AND state = 'lost'",
+            params![opened_seq],
+        )?;
+    }
+    tx.commit()
+}
+
 fn write_rows(conn: &Connection, received: &mpsc::Receiver<Command>) {
     // One warning for the whole run: a broken database must not flood the log.
     let mut warned = false;
@@ -634,6 +669,12 @@ fn write_rows(conn: &Connection, received: &mpsc::Receiver<Command>) {
                     ) {
                         warn(error);
                     }
+                }
+                let _ = reply.send(());
+            }
+            Command::Offered { opened_seqs, reply } => {
+                if let Err(error) = mark_offered_rows(conn, &opened_seqs) {
+                    warn(error);
                 }
                 let _ = reply.send(());
             }

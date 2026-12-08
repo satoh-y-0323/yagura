@@ -188,15 +188,16 @@ enum FailureKind {
     },
 }
 
-/// The reply of [`list_restore_candidates`]: the previous boot's window
-/// configuration for the restore UI.
+/// The reply of [`list_restore_candidates`]: the windows lost before the
+/// daemon started and still offered, for the restore UI.
 ///
 /// `taken_at_epoch_s` has no `skip_serializing_if`: it is always present on
 /// the wire (as `null` when unknown), matching the daemon's own
 /// `RestoreCandidateList` shape one for one.
 #[derive(Debug, serde::Serialize)]
 pub struct RestoreCandidateListReply {
-    /// The previous boot's windows, in ascending `position` order.
+    /// The windows lost before the daemon started and still offered, in
+    /// ascending `position` order.
     pub windows: Vec<yagura_protocol::RestoreCandidate>,
     /// When that configuration was recorded, in Unix epoch seconds.
     pub taken_at_epoch_s: Option<i64>,

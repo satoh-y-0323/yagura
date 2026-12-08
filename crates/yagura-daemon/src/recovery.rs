@@ -8,8 +8,11 @@
 //! with the values its row keeps, or, without a row, with only its id until
 //! its holder's launch record gives the values back. A window whose holder is
 //! gone becomes `lost`, a restore candidate, and its holder's files are
-//! removed. What the start sweeps away afterwards is decided by the
-//! [`Remaining`] windows this step returns. Once the daemon accepts
+//! removed. A `lost` row an earlier start offered is removed before the step
+//! judges, once its holder's record is gone ([`expire_offered_candidates`]);
+//! a record a `lost` row still has is removed by the step. What the start
+//! sweeps away afterwards is decided by the [`Remaining`] windows this step
+//! returns. Once the daemon accepts
 //! connections, each window's own link lets itself into its holder; no window
 //! waits for another, and nothing waits for them all.
 
@@ -18,7 +21,7 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use rusqlite::types::Value;
+use rusqlite::types::{Value, ValueRef};
 use rusqlite::{Connection, TransactionBehavior, params};
 use tokio::sync::watch;
 use yagura_os::{Liveness, ProcessHandle, ProcessStart};
@@ -297,8 +300,9 @@ impl Remaining {
 /// accepts connections. A window whose holder runs is registered, not
 /// connected and `Unknown`, and its link lets itself into the holder once
 /// `begin` turns `true`; a window whose holder is gone becomes `lost` and its
-/// holder's files are removed; an `opening` row whose holder never started
-/// the child is removed. Returns the windows that remain.
+/// holder's files are removed, as are those a `lost` row still has, since
+/// `lost` is an end; an `opening` row whose holder never started the child is
+/// removed. Returns the windows that remain.
 pub async fn take_back_windows(
     registry: &Arc<WindowRegistry>,
     begin: watch::Receiver<bool>,
@@ -359,8 +363,9 @@ pub async fn take_back_windows(
 }
 
 /// The reports the store kept for each window taken back, read once as the
-/// daemon starts; a `lost` window's stay in the store with its row. A
-/// window's inbox reads its own parcels as it is built.
+/// daemon starts; a `lost` window's stay in the store until its row is
+/// removed, at the start after the one that offered it. A window's inbox
+/// reads its own parcels as it is built.
 pub(crate) async fn kept_reports(registry: &WindowRegistry) -> Vec<(String, KeptReports)> {
     let Some(store) = registry.parcel_store() else {
         return Vec::new();
@@ -388,8 +393,9 @@ struct Judged {
     removed: Vec<String>,
     /// Rows left as they are, since their record could not be read.
     left: Vec<String>,
-    /// Windows whose holder is gone, what follows whose end is left until the
-    /// daemon accepts connections.
+    /// Windows whose holder is gone, or whose row is `lost` and still has a
+    /// record: what follows whose end is left until the daemon accepts
+    /// connections.
     gone: Vec<String>,
 }
 
@@ -453,7 +459,12 @@ impl Judge<'_> {
                 self.end_gone(&window_id, &record, Some(&row), judged);
                 judged.already_lost.push(window_id);
             }
-            (RowState::Lost, Holder::Runs(_)) => judged.already_lost.push(window_id),
+            // `lost` is an end: a record still there is what its holder left
+            // behind, and nothing it names is signalled to clear it.
+            (RowState::Lost, Holder::Runs(_)) => {
+                judged.gone.push(window_id.clone());
+                judged.already_lost.push(window_id);
+            }
             // A holder that has not started the child would start it on a
             // `Hello`; it ends by itself once its first `Hello` does not come.
             (RowState::Opening, holder) if record.child_pid.is_none() => {
@@ -746,6 +757,71 @@ fn records_without_rows(holders_dir: &Path, named: &HashSet<String>) -> Vec<Stri
         .collect();
     rowless.sort();
     rowless
+}
+
+/// Removes the `lost` rows an earlier start offered as restore candidates, so
+/// a candidate is offered for one start of the daemon and not for good.
+///
+/// A row is removed only once its holder's record in `holders_dir` is gone: a
+/// record left behind with no row would be judged as a holder with no row, and
+/// a window that ended would come back as one. A row whose record is still
+/// there stays, and the start's judging clears the record (see
+/// [`take_back_windows`]), so the next start removes the row. With no
+/// `holders_dir`, holders end with the daemon and leave no record, so every
+/// offered row is removed. A row whose id does not read back as text is
+/// removed too: no record can be named after it.
+///
+/// Returns how many rows were removed.
+///
+/// # Errors
+///
+/// [`StoreError::Sqlite`] when the store cannot be read or written; nothing is
+/// removed then, and the next start tries again.
+pub fn expire_offered_candidates(
+    conn: &mut Connection,
+    holders_dir: Option<&Path>,
+) -> Result<usize, StoreError> {
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let offered: Vec<(i64, Option<String>)> = {
+        let mut statement = tx.prepare_fixed(
+            "SELECT opened_seq, window_id FROM windows WHERE state = 'lost' AND offered = 1",
+        )?;
+        let mapped = statement.query_map([], |row| {
+            let window_id = match row.get_ref(1)? {
+                ValueRef::Text(bytes) => std::str::from_utf8(bytes).ok().map(str::to_owned),
+                _ => None,
+            };
+            Ok((row.get::<_, i64>(0)?, window_id))
+        })?;
+        mapped.collect::<Result<_, _>>()?
+    };
+    let mut expired = 0;
+    for (opened_seq, window_id) in offered {
+        if let (Some(holders_dir), Some(window_id)) = (holders_dir, window_id.as_deref())
+            && record_is_there(holders_dir, window_id)
+        {
+            continue;
+        }
+        expired += tx.execute_fixed(
+            "DELETE FROM windows WHERE opened_seq = ?1 AND state = 'lost' AND offered = 1",
+            params![opened_seq],
+        )?;
+    }
+    tx.commit()?;
+    Ok(expired)
+}
+
+/// Whether `window_id`'s holder record may still be there: anything but a
+/// path that is certainly absent.
+fn record_is_there(holders_dir: &Path, window_id: &str) -> bool {
+    match holder_record_path(holders_dir, window_id) {
+        Ok(path) => !matches!(
+            std::fs::symlink_metadata(path),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound
+        ),
+        // No record can carry a name that is not a window id.
+        Err(_) => false,
+    }
 }
 
 /// The slots a 0.3 store kept windows in: those open at its last write, and

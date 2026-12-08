@@ -2245,8 +2245,9 @@ pub struct WindowInfo {
     pub mark: Option<WindowMark>,
 }
 
-/// One restore candidate: a window from the previous boot's configuration,
-/// as read back from the daemon's session store.
+/// One restore candidate: a window that was lost before this daemon started
+/// and has not yet been offered by a daemon's start, as read back from the
+/// daemon's session store.
 ///
 /// Vendor-neutral by construction (the vendor is a data value, never a type
 /// variant) and **untrusted**: the store is a file another process running as
@@ -3277,8 +3278,10 @@ pub enum ClientMessage {
     /// directory, where a directory definition hides a bundled one of the
     /// same name.
     ListDetections,
-    /// Requests the previous boot's window configuration (prev slot) for the
-    /// restore UI. Read-only: never rotates or writes the store.
+    /// Requests the windows lost before this daemon started, for the restore
+    /// UI. The daemon marks the candidates it returns as offered, and removes
+    /// them at its next start, so a candidate is offered for one start of the
+    /// daemon.
     ListRestoreCandidates,
     /// Reports a window's presentation layout as an opaque JSON string the GUI
     /// owns. The daemon stores it verbatim (bounded by a byte limit the IPC
@@ -4120,9 +4123,11 @@ pub enum DaemonMessage {
     },
     /// Response to [`ClientMessage::ListRestoreCandidates`].
     RestoreCandidateList {
-        /// The previous boot's windows, in ascending `position` order.
-        /// Empty when no configuration was stored, when persistence is
-        /// disabled, or when the response budget left no room.
+        /// The windows lost before this daemon started that it still offers,
+        /// in ascending `position` order, the most recently opened when the
+        /// response budget cannot hold them all. Empty when none was stored,
+        /// when persistence is disabled, or when the response budget left no
+        /// room.
         windows: Vec<RestoreCandidate>,
         /// When that configuration was recorded, in Unix epoch seconds.
         /// `None` when the store never recorded it or the recorded value

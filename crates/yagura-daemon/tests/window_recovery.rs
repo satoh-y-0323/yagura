@@ -2632,7 +2632,9 @@ async fn the_start_keeps_what_belongs_to_windows_that_stay_and_clears_the_rest()
 
 /// Records without a row (as an earlier version leaves them) whose holder and child are
 /// gone are removed with the holder's other files, whether or not they carry the
-/// processes' starts, and are no restore candidates.
+/// processes' starts, and are no restore candidates. A `lost` row an earlier start offered
+/// whose record names a running process (the pid an earlier holder had) is not taken back
+/// by it: the record is cleared, and the start after that finds the row gone.
 #[tokio::test]
 async fn records_of_dead_holders_without_rows_are_removed_and_are_no_candidates() {
     let sandbox = Sandbox::new("reconcile-rowless");
@@ -2645,16 +2647,22 @@ async fn records_of_dead_holders_without_rows_are_removed_and_are_no_candidates(
     // On Unix its record is made a FIFO, which the next start must refuse instead of
     // waiting on.
     let not_a_file = first.open_profile_window(&sandbox, "script").await;
+    // Its row stays, as a `lost` one an earlier start offered.
+    let marked = first.open_profile_window(&sandbox, "script").await;
     let mut names = Vec::new();
-    for window_id in [&with_starts, &without_starts, &not_a_file] {
+    for window_id in [&with_starts, &without_starts, &not_a_file, &marked] {
         names.push(listed(&mut first, &sandbox, window_id).await.name);
     }
     let records = [
         record_of(&sandbox, &with_starts),
         record_of(&sandbox, &without_starts),
         record_of(&sandbox, &not_a_file),
+        record_of(&sandbox, &marked),
     ];
-    let _endpoints = KilledEndpoints::new(&sandbox, &[&with_starts, &without_starts, &not_a_file]);
+    let _endpoints = KilledEndpoints::new(
+        &sandbox,
+        &[&with_starts, &without_starts, &not_a_file, &marked],
+    );
     first.kill_keeping_windows();
     for record in &records {
         let child = handle_of(record.child_pid.unwrap(), record.child_start.as_deref());
@@ -2678,6 +2686,18 @@ async fn records_of_dead_holders_without_rows_are_removed_and_are_no_candidates(
         encode_holder_record(&earlier),
     )
     .unwrap();
+    // Its record has no start for the holder, and the pid is one that runs: this test's.
+    let running = HolderRecord {
+        holder_pid: std::process::id(),
+        holder_start: None,
+        child_start: None,
+        ..records[3].clone()
+    };
+    std::fs::write(
+        holder_record_path(&sandbox.holders_dir(), &marked).unwrap(),
+        encode_holder_record(&running),
+    )
+    .unwrap();
     #[cfg(unix)]
     {
         let record_path = holder_record_path(&sandbox.holders_dir(), &not_a_file).unwrap();
@@ -2692,6 +2712,11 @@ async fn records_of_dead_holders_without_rows_are_removed_and_are_no_candidates(
             conn.execute("DELETE FROM windows WHERE window_id = ?1", [window_id])
                 .unwrap();
         }
+        conn.execute(
+            "UPDATE windows SET state = 'lost', offered = 1 WHERE window_id = ?1",
+            [&marked],
+        )
+        .unwrap();
     }
 
     let mut next = sandbox.start().await;
@@ -2722,8 +2747,36 @@ async fn records_of_dead_holders_without_rows_are_removed_and_are_no_candidates(
                 problems.push(format!("{window_id} has a row again: {state}"));
             }
         }
+        // The record names a running process, which does not make the window run again.
+        if ids.contains(&marked) {
+            problems.push(format!("the lost {marked} is listed again: {ids:?}"));
+        }
+        let left = holder_files(&sandbox, &marked);
+        if !left.is_empty() {
+            problems.push(format!("the lost {marked}'s files are left: {left:?}"));
+        }
         problems
     });
+    drop(next);
+
+    // The row goes once its record is gone.
+    let mut last = sandbox.start().await;
+    let ids: Vec<String> = list_windows(&mut last)
+        .await
+        .into_iter()
+        .map(|info| info.window_id)
+        .collect();
+    let candidates = candidate_names(&mut last).await;
+    assert_eq!(
+        row_state(&db, &marked),
+        None,
+        "the lost window's row must be gone once its record was cleared; daemon log: {}",
+        sandbox.daemon_log()
+    );
+    assert!(
+        !ids.contains(&marked) && !candidates.contains(&names[3]),
+        "the lost window must be neither listed ({ids:?}) nor a candidate ({candidates:?})"
+    );
 }
 
 /// On Unix, a lost window's child that outlived its killed holder and watcher (it ignores
@@ -3537,8 +3590,9 @@ fn has_slot_table(db: &Path) -> bool {
 
 /// The first start over a 0.3 store turns the slot the 0.3 daemon would have offered
 /// next (`current` when it holds a window, `prev` otherwise) into `lost` rows, which are
-/// the restore candidates with their layouts, and drops the slot table; a second start
-/// offers the same candidates once.
+/// the restore candidates with their layouts, and drops the slot table. A start that
+/// answered the candidates is the last to hold them: the next start finds neither the rows
+/// nor the candidates. A start that did not answer them leaves them for the next one.
 #[tokio::test]
 async fn the_first_start_over_a_0_3_store_moves_its_last_windows_into_lost_rows() {
     const LAYOUT: &str = "{\"v\":3}";
@@ -3551,34 +3605,54 @@ async fn the_first_start_over_a_0_3_store_moves_its_last_windows_into_lost_rows(
     let only_prev = Sandbox::new("reconcile-0-3-prev");
     seed_0_3_store(&only_prev, &[], &[("p-only", Some(LAYOUT))]);
 
-    for (sandbox, expected, layout_of_first) in [
-        (&with_current, vec!["c-zero", "c-one"], Some(LAYOUT)),
-        (&only_prev, vec!["p-only"], Some(LAYOUT)),
+    // Per start: whether the candidates are asked for, and whether the rows are still there.
+    for (sandbox, expected, starts) in [
+        (
+            &with_current,
+            vec!["c-zero", "c-one"],
+            vec![("first", true, true), ("second", true, false)],
+        ),
+        (
+            &only_prev,
+            vec!["p-only"],
+            vec![
+                ("first", false, true),
+                ("second", true, true),
+                ("third", true, false),
+            ],
+        ),
     ] {
         let db = store_db(sandbox);
-        for start in ["first", "second"] {
+        for (start, asks, kept) in starts {
             let mut daemon = sandbox.start().await;
-            send(&mut daemon.client, &ClientMessage::ListRestoreCandidates).await;
-            let candidates = match read_response(&mut daemon.client).await {
-                DaemonMessage::RestoreCandidateList { windows, .. } => windows,
-                other => panic!("expected restore_candidate_list, got {other:?}"),
-            };
             let mut problems = Vec::new();
-            let names: Vec<&str> = candidates.iter().map(|c| c.name.as_str()).collect();
-            if names != expected {
-                problems.push(format!("the candidates are {names:?}"));
-            }
-            let layouts: Vec<Option<&str>> = candidates
-                .iter()
-                .map(|c| c.layout_json.as_deref())
-                .collect();
-            if layouts.first().copied().flatten() != layout_of_first
-                || layouts.iter().skip(1).any(Option::is_some)
-            {
-                problems.push(format!("the candidates' layouts are {layouts:?}"));
+            let wanted: Vec<&str> = if kept { expected.clone() } else { Vec::new() };
+            if asks {
+                send(&mut daemon.client, &ClientMessage::ListRestoreCandidates).await;
+                let candidates = match read_response(&mut daemon.client).await {
+                    DaemonMessage::RestoreCandidateList { windows, .. } => windows,
+                    other => panic!("expected restore_candidate_list, got {other:?}"),
+                };
+                let names: Vec<&str> = candidates.iter().map(|c| c.name.as_str()).collect();
+                if names != wanted {
+                    problems.push(format!("the candidates are {names:?}"));
+                }
+                let layouts: Vec<Option<&str>> = candidates
+                    .iter()
+                    .map(|c| c.layout_json.as_deref())
+                    .collect();
+                if layouts.first().copied().flatten() != wanted.first().and(Some(LAYOUT))
+                    || layouts.iter().skip(1).any(Option::is_some)
+                {
+                    problems.push(format!("the candidates' layouts are {layouts:?}"));
+                }
+            } else {
+                // The listener is bound before the store is moved and the connection is
+                // not served until it is, so an answer orders what is read next after it.
+                list_windows(&mut daemon).await;
             }
             let lost = names_in_state(&db, "lost");
-            if lost != expected {
+            if lost != wanted {
                 problems.push(format!("the lost rows are {lost:?}"));
             }
             if has_slot_table(&db) {
@@ -3587,7 +3661,7 @@ async fn the_first_start_over_a_0_3_store_moves_its_last_windows_into_lost_rows(
             assert!(
                 problems.is_empty(),
                 "after the {start} start over a 0.3 store, expected the candidates \
-                 {expected:?}:\n- {}\ndaemon log:\n{}",
+                 {wanted:?}:\n- {}\ndaemon log:\n{}",
                 problems.join("\n- "),
                 sandbox.daemon_log()
             );

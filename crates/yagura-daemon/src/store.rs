@@ -4,10 +4,13 @@
 //! The schema never has per-vendor tables. The window table
 //! ([`crate::window_table`]) holds one row per window a daemon opened and has
 //! not closed; a row whose holder ended without the window being closed is
-//! `lost`, and the `lost` rows are the restore candidates. The restore UI
-//! lives in the GUI; this module only opens and migrates the store and exposes
-//! [`open_readonly`] plus [`read_lost_windows`] as the non-destructive read
-//! port.
+//! `lost`, and the `lost` rows are the restore candidates. A candidate is
+//! offered for one start of the daemon: the row of one a daemon answered with
+//! is marked `offered`, and the next start removes it
+//! ([`crate::recovery::expire_offered_candidates`]). The restore UI lives in
+//! the GUI; this module opens and migrates the store and exposes
+//! [`open_readonly`] plus [`read_lost_windows`] as the read port, which writes
+//! nothing itself.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -24,7 +27,11 @@ use crate::window::WindowRegistry;
 /// One restore candidate: the values a `lost` window's row keeps.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LostWindow {
-    /// 0-based place among the `lost` rows, in the order their windows opened.
+    /// The row's identity: its `opened_seq`, which is never reused, so a mark
+    /// written for it can reach no other row.
+    pub opened_seq: i64,
+    /// 0-based place among the `lost` rows read, in the order their windows
+    /// opened.
     pub position: i64,
     /// Argument vector the window was spawned with.
     pub command: Vec<String>,
@@ -52,6 +59,16 @@ pub struct LostWindow {
     pub effort: Option<String>,
     /// The role the window was opened with; `None` when none was chosen.
     pub role: Option<String>,
+}
+
+/// What [`read_lost_windows`] read.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct LostWindows {
+    /// The rows that can be offered, in the order their windows opened.
+    pub windows: Vec<LostWindow>,
+    /// The `opened_seq` of each row read that cannot be offered. A `lost` row
+    /// never changes, so such a row never can be.
+    pub unreturnable: Vec<i64>,
 }
 
 /// Upper bound on the rows a single [`read_lost_windows`] call returns: a
@@ -154,6 +171,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/026_drop_window_guest.sql"),
     include_str!("../migrations/027_drop_tickets.sql"),
     include_str!("../migrations/028_window_role.sql"),
+    include_str!("../migrations/029_window_offered.sql"),
 ];
 
 /// The schema version recorded in the database's `user_version`: `0` for a
@@ -324,8 +342,11 @@ struct ReadRow {
     role: Option<String>,
 }
 
-/// Reads the window table's `lost` rows, in the order their windows opened,
-/// bounded by [`MAX_SNAPSHOT_WINDOWS`].
+/// Reads the window table's `lost` rows: the newest [`MAX_SNAPSHOT_WINDOWS`]
+/// of them, in the order their windows opened.
+///
+/// The newest are kept when there are more, since the window a user wants
+/// back is the one that closed last, and older rows must not push it out.
 ///
 /// **Untrusted input**: another process running as the same user can write
 /// this file. Nothing read here fails the whole call: the damage is contained
@@ -341,65 +362,66 @@ struct ReadRow {
 /// * the columns a candidate cannot be restored without (`command_json`,
 ///   `cwd`, `name`, `vendor`, `detection`) skip the **whole row** -- a wrong
 ///   storage class, a `command_json` longer than [`MAX_COMMAND_JSON_BYTES`],
-///   or a `command_json` that is not a JSON array of strings;
+///   or a `command_json` that is not a JSON array of strings; the skipped
+///   row's `opened_seq` is still returned, in [`LostWindows::unreturnable`];
 /// * `layout_json` loses **only that value** (it becomes `None`, the row
 ///   stays a candidate) -- a wrong storage class, a value longer than
 ///   [`MAX_LAYOUT_JSON_BYTES`], or text that is not valid UTF-8. A `NULL`
 ///   here is the ordinary "no layout saved" case and is not a degradation.
-pub fn read_lost_windows(conn: &Connection) -> Result<Vec<LostWindow>, StoreError> {
+pub fn read_lost_windows(conn: &Connection) -> Result<LostWindows, StoreError> {
     let mut stmt = conn.prepare_fixed(
-        "SELECT command_json, cwd, name, vendor, detection, layout_json, profile, model, effort, \
-         role FROM windows WHERE state = 'lost' ORDER BY opened_seq LIMIT ?1",
+        "SELECT opened_seq, command_json, cwd, name, vendor, detection, layout_json, profile, \
+         model, effort, role FROM (SELECT opened_seq, command_json, cwd, name, vendor, \
+         detection, layout_json, profile, model, effort, role FROM windows WHERE state = 'lost' \
+         ORDER BY opened_seq DESC LIMIT ?1) ORDER BY opened_seq",
     )?;
     let mapped = stmt.query_map(params![MAX_SNAPSHOT_WINDOWS], |row| {
-        let (layout_json, layout_degraded) = decode_layout_value(row.get_ref(5)?);
-        Ok(ReadRow {
-            command_json: row.get(0)?,
-            cwd: row.get(1)?,
-            name: row.get(2)?,
-            vendor: row.get(3)?,
-            detection: row.get(4)?,
-            layout_json,
-            layout_degraded,
-            profile: row.get(6)?,
-            model: row.get(7)?,
-            effort: row.get(8)?,
-            role: row.get(9)?,
-        })
+        // The identity is read before the columns that can fail, so a row
+        // whose values do not read back still names itself.
+        let opened_seq: i64 = row.get(0)?;
+        Ok((opened_seq, read_columns(row)))
     })?;
 
-    let mut rows = Vec::new();
+    let mut read = LostWindows::default();
     let mut skipped_a_corrupt_row = false;
     let mut degraded_a_layout_value = false;
     // Past this point nothing propagates: a failure in a restore-critical
     // column costs that row, one in layout_json costs only that value, and
     // the two are tracked separately so their warnings stay distinguishable.
     for (position, item) in (0i64..).zip(mapped) {
-        let Ok(read) = item else {
+        let Ok((opened_seq, columns)) = item else {
             skipped_a_corrupt_row = true;
             continue;
         };
-        degraded_a_layout_value |= read.layout_degraded;
-        if read.command_json.len() > MAX_COMMAND_JSON_BYTES {
+        let Ok(columns) = columns else {
             skipped_a_corrupt_row = true;
+            read.unreturnable.push(opened_seq);
+            continue;
+        };
+        degraded_a_layout_value |= columns.layout_degraded;
+        if columns.command_json.len() > MAX_COMMAND_JSON_BYTES {
+            skipped_a_corrupt_row = true;
+            read.unreturnable.push(opened_seq);
             continue;
         }
-        let Ok(command) = serde_json::from_str::<Vec<String>>(&read.command_json) else {
+        let Ok(command) = serde_json::from_str::<Vec<String>>(&columns.command_json) else {
             skipped_a_corrupt_row = true;
+            read.unreturnable.push(opened_seq);
             continue;
         };
-        rows.push(LostWindow {
+        read.windows.push(LostWindow {
+            opened_seq,
             position,
             command,
-            cwd: read.cwd,
-            name: read.name,
-            vendor: read.vendor,
-            detection: read.detection,
-            layout_json: read.layout_json,
-            profile: read.profile,
-            model: read.model,
-            effort: read.effort,
-            role: read.role,
+            cwd: columns.cwd,
+            name: columns.name,
+            vendor: columns.vendor,
+            detection: columns.detection,
+            layout_json: columns.layout_json,
+            profile: columns.profile,
+            model: columns.model,
+            effort: columns.effort,
+            role: columns.role,
         });
     }
     if skipped_a_corrupt_row {
@@ -408,7 +430,25 @@ pub fn read_lost_windows(conn: &Connection) -> Result<Vec<LostWindow>, StoreErro
     if degraded_a_layout_value {
         tracing::warn!("degraded one or more lost window layout values to none");
     }
-    Ok(rows)
+    Ok(read)
+}
+
+/// The columns of a [`read_lost_windows`] row after its `opened_seq`.
+fn read_columns(row: &rusqlite::Row<'_>) -> rusqlite::Result<ReadRow> {
+    let (layout_json, layout_degraded) = decode_layout_value(row.get_ref(6)?);
+    Ok(ReadRow {
+        command_json: row.get(1)?,
+        cwd: row.get(2)?,
+        name: row.get(3)?,
+        vendor: row.get(4)?,
+        detection: row.get(5)?,
+        layout_json,
+        layout_degraded,
+        profile: row.get(7)?,
+        model: row.get(8)?,
+        effort: row.get(9)?,
+        role: row.get(10)?,
+    })
 }
 
 /// The session store, opened and migrated. Exposes no query port: verifying
@@ -424,6 +464,8 @@ pub struct Store {
 ///
 /// Internal order: [`open_store`] -> the one move of a 0.3 store's last
 /// windows into `lost` rows ([`crate::recovery::move_0_3_candidates`]) ->
+/// the removal of the `lost` rows an earlier start offered, whose holder's
+/// record is gone ([`crate::recovery::expire_offered_candidates`]) ->
 /// the window table's writer on the store's connection
 /// ([`crate::window::WindowRegistry::set_window_table`]) -> the writer of the
 /// kept parcels on a connection of its own. `db_path` being
@@ -450,6 +492,13 @@ pub fn wire_into(registry: &Arc<WindowRegistry>, db_path: Option<PathBuf>) {
     if let Err(err) = crate::recovery::move_0_3_candidates(&mut store.conn, holders_dir.as_deref())
     {
         tracing::warn!("failed to move the 0.3 store's last windows into lost rows ({err})");
+    }
+    match crate::recovery::expire_offered_candidates(&mut store.conn, holders_dir.as_deref()) {
+        Ok(0) => {}
+        Ok(expired) => tracing::info!(expired, "removed the restore candidates a start offered"),
+        Err(err) => {
+            tracing::warn!("failed to remove the restore candidates a start offered ({err})");
+        }
     }
     registry.set_window_table(crate::window_table::WindowTable::spawn(store.conn));
     match open_migrated(&db_path) {
