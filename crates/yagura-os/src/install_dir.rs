@@ -38,33 +38,47 @@ pub struct ShippedFile {
     pub sharing: Sharing,
 }
 
+/// The shipped names a step addresses one by one. Each is written here once;
+/// [`SHIPPED_FILES`] and the steps use these.
+pub const GUI_EXE_NAME: &str = "yagura-gui.exe";
+/// The daemon's file name in the install directory.
+pub const DAEMON_EXE_NAME: &str = "yagura-daemon.exe";
+/// The windows' holder process's file name.
+pub const HOLDER_EXE_NAME: &str = "yagura-holder.exe";
+/// The MCP relay's file name, the one an external CLI starts by name.
+pub const RELAY_EXE_NAME: &str = "yagura-mcp.exe";
+/// The console host the app bundles.
+pub const OPEN_CONSOLE_EXE_NAME: &str = crate::bundled_conpty_pins::OPEN_CONSOLE_EXE_NAME;
+/// The ConPTY library the app bundles.
+pub const CONPTY_DLL_NAME: &str = crate::bundled_conpty_pins::CONPTY_DLL_NAME;
+
 /// The files the installer writes into the install directory: the app's own
 /// binary, each sidecar and each bundled resource. This is the one place a
-/// shipped name is written, and each carries whether it is shared, so a name
+/// shipped name's table row is written, and each carries whether it is shared, so a name
 /// cannot be added without choosing.
 pub const SHIPPED_FILES: &[ShippedFile] = &[
     ShippedFile {
-        name: "yagura-gui.exe",
+        name: GUI_EXE_NAME,
         sharing: Sharing::AppOnly,
     },
     ShippedFile {
-        name: "yagura-daemon.exe",
+        name: DAEMON_EXE_NAME,
         sharing: Sharing::AppOnly,
     },
     ShippedFile {
-        name: "yagura-holder.exe",
+        name: HOLDER_EXE_NAME,
         sharing: Sharing::AppOnly,
     },
     ShippedFile {
-        name: "yagura-mcp.exe",
+        name: RELAY_EXE_NAME,
         sharing: Sharing::AppOnly,
     },
     ShippedFile {
-        name: "OpenConsole.exe",
+        name: OPEN_CONSOLE_EXE_NAME,
         sharing: Sharing::Shared,
     },
     ShippedFile {
-        name: "conpty.dll",
+        name: CONPTY_DLL_NAME,
         sharing: Sharing::Shared,
     },
 ];

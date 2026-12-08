@@ -45,23 +45,36 @@ pub fn retired_path(path: &Path) -> PathBuf {
 ///
 /// Returns the error of reading `dir` when it exists but cannot be read.
 pub fn remove_retired(dir: &Path, names: &[&str]) -> io::Result<()> {
-    let entries = match std::fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(error),
-    };
-    for entry in entries.flatten() {
-        let file_name = entry.file_name();
-        let Some(file_name) = file_name.to_str() else {
-            continue;
-        };
-        if names.iter().any(|name| is_retired_of(file_name, name))
-            && let Err(error) = std::fs::remove_file(entry.path())
-        {
-            tracing::debug!(%error, file = file_name, "a retired file is still held");
+    for path in list_retired(dir, names)? {
+        if let Err(error) = std::fs::remove_file(&path) {
+            tracing::debug!(%error, file = %path.display(), "a retired file is still held");
         }
     }
     Ok(())
+}
+
+/// The `<name>.old-<n>` entries of the given `names` in `dir`, whatever holds
+/// them. A `dir` that does not exist has none.
+///
+/// # Errors
+///
+/// Returns the error of reading `dir` when it exists but cannot be read.
+pub fn list_retired(dir: &Path, names: &[&str]) -> io::Result<Vec<PathBuf>> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error),
+    };
+    Ok(entries
+        .flatten()
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_str()
+                .is_some_and(|file_name| names.iter().any(|name| is_retired_of(file_name, name)))
+        })
+        .map(|entry| entry.path())
+        .collect())
 }
 
 /// Whether `file_name` is `<name>.old-<n>` (`n` a number).

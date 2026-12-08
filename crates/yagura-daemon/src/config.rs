@@ -785,7 +785,7 @@ pub fn registration_cwd(state_base: &Path, namespace: &InstanceNamespace) -> Own
 
 /// The fixed name a CLI's hook runs the daemon by.
 pub const REPORT_EXE_NAME: &str = if cfg!(windows) {
-    "yagura-daemon.exe"
+    yagura_os::install_dir::DAEMON_EXE_NAME
 } else {
     "yagura-daemon"
 };

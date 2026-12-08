@@ -20,15 +20,21 @@ pub struct PinnedFile {
     pub sha256: &'static str,
 }
 
+/// The pseudoconsole library's file name. Written here because the build-time
+/// check includes this file alone; `install_dir` re-exports it.
+pub const CONPTY_DLL_NAME: &str = "conpty.dll";
+/// The console host's file name; see [`CONPTY_DLL_NAME`].
+pub const OPEN_CONSOLE_EXE_NAME: &str = "OpenConsole.exe";
+
 /// `Microsoft.Windows.Console.ConPTY` 1.25.260930003, x64. The same values are
 /// listed in `vendor/conpty/README.md` and checked by `scripts/dep-audit`.
 pub const PINNED_FILES: [PinnedFile; 2] = [
     PinnedFile {
-        name: "conpty.dll",
+        name: CONPTY_DLL_NAME,
         sha256: "feeef341d891643c62d30b6b07800bc70f0bc148f44cb8c3bee84aa557ae805a",
     },
     PinnedFile {
-        name: "OpenConsole.exe",
+        name: OPEN_CONSOLE_EXE_NAME,
         sha256: "3d66b23d0a71bb8eed2b77edc8b9df9bf54ce6c8fb74c863a30e760997f80586",
     },
 ];

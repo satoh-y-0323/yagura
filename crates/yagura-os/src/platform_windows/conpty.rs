@@ -23,7 +23,7 @@ use crate::bundled_conpty;
 use crate::pty::{PtyCommand, PtySize, PtySpawn, PtySpawnError};
 
 /// File name of the bundled pseudoconsole library.
-const CONPTY_DLL: &str = "conpty.dll";
+use crate::install_dir::CONPTY_DLL_NAME as CONPTY_DLL;
 
 /// No flags: the pinned `conpty.dll` builds its host command line from the
 /// inherit-cursor flag only (the daemon answers the cursor query itself), and

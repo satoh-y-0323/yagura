@@ -58,11 +58,10 @@ mod windows {
     use crate::config::{DaemonConfig, OwnedEmptyDir, REPORT_EXE_NAME, report_dir};
     use crate::ipc::mcp_registration::remove_rows_registering;
 
-    const GUI: &str = "yagura-gui.exe";
-    const DAEMON: &str = "yagura-daemon.exe";
-    const HOLDER: &str = "yagura-holder.exe";
-    const OPEN_CONSOLE: &str = "OpenConsole.exe";
-    const RELAY: &str = "yagura-mcp.exe";
+    use install_dir::{
+        DAEMON_EXE_NAME as DAEMON, GUI_EXE_NAME as GUI, HOLDER_EXE_NAME as HOLDER,
+        OPEN_CONSOLE_EXE_NAME as OPEN_CONSOLE, RELAY_EXE_NAME as RELAY,
+    };
 
     /// The limits a stop step falls back to when the installer names none: how
     /// long a process ended may take to end, for the daemons (and what runs a
@@ -394,23 +393,10 @@ mod windows {
         Ok(left)
     }
 
-    /// The `<name>.old-<n>` files of `names` in `dir`.
+    /// The `<name>.old-<n>` files of `names` in `dir`; a folder that cannot be read
+    /// has none to name.
     fn retired_in(dir: &Path, names: &[&str]) -> Vec<PathBuf> {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            return Vec::new();
-        };
-        entries
-            .flatten()
-            .filter(|entry| {
-                let name = entry.file_name();
-                name.to_str().is_some_and(|file_name| {
-                    names
-                        .iter()
-                        .any(|name| retired_files::is_retired_of(file_name, name))
-                })
-            })
-            .map(|entry| entry.path())
-            .collect()
+        retired_files::list_retired(dir, names).unwrap_or_default()
     }
 
     /// Removes the `.old-<n>` copies of `names` in `dir` that can be removed: one
