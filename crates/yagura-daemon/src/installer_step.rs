@@ -291,17 +291,16 @@ mod windows {
 
     /// The names of the folder's files that stand in the way of being written
     /// (an install) or deleted (an uninstall): a file that cannot be opened for it.
-    /// An update's relay is not asked: stage 6 moves its name aside.
+    /// An update's relay is not asked: stage 6 moves its name aside. No `.old-<n>`
+    /// copy is asked here: only stage 6 moves a name aside in this folder (the
+    /// relay's), and it names what it cannot remove.
     fn left_in_the_way(dir: &Path, mode: StopMode) -> Vec<String> {
         let uninstall = mode == StopMode::Uninstall;
-        let mut files: Vec<PathBuf> = SHIPPED_FILE_NAMES
+        let files: Vec<PathBuf> = SHIPPED_FILE_NAMES
             .iter()
             .filter(|name| uninstall || **name != RELAY)
             .map(|name| dir.join(name))
             .collect();
-        if uninstall {
-            files.extend(retired_in(dir, SHIPPED_FILE_NAMES));
-        }
         let mut left: Vec<String> = Vec::new();
         for path in files.iter().filter(|path| path.exists()) {
             let free = if uninstall {
