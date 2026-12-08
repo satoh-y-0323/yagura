@@ -209,7 +209,8 @@ only one the sidecars are staged for. The output lands under `target/release/bun
 distribution config -- `tauri.bundle.windows.conf.json`, `tauri.bundle.macos.conf.json` or
 `tauri.bundle.linux.conf.json` -- holds everything that OS's bundle adds on top of it: the bundle
 targets, `externalBin`, and on Windows `resources` and the installer settings (with its hooks,
-`gui/src-tauri/windows/notice-activator.nsh`), on macOS the icon and the signing identity, on Linux
+`gui/src-tauri/windows/installer-hooks.nsh`, which includes `install-guard.nsh` and
+`notice-activator.nsh`), on macOS the icon and the signing identity, on Linux
 the `.deb`'s desktop entry template (`desktopTemplate`, `gui/src-tauri/linux/main.desktop`: Tauri's
 default template with `SingleMainWindow=true` added). Only the bundle step reads them.
 

@@ -45,7 +45,22 @@ you take meanwhile fails with the same sentence (one the GUI refuses on the spot
 name with a forbidden character, fails with that reason instead). The alert goes away when that
 daemon ends.
 
-**After upgrading yagura, restart `yagura-daemon`**: run `yagura-daemon --shutdown`. The GUI can
+**On Windows, the installer closes yagura for an update or an uninstall.** It ends the GUI, the
+daemon of every instance, the processes that run the windows and the `yagura-mcp` copies that still
+run from the install folder, so the files can be replaced or removed. The daemons are ended by
+force, not asked to stop. When the GUI or a window is open, an interactive setup asks you once
+before it closes them; a silent or passive setup asks nothing. A window closed this way is offered
+in **Reopen windows** the next time you start yagura, except after an uninstall that deletes the
+app's data. An update sets aside the `yagura-mcp` that an AI CLI is running instead of ending it.
+If the installer stops and names files in use, close what uses them (typically an AI CLI session
+that runs yagura's MCP server) and select Retry. An AI CLI session you start while an update is
+running may not reach yagura's MCP server until the installer has put the new version in place;
+reconnect it afterwards. The uninstaller removes yagura's registrations (MCP server and hooks)
+from the agent CLIs (see [Install](../README.md#install)); an update leaves them. Nothing here
+needs `--shutdown`.
+
+**On macOS and Linux, after upgrading yagura, restart `yagura-daemon`**: run
+`yagura-daemon --shutdown`. The GUI can
 stay open: once the daemon has ended, the GUI starts the daemon of its own version (with
 `auto_respawn` on, the default; otherwise at your next action that needs a daemon, see
 [`client-config.md`](client-config.md)). A GUI of an
@@ -705,7 +720,8 @@ shows `waiting_approval` until you choose on its screen, and its hooks run only 
    `--rules` carries one more line ahead of the introduction, `[yagura role] <name>: read it with
    get_role.`, and never the role's prompt, which the window reads with
    [`get_role`](#get_role). That needs yagura registered with Grok Build, as the tools do.
-6. **Remove the registration before uninstalling yagura.** Uninstalling changes none of Grok Build's
+6. **Remove the registration before uninstalling yagura, except with the Windows uninstaller,
+   which removes it for you.** Other uninstalls change none of Grok Build's
    files, so a hooks file left in `~/.grok/hooks` keeps naming a daemon copy that may be gone, and
    keeps Grok Build asking about folder trust.
 7. **After your own interrupt (Ctrl+C), Grok Build's history holds the focus** and the window reads

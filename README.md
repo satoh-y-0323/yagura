@@ -95,6 +95,9 @@ without it and says why. A release that its vendor
 stops updating is dropped in the next yagura release. Keep the system and its web engine (Safari on
 macOS, WebKitGTK on Linux) up to date: yagura draws its window with them.
 
+On Windows, updating or uninstalling yagura closes it, and with it every window it has open. See
+[docs/mcp-setup.md](docs/mcp-setup.md#starting-the-daemon).
+
 You also need the agent CLIs you want to run (Claude Code, Codex CLI, GitHub Copilot CLI, Grok
 Build, Muse Code), installed and signed in as usual. yagura does not install or sign in to
 them for you. On Windows, install Codex CLI's standalone build rather than the npm package: yagura
