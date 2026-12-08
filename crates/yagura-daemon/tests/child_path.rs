@@ -58,6 +58,23 @@ impl RunningDaemon {
     }
 }
 
+impl RunningDaemon {
+    /// The `PATH` an `env_probe` window opened with a command of its own (the approved
+    /// `OpenWindow` request, not a profile) reports, split into entries.
+    async fn probed_command_path(&mut self) -> Vec<PathBuf> {
+        let probe = common::bins::env_probe_path().to_str().unwrap().to_string();
+        let window_id =
+            common::call_open_window(&mut self.client, vec![probe, "PATH".to_string()]).await;
+        let text = self
+            .output_until(&window_id, "the PATH report of a command window", |text| {
+                path_report(text).is_some()
+            })
+            .await;
+        let value = path_report(&text).expect("the report was just seen");
+        std::env::split_paths(&value).collect()
+    }
+}
+
 /// The value between `<<PATH=` and `>>` once the whole report has arrived.
 fn path_report(output: &str) -> Option<String> {
     let flat: String = output
@@ -154,6 +171,35 @@ async fn child_path_leads_with_the_report_folder_and_keeps_the_original_entries_
     assert!(
         placed == original_bytes,
         "the daemon's own copy must stand in the report folder once its name is free ({}          bytes expected, {} found)",
+        original_bytes.len(),
+        placed.len()
+    );
+}
+
+// The report folder is made and the daemon's copy placed once, at the first event after
+// they can be; a window opened with a command of its own is such an event.
+#[tokio::test]
+async fn a_command_window_makes_the_report_folder_and_places_the_copy_once_they_can_be() {
+    let sandbox = Sandbox::new("child-path-command");
+    let report_dir = sandbox.report_dir();
+    std::fs::create_dir_all(report_dir.parent().unwrap()).unwrap();
+    std::fs::write(&report_dir, b"in the way").unwrap();
+    let mut daemon = sandbox.start().await;
+    std::fs::remove_file(&report_dir).unwrap();
+
+    let entries = non_empty(daemon.probed_command_path().await);
+
+    assert!(
+        entries
+            .first()
+            .is_some_and(|entry| same_path(entry, &report_dir)),
+        "a command window's PATH must lead with the report folder; got {entries:?}"
+    );
+    let placed = std::fs::read(report_dir.join(REPORT_EXE_NAME)).unwrap_or_default();
+    let original_bytes = std::fs::read(daemon_bin()).unwrap();
+    assert!(
+        placed == original_bytes,
+        "a command window must place the daemon's copy in the report folder ({} bytes          expected, {} found)",
         original_bytes.len(),
         placed.len()
     );
