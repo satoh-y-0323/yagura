@@ -4092,6 +4092,8 @@ impl IpcServer {
         token: &str,
         declaration: Option<&yagura_protocol::Declaration>,
     ) -> FrameOutcome {
+        // An MCP bridge reaching the daemon is a moment to place its copy.
+        crate::config::kick(&self.config);
         let well_formed = StatusToken::is_well_formed(token);
         if !well_formed {
             return reject_identify(outbound, state);
@@ -4484,6 +4486,9 @@ impl IpcServer {
             .await?;
         match window.past_overlay() {
             Ok(entry) => {
+                // A door's request is the hook the copy is for reaching the
+                // daemon, so it is a moment to place the copy if it is not there.
+                crate::config::kick(&self.config);
                 if !door.registers_wait && entry.inbox().clear_ask() {
                     entry.wake_notice_agent();
                 }
@@ -6263,6 +6268,11 @@ async fn open_command_window(
     provenance: WindowProvenance,
     _permit: Permit<OpenWindow>,
 ) -> Result<OpenedWindow, WindowOpenError> {
+    let report = crate::config::ensure(registry.config()).await;
+    let provenance = WindowProvenance {
+        report_folder: report.folder,
+        ..provenance
+    };
     registry
         .open_with_extra_env(request, Vec::new(), Vec::new(), provenance)
         .await
@@ -6287,11 +6297,14 @@ async fn open_planned(
 ) -> Result<OpenedWindow, WindowOpenError> {
     let mut planned = planned;
     let mut hooks_left_out = None;
+    // Before the launch's entries are read and rendered: they name the copy.
+    let report = crate::config::ensure(config).await;
     // Read at each launch so a registration changed outside the daemon
     // is seen by the next window, and rewritten when out of date.
     if let Some(gate) = planned.hooks_gate.take() {
         let reconciled = mcp_registration::read_launch_entries(
             config,
+            &report,
             &gate.writes,
             &gate.profile,
             &gate.registration,
@@ -6369,6 +6382,7 @@ async fn open_planned(
     // table left out this way settles as left out at spawn.
     let mut injections = mcp_registration::render_profile_injections(
         config,
+        &report,
         std::mem::take(&mut planned.profile_injections),
         &mut planned.request.command,
         planned.host_paths.take(),
@@ -6450,6 +6464,7 @@ async fn open_planned(
             hook_timeouts: Some(planned.hook_timeouts),
         },
         launch_overlay: planned.launch_overlay,
+        report_folder: report.folder,
         ..provenance
     };
     let opened = registry

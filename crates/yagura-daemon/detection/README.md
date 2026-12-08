@@ -785,21 +785,23 @@ also run the commands a CLI reads its inbox through (see
 reports and are left out of the table.
 
 **How a hook finds the daemon.** A hook's door connects to the daemon of its
-window's instance; `--print-answer` alone connects to none (see above). When
-the daemon starts, it places a copy of
-its own executable (a hard link where the file system allows one) in a `bin`
-folder under the instance's state directory -- on Windows,
+window's instance; `--print-answer` alone connects to none (see above). The
+daemon keeps a copy of its own executable (a hard link where the file system
+allows one) in a `bin` folder under the instance's state directory -- on
+Windows,
 `%LOCALAPPDATA%\io.github.satoh-y-0323.yagura\bin\yagura-daemon.exe` for the default instance;
 on macOS, `~/.local/state/yagura/bin/yagura-daemon` (under `$XDG_STATE_HOME` when it is set)
 rather than under `~/Library/Application Support`, whose space a hook command cannot carry -- and
 puts that folder, which holds nothing else, in front of every window's
-`PATH`. A hook can then run `yagura-daemon --emit-status ...` from whatever
-shell its CLI uses. A profile's own `[env]` `PATH` replaces this one. Inside
-WSL the hooks call `yagura-daemon.exe`, which a Linux shell finds through the
-Windows part of WSL's `PATH`; a distribution with `appendWindowsPath = false`
-in `/etc/wsl.conf` does not find it. When the folder cannot be prepared, the
-daemon logs one warning at start-up and windows open with their `PATH`
-unchanged.
+`PATH` whenever it exists and is safe, whether or not the copy is in it yet. A
+hook can then run `yagura-daemon --emit-status ...` from whatever shell its CLI
+uses. A profile's own `[env]` `PATH` replaces this one. Inside WSL the hooks
+call `yagura-daemon.exe`, which a Linux shell finds through the Windows part of
+WSL's `PATH`; a distribution with `appendWindowsPath = false` in
+`/etc/wsl.conf` does not find it. When and how the daemon places the copy, what
+a hook does while it is not in place, and how an installer update takes turns
+with the daemon are described under
+[The daemon's report folder](../../../profiles/README.md#hooks-injection).
 
 **Claude Code** gets its hooks with every launch, added to whatever hooks you
 configured yourself. The Windows profile writes them to a settings file under

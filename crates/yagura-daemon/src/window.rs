@@ -450,6 +450,11 @@ pub struct WindowProvenance {
     /// from, which its overlay door's request is built by; `None` when the
     /// profile declares none.
     pub launch_overlay: Option<crate::launch_overlay::LaunchOverlaySpec>,
+    /// The report folder put in front of the window's `PATH`: what
+    /// [`crate::config::ensure`] found safe when the window was opened. `None`
+    /// leaves `PATH` as it is; a window opened without going through the IPC
+    /// and a window taken back have none.
+    pub report_folder: Option<PathBuf>,
 }
 
 /// Whether what the daemon sends of its own accord can reach a CLI: its
@@ -2241,6 +2246,7 @@ impl WindowRegistry {
                 palette,
                 (provenance.hooks, provenance.credentials),
                 credentials_folder.as_ref(),
+                provenance.report_folder.as_deref(),
             ))
             .await?;
         #[cfg(feature = "fault-injection")]
@@ -2638,6 +2644,7 @@ impl WindowRegistry {
         palette: Palette,
         (hooks, credentials): (HooksRoute, CredentialsMode),
         credentials_folder: Option<&CredentialsFolder>,
+        report_folder: Option<&Path>,
     ) -> Result<(PtySession, HooksRoute), WindowOpenError> {
         let platform = self.config.host_os.platform();
         let launched = credentials == CredentialsMode::Launch;
@@ -2649,6 +2656,7 @@ impl WindowRegistry {
             window_id,
             extra_profile_env,
             !launched,
+            report_folder,
         );
         let env_refs = env_refs_names(&self.config, status_token, &child_env, !launched);
         // Without its credentials file a `launch` window's hooks and bridge
@@ -3463,6 +3471,8 @@ impl WindowRegistry {
             credentials: credentials_mode(values.credentials),
             // Only an open creates the folder; a window taken back has its own.
             credentials_dir: None,
+            // A window taken back keeps the `PATH` its child was started with.
+            report_folder: None,
             hook_answers: crate::wake_file::HookAnswers::default(),
             // A row or record older than the fact, of a window whose profile
             // now declares an overlay: its CLI may hold the credentials in its
@@ -3863,6 +3873,7 @@ fn child_environment(
     window_id: &str,
     extra_profile_env: &[(String, String)],
     carries_credentials: bool,
+    report_folder: Option<&Path>,
 ) -> Vec<(String, String)> {
     let mut env: Vec<(String, String)> = Vec::new();
     let mut forwarded: Vec<String> = channel_env_names(status_token, carries_credentials)
@@ -3890,10 +3901,8 @@ fn child_environment(
         yagura_os::side_mark(config.host_os.platform()).to_string(),
     ));
     forwarded.push(WINDOW_HOST_ENV.to_string());
-    if let Some(path) = config
-        .report_dir
-        .as_deref()
-        .and_then(|dir| path_led_by(dir, &inherited_child_path(config)))
+    if let Some(path) =
+        report_folder.and_then(|dir| path_led_by(dir, &inherited_child_path(config)))
     {
         env.push((PATH_ENV.to_string(), path));
     }
@@ -5231,7 +5240,7 @@ mod tests {
         let token = StatusToken::from_override("0123456789abcdef0123456789abcdef")
             .expect("the override is a well-formed token");
 
-        let env = child_environment(&config, &token, "w1-test", &[], true);
+        let env = child_environment(&config, &token, "w1-test", &[], true, None);
 
         let wslenv = env
             .iter()
@@ -5263,7 +5272,7 @@ mod tests {
             ..config
         };
         let profile_env = [(WSLENV.to_string(), MCP_BRIDGE_ENV.to_string())];
-        let env = child_environment(&with_bridge, &token, "w1-test", &profile_env, true);
+        let env = child_environment(&with_bridge, &token, "w1-test", &profile_env, true, None);
         let wslenv = only_wslenv(&env);
         let items: Vec<&str> = wslenv.split(':').collect();
         let bridge_path = format!("{MCP_BRIDGE_ENV}/p");
@@ -5293,6 +5302,7 @@ mod tests {
             "w1-test",
             &[(WSLENV.to_string(), marks_and_user.to_string())],
             true,
+            None,
         );
         let from_base = child_environment(
             &DaemonConfig {
@@ -5306,6 +5316,7 @@ mod tests {
             "w1-test",
             &[],
             true,
+            None,
         );
 
         for (base, env) in [

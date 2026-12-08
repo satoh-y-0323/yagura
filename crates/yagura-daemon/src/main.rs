@@ -33,9 +33,9 @@ use yagura_daemon::child_env::{
 };
 use yagura_daemon::cli::{self, CliCommand, HOOK_STDIN_DRAIN_GRACE};
 use yagura_daemon::config::{
-    StartupParts, log_dir, prepare_report_dir, registration_cwd, remove_retired_beside_executable,
-    report_dir, resolve_default_window_cwd, resolve_input_echo_window_ms, resolve_max_windows,
-    resolve_resize_redraw_window_ms, resolve_status_token_override,
+    ReportKeeper, StartupParts, ensure, log_dir, registration_cwd,
+    remove_retired_beside_executable, resolve_default_window_cwd, resolve_input_echo_window_ms,
+    resolve_max_windows, resolve_resize_redraw_window_ms, resolve_status_token_override,
 };
 use yagura_daemon::control::{self, ApprovalPolicy};
 use yagura_daemon::detector::definition::bundled_definition_names;
@@ -591,13 +591,16 @@ async fn async_main(
     }
     config.mcp_config_dir = yagura_os::default_state_base_dir()
         .map(|base| yagura_os::instance_dir(&base, &namespace).join(MCP_CONFIG_DIR_NAME));
-    config.report_dir = tokio::task::spawn_blocking({
+    config.report_keeper = tokio::task::spawn_blocking({
         let namespace = namespace.clone();
-        move || resolve_report_dir(&namespace)
+        move || resolve_report_keeper(&namespace)
     })
     .await
     .ok()
     .flatten();
+    // The start waits for the first attempt, so the sweeps are over before the
+    // first request; a refusal is tried again when a window opens.
+    ensure(&config).await;
     // A named instance's registration must carry `YAGURA_INSTANCE` so
     // it never overwrites, or reads as, the default instance's own.
     config.instance_id = namespace.id().map(str::to_string);
@@ -787,35 +790,28 @@ fn resolve_mcp_bridge(platform: yagura_os::program::Platform) -> Option<PathBuf>
     bridge
 }
 
-/// Blocking: prepares the report directory once per start (see
-/// [`prepare_report_dir`]). `None`, with one warning, when it cannot be
-/// prepared: windows then open with their `PATH` unchanged.
-fn resolve_report_dir(namespace: &yagura_os::InstanceNamespace) -> Option<PathBuf> {
-    // The start waits for this, so the sweeps are over before the first request.
-    if let Ok(exe) = std::env::current_exe() {
-        remove_retired_beside_executable(&exe);
+/// Blocking: sweeps the retired copies beside the executable and makes the
+/// keeper of the report folder (see [`ReportKeeper`]). `None`, with one
+/// warning, when no keeper can be made: windows then open with their `PATH`
+/// unchanged.
+fn resolve_report_keeper(namespace: &yagura_os::InstanceNamespace) -> Option<Arc<ReportKeeper>> {
+    let exe = std::env::current_exe()
+        .map_err(|err| tracing::warn!("failed to resolve the daemon executable: {err}"))
+        .ok()?;
+    remove_retired_beside_executable(&exe);
+    let Some(base) = yagura_os::default_report_base_dir() else {
+        tracing::warn!(
+            "failed to resolve the report directory's base; windows open without the report dir              in PATH, so CLI hooks cannot reach the daemon"
+        );
+        return None;
+    };
+    let keeper = ReportKeeper::new(&base, namespace, exe);
+    if keeper.is_none() {
+        tracing::warn!(
+            "failed to identify the daemon executable; windows open without the report dir in              PATH, so CLI hooks cannot reach the daemon"
+        );
     }
-    let prepared = yagura_os::default_report_base_dir()
-        .ok_or_else(|| "failed to resolve the report directory's base".to_string())
-        .and_then(|base| {
-            let exe = std::env::current_exe()
-                .map_err(|err| format!("failed to resolve the daemon executable: {err}"))?;
-            let dir = report_dir(&base, namespace);
-            prepare_report_dir(&base, &dir, &exe).map(|()| dir)
-        });
-    match prepared {
-        Ok(dir) => {
-            tracing::info!("report dir: {}", dir.display());
-            Some(dir)
-        }
-        Err(reason) => {
-            tracing::warn!(
-                "{reason}; windows open without the report dir in PATH, so CLI hooks cannot \
-                 reach the daemon"
-            );
-            None
-        }
-    }
+    keeper.map(Arc::new)
 }
 
 /// Logs which build is running: the package version compiled in, the

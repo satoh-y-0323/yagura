@@ -55,7 +55,10 @@ mod windows {
 
     use crate::child_env::ChildBaseEnv;
     use crate::cli::{InstallerStep, InstallerStepKind, StopMode};
-    use crate::config::{DaemonConfig, OwnedEmptyDir, REPORT_EXE_NAME, report_dir};
+    use crate::config::{
+        DaemonConfig, LockMode, OwnedEmptyDir, REPORT_EXE_NAME, report_dir, report_lock_path,
+        with_report_lock,
+    };
     use crate::ipc::mcp_registration::{LeftRegistration, remove_rows_registering};
 
     use install_dir::{
@@ -172,35 +175,20 @@ mod windows {
         sweep_retired(dir, &[RELAY]);
         // Stage 1: the GUI, asked to close the way a session end does.
         install_dir::shut_down_gui_images(&[dir.join(GUI)]).context("cannot close the GUI")?;
-        // Stages 1b and 2: what runs the daemon is chosen before a name outside the
-        // folder is cut off, and ended after.
+        // Stages 1b to 2a run under every instance's report lock, so a daemon's
+        // placement of its copy cannot land between a cut and the end of the processes.
         let mut cut_dirs: Vec<PathBuf> = Vec::new();
-        let first = cut_off_links(
-            HeldImages::of(&daemon).context("cannot choose the daemon's processes")?,
-            dir,
-            REPORT_EXE_NAME,
+        let mut skipped: Vec<String> = Vec::new();
+        let locks = instance_locks();
+        let cut = with_locks(&locks, &mut skipped, &mut || {
+            cut_and_end_daemons(&daemon, dir, daemon_grace, &mut cut_dirs, lines)
+        });
+        lines.extend(
+            skipped
+                .into_iter()
+                .map(|name| format!("report_lock=skipped:{name}")),
         );
-        record_cuts(first.outcome(), &mut cut_dirs, lines);
-        let rest = first
-            .end(std::slice::from_ref(&daemon), daemon_grace)
-            .context("cannot end the daemon's processes")?;
-        note_rest("the daemon's processes", &rest);
-        // Stage 2a: a daemon that was starting before stage 1 may have linked the
-        // name again; cut it again and end what runs it.
-        let second = cut_off_links(
-            HeldImages::of(&daemon).context("cannot choose the daemon's processes")?,
-            dir,
-            REPORT_EXE_NAME,
-        );
-        record_cuts(second.outcome(), &mut cut_dirs, lines);
-        if second.outcome().cut.is_empty() {
-            drop(second);
-        } else {
-            let rest = second
-                .end(std::slice::from_ref(&daemon), daemon_grace)
-                .context("cannot end the daemon's processes")?;
-            note_rest("the daemon's processes", &rest);
-        }
+        cut?;
         // Stage 2b: the copies the cut left go even while a process runs one; the
         // file keeps another name, so only a name is removed.
         for cut_dir in &cut_dirs {
@@ -234,6 +222,87 @@ mod windows {
         let found = !left.is_empty();
         lines.extend(left.into_iter().map(|name| format!("left={name}")));
         Ok(if found { LEFT } else { DONE })
+    }
+
+    /// Stages 1b and 2: what runs the daemon is chosen before a name outside the
+    /// folder is cut off, and ended after. Stage 2a repeats it for a daemon that had
+    /// not placed its copy, or an earlier version's that does not take the lock.
+    fn cut_and_end_daemons(
+        daemon: &Path,
+        dir: &Path,
+        daemon_grace: Duration,
+        cut_dirs: &mut Vec<PathBuf>,
+        lines: &mut Vec<String>,
+    ) -> Result<()> {
+        let first = cut_off_links(
+            HeldImages::of(daemon).context("cannot choose the daemon's processes")?,
+            dir,
+            REPORT_EXE_NAME,
+        );
+        record_cuts(first.outcome(), cut_dirs, lines);
+        let rest = first
+            .end(std::slice::from_ref(&daemon.to_path_buf()), daemon_grace)
+            .context("cannot end the daemon's processes")?;
+        note_rest("the daemon's processes", &rest);
+        let second = cut_off_links(
+            HeldImages::of(daemon).context("cannot choose the daemon's processes")?,
+            dir,
+            REPORT_EXE_NAME,
+        );
+        record_cuts(second.outcome(), cut_dirs, lines);
+        if second.outcome().cut.is_empty() {
+            drop(second);
+        } else {
+            let rest = second
+                .end(std::slice::from_ref(&daemon.to_path_buf()), daemon_grace)
+                .context("cannot end the daemon's processes")?;
+            note_rest("the daemon's processes", &rest);
+        }
+        Ok(())
+    }
+
+    /// The lock file of each instance that has a folder now, by the folder's name.
+    /// None when the host names no report base: nothing is placed then either.
+    fn instance_locks() -> Vec<(String, PathBuf)> {
+        let Some(base) = yagura_os::default_report_base_dir() else {
+            return Vec::new();
+        };
+        let mut locks: Vec<(String, PathBuf)> = yagura_os::list_instances(&base)
+            .unwrap_or_default()
+            .iter()
+            .map(|instance| {
+                let name = yagura_os::instance_dir(&base, instance)
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                (name, report_lock_path(&base, instance))
+            })
+            .collect();
+        // A fixed order of taking is what keeps two steps from waiting on each other.
+        locks.sort();
+        locks
+    }
+
+    /// Runs `f` holding the lock of each of `locks`, taken in order and all let go
+    /// when `f` returns. A lock that cannot be taken is skipped by name (it is not
+    /// a reason to stop: the daemon does not place where it cannot lock either).
+    fn with_locks<R>(
+        locks: &[(String, PathBuf)],
+        skipped: &mut Vec<String>,
+        f: &mut dyn FnMut() -> R,
+    ) -> R {
+        let Some(((name, path), rest)) = locks.split_first() else {
+            return f();
+        };
+        // `f` does not run when the lock is refused, so it is still ours to run.
+        match with_report_lock(path, LockMode::Exclusive, || with_locks(rest, skipped, f)) {
+            Ok(done) => done,
+            Err(error) => {
+                eprintln!("{error}; going on without the lock of {name}");
+                skipped.push(name.clone());
+                with_locks(rest, skipped, f)
+            }
+        }
     }
 
     /// Whether `dir` holds a file only the app ships: the folder is the app's, so

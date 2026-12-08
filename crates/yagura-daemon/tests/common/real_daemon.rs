@@ -224,7 +224,16 @@ impl Sandbox {
 
     /// [`Sandbox::start`] from a terminal that sets `launcher_env`.
     pub async fn start_from(&self, launcher_env: &[(&str, &str)]) -> RunningDaemon {
-        self.connect_to(self.spawn_daemon(&daemon_bin(), launcher_env, true, &[]))
+        self.start_from_with_args(launcher_env, &[]).await
+    }
+
+    /// [`Sandbox::start_from`] with `args` added to the daemon's command line.
+    pub async fn start_from_with_args(
+        &self,
+        launcher_env: &[(&str, &str)],
+        args: &[&str],
+    ) -> RunningDaemon {
+        self.connect_to(self.spawn_daemon(&daemon_bin(), launcher_env, true, args))
             .await
     }
 
@@ -250,8 +259,7 @@ impl Sandbox {
 
     /// [`Sandbox::start`] with `args` added to the daemon's command line.
     pub async fn start_with_args(&self, args: &[&str]) -> RunningDaemon {
-        self.connect_to(self.spawn_daemon(&daemon_bin(), &[], true, args))
-            .await
+        self.start_from_with_args(&[], args).await
     }
 
     /// [`Sandbox::start`] with no `--profiles-dir`, so profiles come from the config root.

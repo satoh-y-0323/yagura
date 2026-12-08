@@ -1866,3 +1866,99 @@ mod wsl_file_tools {
         assert_eq!(std::fs::read(&real).expect("read real"), b"{}\n");
     }
 }
+
+// =============================================================================
+// Grok Build: while the daemon's copy cannot be placed, naming it is refused
+// =============================================================================
+
+/// A real daemon whose report folder cannot be made (a regular file stands in its place),
+/// asked as the approver to register and then remove the shipped Grok Build row against the
+/// `mcp_cli_stub` fixture. Everything the registration reads or writes is under the sandbox:
+/// the daemon's home is given as `HOME`/`USERPROFILE`, and the fixture profile names the
+/// stub's registry and settings file by absolute path inside the same home.
+#[tokio::test]
+async fn registering_a_row_that_names_the_daemon_is_refused_while_its_copy_cannot_be_placed_but_removal_is_not()
+ {
+    let sandbox = common::real_daemon::Sandbox::new("bundled-mcpreg-unplaced");
+    let home = sandbox.tree.make_dir("reg-home");
+    let state = sandbox.tree.make_dir("stub-state");
+    std::fs::write(state.join("registry.json"), "{}").expect("seed registry");
+    write_profile(
+        &sandbox.profiles_dir,
+        GROK_PLACED_ID,
+        &grok_fixture_profile("grok-build", &home, &state),
+    );
+    let report_dir = sandbox.report_dir();
+    std::fs::create_dir_all(report_dir.parent().expect("an instance root")).unwrap();
+    std::fs::write(&report_dir, b"in the way").unwrap();
+    let settings = home.join(GROK_SETTINGS_FILE);
+    let hooks = home.join(GROK_HOOKS_FILE);
+    for path in [&home, &state, &report_dir, &settings, &hooks] {
+        assert!(
+            path.starts_with(sandbox.tree.path()),
+            "{} must be inside the sandbox before anything runs",
+            path.display()
+        );
+    }
+    let home_text = home.to_str().expect("UTF-8");
+    let exe = std::env::current_exe().expect("the test executable");
+    let mut daemon = sandbox
+        .start_from_with_args(
+            &[("HOME", home_text), ("USERPROFILE", home_text)],
+            &["--approver-exe", exe.to_str().expect("UTF-8")],
+        )
+        .await;
+    register_approver(&mut daemon.client).await;
+
+    send(
+        &mut daemon.client,
+        &ClientMessage::RunMcpRegistration {
+            profile: GROK_PLACED_ID.to_string(),
+            action: McpRegistrationAction::Register,
+            request_id: 1,
+        },
+    )
+    .await;
+    let answer = read_response(&mut daemon.client).await;
+    let ran = matches!(answer, DaemonMessage::McpRegistrationRequested { .. });
+    let outcome = if ran {
+        Some(read_response(&mut daemon.client).await)
+    } else {
+        None
+    };
+    assert!(
+        !ran,
+        "registering a row that names the daemon must be refused while its copy is not in          place; it ran and ended with {outcome:?}"
+    );
+    assert!(
+        matches!(&answer, DaemonMessage::Error { code, .. } if code == "invalid_state"),
+        "the refusal is an invalid_state error: {answer:?}"
+    );
+    assert!(
+        !settings.exists() && !hooks.exists(),
+        "a refused registration writes nothing: settings {}, hooks {}",
+        settings.exists(),
+        hooks.exists()
+    );
+    assert_eq!(
+        std::fs::read_to_string(state.join("registry.json")).unwrap(),
+        "{}",
+        "a refused registration reaches no CLI"
+    );
+
+    send(
+        &mut daemon.client,
+        &ClientMessage::RunMcpRegistration {
+            profile: GROK_PLACED_ID.to_string(),
+            action: McpRegistrationAction::Remove,
+            request_id: 2,
+        },
+    )
+    .await;
+    let removal = read_response(&mut daemon.client).await;
+    assert!(
+        matches!(removal, DaemonMessage::McpRegistrationRequested { .. }),
+        "removing is never refused for want of the daemon's copy: {removal:?}"
+    );
+    let _ = read_response(&mut daemon.client).await;
+}

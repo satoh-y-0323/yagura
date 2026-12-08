@@ -22,7 +22,7 @@ use yagura_protocol::{
 };
 
 use crate::approval::ApprovalBroker;
-use crate::config::{DaemonConfig, REPORT_EXE_NAME};
+use crate::config::{DaemonConfig, REPORT_EXE_NAME, ReportView};
 use crate::control;
 use crate::host_paths::{FileTools, HostPaths};
 use crate::json_entry;
@@ -102,9 +102,11 @@ pub(super) async fn handle_list_mcp_registrations(
         outbound.reply(&unsupported_msg());
         return;
     }
+    // The rows name the daemon's copy; this is a moment to place it.
+    let report = crate::config::ensure(config).await;
     let turn = state.listings.begin(ListingTarget::McpRegistrations);
 
-    let built = build_listing(config, gates.role_and_profile_reads).await;
+    let built = build_listing(config, &report, gates.role_and_profile_reads).await;
 
     outbound.reply(&DaemonMessage::McpRegistrationsListed {
         request_id,
@@ -131,6 +133,7 @@ pub(super) async fn handle_list_mcp_registrations(
         for source in built.sources {
             let row_permits = Arc::clone(&row_permits);
             let config = config.clone();
+            let report = report.clone();
             let connection = Arc::clone(&connection);
             let bridge = bridge.clone();
             let writes = Arc::clone(&writes);
@@ -145,7 +148,8 @@ pub(super) async fn handle_list_mcp_registrations(
                 let Some(_slot) = turn.confirm(slot) else {
                     return;
                 };
-                let status = compute_status(&config, &source, &bridge, Some(&writes)).await;
+                let status =
+                    compute_status(&config, &report, &source, &bridge, Some(&writes)).await;
                 if !turn.is_cancelled() {
                     connection.push(DaemonPush::McpRegistrationStatus { request_id, status });
                 }
@@ -165,7 +169,11 @@ pub(super) async fn handle_list_mcp_registrations(
 /// per-row read that follows (each row's own `[mcp_registration]` table) is a
 /// second, unrelated pass of blocking file reads and runs on its own
 /// blocking thread.
-async fn build_listing(config: &DaemonConfig, role_and_profile_reads: &Semaphore) -> ListingBuilt {
+async fn build_listing(
+    config: &DaemonConfig,
+    report: &ReportView,
+    role_and_profile_reads: &Semaphore,
+) -> ListingBuilt {
     let bridge = config
         .mcp_bridge
         .as_ref()
@@ -175,9 +183,15 @@ async fn build_listing(config: &DaemonConfig, role_and_profile_reads: &Semaphore
         load_role_and_profile_state_blocking(config, role_and_profile_reads).await;
 
     let config = config.clone();
+    let report = report.clone();
     let bridge_for_rows = bridge.clone();
     let (rows, sources) = tokio::task::spawn_blocking(move || {
-        build_rows(&config, profile_listing, bridge_for_rows.as_deref())
+        build_rows(
+            &config,
+            &report,
+            profile_listing,
+            bridge_for_rows.as_deref(),
+        )
     })
     .await
     // Unreachable in practice (`build_rows` does not panic); an empty
@@ -197,6 +211,7 @@ async fn build_listing(config: &DaemonConfig, role_and_profile_reads: &Semaphore
 /// async runtime.
 fn build_rows(
     config: &DaemonConfig,
+    report: &ReportView,
     profile_listing: profile::ProfileListing,
     bridge: Option<&str>,
 ) -> (Vec<McpRegistrationRow>, Vec<RowSource>) {
@@ -218,7 +233,7 @@ fn build_rows(
         let toml_set = spec
             .toml_set()
             .map(|toml_set| to_wire_toml_set(toml_set, &target));
-        let entries = entries_preview(config, &spec, &target, bridge_for_listing);
+        let entries = entries_preview(config, report, &spec, &target, bridge_for_listing);
 
         rows.push(McpRegistrationRow {
             profile: entry.id.clone(),
@@ -388,6 +403,7 @@ fn to_wire_toml_set(
 /// keeps `{bridge}`; `bridge` is `None` while the bridge is not known.
 fn entries_preview(
     config: &DaemonConfig,
+    report: &ReportView,
     spec: &mcp_registration::McpRegistrationSpec,
     target: &mcp_registration::RegistrationTarget,
     bridge: Option<&str>,
@@ -395,7 +411,7 @@ fn entries_preview(
     let daemon = if spec.converts_paths() {
         None
     } else {
-        hook_daemon_path(config).ok().flatten()
+        hook_daemon_path(report).ok().flatten()
     };
     let context = EditContext {
         target: target.clone(),
@@ -429,11 +445,12 @@ fn to_wire_state(state: mcp_registration::RegistrationState) -> McpRegistrationS
 /// are rewritten first; a Register / Update reads its own result without.
 async fn compute_status(
     config: &DaemonConfig,
+    report: &ReportView,
     source: &RowSource,
     bridge: &str,
     writes: Option<&Semaphore>,
 ) -> McpRegistrationStatusInfo {
-    let mut status = compute_state(config, source, bridge, writes).await;
+    let mut status = compute_state(config, report, source, bridge, writes).await;
     if let ClaimCheck::Held(pointer) = check_claim(config, source).await {
         status.refused_by_claim = Some(pointer);
     }
@@ -442,13 +459,15 @@ async fn compute_status(
 
 async fn compute_state(
     config: &DaemonConfig,
+    report: &ReportView,
     source: &RowSource,
     bridge: &str,
     writes: Option<&Semaphore>,
 ) -> McpRegistrationStatusInfo {
     let (derived, observed_bridge) = registration_status(config, source, bridge).await;
     // `with_entries_status` leaves every state but registered or differing as it is.
-    let derived = with_entries_status(config, source, derived, &observed_bridge, writes).await;
+    let derived =
+        with_entries_status(config, report, source, derived, &observed_bridge, writes).await;
     build_status_info(source, derived, &observed_bridge)
 }
 
@@ -505,6 +524,7 @@ async fn registration_status(
 /// afterwards is merged the same way: a bridge that differs still shows.
 async fn with_entries_status(
     config: &DaemonConfig,
+    report: &ReportView,
     source: &RowSource,
     mut derived: mcp_registration::DerivedStatus,
     bridge: &str,
@@ -520,7 +540,7 @@ async fn with_entries_status(
     ) {
         return derived;
     }
-    let row = RowFiles::of(source);
+    let row = RowFiles::of(source, report);
     let read = match writes {
         Some(writes) => {
             let reconciled = reconcile_entries(
@@ -570,6 +590,7 @@ async fn with_entries_status(
 /// keeps the check to one file read per owned file on the host.
 pub(super) async fn read_launch_entries(
     config: &DaemonConfig,
+    report: &ReportView,
     writes: &Semaphore,
     profile: &str,
     spec: &mcp_registration::McpRegistrationSpec,
@@ -580,7 +601,7 @@ pub(super) async fn read_launch_entries(
         config,
         writes,
         profile,
-        RowFiles { spec, env },
+        RowFiles { spec, env, report },
         &target,
         None,
     )
@@ -769,7 +790,7 @@ async fn entries_context(
         return Ok(None);
     }
     let daemon = if edits.iter().any(|edit| edit.names_daemon(os)) {
-        resolve_status_daemon(config, row.spec, row.env).await?
+        resolve_status_daemon(config, row.report, row.spec, row.env).await?
     } else {
         None
     };
@@ -881,11 +902,12 @@ async fn read_entries_with(
 /// when the row's probe could not convert it.
 async fn resolve_status_daemon(
     config: &DaemonConfig,
+    report: &ReportView,
     spec: &mcp_registration::McpRegistrationSpec,
     env: &[(OsString, OsString)],
 ) -> Result<Option<String>, ()> {
     // A path the entries cannot carry is read as entries that cannot hold.
-    let Ok(Some(daemon)) = hook_daemon_path(config) else {
+    let Ok(Some(daemon)) = hook_daemon_path(report) else {
         return Ok(None);
     };
     match probe_path(config, spec, env, &daemon).await {
@@ -917,13 +939,14 @@ async fn resolve_status_bridge(
 
 /// The daemon's own copy in the report folder, the one a hook command runs,
 /// by the one name both writing an entry and reading it back use: `Ok(None)`
-/// when there is no report folder.
+/// when there is no report folder. The name is the same whether or not the
+/// copy stands there yet: an entry never changes the name it points at.
 ///
 /// A path holding whitespace is named by [`yagura_os::spaceless_path`], since
 /// a CLI escapes any quotes around it. `Err` when no such name exists, or the
 /// path cannot be written into a command unquoted for another reason.
-fn hook_daemon_path(config: &DaemonConfig) -> Result<Option<String>, String> {
-    let Some(dir) = config.report_dir.as_ref() else {
+fn hook_daemon_path(report: &ReportView) -> Result<Option<String>, String> {
+    let Some(dir) = report.folder.as_ref() else {
         return Ok(None);
     };
     let path =
@@ -1615,14 +1638,17 @@ impl PathConversion {
 /// open.
 pub(super) async fn render_profile_injections(
     config: &DaemonConfig,
+    report: &ReportView,
     injections: Vec<profile::UnrenderedInjection>,
     command: &mut [String],
     conversion: Option<PathConversion>,
 ) -> Result<Vec<CliInjection>, &'static str> {
     let door = if command.iter().any(|arg| arg == profile::DAEMON_PLACEHOLDER) {
-        match hook_daemon_path(config) {
-            Ok(Some(path)) => Some(PathBuf::from(path)),
-            Ok(None) => return Err("the daemon has no copy for a window to run"),
+        match hook_daemon_path(report) {
+            // A command runs the copy at once, unlike a hook, which can fall
+            // through to a later `PATH` entry: it must stand there.
+            Ok(Some(path)) if report.placed => Some(PathBuf::from(path)),
+            Ok(Some(_) | None) => return Err("the daemon has no copy for a window to run"),
             Err(_) => return Err(HOOK_DAEMON_NEEDS_QUOTING),
         }
     } else {
@@ -1793,6 +1819,13 @@ pub(super) async fn handle_run_mcp_registration(
         ));
         return;
     }
+    let report = crate::config::ensure(config).await;
+    // Before any step runs: a registration that names a copy that is not there
+    // would be left half done.
+    if needs_bridge && !report.placed && names_daemon(config, &source) {
+        outbound.reply(&error_msg("invalid_state", REASON_DAEMON_COPY_NOT_PLACED));
+        return;
+    }
     let Ok(permit) = Arc::clone(gates.change_permits).try_acquire_owned() else {
         outbound.reply(&error_msg(
             "resource_exhausted",
@@ -1823,7 +1856,7 @@ pub(super) async fn handle_run_mcp_registration(
         // Holds the change slot and the ledger's record until the operation
         // below, and the status re-read that follows it, both finish.
         let (steps, error) = match writes.acquire().await {
-            Ok(_slot) => run_operation(&config, &source, action).await,
+            Ok(_slot) => run_operation(&config, &report, &source, action).await,
             // Unreachable in practice: the semaphore is never closed.
             Err(_closed) => (Vec::new(), Some(REASON_NO_WRITE_SLOT.to_string())),
         };
@@ -1832,7 +1865,7 @@ pub(super) async fn handle_run_mcp_registration(
             .as_ref()
             .and_then(|path| path.to_str())
             .unwrap_or_default();
-        let status = compute_status(&config, &source, bridge, None).await;
+        let status = compute_status(&config, &report, &source, bridge, None).await;
         let error =
             error.or_else(|| unconfirmed_toml_set(&source, config.host_os, action, &status));
         running.finish(
@@ -1847,6 +1880,18 @@ pub(super) async fn handle_run_mcp_registration(
             &broker,
         );
     });
+}
+
+/// The fixed refusal of a Register / Update whose entries name the daemon's
+/// copy while it is not in the report folder.
+const REASON_DAEMON_COPY_NOT_PLACED: &str =
+    "the daemon's copy for hooks is not in place yet; try again";
+
+/// Whether any of `source`'s edits writes a path to the daemon's copy.
+fn names_daemon(config: &DaemonConfig, source: &RowSource) -> bool {
+    SettingsEdit::of(&source.spec, &source.target)
+        .iter()
+        .any(|edit| edit.names_daemon(config.host_os))
 }
 
 /// The fixed failure for a Register / Update whose settings-file edit was
@@ -1954,8 +1999,16 @@ pub(crate) async fn remove_rows_registering(config: &DaemonConfig, bridge: &str)
     let built = {
         let config = config.clone();
         let bridge = bridge.to_string();
-        tokio::task::spawn_blocking(move || build_rows(&config, profile_listing, Some(&bridge)))
-            .await
+        // A removal names no copy of the daemon.
+        tokio::task::spawn_blocking(move || {
+            build_rows(
+                &config,
+                &ReportView::default(),
+                profile_listing,
+                Some(&bridge),
+            )
+        })
+        .await
     };
     let Ok((rows, sources)) = built else {
         done.left.push(LeftRegistration {
@@ -1980,9 +2033,14 @@ pub(crate) async fn remove_rows_registering(config: &DaemonConfig, bridge: &str)
             }
             BridgeRegistration::Removable => {}
         }
-        if let Some(reason) = run_operation(config, source, McpRegistrationAction::Remove)
-            .await
-            .1
+        if let Some(reason) = run_operation(
+            config,
+            &ReportView::default(),
+            source,
+            McpRegistrationAction::Remove,
+        )
+        .await
+        .1
         {
             done.left.push(left(reason));
             continue;
@@ -2052,6 +2110,7 @@ async fn registers_bridge(
 /// one that was never written, and what is left over is unreferenced.
 async fn run_operation(
     config: &DaemonConfig,
+    report: &ReportView,
     source: &RowSource,
     action: McpRegistrationAction,
 ) -> (Vec<McpRegistrationStep>, Option<String>) {
@@ -2114,7 +2173,7 @@ async fn run_operation(
         for edit in edits.iter().filter(|edit| edit.owns_entries(os)) {
             match run_edit(
                 config,
-                RowFiles::of(source),
+                RowFiles::of(source, report),
                 edit,
                 EditChange::RemoveEntries,
                 empty,
@@ -2163,7 +2222,7 @@ async fn run_operation(
         .iter()
         .any(|edit| edit.names_daemon(os));
     let daemon = if names_daemon {
-        match resolve_operation_daemon(config, source, &mut steps).await {
+        match resolve_operation_daemon(config, report, source, &mut steps).await {
             Ok(daemon) => daemon,
             Err(reason) => return (steps, Some(reason)),
         }
@@ -2179,7 +2238,7 @@ async fn run_operation(
     };
     let set = set_edits(
         config,
-        RowFiles::of(source),
+        RowFiles::of(source, report),
         &context,
         SetScope::Everything,
         &mut steps,
@@ -2442,10 +2501,11 @@ async fn shared_removal(config: &DaemonConfig, source: &RowSource) -> SharedRemo
 /// carry.
 async fn resolve_operation_daemon(
     config: &DaemonConfig,
+    report: &ReportView,
     source: &RowSource,
     steps: &mut Vec<McpRegistrationStep>,
 ) -> Result<Option<String>, String> {
-    let Some(daemon) = hook_daemon_path(config)? else {
+    let Some(daemon) = hook_daemon_path(report)? else {
         return Ok(None);
     };
     let converted = resolve_operation_path(config, source, &daemon, steps).await?;
@@ -3076,13 +3136,16 @@ async fn run_edit(
 struct RowFiles<'a> {
     spec: &'a mcp_registration::McpRegistrationSpec,
     env: &'a [(OsString, OsString)],
+    /// The report folder an entry that names the daemon's copy points into.
+    report: &'a ReportView,
 }
 
 impl<'a> RowFiles<'a> {
-    fn of(source: &'a RowSource) -> Self {
+    fn of(source: &'a RowSource, report: &'a ReportView) -> Self {
         Self {
             spec: &source.spec,
             env: &source.env,
+            report,
         }
     }
 }

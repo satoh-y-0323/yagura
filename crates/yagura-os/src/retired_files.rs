@@ -99,10 +99,12 @@ pub enum PlaceError {
     Restored(#[source] io::Error),
     /// Giving the name a new file failed and the file could not be put back:
     /// it is still at `retired`.
-    #[error("cannot place a new file and cannot put the old one back from {}: {restore}", retired.display())]
+    #[error("cannot place a new file ({place}) and cannot put the old one back from {}: {restore}", retired.display())]
     NotRestored {
         /// Where the file was moved aside to, and still is.
         retired: PathBuf,
+        /// Why giving the name a new file failed.
+        place: io::Error,
         /// Why putting it back failed.
         restore: io::Error,
     },
@@ -154,7 +156,7 @@ pub fn move_aside_and_place(
     let Some(retired) = move_aside(path).map_err(PlaceError::NotMovedAside)? else {
         return Ok(None);
     };
-    let Err(error) = place(&retired) else {
+    let Err(place_error) = place(&retired) else {
         return Ok(Some(retired));
     };
     // A half-written file may stand under the name; it is not the old one.
@@ -166,10 +168,11 @@ pub fn move_aside_and_place(
         }
     }
     match move_back(&retired, path) {
-        Ok(()) => Err(PlaceError::Restored(error)),
-        Err(restore) => {
-            tracing::warn!(%restore, place = %error, path = %path.display(), "cannot put a file back under its name");
-            Err(PlaceError::NotRestored { retired, restore })
-        }
+        Ok(()) => Err(PlaceError::Restored(place_error)),
+        Err(restore) => Err(PlaceError::NotRestored {
+            retired,
+            place: place_error,
+            restore,
+        }),
     }
 }

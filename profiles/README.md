@@ -1404,17 +1404,33 @@ args = ["--plugin-dir", "{hooks_config_dir}"]
 ```
 
 **The daemon's report folder.** A hook names the daemon as `yagura-daemon`
-with no path. At start-up the daemon places its own executable (a hard link
-where the file system allows one, a copy otherwise) as `yagura-daemon` --
-`yagura-daemon.exe` on Windows -- in `bin` under the instance's state
-directory, replacing what an earlier start left there, and puts that folder in
-front of every window's `PATH`. The folder holds that one file and nothing
-else; the installation folder is not used, because it also holds files (an
-uninstaller) a shell in a window must not find by name. When the folder cannot
-be prepared, the daemon logs one warning and windows open with `PATH`
-unchanged. A profile's own `[env]` `PATH` replaces the one the daemon builds.
-A WSL profile's hooks run inside the distribution, where the bare name is not
-resolved, so they call `yagura-daemon.exe`.
+with no path. The daemon keeps its own executable (a hard link where the file
+system allows one, a copy otherwise) as `yagura-daemon` -- `yagura-daemon.exe`
+on Windows -- in `bin` under the instance's state directory, replacing what an
+earlier start left there, and puts that folder in front of every window's
+`PATH` whenever the folder exists and is safe, whether or not the copy is in it
+yet: a hook resolves the name when it runs. The folder holds that one file and
+nothing else; the installation folder is not used, because it also holds files
+(an uninstaller) a shell in a window must not find by name.
+
+The daemon places the copy at start-up. When that is refused, it tries again
+when a window opens, when the MCP registrations are listed or changed, and
+when a window's hook or MCP bridge reaches it; a request that arrives while an
+attempt is running uses that attempt's result instead of starting another.
+Each failed attempt logs one warning naming the step and the operating
+system's error. While the copy is not in place, a hook finds the copy an
+earlier version left, or falls through to the next folder on `PATH` and, when
+none has the name, fails as the CLI reports it; a profile whose `[command]`
+runs `{daemon}` does not open a window; and registering or updating a CLI
+whose entries name the daemon is refused (`invalid_state`, "the daemon's copy
+for hooks is not in place yet; try again"). When the folder itself cannot be
+made (a file is in its place, or on Unix a symbolic link is on the way),
+windows open with `PATH` unchanged until it can be. An installer update and a
+daemon placing its copy take turns through `bin.lock` beside the folder; an
+update that cannot take the lock goes on and reports `report_lock=skipped:`
+with the instance's name. A profile's own `[env]` `PATH` replaces the one the
+daemon builds. A WSL profile's hooks run inside the distribution, where the
+bare name is not resolved, so they call `yagura-daemon.exe`.
 
 **A hook that depends on registration.** When the profile's
 `[mcp_registration]` owns settings-file entries (a `toml_set.entries`, or a

@@ -26,10 +26,9 @@ use windows::Win32::Foundation::{
     ERROR_FILE_NOT_FOUND, ERROR_HANDLE_EOF, ERROR_MORE_DATA, ERROR_PATH_NOT_FOUND, FILETIME, HANDLE,
 };
 use windows::Win32::Storage::FileSystem::{
-    BY_HANDLE_FILE_INFORMATION, DELETE, FILE_DISPOSITION_FLAG_DELETE,
-    FILE_DISPOSITION_FLAG_DO_NOT_DELETE, FILE_DISPOSITION_INFO_EX, FILE_FLAG_BACKUP_SEMANTICS,
-    FILE_READ_ATTRIBUTES, FileDispositionInfoEx, FindClose, FindFirstFileNameW, FindNextFileNameW,
-    GetFileInformationByHandle, GetVolumePathNameW, SetFileInformationByHandle,
+    DELETE, FILE_DISPOSITION_FLAG_DELETE, FILE_DISPOSITION_FLAG_DO_NOT_DELETE,
+    FILE_DISPOSITION_INFO_EX, FILE_FLAG_BACKUP_SEMANTICS, FileDispositionInfoEx, FindClose,
+    FindFirstFileNameW, FindNextFileNameW, GetVolumePathNameW, SetFileInformationByHandle,
 };
 use windows::Win32::System::RestartManager::{
     CCH_RM_SESSION_KEY, RM_UNIQUE_PROCESS, RmEndSession, RmForceShutdown, RmRegisterResources,
@@ -42,6 +41,7 @@ use super::bounded_wait::{BoundedWait, MAX_HANDLES, wait_any};
 use super::command_line::win32_error_to_io;
 use super::tree_end::list_processes;
 use super::{WindowsIpc, process_image_path_of, process_user_sid_of};
+use crate::file_identity::{FileIdentity, file_identity};
 use crate::install_dir::{
     CutOff, INSTALLER_MARK_ENV, InstallerMode, Uncut, UncutReason, installer_mode_for_chain,
 };
@@ -61,24 +61,6 @@ const SHARE_ALL: u32 = 0x7;
 const CHAIN_LIMIT: usize = 64;
 /// Where the named pipes are listed.
 const PIPE_DIRECTORY: &str = r"\\.\pipe\";
-
-/// The volume and file id of the file at `path`, read through a handle that
-/// asks for no access to its content.
-fn file_identity(path: &Path) -> Option<(u32, u64)> {
-    let file = OpenOptions::new()
-        .access_mode(FILE_READ_ATTRIBUTES.0)
-        .share_mode(SHARE_ALL)
-        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS.0)
-        .open(path)
-        .ok()?;
-    let mut info = BY_HANDLE_FILE_INFORMATION::default();
-    // SAFETY: the handle is open for the call and `info` is a live local.
-    unsafe { GetFileInformationByHandle(HANDLE(file.as_raw_handle() as isize), &mut info) }.ok()?;
-    Some((
-        info.dwVolumeSerialNumber,
-        u64::from(info.nFileIndexHigh) << 32 | u64::from(info.nFileIndexLow),
-    ))
-}
 
 /// Whether `first` and `second` are one file: the same volume and file id,
 /// however each is named. A file that cannot be opened is no one's twin.
@@ -111,7 +93,7 @@ impl ChosenProcess {
 
 /// Opens `pid` once and chooses it when it belongs to `own` and its image is
 /// one of `wanted`, reading all three facts through that handle.
-fn choose(pid: u32, wanted: &[(u32, u64)], own: &str) -> Option<ChosenProcess> {
+fn choose(pid: u32, wanted: &[FileIdentity], own: &str) -> Option<ChosenProcess> {
     // SAFETY: OpenProcess takes plain values and returns a new handle or an
     // error.
     let opened = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
@@ -147,7 +129,7 @@ fn choose(pid: u32, wanted: &[(u32, u64)], own: &str) -> Option<ChosenProcess> {
 /// Returns an error when the calling user cannot be read or the processes
 /// cannot be listed.
 pub fn select_image_processes(images: &[PathBuf]) -> Result<Vec<ChosenProcess>, OsError> {
-    let wanted: Vec<(u32, u64)> = images
+    let wanted: Vec<FileIdentity> = images
         .iter()
         .filter_map(|path| file_identity(path))
         .collect();

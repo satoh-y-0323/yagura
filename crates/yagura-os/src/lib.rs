@@ -23,6 +23,7 @@ pub mod bundled_conpty;
 mod bundled_conpty_pins;
 pub mod capture;
 pub mod desktop_notice;
+pub mod file_identity;
 pub mod file_replace;
 #[cfg(windows)]
 pub mod foreground;
@@ -55,6 +56,7 @@ pub mod wsl;
 pub use capture::{
     CaptureEnv, CaptureLimits, CaptureOutcome, CapturedChild, MarkerOutcome, spawn_captured,
 };
+pub use file_identity::{FileIdentity, file_identity};
 pub use file_replace::replace_existing_file;
 pub use hook_path::{SpacelessPathError, spaceless_path, spaceless_path_from};
 pub use instance::{

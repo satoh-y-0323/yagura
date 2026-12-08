@@ -635,6 +635,44 @@ async fn the_report_name_is_cut_off_and_only_a_file_that_blocks_the_installer_is
         "a name that cannot be cut is not something left in the installer's way: {}",
         uncut.describe()
     );
+
+    // (5) An instance whose lock file cannot be opened is skipped by name and is no reason
+    // to stop; the lock of every other instance is free again once the step is over.
+    let (blocked_lock, other_lock) = ("tmp-la", "tmp-lb");
+    let lock_of = |instance: &str| world.report_dir_of(instance).with_file_name("bin.lock");
+    for instance in [blocked_lock, other_lock] {
+        std::fs::create_dir_all(world.report_dir_of(instance).parent().unwrap()).unwrap();
+    }
+    std::fs::create_dir(lock_of(blocked_lock)).unwrap();
+    let skipped = world.run_step("stop-install", &dir, &GRACES).await;
+    assert_eq!(skipped.code, Some(0), "{}", skipped.describe());
+    let skipped_name = format!(
+        "skipped:{}",
+        lock_of(blocked_lock)
+            .parent()
+            .unwrap()
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+    );
+    assert!(
+        skipped
+            .values("report_lock")
+            .contains(&skipped_name.as_str()),
+        "the instance whose lock file cannot be opened must be named: {}",
+        skipped.describe()
+    );
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(lock_of(other_lock))
+        .unwrap();
+    assert!(
+        lock.try_lock().is_ok(),
+        "the step must have let go of the instance's lock; {}",
+        skipped.describe()
+    );
 }
 
 #[tokio::test]

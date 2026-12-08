@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 
 use common::bins::install_window_runtime;
 use common::real_daemon::{RunningDaemon, Sandbox, daemon_base_dirs, daemon_bin};
-use yagura_daemon::config::{REPORT_EXE_NAME, prepare_report_dir};
+use yagura_daemon::config::{REPORT_EXE_NAME, prepare_report_dir, report_lock_path};
 use yagura_os::install_dir::{CONPTY_DLL_NAME, OPEN_CONSOLE_EXE_NAME, RELAY_EXE_NAME};
 use yagura_test_support::paths::TempDir;
 use yagura_test_support::process::install_exe;
@@ -90,17 +90,6 @@ fn non_empty(entries: Vec<PathBuf>) -> Vec<PathBuf> {
         .collect()
 }
 
-/// The `PATH` a child receives when the report folder cannot be made (a regular file
-/// occupies its place), i.e. what children received before the folder existed. On Windows
-/// that is not the daemon's own `PATH`, so it has to be observed. The blocking file is
-/// left in place and the daemon is stopped before this returns.
-async fn original_child_path(sandbox: &Sandbox) -> Vec<PathBuf> {
-    std::fs::create_dir_all(sandbox.report_dir().parent().unwrap()).unwrap();
-    std::fs::write(sandbox.report_dir(), b"in the way").unwrap();
-    let mut daemon = sandbox.start().await;
-    non_empty(daemon.probed_path(sandbox, "probe").await)
-}
-
 fn assert_paths(actual: &[PathBuf], expected: &[PathBuf], what: &str) {
     let matches =
         actual.len() == expected.len() && actual.iter().zip(expected).all(|(a, e)| same_path(a, e));
@@ -115,18 +104,58 @@ fn assert_paths(actual: &[PathBuf], expected: &[PathBuf], what: &str) {
 async fn child_path_leads_with_the_report_folder_and_keeps_the_original_entries_in_order() {
     let sandbox = Sandbox::new("child-path-leads");
     sandbox.write_path_probe_profile("probe", "");
-    let original = original_child_path(&sandbox).await;
-    std::fs::remove_file(sandbox.report_dir()).unwrap();
+    let report_dir = sandbox.report_dir();
+    let instance_root = report_dir.parent().unwrap().to_path_buf();
+    std::fs::create_dir_all(&instance_root).unwrap();
+    // A regular file stands where the report folder belongs, so the folder cannot be made.
+    std::fs::write(&report_dir, b"in the way").unwrap();
     let mut daemon = sandbox.start().await;
 
-    let entries = daemon.probed_path(&sandbox, "probe").await;
+    // (1) Without the folder a window keeps the PATH it would have had before there was one.
+    let original = non_empty(daemon.probed_path(&sandbox, "probe").await);
+    assert!(
+        !original
+            .iter()
+            .any(|entry| entry.starts_with(&instance_root)),
+        "no entry may point into the report folder's instance root while the folder does not          exist; got {original:?}"
+    );
+    if cfg!(windows) {
+        let system32 = Path::new(&std::env::var_os("SystemRoot").unwrap()).join("System32");
+        assert!(
+            original.iter().any(|entry| same_path(entry, &system32)),
+            "the child must still receive its usual PATH; got {original:?}"
+        );
+    } else {
+        assert_paths(
+            &original,
+            &daemon_base_dirs(),
+            "the child keeps the daemon's PATH",
+        );
+    }
 
-    let mut expected = vec![sandbox.report_dir()];
+    // (2) Once the folder can be made, the next window gets it in front of the same entries,
+    // although something else still stands at the name the daemon's copy belongs at.
+    std::fs::remove_file(&report_dir).unwrap();
+    std::fs::create_dir_all(report_dir.join(REPORT_EXE_NAME)).unwrap();
+    let mut expected = vec![report_dir.clone()];
     expected.extend(original);
+    let entries = daemon.probed_path(&sandbox, "probe").await;
     assert_paths(
         &non_empty(entries),
         &non_empty(expected),
         "a window's PATH must be the report folder followed by the entries the child          received before",
+    );
+
+    // (3) Once the name is free, the next window places the daemon's copy there.
+    std::fs::remove_dir(report_dir.join(REPORT_EXE_NAME)).unwrap();
+    daemon.probed_path(&sandbox, "probe").await;
+    let placed = std::fs::read(report_dir.join(REPORT_EXE_NAME)).unwrap_or_default();
+    let original_bytes = std::fs::read(daemon_bin()).unwrap();
+    assert!(
+        placed == original_bytes,
+        "the daemon's own copy must stand in the report folder once its name is free ({}          bytes expected, {} found)",
+        original_bytes.len(),
+        placed.len()
     );
 }
 
@@ -209,6 +238,11 @@ async fn a_stale_executable_in_the_report_folder_is_replaced_at_startup() {
     );
 }
 
+/// The identity `exe` has now, the one the daemon placing it started from.
+fn image_of(exe: &Path) -> yagura_os::FileIdentity {
+    yagura_os::file_identity(exe).unwrap()
+}
+
 /// A state root with an empty report folder in it and a stand-in executable beside it.
 fn report_fixture(tag: &str) -> (TempDir, PathBuf, PathBuf, PathBuf) {
     let tree = TempDir::new("yagura-report-dir", tag);
@@ -222,14 +256,14 @@ fn report_fixture(tag: &str) -> (TempDir, PathBuf, PathBuf, PathBuf) {
 
 #[test]
 fn a_staging_file_an_interrupted_start_left_is_removed() {
-    let (_tree, state, dir, exe) = report_fixture("stale-staging");
+    let (_tree, _state, dir, exe) = report_fixture("stale-staging");
     std::fs::write(
         dir.join(format!(".{REPORT_EXE_NAME}.tmp-1")),
         b"half-written",
     )
     .unwrap();
 
-    prepare_report_dir(&state, &dir, &exe).unwrap();
+    prepare_report_dir(&dir, &exe, image_of(&exe)).unwrap();
 
     let names: Vec<String> = std::fs::read_dir(&dir)
         .unwrap()
@@ -240,10 +274,16 @@ fn a_staging_file_an_interrupted_start_left_is_removed() {
 
 #[test]
 fn a_report_executable_that_cannot_be_replaced_and_is_not_the_daemon_is_an_error() {
-    let (_tree, state, dir, exe) = report_fixture("blocked-target");
+    let (_tree, _state, dir, exe) = report_fixture("blocked-target");
     std::fs::create_dir(dir.join(REPORT_EXE_NAME)).unwrap();
 
-    assert!(prepare_report_dir(&state, &dir, &exe).is_err());
+    let message = prepare_report_dir(&dir, &exe, image_of(&exe))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        message.contains("cannot move the file aside") && message.contains("not a regular file"),
+        "the error must name the refused step and why it was refused: {message}"
+    );
 }
 
 // A file held open without delete sharing refuses a rename over it and a move aside
@@ -255,7 +295,7 @@ mod in_use {
 
     use yagura_daemon::config::{REPORT_EXE_NAME, prepare_report_dir};
 
-    use super::report_fixture;
+    use super::{image_of, report_fixture};
 
     const FILE_SHARE_READ: u32 = 0x0000_0001;
 
@@ -269,12 +309,12 @@ mod in_use {
 
     #[test]
     fn an_executable_in_use_that_is_already_the_daemon_is_kept() {
-        let (_tree, state, dir, exe) = report_fixture("in-use-same");
+        let (_tree, _state, dir, exe) = report_fixture("in-use-same");
         let target = dir.join(REPORT_EXE_NAME);
         std::fs::copy(&exe, &target).unwrap();
         let _held = hold_open(&target);
 
-        assert_eq!(prepare_report_dir(&state, &dir, &exe), Ok(()));
+        prepare_report_dir(&dir, &exe, image_of(&exe)).unwrap();
         assert_eq!(
             std::fs::read(&target).unwrap(),
             std::fs::read(&exe).unwrap()
@@ -283,12 +323,18 @@ mod in_use {
 
     #[test]
     fn an_executable_in_use_that_differs_from_the_daemon_is_an_error() {
-        let (_tree, state, dir, exe) = report_fixture("in-use-other");
+        let (_tree, _state, dir, exe) = report_fixture("in-use-other");
         let target = dir.join(REPORT_EXE_NAME);
         std::fs::write(&target, b"an older daemon").unwrap();
         let _held = hold_open(&target);
 
-        assert!(prepare_report_dir(&state, &dir, &exe).is_err());
+        let message = prepare_report_dir(&dir, &exe, image_of(&exe))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            message.contains("cannot move the file aside") && message.contains("(os error 32)"),
+            "the error must name the refused step and the OS error: {message}"
+        );
     }
 }
 
@@ -308,7 +354,7 @@ fn names_in(dir: &Path) -> Vec<String> {
 
 #[test]
 fn retired_copies_nothing_runs_are_removed_when_the_report_folder_is_prepared() {
-    let (_tree, state, dir, exe) = report_fixture("retired-swept");
+    let (_tree, _state, dir, exe) = report_fixture("retired-swept");
     let target = dir.join(REPORT_EXE_NAME);
     std::fs::write(&target, b"an older daemon").unwrap();
     for number in 1..=2 {
@@ -319,7 +365,7 @@ fn retired_copies_nothing_runs_are_removed_when_the_report_folder_is_prepared() 
         .unwrap();
     }
 
-    prepare_report_dir(&state, &dir, &exe).unwrap();
+    prepare_report_dir(&dir, &exe, image_of(&exe)).unwrap();
 
     assert_eq!(names_in(&dir), vec![REPORT_EXE_NAME.to_string()]);
     assert_eq!(
@@ -338,7 +384,7 @@ mod running_image {
     use yagura_test_support::process::install_exe;
 
     use super::common::bins::echo_child_path;
-    use super::{names_in, report_fixture};
+    use super::{image_of, names_in, report_fixture};
 
     /// A process whose image is `path`, kept alive by the stdin it holds open; ended
     /// when dropped.
@@ -368,13 +414,13 @@ mod running_image {
     #[cfg(windows)]
     #[test]
     fn a_running_report_executable_is_moved_aside_for_the_new_one_and_swept_once_it_ends() {
-        let (_tree, state, dir, exe) = report_fixture("running-image");
+        let (_tree, _state, dir, exe) = report_fixture("running-image");
         let target = dir.join(REPORT_EXE_NAME);
         install_exe(&echo_child_path(), &target);
         let image = std::fs::read(&target).unwrap();
         let running = Running::start(&target);
 
-        assert_eq!(prepare_report_dir(&state, &dir, &exe), Ok(()));
+        prepare_report_dir(&dir, &exe, image_of(&exe)).unwrap();
 
         let retired = format!("{REPORT_EXE_NAME}.old-1");
         assert_eq!(
@@ -393,7 +439,7 @@ mod running_image {
         );
 
         drop(running);
-        assert_eq!(prepare_report_dir(&state, &dir, &exe), Ok(()));
+        prepare_report_dir(&dir, &exe, image_of(&exe)).unwrap();
         assert_eq!(
             names_in(&dir),
             vec![REPORT_EXE_NAME.to_string()],
@@ -404,12 +450,12 @@ mod running_image {
     #[cfg(unix)]
     #[test]
     fn a_running_report_executable_is_replaced_in_place_and_nothing_is_moved_aside() {
-        let (_tree, state, dir, exe) = report_fixture("running-image");
+        let (_tree, _state, dir, exe) = report_fixture("running-image");
         let target = dir.join(REPORT_EXE_NAME);
         install_exe(&echo_child_path(), &target);
         let _running = Running::start(&target);
 
-        assert_eq!(prepare_report_dir(&state, &dir, &exe), Ok(()));
+        prepare_report_dir(&dir, &exe, image_of(&exe)).unwrap();
 
         assert_eq!(names_in(&dir), vec![REPORT_EXE_NAME.to_string()]);
         assert_eq!(
@@ -467,35 +513,48 @@ async fn a_start_removes_the_retired_copies_beside_its_executable_and_in_the_rep
 }
 
 // =============================================================================
-// When the folder cannot be made the window still opens, PATH untouched
+// A held lock keeps the daemon from placing its copy; the folder is still handed out
 // =============================================================================
 
 #[tokio::test]
-async fn window_opens_without_the_report_folder_in_path_when_it_cannot_be_made() {
-    let sandbox = Sandbox::new("report-folder-blocked");
+async fn a_daemon_does_not_place_its_copy_while_the_lock_beside_the_folder_is_held() {
+    let sandbox = Sandbox::new("report-lock-held");
     sandbox.write_path_probe_profile("probe", "");
+    let report_dir = sandbox.report_dir();
+    std::fs::create_dir_all(report_dir.parent().unwrap()).unwrap();
+    // The report folder is `<base>/<instance>/bin`, so its base is two levels up.
+    let lock_path = report_lock_path(report_dir.ancestors().nth(2).unwrap(), &sandbox.namespace());
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(&lock_path)
+        .unwrap();
+    lock.lock().unwrap();
+    let mut daemon = sandbox.start().await;
 
-    let entries = original_child_path(&sandbox).await;
-
+    let entries = non_empty(daemon.probed_path(&sandbox, "probe").await);
     assert!(
-        !entries
-            .iter()
-            .any(|entry| entry.starts_with(sandbox.report_dir().parent().unwrap())),
-        "no entry may point into the report folder's instance root when the report folder does not exist; got          {entries:?}"
+        entries
+            .first()
+            .is_some_and(|entry| same_path(entry, &report_dir)),
+        "the report folder leads the PATH although the copy is not placed: {entries:?}"
     );
-    if cfg!(windows) {
-        let system32 = Path::new(&std::env::var_os("SystemRoot").unwrap()).join("System32");
-        assert!(
-            entries.iter().any(|entry| same_path(entry, &system32)),
-            "the child must still receive its usual PATH; got {entries:?}"
-        );
-    } else {
-        assert_paths(
-            &entries,
-            &daemon_base_dirs(),
-            "the child keeps the daemon's PATH",
-        );
-    }
+    assert!(
+        !report_dir.join(REPORT_EXE_NAME).exists(),
+        "the daemon must not place its copy while another process holds the lock"
+    );
+
+    lock.unlock().unwrap();
+    daemon.probed_path(&sandbox, "probe").await;
+    let placed = std::fs::read(report_dir.join(REPORT_EXE_NAME)).unwrap_or_default();
+    let original_bytes = std::fs::read(daemon_bin()).unwrap();
+    assert!(
+        placed == original_bytes,
+        "the daemon places its copy once the lock is free ({} bytes expected, {} found)",
+        original_bytes.len(),
+        placed.len()
+    );
 }
 
 // =============================================================================

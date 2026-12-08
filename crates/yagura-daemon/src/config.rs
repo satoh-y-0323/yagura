@@ -1,11 +1,15 @@
 //! Daemon configuration for the PTY sessions and the IPC server.
 
 use std::ffi::OsStr;
+use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
-use yagura_os::InstanceNamespace;
+use tokio::sync::Semaphore;
 use yagura_os::program::ProgramLookup;
+use yagura_os::{FileIdentity, InstanceNamespace};
 
 use crate::child_env::ChildBaseEnv;
 use crate::control::ApprovalPolicy;
@@ -314,9 +318,16 @@ pub struct DaemonConfig {
     /// Directory holding the daemon's own executable under a fixed name
     /// (see [`prepare_report_dir`]), put in front of every child's `PATH` so
     /// a CLI's hook can name the daemon the same way from any shell. `None`
-    /// when it could not be prepared: children's `PATH` is then left as is.
-    /// Defaults to `None`.
+    /// when there is none: children's `PATH` is then left as is. Read only
+    /// when [`DaemonConfig::report_keeper`] is `None`, which takes the folder
+    /// and its copy as already prepared. Defaults to `None`.
     pub report_dir: Option<PathBuf>,
+
+    /// Keeps the report folder and the daemon's copy in it, preparing them
+    /// again whenever a window opens or a hook reaches the daemon until both
+    /// hold. `None` (the default) means both are already prepared as
+    /// [`DaemonConfig::report_dir`] says; the daemon binary sets one.
+    pub report_keeper: Option<Arc<ReportKeeper>>,
 
     /// Whether a newly created plan waits for the operator's approval before
     /// any of its task windows can open, merged in by
@@ -694,6 +705,7 @@ impl Default for DaemonConfig {
             mcp_bridge: None,
             mcp_config_dir: None,
             report_dir: None,
+            report_keeper: None,
             plan_approval_required: crate::control::PLAN_APPROVAL_REQUIRED_BY_DEFAULT,
             model_choices_max_concurrent: DEFAULT_MODEL_CHOICES_MAX_CONCURRENT,
             model_choices_timeout: Duration::from_secs(DEFAULT_MODEL_CHOICES_TIMEOUT_SECS),
@@ -734,6 +746,14 @@ pub fn log_dir(state_base: &Path, namespace: &InstanceNamespace) -> PathBuf {
 #[must_use]
 pub fn report_dir(report_base: &Path, namespace: &InstanceNamespace) -> PathBuf {
     yagura_os::instance_dir(report_base, namespace).join("bin")
+}
+
+/// Composes the lock file the daemon's placement of its copy and an
+/// installer's update take turns through: `<report_base>/<namespace>/bin.lock`,
+/// beside the report folder so it stays inside the instance's own folder.
+#[must_use]
+pub fn report_lock_path(report_base: &Path, namespace: &InstanceNamespace) -> PathBuf {
+    yagura_os::instance_dir(report_base, namespace).join("bin.lock")
 }
 
 /// An owner-only directory the daemon keeps empty, together with the base it
@@ -790,73 +810,418 @@ pub const REPORT_EXE_NAME: &str = if cfg!(windows) {
     "yagura-daemon"
 };
 
-/// Blocking: places `exe` in `dir` (below `report_base`) as
-/// [`REPORT_EXE_NAME`], replacing whatever an earlier start left there.
+/// Why [`prepare_report_dir`] could not give the report folder the daemon's
+/// copy. Each variant names the step that was refused and every OS error that
+/// step met.
+#[derive(Debug, thiserror::Error)]
+pub enum ReportDirError {
+    /// The copy could be neither hard-linked nor copied under its staging name.
+    #[error(
+        "failed to stage {} in {}: it could not be linked ({link}) or copied ({copy})",
+        exe.display(),
+        dir.display()
+    )]
+    Stage {
+        /// The executable that was to be placed.
+        exe: PathBuf,
+        /// The report folder.
+        dir: PathBuf,
+        /// Why linking failed.
+        link: std::io::Error,
+        /// Why copying failed.
+        copy: std::io::Error,
+    },
+    /// What was staged is not the image this daemon started from: the file at
+    /// the executable's path was replaced after the start.
+    #[error(
+        "the file at {} is not the image this daemon started from",
+        exe.display()
+    )]
+    ImageMoved {
+        /// The daemon's executable path.
+        exe: PathBuf,
+    },
+    /// The name holds another file that could not be renamed over, and could
+    /// not be moved aside for the copy either.
+    #[error("failed to replace {}: {replace}; {place}", target.display())]
+    Replace {
+        /// The name in the report folder.
+        target: PathBuf,
+        /// Why renaming over it failed.
+        replace: std::io::Error,
+        /// Why moving it aside and placing the copy failed.
+        place: yagura_os::retired_files::PlaceError,
+    },
+    /// The name was vacated by the time it was looked at, and giving it the
+    /// copy still failed.
+    #[error(
+        "failed to replace {}: {replace}; the name was vacated but the copy could not be placed: {rename}",
+        target.display()
+    )]
+    ReplaceIntoVacated {
+        /// The name in the report folder.
+        target: PathBuf,
+        /// Why renaming over it failed.
+        replace: std::io::Error,
+        /// Why renaming into the vacated name failed.
+        rename: std::io::Error,
+    },
+}
+
+/// Blocking: places `exe` in `dir` as [`REPORT_EXE_NAME`], replacing whatever
+/// an earlier start left there. `image` is the identity `exe` had when this
+/// daemon started ([`yagura_os::file_identity`]): only that file is placed.
 ///
 /// A hard link when the filesystem allows one, otherwise a copy; either is
 /// staged under a temporary name and renamed over the target, so a hook never
-/// runs a half-written file. A target a process runs and that differs from
-/// `exe` is moved aside to `<name>.old-<n>` first, and the `.old-<n>` copies
-/// nothing runs any more are removed. On Unix every directory from below
-/// `report_base` down to `dir` is narrowed to owner-only, as under the state
-/// directory.
+/// runs a half-written file. A target that is already `image` is kept. A
+/// target a process runs and that differs from `exe` is moved aside to
+/// `<name>.old-<n>` first, and the `.old-<n>` copies nothing runs any more are
+/// removed. `dir` must exist and be safe: [`ensure`] makes it so.
 ///
 /// # Errors
 ///
-/// A description of the step that failed: `dir` could not be created (for
-/// example a file is in its place), `exe` could be neither linked nor
-/// copied, or the target still differs from `exe` after it could be neither
-/// replaced nor moved aside.
-pub fn prepare_report_dir(report_base: &Path, dir: &Path, exe: &Path) -> Result<(), String> {
-    yagura_os::secure_owned_dir(report_base, dir)?;
-    std::fs::create_dir_all(dir)
-        .map_err(|err| format!("failed to create {}: {err}", dir.display()))?;
+/// A [`ReportDirError`] naming the step that failed: `exe` could be neither
+/// linked nor copied, the file at `exe` is no longer `image`, or the target
+/// still differs from `exe` after it could be neither replaced nor moved
+/// aside.
+pub fn prepare_report_dir(
+    dir: &Path,
+    exe: &Path,
+    image: FileIdentity,
+) -> Result<(), ReportDirError> {
     remove_retired(dir, &[REPORT_EXE_NAME]);
     let target = dir.join(REPORT_EXE_NAME);
     let temp_prefix = format!(".{REPORT_EXE_NAME}.tmp-");
     remove_stale_temps(dir, &temp_prefix);
-    let temp = dir.join(format!("{temp_prefix}{}", std::process::id()));
-
-    if std::fs::hard_link(exe, &temp).is_err() {
-        std::fs::copy(exe, &temp).map_err(|err| {
-            let _ = std::fs::remove_file(&temp);
-            format!(
-                "failed to place {} in {}: {err}",
-                exe.display(),
-                dir.display()
-            )
-        })?;
+    if yagura_os::file_identity(&target) == Some(image) {
+        return Ok(());
     }
-    match std::fs::rename(&temp, &target) {
-        Ok(()) => Ok(()),
-        Err(err) => {
-            // Windows refuses to replace a file whose image is running, which is
-            // the case when the target is already a link to this very executable.
-            if same_content(&target, exe) {
-                let _ = std::fs::remove_file(&temp);
-                return Ok(());
+    let temp = dir.join(format!("{temp_prefix}{}", std::process::id()));
+    stage(dir, exe, &temp, image)?;
+
+    // Windows refuses to replace a file whose image is running, which is the
+    // case when the target is already a copy of this very executable.
+    let Err(replace) = std::fs::rename(&temp, &target) else {
+        return Ok(());
+    };
+    if same_content(&target, exe) {
+        let _ = std::fs::remove_file(&temp);
+        return Ok(());
+    }
+    // A running image of another content can still be moved aside; what cannot
+    // be (a file held open without delete sharing) is an error.
+    let placed = yagura_os::retired_files::move_aside_and_place(&target, |_| {
+        std::fs::rename(&temp, &target)
+    });
+    let result = match placed {
+        Ok(Some(_)) => Ok(()),
+        // The name was vacated since the rename above: place the copy once more.
+        Ok(None) => {
+            std::fs::rename(&temp, &target).map_err(|rename| ReportDirError::ReplaceIntoVacated {
+                target: target.clone(),
+                replace,
+                rename,
+            })
+        }
+        Err(place) => Err(ReportDirError::Replace {
+            target: target.clone(),
+            replace,
+            place,
+        }),
+    };
+    let _ = std::fs::remove_file(&temp);
+    result
+}
+
+/// Blocking: puts `exe` at `temp` and checks that what stands there is `image`.
+fn stage(dir: &Path, exe: &Path, temp: &Path, image: FileIdentity) -> Result<(), ReportDirError> {
+    let is_image = match std::fs::hard_link(exe, temp) {
+        Ok(()) => yagura_os::file_identity(temp) == Some(image),
+        Err(link) => {
+            // A copy is not the image's file, so what was copied is judged by
+            // `exe` being `image` before and after it.
+            let before = yagura_os::file_identity(exe);
+            std::fs::copy(exe, temp).map_err(|copy| {
+                let _ = std::fs::remove_file(temp);
+                ReportDirError::Stage {
+                    exe: exe.to_path_buf(),
+                    dir: dir.to_path_buf(),
+                    link,
+                    copy,
+                }
+            })?;
+            before == Some(image) && yagura_os::file_identity(exe) == Some(image)
+        }
+    };
+    if is_image {
+        return Ok(());
+    }
+    let _ = std::fs::remove_file(temp);
+    Err(ReportDirError::ImageMoved {
+        exe: exe.to_path_buf(),
+    })
+}
+
+/// How [`with_report_lock`] takes the lock.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LockMode {
+    /// Fails with [`LockError::Busy`] when another holds the lock: the daemon
+    /// never waits on an installer.
+    TryExclusive,
+    /// Waits until the lock is free: an installer waits for a daemon's
+    /// placement, which does only file operations and so always ends.
+    Exclusive,
+}
+
+/// Why [`with_report_lock`] did not run its closure.
+#[derive(Debug, thiserror::Error)]
+pub enum LockError {
+    /// The lock file could not be opened (or created).
+    #[error("cannot open the lock file {}: {source}", path.display())]
+    Open {
+        /// The lock file.
+        path: PathBuf,
+        /// Why it could not be opened.
+        #[source]
+        source: std::io::Error,
+    },
+    /// Another process holds the lock ([`LockMode::TryExclusive`] only).
+    #[error("the lock {} is held by another process", path.display())]
+    Busy {
+        /// The lock file.
+        path: PathBuf,
+    },
+    /// The file was opened but the OS refused the lock.
+    #[error("cannot take the lock {}: {source}", path.display())]
+    Lock {
+        /// The lock file.
+        path: PathBuf,
+        /// Why the lock was refused.
+        #[source]
+        source: std::io::Error,
+    },
+}
+
+/// Blocking: runs `f` while holding the exclusive lock on the file `path`
+/// (see [`report_lock_path`]), creating the file when it is missing (its
+/// folder must exist).
+///
+/// The lock lives only inside this call: the file is closed, and the lock
+/// with it, when `f` returns, and the OS drops it when the process dies. No
+/// guard is handed out, so nothing can keep it past the closure.
+///
+/// # Errors
+///
+/// [`LockError`] when the file cannot be opened, the lock is refused, or, for
+/// [`LockMode::TryExclusive`], another process holds it. `f` is not run then.
+pub fn with_report_lock<R>(
+    path: &Path,
+    mode: LockMode,
+    f: impl FnOnce() -> R,
+) -> Result<R, LockError> {
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(path)
+        .map_err(|source| LockError::Open {
+            path: path.to_path_buf(),
+            source,
+        })?;
+    match mode {
+        LockMode::Exclusive => file.lock().map_err(|source| LockError::Lock {
+            path: path.to_path_buf(),
+            source,
+        })?,
+        LockMode::TryExclusive => file.try_lock().map_err(|error| match error {
+            std::fs::TryLockError::WouldBlock => LockError::Busy {
+                path: path.to_path_buf(),
+            },
+            std::fs::TryLockError::Error(source) => LockError::Lock {
+                path: path.to_path_buf(),
+                source,
+            },
+        })?,
+    }
+    let result = f();
+    drop(file);
+    Ok(result)
+}
+
+/// What a window may be given of the report folder at one moment.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ReportView {
+    /// The folder, once it has been made and found safe. Put in front of a
+    /// window's `PATH` whether or not the copy is in it.
+    pub folder: Option<PathBuf>,
+    /// Whether the daemon's copy stands in the folder under its fixed name.
+    pub placed: bool,
+}
+
+/// Keeps the report folder and the daemon's copy in it.
+///
+/// The folder and the copy are two separate facts, each recorded once it
+/// holds and never recorded again: a failure at one moment decides nothing
+/// about a later one. At most one attempt runs at a time; a caller that
+/// arrives while one runs uses its result instead of starting another.
+#[derive(Debug)]
+pub struct ReportKeeper {
+    base: PathBuf,
+    dir: PathBuf,
+    exe: PathBuf,
+    image: FileIdentity,
+    lock_path: PathBuf,
+    folder_ok: AtomicBool,
+    placed: AtomicBool,
+    attempts: AtomicU64,
+    turn: Arc<Semaphore>,
+}
+
+impl ReportKeeper {
+    /// A keeper for `namespace`'s report folder under `base`, placing `exe`,
+    /// the executable this daemon was started from. `None` when `exe`'s
+    /// identity cannot be read: without it the copy cannot be shown to be the
+    /// running image.
+    #[must_use]
+    pub fn new(base: &Path, namespace: &InstanceNamespace, exe: PathBuf) -> Option<Self> {
+        let image = yagura_os::file_identity(&exe)?;
+        Some(Self {
+            base: base.to_path_buf(),
+            dir: report_dir(base, namespace),
+            exe,
+            image,
+            lock_path: report_lock_path(base, namespace),
+            folder_ok: AtomicBool::new(false),
+            placed: AtomicBool::new(false),
+            attempts: AtomicU64::new(0),
+            turn: Arc::new(Semaphore::new(1)),
+        })
+    }
+
+    fn view(&self) -> ReportView {
+        ReportView {
+            folder: self
+                .folder_ok
+                .load(Ordering::SeqCst)
+                .then(|| self.dir.clone()),
+            placed: self.placed.load(Ordering::SeqCst),
+        }
+    }
+
+    fn is_complete(&self) -> bool {
+        self.folder_ok.load(Ordering::SeqCst) && self.placed.load(Ordering::SeqCst)
+    }
+
+    async fn ensure(self: &Arc<Self>) -> ReportView {
+        if self.is_complete() {
+            return self.view();
+        }
+        let seen = self.attempts.load(Ordering::SeqCst);
+        let Ok(permit) = Arc::clone(&self.turn).acquire_owned().await else {
+            return self.view();
+        };
+        // An attempt that ran while this one waited has answered for it.
+        if self.attempts.load(Ordering::SeqCst) != seen || self.is_complete() {
+            return self.view();
+        }
+        let keeper = Arc::clone(self);
+        // Runs to its end even if this call is dropped: the closure owns the
+        // permit and the keeper.
+        let _ = tokio::task::spawn_blocking(move || {
+            keeper.run_attempt();
+            drop(permit);
+        })
+        .await;
+        self.view()
+    }
+
+    /// Blocking: one attempt at what does not hold yet, then counted.
+    fn run_attempt(&self) {
+        self.try_prepare();
+        self.attempts.fetch_add(1, Ordering::SeqCst);
+    }
+
+    fn try_prepare(&self) {
+        if !self.folder_ok.load(Ordering::SeqCst) {
+            let made = yagura_os::secure_owned_dir(&self.base, &self.dir).and_then(|()| {
+                std::fs::create_dir_all(&self.dir)
+                    .map_err(|err| format!("failed to create {}: {err}", self.dir.display()))
+            });
+            match made {
+                Ok(()) => self.folder_ok.store(true, Ordering::SeqCst),
+                Err(reason) => {
+                    tracing::warn!(
+                        %reason,
+                        "the report folder cannot be made; windows open with PATH unchanged"
+                    );
+                    return;
+                }
             }
-            // A running image of another content can still be moved aside; what
-            // cannot be (a file held open without delete sharing) is an error.
-            let placed = move_aside_and_place(&temp, &target);
-            let _ = std::fs::remove_file(&temp);
-            if !placed {
-                return Err(format!("failed to replace {}: {err}", target.display()));
+        }
+        let prepared = with_report_lock(&self.lock_path, LockMode::TryExclusive, || {
+            prepare_report_dir(&self.dir, &self.exe, self.image)
+        });
+        match prepared {
+            Ok(Ok(())) => {
+                self.placed.store(true, Ordering::SeqCst);
+                tracing::info!("report dir: {}", self.dir.display());
             }
-            Ok(())
+            Ok(Err(error)) => tracing::warn!(
+                %error,
+                "the daemon's copy cannot be placed in the report folder; CLI hooks cannot reach \
+                 the daemon by name until it is"
+            ),
+            // An installer holds the lock; the next event tries again.
+            Err(LockError::Busy { .. }) => {
+                tracing::debug!("the report folder's lock is held; the copy is placed later");
+            }
+            Err(error) => tracing::warn!(
+                %error,
+                "the daemon's copy is not placed: its lock cannot be taken"
+            ),
         }
     }
 }
 
-/// Moves the file `target` aside and renames `temp` to `target`; puts `target`
-/// back when the rename fails. Whether `target` was a file that could be
-/// replaced.
-fn move_aside_and_place(temp: &Path, target: &Path) -> bool {
-    // A name with nothing at it holds no copy of the daemon to replace.
-    matches!(
-        yagura_os::retired_files::move_aside_and_place(target, |_| std::fs::rename(temp, target)),
-        Ok(Some(_))
-    )
+/// Brings the report folder and the daemon's copy to what can hold now, and
+/// answers what a window may be given. Without a [`ReportKeeper`] both are
+/// taken as prepared.
+///
+/// A caller that arrives while an attempt runs waits for it and uses its
+/// result. The attempt is not cancelled with the caller.
+pub async fn ensure(config: &DaemonConfig) -> ReportView {
+    match config.report_keeper.as_ref() {
+        Some(keeper) => keeper.ensure().await,
+        None => ReportView {
+            folder: config.report_dir.clone(),
+            placed: true,
+        },
+    }
+}
+
+/// Starts an attempt at placing the daemon's copy without waiting for it, and
+/// does nothing when the copy stands, an attempt is running, or there is no
+/// [`ReportKeeper`] or async runtime.
+pub fn kick(config: &DaemonConfig) {
+    let Some(keeper) = config.report_keeper.as_ref() else {
+        return;
+    };
+    if keeper.placed.load(Ordering::SeqCst) {
+        return;
+    }
+    let Ok(permit) = Arc::clone(&keeper.turn).try_acquire_owned() else {
+        return;
+    };
+    let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+        return;
+    };
+    let keeper = Arc::clone(keeper);
+    // Nothing waits for it: the next event reads what it left.
+    drop(runtime.spawn_blocking(move || {
+        keeper.run_attempt();
+        drop(permit);
+    }));
 }
 
 /// Blocking: removes the `.old-<n>` copies of `names` in `dir` that can be
@@ -892,13 +1257,40 @@ fn remove_stale_temps(dir: &Path, prefix: &str) {
     }
 }
 
+/// Whether the regular files `a` and `b` hold the same bytes. Read in chunks,
+/// so a difference stops the read at once and neither file is loaded whole.
 fn same_content(a: &Path, b: &Path) -> bool {
-    match (
-        crate::config_file::read_regular_bytes(a),
-        crate::config_file::read_regular_bytes(b),
-    ) {
-        (Ok(a), Ok(b)) => a == b,
-        _ => false,
+    const CHUNK: usize = 64 * 1024;
+
+    fn fill(file: &mut std::fs::File, buf: &mut [u8]) -> std::io::Result<usize> {
+        let mut filled = 0;
+        while filled < buf.len() {
+            match file.read(&mut buf[filled..])? {
+                0 => break,
+                n => filled += n,
+            }
+        }
+        Ok(filled)
+    }
+
+    let (Ok(mut a), Ok(mut b)) = (
+        yagura_os::open_regular_file(a),
+        yagura_os::open_regular_file(b),
+    ) else {
+        return false;
+    };
+    let mut left = vec![0u8; CHUNK];
+    let mut right = vec![0u8; CHUNK];
+    loop {
+        let (Ok(l), Ok(r)) = (fill(&mut a, &mut left), fill(&mut b, &mut right)) else {
+            return false;
+        };
+        if l != r || left[..l] != right[..r] {
+            return false;
+        }
+        if l == 0 {
+            return true;
+        }
     }
 }
 
