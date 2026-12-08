@@ -429,8 +429,8 @@ pub struct UpdateWindowLayoutReply {
     pub window_id: String,
 }
 
-/// Lists the previous boot's window configuration for the restore UI.
-/// Read-only: never rotates or writes the store.
+/// Lists the windows lost before this daemon started, for the restore UI.
+/// The daemon marks what it returns, and removes it at its next start.
 ///
 /// # Errors
 /// Returns a [`CommandFailure`] when the daemon cannot be reached or

@@ -21,7 +21,7 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use rusqlite::types::{Value, ValueRef};
+use rusqlite::types::Value;
 use rusqlite::{Connection, TransactionBehavior, params};
 use tokio::sync::watch;
 use yagura_os::{Liveness, ProcessHandle, ProcessStart};
@@ -31,7 +31,7 @@ use crate::parcel_store::KeptReports;
 use crate::sql::FixedSql;
 use crate::store::StoreError;
 use crate::window::WindowRegistry;
-use crate::window_table::{RowState, StoredWindow};
+use crate::window_table::{RowState, StoredWindow, text_of};
 
 /// The names of one holder's files.
 pub(crate) struct HolderFiles<'a> {
@@ -787,11 +787,7 @@ pub fn expire_offered_candidates(
             "SELECT opened_seq, window_id FROM windows WHERE state = 'lost' AND offered = 1",
         )?;
         let mapped = statement.query_map([], |row| {
-            let window_id = match row.get_ref(1)? {
-                ValueRef::Text(bytes) => std::str::from_utf8(bytes).ok().map(str::to_owned),
-                _ => None,
-            };
-            Ok((row.get::<_, i64>(0)?, window_id))
+            Ok((row.get::<_, i64>(0)?, text_of(row.get_ref(1)?)))
         })?;
         mapped.collect::<Result<_, _>>()?
     };

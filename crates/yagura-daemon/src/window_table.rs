@@ -515,7 +515,7 @@ impl WindowTable {
 }
 
 /// A cell's text, `None` for anything but valid UTF-8 text.
-fn text_of(cell: ValueRef<'_>) -> Option<String> {
+pub(crate) fn text_of(cell: ValueRef<'_>) -> Option<String> {
     match cell {
         ValueRef::Text(bytes) => std::str::from_utf8(bytes).ok().map(str::to_owned),
         _ => None,

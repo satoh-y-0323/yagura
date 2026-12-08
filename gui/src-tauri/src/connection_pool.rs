@@ -904,7 +904,7 @@ impl ConnectionPool {
             .await
     }
 
-    /// Lists the previous boot's window configuration for the restore UI.
+    /// Lists the windows lost before this daemon started, for the restore UI.
     /// Goes through the control connection, like every other request that is
     /// not bound to a particular window.
     ///
