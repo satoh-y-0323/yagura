@@ -1,6 +1,6 @@
 //! Names for files moved aside while a process still runs them
-//! (`<name>.old-<n>`), and the sweep that removes the ones nothing runs any
-//! more.
+//! (`<name>.old-<n>`), moving a file aside and back, and the sweep that
+//! removes the ones nothing runs any more.
 //!
 //! Where a running executable can be replaced in place nothing is ever moved
 //! aside; the sweep then only removes what an earlier version left behind. It
@@ -36,13 +36,15 @@ pub fn retired_path(path: &Path) -> PathBuf {
 /// `names`. The files themselves, other names' leftovers and anything else
 /// stay, and nothing is created.
 ///
-/// A file that cannot be removed (a process still runs it) is left: the next
-/// sweep tries again. A `dir` that does not exist has nothing to sweep.
+/// A file that cannot be removed is left: the next sweep tries again. A name
+/// of a file that other names remain for is removed even while a process runs
+/// the file; only the last name of a running file stays. A `dir` that does
+/// not exist has nothing to sweep.
 ///
 /// # Errors
 ///
 /// Returns the error of reading `dir` when it exists but cannot be read.
-pub fn remove_unheld_retired(dir: &Path, names: &[&str]) -> io::Result<()> {
+pub fn remove_retired(dir: &Path, names: &[&str]) -> io::Result<()> {
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
@@ -71,4 +73,90 @@ pub fn is_retired_of(file_name: &str, name: &str) -> bool {
         .is_some_and(|number| {
             !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
         })
+}
+
+/// Why a name could not be moved aside and given a new file.
+#[derive(Debug, thiserror::Error)]
+pub enum PlaceError {
+    /// The name could not be moved aside (or is not a file); it is untouched.
+    #[error("cannot move the file aside: {0}")]
+    NotMovedAside(#[source] io::Error),
+    /// Giving the name a new file failed and the file is back under its name.
+    #[error("cannot place a new file, the old one is back: {0}")]
+    Restored(#[source] io::Error),
+    /// Giving the name a new file failed and the file could not be put back:
+    /// it is still at `retired`.
+    #[error("cannot place a new file and cannot put the old one back from {}: {restore}", retired.display())]
+    NotRestored {
+        /// Where the file was moved aside to, and still is.
+        retired: PathBuf,
+        /// Why putting it back failed.
+        restore: io::Error,
+    },
+}
+
+/// Moves the file at `path` to its [`retired_path`] and returns that name, or
+/// `None` when nothing is at `path`.
+///
+/// # Errors
+///
+/// Returns an error when the entry at `path` cannot be read, is not a regular
+/// file (anything else at the name is no copy of a shipped file), or cannot be
+/// renamed.
+pub fn move_aside(path: &Path) -> io::Result<Option<PathBuf>> {
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_file() => {}
+        Ok(_) => return Err(io::Error::other("not a regular file")),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    }
+    let retired = retired_path(path);
+    std::fs::rename(path, &retired)?;
+    Ok(Some(retired))
+}
+
+/// Puts a file moved aside back under its name.
+///
+/// # Errors
+///
+/// Returns the error of the rename.
+pub fn move_back(retired: &Path, path: &Path) -> io::Result<()> {
+    std::fs::rename(retired, path)
+}
+
+/// Moves the file at `path` aside, then gives the name a new file by calling
+/// `place` with the name the old one was moved to. When `place` fails, whatever
+/// it left under the name is removed and the old file is put back. Returns the
+/// name the old file was moved to, or `None` (and `place` is not called) when
+/// nothing was at `path`.
+///
+/// # Errors
+///
+/// Returns [`PlaceError`]: the file could not be moved aside, `place` failed
+/// and the file is back, or `place` failed and the file could not be put back.
+pub fn move_aside_and_place(
+    path: &Path,
+    place: impl FnOnce(&Path) -> io::Result<()>,
+) -> Result<Option<PathBuf>, PlaceError> {
+    let Some(retired) = move_aside(path).map_err(PlaceError::NotMovedAside)? else {
+        return Ok(None);
+    };
+    let Err(error) = place(&retired) else {
+        return Ok(Some(retired));
+    };
+    // A half-written file may stand under the name; it is not the old one.
+    match std::fs::remove_file(path) {
+        Ok(()) => {}
+        Err(removal) if removal.kind() == io::ErrorKind::NotFound => {}
+        Err(removal) => {
+            tracing::warn!(%removal, path = %path.display(), "cannot remove a half-placed file");
+        }
+    }
+    match move_back(&retired, path) {
+        Ok(()) => Err(PlaceError::Restored(error)),
+        Err(restore) => {
+            tracing::warn!(%restore, place = %error, path = %path.display(), "cannot put a file back under its name");
+            Err(PlaceError::NotRestored { retired, restore })
+        }
+    }
 }

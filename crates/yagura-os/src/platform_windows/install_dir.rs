@@ -1,40 +1,52 @@
 //! What the installer's steps need from Windows to leave the install
 //! directory writable: telling files apart by identity, choosing the
 //! processes that run a given file, asking whether a file can be written or
-//! deleted without doing either, moving a file in use aside, reading who
-//! started the installer, finding the daemons' pipes, and ending processes.
+//! deleted without doing either, cutting off the names an outside process
+//! could start a file in use from, reading who started the installer, listing
+//! the daemons' pipes by name, and ending processes.
 //!
 //! A process is chosen by the file its image is, never by its name, and only
 //! when it belongs to the calling user (the installer's own account): a
-//! process this cannot open is left alone.
+//! process this cannot open is left alone. The user, the image and the start
+//! are all read through one handle, and the chosen processes are held while
+//! the file's names change: a process is chosen before a rename (the
+//! operating system does not promise to find it by an image's name once that
+//! name is gone) and ended after it, by the start that was read, never by an
+//! id alone.
 
+use std::ffi::OsString;
 use std::fs::OpenOptions;
+use std::os::windows::ffi::OsStringExt as _;
 use std::os::windows::fs::OpenOptionsExt as _;
-use std::os::windows::io::AsRawHandle as _;
+use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use windows::Win32::Foundation::{ERROR_PIPE_BUSY, FILETIME, HANDLE};
+use windows::Win32::Foundation::{
+    ERROR_FILE_NOT_FOUND, ERROR_HANDLE_EOF, ERROR_MORE_DATA, ERROR_PATH_NOT_FOUND, FILETIME, HANDLE,
+};
 use windows::Win32::Storage::FileSystem::{
     BY_HANDLE_FILE_INFORMATION, DELETE, FILE_DISPOSITION_FLAG_DELETE,
     FILE_DISPOSITION_FLAG_DO_NOT_DELETE, FILE_DISPOSITION_INFO_EX, FILE_FLAG_BACKUP_SEMANTICS,
-    FILE_READ_ATTRIBUTES, FileDispositionInfoEx, GetFileInformationByHandle,
-    SetFileInformationByHandle,
+    FILE_READ_ATTRIBUTES, FileDispositionInfoEx, FindClose, FindFirstFileNameW, FindNextFileNameW,
+    GetFileInformationByHandle, GetVolumePathNameW, SetFileInformationByHandle,
 };
-use windows::Win32::System::Pipes::GetNamedPipeServerProcessId;
 use windows::Win32::System::RestartManager::{
     CCH_RM_SESSION_KEY, RM_UNIQUE_PROCESS, RmEndSession, RmForceShutdown, RmRegisterResources,
     RmShutdown, RmStartSession,
 };
-use windows::core::PWSTR;
+use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+use windows::core::{HSTRING, PWSTR};
 
 use super::bounded_wait::{BoundedWait, MAX_HANDLES, wait_any};
 use super::command_line::win32_error_to_io;
 use super::tree_end::list_processes;
-use super::{WindowsIpc, process_image_path, process_user_sid, wait_named_pipe};
-use crate::install_dir::{INSTALLER_MARK_ENV, InstallerMode, installer_mode_for_chain};
-use crate::process_identity::ProcessHandle;
-use crate::retired_files::retired_path;
+use super::{WindowsIpc, process_image_path_of, process_user_sid_of};
+use crate::install_dir::{
+    CutOff, INSTALLER_MARK_ENV, InstallerMode, Uncut, UncutReason, installer_mode_for_chain,
+};
+use crate::process_identity::{ProcessHandle, ProcessStart, created_ticks_of_handle};
+use crate::retired_files::{PlaceError, move_aside_and_place};
 use crate::tree_sweep::{
     KILL_ROUNDS, OwnerRounds, RoundLimits, TreeEndRest, Waited, note_unsent, run_owner,
 };
@@ -47,8 +59,6 @@ const SHARE_ALL: u32 = 0x7;
 /// The most creators of a process the mode's chain follows: what stops a
 /// cycle that reused ids could make.
 const CHAIN_LIMIT: usize = 64;
-/// How long a daemon's pipe with every instance taken is waited for.
-const PIPE_BUSY_WAIT: Duration = Duration::from_secs(3);
 /// Where the named pipes are listed.
 const PIPE_DIRECTORY: &str = r"\\.\pipe\";
 
@@ -80,15 +90,63 @@ pub fn same_file(first: &Path, second: &Path) -> bool {
     }
 }
 
-/// The ids of the processes of the calling user whose image is the same file
-/// as one of `images` (by identity, not by name). A process that cannot be
-/// opened or read is not chosen. An image that is not there chooses nothing.
+/// A process chosen by its image: the handle it was checked through, held
+/// until the process is ended or this is dropped, its id and its start. The
+/// user, the image and the start were all read through that one handle.
+#[derive(Debug)]
+pub struct ChosenProcess {
+    /// Keeps the process object, and so its id, from being taken over.
+    _checked: OwnedHandle,
+    pid: u32,
+    created: u64,
+}
+
+impl ChosenProcess {
+    /// The process id.
+    #[must_use]
+    pub fn pid(&self) -> u32 {
+        self.pid
+    }
+}
+
+/// Opens `pid` once and chooses it when it belongs to `own` and its image is
+/// one of `wanted`, reading all three facts through that handle.
+fn choose(pid: u32, wanted: &[(u32, u64)], own: &str) -> Option<ChosenProcess> {
+    // SAFETY: OpenProcess takes plain values and returns a new handle or an
+    // error.
+    let opened = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
+    // SAFETY: the handle was just returned to this function alone.
+    let checked = unsafe { OwnedHandle::from_raw_handle(opened.0 as _) };
+    let raw = HANDLE(checked.as_raw_handle() as isize);
+    if process_user_sid_of(raw).ok()? != own {
+        return None;
+    }
+    let identity = file_identity(&process_image_path_of(raw)?)?;
+    if !wanted.contains(&identity) {
+        return None;
+    }
+    let created = created_ticks_of_handle(&checked).ok()?;
+    Some(ChosenProcess {
+        _checked: checked,
+        pid,
+        created,
+    })
+}
+
+/// The processes of the calling user whose image is the same file as one of
+/// `images` (by identity, not by name). A process that cannot be opened or
+/// read is not chosen. An image that is not there chooses nothing.
+///
+/// A process is found by the file its image is *now*: once the name it was
+/// started from is renamed, the operating system does not promise to find it
+/// by the new name, so choose before any name changes and keep the result
+/// (see [`HeldImages`]).
 ///
 /// # Errors
 ///
 /// Returns an error when the calling user cannot be read or the processes
 /// cannot be listed.
-pub fn select_image_processes(images: &[PathBuf]) -> Result<Vec<u32>, OsError> {
+pub fn select_image_processes(images: &[PathBuf]) -> Result<Vec<ChosenProcess>, OsError> {
     let wanted: Vec<(u32, u64)> = images
         .iter()
         .filter_map(|path| file_identity(path))
@@ -97,17 +155,10 @@ pub fn select_image_processes(images: &[PathBuf]) -> Result<Vec<u32>, OsError> {
         return Ok(Vec::new());
     }
     let own = WindowsIpc.current_user_id()?;
-    let chosen = list_processes()?
+    Ok(list_processes()?
         .into_iter()
-        .map(|(pid, _)| pid)
-        .filter(|&pid| process_user_sid(pid).is_ok_and(|sid| sid == own))
-        .filter(|&pid| {
-            process_image_path(pid)
-                .and_then(|path| file_identity(&path))
-                .is_some_and(|identity| wanted.contains(&identity))
-        })
-        .collect();
-    Ok(chosen)
+        .filter_map(|(pid, _)| choose(pid, &wanted, &own))
+        .collect())
 }
 
 /// Whether `path` can be opened for writing, as the installer's `File` does.
@@ -156,27 +207,242 @@ pub fn can_delete(path: &Path) -> bool {
     deletable
 }
 
-/// Moves the file at `path`, which a process may run, to a name beside it
-/// (`<name>.old-<n>`) and puts a copy of it under its own name. The process
-/// keeps running the moved file; the name holds a file nobody runs.
-///
-/// Returns the name it was moved to.
+/// Every name the file at `path` has, as an absolute path with the volume's
+/// root in front (the OS returns each relative to its volume).
 ///
 /// # Errors
 ///
-/// Returns an error when the file cannot be moved or copied. A copy that
-/// fails puts the file back under its name first.
-pub fn retire(path: &Path) -> Result<PathBuf, OsError> {
-    let retired = retired_path(path);
-    std::fs::rename(path, &retired)?;
-    if let Err(error) = std::fs::copy(&retired, path) {
-        let _ = std::fs::remove_file(path);
-        if let Err(back) = std::fs::rename(&retired, path) {
-            tracing::warn!(%back, path = %path.display(), "cannot put a file back under its name");
+/// Returns an error when the names cannot be listed, including when `path` is
+/// not there.
+pub fn file_names(path: &Path) -> Result<Vec<PathBuf>, OsError> {
+    Ok(list_names(path)?)
+}
+
+/// Ends the enumeration of a file's names when dropped.
+struct NameSearch(HANDLE);
+
+impl Drop for NameSearch {
+    fn drop(&mut self) {
+        // SAFETY: the handle came from `FindFirstFileNameW` and is closed once.
+        if let Err(error) = unsafe { FindClose(self.0) } {
+            tracing::warn!(%error, "cannot end the search for a file's names");
         }
-        return Err(error.into());
     }
-    Ok(retired)
+}
+
+/// Makes room for a name the OS said is `needed` characters long.
+fn grow_for(buffer: &mut Vec<u16>, needed: u32) {
+    let size = (needed as usize).max(buffer.len().saturating_mul(2));
+    buffer.resize(size, 0);
+}
+
+/// The name in `buffer` up to its terminator.
+fn name_in(buffer: &[u16]) -> &[u16] {
+    let end = buffer
+        .iter()
+        .position(|&unit| unit == 0)
+        .unwrap_or(buffer.len());
+    &buffer[..end]
+}
+
+fn list_names(path: &Path) -> std::io::Result<Vec<PathBuf>> {
+    let wide = HSTRING::from(path.as_os_str());
+    let mut root_buffer = vec![0u16; 1024];
+    // SAFETY: both are live; the call writes within `root_buffer`'s length.
+    unsafe { GetVolumePathNameW(&wide, &mut root_buffer) }
+        .map_err(|error| win32_error_to_io(&error))?;
+    let mut root = name_in(&root_buffer).to_vec();
+    while root.last() == Some(&u16::from(b'\\')) {
+        root.pop();
+    }
+
+    let mut buffer = vec![0u16; 260];
+    let mut length;
+    let search = loop {
+        length = buffer.len() as u32;
+        // SAFETY: `buffer` is live for the call and `length` is its size.
+        match unsafe { FindFirstFileNameW(&wide, 0, &mut length, PWSTR(buffer.as_mut_ptr())) } {
+            Ok(handle) => break NameSearch(handle),
+            Err(error) if error.code() == ERROR_MORE_DATA.to_hresult() => {
+                grow_for(&mut buffer, length);
+            }
+            Err(error) => return Err(win32_error_to_io(&error)),
+        }
+    };
+    let mut names = Vec::new();
+    loop {
+        let mut full = root.clone();
+        full.extend_from_slice(name_in(&buffer));
+        names.push(PathBuf::from(OsString::from_wide(&full)));
+        loop {
+            length = buffer.len() as u32;
+            // SAFETY: the search is open and `buffer` is live for the call.
+            match unsafe { FindNextFileNameW(search.0, &mut length, PWSTR(buffer.as_mut_ptr())) } {
+                Ok(()) => break,
+                Err(error) if error.code() == ERROR_MORE_DATA.to_hresult() => {
+                    grow_for(&mut buffer, length);
+                }
+                Err(error) if error.code() == ERROR_HANDLE_EOF.to_hresult() => return Ok(names),
+                Err(error) => return Err(win32_error_to_io(&error)),
+            }
+        }
+    }
+}
+
+/// Whether an error from listing names says the file is not there.
+fn names_say_missing(error: &std::io::Error) -> bool {
+    matches!(
+        error.raw_os_error(),
+        Some(code) if code == ERROR_FILE_NOT_FOUND.0 as i32 || code == ERROR_PATH_NOT_FOUND.0 as i32
+    )
+}
+
+/// Moves the file at `path`, which a process may run, to a name beside it
+/// (`<name>.old-<n>`) and puts a copy of it under its own name. The process
+/// keeps running the moved file; the name holds a file nobody runs. `None`
+/// when nothing was at `path`.
+fn retire(path: &Path) -> Result<Option<PathBuf>, PlaceError> {
+    move_aside_and_place(path, |retired| std::fs::copy(retired, path).map(drop))
+}
+
+/// The processes chosen by one file's image, held across a change of the
+/// file's names. Holding them ends nothing.
+#[derive(Debug)]
+pub struct HeldImages {
+    file: PathBuf,
+    held: Vec<ChosenProcess>,
+}
+
+impl HeldImages {
+    /// Chooses the processes of the calling user that run `file` and holds
+    /// them. A `file` that is not there holds nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the calling user cannot be read or the processes
+    /// cannot be listed.
+    pub fn of(file: &Path) -> Result<Self, OsError> {
+        Ok(Self {
+            file: file.to_path_buf(),
+            held: select_image_processes(&[file.to_path_buf()])?,
+        })
+    }
+
+    /// Calls `rename` with the file while the processes stay held. They were
+    /// chosen before `rename` runs, so they are found whatever the names are
+    /// afterwards.
+    pub fn rename_with<R>(self, rename: impl FnOnce(&Path) -> R) -> Renamed<R> {
+        let outcome = rename(&self.file);
+        Renamed {
+            outcome,
+            held: self.held,
+        }
+    }
+}
+
+/// What a rename returned and the processes held across it. Dropping it ends
+/// nothing and closes the handles; [`Renamed::end`] ends them.
+#[derive(Debug)]
+#[must_use = "the held processes are ended only by `end`"]
+pub struct Renamed<R> {
+    outcome: R,
+    held: Vec<ChosenProcess>,
+}
+
+impl<R> Renamed<R> {
+    /// What the rename returned.
+    #[must_use]
+    pub fn outcome(&self) -> &R {
+        &self.outcome
+    }
+
+    /// Ends every held process, by the start it was chosen with, before any
+    /// choice is made again; then chooses again by `reselect` (nothing when it
+    /// is empty) each round, so a process started meanwhile from one of those
+    /// images is ended too. Waits for each to end, for up to `limit` from the
+    /// first kill. What could not be ended or did not end in time is in the
+    /// rest.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the processes cannot be chosen again or waited
+    /// for.
+    pub fn end(self, reselect: &[PathBuf], limit: Duration) -> Result<TreeEndRest, OsError> {
+        let held = self
+            .held
+            .into_iter()
+            .map(|process| Held {
+                pid: process.pid,
+                created: process.created,
+                phase: Phase::Unkilled { _checked: process },
+            })
+            .collect();
+        end_held(reselect, held, limit)
+    }
+}
+
+/// Cuts off the names of `held`'s file an outside process could start it
+/// from: every name whose file name is `name` (ignoring case) and whose
+/// directory is not `keep_dir` is replaced by a copy of the file, and the file
+/// stays at the old name. A process keeps running the file it started from,
+/// so what runs is no longer reachable by the name that was cut, while
+/// `keep_dir`'s own name is never touched. Directories are compared by volume
+/// and file id, so how `keep_dir` is spelled does not matter. The processes
+/// were chosen before any name changed and stay held in the result.
+///
+/// A name that cannot be cut off is returned with why and left as it was; one
+/// whose directory (or `keep_dir`) cannot be opened is left, never cut. A
+/// file that is not there has no names and returns nothing; any other
+/// failure to list them is returned as the file itself. This never fails.
+pub fn cut_off_links(held: HeldImages, keep_dir: &Path, name: &str) -> Renamed<CutOff> {
+    held.rename_with(|file| cut_off_names(file, keep_dir, name))
+}
+
+fn cut_off_names(file: &Path, keep_dir: &Path, name: &str) -> CutOff {
+    let mut result = CutOff::default();
+    let names = match list_names(file) {
+        Ok(names) => names,
+        Err(error) if names_say_missing(&error) => return result,
+        Err(error) => {
+            tracing::warn!(%error, file = %file.display(), "cannot list the names of a file");
+            result.uncut.push(Uncut {
+                path: file.to_path_buf(),
+                reason: UncutReason::NotListed,
+            });
+            return result;
+        }
+    };
+    let keep = file_identity(keep_dir);
+    for link in names {
+        let is_named = link
+            .file_name()
+            .is_some_and(|leaf| leaf.to_string_lossy().eq_ignore_ascii_case(name));
+        if !is_named {
+            continue;
+        }
+        let parent = link.parent().and_then(file_identity);
+        let reason = match (parent, keep) {
+            (Some(parent), Some(keep)) if parent == keep => continue,
+            (Some(_), Some(_)) => match retire(&link) {
+                Ok(Some(_)) => {
+                    result.cut.push(link);
+                    continue;
+                }
+                Ok(None) => continue,
+                Err(error) => {
+                    tracing::warn!(%error, link = %link.display(), "cannot cut off a name");
+                    match error {
+                        PlaceError::NotMovedAside(_) => UncutReason::NotMovedAside,
+                        PlaceError::Restored(_) => UncutReason::NotPlacedRestored,
+                        PlaceError::NotRestored { .. } => UncutReason::NotPlacedNotRestored,
+                    }
+                }
+            },
+            _ => UncutReason::ParentNotOpened,
+        };
+        result.uncut.push(Uncut { path: link, reason });
+    }
+    result
 }
 
 /// The mode of the installer step this process runs in, read from the mark
@@ -250,32 +516,6 @@ pub fn daemon_endpoint_pipes() -> Result<Vec<String>, OsError> {
     Ok(found)
 }
 
-/// The id of the process serving the pipe `name`, asked of the pipe itself,
-/// or `None` when it cannot be opened or read. Opening takes one of the
-/// pipe's instances for the moment and sends nothing.
-#[must_use]
-pub fn pipe_server_process_id(name: &str) -> Option<u32> {
-    let deadline = Instant::now().checked_add(PIPE_BUSY_WAIT)?;
-    let pipe = loop {
-        match OpenOptions::new().read(true).write(true).open(name) {
-            Ok(pipe) => break pipe,
-            // Every instance is taken until the server offers the next one.
-            Err(error) if error.raw_os_error() == Some(ERROR_PIPE_BUSY.0 as i32) => {
-                let left = deadline.saturating_duration_since(Instant::now());
-                if left.is_zero() {
-                    return None;
-                }
-                wait_named_pipe(name, left);
-            }
-            Err(_) => return None,
-        }
-    };
-    let mut pid = 0u32;
-    // SAFETY: the pipe handle is open for the call and `pid` is a live local.
-    unsafe { GetNamedPipeServerProcessId(HANDLE(pipe.as_raw_handle() as isize), &mut pid) }.ok()?;
-    Some(pid)
-}
-
 /// A Restart Manager session, ended when dropped.
 struct RestartSession(u32);
 
@@ -310,19 +550,16 @@ impl Drop for RestartSession {
 /// Returns an error when the processes cannot be chosen or the Restart
 /// Manager cannot register or shut them down.
 pub fn shut_down_gui_images(images: &[PathBuf]) -> Result<(), OsError> {
-    let mut processes = Vec::new();
-    for pid in select_image_processes(images)? {
-        // One that cannot be opened, or has ended since, is not ours to end.
-        if let Ok(Some(opened)) = ProcessHandle::open_reading(pid) {
-            processes.push(RM_UNIQUE_PROCESS {
-                dwProcessId: pid,
-                ProcessStartTime: FILETIME {
-                    dwLowDateTime: opened.created as u32,
-                    dwHighDateTime: (opened.created >> 32) as u32,
-                },
-            });
-        }
-    }
+    let processes: Vec<RM_UNIQUE_PROCESS> = select_image_processes(images)?
+        .iter()
+        .map(|chosen| RM_UNIQUE_PROCESS {
+            dwProcessId: chosen.pid,
+            ProcessStartTime: FILETIME {
+                dwLowDateTime: chosen.created as u32,
+                dwHighDateTime: (chosen.created >> 32) as u32,
+            },
+        })
+        .collect();
     if processes.is_empty() {
         return Ok(());
     }
@@ -336,31 +573,62 @@ pub fn shut_down_gui_images(images: &[PathBuf]) -> Result<(), OsError> {
     Ok(())
 }
 
-/// A process the images' owner has found.
+/// Where a held process is in being ended.
+enum Phase {
+    /// Chosen, not yet ended; the handle it was chosen through stays open
+    /// until the kill handle replaces it.
+    Unkilled { _checked: ChosenProcess },
+    /// The kill went out; its end is waited for.
+    Waiting(ProcessHandle),
+    /// Ended, or could not be.
+    Done,
+}
+
+/// A process the images' owner has found, by id and start.
 struct Held {
     pid: u32,
-    handle: ProcessHandle,
-    waiting: bool,
+    created: u64,
+    phase: Phase,
 }
 
 /// The rounds that end, or only wait for, the processes running a set of
-/// images. A round reads the processes again, so one started after the
-/// first is found too.
+/// images. A round ends what was held unended first, then chooses again, so
+/// one started after the first is found too.
 struct ImageOwner<'a> {
     images: &'a [PathBuf],
-    /// Whether a process found is ended (otherwise it is only waited for).
-    kill: bool,
     held: Vec<Held>,
     rest: TreeEndRest,
+}
+
+/// Ends the process `pid` that started at `created`, opening the handle that
+/// ends it by that start so an id taken over is never reached.
+fn start_end(rest: &mut TreeEndRest, pid: u32, created: u64) -> Phase {
+    match ProcessHandle::open(pid, &ProcessStart::from_creation_ticks(created)) {
+        Ok(Some(handle)) => {
+            if handle.kill().is_ok() {
+                Phase::Waiting(handle)
+            } else {
+                note_unsent(rest, pid);
+                Phase::Done
+            }
+        }
+        Ok(None) => Phase::Done,
+        Err(error) => {
+            tracing::warn!(%error, pid, "cannot open a chosen process to end it");
+            note_unsent(rest, pid);
+            Phase::Done
+        }
+    }
 }
 
 impl ImageOwner<'_> {
     /// Takes in every end that has come, without waiting; whether any had.
     fn take_ends(&mut self) -> bool {
         let mut ended = false;
-        for held in self.held.iter_mut().filter(|held| held.waiting) {
-            if held.handle.liveness() == Liveness::Dead {
-                held.waiting = false;
+        for held in &mut self.held {
+            if matches!(&held.phase, Phase::Waiting(handle) if handle.liveness() == Liveness::Dead)
+            {
+                held.phase = Phase::Done;
                 ended = true;
             }
         }
@@ -375,32 +643,36 @@ impl OwnerRounds for ImageOwner<'_> {
     }
 
     fn kill_round(&mut self) -> std::io::Result<usize> {
-        let pids = select_image_processes(self.images).map_err(|error| match error {
+        let mut new = 0;
+        for held in &mut self.held {
+            if matches!(held.phase, Phase::Unkilled { .. }) {
+                held.phase = start_end(&mut self.rest, held.pid, held.created);
+                new += 1;
+            }
+        }
+        if self.images.is_empty() {
+            return Ok(new);
+        }
+        let chosen = select_image_processes(self.images).map_err(|error| match error {
             OsError::Io(error) => error,
             other => std::io::Error::other(other.to_string()),
         })?;
-        let mut new = 0;
-        for pid in pids {
-            if self.held.iter().any(|held| held.pid == pid) {
+        for process in chosen {
+            let (pid, created) = (process.pid, process.created);
+            if self
+                .held
+                .iter()
+                .any(|held| held.pid == pid && held.created == created)
+            {
                 continue;
             }
-            // One that cannot be opened, or has ended, is not ours to end.
-            let Ok(Some(opened)) = ProcessHandle::open_reading(pid) else {
-                continue;
-            };
-            let mut held = Held {
+            let phase = start_end(&mut self.rest, pid, created);
+            self.held.push(Held {
                 pid,
-                handle: opened.handle,
-                waiting: true,
-            };
-            if self.kill {
-                if held.handle.kill().is_err() {
-                    note_unsent(&mut self.rest, pid);
-                    held.waiting = false;
-                }
-                new += 1;
-            }
-            self.held.push(held);
+                created,
+                phase,
+            });
+            new += 1;
         }
         Ok(new)
     }
@@ -413,9 +685,11 @@ impl OwnerRounds for ImageOwner<'_> {
             let handles: Vec<HANDLE> = self
                 .held
                 .iter()
-                .filter(|held| held.waiting)
+                .filter_map(|held| match &held.phase {
+                    Phase::Waiting(handle) => Some(handle.raw_handle()),
+                    _ => None,
+                })
                 .take(MAX_HANDLES)
-                .map(|held| held.handle.raw_handle())
                 .collect();
             if handles.is_empty() {
                 return Ok(Waited::Nothing);
@@ -429,29 +703,31 @@ impl OwnerRounds for ImageOwner<'_> {
     }
 
     fn leave_pending_unended(&mut self) {
-        for held in self.held.iter_mut().filter(|held| held.waiting) {
-            held.waiting = false;
-            if !self.rest.unended.contains(&held.pid) {
-                self.rest.unended.push(held.pid);
+        for held in &mut self.held {
+            if matches!(held.phase, Phase::Waiting(_)) {
+                held.phase = Phase::Done;
+                if !self.rest.unended.contains(&held.pid) {
+                    self.rest.unended.push(held.pid);
+                }
             }
         }
     }
 
     fn leave_pending_unwaited(&mut self) {
-        for held in self.held.iter_mut().filter(|held| held.waiting) {
-            held.waiting = false;
-            self.rest.unwaited += 1;
+        for held in &mut self.held {
+            if matches!(held.phase, Phase::Waiting(_)) {
+                held.phase = Phase::Done;
+                self.rest.unwaited += 1;
+            }
         }
     }
 }
 
-/// Runs the rounds over the processes running `images` and reports what was
-/// left.
-fn run_images(images: &[PathBuf], kill: bool, limit: Duration) -> Result<TreeEndRest, OsError> {
+/// Runs the rounds over `held` (not yet ended) and what `images` choose.
+fn end_held(images: &[PathBuf], held: Vec<Held>, limit: Duration) -> Result<TreeEndRest, OsError> {
     let mut owner = ImageOwner {
         images,
-        kill,
-        held: Vec::new(),
+        held,
         rest: TreeEndRest::default(),
     };
     let limits = RoundLimits {
@@ -472,19 +748,5 @@ fn run_images(images: &[PathBuf], kill: bool, limit: Duration) -> Result<TreeEnd
 ///
 /// Returns an error when the processes cannot be chosen or waited for.
 pub fn end_image_processes(images: &[PathBuf], limit: Duration) -> Result<TreeEndRest, OsError> {
-    run_images(images, true, limit)
-}
-
-/// Waits, for up to `limit`, until no process of the calling user runs one of
-/// `images`, ending none. What still ran at the limit is in the rest as
-/// `unended`.
-///
-/// # Errors
-///
-/// Returns an error when the processes cannot be chosen or waited for.
-pub fn wait_image_processes_gone(
-    images: &[PathBuf],
-    limit: Duration,
-) -> Result<TreeEndRest, OsError> {
-    run_images(images, false, limit)
+    end_held(images, Vec::new(), limit)
 }

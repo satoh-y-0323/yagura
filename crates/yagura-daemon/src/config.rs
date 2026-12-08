@@ -840,33 +840,29 @@ pub fn prepare_report_dir(report_base: &Path, dir: &Path, exe: &Path) -> Result<
             // cannot be (a file held open without delete sharing) is an error.
             let placed = move_aside_and_place(&temp, &target);
             let _ = std::fs::remove_file(&temp);
-            placed.map_err(|_| format!("failed to replace {}: {err}", target.display()))
+            if !placed {
+                return Err(format!("failed to replace {}: {err}", target.display()));
+            }
+            Ok(())
         }
     }
 }
 
-/// Moves the file `target` to its `.old-<n>` name and renames `temp` to
-/// `target`; puts `target` back when the second rename fails. Only a file is
-/// moved aside: anything else at the name is no copy of the daemon.
-fn move_aside_and_place(temp: &Path, target: &Path) -> std::io::Result<()> {
-    if !std::fs::symlink_metadata(target)?.is_file() {
-        return Err(std::io::Error::other("not a file"));
-    }
-    let retired = yagura_os::retired_files::retired_path(target);
-    std::fs::rename(target, &retired)?;
-    if let Err(err) = std::fs::rename(temp, target) {
-        if let Err(back) = std::fs::rename(&retired, target) {
-            tracing::warn!(%back, path = %target.display(), "cannot put a file back under its name");
-        }
-        return Err(err);
-    }
-    Ok(())
+/// Moves the file `target` aside and renames `temp` to `target`; puts `target`
+/// back when the rename fails. Whether `target` was a file that could be
+/// replaced.
+fn move_aside_and_place(temp: &Path, target: &Path) -> bool {
+    // A name with nothing at it holds no copy of the daemon to replace.
+    matches!(
+        yagura_os::retired_files::move_aside_and_place(target, |_| std::fs::rename(temp, target)),
+        Ok(Some(_))
+    )
 }
 
-/// Blocking: removes the `.old-<n>` copies of `names` in `dir` that no
-/// process runs any more.
+/// Blocking: removes the `.old-<n>` copies of `names` in `dir` that can be
+/// removed.
 fn remove_retired(dir: &Path, names: &[&str]) {
-    if let Err(error) = yagura_os::retired_files::remove_unheld_retired(dir, names) {
+    if let Err(error) = yagura_os::retired_files::remove_retired(dir, names) {
         tracing::warn!(%error, dir = %dir.display(), "cannot sweep the retired copies");
     }
 }

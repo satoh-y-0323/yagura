@@ -7,9 +7,9 @@
 //! What the installer-side entry points of `yagura_os::install_dir` need from
 //! Windows, called as the daemon's installer step calls them: telling files
 //! apart by identity, choosing the processes that run a given image, asking
-//! whether a file can be written or deleted without doing either, moving a
-//! file in use aside, reading who started the installer, finding the daemons'
-//! pipes, and ending the GUI through the Restart Manager.
+//! whether a file can be written or deleted without doing either, cutting the
+//! names of a file that reach it from outside the install folder, reading who started the installer, listing the daemons'
+//! pipes by name, and ending the GUI through the Restart Manager.
 //!
 //! Every executable a process runs here is a copy of `ping.exe` placed in a
 //! directory of the test's own; a hard link is used only where the property
@@ -216,7 +216,11 @@ impl Drop for Running {
 /// The processes whose image is one of `images`, by the file each is.
 fn selected(images: &[&Path]) -> Vec<u32> {
     let images: Vec<PathBuf> = images.iter().map(|path| path.to_path_buf()).collect();
-    yagura_os::install_dir::select_image_processes(&images).unwrap()
+    yagura_os::install_dir::select_image_processes(&images)
+        .unwrap()
+        .iter()
+        .map(|chosen| chosen.pid())
+        .collect()
 }
 
 #[test]
@@ -243,6 +247,57 @@ fn files_are_told_apart_by_volume_and_file_id_not_by_name_or_content() {
     assert!(
         !same_file(&missing, &missing),
         "a file that is not there is not the same as itself either"
+    );
+
+    // A directory is told by the same identity, whatever way it is written.
+    let dir = root.make_dir("dir");
+    let other_dir = root.make_dir("other-dir");
+    let dir_written_otherwise =
+        PathBuf::from(format!(r"\\?\{}", dir.to_string_lossy().to_uppercase()));
+    assert!(same_file(&dir, &dir), "a directory is itself");
+    assert!(
+        same_file(&dir, &dir_written_otherwise),
+        "a directory written in another case and with the extended prefix is the same one"
+    );
+    assert!(
+        !same_file(&dir, &other_dir),
+        "another directory is not the same one"
+    );
+
+    // Every name of a file, by what the OS says; each is the same file.
+    use yagura_os::install_dir::file_names;
+    let names = file_names(&file).unwrap();
+    let mut leaves: Vec<String> = names
+        .iter()
+        .map(|name| name.file_name().unwrap().to_string_lossy().to_lowercase())
+        .collect();
+    leaves.sort();
+    assert_eq!(
+        leaves,
+        ["file.bin", "link.bin"],
+        "the file and its link, and nothing else: {names:?}"
+    );
+    for name in &names {
+        assert!(
+            same_file(name, &file),
+            "{} is a name of the file",
+            name.display()
+        );
+        assert!(
+            !same_file(name, &copy),
+            "{} is not a name of the copy",
+            name.display()
+        );
+    }
+    let names_of_copy = file_names(&copy).unwrap();
+    assert_eq!(
+        names_of_copy.len(),
+        1,
+        "a file with one name has one: {names_of_copy:?}"
+    );
+    assert!(
+        same_file(&names_of_copy[0], &copy) && !same_file(&names_of_copy[0], &file),
+        "and it is the copy's own"
     );
 }
 
@@ -292,39 +347,25 @@ fn processes_are_chosen_by_the_file_their_image_is_not_by_its_name() {
         "this process runs none of them"
     );
 
-    use std::time::Duration;
-    use yagura_os::install_dir::{end_image_processes, wait_image_processes_gone};
-    let short = Duration::from_millis(300);
-    let pids = |mut ids: Vec<u32>| {
-        ids.sort_unstable();
-        ids
-    };
-    let mut of_a_pids = vec![from_a.pid(), from_alias.pid()];
-    of_a_pids.sort_unstable();
+    use yagura_os::install_dir::end_image_processes;
+    let of_a_pids = vec![from_a.pid(), from_alias.pid()];
 
-    let waited = wait_image_processes_gone(std::slice::from_ref(&image_a), short).unwrap();
-    assert_eq!(
-        pids(waited.unended),
-        of_a_pids,
-        "waiting reports at its limit the processes that still run the image, by file"
+    // Run as the system account. Only where this account can open that
+    // process's token does the choice tell a process of another account apart
+    // from one it cannot open; choosing ends nothing either way.
+    let system = std::env::var_os("SystemRoot").unwrap();
+    let foreign = Path::new(&system).join("System32").join("wininit.exe");
+    assert!(foreign.is_file(), "the system's own program is there");
+    let of_foreign = selected(&[&foreign]);
+    assert!(
+        of_foreign.is_empty(),
+        "a process of another account is not the caller's to end: {of_foreign:?}"
     );
     assert!(
         process_is_running(from_a.pid())
             && process_is_running(from_alias.pid())
             && process_is_running(from_b.pid()),
-        "waiting ends none"
-    );
-
-    // Run as the system account. Only where this account can open that
-    // process's token does the check tell a process of another account apart
-    // from one it cannot open; waiting ends nothing either way.
-    let system = std::env::var_os("SystemRoot").unwrap();
-    let foreign = Path::new(&system).join("System32").join("wininit.exe");
-    assert!(foreign.is_file(), "the system's own program is there");
-    let waited = wait_image_processes_gone(&[foreign], short).unwrap();
-    assert!(
-        waited.unended.is_empty() && waited.unsent.is_empty(),
-        "a process of another account is not the caller's to wait for: {waited:?}"
+        "choosing ends none"
     );
 
     let ended = end_image_processes(std::slice::from_ref(&image_a), HANG_GUARD).unwrap();
@@ -340,12 +381,8 @@ fn processes_are_chosen_by_the_file_their_image_is_not_by_its_name() {
         process_is_running(from_b.pid()),
         "a process of a file of the same name in another directory is left alone"
     );
-    let waited = wait_image_processes_gone(&[image_a], short).unwrap();
-    assert_eq!(
-        waited,
-        yagura_os::TreeEndRest::default(),
-        "nothing runs the image any more"
-    );
+    let left = selected(&[&image_a]);
+    assert!(left.is_empty(), "nothing runs the image any more: {left:?}");
 }
 
 #[test]
@@ -436,54 +473,119 @@ fn assert_retired_name(old: &Path, image: &Path) {
 }
 
 #[test]
-fn a_running_image_is_moved_aside_and_a_copy_of_it_is_put_under_its_name() {
-    use yagura_os::install_dir::{can_delete, can_write, retire};
-    let root = TempDir::new("os-install", "retire");
-    let dir = root.make_dir("dir");
-    let image = place_image(&dir, "yagura-mcp.exe");
-    let original = std::fs::read(&image).unwrap();
+fn a_link_named_for_the_report_is_cut_off_and_the_install_folders_own_name_is_kept() {
+    use yagura_os::install_dir::{HeldImages, can_delete, can_write, cut_off_links, same_file};
+    let root = TempDir::new("os-install", "cut-off");
+    let install = root.make_dir("install");
+    let elsewhere = root.make_dir("elsewhere");
+    let exe = place_image(&install, "yagura-daemon.exe");
+    let original = std::fs::read(&exe).unwrap();
+    // The report's name: another name of the same file in another folder, and
+    // a name of it that is not the report's.
+    let link = elsewhere.join("yagura-daemon.exe");
+    std::fs::hard_link(&exe, &link).unwrap();
+    let other_name = elsewhere.join("some-other-hook.exe");
+    std::fs::hard_link(&exe, &other_name).unwrap();
+    let mut run = Running::start(&link);
 
-    let mut first = Running::start(&image);
-    let old_first = retire(&image).unwrap();
-    assert_retired_name(&old_first, &image);
+    // The folder to keep, written in another case and with the extended
+    // prefix, so only the file it is can tell it from `install`.
+    let keep = PathBuf::from(format!(r"\\?\{}", install.to_string_lossy().to_uppercase()));
+    // The processes are chosen and held before any name is changed.
+    let held = HeldImages::of(&exe).unwrap();
+    let renamed = cut_off_links(held, &keep, "Yagura-Daemon.EXE");
+    let cut = renamed.outcome();
+
+    let uncut: Vec<&Path> = cut.uncut.iter().map(|one| one.path.as_path()).collect();
+    assert!(uncut.is_empty(), "nothing is left uncut: {uncut:?}");
+    assert_eq!(cut.cut.len(), 1, "one name is cut: {:?}", cut.cut);
     assert!(
-        old_first.exists(),
-        "the running file is kept, under its new name"
+        same_file(&cut.cut[0], &link),
+        "the name cut is the link: {:?}",
+        cut.cut
+    );
+    assert!(
+        !same_file(&link, &exe),
+        "the link's name is now another file than the install folder's"
     );
     assert_eq!(
-        std::fs::read(&image).unwrap(),
+        std::fs::read(&link).unwrap(),
         original,
-        "the original name holds a copy of the same content"
+        "that file is a copy, with the same content"
     );
+
+    // The file the process runs is kept under a retired name beside the link.
+    let retired: Vec<PathBuf> = std::fs::read_dir(&elsewhere)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| {
+            path.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("yagura-daemon.exe.old-")
+        })
+        .collect();
+    assert_eq!(retired.len(), 1, "one retired name: {retired:?}");
+    assert_retired_name(&retired[0], &link);
     assert!(
-        process_is_running(first.pid()),
+        process_is_running(run.pid()),
         "the process that ran the image runs on"
     );
-    assert!(!can_write(&old_first), "the moved file is the running one");
     assert!(
-        can_write(&image),
-        "the copy under the name is not run by anyone"
-    );
-    assert!(
-        selected(&[&old_first]).contains(&first.pid()),
-        "the process is now found by the moved name's file"
-    );
-    assert!(
-        !selected(&[&image]).contains(&first.pid()),
-        "and not by the file under the original name"
+        same_file(&retired[0], &exe) && !can_write(&retired[0]),
+        "the retired name is the install folder's file, and something maps it"
     );
 
-    // A second one while the first is still held takes another name.
-    let mut second = Running::start(&image);
-    let old_second = retire(&image).unwrap();
-    assert_retired_name(&old_second, &image);
-    assert_ne!(old_first, old_second, "a name in use is not taken again");
-    assert!(old_first.exists() && old_second.exists() && image.exists());
-    assert_eq!(std::fs::read(&image).unwrap(), original);
+    // The install folder's own name is what it was: the same file as before
+    // (the other name of that file still is it), not renamed, not retired.
+    assert!(
+        same_file(&exe, &other_name),
+        "the install folder's name is still the file the other name is"
+    );
+    let in_install: Vec<String> = std::fs::read_dir(&install)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(
+        in_install,
+        ["yagura-daemon.exe"],
+        "nothing was renamed or put in the install folder"
+    );
+    assert!(
+        !cut.cut
+            .iter()
+            .any(|name| same_file(name.parent().unwrap(), &install)),
+        "no name in the install folder is cut: {:?}",
+        cut.cut
+    );
 
-    first.end();
-    second.end();
-    assert!(can_delete(&old_first) && can_delete(&old_second));
+    // Every name but the install folder's own can be deleted while the image
+    // runs, the retired one too; the install folder's name is then the last.
+    std::fs::remove_file(&retired[0])
+        .expect("the name the process was started from goes while another name stays");
+    std::fs::remove_file(&other_name).expect("so does a name that is not the report's");
+    assert!(process_is_running(run.pid()), "deleting names ends nothing");
+    assert!(
+        !can_delete(&exe),
+        "the install folder's name is now the last name of a running image"
+    );
+
+    // What was held before the names changed ends without any choice made
+    // after them, and it was the process that mapped the file.
+    let rest = renamed.end(&[], HANG_GUARD).unwrap();
+    assert_eq!(
+        rest,
+        yagura_os::TreeEndRest::default(),
+        "the held process was ended and seen to end"
+    );
+    yagura_test_support::process::wait_processes_gone_blocking(&[run.pid()], |left| {
+        format!("{left:?} still runs after the held processes were ended")
+    });
+    assert!(
+        can_write(&exe) && can_delete(&exe),
+        "nothing maps the install folder's file any more"
+    );
+    run.end();
 }
 
 #[test]
@@ -611,8 +713,8 @@ fn a_process_reads_the_mode_from_the_mark_in_its_environment_and_its_own_chain_o
 }
 
 #[test]
-fn the_daemon_pipes_of_this_user_are_listed_by_their_name_and_the_server_of_one_is_found() {
-    use yagura_os::install_dir::{daemon_endpoint_pipes, pipe_server_process_id};
+fn the_daemon_pipes_of_this_user_are_listed_by_their_name() {
+    use yagura_os::install_dir::daemon_endpoint_pipes;
     let user = WindowsIpc.current_user_id().unwrap();
     let instance = format!("tmp-os{}", std::process::id());
     let namespace =
@@ -633,11 +735,9 @@ fn the_daemon_pipes_of_this_user_are_listed_by_their_name_and_the_server_of_one_
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
-    let host_pid = host.id();
     reports_until(&mut host, |line| line == "ready");
 
     let listed = daemon_endpoint_pipes().unwrap();
-    let server = pipe_server_process_id(&daemon_pipe);
 
     // End the host before judging, so a failed assert leaves nothing behind.
     drop(host.stdin.take());
@@ -650,11 +750,6 @@ fn the_daemon_pipes_of_this_user_are_listed_by_their_name_and_the_server_of_one_
     assert!(
         !listed.contains(&holder_pipe),
         "a holder's pipe, which has the daemon's name and more after it, is not a daemon's: {listed:?}"
-    );
-    assert_eq!(
-        server,
-        Some(host_pid),
-        "the server of the pipe is the process that bound it, not this one"
     );
 }
 

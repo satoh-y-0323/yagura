@@ -138,6 +138,20 @@ pub(crate) fn start_of_handle(
     platform::created(handle).map(ProcessStart)
 }
 
+/// The creation time of the process `handle` refers to, as raw 100 ns ticks,
+/// read from the handle itself.
+///
+/// # Errors
+///
+/// Returns the operating system's error when the creation time cannot be
+/// read through the handle.
+#[cfg(windows)]
+pub(crate) fn created_ticks_of_handle(
+    handle: &std::os::windows::io::OwnedHandle,
+) -> io::Result<u64> {
+    platform::created_ticks(handle)
+}
+
 /// A Windows start: the creation time in 100 ns ticks, as a decimal string.
 fn start_text(ticks: u64) -> String {
     ticks.to_string()
@@ -342,7 +356,7 @@ mod platform {
         created_ticks(handle).map(super::start_text)
     }
 
-    fn created_ticks(handle: &OwnedHandle) -> io::Result<u64> {
+    pub(super) fn created_ticks(handle: &OwnedHandle) -> io::Result<u64> {
         times(handle).map(|(creation, _)| creation)
     }
 

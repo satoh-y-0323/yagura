@@ -22,6 +22,7 @@ use crate::common;
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::fs::File;
+use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -34,7 +35,8 @@ use common::{
     McpCliStubFixture, canonical_lower, image_path, mcp_cli_stub_profile_source, process_table,
     read_response, send, write_profile,
 };
-use yagura_os::install_dir::{INSTALLER_MARK_ENV, SHIPPED_FILE_NAMES};
+use yagura_daemon::config::REPORT_EXE_NAME;
+use yagura_os::install_dir::{INSTALLER_MARK_ENV, SHIPPED_FILE_NAMES, same_file};
 use yagura_protocol::{ClientMessage, DaemonMessage};
 use yagura_test_support::paths::{TempDir, redirect_base_dirs, strip_extended_length_prefix};
 use yagura_test_support::process::{install_exe, profile_source};
@@ -45,6 +47,11 @@ const DAEMON_EXE: &str = "yagura-daemon.exe";
 const GUI_EXE: &str = "yagura-gui.exe";
 const MCP_EXE: &str = "yagura-mcp.exe";
 const HOLDER_EXE: &str = "yagura-holder.exe";
+const OPEN_CONSOLE_EXE: &str = "OpenConsole.exe";
+const CONPTY_DLL: &str = "conpty.dll";
+
+const FILE_SHARE_READ: u32 = 0x0000_0001;
+const FILE_SHARE_WRITE: u32 = 0x0000_0002;
 
 /// The upper bounds the installer hands a stop step, in the order of the flags.
 const GRACES: [&str; 6] = [
@@ -136,6 +143,12 @@ impl StandIn {
 
     fn is_running(&mut self) -> bool {
         self.0.try_wait().unwrap().is_none()
+    }
+
+    /// Ends the process and waits for it to be gone.
+    fn end(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
     }
 }
 
@@ -432,7 +445,6 @@ async fn stop_install_ends_a_daemon_run_from_the_install_folder_with_its_window(
 
     let survey = world.run_step("survey", &dir, &[]).await;
     assert_eq!(survey.code, Some(0), "{}", survey.describe());
-    assert_eq!(survey.value("servers"), Some("1"), "{}", survey.describe());
     assert_eq!(survey.value("windows"), Some("1"), "{}", survey.describe());
     assert_eq!(survey.value("gui"), Some("0"), "{}", survey.describe());
 
@@ -461,7 +473,6 @@ async fn stop_install_leaves_a_daemon_run_from_another_folder_running() {
 
     let survey = world.run_step("survey", &dir, &[]).await;
     assert_eq!(survey.code, Some(0), "{}", survey.describe());
-    assert_eq!(survey.value("servers"), Some("0"), "{}", survey.describe());
     let stopped = world.run_step("stop-install", &dir, &GRACES).await;
 
     assert_eq!(stopped.code, Some(0), "{}", stopped.describe());
@@ -480,47 +491,120 @@ async fn stop_install_leaves_a_daemon_run_from_another_folder_running() {
 }
 
 #[tokio::test]
-async fn an_image_of_the_daemon_that_serves_nothing_and_does_not_end_stays_and_is_named() {
+async fn the_report_name_is_cut_off_and_only_a_file_that_blocks_the_installer_is_left() {
     let world = World::new("step-stop-left");
-    let dir = world.folder_with("install", &[(DAEMON_EXE, echo_child_path())]);
-    let other = world.sandbox.tree.make_dir("elsewhere");
-    let link = other.join(DAEMON_EXE);
+    let dir = world.folder_with(
+        "install",
+        &[
+            (DAEMON_EXE, echo_child_path()),
+            (MCP_EXE, echo_child_path()),
+        ],
+    );
+    std::fs::write(dir.join(CONPTY_DLL), b"a library the installer writes").unwrap();
+    let installed = std::fs::read(dir.join(DAEMON_EXE)).unwrap();
+    let other = plain(&world.sandbox.tree.make_dir("elsewhere"));
+    let link = other.join(REPORT_EXE_NAME);
     std::fs::hard_link(dir.join(DAEMON_EXE), &link).unwrap();
-    let mut stand_in = StandIn::run(&link);
-    let limited = [
-        "--daemon-grace-ms",
-        "5000",
-        "--holder-grace-ms",
-        "3000",
-        "--image-grace-ms",
-        "300",
-    ];
+    let mut from_link = StandIn::run(&link);
 
-    let outcome = world.run_step("stop-install", &dir, &limited).await;
+    // (1) A process run from the report name ends, and the name stands as another file.
+    let cut = world.run_step("stop-install", &dir, &GRACES).await;
 
-    assert_eq!(outcome.code, Some(2), "{}", outcome.describe());
+    assert_eq!(cut.code, Some(0), "{}", cut.describe());
     assert!(
-        outcome.values("left").contains(&DAEMON_EXE),
-        "the file still run must be named: {}",
-        outcome.describe()
+        !from_link.is_running(),
+        "a process run from a name of the installed daemon's file must end; {}",
+        cut.describe()
     );
     assert!(
-        stand_in.is_running(),
-        "a process that is no server is never killed"
+        link.exists() && !same_file(&link, &dir.join(DAEMON_EXE)),
+        "the report name must stand again as a file other than the installed one"
     );
-
-    drop(stand_in);
-    let after = world.run_step("stop-install", &dir, &limited).await;
     assert_eq!(
-        after.code,
+        std::fs::read(&link).unwrap(),
+        installed,
+        "the copy must hold the installed file's content"
+    );
+    assert!(
+        retired_copies(&other, REPORT_EXE_NAME).is_empty(),
+        "the file the cut name was moved to must be removed once nothing runs it"
+    );
+
+    // (2) What runs from the copy holds nothing of the install folder.
+    let mut from_copy = StandIn::run(&link);
+    let again = world.run_step("stop-install", &dir, &GRACES).await;
+    assert_eq!(again.code, Some(0), "{}", again.describe());
+    assert!(
+        from_copy.is_running(),
+        "a process run from the copy is not a process of the install folder; {}",
+        again.describe()
+    );
+    drop(from_copy);
+
+    // (3) A file the installer cannot write is named, and the relay's name is untouched.
+    // The steps above freed the relay's name; the installer then put the new relay there.
+    std::fs::copy(echo_child_path(), dir.join(MCP_EXE)).unwrap();
+    let relay = std::fs::read(dir.join(MCP_EXE)).unwrap();
+    let relay_probe = plain(&world.sandbox.tree.make_dir("relay-probe")).join(MCP_EXE);
+    std::fs::hard_link(dir.join(MCP_EXE), &relay_probe).unwrap();
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(dir.join(CONPTY_DLL))
+        .unwrap();
+    let blocked = world.run_step("stop-install", &dir, &GRACES).await;
+    assert_eq!(blocked.code, Some(2), "{}", blocked.describe());
+    assert!(
+        blocked.values("left").contains(&CONPTY_DLL),
+        "the file that cannot be written must be named: {}",
+        blocked.describe()
+    );
+    assert!(
+        same_file(&dir.join(MCP_EXE), &relay_probe)
+            && std::fs::read(dir.join(MCP_EXE)).unwrap() == relay,
+        "with something left, the relay's name must stand as the file it was"
+    );
+    assert!(
+        retired_copies(&dir, MCP_EXE).is_empty(),
+        "with something left, nothing of the relay is moved aside"
+    );
+    drop(held);
+    let free = world.run_step("stop-install", &dir, &GRACES).await;
+    assert_eq!(
+        free.code,
         Some(0),
-        "control: with the process gone nothing is left; {}",
-        after.describe()
+        "control: with the file free nothing is left; {}",
+        free.describe()
+    );
+
+    // (4) A name that cannot be cut is reported and is no reason to stop.
+    let other_link = plain(&world.sandbox.tree.make_dir("held-elsewhere")).join(REPORT_EXE_NAME);
+    std::fs::hard_link(dir.join(DAEMON_EXE), &other_link).unwrap();
+    let _held_link = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+        .open(&other_link)
+        .unwrap();
+    let uncut = world.run_step("stop-install", &dir, &GRACES).await;
+    assert_eq!(uncut.code, Some(0), "{}", uncut.describe());
+    assert!(
+        uncut
+            .values("uncut")
+            .iter()
+            .any(|path| lower(Path::new(path)) == lower(&other_link)),
+        "the name that could not be cut must be listed: {}",
+        uncut.describe()
+    );
+    assert!(
+        uncut.values("left").is_empty(),
+        "a name that cannot be cut is not something left in the installer's way: {}",
+        uncut.describe()
     );
 }
 
 #[tokio::test]
-async fn stop_install_moves_a_running_relay_aside_and_stop_uninstall_then_ends_it() {
+async fn stop_install_moves_a_running_relay_aside_and_stop_uninstall_names_or_ends_it() {
     let world = World::new("step-relay");
     let dir = world.folder_with(
         "install",
@@ -529,16 +613,14 @@ async fn stop_install_moves_a_running_relay_aside_and_stop_uninstall_then_ends_i
             (MCP_EXE, echo_child_path()),
         ],
     );
-    let original = std::fs::read(dir.join(MCP_EXE)).unwrap();
     let mut relay = StandIn::run(&dir.join(MCP_EXE));
 
     let install = world.run_step("stop-install", &dir, &GRACES).await;
 
     assert_eq!(install.code, Some(0), "{}", install.describe());
-    assert_eq!(
-        std::fs::read(dir.join(MCP_EXE)).unwrap(),
-        original,
-        "the relay's name must stand again, with its content"
+    assert!(
+        !dir.join(MCP_EXE).exists(),
+        "the relay's name must be free for the installer to write: nothing stands there"
     );
     let retired = retired_copies(&dir, MCP_EXE);
     assert_eq!(
@@ -548,12 +630,46 @@ async fn stop_install_moves_a_running_relay_aside_and_stop_uninstall_then_ends_i
     );
     assert!(relay.is_running(), "installing does not end a relay");
 
+    // (U-a) A moved-aside relay that cannot be deleted is named, whether or not the
+    // step ended its process: the open handle refuses the deletion either way.
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+        .open(dir.join(&retired[0]))
+        .unwrap();
+    let blocked = world.run_step("stop-uninstall", &dir, &GRACES).await;
+    assert_eq!(blocked.code, Some(2), "{}", blocked.describe());
+    assert!(
+        blocked.values("left").contains(&retired[0].as_str()),
+        "the moved-aside relay that cannot be deleted must be named: {}",
+        blocked.describe()
+    );
+    assert_eq!(
+        retired_copies(&dir, MCP_EXE),
+        retired,
+        "with something left, the moved-aside relay is not touched"
+    );
+    assert!(
+        !dir.join(MCP_EXE).exists(),
+        "with something left, the relay's name is not touched"
+    );
+
+    // (U-b) A relay run from the relay's own name is ended, and nothing is left.
+    drop(held);
+    relay.end();
+    install_exe(&echo_child_path(), &dir.join(MCP_EXE));
+    let mut named = StandIn::run(&dir.join(MCP_EXE));
     let uninstall = world.run_step("stop-uninstall", &dir, &GRACES).await;
 
     assert_eq!(uninstall.code, Some(0), "{}", uninstall.describe());
     assert!(
-        !relay.is_running(),
-        "uninstalling ends the relay, run from the name it was moved aside to"
+        !named.is_running(),
+        "uninstalling ends a relay run from the relay's name; {}",
+        uninstall.describe()
+    );
+    assert!(
+        retired_copies(&dir, MCP_EXE).is_empty(),
+        "uninstalling leaves no moved-aside relay behind"
     );
     for entry in std::fs::read_dir(&dir).unwrap().flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
@@ -584,22 +700,73 @@ async fn stop_update_moves_a_running_relay_aside_and_leaves_it_running() {
     assert_eq!(update.code, Some(0), "{}", update.describe());
     assert_eq!(retired_copies(&dir, MCP_EXE).len(), 1);
     assert!(
+        !dir.join(MCP_EXE).exists(),
+        "the relay's name must be free for the installer to write: nothing stands there"
+    );
+    assert!(
         relay.is_running(),
         "an update keeps the relay: a new daemon comes for it to reach"
     );
+
+    // A stopped install run again: the name is already free, and that is no failure.
+    let again = world.run_step("stop-update", &dir, &GRACES).await;
+    assert_eq!(again.code, Some(0), "{}", again.describe());
+    assert!(!dir.join(MCP_EXE).exists());
+    assert!(relay.is_running(), "the relay still runs");
 }
 
 #[tokio::test]
-async fn the_stop_steps_refuse_a_folder_without_the_daemon() {
-    let world = World::new("step-stop-refuse");
-    let with = world.folder_with("with-daemon", &[(DAEMON_EXE, echo_child_path())]);
-    let without = world.folder_with("without-daemon", &[(MCP_EXE, echo_child_path())]);
+async fn the_stop_steps_act_on_what_of_the_app_is_in_the_folder() {
+    let world = World::new("step-stop-folder");
 
     for step in ["stop-install", "stop-update", "stop-uninstall"] {
-        let accepted = world.run_step(step, &with, &GRACES).await;
-        assert_eq!(accepted.code, Some(0), "{step}: {}", accepted.describe());
-        let refused = world.run_step(step, &without, &GRACES).await;
-        assert_eq!(refused.code, Some(1), "{step}: {}", refused.describe());
+        // (1) Nothing in the folder stands in the way: the first install, and an update
+        // after the previous version was uninstalled.
+        let empty = world.folder_with(&format!("empty-{step}"), &[]);
+        let nothing = world.run_step(step, &empty, &GRACES).await;
+        assert_eq!(nothing.code, Some(0), "{step}: {}", nothing.describe());
+        assert!(
+            nothing.values("left").is_empty() && nothing.values("uncut").is_empty(),
+            "{step}: an empty folder leaves and cuts nothing: {}",
+            nothing.describe()
+        );
+
+        // (2) A folder that lost the daemon is still the app's: what runs is ended.
+        let broken = world.folder_with(
+            &format!("broken-{step}"),
+            &[
+                (HOLDER_EXE, echo_child_path()),
+                (OPEN_CONSOLE_EXE, echo_child_path()),
+            ],
+        );
+        let mut holder = StandIn::run(&broken.join(HOLDER_EXE));
+        let mut console = StandIn::run(&broken.join(OPEN_CONSOLE_EXE));
+        let ended = world.run_step(step, &broken, &GRACES).await;
+        assert_eq!(ended.code, Some(0), "{step}: {}", ended.describe());
+        assert!(
+            !holder.is_running() && !console.is_running(),
+            "{step}: both processes of the folder must be ended; {}",
+            ended.describe()
+        );
+
+        // (3) A name other products ship too is no sign of the app: a process run from
+        // it is left, and named.
+        let foreign = world.folder_with(
+            &format!("foreign-{step}"),
+            &[(OPEN_CONSOLE_EXE, echo_child_path())],
+        );
+        let mut other = StandIn::run(&foreign.join(OPEN_CONSOLE_EXE));
+        let left = world.run_step(step, &foreign, &GRACES).await;
+        assert_eq!(left.code, Some(2), "{step}: {}", left.describe());
+        assert!(
+            left.values("left").contains(&OPEN_CONSOLE_EXE),
+            "{step}: the file still run must be named: {}",
+            left.describe()
+        );
+        assert!(
+            other.is_running(),
+            "{step}: a process of a folder that holds nothing of the app is never ended"
+        );
     }
 }
 

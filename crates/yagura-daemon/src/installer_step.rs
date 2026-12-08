@@ -8,13 +8,24 @@
 //! system's part is `yagura_os::install_dir`; this module only orders it. The
 //! steps exist on Windows alone, the one platform where a file in use is locked
 //! against being written.
+//!
+//! The stop steps open no daemon's pipe. A process that could start a file of the
+//! folder from a name outside it is chosen before that name changes, held across
+//! the rename and ended afterwards (`HeldImages` → `Renamed::end`), so the end does
+//! not depend on what the operating system reports for a renamed image. The names
+//! outside the folder an outside process could start the daemon from are cut off,
+//! and the copies the cut leaves are removed even while a process runs them (the
+//! file keeps the folder's name). A file name other distributions ship too is
+//! ended, moved or removed only in a folder the app's own files show to be the
+//! app's.
 
 use std::process::ExitCode;
 
 use crate::cli::InstallerStep;
 
-/// Runs `step` and returns the exit code the installer reads: 0 done, 1 does
-/// not apply, was refused or failed, 2 something is left in the way.
+/// Runs `step` and returns the exit code the installer reads: 0 what was asked
+/// holds, 1 the step did not do what was asked (it refused, or failed), 2 something
+/// is left in the way and named by `left=` in the result file.
 #[must_use]
 pub fn run(step: &InstallerStep) -> ExitCode {
     #[cfg(windows)]
@@ -36,12 +47,11 @@ mod windows {
     use std::time::Duration;
 
     use anyhow::{Context, Result, bail};
-    use tokio::io::AsyncWriteExt;
-    use yagura_os::install_dir::{self, InstallerMode, SHIPPED_FILE_NAMES};
-    use yagura_os::{
-        InstanceNamespace, IpcTransport, PeerAuth, PlatformIpc, ProcessHandle, retired_files,
+    use yagura_os::install_dir::{
+        self, APP_ONLY_FILE_NAMES, ChosenProcess, CutOff, HeldImages, InstallerMode,
+        SHIPPED_FILE_NAMES, UncutReason, cut_off_links,
     };
-    use yagura_protocol::{ClientMessage, encode_client_message, frame_encode};
+    use yagura_os::{InstanceNamespace, PeerAuth, PlatformIpc, TreeEndRest, retired_files};
 
     use crate::child_env::ChildBaseEnv;
     use crate::cli::{InstallerStep, InstallerStepKind, StopMode};
@@ -54,9 +64,10 @@ mod windows {
     const OPEN_CONSOLE: &str = "OpenConsole.exe";
     const RELAY: &str = "yagura-mcp.exe";
 
-    /// The limits a stop step falls back to when the installer names none: the
-    /// daemon's end after it is asked to, the windows' processes' end, and the
-    /// end of any other process running a file of the folder.
+    /// The limits a stop step falls back to when the installer names none: how
+    /// long a process ended may take to end, for the daemons (and what runs a
+    /// name of the daemon), the windows' processes, and the relays. Each is an
+    /// upper bound; the wait is for the end itself.
     const DEFAULT_DAEMON_GRACE: Duration = Duration::from_secs(5);
     const DEFAULT_HOLDER_GRACE: Duration = Duration::from_secs(3);
     const DEFAULT_IMAGE_GRACE: Duration = Duration::from_secs(3);
@@ -113,7 +124,7 @@ mod windows {
                 Ok(DONE)
             }
             InstallerStepKind::Survey => survey(&step.install_dir, lines),
-            InstallerStepKind::Stop(mode) => stop(step, mode, lines).await,
+            InstallerStepKind::Stop(mode) => stop(step, mode, lines),
             InstallerStepKind::CopyMaterials => copy_materials(step),
             InstallerStepKind::Unregister => unregister(step).await,
         }
@@ -126,49 +137,14 @@ mod windows {
             Ok(install_dir::select_image_processes(&[dir.join(name)])?.len())
         };
         lines.push(format!("gui={}", running(GUI)?));
-        lines.push(format!(
-            "servers={}",
-            find_servers(&dir.join(DAEMON))?.len()
-        ));
         lines.push(format!("windows={}", running(HOLDER)?));
         Ok(DONE)
     }
 
-    /// A daemon of the install folder that serves an endpoint.
-    struct Server {
-        pipe: String,
-        pid: u32,
-    }
-
-    /// The daemons running `daemon` that serve an endpoint of the calling user.
-    /// A daemon that has not bound its endpoint yet is not found, and a hook
-    /// running the same file serves nothing.
-    fn find_servers(daemon: &Path) -> Result<Vec<Server>> {
-        let images = install_dir::select_image_processes(&[daemon.to_path_buf()])?;
-        let mut servers: Vec<Server> = Vec::new();
-        if images.is_empty() {
-            return Ok(servers);
-        }
-        for pipe in install_dir::daemon_endpoint_pipes()? {
-            if let Some(pid) = install_dir::pipe_server_process_id(&pipe)
-                && images.contains(&pid)
-                && !servers.iter().any(|server| server.pid == pid)
-            {
-                servers.push(Server { pipe, pid });
-            }
-        }
-        Ok(servers)
-    }
-
     // --- stopping ----------------------------------------------------------
 
-    async fn stop(step: &InstallerStep, mode: StopMode, lines: &mut Vec<String>) -> Result<u8> {
+    fn stop(step: &InstallerStep, mode: StopMode, lines: &mut Vec<String>) -> Result<u8> {
         let dir = step.install_dir.as_path();
-        let daemon = dir.join(DAEMON);
-        if !daemon.is_file() {
-            eprintln!("the install folder holds no {DAEMON}: nothing to stop");
-            return Ok(REFUSED);
-        }
         // Ending the files of the folder would end this very step.
         let own = std::env::current_exe().context("cannot read the step's own executable")?;
         if SHIPPED_FILE_NAMES
@@ -177,92 +153,155 @@ mod windows {
         {
             bail!("the step runs from a file of the install folder");
         }
+        // Asked once: no step writes the folder in between.
+        let ours = holds_the_app(dir);
+        let daemon = dir.join(DAEMON);
         let daemon_grace = grace(step.daemon_grace_ms, DEFAULT_DAEMON_GRACE);
         let holder_grace = grace(step.holder_grace_ms, DEFAULT_HOLDER_GRACE);
         let image_grace = grace(step.image_grace_ms, DEFAULT_IMAGE_GRACE);
 
         // Stage 0: what an earlier update moved aside and nothing runs now.
-        sweep_retired(dir, SHIPPED_FILE_NAMES);
+        sweep_retired(
+            dir,
+            if ours {
+                SHIPPED_FILE_NAMES
+            } else {
+                APP_ONLY_FILE_NAMES
+            },
+        );
         // Stage 1: the GUI, asked to close the way a session end does.
         install_dir::shut_down_gui_images(&[dir.join(GUI)]).context("cannot close the GUI")?;
-        // Stage 2: the daemons that serve an endpoint, asked before anything is ended.
-        stop_servers(find_servers(&daemon)?, daemon_grace).await?;
-        // Stage 3: the windows' processes.
-        install_dir::end_image_processes(&[dir.join(HOLDER), dir.join(OPEN_CONSOLE)], holder_grace)
-            .context("cannot end the windows' processes")?;
-        // Stage 4a: a relay an external CLI runs.
-        match mode {
-            StopMode::Uninstall => {
-                let mut images = vec![dir.join(RELAY)];
-                images.extend(retired_in(dir));
-                install_dir::end_image_processes(&images, image_grace)
-                    .context("cannot end the relays")?;
-            }
-            StopMode::Install | StopMode::Update => {
-                let relay = dir.join(RELAY);
-                if !install_dir::select_image_processes(std::slice::from_ref(&relay))?.is_empty() {
-                    install_dir::retire(&relay).context("cannot move the running relay aside")?;
-                }
-            }
+        // Stages 1b and 2: what runs the daemon is chosen before a name outside the
+        // folder is cut off, and ended after.
+        let mut cut_dirs: Vec<PathBuf> = Vec::new();
+        let first = cut_off_links(
+            HeldImages::of(&daemon).context("cannot choose the daemon's processes")?,
+            dir,
+            REPORT_EXE_NAME,
+        );
+        record_cuts(first.outcome(), &mut cut_dirs, lines);
+        let rest = first
+            .end(std::slice::from_ref(&daemon), daemon_grace)
+            .context("cannot end the daemon's processes")?;
+        note_rest("the daemon's processes", &rest);
+        // Stage 2a: a daemon that was starting before stage 1 may have linked the
+        // name again; cut it again and end what runs it.
+        let second = cut_off_links(
+            HeldImages::of(&daemon).context("cannot choose the daemon's processes")?,
+            dir,
+            REPORT_EXE_NAME,
+        );
+        record_cuts(second.outcome(), &mut cut_dirs, lines);
+        if second.outcome().cut.is_empty() {
+            drop(second);
+        } else {
+            let rest = second
+                .end(std::slice::from_ref(&daemon), daemon_grace)
+                .context("cannot end the daemon's processes")?;
+            note_rest("the daemon's processes", &rest);
         }
-        // Stage 4b: a daemon that is no server is given time to end, and is never ended.
-        install_dir::wait_image_processes_gone(&[daemon], image_grace)
-            .context("cannot wait for the daemon's processes")?;
+        // Stage 2b: the copies the cut left go even while a process runs one; the
+        // file keeps another name, so only a name is removed.
+        for cut_dir in &cut_dirs {
+            sweep_retired(cut_dir, &[REPORT_EXE_NAME]);
+        }
+        // Stage 3: the windows' processes.
+        let mut windows = vec![dir.join(HOLDER)];
+        if ours {
+            windows.push(dir.join(OPEN_CONSOLE));
+        }
+        let rest = install_dir::end_image_processes(&windows, holder_grace)
+            .context("cannot end the windows' processes")?;
+        note_rest("the windows' processes", &rest);
+        // Stage 4a: a relay an external CLI runs, by its name or a name it was moved
+        // aside to.
+        if mode == StopMode::Uninstall {
+            let mut images = vec![dir.join(RELAY)];
+            images.extend(retired_in(dir, &[RELAY]));
+            let rest = install_dir::end_image_processes(&images, image_grace)
+                .context("cannot end the relays")?;
+            note_rest("the relays", &rest);
+        }
         // Stage 5: what is still in the way.
-        let left = left_in_the_way(dir, mode)?;
+        let left = left_in_the_way(dir, mode);
+        if !left.is_empty() {
+            lines.extend(left.into_iter().map(|name| format!("left={name}")));
+            return Ok(LEFT);
+        }
+        // Stage 6: the relay's name, which an external CLI reaches, is freed.
+        let left = free_relay_name(dir, mode, image_grace)?;
         let found = !left.is_empty();
         lines.extend(left.into_iter().map(|name| format!("left={name}")));
         Ok(if found { LEFT } else { DONE })
+    }
+
+    /// Whether `dir` holds a file only the app ships: the folder is the app's, so
+    /// the names other distributions ship too may be ended, moved and removed in it.
+    fn holds_the_app(dir: &Path) -> bool {
+        APP_ONLY_FILE_NAMES
+            .iter()
+            .any(|name| dir.join(name).exists())
+    }
+
+    /// Says on the error output which processes an end could not finish; the
+    /// files they hold are named by stage 5.
+    fn note_rest(what: &str, rest: &TreeEndRest) {
+        if *rest != TreeEndRest::default() {
+            eprintln!(
+                "{what}: could not be sent to {:?}, did not end in time {:?}, could not be waited for {}",
+                rest.unsent, rest.unended, rest.unwaited
+            );
+        }
     }
 
     fn grace(milliseconds: Option<u64>, default: Duration) -> Duration {
         milliseconds.map_or(default, Duration::from_millis)
     }
 
-    /// Asks each server to shut down and waits for its end for up to `limit`; a
-    /// server that has not ended by then is ended (I4).
-    async fn stop_servers(servers: Vec<Server>, limit: Duration) -> Result<()> {
-        let ipc = PlatformIpc::default();
-        let frame = frame_encode(&encode_client_message(&ClientMessage::Shutdown));
-        let mut asked = Vec::new();
-        for server in servers {
-            // Watched before the message is sent, so the end cannot be missed.
-            let Some(start) = yagura_os::process_start(server.pid)? else {
-                continue;
-            };
-            let Some(handle) = ProcessHandle::open(server.pid, &start)? else {
-                continue;
-            };
-            let watch = handle.watch_exit()?;
-            let client = match ipc.connect(&server.pipe).await {
-                Ok(mut client) => client.write_all(&frame).await.is_ok().then_some(client),
-                Err(_) => None,
-            };
-            let ended = tokio::task::spawn_blocking(move || watch.wait());
-            asked.push((handle, ended, client));
-        }
-        let deadline = tokio::time::Instant::now() + limit;
-        for (handle, ended, _client) in asked {
-            if tokio::time::timeout_at(deadline, ended).await.is_err()
-                && let Err(error) = handle.kill()
+    /// Notes what a cut did: the folders its copies were left in (their
+    /// `.old-<n>` names are removed at stage 2b), and each name that stayed as it
+    /// was, in the result file and with its reason on the error output.
+    fn record_cuts(cut: &CutOff, cut_dirs: &mut Vec<PathBuf>, lines: &mut Vec<String>) {
+        let mut note_dir = |path: &Path| {
+            if let Some(parent) = path.parent()
+                && !cut_dirs.iter().any(|known| known == parent)
             {
-                eprintln!("cannot end a daemon that did not shut down: {error}");
+                cut_dirs.push(parent.to_path_buf());
+            }
+        };
+        for path in &cut.cut {
+            note_dir(path);
+        }
+        for uncut in &cut.uncut {
+            eprintln!(
+                "cannot cut off {}: {:?}",
+                uncut.path.display(),
+                uncut.reason
+            );
+            // The name was moved aside and nothing took its place: its copy is
+            // nobody's to start, so it is swept like the others.
+            if uncut.reason == UncutReason::NotPlacedNotRestored {
+                note_dir(&uncut.path);
+            }
+            let line = format!("uncut={}", uncut.path.display());
+            if !lines.contains(&line) {
+                lines.push(line);
             }
         }
-        Ok(())
     }
 
     /// The names of the folder's files that stand in the way of being written
-    /// (an install) or deleted (an uninstall): a file a process still runs, and a
-    /// file that cannot be opened for it.
-    fn left_in_the_way(dir: &Path, mode: StopMode) -> Result<Vec<String>> {
+    /// (an install) or deleted (an uninstall): a file that cannot be opened for it.
+    /// An update's relay is not asked: stage 6 moves its name aside.
+    fn left_in_the_way(dir: &Path, mode: StopMode) -> Vec<String> {
         let uninstall = mode == StopMode::Uninstall;
         let mut files: Vec<PathBuf> = SHIPPED_FILE_NAMES
             .iter()
+            .filter(|name| uninstall || **name != RELAY)
             .map(|name| dir.join(name))
             .collect();
         if uninstall {
-            files.extend(retired_in(dir));
+            files.extend(retired_in(dir, SHIPPED_FILE_NAMES));
         }
         let mut left: Vec<String> = Vec::new();
         for path in files.iter().filter(|path| path.exists()) {
@@ -271,24 +310,92 @@ mod windows {
             } else {
                 install_dir::can_write(path)
             };
-            let running =
-                !install_dir::select_image_processes(std::slice::from_ref(path))?.is_empty();
-            if !free || running {
-                let name = path
-                    .file_name()
-                    .map(|name| name.to_string_lossy().into_owned());
-                if let Some(name) = name
-                    && !left.contains(&name)
-                {
-                    left.push(name);
+            if free {
+                continue;
+            }
+            let running = install_dir::select_image_processes(std::slice::from_ref(path))
+                .map(|chosen| chosen.iter().map(ChosenProcess::pid).collect::<Vec<_>>());
+            eprintln!(
+                "{} is in the way; processes running it: {running:?}",
+                path.display()
+            );
+            let name = path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned());
+            if let Some(name) = name
+                && !left.contains(&name)
+            {
+                left.push(name);
+            }
+        }
+        left
+    }
+
+    /// Moves the relay's name aside (or, in an uninstall, aside and out), so an
+    /// external CLI that starts the relay from it meets no file. The names left
+    /// in the way are returned.
+    fn free_relay_name(dir: &Path, mode: StopMode, image_grace: Duration) -> Result<Vec<String>> {
+        let relay = dir.join(RELAY);
+        if mode != StopMode::Uninstall {
+            return match retired_files::move_aside(&relay) {
+                Ok(_) => {
+                    sweep_retired(dir, &[RELAY]);
+                    Ok(Vec::new())
                 }
+                Err(error) => {
+                    eprintln!("cannot move the relay's name aside: {error}");
+                    Ok(vec![RELAY.to_string()])
+                }
+            };
+        }
+        // The processes that run the name are chosen before it changes, so what
+        // starts in the gap and what runs the moved file are ended alike.
+        let moved = HeldImages::of(&relay)
+            .context("cannot choose the relay's processes")?
+            .rename_with(retired_files::move_aside);
+        let retired = match moved.outcome() {
+            Ok(retired) => retired.clone(),
+            Err(error) => {
+                eprintln!("cannot move the relay's name aside: {error}");
+                return Ok(vec![RELAY.to_string()]);
+            }
+        };
+        match &retired {
+            Some(retired) => match moved.end(std::slice::from_ref(retired), image_grace) {
+                Ok(rest) => note_rest("the relays", &rest),
+                Err(error) => eprintln!("cannot end the relay's processes: {error}"),
+            },
+            None => drop(moved),
+        }
+        sweep_retired(dir, &[RELAY]);
+        let mut left = retired_in(dir, &[RELAY])
+            .into_iter()
+            .filter_map(|path| path.file_name().map(|n| n.to_string_lossy().into_owned()))
+            .collect::<Vec<_>>();
+        if left.is_empty() {
+            return Ok(left);
+        }
+        // Something still runs the moved file: the name goes back, so an uninstall
+        // that stops here leaves the relay as it was found.
+        if let Some(retired) = retired
+            && retired.exists()
+        {
+            match retired_files::move_back(&retired, &relay) {
+                Ok(()) => {
+                    let moved_name = retired
+                        .file_name()
+                        .map(|name| name.to_string_lossy().into_owned());
+                    left.retain(|name| Some(name) != moved_name.as_ref());
+                    left.push(RELAY.to_string());
+                }
+                Err(error) => eprintln!("cannot put the relay's name back: {error}"),
             }
         }
         Ok(left)
     }
 
-    /// The `<shipped name>.old-<n>` files in `dir`.
-    fn retired_in(dir: &Path) -> Vec<PathBuf> {
+    /// The `<name>.old-<n>` files of `names` in `dir`.
+    fn retired_in(dir: &Path, names: &[&str]) -> Vec<PathBuf> {
         let Ok(entries) = std::fs::read_dir(dir) else {
             return Vec::new();
         };
@@ -297,18 +404,19 @@ mod windows {
             .filter(|entry| {
                 let name = entry.file_name();
                 name.to_str().is_some_and(|file_name| {
-                    SHIPPED_FILE_NAMES
+                    names
                         .iter()
-                        .any(|shipped| retired_files::is_retired_of(file_name, shipped))
+                        .any(|name| retired_files::is_retired_of(file_name, name))
                 })
             })
             .map(|entry| entry.path())
             .collect()
     }
 
-    /// Removes the `.old-<n>` copies of `names` in `dir` that no process runs.
+    /// Removes the `.old-<n>` copies of `names` in `dir` that can be removed: one
+    /// no process runs, or one whose file keeps another name.
     fn sweep_retired(dir: &Path, names: &[&str]) {
-        if let Err(error) = retired_files::remove_unheld_retired(dir, names) {
+        if let Err(error) = retired_files::remove_retired(dir, names) {
             eprintln!(
                 "cannot sweep the retired copies in {}: {error}",
                 dir.display()

@@ -1,23 +1,170 @@
 //! What an installer step needs to stop the app's processes and to write into
 //! the install directory: the names the installer ships, the mode a step runs
-//! in, and, on Windows, the operations that choose, end and move aside the
-//! processes and files that stand in the way.
+//! in, and, on Windows, the operations that choose and end the processes that
+//! stand in the way, cut off the names an outside process could start a file
+//! from, and list the names a file has. Nothing here opens the daemons' pipes
+//! to ask who serves them; the pipes are only listed by name
+//! (`daemon_endpoint_pipes`).
+//!
+//! A process is chosen before the names of its image change and ended after
+//! them: [`HeldImages`] holds the choice across a rename, and
+//! [`cut_off_links`] takes it by value so a name cannot be cut off before the
+//! processes are chosen.
 //!
 //! The operations are Windows-only because only there is a file in use
 //! locked against being written; where one returns a `Result` it is
 //! [`OsError::Unsupported`] elsewhere, so a caller fails closed.
 
-/// The files the installer writes into the install directory, by name: the
-/// app's own binary, each sidecar and each bundled resource. A process is
-/// chosen as one the installer must end by running one of these.
-pub const SHIPPED_FILE_NAMES: &[&str] = &[
-    "yagura-gui.exe",
-    "yagura-daemon.exe",
-    "yagura-holder.exe",
-    "yagura-mcp.exe",
-    "OpenConsole.exe",
-    "conpty.dll",
+use std::path::PathBuf;
+
+/// Whether another distribution may ship a file of the same name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sharing {
+    /// Only the app ships a file of this name: finding one in a directory
+    /// shows the directory is the app's.
+    AppOnly,
+    /// Other distributions ship a file of this name too, so it says nothing
+    /// about whose directory it is in, and is ended, moved or removed only in
+    /// a directory the app's own files show to be the app's.
+    Shared,
+}
+
+/// A file the installer writes into the install directory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ShippedFile {
+    /// The file's name.
+    pub name: &'static str,
+    /// Whether another distribution may ship a file of the same name.
+    pub sharing: Sharing,
+}
+
+/// The files the installer writes into the install directory: the app's own
+/// binary, each sidecar and each bundled resource. This is the one place a
+/// shipped name is written, and each carries whether it is shared, so a name
+/// cannot be added without choosing.
+pub const SHIPPED_FILES: &[ShippedFile] = &[
+    ShippedFile {
+        name: "yagura-gui.exe",
+        sharing: Sharing::AppOnly,
+    },
+    ShippedFile {
+        name: "yagura-daemon.exe",
+        sharing: Sharing::AppOnly,
+    },
+    ShippedFile {
+        name: "yagura-holder.exe",
+        sharing: Sharing::AppOnly,
+    },
+    ShippedFile {
+        name: "yagura-mcp.exe",
+        sharing: Sharing::AppOnly,
+    },
+    ShippedFile {
+        name: "OpenConsole.exe",
+        sharing: Sharing::Shared,
+    },
+    ShippedFile {
+        name: "conpty.dll",
+        sharing: Sharing::Shared,
+    },
 ];
+
+/// Whether `file` is of the kind `wanted`; `None` wants every file.
+const fn is_wanted(file: ShippedFile, wanted: Option<Sharing>) -> bool {
+    matches!(
+        (wanted, file.sharing),
+        (None, _)
+            | (Some(Sharing::AppOnly), Sharing::AppOnly)
+            | (Some(Sharing::Shared), Sharing::Shared)
+    )
+}
+
+/// How many [`SHIPPED_FILES`] are of the kind `wanted`.
+const fn count_of(wanted: Option<Sharing>) -> usize {
+    let mut count = 0;
+    let mut index = 0;
+    while index < SHIPPED_FILES.len() {
+        if is_wanted(SHIPPED_FILES[index], wanted) {
+            count += 1;
+        }
+        index += 1;
+    }
+    count
+}
+
+/// The names of the [`SHIPPED_FILES`] of the kind `wanted`, in order, derived
+/// at compile time so that no name is written twice.
+const fn names_of<const N: usize>(wanted: Option<Sharing>) -> [&'static str; N] {
+    let mut names = [""; N];
+    let mut taken = 0;
+    let mut index = 0;
+    while index < SHIPPED_FILES.len() {
+        if is_wanted(SHIPPED_FILES[index], wanted) {
+            names[taken] = SHIPPED_FILES[index].name;
+            taken += 1;
+        }
+        index += 1;
+    }
+    names
+}
+
+const ALL_NAMES: [&str; count_of(None)] = names_of(None);
+const APP_ONLY_NAMES: [&str; count_of(Some(Sharing::AppOnly))] = names_of(Some(Sharing::AppOnly));
+const SHARED_NAMES: [&str; count_of(Some(Sharing::Shared))] = names_of(Some(Sharing::Shared));
+
+/// The names of every file the installer writes into the install directory. A
+/// process is chosen as one the installer must end by running one of these.
+pub const SHIPPED_FILE_NAMES: &[&str] = &ALL_NAMES;
+
+/// The names of [`SHIPPED_FILE_NAMES`] that only the app uses: a directory
+/// holding one of them is the app's.
+pub const APP_ONLY_FILE_NAMES: &[&str] = &APP_ONLY_NAMES;
+
+/// The names of [`SHIPPED_FILE_NAMES`] that other distributions ship too.
+pub const SHARED_FILE_NAMES: &[&str] = &SHARED_NAMES;
+
+/// Whether `name` is a shared file name. File names compare without regard to
+/// case, so a name that differs only in case is shared too.
+#[must_use]
+pub fn is_shared_file_name(name: &str) -> bool {
+    SHARED_FILE_NAMES
+        .iter()
+        .any(|shared| shared.eq_ignore_ascii_case(name))
+}
+
+/// What [`cut_off_links`] did with the names of a file.
+#[derive(Debug, Default)]
+pub struct CutOff {
+    /// The names that now hold a copy nobody runs.
+    pub cut: Vec<PathBuf>,
+    /// The names that could not be cut off, with why.
+    pub uncut: Vec<Uncut>,
+}
+
+/// A name [`cut_off_links`] could not cut off.
+#[derive(Debug)]
+pub struct Uncut {
+    /// The name, or the file itself when its names could not be listed.
+    pub path: PathBuf,
+    /// Why it was left.
+    pub reason: UncutReason,
+}
+
+/// Why a name was left as it was.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UncutReason {
+    /// The names of the file could not be listed.
+    NotListed,
+    /// The directory of the name could not be opened, so it cannot be told
+    /// whether it is the one to keep.
+    ParentNotOpened,
+    /// The name could not be moved aside.
+    NotMovedAside,
+    /// A copy could not be placed and the file is back under its name.
+    NotPlacedRestored,
+    /// A copy could not be placed and the file could not be put back.
+    NotPlacedNotRestored,
+}
 
 /// The environment variable the installer puts its mark in, so that the
 /// uninstaller it starts can tell it is part of an update:
@@ -76,15 +223,15 @@ fn parse_mark(mark: &str) -> Option<(u32, u64)> {
 
 #[cfg(windows)]
 pub use crate::platform_windows::install_dir::{
-    can_delete, can_write, daemon_endpoint_pipes, end_image_processes, installer_mode_here,
-    pipe_server_process_id, retire, same_file, select_image_processes, shut_down_gui_images,
-    wait_image_processes_gone,
+    ChosenProcess, HeldImages, Renamed, can_delete, can_write, cut_off_links,
+    daemon_endpoint_pipes, end_image_processes, file_names, installer_mode_here, same_file,
+    select_image_processes, shut_down_gui_images,
 };
 
 #[cfg(not(windows))]
 pub use unsupported::{
-    daemon_endpoint_pipes, end_image_processes, retire, select_image_processes,
-    shut_down_gui_images, wait_image_processes_gone,
+    ChosenProcess, HeldImages, Renamed, cut_off_links, daemon_endpoint_pipes, end_image_processes,
+    file_names, select_image_processes, shut_down_gui_images,
 };
 
 /// The operations that return a `Result`, where no file in use is locked.
@@ -93,17 +240,21 @@ mod unsupported {
     use std::path::{Path, PathBuf};
     use std::time::Duration;
 
+    use super::CutOff;
     use crate::{OsError, TreeEndRest};
 
     const FEATURE: &str = "install directory processes";
 
-    /// Not supported on this platform.
-    ///
-    /// # Errors
-    ///
-    /// Always returns [`OsError::Unsupported`].
-    pub fn select_image_processes(_images: &[PathBuf]) -> Result<Vec<u32>, OsError> {
-        Err(OsError::Unsupported { feature: FEATURE })
+    /// A process chosen by its image. None is ever chosen on this platform.
+    #[derive(Debug)]
+    pub struct ChosenProcess(u32);
+
+    impl ChosenProcess {
+        /// The process id.
+        #[must_use]
+        pub fn pid(&self) -> u32 {
+            self.0
+        }
     }
 
     /// Not supported on this platform.
@@ -111,8 +262,72 @@ mod unsupported {
     /// # Errors
     ///
     /// Always returns [`OsError::Unsupported`].
-    pub fn retire(_path: &Path) -> Result<PathBuf, OsError> {
+    pub fn select_image_processes(_images: &[PathBuf]) -> Result<Vec<ChosenProcess>, OsError> {
         Err(OsError::Unsupported { feature: FEATURE })
+    }
+
+    /// The processes chosen by one file's image. Nothing is chosen on this
+    /// platform.
+    #[derive(Debug)]
+    pub struct HeldImages {
+        file: PathBuf,
+    }
+
+    impl HeldImages {
+        /// Not supported on this platform.
+        ///
+        /// # Errors
+        ///
+        /// Always returns [`OsError::Unsupported`].
+        pub fn of(_file: &Path) -> Result<Self, OsError> {
+            Err(OsError::Unsupported { feature: FEATURE })
+        }
+
+        /// Calls `rename` with the file; nothing is held.
+        pub fn rename_with<R>(self, rename: impl FnOnce(&Path) -> R) -> Renamed<R> {
+            Renamed {
+                outcome: rename(&self.file),
+            }
+        }
+    }
+
+    /// What a rename returned. Nothing is held on this platform.
+    #[derive(Debug)]
+    #[must_use = "the held processes are ended only by `end`"]
+    pub struct Renamed<R> {
+        outcome: R,
+    }
+
+    impl<R> Renamed<R> {
+        /// What the rename returned.
+        #[must_use]
+        pub fn outcome(&self) -> &R {
+            &self.outcome
+        }
+
+        /// Not supported on this platform.
+        ///
+        /// # Errors
+        ///
+        /// Always returns [`OsError::Unsupported`].
+        pub fn end(self, _reselect: &[PathBuf], _limit: Duration) -> Result<TreeEndRest, OsError> {
+            Err(OsError::Unsupported { feature: FEATURE })
+        }
+    }
+
+    /// Not supported on this platform.
+    ///
+    /// # Errors
+    ///
+    /// Always returns [`OsError::Unsupported`].
+    pub fn file_names(_path: &Path) -> Result<Vec<PathBuf>, OsError> {
+        Err(OsError::Unsupported { feature: FEATURE })
+    }
+
+    /// Nothing is cut off on this platform: a running file is not locked
+    /// against being written, so no name needs cutting.
+    pub fn cut_off_links(held: HeldImages, _keep_dir: &Path, _name: &str) -> Renamed<CutOff> {
+        held.rename_with(|_| CutOff::default())
     }
 
     /// Not supported on this platform.
@@ -139,18 +354,6 @@ mod unsupported {
     ///
     /// Always returns [`OsError::Unsupported`].
     pub fn end_image_processes(
-        _images: &[PathBuf],
-        _limit: Duration,
-    ) -> Result<TreeEndRest, OsError> {
-        Err(OsError::Unsupported { feature: FEATURE })
-    }
-
-    /// Not supported on this platform.
-    ///
-    /// # Errors
-    ///
-    /// Always returns [`OsError::Unsupported`].
-    pub fn wait_image_processes_gone(
         _images: &[PathBuf],
         _limit: Duration,
     ) -> Result<TreeEndRest, OsError> {

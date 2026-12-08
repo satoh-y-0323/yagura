@@ -791,31 +791,36 @@ fn process_image_path(process_id: u32) -> Option<PathBuf> {
     // an error; it is closed on both paths below and never used afterwards.
     let process_handle =
         unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process_id).ok()? };
+    let path = process_image_path_of(process_handle);
+    // SAFETY: `process_handle` is valid and owned by us.
+    unsafe {
+        let _ = CloseHandle(process_handle);
+    }
+    path
+}
 
+/// Full image path of the process `process_handle` refers to, which must be
+/// open with at least `PROCESS_QUERY_LIMITED_INFORMATION`; `None` when it
+/// cannot be queried.
+fn process_image_path_of(process_handle: HANDLE) -> Option<PathBuf> {
     // Sized for the longest path the file system can name, so the query never
     // needs a second call with a grown buffer.
     let mut buffer = vec![0u16; MAX_EXTENDED_PATH_CHARS];
     let mut written = buffer.len() as u32;
 
-    // SAFETY: `process_handle` is valid and owned by us, and `buffer` is a
+    // SAFETY: the caller's handle is open for the call, and `buffer` is a
     // live allocation of `written` wide characters, which is the in-out
     // protocol QueryFullProcessImageNameW documents (capacity in, length
     // written out).
-    let result = unsafe {
+    unsafe {
         QueryFullProcessImageNameW(
             process_handle,
             PROCESS_NAME_WIN32,
             PWSTR(buffer.as_mut_ptr()),
             &mut written,
         )
-    };
-
-    // SAFETY: `process_handle` is valid and owned by us.
-    unsafe {
-        let _ = CloseHandle(process_handle);
     }
-
-    result.ok()?;
+    .ok()?;
     let name = buffer.get(..written as usize)?;
     Some(PathBuf::from(OsString::from_wide(name)))
 }
@@ -832,15 +837,19 @@ fn process_user_sid(process_id: u32) -> Result<String, OsError> {
         OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process_id)
             .map_err(|_| security_failure("failed to open process"))?
     };
-
-    let buffer = token_user_buffer(process_handle, "failed to get client process token");
-
+    let sid = process_user_sid_of(process_handle);
     // SAFETY: `process_handle` is valid and owned by us.
     unsafe {
         let _ = CloseHandle(process_handle);
     }
+    sid
+}
 
-    sid_to_string(token_user_sid(&buffer?))
+/// SID of the user the process `process_handle` refers to runs as; the handle
+/// must be open with at least `PROCESS_QUERY_LIMITED_INFORMATION`.
+fn process_user_sid_of(process_handle: HANDLE) -> Result<String, OsError> {
+    let buffer = token_user_buffer(process_handle, "failed to get client process token")?;
+    sid_to_string(token_user_sid(&buffer))
 }
 
 /// Creation flags for the preferred detached daemon start:

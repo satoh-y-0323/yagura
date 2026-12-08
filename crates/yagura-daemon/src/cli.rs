@@ -185,14 +185,15 @@ pub struct InstallerStep {
     /// The folder `copy-materials` writes to and `unregister` reads from
     /// (`--materials`).
     pub materials: Option<PathBuf>,
-    /// How long a daemon may take to end after being asked to, in
-    /// milliseconds (`--daemon-grace-ms`).
+    /// How long the processes that run the daemon's file may take to end after
+    /// they are ended, in milliseconds (`--daemon-grace-ms`). An upper bound:
+    /// the wait is for the end itself.
     pub daemon_grace_ms: Option<u64>,
-    /// How long the processes of the windows may take to end
-    /// (`--holder-grace-ms`).
+    /// How long the processes of the windows may take to end after they are
+    /// ended (`--holder-grace-ms`). An upper bound.
     pub holder_grace_ms: Option<u64>,
-    /// How long the other processes running a file of the folder may take to
-    /// end (`--image-grace-ms`).
+    /// How long the relays may take to end after they are ended
+    /// (`--image-grace-ms`). An upper bound.
     pub image_grace_ms: Option<u64>,
 }
 

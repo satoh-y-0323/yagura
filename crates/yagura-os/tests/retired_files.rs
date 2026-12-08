@@ -86,7 +86,7 @@ fn the_sweep_removes_the_retired_files_of_the_given_names_and_creates_and_touche
         touch(dir, name);
     }
 
-    yagura_os::retired_files::remove_unheld_retired(dir, &["a.exe", "b.exe"]).unwrap();
+    yagura_os::retired_files::remove_retired(dir, &["a.exe", "b.exe"]).unwrap();
 
     assert_eq!(
         entries(dir),
@@ -104,7 +104,7 @@ fn the_sweep_removes_the_retired_files_of_the_given_names_and_creates_and_touche
          another name's, and anything else stay, and nothing new appears"
     );
     // A second sweep with nothing to remove is not a failure.
-    yagura_os::retired_files::remove_unheld_retired(dir, &["a.exe", "b.exe"]).unwrap();
+    yagura_os::retired_files::remove_retired(dir, &["a.exe", "b.exe"]).unwrap();
 }
 
 #[cfg(windows)]
@@ -156,7 +156,7 @@ mod held {
         touch(dir, "a.exe.old-2");
         let mut running = Running::start(&held);
 
-        yagura_os::retired_files::remove_unheld_retired(dir, &["a.exe"])
+        yagura_os::retired_files::remove_retired(dir, &["a.exe"])
             .expect("a file still held is left, not a failure");
 
         assert_eq!(
@@ -170,7 +170,7 @@ mod held {
         );
 
         running.end();
-        yagura_os::retired_files::remove_unheld_retired(dir, &["a.exe"]).unwrap();
+        yagura_os::retired_files::remove_retired(dir, &["a.exe"]).unwrap();
         assert!(
             entries(dir).is_empty(),
             "once the process has ended the file is removed: {:?}",
@@ -215,7 +215,7 @@ mod running_executable_is_replaceable {
         touch(dir, "a.exe.old-1");
         touch(dir, "a.exe.old-2");
 
-        yagura_os::retired_files::remove_unheld_retired(dir, &["a.exe"]).unwrap();
+        yagura_os::retired_files::remove_retired(dir, &["a.exe"]).unwrap();
 
         assert_eq!(
             entries(dir),
