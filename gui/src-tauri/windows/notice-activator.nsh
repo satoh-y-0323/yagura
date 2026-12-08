@@ -63,7 +63,7 @@
 ; The desktop shortcut is left alone: the OS reads the CLSID from the Start menu
 ; shortcut. A missing shortcut or a failed write never stops the install; the
 ; app then keeps receiving clicks only while the notice is on screen.
-!macro NSIS_HOOK_POSTINSTALL
+!macro NoticeActivatorOnInstalled
   StrCpy $R9 0
   !insertmacro IsShortcutTarget "$SMPROGRAMS\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
   Pop $R8
@@ -77,7 +77,7 @@
   ${EndIf}
 !macroend
 
-!macro NSIS_HOOK_POSTUNINSTALL
+!macro NoticeActivatorOnUninstalled
   ${If} $UpdateMode <> 1
     !insertmacro NoticeActivatorForgetOwnRegistration
   ${EndIf}

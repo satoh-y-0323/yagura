@@ -16,7 +16,7 @@
       },
       "nsis": {
         "installMode": "currentUser",
-        "installerHooks": "windows/notice-activator.nsh"
+        "installerHooks": "windows/installer-hooks.nsh"
       }
     }
   }

@@ -40,6 +40,12 @@ fn post_spawn_connect_budget_is_the_fewest_attempts_that_cover_the_wait() {
 #[cfg(windows)]
 const NOTICE_ACTIVATOR_HOOK: &str = "windows/notice-activator.nsh";
 
+/// The file the bundle names as its installer hooks: it includes the
+/// activator hook, beside it, and the hooks that stop what runs from the
+/// install directory.
+#[cfg(windows)]
+const INSTALLER_HOOKS_ENTRY: &str = "windows/installer-hooks.nsh";
+
 /// The name the hook defines the activator CLSID under and builds every
 /// `CLSID\` registry path from.
 #[cfg(windows)]
@@ -127,12 +133,81 @@ fn the_installer_hook_registers_the_activator_clsid_the_code_serves() {
             .unwrap_or_else(|error| panic!("{} must be readable: {error}", conf_path.display())),
     )
     .unwrap_or_else(|error| panic!("{} must be JSON: {error}", conf_path.display()));
+    // The installer runs the one file its bundle names, which brings the
+    // activator hook in by an include relative to its own place.
     let hooks = conf["bundle"]["windows"]["nsis"]["installerHooks"]
         .as_str()
         .unwrap_or_else(|| panic!("the Windows bundle must name its installer hooks"));
+    let entry_path = manifest.join(hooks);
     assert_eq!(
-        std::fs::canonicalize(manifest.join(hooks)).ok(),
-        std::fs::canonicalize(&hook_path).ok(),
-        "the installer must run the hook that registers the activator"
+        std::fs::canonicalize(&entry_path).ok(),
+        std::fs::canonicalize(manifest.join(INSTALLER_HOOKS_ENTRY)).ok(),
+        "the bundle must name {INSTALLER_HOOKS_ENTRY} as its installer hooks"
+    );
+    let entry = std::fs::read_to_string(&entry_path)
+        .unwrap_or_else(|error| panic!("{} must be readable: {error}", entry_path.display()));
+    let activator_file = hook_path
+        .file_name()
+        .and_then(std::ffi::OsStr::to_str)
+        .unwrap();
+    let activator_include = format!("${{__FILEDIR__}}\\{activator_file}");
+    assert!(
+        entry.lines().map(str::trim).any(|line| {
+            line.strip_prefix("!include")
+                .is_some_and(|rest| rest.trim().trim_matches('"') == activator_include)
+        }),
+        "the installer must run the hook that registers the activator: \
+         {INSTALLER_HOOKS_ENTRY} must include {activator_include}"
+    );
+
+    // The names the installer writes into the install directory are the
+    // names the bundle ships: the app's own binary, each sidecar and each
+    // resource's destination.
+    let cargo: toml::Value = toml::from_str(
+        &std::fs::read_to_string(manifest.join("Cargo.toml"))
+            .unwrap_or_else(|error| panic!("Cargo.toml must be readable: {error}")),
+    )
+    .unwrap_or_else(|error| panic!("Cargo.toml must be TOML: {error}"));
+    let mut shipped: Vec<String> = Vec::new();
+    for bin in cargo["bin"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no [[bin]]"))
+    {
+        let name = bin["name"]
+            .as_str()
+            .unwrap_or_else(|| panic!("a [[bin]] must be named"));
+        shipped.push(format!("{name}.exe"));
+    }
+    for sidecar in conf["bundle"]["externalBin"]
+        .as_array()
+        .unwrap_or_else(|| panic!("the bundle must list its externalBin"))
+    {
+        let path = sidecar
+            .as_str()
+            .unwrap_or_else(|| panic!("an externalBin must be a string"));
+        let name = path.rsplit('/').next().unwrap_or(path);
+        shipped.push(format!("{name}.exe"));
+    }
+    for destination in conf["bundle"]["resources"]
+        .as_object()
+        .unwrap_or_else(|| panic!("the bundle must map its resources to destinations"))
+        .values()
+    {
+        shipped.push(
+            destination
+                .as_str()
+                .unwrap_or_else(|| panic!("a resource destination must be a string"))
+                .to_owned(),
+        );
+    }
+    shipped.sort();
+    let mut named: Vec<String> = yagura_os::install_dir::SHIPPED_FILE_NAMES
+        .iter()
+        .map(|name| (*name).to_owned())
+        .collect();
+    named.sort();
+    assert_eq!(
+        named, shipped,
+        "SHIPPED_FILE_NAMES (left) must be the names the bundle ships (right)"
     );
 }
