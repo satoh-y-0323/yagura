@@ -36,6 +36,11 @@ pub fn file_identity(path: &Path) -> Option<FileIdentity> {
     }
 }
 
+/// `FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE`: asking about a
+/// file must not be what makes another open of it fail.
+#[cfg(windows)]
+pub(crate) const SHARE_ALL: u32 = 0x7;
+
 #[cfg(windows)]
 fn windows_identity(path: &Path) -> Option<FileIdentity> {
     use std::fs::OpenOptions;
@@ -48,9 +53,6 @@ fn windows_identity(path: &Path) -> Option<FileIdentity> {
         GetFileInformationByHandle,
     };
 
-    // Asking about a file must not be what makes another open of it fail, so
-    // every share mode is allowed (`FILE_SHARE_READ | WRITE | DELETE`).
-    const SHARE_ALL: u32 = 0x7;
     let file = OpenOptions::new()
         .access_mode(FILE_READ_ATTRIBUTES.0)
         .share_mode(SHARE_ALL)

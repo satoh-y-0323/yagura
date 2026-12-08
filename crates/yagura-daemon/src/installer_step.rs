@@ -224,6 +224,13 @@ mod windows {
         Ok(if found { LEFT } else { DONE })
     }
 
+    /// Which look at the daemon's processes [`cut_and_end_daemons`] is on.
+    #[derive(PartialEq, Eq, Clone, Copy)]
+    enum Pass {
+        First,
+        Again,
+    }
+
     /// Stages 1b and 2: what runs the daemon is chosen before a name outside the
     /// folder is cut off, and ended after. Stage 2a repeats it for a daemon that had
     /// not placed its copy, or an earlier version's that does not take the lock.
@@ -234,27 +241,21 @@ mod windows {
         cut_dirs: &mut Vec<PathBuf>,
         lines: &mut Vec<String>,
     ) -> Result<()> {
-        let first = cut_off_links(
-            HeldImages::of(daemon).context("cannot choose the daemon's processes")?,
-            dir,
-            REPORT_EXE_NAME,
-        );
-        record_cuts(first.outcome(), cut_dirs, lines);
-        let rest = first
-            .end(std::slice::from_ref(&daemon.to_path_buf()), daemon_grace)
-            .context("cannot end the daemon's processes")?;
-        note_rest("the daemon's processes", &rest);
-        let second = cut_off_links(
-            HeldImages::of(daemon).context("cannot choose the daemon's processes")?,
-            dir,
-            REPORT_EXE_NAME,
-        );
-        record_cuts(second.outcome(), cut_dirs, lines);
-        if second.outcome().cut.is_empty() {
-            drop(second);
-        } else {
-            let rest = second
-                .end(std::slice::from_ref(&daemon.to_path_buf()), daemon_grace)
+        let images = [daemon.to_path_buf()];
+        for pass in [Pass::First, Pass::Again] {
+            let held = cut_off_links(
+                HeldImages::of(daemon).context("cannot choose the daemon's processes")?,
+                dir,
+                REPORT_EXE_NAME,
+            );
+            record_cuts(held.outcome(), cut_dirs, lines);
+            // The second look ends processes only when it cut a name again.
+            if pass == Pass::Again && held.outcome().cut.is_empty() {
+                drop(held);
+                break;
+            }
+            let rest = held
+                .end(&images, daemon_grace)
                 .context("cannot end the daemon's processes")?;
             note_rest("the daemon's processes", &rest);
         }

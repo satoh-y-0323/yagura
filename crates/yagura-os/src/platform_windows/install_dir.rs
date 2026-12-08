@@ -41,7 +41,7 @@ use super::bounded_wait::{BoundedWait, MAX_HANDLES, wait_any};
 use super::command_line::win32_error_to_io;
 use super::tree_end::list_processes;
 use super::{WindowsIpc, process_image_path_of, process_user_sid_of};
-use crate::file_identity::{FileIdentity, file_identity};
+use crate::file_identity::{FileIdentity, SHARE_ALL, file_identity};
 use crate::install_dir::{
     CutOff, INSTALLER_MARK_ENV, InstallerMode, Uncut, UncutReason, installer_mode_for_chain,
 };
@@ -53,9 +53,6 @@ use crate::tree_sweep::{
 use crate::window_lineage::windows_link_holds;
 use crate::{Liveness, OsError, PeerAuth as _};
 
-/// `FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE`: asking about a
-/// file must not be what makes another open of it fail.
-const SHARE_ALL: u32 = 0x7;
 /// The most creators of a process the mode's chain follows: what stops a
 /// cycle that reused ids could make.
 const CHAIN_LIMIT: usize = 64;

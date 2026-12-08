@@ -790,6 +790,9 @@ fn resolve_mcp_bridge(platform: yagura_os::program::Platform) -> Option<PathBuf>
     bridge
 }
 
+const NO_REPORT_PATH: &str =
+    "windows open without the report dir in PATH, so CLI hooks cannot reach the daemon";
+
 /// Blocking: sweeps the retired copies beside the executable and makes the
 /// keeper of the report folder (see [`ReportKeeper`]). `None`, with one
 /// warning, when no keeper can be made: windows then open with their `PATH`
@@ -800,16 +803,12 @@ fn resolve_report_keeper(namespace: &yagura_os::InstanceNamespace) -> Option<Arc
         .ok()?;
     remove_retired_beside_executable(&exe);
     let Some(base) = yagura_os::default_report_base_dir() else {
-        tracing::warn!(
-            "failed to resolve the report directory's base; windows open without the report dir              in PATH, so CLI hooks cannot reach the daemon"
-        );
+        tracing::warn!("failed to resolve the report directory's base; {NO_REPORT_PATH}");
         return None;
     };
     let keeper = ReportKeeper::new(&base, namespace, exe);
     if keeper.is_none() {
-        tracing::warn!(
-            "failed to identify the daemon executable; windows open without the report dir in              PATH, so CLI hooks cannot reach the daemon"
-        );
+        tracing::warn!("failed to identify the daemon executable; {NO_REPORT_PATH}");
     }
     keeper.map(Arc::new)
 }
