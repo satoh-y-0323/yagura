@@ -904,8 +904,9 @@ impl ConnectionPool {
             .await
     }
 
-    /// Lists the windows lost before this daemon started, for the restore UI.
-    /// Goes through the control connection, like every other request that is
+    /// Lists the windows whose holder ended without the window being closed,
+    /// for the restore UI; the daemon removes what it returns at its next
+    /// start. Goes through the control connection, like every other request that is
     /// not bound to a particular window.
     ///
     /// # Errors

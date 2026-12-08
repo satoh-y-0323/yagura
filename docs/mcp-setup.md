@@ -56,7 +56,8 @@ If the installer stops and names files in use, close what uses them (typically a
 that runs yagura's MCP server) and select Retry. An AI CLI session you start while an update is
 running may not reach yagura's MCP server until the installer has put the new version in place;
 reconnect it afterwards. The uninstaller removes yagura's registrations (MCP server and hooks)
-from the agent CLIs (see [Install](../README.md#install)); an update leaves them. Nothing here
+from the agent CLIs, and an interactive uninstall names the ones it could not (see
+[Install](../README.md#install)); an update leaves them. Nothing here
 needs `--shutdown`.
 
 **On macOS and Linux, after upgrading yagura, restart `yagura-daemon`**: run

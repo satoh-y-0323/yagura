@@ -3,6 +3,7 @@
 
 use std::ffi::OsString;
 
+use yagura_os::install_dir::INSTALLER_ENV_VARS;
 use yagura_protocol::holder::HolderEnvOp;
 
 use crate::child_env::ChildBaseEnv;
@@ -13,7 +14,8 @@ use crate::terminal_identity;
 /// [`DaemonConfig::child_base_env`], then the launching terminal's own
 /// variables taken away and [`terminal_identity::DECLARED_TERMINAL`] set,
 /// then `extra_env` (a name given more than once keeps its last value), then
-/// each of `removed_env` (compared without regard to case) taken out last.
+/// each of `removed_env` and the installer's marks, which a profile's `[env]`
+/// cannot set either (compared without regard to case), taken out last.
 pub(super) fn window_env(
     child_base_env: &ChildBaseEnv,
     extra_env: &[(&str, &str)],
@@ -47,9 +49,14 @@ pub(super) fn window_env(
     let is_removed = |name: &std::ffi::OsStr| {
         removed_env
             .iter()
+            .chain(INSTALLER_ENV_VARS)
             .any(|removed| name.eq_ignore_ascii_case(removed))
     };
-    let mut taken_out: Vec<OsString> = removed_env.iter().map(OsString::from).collect();
+    let mut taken_out: Vec<OsString> = removed_env
+        .iter()
+        .chain(INSTALLER_ENV_VARS)
+        .map(OsString::from)
+        .collect();
     for name in inherited
         .iter()
         .map(OsString::as_os_str)

@@ -728,8 +728,9 @@ impl IpcClient {
         }
     }
 
-    /// Lists the windows lost before this daemon started, for the restore UI.
-    /// The daemon marks what it returns, and removes it at its next start.
+    /// Lists the windows whose holder ended without the window being closed,
+    /// for the restore UI. The daemon marks what it returns and removes it at
+    /// its next start.
     ///
     /// # Errors
     /// Returns [`IpcError`] when the daemon cannot be reached or rejects the

@@ -1050,9 +1050,18 @@ pub fn endpoint_lock_path(endpoint: &Path) -> PathBuf {
 /// Takes the lock that marks `endpoint` as owned by a live daemon, opening
 /// (or creating, owner-only) `<endpoint>.lock` beside it.
 ///
-/// A lock already held by another process is reported as
-/// [`OsError::EndpointHeld`].
-fn lock_endpoint(endpoint: &Path) -> Result<EndpointLock, OsError> {
+/// Does not wait: a lock held by another process is reported as
+/// [`OsError::EndpointHeld`], which is how a caller learns the endpoint is
+/// still owned (or kept changing hands); [`lock_endpoint_blocking`] waits.
+///
+/// # Errors
+///
+/// [`OsError::EndpointHeld`] when another process holds the lock, or when the
+/// endpoint kept changing hands while the lock was being taken;
+/// [`OsError::Security`] when the lock path names something other than a
+/// regular file; [`OsError::Io`] when the lock file cannot be opened or
+/// locked.
+pub fn lock_endpoint(endpoint: &Path) -> Result<EndpointLock, OsError> {
     let lock_path = endpoint_lock_path(endpoint);
     for _ in 0..LOCK_ATTEMPTS {
         let file = open_lock_file(&lock_path)?;

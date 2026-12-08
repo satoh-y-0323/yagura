@@ -867,11 +867,15 @@ fn remove_retired(dir: &Path, names: &[&str]) {
     }
 }
 
-/// Blocking: removes, beside `exe`, the `.old-<n>` copies of the files the
-/// installer ships that no process runs any more.
+/// Blocking: removes, beside `exe`, the `.old-<n>` copies of the relay that no
+/// process runs any more.
+///
+/// The relay is the only name the app moves aside in the folder it runs from;
+/// the daemon's own copies are swept in the report folder, and the names other
+/// distributions ship too are not the app's to remove.
 pub fn remove_retired_beside_executable(exe: &Path) {
     if let Some(dir) = exe.parent() {
-        remove_retired(dir, yagura_os::install_dir::SHIPPED_FILE_NAMES);
+        remove_retired(dir, &[yagura_os::install_dir::RELAY_EXE_NAME]);
     }
 }
 

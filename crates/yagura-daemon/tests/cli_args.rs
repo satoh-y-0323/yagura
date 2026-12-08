@@ -1339,6 +1339,20 @@ fn parse_args_carries_the_materials_directory_and_the_three_grace_periods_of_a_s
     for carried in ["C:/materials/copy", "5001", "3002", "3003"] {
         assert!(shown.contains(carried), "{carried} is lost in {shown}");
     }
+    // Each limit lands in the field of its own flag: the text above cannot tell
+    // three values that swapped places apart.
+    let CliCommand::InstallerStep(step) = command else {
+        panic!("expected CliCommand::InstallerStep, got {shown}");
+    };
+    assert_eq!(
+        (
+            step.daemon_grace_ms,
+            step.holder_grace_ms,
+            step.image_grace_ms
+        ),
+        (Some(5001), Some(3002), Some(3003)),
+        "each grace period must reach the field of its flag: {shown}"
+    );
 }
 
 #[test]

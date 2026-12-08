@@ -339,15 +339,16 @@ export async function invokeListWindows(): Promise<WindowInfo[]> {
 
 /** Result of `invokeListRestoreCandidates`. */
 export interface RestoreCandidatesResult {
-  /** The previous boot's windows the restore UI can offer, in position order. */
+  /** The windows the restore UI can offer, in position order. */
   candidates: RestoreEntry[];
   /** When that configuration was recorded, `null` when unknown. */
   takenAtEpochS: number | null;
 }
 
 /**
- * Lists the previous boot's window configuration for the restore UI.
- * Read-only: never rotates or writes the store.
+ * Lists the windows whose holder ended without the window being closed, for
+ * the restore UI. The daemon marks what it returns and removes it at its next
+ * start.
  *
  * @throws {BoundaryError} when the reply does not match the contract.
  * @throws when the core rejects the request.

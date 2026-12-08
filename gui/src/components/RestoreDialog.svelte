@@ -20,7 +20,7 @@
   export let isOpen: boolean = false;
   /** Called when the user dismisses the dialog without restoring. */
   export let onCancel: () => void;
-  /** The previous boot's candidates, in the order the restore UI presents them. */
+  /** The restore candidates, in the order the restore UI presents them. */
   export let candidates: RestoreEntry[] = [];
   /** Currently open windows, for the already-open hint (cwd + name match). */
   export let openWindows: readonly { cwd: string; name: string }[] = [];

@@ -124,7 +124,6 @@ const fn names_of<const N: usize>(wanted: Option<Sharing>) -> [&'static str; N] 
 
 const ALL_NAMES: [&str; count_of(None)] = names_of(None);
 const APP_ONLY_NAMES: [&str; count_of(Some(Sharing::AppOnly))] = names_of(Some(Sharing::AppOnly));
-const SHARED_NAMES: [&str; count_of(Some(Sharing::Shared))] = names_of(Some(Sharing::Shared));
 
 /// The names of every file the installer writes into the install directory. A
 /// process is chosen as one the installer must end by running one of these.
@@ -133,18 +132,6 @@ pub const SHIPPED_FILE_NAMES: &[&str] = &ALL_NAMES;
 /// The names of [`SHIPPED_FILE_NAMES`] that only the app uses: a directory
 /// holding one of them is the app's.
 pub const APP_ONLY_FILE_NAMES: &[&str] = &APP_ONLY_NAMES;
-
-/// The names of [`SHIPPED_FILE_NAMES`] that other distributions ship too.
-pub const SHARED_FILE_NAMES: &[&str] = &SHARED_NAMES;
-
-/// Whether `name` is a shared file name. File names compare without regard to
-/// case, so a name that differs only in case is shared too.
-#[must_use]
-pub fn is_shared_file_name(name: &str) -> bool {
-    SHARED_FILE_NAMES
-        .iter()
-        .any(|shared| shared.eq_ignore_ascii_case(name))
-}
 
 /// What [`cut_off_links`] did with the names of a file.
 #[derive(Debug, Default)]
@@ -185,6 +172,15 @@ pub enum UncutReason {
 /// `<pid>.<creation ticks>` of the installer process, the ticks being the
 /// raw 100 ns count the process's creation time is read as.
 pub const INSTALLER_MARK_ENV: &str = "YAGURA_INSTALLER";
+
+/// The environment variable the installer puts the folder of its materials in
+/// (its `$PLUGINSDIR`), so that the uninstaller it starts reads them from there.
+pub const INSTALLER_MATERIALS_ENV: &str = "YAGURA_INSTALLER_PLUGINSDIR";
+
+/// Every variable the installer puts in its own environment. Only the
+/// uninstaller the installer starts reads them, so a window's child never gets
+/// one.
+pub const INSTALLER_ENV_VARS: &[&str] = &[INSTALLER_MARK_ENV, INSTALLER_MATERIALS_ENV];
 
 /// What an uninstaller is doing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -2686,11 +2686,29 @@ async fn records_of_dead_holders_without_rows_are_removed_and_are_no_candidates(
         encode_holder_record(&earlier),
     )
     .unwrap();
+    // The record's child runs, in a group of its own so that a signal the next start
+    // sends it cannot reach this test's runner. It ends only when its stdin closes.
+    #[cfg(unix)]
+    let mut marked_child = {
+        let mut command = Command::new(echo_child_path());
+        command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        std::os::unix::process::CommandExt::process_group(&mut command, 0);
+        command.spawn().expect("start the marked record's child")
+    };
+    #[cfg(unix)]
+    let (marked_child_pid, marked_child_start) =
+        (Some(marked_child.id()), Some(start_of(marked_child.id())));
+    #[cfg(not(unix))]
+    let (marked_child_pid, marked_child_start) = (records[3].child_pid, None::<String>);
     // Its record has no start for the holder, and the pid is one that runs: this test's.
     let running = HolderRecord {
         holder_pid: std::process::id(),
         holder_start: None,
-        child_start: None,
+        child_pid: marked_child_pid,
+        child_start: marked_child_start,
         ..records[3].clone()
     };
     std::fs::write(
@@ -2757,6 +2775,20 @@ async fn records_of_dead_holders_without_rows_are_removed_and_are_no_candidates(
         }
         problems
     });
+    // The record is cleared without a signal for the child: it still reads its stdin,
+    // and ends by itself with status 0 once that closes.
+    #[cfg(unix)]
+    {
+        drop(marked_child.stdin.take());
+        let status = marked_child
+            .wait()
+            .expect("wait for the marked record's child");
+        assert!(
+            status.success(),
+            "clearing a lost window's record must signal nothing of its child; it ended with {status:?}, signal {:?}",
+            std::os::unix::process::ExitStatusExt::signal(&status)
+        );
+    }
     drop(next);
 
     // The row goes once its record is gone.

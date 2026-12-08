@@ -5,7 +5,7 @@
 ; $PLUGINSDIR, $UpdateMode, $PassiveMode) and MUI2/NSIS commands are used.
 ;
 ; $UpdateMode and $PassiveMode are declared after this file is included, so
-; functions never name them: the macros at the end copy what they need.
+; functions never name them: YaguraSetInteractive decides from the same rule.
 
 !include LogicLib.nsh
 
@@ -26,6 +26,7 @@ Var YaguraKind
 Var YaguraGui
 Var YaguraWindows
 Var YaguraLeft
+Var YaguraUnremoved
 Var YaguraText
 Var YaguraStopName
 Var YaguraGate
@@ -42,10 +43,14 @@ LangString YaguraRemoveNone 1033 "yagura is running. It will close now.$\n$\nClo
 LangString YaguraInUseReplace 1033 "Setup can't replace these files because another program is using them:$\n$YaguraLeft$\n$\nClose any AI CLI session that uses yagura, then select Retry."
 LangString YaguraInUseRemove 1033 "Setup can't remove these files because another program is using them:$\n$YaguraLeft$\n$\nClose any AI CLI session that uses yagura, then select Retry."
 LangString YaguraNotRemoved 1033 "Some files could not be removed from $INSTDIR:$\n$YaguraLeft$\n$\nThey are in use by another program. Delete them after closing it."
+LangString YaguraNotUnregistered 1033 "yagura could not remove its registration from these CLIs:$\n$YaguraUnremoved$\n$\nRemove the yagura MCP server and hooks from their settings, or they will report errors when they start."
 
 ; Runs one step in $YaguraDir and reads its result file.
 ; In: $YaguraStepName, $YaguraStepArgs. Out: $YaguraCode and what the file said:
-; $YaguraAnswerMode, $YaguraGui, $YaguraWindows, $YaguraLeft (one "$\n    name" per name).
+; $YaguraAnswerMode, $YaguraGui, $YaguraWindows, $YaguraLeft and $YaguraUnremoved
+; (one "$\n    name" per name).
+; The step writes the file as UTF-16LE (no BOM): FileRead would read it as ANSI and
+; garble any name that is not ASCII.
 !macro YAGURA_STEP_FUNC un
 Function ${un}YaguraStep
   Push $0
@@ -58,6 +63,7 @@ Function ${un}YaguraStep
   StrCpy $YaguraGui 0
   StrCpy $YaguraWindows 0
   StrCpy $YaguraLeft ""
+  StrCpy $YaguraUnremoved ""
 
   nsExec::Exec '"$PLUGINSDIR\${YAGURA_DAEMON_EXE}" --installer-step $YaguraStepName --install-dir "$YaguraDir" --result "$YaguraResult" $YaguraStepArgs'
   Pop $0
@@ -73,11 +79,11 @@ Function ${un}YaguraStep
   ${IfNot} ${Errors}
     ${Do}
       ClearErrors
-      FileRead $0 $1
+      FileReadUTF16LE $0 $1
       ${If} ${Errors}
         ${ExitDo}
       ${EndIf}
-      ; The step writes LF; FileRead keeps the line ending.
+      ; The step writes LF; any line ending left on the line is cut here.
       ${Do}
         StrCpy $2 $1 1 -1
         ${If} $2 == "$\n"
@@ -108,12 +114,67 @@ Function ${un}YaguraStep
         StrCpy $2 $1 "" 6
         DetailPrint "yagura: could not cut off $2"
       ${EndIf}
+      ; unremoved= names a CLI whose registration is left (the box names it);
+      ; unremoved-row= says why and is only logged.
+      StrCpy $2 $1 10
+      ${If} $2 == "unremoved="
+        StrCpy $2 $1 "" 10
+        StrCpy $YaguraUnremoved "$YaguraUnremoved$\n    $2"
+        DetailPrint "yagura: could not remove the registration from $2"
+      ${EndIf}
+      StrCpy $2 $1 14
+      ${If} $2 == "unremoved-row="
+        StrCpy $2 $1 "" 14
+        DetailPrint "yagura: a registration may still point into the folder: $2"
+      ${EndIf}
     ${Loop}
     FileClose $0
   ${EndIf}
   Pop $2
   Pop $1
   Pop $0
+FunctionEnd
+
+; Decides whether the setup may ask. Same rule as the template's $PassiveMode
+; (silent, or /P on the command line), without naming it: the template declares
+; it after this file is included.
+; Out: $YaguraInteractive 1 or 0.
+Function ${un}YaguraSetInteractive
+  Push $0
+  StrCpy $YaguraInteractive 1
+  ${If} ${Silent}
+    StrCpy $YaguraInteractive 0
+  ${Else}
+    ClearErrors
+    ${GetOptions} $CMDLINE "/P" $0
+    ${IfNot} ${Errors}
+      StrCpy $YaguraInteractive 0
+    ${EndIf}
+  ${EndIf}
+  Pop $0
+FunctionEnd
+
+; Runs the survey step in $YaguraDir. When the step does not answer, the
+; counts are unknown: the question is asked, without a number it cannot give.
+; Out: $YaguraGui, $YaguraWindows.
+Function ${un}YaguraSurvey
+  StrCpy $YaguraStepName "survey"
+  StrCpy $YaguraStepArgs ""
+  Call ${un}YaguraStep
+  ${If} $YaguraCode <> 0
+    StrCpy $YaguraGui 1
+    StrCpy $YaguraWindows 0
+  ${EndIf}
+FunctionEnd
+
+; Tells which CLIs the step could not take out of. Only an interactive setup is
+; told: the others have the detail log.
+; In: $YaguraInteractive, $YaguraUnremoved.
+Function ${un}YaguraTellUnremoved
+  ${If} $YaguraInteractive = 1
+  ${AndIf} $YaguraUnremoved != ""
+    MessageBox MB_OK|MB_ICONEXCLAMATION "$(YaguraNotUnregistered)"
+  ${EndIf}
 FunctionEnd
 
 ; Asks once when something of the app runs and the setup is interactive.
@@ -181,7 +242,9 @@ FunctionEnd
 
 ; The marks tell the uninstaller the installer started it (the step `mode`) and where
 ; to put the materials of an update: YAGURA_INSTALLER=<pid>.<creation ticks of
-; the process, as FILETIME 100 ns ticks>.
+; the process, as FILETIME 100 ns ticks>. Only the old version's uninstaller that
+; "uninstall first" starts reads them, so they live from the GUI init to the start
+; of the install (YaguraGuardBeforeInstall) and are not set again after that.
 Function YaguraSetMark
   Push $0
   Push $1
@@ -190,6 +253,8 @@ Function YaguraSetMark
   Push $4
   Push $5
   Push $6
+  ; Nothing a user's shell left behind may stand in for this installer's own marks.
+  Call YaguraClearMarks
   InitPluginsDir
   System::Call 'kernel32::GetCurrentProcessId() i .r0'
   System::Call 'kernel32::GetCurrentProcess() p .r1'
@@ -214,16 +279,6 @@ Function YaguraClearMarks
   Pop $0
 FunctionEnd
 
-; A silent setup never runs .onGUIInit: the mark is put here when it is missing.
-Function YaguraEnsureMark
-  Push $0
-  ReadEnvStr $0 YAGURA_INSTALLER
-  ${If} $0 == ""
-    Call YaguraSetMark
-  ${EndIf}
-  Pop $0
-FunctionEnd
-
 Function YaguraPlaceStepExe
   InitPluginsDir
   ${IfNot} ${FileExists} "$PLUGINSDIR\${YAGURA_DAEMON_EXE}"
@@ -234,6 +289,7 @@ FunctionEnd
 ; Remembers the folder of a previous install, so the end of the setup can
 ; take its registrations out when an update-uninstall left nothing behind.
 Function YaguraGuiInit
+  Call YaguraSetInteractive
   Call YaguraSetMark
   StrCpy $YaguraPrevDir ""
   ${If} ${FileExists} "$INSTDIR\${YAGURA_GUI_EXE}"
@@ -246,9 +302,7 @@ FunctionEnd
 Function YaguraBeforeInstall
   StrCpy $YaguraGate 0
   StrCpy $YaguraDir $INSTDIR
-  StrCpy $YaguraStepName "survey"
-  StrCpy $YaguraStepArgs ""
-  Call YaguraStep
+  Call YaguraSurvey
   StrCpy $YaguraKind "update"
   Call YaguraConfirm
   ${If} $YaguraGate <> 0
@@ -260,7 +314,8 @@ FunctionEnd
 
 ; The setup ended after the update-uninstall took the previous install away:
 ; the registrations that pointed into it are taken out. The step refuses while
-; the app is still in the folder.
+; the app is still in the folder. A CLI the step could not take out of is named
+; in a box when the setup is interactive.
 Function YaguraGuiEnd
   Call YaguraClearMarks
   ${If} $YaguraPrevDir != ""
@@ -274,6 +329,7 @@ Function YaguraGuiEnd
       StrCpy $YaguraStepArgs '--materials "$PLUGINSDIR\materials"'
     ${EndIf}
     Call YaguraStep
+    Call YaguraTellUnremoved
   ${EndIf}
 FunctionEnd
 
@@ -303,9 +359,7 @@ Function un.YaguraBeforeUninstall
     StrCpy $YaguraMode "uninstall"
   ${EndIf}
 
-  StrCpy $YaguraStepName "survey"
-  StrCpy $YaguraStepArgs ""
-  Call un.YaguraStep
+  Call un.YaguraSurvey
   StrCpy $YaguraKind $YaguraMode
   Call un.YaguraConfirm
   ${If} $YaguraGate <> 0
@@ -351,6 +405,8 @@ Function un.YaguraAfterUninstall
     StrCpy $YaguraStepArgs '--materials "$PLUGINSDIR\materials"'
   ${EndIf}
   Call un.YaguraStep
+  ; Told before the next step: it overwrites $YaguraUnremoved.
+  Call un.YaguraTellUnremoved
 
   ; What the uninstall could not delete is what the step would still have to wait for.
   StrCpy $YaguraStepName "stop-uninstall"
@@ -367,21 +423,15 @@ FunctionEnd
 
 ; --- the hook macros installer-hooks.nsh runs ------------------------------
 
-!macro YaguraSetInteractive
-  StrCpy $YaguraInteractive 1
-  ${If} ${Silent}
-  ${OrIf} $PassiveMode = 1
-    StrCpy $YaguraInteractive 0
-  ${EndIf}
-!macroend
-
 !macro YaguraGuardBeforeInstall
   !if "${MAINBINARYNAME}.exe" != "${YAGURA_GUI_EXE}"
     !error "install-guard.nsh names the GUI executable ${YAGURA_GUI_EXE}, the bundle names ${MAINBINARYNAME}.exe"
   !endif
-  !insertmacro YaguraSetInteractive
+  ; No uninstaller starts after this point: the marks must not reach what the
+  ; setup starts later (the finish page's launch, /R).
+  Call YaguraClearMarks
+  Call YaguraSetInteractive
   Call YaguraPlaceStepExe
-  Call YaguraEnsureMark
   Call YaguraBeforeInstall
   ${If} $YaguraGate <> 0
     Abort
@@ -389,7 +439,7 @@ FunctionEnd
 !macroend
 
 !macro YaguraGuardBeforeUninstall
-  !insertmacro YaguraSetInteractive
+  Call un.YaguraSetInteractive
   Call un.YaguraBeforeUninstall
   ${If} $YaguraGate = 1
   ${AndIf} $YaguraInteractive = 1
@@ -402,7 +452,7 @@ FunctionEnd
 !macroend
 
 !macro YaguraGuardAfterUninstall
-  !insertmacro YaguraSetInteractive
+  Call un.YaguraSetInteractive
   ${If} $UpdateMode <> 1
     Call un.YaguraAfterUninstall
   ${EndIf}

@@ -224,6 +224,24 @@ fn retired_copies(dir: &Path, name: &str) -> Vec<String> {
     found
 }
 
+/// The text of a result file: UTF-16LE without a byte order mark, which the installer
+/// reads back without losing a name that is not ASCII. An odd length or an unpaired
+/// surrogate is a file the installer could not read, so it stops the test.
+fn decode_result(bytes: &[u8]) -> String {
+    assert!(
+        bytes.len().is_multiple_of(2),
+        "a result file is UTF-16LE, so its length is even: {} bytes",
+        bytes.len()
+    );
+    char::decode_utf16(
+        bytes
+            .chunks_exact(2)
+            .map(|pair| u16::from_le_bytes([pair[0], pair[1]])),
+    )
+    .map(|unit| unit.expect("a result file holds no unpaired surrogate"))
+    .collect()
+}
+
 /// One temp tree: the world a step runs in, with the instances, install folders and
 /// fixture CLI registry the cases place in it.
 struct World {
@@ -297,8 +315,13 @@ impl World {
         let status = wait_for_end(&mut child, "the installer step").await;
         Outcome {
             code: status.code(),
-            lines: std::fs::read_to_string(&result)
-                .map(|text| text.lines().map(|line| line.trim().to_string()).collect())
+            lines: std::fs::read(&result)
+                .map(|bytes| {
+                    decode_result(&bytes)
+                        .lines()
+                        .map(|line| line.trim().to_string())
+                        .collect()
+                })
                 .unwrap_or_default(),
             stderr: std::fs::read_to_string(&errors).unwrap_or_default(),
         }
@@ -406,6 +429,13 @@ impl World {
     /// Puts the fixture CLI's row in `instance`'s config root, where its own
     /// profiles are read from.
     fn give_row(&self, instance: &str) {
+        self.give_row_as(instance, "Step row", &[]);
+    }
+
+    /// [`World::give_row`] with the row's display name and the fixture CLI's extra
+    /// environment (the profile's `[env]`, which reaches both its state read and its
+    /// removal).
+    fn give_row_as(&self, instance: &str, display_name: &str, env: &[(&str, &str)]) {
         let state = self.stub_state();
         let home = self.home();
         let fixture = McpCliStubFixture {
@@ -415,8 +445,12 @@ impl World {
             log_path: None,
             home_dir: Some(&home),
         };
-        let source = mcp_cli_stub_profile_source("Step row", &fixture)
+        let mut source = mcp_cli_stub_profile_source(display_name, &fixture)
             .replace(CONFIRM_LINE, &format!("{CONFIRM_LINE}{OWNED_ENTRIES}"));
+        // The `[env]` table is the profile's last, so a line appended joins it.
+        for (key, value) in env {
+            source.push_str(&format!("{key} = '{value}'\n"));
+        }
         assert!(
             source.contains(OWNED_ENTRIES),
             "the row must carry its owned entries: {source}"
@@ -741,6 +775,7 @@ async fn the_stop_steps_act_on_what_of_the_app_is_in_the_folder() {
         );
         let mut holder = StandIn::run(&broken.join(HOLDER_EXE));
         let mut console = StandIn::run(&broken.join(OPEN_CONSOLE_EXE));
+        place_retired(&broken, &[MCP_EXE, HOLDER_EXE, OPEN_CONSOLE_EXE]);
         let ended = world.run_step(step, &broken, &GRACES).await;
         assert_eq!(ended.code, Some(0), "{step}: {}", ended.describe());
         assert!(
@@ -748,6 +783,9 @@ async fn the_stop_steps_act_on_what_of_the_app_is_in_the_folder() {
             "{step}: both processes of the folder must be ended; {}",
             ended.describe()
         );
+        // Only the relay's name is one the installer moves aside; a name the holder or
+        // the console host answers to is not swept, in the app's folder as anywhere.
+        assert_retired_swept_only_for_the_relay(step, &broken, &ended);
 
         // (3) A name other products ship too is no sign of the app: a process run from
         // it is left, and named.
@@ -756,6 +794,7 @@ async fn the_stop_steps_act_on_what_of_the_app_is_in_the_folder() {
             &[(OPEN_CONSOLE_EXE, echo_child_path())],
         );
         let mut other = StandIn::run(&foreign.join(OPEN_CONSOLE_EXE));
+        place_retired(&foreign, &[MCP_EXE, HOLDER_EXE, OPEN_CONSOLE_EXE]);
         let left = world.run_step(step, &foreign, &GRACES).await;
         assert_eq!(left.code, Some(2), "{step}: {}", left.describe());
         assert!(
@@ -766,6 +805,36 @@ async fn the_stop_steps_act_on_what_of_the_app_is_in_the_folder() {
         assert!(
             other.is_running(),
             "{step}: a process of a folder that holds nothing of the app is never ended"
+        );
+        assert_retired_swept_only_for_the_relay(step, &foreign, &left);
+    }
+}
+
+/// Puts a `<name>.old-1` copy of each of `names` in `dir`, as an earlier update leaves.
+fn place_retired(dir: &Path, names: &[&str]) {
+    for name in names {
+        std::fs::write(
+            dir.join(format!("{name}.old-1")),
+            b"moved aside by an update",
+        )
+        .unwrap();
+    }
+}
+
+/// After a stop step over a folder [`place_retired`] filled with the relay's, the
+/// holder's and the console host's names: the relay's copy is gone and the others stay.
+fn assert_retired_swept_only_for_the_relay(step: &str, dir: &Path, outcome: &Outcome) {
+    assert!(
+        retired_copies(dir, MCP_EXE).is_empty(),
+        "{step}: the relay's retired copy, which nothing runs, must be swept; {}",
+        outcome.describe()
+    );
+    for name in [HOLDER_EXE, OPEN_CONSOLE_EXE] {
+        assert_eq!(
+            retired_copies(dir, name),
+            vec![format!("{name}.old-1")],
+            "{step}: the retired copy of {name} is not the relay's and must stay; {}",
+            outcome.describe()
         );
     }
 }
@@ -880,6 +949,84 @@ async fn unregister_removes_the_rows_that_point_into_the_install_folder_from_a_c
             && !servers.contains_key(&server_of(here))
             && !servers.contains_key(&server_of(stale)),
         "only the removed row's settings go: {settings}"
+    );
+
+    // A registration that cannot be read, and one whose removal is refused, may still
+    // point into the folder: the step names both and does not end with 0. The first
+    // row's name is not ASCII, and the second reads fine until it is removed.
+    let (unreadable, refusing) = ("tmp-ud", "tmp-ue");
+    let unreadable_name = "Step row \u{8aad}\u{3081}\u{306a}\u{3044}";
+    let refusing_name = "Step row kept";
+    world.give_row_as(
+        unreadable,
+        unreadable_name,
+        &[("MCP_CLI_STUB_FAIL_SUBCOMMAND", "get")],
+    );
+    world.give_row_as(
+        refusing,
+        refusing_name,
+        &[("MCP_CLI_STUB_FAIL_SUBCOMMAND", "remove")],
+    );
+    world.register(unreadable, &dir.join(MCP_EXE));
+    world.register(refusing, &dir.join(MCP_EXE));
+    let materials = world.out.make_dir("materials-unnamed");
+    let copied = world
+        .run_step(
+            "copy-materials",
+            &dir,
+            &["--materials", materials.to_str().unwrap()],
+        )
+        .await;
+    assert_eq!(copied.code, Some(0), "{}", copied.describe());
+    for instance in [unreadable, refusing] {
+        std::fs::remove_dir_all(world.config_root_of(instance)).unwrap();
+    }
+
+    let left = world
+        .run_step(
+            "unregister",
+            &dir,
+            &["--materials", materials.to_str().unwrap()],
+        )
+        .await;
+
+    assert_eq!(
+        left.code,
+        Some(1),
+        "a registration that may remain is no success: {}",
+        left.describe()
+    );
+    let mut names = left.values("unremoved");
+    names.sort_unstable();
+    let mut expected = vec![unreadable_name, refusing_name];
+    expected.sort_unstable();
+    assert_eq!(
+        names,
+        expected,
+        "each CLI the step could not clear is named once, by its display name: {}",
+        left.describe()
+    );
+    let rows = left.values("unremoved-row");
+    assert_eq!(rows.len(), 2, "one line per row: {}", left.describe());
+    for instance in [unreadable, refusing] {
+        assert_eq!(
+            rows.iter().filter(|row| row.contains(instance)).count(),
+            1,
+            "{instance} must be named by exactly one row: {}",
+            left.describe()
+        );
+    }
+    assert!(
+        world.is_registered(unreadable),
+        "a row that could not be read is not removed on a guess"
+    );
+    assert!(
+        world.is_registered(refusing),
+        "control: the refused removal left the registration"
+    );
+    assert!(
+        world.is_registered(there),
+        "the registration of another folder is still there"
     );
 }
 

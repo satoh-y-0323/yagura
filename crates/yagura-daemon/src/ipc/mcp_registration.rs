@@ -446,53 +446,53 @@ async fn compute_state(
     bridge: &str,
     writes: Option<&Semaphore>,
 ) -> McpRegistrationStatusInfo {
+    let (derived, observed_bridge) = registration_status(config, source, bridge).await;
+    // `with_entries_status` leaves every state but registered or differing as it is.
+    let derived = with_entries_status(config, source, derived, &observed_bridge, writes).await;
+    build_status_info(source, derived, &observed_bridge)
+}
+
+/// What `source`'s CLI says about this daemon's registration, from its probe
+/// and its own status command alone (the entries the row owns are not read),
+/// with the bridge path as the row's own environment sees it.
+async fn registration_status(
+    config: &DaemonConfig,
+    source: &RowSource,
+    bridge: &str,
+) -> (mcp_registration::DerivedStatus, String) {
+    let observed =
+        |observation: mcp_registration::StatusObservation| derive(source, &observation, bridge);
     match resolve_probe(config, source, bridge).await {
         ProbeOutcome::NoProbe => {
             let derived = match read_status_observation(config, source).await {
                 Ok(observation) => derive(source, &observation, bridge),
                 Err(reason) => refused_status(reason),
             };
-            let derived = with_entries_status(config, source, derived, bridge, writes).await;
-            build_status_info(source, derived, bridge)
+            (derived, bridge.to_string())
         }
         ProbeOutcome::Bridge(probed) => {
             let derived = match read_status_observation(config, source).await {
                 Ok(observation) => derive(source, &observation, &probed),
                 Err(reason) => refused_status(reason),
             };
-            let derived = with_entries_status(config, source, derived, &probed, writes).await;
-            build_status_info(source, derived, &probed)
+            (derived, probed)
         }
-        ProbeOutcome::Refused(reason) => build_status_info(source, refused_status(reason), bridge),
-        ProbeOutcome::NotInstalled => build_status_info(
-            source,
-            derive(
-                source,
-                &mcp_registration::StatusObservation::NotInstalled,
-                bridge,
-            ),
-            bridge,
+        ProbeOutcome::Refused(reason) => (refused_status(reason), bridge.to_string()),
+        ProbeOutcome::NotInstalled => (
+            observed(mcp_registration::StatusObservation::NotInstalled),
+            bridge.to_string(),
         ),
-        ProbeOutcome::Unusable => {
-            build_status_info(source, mcp_registration::probe_output_unusable(), bridge)
-        }
-        ProbeOutcome::TimedOut => build_status_info(
-            source,
-            derive(
-                source,
-                &mcp_registration::StatusObservation::TimedOut,
-                bridge,
-            ),
-            bridge,
+        ProbeOutcome::Unusable => (
+            mcp_registration::probe_output_unusable(),
+            bridge.to_string(),
         ),
-        ProbeOutcome::OutputTooLarge => build_status_info(
-            source,
-            derive(
-                source,
-                &mcp_registration::StatusObservation::OutputTooLarge,
-                bridge,
-            ),
-            bridge,
+        ProbeOutcome::TimedOut => (
+            observed(mcp_registration::StatusObservation::TimedOut),
+            bridge.to_string(),
+        ),
+        ProbeOutcome::OutputTooLarge => (
+            observed(mcp_registration::StatusObservation::OutputTooLarge),
+            bridge.to_string(),
         ),
     }
 }
@@ -1885,17 +1885,51 @@ fn unconfirmed_toml_set(
 
 /// What [`remove_rows_registering`] did.
 #[cfg(windows)]
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct RowsRemoved {
-    /// Rows whose registration was removed.
+    /// Rows whose registration was read again after its removal and is gone.
     pub(crate) removed: usize,
-    /// Rows registered for the bridge whose removal failed.
-    pub(crate) failed: usize,
+    /// The registrations that may still point at the bridge, each with why.
+    pub(crate) left: Vec<LeftRegistration>,
 }
 
+/// A registration [`remove_rows_registering`] could not show to be gone: it
+/// could not be read, could not be removed, or was still there afterwards.
+#[cfg(windows)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LeftRegistration {
+    /// The profile's id; `None` when the profiles could not be told.
+    pub(crate) profile: Option<String>,
+    /// The profile's display name; `None` when the profiles could not be told.
+    pub(crate) display_name: Option<String>,
+    /// Why the registration may remain.
+    pub(crate) reason: String,
+}
+
+/// What [`registers_bridge`] found out about one row.
+#[cfg(windows)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum BridgeRegistration {
+    /// The CLI's own record names this bridge, so removing it is the row's job.
+    Removable,
+    /// Nothing to remove: no registration, no CLI to hold one, or one that
+    /// names another bridge.
+    NothingToRemove,
+    /// The state could not be read, for the reason given.
+    Unreadable(String),
+}
+
+#[cfg(windows)]
+const REASON_STILL_REGISTERED: &str = "the registration was still there after its removal";
+#[cfg(windows)]
+const REASON_PROFILES_NOT_LISTED: &str = "the profiles could not be listed";
+
 /// Removes the registration of every row `config`'s profiles describe whose CLI
-/// has this instance registered with `bridge`. A row not registered with it, or
-/// whose state cannot be read, is left alone.
+/// has this instance registered with `bridge`, then reads each one again. A row
+/// that registers another bridge, or whose CLI is not there, has nothing to
+/// remove. A row whose state cannot be read is left alone (it may register
+/// another bridge) and, like a removal that failed or did not take, is named in
+/// [`RowsRemoved::left`]; so are the profile files that could not be read.
 ///
 /// This is the installer's way to remove registrations once the install folder
 /// is gone, so it never goes through a connection's approval: the registrations
@@ -1907,57 +1941,99 @@ pub(crate) struct RowsRemoved {
 pub(crate) async fn remove_rows_registering(config: &DaemonConfig, bridge: &str) -> RowsRemoved {
     let permits = Semaphore::new(1);
     let (_roles, profile_listing) = load_role_and_profile_state_blocking(config, &permits).await;
-    let sources = {
+    let mut done = RowsRemoved::default();
+    // The step has no log, so a profile file that could not be read is told to the
+    // caller like any other registration that may remain.
+    done.left.extend(
+        profile_listing
+            .warnings
+            .iter()
+            .map(|warning| LeftRegistration {
+                profile: None,
+                display_name: None,
+                reason: warning.clone(),
+            }),
+    );
+    let built = {
         let config = config.clone();
         let bridge = bridge.to_string();
-        tokio::task::spawn_blocking(move || build_rows(&config, profile_listing, Some(&bridge)).1)
+        tokio::task::spawn_blocking(move || build_rows(&config, profile_listing, Some(&bridge)))
             .await
-            .unwrap_or_default()
     };
-    let mut done = RowsRemoved::default();
-    for source in sources {
-        if !registers_bridge(config, &source, bridge).await {
-            continue;
+    let Ok((rows, sources)) = built else {
+        done.left.push(LeftRegistration {
+            profile: None,
+            display_name: None,
+            reason: REASON_PROFILES_NOT_LISTED.to_string(),
+        });
+        return done;
+    };
+    // `build_rows` pushes a row and its source together, so the two line up.
+    for (row, source) in rows.iter().zip(&sources) {
+        let left = |reason: String| LeftRegistration {
+            profile: Some(source.profile.clone()),
+            display_name: Some(row.display_name.clone()),
+            reason,
+        };
+        match registers_bridge(config, source, bridge).await {
+            BridgeRegistration::NothingToRemove => continue,
+            BridgeRegistration::Unreadable(reason) => {
+                done.left.push(left(reason));
+                continue;
+            }
+            BridgeRegistration::Removable => {}
         }
-        match run_operation(config, &source, McpRegistrationAction::Remove)
+        if let Some(reason) = run_operation(config, source, McpRegistrationAction::Remove)
             .await
             .1
         {
-            None => done.removed += 1,
-            Some(reason) => {
-                tracing::warn!(profile = %source.profile, reason, "cannot remove a registration");
-                done.failed += 1;
-            }
+            done.left.push(left(reason));
+            continue;
+        }
+        // The removal command's exit code says nothing about whether it took.
+        match registers_bridge(config, source, bridge).await {
+            BridgeRegistration::NothingToRemove => done.removed += 1,
+            BridgeRegistration::Removable => done.left.push(left(REASON_STILL_REGISTERED.into())),
+            BridgeRegistration::Unreadable(reason) => done.left.push(left(reason)),
         }
     }
     done
 }
 
-/// Whether `source`'s CLI reports this instance registered with `bridge` (or with
-/// it and another value differing), as
-/// the row's own environment sees the path.
+/// What `source`'s CLI says about `bridge`, as the row's own environment sees
+/// the path: [`BridgeRegistration::Removable`] when the registration names it
+/// (even with another value differing, such as an old timeout, which still
+/// calls the removed executable). It reads the state the way a status does, so
+/// a row whose state cannot be told is [`BridgeRegistration::Unreadable`] and
+/// not "nothing to remove".
 #[cfg(windows)]
-async fn registers_bridge(config: &DaemonConfig, source: &RowSource, bridge: &str) -> bool {
-    let observed_bridge = match resolve_probe(config, source, bridge).await {
-        ProbeOutcome::NoProbe => bridge.to_string(),
-        ProbeOutcome::Bridge(converted) => converted,
-        _ => return false,
-    };
-    match read_status_observation(config, source).await {
-        Ok(observation) => {
-            let derived = derive(source, &observation, &observed_bridge);
-            match derived.state {
-                mcp_registration::RegistrationState::Registered => true,
-                // A registration that names this bridge but holds another value
-                // (an old timeout) still calls the removed executable.
-                mcp_registration::RegistrationState::Differs => !derived
-                    .differs_in
-                    .iter()
-                    .any(|part| part == mcp_registration::DIFFERS_IN_COMMAND),
-                _ => false,
+async fn registers_bridge(
+    config: &DaemonConfig,
+    source: &RowSource,
+    bridge: &str,
+) -> BridgeRegistration {
+    let (derived, _) = registration_status(config, source, bridge).await;
+    match derived.state {
+        mcp_registration::RegistrationState::Registered => BridgeRegistration::Removable,
+        mcp_registration::RegistrationState::Differs => {
+            if derived
+                .differs_in
+                .iter()
+                .any(|part| part == mcp_registration::DIFFERS_IN_COMMAND)
+            {
+                BridgeRegistration::NothingToRemove
+            } else {
+                BridgeRegistration::Removable
             }
         }
-        Err(_) => false,
+        // A CLI that cannot be started holds no registration this step can remove.
+        mcp_registration::RegistrationState::NotRegistered
+        | mcp_registration::RegistrationState::NotInstalled => BridgeRegistration::NothingToRemove,
+        mcp_registration::RegistrationState::Unknown => BridgeRegistration::Unreadable(
+            derived
+                .reason
+                .unwrap_or_else(|| "the registration could not be read".to_string()),
+        ),
     }
 }
 

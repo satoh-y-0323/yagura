@@ -4,7 +4,8 @@
 //! folder is gone.
 //!
 //! A step names the folder it works on and the file it writes its findings to
-//! (`key=value` lines); it resolves no instance and creates none. The operating
+//! (`key=value` lines, UTF-16LE without a byte order mark, which the installer
+//! reads whatever the code page); it resolves no instance and creates none. The operating
 //! system's part is `yagura_os::install_dir`; this module only orders it. The
 //! steps exist on Windows alone, the one platform where a file in use is locked
 //! against being written.
@@ -56,7 +57,7 @@ mod windows {
     use crate::child_env::ChildBaseEnv;
     use crate::cli::{InstallerStep, InstallerStepKind, StopMode};
     use crate::config::{DaemonConfig, OwnedEmptyDir, REPORT_EXE_NAME, report_dir};
-    use crate::ipc::mcp_registration::remove_rows_registering;
+    use crate::ipc::mcp_registration::{LeftRegistration, remove_rows_registering};
 
     use install_dir::{
         DAEMON_EXE_NAME as DAEMON, GUI_EXE_NAME as GUI, HOLDER_EXE_NAME as HOLDER,
@@ -99,11 +100,18 @@ mod windows {
                 REFUSED
             }
         };
-        let mut text = lines.join("\n");
+        // A value can carry text no step controls (a reason names a file); no
+        // control character may start a line of its own.
+        let mut text = lines
+            .iter()
+            .map(|line| line.replace(char::is_control, " "))
+            .collect::<Vec<_>>()
+            .join("\n");
         if !text.is_empty() {
             text.push('\n');
         }
-        if let Err(error) = std::fs::write(&step.result_file, text) {
+        let bytes: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        if let Err(error) = std::fs::write(&step.result_file, bytes) {
             eprintln!("cannot write the result file: {error}");
             code = REFUSED;
         }
@@ -125,7 +133,7 @@ mod windows {
             InstallerStepKind::Survey => survey(&step.install_dir, lines),
             InstallerStepKind::Stop(mode) => stop(step, mode, lines),
             InstallerStepKind::CopyMaterials => copy_materials(step),
-            InstallerStepKind::Unregister => unregister(step).await,
+            InstallerStepKind::Unregister => unregister(step, lines).await,
         }
     }
 
@@ -159,15 +167,10 @@ mod windows {
         let holder_grace = grace(step.holder_grace_ms, DEFAULT_HOLDER_GRACE);
         let image_grace = grace(step.image_grace_ms, DEFAULT_IMAGE_GRACE);
 
-        // Stage 0: what an earlier update moved aside and nothing runs now.
-        sweep_retired(
-            dir,
-            if ours {
-                SHIPPED_FILE_NAMES
-            } else {
-                APP_ONLY_FILE_NAMES
-            },
-        );
+        // Stage 0: what an earlier update moved aside and nothing runs now. Only the
+        // relay's name is ever moved aside in this folder (stage 6), so only its
+        // copies are the app's to sweep, whatever else the folder holds.
+        sweep_retired(dir, &[RELAY]);
         // Stage 1: the GUI, asked to close the way a session end does.
         install_dir::shut_down_gui_images(&[dir.join(GUI)]).context("cannot close the GUI")?;
         // Stages 1b and 2: what runs the daemon is chosen before a name outside the
@@ -235,7 +238,7 @@ mod windows {
     }
 
     /// Whether `dir` holds a file only the app ships: the folder is the app's, so
-    /// the names other distributions ship too may be ended, moved and removed in it.
+    /// the names other distributions ship too may be ended in it.
     fn holds_the_app(dir: &Path) -> bool {
         APP_ONLY_FILE_NAMES
             .iter()
@@ -489,7 +492,12 @@ mod windows {
     /// Takes out of the CLIs every registration that points into `dir`, now that
     /// the daemon and the GUI are gone from it, and removes the copies of the
     /// daemon the instances kept elsewhere.
-    async fn unregister(step: &InstallerStep) -> Result<u8> {
+    ///
+    /// Each registration that may remain (one that could not be read, could not be
+    /// removed or was still there on a second read) is told by `unremoved=` (the
+    /// profile's display name, once) and `unremoved-row=`, and ends the step with
+    /// [`REFUSED`].
+    async fn unregister(step: &InstallerStep, lines: &mut Vec<String>) -> Result<u8> {
         let dir = step.install_dir.as_path();
         if dir.join(DAEMON).exists() || dir.join(GUI).exists() {
             eprintln!("the install folder still holds the app: nothing is unregistered");
@@ -524,21 +532,46 @@ mod windows {
             temp.join(format!("yagura-step-{}", std::process::id())),
         );
         let mut removed_for: Vec<&InstanceNamespace> = Vec::new();
-        let mut failed = 0;
+        let mut left: Vec<(&InstanceNamespace, LeftRegistration)> = Vec::new();
         for instance in &instances {
             let config = registration_config(instance, &bridge, profiles_base.as_deref(), &cwd);
             let removal = remove_rows_registering(&config, &bridge_text).await;
-            failed += removal.failed;
             if removal.removed > 0 {
                 removed_for.push(instance);
             }
+            left.extend(removal.left.into_iter().map(|row| (instance, row)));
         }
         let _ = std::fs::remove_dir(cwd.path());
 
         if let Some(report_base) = report_base {
             remove_report_copies(&report_base, &instances, &removed_for, materials);
         }
-        Ok(if failed > 0 { REFUSED } else { DONE })
+        record_left(&left, lines);
+        Ok(if left.is_empty() { DONE } else { REFUSED })
+    }
+
+    /// Notes each registration that may remain: the display names (the installer
+    /// shows these, each once, in the order they first appear) and one row per
+    /// registration with its instance, profile and reason (for the log).
+    fn record_left(left: &[(&InstanceNamespace, LeftRegistration)], lines: &mut Vec<String>) {
+        let mut names: Vec<&str> = Vec::new();
+        for (_, row) in left {
+            if let Some(name) = row.display_name.as_deref()
+                && !names.contains(&name)
+            {
+                names.push(name);
+            }
+        }
+        lines.extend(names.into_iter().map(|name| format!("unremoved={name}")));
+        // The default instance has no id; a name for it is only a label here.
+        lines.extend(left.iter().map(|(instance, row)| {
+            format!(
+                "unremoved-row={} {}: {}",
+                instance.id().unwrap_or("default"),
+                row.profile.as_deref().unwrap_or("-"),
+                row.reason
+            )
+        }));
     }
 
     /// The configuration a registration is read and removed under for `instance`.

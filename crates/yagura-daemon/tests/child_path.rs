@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use common::bins::install_window_runtime;
 use common::real_daemon::{RunningDaemon, Sandbox, daemon_base_dirs, daemon_bin};
 use yagura_daemon::config::{REPORT_EXE_NAME, prepare_report_dir};
-use yagura_os::install_dir::SHIPPED_FILE_NAMES;
+use yagura_os::install_dir::{CONPTY_DLL_NAME, OPEN_CONSOLE_EXE_NAME, RELAY_EXE_NAME};
 use yagura_test_support::paths::TempDir;
 use yagura_test_support::process::install_exe;
 
@@ -427,16 +427,22 @@ async fn a_start_removes_the_retired_copies_beside_its_executable_and_in_the_rep
     install_window_runtime(&install);
     let bin = install.join(EXE_NAME);
     install_exe(&daemon_bin(), &bin);
-    let swept: Vec<PathBuf> = SHIPPED_FILE_NAMES
+    // The names yagura retires itself: the relay's beside the executable, and the
+    // report folder's copy of the daemon.
+    let swept: Vec<PathBuf> = vec![
+        install.join(format!("{RELAY_EXE_NAME}.old-1")),
+        sandbox
+            .report_dir()
+            .join(format!("{REPORT_EXE_NAME}.old-1")),
+    ];
+    // A name other software ships too is never one yagura retired, whatever else the
+    // folder holds.
+    let kept: Vec<PathBuf> = [OPEN_CONSOLE_EXE_NAME, CONPTY_DLL_NAME, "notes.txt"]
         .iter()
         .map(|name| install.join(format!("{name}.old-1")))
-        .chain([sandbox
-            .report_dir()
-            .join(format!("{REPORT_EXE_NAME}.old-1"))])
         .collect();
-    let kept = install.join("notes.txt.old-1");
     std::fs::create_dir_all(sandbox.report_dir()).unwrap();
-    for path in swept.iter().chain([&kept]) {
+    for path in swept.iter().chain(&kept) {
         std::fs::write(path, b"moved aside by an earlier version").unwrap();
     }
     let mut daemon = sandbox.start_bin(&bin).await;
@@ -451,10 +457,13 @@ async fn a_start_removes_the_retired_copies_beside_its_executable_and_in_the_rep
             path.display()
         );
     }
-    assert!(
-        kept.exists(),
-        "only the shipped names' retired copies are swept"
-    );
+    for path in &kept {
+        assert!(
+            path.exists(),
+            "a retired copy of a name yagura does not retire is left: {}",
+            path.display()
+        );
+    }
 }
 
 // =============================================================================

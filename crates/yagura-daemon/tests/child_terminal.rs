@@ -6,7 +6,8 @@
 //! A CLI decides how it handles keys, the mouse and the clipboard from the variables its
 //! terminal sets. A window's terminal is yagura's own, so the variables naming the
 //! launching terminal must not reach the child, and `TERM` / `COLORTERM` describe what
-//! yagura draws. A profile's `[env]` still has the last word.
+//! yagura draws. A profile's `[env]` still has the last word, except over the installer's
+//! marks, which a profile's `[env]` cannot place either.
 //!
 //! Every property is measured through a real daemon process
 //! ([`common::real_daemon`]) and a real child (`env_probe`).
@@ -15,7 +16,8 @@ use crate::common;
 
 use common::real_daemon::Sandbox;
 
-/// A terminal launch from VS Code's integrated terminal running inside kitty.
+/// A launch from VS Code's integrated terminal running inside kitty, by an installer
+/// whose marks were left in the environment.
 const LAUNCHER_ENV: &[(&str, &str)] = &[
     ("TERM", "xterm-kitty"),
     ("COLORTERM", "launcher-colorterm"),
@@ -29,6 +31,8 @@ const LAUNCHER_ENV: &[(&str, &str)] = &[
     ("KITTY_WINDOW_ID", "7"),
     ("ConEmuANSI", "ON"),
     ("TMUX", "launcher-tmux"),
+    ("YAGURA_INSTALLER", "1"),
+    ("YAGURA_INSTALLER_PLUGINSDIR", "launcher-materials"),
 ];
 
 /// Opens one `env_probe` window per name under the launch in `launcher_env` and returns
@@ -80,6 +84,8 @@ async fn the_launching_terminals_own_variables_do_not_reach_a_window_child() {
         "KITTY_WINDOW_ID",
         "ConEmuANSI",
         "TMUX",
+        "YAGURA_INSTALLER",
+        "YAGURA_INSTALLER_PLUGINSDIR",
     ];
     let reports = probe_after_launch("child-terminal-stripped", LAUNCHER_ENV, &names, "").await;
     let leaked: Vec<(&str, String)> = names

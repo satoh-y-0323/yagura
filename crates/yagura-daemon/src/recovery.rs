@@ -10,7 +10,8 @@
 //! gone becomes `lost`, a restore candidate, and its holder's files are
 //! removed. A `lost` row an earlier start offered is removed before the step
 //! judges, once its holder's record is gone ([`expire_offered_candidates`]);
-//! a record a `lost` row still has is removed by the step. What the start
+//! a record a `lost` row still has is cleared by the step without signalling
+//! or waiting for anything ([`clear_lost_record`]). What the start
 //! sweeps away afterwards is decided by the [`Remaining`] windows this step
 //! returns. Once the daemon accepts
 //! connections, each window's own link lets itself into its holder; no window
@@ -74,8 +75,8 @@ impl OwnedHolderFiles {
     }
 }
 
-/// What follows the known end of a window's holder, the same for every way
-/// it ended (closed, killed here, or found gone): on Unix, on a thread of its
+/// What follows the known end of a window's holder, the same for the three
+/// ways it is known to have ended (closed, killed here, or found gone): on Unix, on a thread of its
 /// own, the holder's endpoint lock is taken once every process holding it
 /// (the holder and its watcher) has let it go; under that lock a record still
 /// there has the child's tree ended from outside it, without waiting for any
@@ -111,19 +112,118 @@ pub(crate) fn finish_after_holder<K: Send + 'static>(files: &HolderFiles<'_>, ke
     {
         // The holder's job ended the child's tree with it, and no lock guards
         // the record.
-        if let Ok(record_path) = holder_record_path(files.holders_dir, files.window_id)
-            && record_is_removable(files.window_id, &record_path)
-            && let Err(error) = std::fs::remove_file(&record_path)
-            && error.kind() != std::io::ErrorKind::NotFound
-        {
-            tracing::warn!(
-                window_id = files.window_id,
-                %error,
-                "cannot remove a window holder's record"
-            );
-        }
+        remove_record_file(files);
         drop(keep);
     }
+}
+
+/// Removes the record of a holder's window unless it is a link: with no lock
+/// to guard it (Windows), the record is all a holder leaves.
+#[cfg(not(unix))]
+fn remove_record_file(files: &HolderFiles<'_>) {
+    if let Ok(record_path) = holder_record_path(files.holders_dir, files.window_id)
+        && record_is_removable(files.window_id, &record_path)
+        && let Err(error) = std::fs::remove_file(&record_path)
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        tracing::warn!(
+            window_id = files.window_id,
+            %error,
+            "cannot remove a window holder's record"
+        );
+    }
+}
+
+/// Clears the files a `lost` row's holder left, for a holder that may still
+/// run: `lost` only says the window is not taken back, so nothing is
+/// signalled, nothing is waited for, and no thread is started.
+///
+/// On Unix the endpoint lock is tried, not waited for. Held, nothing is
+/// removed, and the record keeps the row on offer at every start until the
+/// lock is let go. The same holds when the record names another window or
+/// endpoint or cannot be read, which only a record rewritten by the same
+/// user does. Taken, the record, the socket and the lock file are removed.
+/// On Windows the record is removed.
+pub(crate) fn clear_lost_record(files: &HolderFiles<'_>) {
+    #[cfg(unix)]
+    clear_lost_record_under_lock(files);
+    #[cfg(not(unix))]
+    remove_record_file(files);
+}
+
+#[cfg(unix)]
+fn clear_lost_record_under_lock(files: &HolderFiles<'_>) {
+    use std::os::unix::fs::FileTypeExt as _;
+
+    use yagura_os::OsError;
+    use yagura_os::platform_unix::{
+        endpoint_lock_path, lock_endpoint, remove_endpoint_files_under_lock,
+    };
+
+    let window_id = files.window_id;
+    let Ok(record_path) = holder_record_path(files.holders_dir, window_id) else {
+        return;
+    };
+    let Some(endpoint) = derived_endpoint(files) else {
+        return;
+    };
+    let socket = Path::new(&endpoint);
+    let lock_path = endpoint_lock_path(socket);
+    // Taking the lock creates its file, so nothing is locked when nothing is left.
+    let left = [record_path.as_path(), socket, lock_path.as_path()]
+        .iter()
+        .any(|path| std::fs::symlink_metadata(path).is_ok());
+    if !left {
+        return;
+    }
+    let lock = match lock_endpoint(socket) {
+        Ok(lock) => lock,
+        Err(OsError::EndpointHeld(_)) => {
+            tracing::info!(
+                window_id,
+                "a lost window's holder files are in use; they are left for the next start"
+            );
+            return;
+        }
+        Err(error) => {
+            tracing::warn!(window_id, %error, "cannot take a lost window's endpoint lock");
+            return;
+        }
+    };
+    if !record_is_removable(window_id, &record_path) {
+        return;
+    }
+    match read_holder_record(files.holders_dir, window_id, yagura_os::open_regular_file) {
+        Ok(record) if record.window_id != window_id || record.endpoint != endpoint => {
+            tracing::warn!(
+                window_id,
+                "a window holder's record names another window or endpoint; its files are left in \
+                 place"
+            );
+            return;
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => {
+            tracing::warn!(
+                window_id,
+                %error,
+                "cannot read a window holder's record; its files are left in place"
+            );
+            return;
+        }
+    }
+    if std::fs::symlink_metadata(socket).is_ok_and(|meta| !meta.file_type().is_socket()) {
+        tracing::warn!(
+            window_id,
+            "a window holder's endpoint is not a socket; its files are left in place"
+        );
+        return;
+    }
+    if let Err(error) = remove_endpoint_files_under_lock(&record_path, socket, &lock_path) {
+        tracing::warn!(window_id, %error, "cannot remove a lost window's holder files");
+    }
+    drop(lock);
 }
 
 /// Whether the record at `record_path` may be removed: it is not a link.
@@ -300,8 +400,8 @@ impl Remaining {
 /// accepts connections. A window whose holder runs is registered, not
 /// connected and `Unknown`, and its link lets itself into the holder once
 /// `begin` turns `true`; a window whose holder is gone becomes `lost` and its
-/// holder's files are removed, as are those a `lost` row still has, since
-/// `lost` is an end; an `opening` row whose holder never started the child is
+/// holder's files are removed, and those a `lost` row still has are cleared
+/// without signalling or waiting for anything; an `opening` row whose holder never started the child is
 /// removed. Returns the windows that remain.
 pub async fn take_back_windows(
     registry: &Arc<WindowRegistry>,
@@ -328,6 +428,13 @@ pub async fn take_back_windows(
         let mut judged = judge.all(rows);
         if let Some(dir) = credentials_dir {
             give_credentials(&mut judged.survivors, &dir);
+        }
+        for window_id in &judged.lost_records {
+            clear_lost_record(&HolderFiles {
+                instance: &context.instance,
+                holders_dir: &context.holders_dir,
+                window_id,
+            });
         }
         judged
     })
@@ -393,10 +500,12 @@ struct Judged {
     removed: Vec<String>,
     /// Rows left as they are, since their record could not be read.
     left: Vec<String>,
-    /// Windows whose holder is gone, or whose row is `lost` and still has a
-    /// record: what follows whose end is left until the daemon accepts
-    /// connections.
+    /// Windows whose holder is gone: what follows whose end is left until the
+    /// daemon accepts connections.
     gone: Vec<String>,
+    /// Windows whose row is `lost` and still has the record of a holder that
+    /// may run: cleared at once, as there is no end to publish first.
+    lost_records: Vec<String>,
 }
 
 /// Whether a record's holder runs.
@@ -459,10 +568,10 @@ impl Judge<'_> {
                 self.end_gone(&window_id, &record, Some(&row), judged);
                 judged.already_lost.push(window_id);
             }
-            // `lost` is an end: a record still there is what its holder left
-            // behind, and nothing it names is signalled to clear it.
+            // `lost` is an end, but this holder's end is not known: nothing
+            // its record names is signalled or waited for to clear it.
             (RowState::Lost, Holder::Runs(_)) => {
-                judged.gone.push(window_id.clone());
+                judged.lost_records.push(window_id.clone());
                 judged.already_lost.push(window_id);
             }
             // A holder that has not started the child would start it on a
