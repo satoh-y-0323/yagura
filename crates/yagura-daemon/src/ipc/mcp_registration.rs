@@ -1884,6 +1884,7 @@ fn unconfirmed_toml_set(
 }
 
 /// What [`remove_rows_registering`] did.
+#[cfg(windows)]
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct RowsRemoved {
     /// Rows whose registration was removed.
@@ -1901,6 +1902,8 @@ pub(crate) struct RowsRemoved {
 /// it removes name an executable that no longer exists. It reads each row's
 /// registration only, never the entries the row owns, so no read rewrites a
 /// settings file.
+// Only the Windows installer removes registrations; no other platform has one.
+#[cfg(windows)]
 pub(crate) async fn remove_rows_registering(config: &DaemonConfig, bridge: &str) -> RowsRemoved {
     let permits = Semaphore::new(1);
     let (_roles, profile_listing) = load_role_and_profile_state_blocking(config, &permits).await;
@@ -1933,6 +1936,7 @@ pub(crate) async fn remove_rows_registering(config: &DaemonConfig, bridge: &str)
 /// Whether `source`'s CLI reports this instance registered with `bridge` (or with
 /// it and another value differing), as
 /// the row's own environment sees the path.
+#[cfg(windows)]
 async fn registers_bridge(config: &DaemonConfig, source: &RowSource, bridge: &str) -> bool {
     let observed_bridge = match resolve_probe(config, source, bridge).await {
         ProbeOutcome::NoProbe => bridge.to_string(),
