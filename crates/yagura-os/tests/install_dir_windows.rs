@@ -301,6 +301,135 @@ fn files_are_told_apart_by_volume_and_file_id_not_by_name_or_content() {
     );
 }
 
+/// Whether this process runs with an elevated token.
+fn this_process_is_elevated() -> bool {
+    use windows::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows::Win32::Security::{
+        GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation,
+    };
+    use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+    // SAFETY: the pseudo handle of this process is always valid; the token
+    // handle is closed on every path; `elevation` is a live local of the size
+    // passed.
+    unsafe {
+        let mut token = HANDLE::default();
+        OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token).unwrap();
+        let mut elevation = TOKEN_ELEVATION::default();
+        let mut size = 0u32;
+        let read = GetTokenInformation(
+            token,
+            TokenElevation,
+            Some(std::ptr::from_mut(&mut elevation).cast()),
+            size_of::<TOKEN_ELEVATION>() as u32,
+            &mut size,
+        );
+        let _ = CloseHandle(token);
+        read.unwrap();
+        elevation.TokenIsElevated != 0
+    }
+}
+
+/// The processes, by id and image file, that this account can open
+/// (`PROCESS_QUERY_LIMITED_INFORMATION`) and read the image of, whose image
+/// file can be identified, and whose user is not this account's: it reads as
+/// another SID, or it cannot be read (a standard user opens a few service
+/// processes, `audiodg.exe` among them, whose token it may not open; an
+/// elevated one opens most). Read here by the OS's own calls, apart from the
+/// code under test.
+fn other_account_processes() -> Vec<(u32, PathBuf)> {
+    use windows::Win32::Foundation::{CloseHandle, HANDLE, HLOCAL, LocalFree};
+    use windows::Win32::Security::Authorization::ConvertSidToStringSidW;
+    use windows::Win32::Security::{GetTokenInformation, TOKEN_QUERY, TOKEN_USER, TokenUser};
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+        TH32CS_SNAPPROCESS,
+    };
+    use windows::Win32::System::Threading::{
+        OpenProcess, OpenProcessToken, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+        QueryFullProcessImageNameW,
+    };
+    use windows::core::PWSTR;
+
+    fn user_of(process: HANDLE) -> Option<String> {
+        // SAFETY: the handle is open for the call; the token handle is closed
+        // on every path; the buffer is u64-aligned and as large as the size
+        // the first call reports, and the SID is read within it.
+        unsafe {
+            let mut token = HANDLE::default();
+            OpenProcessToken(process, TOKEN_QUERY, &mut token).ok()?;
+            let mut size = 0u32;
+            let _ = GetTokenInformation(token, TokenUser, None, 0, &mut size);
+            let mut buffer = vec![0u64; (size as usize).div_ceil(8).max(1)];
+            let read = GetTokenInformation(
+                token,
+                TokenUser,
+                Some(buffer.as_mut_ptr().cast()),
+                size,
+                &mut size,
+            );
+            let _ = CloseHandle(token);
+            read.ok()?;
+            let sid = (*buffer.as_ptr().cast::<TOKEN_USER>()).User.Sid;
+            let mut raw = PWSTR::null();
+            ConvertSidToStringSidW(sid, &mut raw).ok()?;
+            let text = raw.to_string().ok();
+            let _ = LocalFree(HLOCAL(raw.0.cast()));
+            text
+        }
+    }
+
+    let own = WindowsIpc.current_user_id().unwrap();
+    let mut pids = Vec::new();
+    // SAFETY: plain values in, a new handle out; `entry` is a live local with
+    // its size set; the snapshot is closed after the walk.
+    unsafe {
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).unwrap();
+        let mut entry = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..PROCESSENTRY32W::default()
+        };
+        let mut next = Process32FirstW(snapshot, &mut entry);
+        while next.is_ok() {
+            pids.push(entry.th32ProcessID);
+            next = Process32NextW(snapshot, &mut entry);
+        }
+        let _ = CloseHandle(snapshot);
+    }
+
+    let mut found = Vec::new();
+    for pid in pids {
+        // SAFETY: the handle is closed before the next process; the buffer is
+        // live for the call and `written` is its capacity going in.
+        let image = unsafe {
+            let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+                continue;
+            };
+            let user = user_of(process);
+            let mut buffer = vec![0u16; 32_768];
+            let mut written = buffer.len() as u32;
+            let name = QueryFullProcessImageNameW(
+                process,
+                PROCESS_NAME_WIN32,
+                PWSTR(buffer.as_mut_ptr()),
+                &mut written,
+            )
+            .ok()
+            .map(|()| PathBuf::from(String::from_utf16_lossy(&buffer[..written as usize])));
+            let _ = CloseHandle(process);
+            match (user, name) {
+                (Some(user), Some(name)) if user != own => name,
+                (None, Some(name)) => name,
+                _ => continue,
+            }
+        };
+        if yagura_os::install_dir::same_file(&image, &image) {
+            found.push((pid, image));
+        }
+    }
+    found
+}
+
 #[test]
 fn processes_are_chosen_by_the_file_their_image_is_not_by_its_name() {
     let root = TempDir::new("os-install", "select");
@@ -350,13 +479,38 @@ fn processes_are_chosen_by_the_file_their_image_is_not_by_its_name() {
     use yagura_os::install_dir::end_image_processes;
     let of_a_pids = vec![from_a.pid(), from_alias.pid()];
 
-    // Run as the system account. Only where this account can open that
-    // process's token does the choice tell a process of another account apart
-    // from one it cannot open; choosing ends nothing either way.
+    // Processes this account can open and read the image of, but whose user is
+    // not this account's or cannot be read: what the choice tells apart by the
+    // user alone. (A process it cannot open at all is left alone before the
+    // user is read, so it proves nothing.) The choice is by the image, so each
+    // is asked for by its own. Where none exists the choice by user is not
+    // measured: that is a failure for an elevated test process (which opens
+    // most service processes), and said aloud for a standard user, whose
+    // candidates depend on what happens to be running.
+    let foreign = other_account_processes();
+    if foreign.is_empty() {
+        assert!(
+            !this_process_is_elevated(),
+            "no process of another account can be opened here, so the choice by user is not measured"
+        );
+        eprintln!(
+            "NOT MEASURED: no process of another account can be opened by this standard user; the choice by user was skipped"
+        );
+    }
+    for (pid, image) in &foreign {
+        let chosen = selected(&[image]);
+        assert!(
+            !chosen.contains(pid),
+            "{pid} runs {} for another account and is not the caller's to end: {chosen:?}",
+            image.display()
+        );
+    }
+
+    // The system's own program, which this account usually cannot open at all.
     let system = std::env::var_os("SystemRoot").unwrap();
-    let foreign = Path::new(&system).join("System32").join("wininit.exe");
-    assert!(foreign.is_file(), "the system's own program is there");
-    let of_foreign = selected(&[&foreign]);
+    let wininit = Path::new(&system).join("System32").join("wininit.exe");
+    assert!(wininit.is_file(), "the system's own program is there");
+    let of_foreign = selected(&[&wininit]);
     assert!(
         of_foreign.is_empty(),
         "a process of another account is not the caller's to end: {of_foreign:?}"
