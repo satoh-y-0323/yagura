@@ -425,7 +425,7 @@ const ROLE_ROWS: RoleInfo[] = [
 ];
 
 describe('roleChoices: what the Role picker offers', () => {
-  it('offers no choice at all when the role table has no row or could not be read', () => {
+  it('offers no choice at all when the role table has no row', () => {
     expect(roleChoices([], ROLE_PROFILES)).toEqual([]);
   });
 

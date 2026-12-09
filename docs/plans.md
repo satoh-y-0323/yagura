@@ -473,7 +473,8 @@ A window with a role is told so when its CLI starts, and reads the rest itself:
 
 ### Choosing a role when opening a window
 
-The New window dialog has a **Role** choice (shown when `roles.toml` has rows), and
+The New window dialog has a **Role** choice (shown when `roles.toml` has rows and was read; when it
+cannot be read, the dialog hides the choice and says so), and
 [`open_window`](mcp-setup.md#opening-a-window-with-a-role) takes `role`. With a role alone, the
 window opens with that row's profile, model and effort. With a role and a `profile`, the profile,
 model and effort you give are used whole and the role only sets the prompt, the way a higher

@@ -66,6 +66,10 @@
   export let onCopyText: (text: string) => void;
   export let profileOptions: readonly ProfileOption[];
   export let roles: readonly RoleInfo[];
+  /** Whether the role table was read at least once. */
+  export let rolesKnown: boolean;
+  /** Why the last read of the role table failed, `null` after a success. */
+  export let rolesReadFailure: UiText | null;
   /** The role a task without a role of its own falls back to, `null` for none. */
   export let defaultRole: string | null;
   export let onSaveRoles: (roles: RoleEntry[], defaultRole: string | null) => void;
@@ -204,6 +208,8 @@
         {:else if section === 'roles'}
           <RolesEditor
             {roles}
+            isKnown={rolesKnown}
+            readFailure={rolesReadFailure}
             {defaultRole}
             onSave={onSaveRoles}
             isSaving={isSavingRoles}

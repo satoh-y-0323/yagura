@@ -20,7 +20,8 @@ export type BoundaryOperation =
   | 'detectionsRefresh'
   | 'detectionsList'
   | 'profilesIncomplete'
-  | 'profilesList';
+  | 'profilesList'
+  | 'rolesList';
 
 /** One boundary failure: what could not be done, and what was reported about it. */
 export interface BoundaryNotice {
@@ -44,6 +45,7 @@ const SUMMARIES: Record<BoundaryOperation, UiText> = {
   detectionsList: errors.boundaryDetectionsList,
   profilesIncomplete: errors.boundaryProfilesIncomplete,
   profilesList: errors.boundaryProfilesList,
+  rolesList: errors.boundaryRolesList,
 };
 
 /** True if the value is a list of strings, the shape a daemon warning list takes. */

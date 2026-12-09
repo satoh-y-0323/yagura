@@ -521,6 +521,7 @@ export const messagesEn = {
     boundaryDetectionsList: 'Could not list the detection definitions',
     boundaryProfilesIncomplete: 'Not all launch profiles could be read',
     boundaryProfilesList: 'Could not list the launch profiles',
+    boundaryRolesList: 'Could not list the roles',
 
     /**
      * Puts the count in front of the first diagnosis when a boundary failure

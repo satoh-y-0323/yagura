@@ -69,6 +69,8 @@
   export let profileValue: string = '';
   /** Reports a new launch profile selection back to the caller. */
   export let onProfileChange: (value: string) => void;
+  /** Why the role table could not be read, `null` when nothing is wrong; shown even with no Role picker. */
+  export let roleWarning: UiText | DisplayLine | null = null;
   /** The roles to offer; none leaves the Role picker out. */
   export let roleOptions: RoleChoice[] = [];
   /** The role currently picked, held by the caller; `''` is none. */
@@ -335,6 +337,13 @@
       <div class="dialog-notice" role="alert">
         <Icon name="triangle-exclamation-point" size="sm" />
         <span>{profileWarning}</span>
+      </div>
+    {/if}
+
+    {#if roleWarning}
+      <div class="dialog-notice" role="alert">
+        <Icon name="triangle-exclamation-point" size="sm" />
+        <span>{roleWarning}</span>
       </div>
     {/if}
 

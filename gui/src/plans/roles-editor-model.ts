@@ -4,11 +4,17 @@ import type {
   PromptCarry,
   RoleDetail,
   RoleEntry,
+  RoleInfo,
   RolePromptSummary,
   RolePromptUnreadableReason,
   RoleTable,
 } from '../ipc/plan-boundary';
-import { profileLimit, type LaunchProfile } from '../profile/launch-profile-choices';
+import {
+  profileLimit,
+  roleChoices,
+  type LaunchProfile,
+  type RoleChoice,
+} from '../profile/launch-profile-choices';
 import type { KeyedRow } from '../settings/keyed-rows';
 import type { RoleDraftPrompt, RoleDraftRow } from '../settings/settings-drafts';
 import { plans } from '../ui-messages';
@@ -439,4 +445,54 @@ export function rolePromptRowMark(
 export interface RolePromptSavedState {
   name: string;
   prompt: RolePromptSummary;
+}
+
+/**
+ * What the GUI knows about the role table beside its rows: `[]` alone cannot
+ * tell a table never read from a table read with no rows.
+ */
+export interface RolesReadState {
+  /** True once a read or a save returned the table in this process; a failure never clears it. */
+  known: boolean;
+  /** The line for the last read's failure, `null` after a success. */
+  failure: UiText | null;
+}
+
+/** Before any read. */
+export const ROLES_UNREAD: RolesReadState = { known: false, failure: null };
+
+/** A read or a save returned the table. */
+export function rolesReadSucceeded(): RolesReadState {
+  return { known: true, failure: null };
+}
+
+/** A read failed: the table (and whether it is known) stays as it was; only the failure is kept. */
+export function rolesReadFailed(state: RolesReadState, failure: UiText): RolesReadState {
+  return { known: state.known, failure };
+}
+
+/** What New window shows for roles. */
+export interface NewWindowRoleOffer {
+  /** The roles to offer; empty leaves the Role field out. */
+  options: RoleChoice[];
+  /** The notice for an unreadable table, shown with or without the field. */
+  warning: UiText | null;
+}
+
+/** The Role field of New window: while the last read failed, no role is offered. */
+export function newWindowRoleOffer(
+  state: RolesReadState,
+  roles: readonly RoleInfo[],
+  profiles: Parameters<typeof roleChoices>[1]
+): NewWindowRoleOffer {
+  const options = state.failure === null ? roleChoices(roles, profiles) : [];
+  return { options, warning: state.failure };
+}
+
+/**
+ * The role the dialog holds: the chosen one while the offer still has it, else
+ * None (`''`). A role is never chosen on the user's behalf.
+ */
+export function chosenRoleIn(offer: NewWindowRoleOffer, chosen: string): string {
+  return offer.options.some((option) => option.name === chosen) ? chosen : '';
 }

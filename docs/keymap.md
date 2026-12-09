@@ -258,13 +258,14 @@ while the app runs: quitting yagura loses them without asking.
   read out. A reason that belongs to no
   field leaves focus where it was. While the dialog is sending, its fields stay usable and only
   **Open** or **Rename** shows that it cannot be pressed.
-- When `roles.toml` has rows, New window starts with a **Role** choice above the launch profiles,
-  on **None**. Choosing a role fills the launch profile, model and effort from its row, and the
-  window gets the role's prompt; changing those fields afterwards keeps the role, with the fields
-  you chose. While a role is chosen, **Custom command** and a launch profile that cannot take a role
-  are disabled and say why beside them, and a role whose own profile cannot take one cannot be
-  chosen. When the daemon refuses the role (there is no such row any more), the dialog stays open and
-  focus moves to the **Role** choice.
+- When `roles.toml` cannot be read, New window shows a notice and no **Role** choice, and Settings >
+  Roles shows only that notice until a read succeeds. When it has rows, New window starts with a
+  **Role** choice above the launch profiles, on **None**. Choosing a role fills the launch profile,
+  model and effort from its row, and the window gets the role's prompt; changing those fields
+  afterwards keeps the role, with the fields you chose. While a role is chosen, **Custom command**
+  and a launch profile that cannot take a role are disabled and say why beside them, and a role
+  whose own profile cannot take one cannot be chosen. When the daemon refuses the role (there is no
+  such row any more), the dialog stays open and focus moves to the **Role** choice.
 - New window opens on the launch profile of the last window you opened from it if that profile can
   be used, else on the first profile in the list that can be used, else on **Custom command**. Right after
   it opens, yagura reads the profiles again; if you have not changed anything in the dialog or

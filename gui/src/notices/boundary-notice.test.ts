@@ -25,6 +25,7 @@ const SUMMARIES: Record<BoundaryOperation, string> = {
   detectionsList: 'Could not list the detection definitions',
   profilesIncomplete: 'Not all launch profiles could be read',
   profilesList: 'Could not list the launch profiles',
+  rolesList: 'Could not list the roles',
 };
 
 const ALL_OPERATIONS = Object.keys(SUMMARIES) as BoundaryOperation[];

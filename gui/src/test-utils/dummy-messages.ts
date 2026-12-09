@@ -169,6 +169,7 @@ export const dummyMessages = {
     boundaryDetectionsList: 'DUMMY_boundaryDetectionsList',
     boundaryProfilesIncomplete: 'DUMMY_boundaryProfilesIncomplete',
     boundaryProfilesList: 'DUMMY_boundaryProfilesList',
+    boundaryRolesList: 'DUMMY_boundaryRolesList',
     boundaryDetailWithCount: (count, first) => `DUMMY_boundaryDetailWithCount(${count},${first})`,
     operationFailure: (summary, reason) => `${summary}: ${reason}`,
   },

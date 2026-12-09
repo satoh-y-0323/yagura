@@ -20,6 +20,7 @@ import type {
   RoleTable,
 } from '../ipc/plan-boundary';
 import type { ProfileEntry, ProfileLimit } from '../ipc/session-client';
+import { describeBoundaryNotice } from '../notices/boundary-notice';
 import { keyedRows, keyedValues, type KeyedRow } from '../settings/keyed-rows';
 import {
   draftValue,
@@ -31,6 +32,11 @@ import {
   type RoleDraftRow,
 } from '../settings/settings-drafts';
 import {
+  chosenRoleIn,
+  newWindowRoleOffer,
+  ROLES_UNREAD,
+  rolesReadFailed,
+  rolesReadSucceeded,
   defaultRoleAfterEdit,
   openRolePromptField,
   roleDraftRows,
@@ -1128,5 +1134,71 @@ describe('rowsAfterRoleSave: the draft that is left once save_roles succeeded (D
     );
     expect(rows).toEqual(snapshot);
     expect(rolePromptCarries(rows)).toEqual([{ from: 'a', to: 'b' }]);
+  });
+});
+
+describe('the Role field of New window: what is known about the role table', () => {
+  const profiles = [
+    { id: 'claude-code', displayName: sanitizeForDisplay('Claude Code'), takesRole: true },
+  ];
+  const row = (name: string): RoleInfo => ({
+    name,
+    displayName: sanitizeForDisplay(name),
+    profile: 'claude-code',
+    model: null,
+    effort: null,
+    prompt: { state: 'absent' },
+  });
+  const table = [row('owner'), row('reviewer')];
+  const failure = describeBoundaryNotice({ operation: 'rolesList', detail: 'unreachable' });
+  const offerOf = (state: Parameters<typeof newWindowRoleOffer>[0], rows: RoleInfo[]) =>
+    newWindowRoleOffer(state, rows, profiles);
+
+  it('offers nothing and says nothing before the table was read', () => {
+    const offer = offerOf(ROLES_UNREAD, []);
+
+    expect(ROLES_UNREAD).toEqual({ known: false, failure: null });
+    expect(offer).toEqual({ options: [], warning: null });
+  });
+
+  it('offers nothing and says nothing for a table that was read and has no rows', () => {
+    expect(offerOf(rolesReadSucceeded(), [])).toEqual({ options: [], warning: null });
+  });
+
+  it("offers the rows once read, and never chooses one on the user's behalf", () => {
+    const offer = offerOf(rolesReadSucceeded(), table);
+
+    expect(offer.options.map((option) => option.name)).toEqual(['owner', 'reviewer']);
+    expect(offer.warning).toBeNull();
+    expect(chosenRoleIn(offer, '')).toBe('');
+  });
+
+  it('says the table cannot be read, and offers no role, when the very first read failed', () => {
+    const state = rolesReadFailed(ROLES_UNREAD, failure);
+    const offer = offerOf(state, []);
+
+    expect(state).toEqual({ known: false, failure });
+    expect(offer).toEqual({ options: [], warning: failure });
+    expect(String(failure)).toContain('Could not list the roles');
+  });
+
+  it('keeps the table known after a failure that follows a success, and hides the roles meanwhile', () => {
+    const failed = rolesReadFailed(rolesReadSucceeded(), failure);
+    const hidden = offerOf(failed, table);
+
+    expect(failed).toEqual({ known: true, failure });
+    expect(hidden).toEqual({ options: [], warning: failure });
+    expect(chosenRoleIn(hidden, 'owner')).toBe('');
+
+    const again = offerOf(rolesReadSucceeded(), table);
+    expect(again.warning).toBeNull();
+    expect(again.options.map((option) => option.name)).toEqual(['owner', 'reviewer']);
+  });
+
+  it('puts a chosen role the table no longer has back to None, and keeps one it still has', () => {
+    const offer = offerOf(rolesReadSucceeded(), [row('reviewer')]);
+
+    expect(chosenRoleIn(offer, 'owner')).toBe('');
+    expect(chosenRoleIn(offer, 'reviewer')).toBe('reviewer');
   });
 });

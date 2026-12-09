@@ -250,7 +250,6 @@
   import {
     initialLaunchChoice,
     profileChoiceAfterReload,
-    roleChoices,
     roleLaunchValues,
   } from '../profile/launch-profile-choices';
   import { offeredProfiles } from '../profile/offered-profiles';
@@ -317,10 +316,16 @@
   } from '../settings/settings-sections';
   import { keyedRows, keyedValues } from '../settings/keyed-rows';
   import {
+    chosenRoleIn,
+    newWindowRoleOffer,
+    ROLES_UNREAD,
     roleDraftRows,
+    rolesReadFailed,
+    rolesReadSucceeded,
     roleSaveNotices,
     rowsAfterRoleSave,
     saveRoleTable,
+    type RolesReadState,
   } from '../plans/roles-editor-model';
   import {
     argumentsDraftKey,
@@ -723,6 +728,7 @@
   let roles: RoleInfo[] = [];
   // Kept as read so a save does not clear the table's default role.
   let defaultRole: string | null = null;
+  let rolesRead: RolesReadState = ROLES_UNREAD;
   let unsubscribePlanChanged: (() => void) | null = null;
   // The plan a reference badge is opening until its read ends: while it is set,
   // opening the Board counts nothing, and only that plan can count as seen.
@@ -1020,7 +1026,10 @@
   // is switched back on -- so it alone is handed the unfiltered profileOptions.
   $: offeredProfileOptions = offeredProfiles(profileOptions);
   // The Role picker lists every role of the table, judged against every listed profile.
-  $: roleOptions = roleChoices(roles, profileOptions);
+  $: roleOffer = newWindowRoleOffer(rolesRead, roles, profileOptions);
+  $: if (roleInput !== chosenRoleIn(roleOffer, roleInput)) {
+    roleInput = chosenRoleIn(roleOffer, roleInput);
+  }
   $: detectionOptions = detectionChoices(detectionNames, detectionInput);
   $: openFolders = openFolderCards($registry.windows, $registry.tabOrder);
   $: sourceState = {
@@ -1816,6 +1825,7 @@
         { table: next, defaultRole: nextDefaultRole, rows: keyedValues(sentRows) }
       );
       ({ roles, default_role: defaultRole } = saved.table);
+      rolesRead = rolesReadSucceeded();
       failures = saved.failures;
       notices = roleSaveNotices(saved);
     } catch (error) {
@@ -1856,12 +1866,17 @@
   }
 
   async function readRoles(
-    onFailure: (error: unknown) => void = (error) => reportOperationFailure(nav.plans, error)
+    onFailure: (error: unknown) => void = (error) => logBoundaryFailure('rolesList', error)
   ): Promise<void> {
     try {
       ({ roles, default_role: defaultRole } = await invokeListRoles());
+      rolesRead = rolesReadSucceeded();
       settleRolesDraft();
     } catch (error) {
+      rolesRead = rolesReadFailed(
+        rolesRead,
+        describeBoundaryNotice({ operation: 'rolesList', detail: error })
+      );
       onFailure(error);
     }
   }
@@ -3771,6 +3786,7 @@
       console.error('failed to pull the daemon health:', error);
     }
     await loadProfiles();
+    await readRoles();
     await refreshChatRooms();
     await refreshPlanList();
     await loadRestoreCandidates();
@@ -4223,6 +4239,7 @@
 
   async function reloadAddDialogProfiles(opening: number): Promise<void> {
     const loaded = await loadProfiles();
+    await readRoles();
     if (loaded === null) {
       return;
     }
@@ -4734,6 +4751,8 @@
             onCopyText={(text: string) => void copyText(text)}
             {profileOptions}
             {roles}
+            rolesKnown={rolesRead.known}
+            rolesReadFailure={rolesRead.failure}
             {defaultRole}
             onSaveRoles={(next: RoleEntry[], nextDefaultRole: string | null) =>
               void saveRoles(next, nextDefaultRole)}
@@ -4864,7 +4883,8 @@
   profileOptions={offeredProfileOptions}
   profileValue={profileInput}
   onProfileChange={handleProfileChange}
-  {roleOptions}
+  roleOptions={roleOffer.options}
+  roleWarning={roleOffer.warning}
   roleValue={roleInput}
   onRoleChange={handleRoleChange}
   onFieldEdit={() => (addDialogTouched = true)}
