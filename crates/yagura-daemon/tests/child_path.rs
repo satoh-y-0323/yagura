@@ -24,7 +24,7 @@ use yagura_daemon::config::{
     REPORT_EXE_NAME, open_report_lock, prepare_report_dir, report_lock_path,
 };
 use yagura_os::install_dir::{CONPTY_DLL_NAME, OPEN_CONSOLE_EXE_NAME, RELAY_EXE_NAME};
-use yagura_protocol::{ClientMessage, WindowStatus};
+use yagura_protocol::{ClientMessage, DaemonMessage, WindowStatus};
 use yagura_test_support::HANG_GUARD;
 use yagura_test_support::paths::TempDir;
 use yagura_test_support::process::install_exe;
@@ -586,11 +586,46 @@ async fn a_start_removes_the_retired_copies_beside_its_executable_and_in_the_rep
 // =============================================================================
 
 // While the lock is held the copy is not placed, whatever opens a window; once it is let
-// go, the request a window's own process makes through its door (no window is opened) is
-// what places it.
+// go, either request a window's own process makes through its door (no window is opened,
+// no status event is sent for an `Identify`) is what places it. Each request gets a daemon
+// of its own, since a placed copy is not placed again.
 #[tokio::test]
 async fn a_daemon_does_not_place_its_copy_while_the_lock_beside_the_folder_is_held() {
-    let sandbox = Sandbox::new("report-lock-held");
+    let status_event = ClientMessage::StatusEvent {
+        source: "cli".to_owned(),
+        status: WindowStatus::Running,
+        window_id: Some("$YAGURA_WINDOW_ID".to_owned()),
+        token: "$YAGURA_STATUS_TOKEN".to_owned(),
+    };
+    // What the MCP bridge of a window's CLI sends first.
+    let identify = ClientMessage::Identify {
+        window_id: "$YAGURA_WINDOW_ID".to_owned(),
+        token: "$YAGURA_STATUS_TOKEN".to_owned(),
+        declaration: Some(yagura_protocol::Declaration {
+            profile: "script".to_owned(),
+        }),
+    };
+    let answers = lock_held_then_requested("door", &status_event, ClientRead::Pong).await;
+    assert!(
+        answers.is_empty(),
+        "the window's own status event must be accepted, got {answers:?}"
+    );
+    let answers = lock_held_then_requested("identify", &identify, ClientRead::One).await;
+    assert!(
+        matches!(answers.as_slice(), [DaemonMessage::Identified { .. }]),
+        "the window's own identify must be accepted, got {answers:?}"
+    );
+}
+
+/// Holds the lock beside the report folder while a daemon starts and a window opens, lets
+/// it go, sends `request` from the window's own process alone and waits for the daemon's
+/// copy to stand in the folder. Returns the answers `request` read.
+async fn lock_held_then_requested(
+    tag: &str,
+    request: &ClientMessage,
+    read: ClientRead,
+) -> Vec<DaemonMessage> {
+    let sandbox = Sandbox::new(&format!("report-lock-held-{tag}"));
     sandbox.write_path_probe_profile("probe", "");
     let input_log = sandbox.tree.path().join("input.log");
     let holder_child = holder_child_path();
@@ -616,47 +651,33 @@ async fn a_daemon_does_not_place_its_copy_while_the_lock_beside_the_folder_is_he
         entries
             .first()
             .is_some_and(|entry| same_path(entry, &report_dir)),
-        "the report folder leads the PATH although the copy is not placed: {entries:?}"
+        "{tag}: the report folder leads the PATH although the copy is not placed: {entries:?}"
     );
     let script = daemon.open_profile_window(&sandbox, "script").await;
     assert!(
         !report_dir.join(REPORT_EXE_NAME).exists(),
-        "the daemon must not place its copy while another process holds the lock"
+        "{tag}: the daemon must not place its copy while another process holds the lock"
     );
 
     lock.unlock().unwrap();
-    // No window is opened from here on: the window's own process names it to the daemon.
-    let mut client = ClientLog::new(&sandbox, "door");
+    let mut client = ClientLog::new(&sandbox, tag);
     let conn = client.new_conn();
-    let status = client.exchange(
-        &conn,
-        &ClientMessage::StatusEvent {
-            source: "cli".to_owned(),
-            status: WindowStatus::Running,
-            window_id: Some("$YAGURA_WINDOW_ID".to_owned()),
-            token: "$YAGURA_STATUS_TOKEN".to_owned(),
-        },
-        ClientRead::Pong,
-    );
+    let command = client.exchange(&conn, request, read);
     daemon
-        .start_client_once(&script, &client, std::slice::from_ref(&status))
+        .start_client_once(&script, &client, std::slice::from_ref(&command))
         .await;
-    let answers = client.messages(&status).await;
-    assert!(
-        answers.is_empty(),
-        "the window's own status event must be accepted, got {answers:?}"
-    );
+    let answers = client.messages(&command).await;
     let original_bytes = std::fs::read(daemon_bin()).unwrap();
     let deadline = tokio::time::Instant::now() + HANG_GUARD;
     loop {
         let placed = std::fs::read(report_dir.join(REPORT_EXE_NAME)).unwrap_or_default();
         if placed == original_bytes {
-            break;
+            return answers;
         }
         assert!(
             tokio::time::Instant::now() < deadline,
-            "an accepted request of a window must place the daemon's copy once the lock is \
-            free ({} bytes expected, {} found)",
+            "{tag}: an accepted request of a window must place the daemon's copy once the \
+            lock is free ({} bytes expected, {} found)",
             original_bytes.len(),
             placed.len()
         );

@@ -2648,8 +2648,7 @@ async fn records_of_dead_holders_without_rows_are_removed_and_are_no_candidates(
     // waiting on.
     let not_a_file = first.open_profile_window(&sandbox, "script").await;
     // On Unix, two more `lost` rows whose records the next start must leave in place: one
-    // whose endpoint lock this test holds, one whose record names another endpoint. They come
-    // before `marked`, so the start has handled them once `marked` is cleared.
+    // whose endpoint lock this test holds, one whose record names another endpoint.
     #[cfg(unix)]
     let held = first.open_profile_window(&sandbox, "script").await;
     #[cfg(unix)]
@@ -2835,9 +2834,10 @@ async fn records_of_dead_holders_without_rows_are_removed_and_are_no_candidates(
             std::os::unix::process::ExitStatusExt::signal(&status)
         );
     }
-    // The start clears the records of its `lost` rows in the order they opened, so those two
-    // were handled before `marked` was cleared: a held lock and a record naming another
-    // endpoint leave everything in place.
+    // The files of the first two windows are removed only after the start has cleared the
+    // records of all its `lost` rows, so those two have been handled, whatever order the rows
+    // were cleared in: a held lock and a record naming another endpoint leave everything in
+    // place.
     #[cfg(unix)]
     {
         for (window_id, what) in [

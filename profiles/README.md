@@ -1415,22 +1415,24 @@ nothing else; the installation folder is not used, because it also holds files
 
 The daemon places the copy at start-up. When that is refused, it tries again
 when a window opens, when the MCP registrations are listed or changed, and
-when a window's hook or MCP bridge reaches it with credentials the
-daemon accepts (a request that fails authentication starts nothing); a request that arrives while an
-attempt is running uses that attempt's result instead of starting another.
+when a window's hook or MCP bridge reaches it with credentials the daemon
+accepts (a request that fails authentication starts nothing); a request that
+arrives while an attempt is running uses that attempt's result instead of
+starting another.
 A failed attempt logs a warning naming the step and the operating
 system's error; one that fails for the same reason as the last warning is
-logged at debug level only, and the next different reason warns again. While the copy is not in place, a hook finds the copy an
-earlier version left, or falls through to the next folder on `PATH` and, when
-none has the name, fails as the CLI reports it; a profile whose `[command]`
+logged at debug level only, and the next different reason warns again. While
+the copy is not in place, a hook finds the copy an earlier version left, or
+falls through to the next folder on `PATH` and, when none has the name, fails
+as the CLI reports it; a profile whose `[command]`
 runs `{daemon}` does not open a window; and registering or updating a CLI
 whose entries name the daemon is refused (`invalid_state`, "the daemon's copy
 for hooks is not in place yet; try again"). When the folder itself cannot be
 made (a file is in its place, or on Unix a symbolic link is on the way),
 windows open with `PATH` unchanged until it can be. An installer update and a
 daemon placing its copy take turns through `bin.lock` beside the folder; an
-update that cannot take the lock goes on without that instance's lock. A profile's own `[env]` `PATH` replaces the one the
-daemon builds. A WSL profile's hooks run inside the distribution, where the
+update that cannot take the lock goes on without that instance's lock. A
+profile's own `[env]` `PATH` replaces the one the daemon builds. A WSL profile's hooks run inside the distribution, where the
 bare name is not resolved, so they call `yagura-daemon.exe`.
 
 **A hook that depends on registration.** When the profile's
