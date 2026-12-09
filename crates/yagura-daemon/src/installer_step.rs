@@ -26,7 +26,6 @@ use crate::cli::InstallerStep;
 /// Runs `step` and returns the exit code the installer reads: 0 what was asked
 /// holds, 1 the step did not do what was asked (it refused, or failed), 2 something
 /// is left in the way and named by `left=` in the result file.
-#[must_use]
 pub fn run(step: &InstallerStep) -> ExitCode {
     #[cfg(windows)]
     {

@@ -235,8 +235,10 @@ fn decode_result(bytes: &[u8]) -> String {
     );
     char::decode_utf16(
         bytes
-            .chunks_exact(2)
-            .map(|pair| u16::from_le_bytes([pair[0], pair[1]])),
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| u16::from_le_bytes(*pair)),
     )
     .map(|unit| unit.expect("a result file holds no unpaired surrogate"))
     .collect()
