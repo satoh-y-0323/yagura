@@ -206,19 +206,33 @@ pub fn installer_mode(mark: Option<&str>, chain: &[(u32, u64)]) -> InstallerMode
 
 /// [`installer_mode`] for a chain that may not have been read to its end
 /// (`complete` is false when a creator could not be opened or the walk was
-/// cut short). A mark that reads fine but cannot be checked against such a
-/// chain gives [`InstallerMode::Update`], the side that removes nothing;
-/// a mark that is absent or broken is [`InstallerMode::Uninstall`] as before.
+/// cut short). In order:
+///
+/// 1. No mark, or a broken one: [`InstallerMode::Uninstall`].
+/// 2. The marked process is in the chain: [`InstallerMode::Update`].
+/// 3. The chain was not read to its end and no process of it holds the marked
+///    id: [`InstallerMode::Update`], the side that removes nothing, since the
+///    marked process may be in the part that was not read.
+/// 4. Otherwise [`InstallerMode::Uninstall`]. A process of the chain that holds
+///    the marked id under another start is another process that took the id,
+///    and an id names one live process, so the marked process is gone however
+///    far the chain was read.
 #[must_use]
 pub fn installer_mode_for_chain(
     mark: Option<&str>,
     chain: &[(u32, u64)],
     complete: bool,
 ) -> InstallerMode {
-    match mark.and_then(parse_mark) {
-        Some(marked) if !complete || chain.contains(&marked) => InstallerMode::Update,
-        _ => InstallerMode::Uninstall,
+    let Some(marked) = mark.and_then(parse_mark) else {
+        return InstallerMode::Uninstall;
+    };
+    if chain.contains(&marked) {
+        return InstallerMode::Update;
     }
+    if !complete && chain.iter().all(|&(id, _)| id != marked.0) {
+        return InstallerMode::Update;
+    }
+    InstallerMode::Uninstall
 }
 
 /// `<pid>.<ticks>`, both plain decimal numbers.

@@ -426,8 +426,8 @@ fn cut_off_names(file: &Path, keep_dir: &Path, name: &str) -> CutOff {
 
 /// The mode of the installer step this process runs in, read from the mark
 /// the installer put in the environment and this process's own chain of
-/// creators. No mark, a broken one, or one the chain does not hold is
-/// [`InstallerMode::Uninstall`].
+/// creators, by the rules of [`installer_mode_for_chain`]. No mark or a broken
+/// one is [`InstallerMode::Uninstall`].
 #[must_use]
 pub fn installer_mode_here() -> InstallerMode {
     let mark = std::env::var_os(INSTALLER_MARK_ENV).and_then(|value| value.into_string().ok());

@@ -759,6 +759,11 @@ fn the_mode_is_update_only_when_the_marked_process_is_in_the_chain() {
         "the marked process, by id and by start, is in the chain"
     );
     assert_eq!(
+        installer_mode_for_chain(Some("4242.777000000"), &chain, false),
+        InstallerMode::Update,
+        "the marked process is in the chain however far the chain was read"
+    );
+    assert_eq!(
         installer_mode(Some("100.1000"), &chain),
         InstallerMode::Update,
         "the first of the chain"
@@ -788,6 +793,12 @@ fn the_mode_is_uninstall_for_every_mark_that_does_not_name_an_ancestor() {
         installer_mode(Some("4242.777000001"), &chain),
         uninstall,
         "the id of an ancestor with another start is another process that took the id"
+    );
+    assert_eq!(
+        installer_mode_for_chain(Some("4242.777000001"), &chain, false),
+        uninstall,
+        "an ancestor holding the marked id under another start rules the marked process out, \
+         however far the chain was read"
     );
     assert_eq!(
         installer_mode(Some("4242.5"), &chain),
