@@ -1104,3 +1104,36 @@ def test_without_network_or_a_github_credential_the_vendor_check_cannot_pass(plu
 
     assert_failed(vendor_only(plugin_copy, credential=None))
     assert "gh auth login" in capsys.readouterr().err
+
+
+# vendor: the pinned hashes of the bundled conpty pair
+
+HASH_A = "a" * 64
+HASH_B = "b" * 64
+PINS_WITH_CONSTANT_NAMES = f"""
+pub const CONPTY_DLL_NAME: &str = "conpty.dll";
+pub const OPEN_CONSOLE_EXE_NAME: &str = "OpenConsole.exe";
+pub const PINNED_FILES: [PinnedFile; 2] = [
+    PinnedFile {{
+        name: CONPTY_DLL_NAME,
+        sha256: "{HASH_A}",
+    }},
+    PinnedFile {{
+        name: OPEN_CONSOLE_EXE_NAME,
+        sha256: "{HASH_B}",
+    }},
+];
+"""
+
+
+def test_pinned_hash_reads_names_given_as_literals_or_as_constants():
+    assert dep_audit._pinned_hash(PINS_WITH_CONSTANT_NAMES, "conpty.dll") == HASH_A
+    assert dep_audit._pinned_hash(PINS_WITH_CONSTANT_NAMES, "OpenConsole.exe") == HASH_B
+    literal = f'PinnedFile {{ name: "conpty.dll", sha256: "{HASH_A}" }}'
+    assert dep_audit._pinned_hash(literal, "conpty.dll") == HASH_A
+
+
+def test_pinned_hash_is_none_when_the_name_cannot_be_resolved():
+    undefined = PINS_WITH_CONSTANT_NAMES.replace("pub const CONPTY_DLL_NAME", "pub const OTHER_NAME")
+    assert dep_audit._pinned_hash(undefined, "conpty.dll") is None
+    assert dep_audit._pinned_hash(PINS_WITH_CONSTANT_NAMES, "missing.dll") is None

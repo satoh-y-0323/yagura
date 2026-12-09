@@ -95,8 +95,14 @@ def _checks(platform: str) -> dict:
 
 
 def _pinned_hash(pins: str, name: str) -> Optional[str]:
-    found = re.search(rf'name:\s*"{re.escape(name)}",\s*sha256:\s*"([0-9a-f]{{64}})"', pins)
-    return found.group(1) if found else None
+    # `name` is a string literal or an identifier bound by `const IDENT: &str = "...";`
+    # in the same file; an identifier that is not defined there resolves to nothing.
+    consts = dict(re.findall(r'\bconst\s+(\w+)\s*:\s*&(?:\'static\s+)?str\s*=\s*"([^"]*)"\s*;', pins))
+    for field, digest in re.findall(r'name:\s*("[^"]*"|\w+),\s*sha256:\s*"([0-9a-f]{64})"', pins):
+        resolved = field[1:-1] if field.startswith('"') else consts.get(field)
+        if resolved == name:
+            return digest
+    return None
 
 
 def conpty_pinned_hashes() -> Dict[str, Optional[str]]:
