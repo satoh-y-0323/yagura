@@ -46,17 +46,17 @@ pub(super) fn window_env(
             .iter()
             .map(|(key, value)| set(OsString::from(key), OsString::from(value))),
     );
-    let is_removed = |name: &std::ffi::OsStr| {
-        removed_env
-            .iter()
-            .chain(INSTALLER_ENV_VARS)
-            .any(|removed| name.eq_ignore_ascii_case(removed))
-    };
-    let mut taken_out: Vec<OsString> = removed_env
+    let removed: Vec<&str> = removed_env
         .iter()
         .chain(INSTALLER_ENV_VARS)
-        .map(OsString::from)
+        .copied()
         .collect();
+    let is_removed = |name: &std::ffi::OsStr| {
+        removed
+            .iter()
+            .any(|removed| name.eq_ignore_ascii_case(removed))
+    };
+    let mut taken_out: Vec<OsString> = removed.iter().map(OsString::from).collect();
     for name in inherited
         .iter()
         .map(OsString::as_os_str)

@@ -14,11 +14,18 @@
 use crate::common;
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
-use common::bins::install_window_runtime;
-use common::real_daemon::{RunningDaemon, Sandbox, daemon_base_dirs, daemon_bin};
-use yagura_daemon::config::{REPORT_EXE_NAME, prepare_report_dir, report_lock_path};
+use common::bins::{holder_child_path, install_window_runtime};
+use common::real_daemon::{
+    ClientLog, ClientRead, RunningDaemon, Sandbox, daemon_base_dirs, daemon_bin,
+};
+use yagura_daemon::config::{
+    REPORT_EXE_NAME, open_report_lock, prepare_report_dir, report_lock_path,
+};
 use yagura_os::install_dir::{CONPTY_DLL_NAME, OPEN_CONSOLE_EXE_NAME, RELAY_EXE_NAME};
+use yagura_protocol::{ClientMessage, WindowStatus};
+use yagura_test_support::HANG_GUARD;
 use yagura_test_support::paths::TempDir;
 use yagura_test_support::process::install_exe;
 
@@ -56,9 +63,7 @@ impl RunningDaemon {
         let value = path_report(&text).expect("the report was just seen");
         std::env::split_paths(&value).collect()
     }
-}
 
-impl RunningDaemon {
     /// The `PATH` an `env_probe` window opened with a command of its own (the approved
     /// `OpenWindow` request, not a profile) reports, split into entries.
     async fn probed_command_path(&mut self) -> Vec<PathBuf> {
@@ -134,7 +139,8 @@ async fn child_path_leads_with_the_report_folder_and_keeps_the_original_entries_
         !original
             .iter()
             .any(|entry| entry.starts_with(&instance_root)),
-        "no entry may point into the report folder's instance root while the folder does not          exist; got {original:?}"
+        "no entry may point into the report folder's instance root while the folder does not \
+        exist; got {original:?}"
     );
     if cfg!(windows) {
         let system32 = Path::new(&std::env::var_os("SystemRoot").unwrap()).join("System32");
@@ -160,7 +166,22 @@ async fn child_path_leads_with_the_report_folder_and_keeps_the_original_entries_
     assert_paths(
         &non_empty(entries),
         &non_empty(expected),
-        "a window's PATH must be the report folder followed by the entries the child          received before",
+        "a window's PATH must be the report folder followed by the entries the child \
+        received before",
+    );
+    // A second window makes a second attempt that fails for the same reason, which is not
+    // told again as a warning.
+    daemon.probed_path(&sandbox, "probe").await;
+    let log = sandbox.daemon_log();
+    let copy_warnings = log
+        .lines()
+        .filter(|line| {
+            line.contains(" WARN ") && line.contains("the daemon's copy cannot be placed")
+        })
+        .count();
+    assert_eq!(
+        copy_warnings, 1,
+        "two failed attempts for the same reason must warn once; daemon log:\n{log}"
     );
 
     // (3) Once the name is free, the next window places the daemon's copy there.
@@ -170,7 +191,8 @@ async fn child_path_leads_with_the_report_folder_and_keeps_the_original_entries_
     let original_bytes = std::fs::read(daemon_bin()).unwrap();
     assert!(
         placed == original_bytes,
-        "the daemon's own copy must stand in the report folder once its name is free ({}          bytes expected, {} found)",
+        "the daemon's own copy must stand in the report folder once its name is free ({} \
+        bytes expected, {} found)",
         original_bytes.len(),
         placed.len()
     );
@@ -199,7 +221,8 @@ async fn a_command_window_makes_the_report_folder_and_places_the_copy_once_they_
     let original_bytes = std::fs::read(daemon_bin()).unwrap();
     assert!(
         placed == original_bytes,
-        "a command window must place the daemon's copy in the report folder ({} bytes          expected, {} found)",
+        "a command window must place the daemon's copy in the report folder ({} bytes \
+        expected, {} found)",
         original_bytes.len(),
         placed.len()
     );
@@ -562,20 +585,29 @@ async fn a_start_removes_the_retired_copies_beside_its_executable_and_in_the_rep
 // A held lock keeps the daemon from placing its copy; the folder is still handed out
 // =============================================================================
 
+// While the lock is held the copy is not placed, whatever opens a window; once it is let
+// go, the request a window's own process makes through its door (no window is opened) is
+// what places it.
 #[tokio::test]
 async fn a_daemon_does_not_place_its_copy_while_the_lock_beside_the_folder_is_held() {
     let sandbox = Sandbox::new("report-lock-held");
     sandbox.write_path_probe_profile("probe", "");
+    let input_log = sandbox.tree.path().join("input.log");
+    let holder_child = holder_child_path();
+    sandbox.write_probe_profile(
+        "script",
+        &[
+            holder_child.to_str().unwrap(),
+            "script",
+            input_log.to_str().unwrap(),
+        ],
+        "",
+    );
     let report_dir = sandbox.report_dir();
     std::fs::create_dir_all(report_dir.parent().unwrap()).unwrap();
     // The report folder is `<base>/<instance>/bin`, so its base is two levels up.
     let lock_path = report_lock_path(report_dir.ancestors().nth(2).unwrap(), &sandbox.namespace());
-    let lock = std::fs::OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(false)
-        .open(&lock_path)
-        .unwrap();
+    let lock = open_report_lock(&lock_path).unwrap();
     lock.lock().unwrap();
     let mut daemon = sandbox.start().await;
 
@@ -586,21 +618,50 @@ async fn a_daemon_does_not_place_its_copy_while_the_lock_beside_the_folder_is_he
             .is_some_and(|entry| same_path(entry, &report_dir)),
         "the report folder leads the PATH although the copy is not placed: {entries:?}"
     );
+    let script = daemon.open_profile_window(&sandbox, "script").await;
     assert!(
         !report_dir.join(REPORT_EXE_NAME).exists(),
         "the daemon must not place its copy while another process holds the lock"
     );
 
     lock.unlock().unwrap();
-    daemon.probed_path(&sandbox, "probe").await;
-    let placed = std::fs::read(report_dir.join(REPORT_EXE_NAME)).unwrap_or_default();
-    let original_bytes = std::fs::read(daemon_bin()).unwrap();
-    assert!(
-        placed == original_bytes,
-        "the daemon places its copy once the lock is free ({} bytes expected, {} found)",
-        original_bytes.len(),
-        placed.len()
+    // No window is opened from here on: the window's own process names it to the daemon.
+    let mut client = ClientLog::new(&sandbox, "door");
+    let conn = client.new_conn();
+    let status = client.exchange(
+        &conn,
+        &ClientMessage::StatusEvent {
+            source: "cli".to_owned(),
+            status: WindowStatus::Running,
+            window_id: Some("$YAGURA_WINDOW_ID".to_owned()),
+            token: "$YAGURA_STATUS_TOKEN".to_owned(),
+        },
+        ClientRead::Pong,
     );
+    daemon
+        .start_client_once(&script, &client, std::slice::from_ref(&status))
+        .await;
+    let answers = client.messages(&status).await;
+    assert!(
+        answers.is_empty(),
+        "the window's own status event must be accepted, got {answers:?}"
+    );
+    let original_bytes = std::fs::read(daemon_bin()).unwrap();
+    let deadline = tokio::time::Instant::now() + HANG_GUARD;
+    loop {
+        let placed = std::fs::read(report_dir.join(REPORT_EXE_NAME)).unwrap_or_default();
+        if placed == original_bytes {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "an accepted request of a window must place the daemon's copy once the lock is \
+            free ({} bytes expected, {} found)",
+            original_bytes.len(),
+            placed.len()
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
 }
 
 // =============================================================================

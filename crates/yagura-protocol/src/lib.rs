@@ -4124,8 +4124,9 @@ pub enum DaemonMessage {
     /// Response to [`ClientMessage::ListRestoreCandidates`].
     RestoreCandidateList {
         /// The windows whose holder ended without the window being closed
-        /// and that the daemon still offers, in ascending `position` order, the most recently opened when the
-        /// response budget cannot hold them all. Empty when none was stored,
+        /// and that the daemon still offers, in ascending `position` order, the
+        /// most recently opened when the response budget cannot hold them all.
+        /// Empty when none was stored,
         /// when persistence is disabled, or when the response budget left no
         /// room.
         windows: Vec<RestoreCandidate>,

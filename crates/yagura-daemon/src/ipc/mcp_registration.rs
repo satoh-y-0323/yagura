@@ -789,7 +789,7 @@ async fn entries_context(
     if edits.is_empty() {
         return Ok(None);
     }
-    let daemon = if edits.iter().any(|edit| edit.names_daemon(os)) {
+    let daemon = if names_daemon(os, row.spec, target) {
         resolve_status_daemon(config, row.report, row.spec, row.env).await?
     } else {
         None
@@ -1822,7 +1822,8 @@ pub(super) async fn handle_run_mcp_registration(
     let report = crate::config::ensure(config).await;
     // Before any step runs: a registration that names a copy that is not there
     // would be left half done.
-    if needs_bridge && !report.placed && names_daemon(config, &source) {
+    if needs_bridge && !report.placed && names_daemon(config.host_os, &source.spec, &source.target)
+    {
         outbound.reply(&error_msg("invalid_state", REASON_DAEMON_COPY_NOT_PLACED));
         return;
     }
@@ -1887,11 +1888,16 @@ pub(super) async fn handle_run_mcp_registration(
 const REASON_DAEMON_COPY_NOT_PLACED: &str =
     "the daemon's copy for hooks is not in place yet; try again";
 
-/// Whether any of `source`'s edits writes a path to the daemon's copy.
-fn names_daemon(config: &DaemonConfig, source: &RowSource) -> bool {
-    SettingsEdit::of(&source.spec, &source.target)
+/// Whether any of the settings edits `spec` makes for `target` writes a path to
+/// the daemon's copy on `os`: the one place that decides it.
+fn names_daemon(
+    os: yagura_os::program::HostOs,
+    spec: &mcp_registration::McpRegistrationSpec,
+    target: &mcp_registration::RegistrationTarget,
+) -> bool {
+    SettingsEdit::of(spec, target)
         .iter()
-        .any(|edit| edit.names_daemon(config.host_os))
+        .any(|edit| edit.names_daemon(os))
 }
 
 /// The fixed failure for a Register / Update whose settings-file edit was
@@ -2218,10 +2224,7 @@ async fn run_operation(
         }
     }
 
-    let names_daemon = SettingsEdit::of(&source.spec, &source.target)
-        .iter()
-        .any(|edit| edit.names_daemon(os));
-    let daemon = if names_daemon {
+    let daemon = if names_daemon(os, &source.spec, &source.target) {
         match resolve_operation_daemon(config, report, source, &mut steps).await {
             Ok(daemon) => daemon,
             Err(reason) => return (steps, Some(reason)),

@@ -1194,6 +1194,9 @@ const GROK_HOOKS_FILE: &str = ".grok/hooks/yagura.json";
 /// under it.
 const GROK_PLACED_ID: &str = "grok";
 
+/// The id of the Codex CLI fixture row, placed under a name no shipped profile has.
+const CODEX_PLACED_ID: &str = "codex";
+
 fn string_array(items: &[&str]) -> toml::Value {
     toml::Value::Array(
         items
@@ -1888,12 +1891,33 @@ async fn registering_a_row_that_names_the_daemon_is_refused_while_its_copy_canno
         GROK_PLACED_ID,
         &grok_fixture_profile("grok-build", &home, &state),
     );
+    // The shipped Codex CLI row, whose table does not name the daemon, launched by a program
+    // that does not exist so that no CLI runs for it.
+    let mut codex: toml::Table = shipped_source("codex-cli")
+        .parse()
+        .expect("the shipped profile is TOML");
+    let mut command = toml::Table::new();
+    command.insert("default".into(), string_array(&[PLACED_LAUNCHER]));
+    codex.insert("command".into(), toml::Value::Table(command));
+    write_profile(
+        &sandbox.profiles_dir,
+        CODEX_PLACED_ID,
+        &toml::to_string(&codex).expect("serialize the fixture profile"),
+    );
     let report_dir = sandbox.report_dir();
     std::fs::create_dir_all(report_dir.parent().expect("an instance root")).unwrap();
     std::fs::write(&report_dir, b"in the way").unwrap();
     let settings = home.join(GROK_SETTINGS_FILE);
     let hooks = home.join(GROK_HOOKS_FILE);
-    for path in [&home, &state, &report_dir, &settings, &hooks] {
+    let codex_settings = home.join(CODEX_SETTINGS_FILE);
+    for path in [
+        &home,
+        &state,
+        &report_dir,
+        &settings,
+        &hooks,
+        &codex_settings,
+    ] {
         assert!(
             path.starts_with(sandbox.tree.path()),
             "{} must be inside the sandbox before anything runs",
@@ -1928,7 +1952,8 @@ async fn registering_a_row_that_names_the_daemon_is_refused_while_its_copy_canno
     };
     assert!(
         !ran,
-        "registering a row that names the daemon must be refused while its copy is not in          place; it ran and ended with {outcome:?}"
+        "registering a row that names the daemon must be refused while its copy is not in \
+        place; it ran and ended with {outcome:?}"
     );
     assert!(
         matches!(&answer, DaemonMessage::Error { code, .. } if code == "invalid_state"),
@@ -1959,6 +1984,24 @@ async fn registering_a_row_that_names_the_daemon_is_refused_while_its_copy_canno
     assert!(
         matches!(removal, DaemonMessage::McpRegistrationRequested { .. }),
         "removing is never refused for want of the daemon's copy: {removal:?}"
+    );
+    let _ = read_response(&mut daemon.client).await;
+
+    // A row that does not name the daemon needs no copy of it, so the same daemon accepts it.
+    send(
+        &mut daemon.client,
+        &ClientMessage::RunMcpRegistration {
+            profile: CODEX_PLACED_ID.to_string(),
+            action: McpRegistrationAction::Register,
+            request_id: 3,
+        },
+    )
+    .await;
+    let other = read_response(&mut daemon.client).await;
+    assert!(
+        matches!(other, DaemonMessage::McpRegistrationRequested { .. }),
+        "registering a row that does not name the daemon is not refused for want of its copy: \
+        {other:?}"
     );
     let _ = read_response(&mut daemon.client).await;
 }

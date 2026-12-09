@@ -251,7 +251,8 @@ fn read_record_naming(
         Ok(record) if record.window_id != window_id || record.endpoint != endpoint => {
             tracing::warn!(
                 window_id,
-                "a window holder's record names another window or endpoint; its files are left in                  place"
+                "a window holder's record names another window or endpoint; its files are left in \
+                 place"
             );
             Err(RecordProblem::Foreign)
         }

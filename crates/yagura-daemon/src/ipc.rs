@@ -4092,8 +4092,6 @@ impl IpcServer {
         token: &str,
         declaration: Option<&yagura_protocol::Declaration>,
     ) -> FrameOutcome {
-        // An MCP bridge reaching the daemon is a moment to place its copy.
-        crate::config::kick(&self.config);
         let well_formed = StatusToken::is_well_formed(token);
         if !well_formed {
             return reject_identify(outbound, state);
@@ -4122,6 +4120,8 @@ impl IpcServer {
                 return FrameOutcome::Continue;
             }
         };
+        // Only a request that passed authentication may start a placement.
+        crate::config::kick(&self.config);
         if let Some(own) = window.named_profile()
             && declaration.is_none_or(|declared| declared.profile != own)
         {
@@ -4486,8 +4486,8 @@ impl IpcServer {
             .await?;
         match window.past_overlay() {
             Ok(entry) => {
-                // A door's request is the hook the copy is for reaching the
-                // daemon, so it is a moment to place the copy if it is not there.
+                // An authenticated door request is a moment to place the copy if it
+                // is not there.
                 crate::config::kick(&self.config);
                 if !door.registers_wait && entry.inbox().clear_ask() {
                     entry.wake_notice_agent();

@@ -11,6 +11,8 @@
 
 !define YAGURA_DAEMON_EXE "yagura-daemon.exe"
 !define YAGURA_GUI_EXE "yagura-gui.exe"
+; Same name as yagura_os::install_dir::HOLDER_EXE_NAME.
+!define YAGURA_HOLDER_EXE "yagura-holder.exe"
 ; Only the x64 bundle exists (the bundled console host is x64).
 !define YAGURA_DAEMON_SRC "${__FILEDIR__}\..\binaries\yagura-daemon-x86_64-pc-windows-msvc.exe"
 !define YAGURA_STOP_LIMITS "--daemon-grace-ms 5000 --holder-grace-ms 3000 --image-grace-ms 3000"
@@ -154,16 +156,22 @@ Function ${un}YaguraSetInteractive
   Pop $0
 FunctionEnd
 
-; Runs the survey step in $YaguraDir. When the step does not answer, the
-; counts are unknown: the question is asked, without a number it cannot give.
+; Runs the survey step in $YaguraDir. When the step does not answer, the counts
+; are unknown: the question is asked, without a number it cannot give, only if
+; the folder holds an image the step would count. A folder without one has
+; nothing to close, so a fresh install is not asked.
 ; Out: $YaguraGui, $YaguraWindows.
 Function ${un}YaguraSurvey
   StrCpy $YaguraStepName "survey"
   StrCpy $YaguraStepArgs ""
   Call ${un}YaguraStep
   ${If} $YaguraCode <> 0
-    StrCpy $YaguraGui 1
+    StrCpy $YaguraGui 0
     StrCpy $YaguraWindows 0
+    ${If} ${FileExists} "$YaguraDir\${YAGURA_GUI_EXE}"
+    ${OrIf} ${FileExists} "$YaguraDir\${YAGURA_HOLDER_EXE}"
+      StrCpy $YaguraGui 1
+    ${EndIf}
   ${EndIf}
 FunctionEnd
 

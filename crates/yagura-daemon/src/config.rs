@@ -1003,6 +1003,29 @@ pub enum LockError {
     },
 }
 
+/// Opens (creating when missing) the lock file `path`; the one way the daemon,
+/// an installer and a test open it.
+///
+/// On Windows the file is shared for reading and writing but not for delete,
+/// so while any handle is open it can be neither removed nor renamed: a lock
+/// holder is never replaced by a second lock on a new file.
+///
+/// # Errors
+///
+/// The operating system's error when the file cannot be opened or created.
+pub fn open_report_lock(path: &Path) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.create(true).write(true).truncate(false);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_SHARE_READ: u32 = 0x0000_0001;
+        const FILE_SHARE_WRITE: u32 = 0x0000_0002;
+        options.share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE);
+    }
+    options.open(path)
+}
+
 /// Blocking: runs `f` while holding the exclusive lock on the file `path`
 /// (see [`report_lock_path`]), creating the file when it is missing (its
 /// folder must exist).
@@ -1020,15 +1043,10 @@ pub fn with_report_lock<R>(
     mode: LockMode,
     f: impl FnOnce() -> R,
 ) -> Result<R, LockError> {
-    let file = std::fs::OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(false)
-        .open(path)
-        .map_err(|source| LockError::Open {
-            path: path.to_path_buf(),
-            source,
-        })?;
+    let file = open_report_lock(path).map_err(|source| LockError::Open {
+        path: path.to_path_buf(),
+        source,
+    })?;
     match mode {
         LockMode::Exclusive => file.lock().map_err(|source| LockError::Lock {
             path: path.to_path_buf(),
@@ -1076,6 +1094,9 @@ pub struct ReportKeeper {
     placed: AtomicBool,
     attempts: AtomicU64,
     turn: Arc<Semaphore>,
+    /// The last reason that was logged as a warning; the same reason again is
+    /// only debug. Attempts run one at a time, so the mutex is for `Sync` only.
+    last_warned: std::sync::Mutex<Option<String>>,
 }
 
 impl ReportKeeper {
@@ -1096,7 +1117,22 @@ impl ReportKeeper {
             placed: AtomicBool::new(false),
             attempts: AtomicU64::new(0),
             turn: Arc::new(Semaphore::new(1)),
+            last_warned: std::sync::Mutex::new(None),
         })
+    }
+
+    /// Logs a failed attempt: a warning when its reason differs from the last
+    /// one warned about, debug when it repeats, so a cause that persists does
+    /// not log once per event.
+    fn report_failure(&self, what: &'static str, reason: &dyn std::fmt::Display) {
+        let key = format!("{what}: {reason}");
+        let mut last = crate::pty::lock_recover(&self.last_warned);
+        if last.as_deref() == Some(key.as_str()) {
+            tracing::debug!(%reason, "{what}");
+        } else {
+            tracing::warn!(%reason, "{what}");
+            *last = Some(key);
+        }
     }
 
     fn view(&self) -> ReportView {
@@ -1151,9 +1187,9 @@ impl ReportKeeper {
             match made {
                 Ok(()) => self.folder_ok.store(true, Ordering::SeqCst),
                 Err(reason) => {
-                    tracing::warn!(
-                        %reason,
-                        "the report folder cannot be made; windows open with PATH unchanged"
+                    self.report_failure(
+                        "the report folder cannot be made; windows open with PATH unchanged",
+                        &reason,
                     );
                     return;
                 }
@@ -1167,19 +1203,21 @@ impl ReportKeeper {
                 self.placed.store(true, Ordering::SeqCst);
                 tracing::info!("report dir: {}", self.dir.display());
             }
-            Ok(Err(error)) => tracing::warn!(
-                %error,
+            Ok(Err(error)) => self.report_failure(
                 "the daemon's copy cannot be placed in the report folder; CLI hooks cannot reach \
-                 the daemon by name until it is"
+                 the daemon by name until it is",
+                &error,
             ),
             // An installer holds the lock; the next event tries again.
             Err(LockError::Busy { .. }) => {
                 tracing::debug!("the report folder's lock is held; the copy is placed later");
             }
-            Err(error) => tracing::warn!(
-                %error,
-                "the daemon's copy is not placed: its lock cannot be taken"
-            ),
+            Err(error) => {
+                self.report_failure(
+                    "the daemon's copy is not placed: its lock cannot be taken",
+                    &error,
+                );
+            }
         }
     }
 }
@@ -1383,7 +1421,12 @@ mod tests {
 
     use yagura_os::program::ProgramLookup;
 
-    use super::{DaemonConfig, StartupParts, resolve_status_token_override};
+    use yagura_test_support::paths::TempDir;
+
+    use super::{
+        DaemonConfig, LockError, LockMode, StartupParts, resolve_status_token_override,
+        with_report_lock,
+    };
     use crate::child_env::ChildBaseEnv;
     use crate::control::ApprovalPolicy;
 
@@ -1496,5 +1539,38 @@ mod tests {
             config.detection_name,
             DaemonConfig::default().detection_name
         );
+    }
+
+    // The lock file is held for the whole closure by a handle that lets others open it for
+    // reading and writing (the daemon, an installer and a test all open it that way) but
+    // not delete or move it, so a lock holder is never replaced by a second lock.
+    #[test]
+    fn the_report_lock_is_held_for_the_whole_closure_and_its_file_cannot_be_moved_meanwhile() {
+        let dir = TempDir::new("yagura", "report-lock-held");
+        let lock_path = dir.path().join("bin.lock");
+
+        let (busy, moved) = with_report_lock(&lock_path, LockMode::Exclusive, || {
+            let busy = with_report_lock(&lock_path, LockMode::TryExclusive, || ());
+            #[cfg(windows)]
+            let moved = Some(std::fs::rename(&lock_path, dir.path().join("moved.lock")));
+            #[cfg(not(windows))]
+            let moved: Option<std::io::Result<()>> = None;
+            (busy, moved)
+        })
+        .unwrap();
+
+        assert!(
+            matches!(busy, Err(LockError::Busy { .. })),
+            "a second open of the lock file must be let in and then be refused the lock while \
+            the closure runs, got {busy:?}"
+        );
+        if let Some(moved) = moved {
+            let error = moved.expect_err("the lock file must not be movable while it is locked");
+            assert_eq!(
+                error.raw_os_error(),
+                Some(32),
+                "moving a locked file is a sharing violation, got {error:?}"
+            );
+        }
     }
 }

@@ -2647,22 +2647,34 @@ async fn records_of_dead_holders_without_rows_are_removed_and_are_no_candidates(
     // On Unix its record is made a FIFO, which the next start must refuse instead of
     // waiting on.
     let not_a_file = first.open_profile_window(&sandbox, "script").await;
+    // On Unix, two more `lost` rows whose records the next start must leave in place: one
+    // whose endpoint lock this test holds, one whose record names another endpoint. They come
+    // before `marked`, so the start has handled them once `marked` is cleared.
+    #[cfg(unix)]
+    let held = first.open_profile_window(&sandbox, "script").await;
+    #[cfg(unix)]
+    let foreign = first.open_profile_window(&sandbox, "script").await;
     // Its row stays, as a `lost` one an earlier start offered.
     let marked = first.open_profile_window(&sandbox, "script").await;
     let mut names = Vec::new();
     for window_id in [&with_starts, &without_starts, &not_a_file, &marked] {
         names.push(listed(&mut first, &sandbox, window_id).await.name);
     }
-    let records = [
-        record_of(&sandbox, &with_starts),
-        record_of(&sandbox, &without_starts),
-        record_of(&sandbox, &not_a_file),
-        record_of(&sandbox, &marked),
-    ];
-    let _endpoints = KilledEndpoints::new(
-        &sandbox,
-        &[&with_starts, &without_starts, &not_a_file, &marked],
-    );
+    #[cfg(unix)]
+    let kept: [&str; 2] = [&held, &foreign];
+    #[cfg(not(unix))]
+    let kept: [&str; 0] = [];
+    let ids: Vec<&str> = [
+        with_starts.as_str(),
+        without_starts.as_str(),
+        not_a_file.as_str(),
+        marked.as_str(),
+    ]
+    .into_iter()
+    .chain(kept)
+    .collect();
+    let records: Vec<HolderRecord> = ids.iter().map(|id| record_of(&sandbox, id)).collect();
+    let _endpoints = KilledEndpoints::new(&sandbox, &ids);
     first.kill_keeping_windows();
     for record in &records {
         let child = handle_of(record.child_pid.unwrap(), record.child_start.as_deref());
@@ -2716,6 +2728,33 @@ async fn records_of_dead_holders_without_rows_are_removed_and_are_no_candidates(
         encode_holder_record(&running),
     )
     .unwrap();
+    // Both name a holder that runs (this test's process), so only the endpoint lock and the
+    // record's own endpoint stand between them and being cleared.
+    #[cfg(unix)]
+    let held_lock = {
+        let held_record = HolderRecord {
+            holder_pid: std::process::id(),
+            holder_start: None,
+            ..records[4].clone()
+        };
+        std::fs::write(
+            holder_record_path(&sandbox.holders_dir(), &held).unwrap(),
+            encode_holder_record(&held_record),
+        )
+        .unwrap();
+        let foreign_record = HolderRecord {
+            holder_pid: std::process::id(),
+            holder_start: None,
+            endpoint: format!("{}-elsewhere", records[5].endpoint),
+            ..records[5].clone()
+        };
+        std::fs::write(
+            holder_record_path(&sandbox.holders_dir(), &foreign).unwrap(),
+            encode_holder_record(&foreign_record),
+        )
+        .unwrap();
+        yagura_os::platform_unix::lock_endpoint(Path::new(&records[4].endpoint)).unwrap()
+    };
     #[cfg(unix)]
     {
         let record_path = holder_record_path(&sandbox.holders_dir(), &not_a_file).unwrap();
@@ -2735,6 +2774,13 @@ async fn records_of_dead_holders_without_rows_are_removed_and_are_no_candidates(
             [&marked],
         )
         .unwrap();
+        for window_id in kept {
+            conn.execute(
+                "UPDATE windows SET state = 'lost', offered = 1 WHERE window_id = ?1",
+                [window_id],
+            )
+            .unwrap();
+        }
     }
 
     let mut next = sandbox.start().await;
@@ -2788,6 +2834,27 @@ async fn records_of_dead_holders_without_rows_are_removed_and_are_no_candidates(
             "clearing a lost window's record must signal nothing of its child; it ended with {status:?}, signal {:?}",
             std::os::unix::process::ExitStatusExt::signal(&status)
         );
+    }
+    // The start clears the records of its `lost` rows in the order they opened, so those two
+    // were handled before `marked` was cleared: a held lock and a record naming another
+    // endpoint leave everything in place.
+    #[cfg(unix)]
+    {
+        for (window_id, what) in [
+            (&held, "whose endpoint lock is held"),
+            (&foreign, "naming another endpoint"),
+        ] {
+            let record_path = holder_record_path(&sandbox.holders_dir(), window_id).unwrap();
+            assert!(
+                record_path.exists(),
+                "the record of a lost window {what} must be left in place"
+            );
+        }
+        assert!(
+            yagura_os::platform_unix::endpoint_lock_path(Path::new(&records[4].endpoint)).exists(),
+            "the lock file of a held endpoint must be left in place"
+        );
+        drop(held_lock);
     }
     drop(next);
 
