@@ -299,12 +299,8 @@ fn a_quoted_name_ending_in_an_at_sign_does_not_swallow_the_mention_after_it() {
 
 fn limits_for_repetition() -> ChatLimits {
     ChatLimits {
-        repetition_count: 4,
-        repetition_window: 12,
-        repetition_distance: 6,
         turn_message_max: 1_000,
-        silence_timeout_secs: 300,
-        history_max: 5_000,
+        ..ChatLimits::default()
     }
 }
 
@@ -312,7 +308,7 @@ fn limits_for_turn_budget() -> ChatLimits {
     ChatLimits {
         repetition_count: 1_000,
         repetition_window: 1_000,
-        repetition_distance: 0,
+        repetition_similarity_percent: 100,
         turn_message_max: 30,
         silence_timeout_secs: 300,
         history_max: 5_000,
@@ -359,7 +355,7 @@ fn repetition_does_not_halt_one_short_of_the_configured_count() {
 }
 
 #[test]
-fn repetition_counts_a_lightly_reworded_repeat_within_the_configured_distance() {
+fn repetition_counts_a_lightly_reworded_repeat_within_the_configured_similarity() {
     let mut history: Vec<HistoryEntry> = (0..3)
         .map(|_| repetition_entry("the deployment failed again on staging", &["w-b"]))
         .collect();
@@ -375,37 +371,89 @@ fn repetition_counts_a_lightly_reworded_repeat_within_the_configured_distance() 
     );
 }
 
+/// `(earlier posts, the post judged, why)`: each earlier post is repeated as
+/// many times as listed; the judged post follows them from the same speaker to
+/// the same target.
+type RepetitionCase<'a> = (&'a [&'a str], &'a str, &'a str);
+
+fn repetition_outcome(earlier: &[&str], judged: &str) -> Option<HaltReason> {
+    let mut history: Vec<HistoryEntry> = earlier
+        .iter()
+        .map(|body| repetition_entry(body, &["w-b"]))
+        .collect();
+    history.push(repetition_entry(judged, &["w-b"]));
+    evaluate_limits(&history, &limits_for_repetition())
+}
+
 #[test]
 fn repetition_does_not_count_a_clearly_different_message() {
-    let mut history: Vec<HistoryEntry> = (0..3)
-        .map(|_| repetition_entry("the deployment failed again on staging", &["w-b"]))
-        .collect();
-    history.push(repetition_entry(
-        "coffee machine needs a new filter today",
-        &["w-b"],
-    ));
+    let cases: &[RepetitionCase] = &[
+        (
+            &["the deployment failed again on staging"; 3],
+            "coffee machine needs a new filter today",
+            "unrelated English content",
+        ),
+        (
+            &[
+                "ステージングでデプロイが失敗しました",
+                "テストを追加して、レビューをお願いします",
+                "設計の第二版を読みました。指摘は三件です",
+            ],
+            "計画を直したので確認してください",
+            "four different Japanese posts are different content",
+        ),
+        (
+            &["👍", "🎉", "✅"],
+            "🙏",
+            "four different emoji-only posts are different content",
+        ),
+        (
+            &[
+                "unrelated filler message 1",
+                "unrelated filler message 2",
+                "unrelated filler message 3",
+            ],
+            "unrelated filler message 4",
+            "short boilerplate that differs only by a number is not a repeat",
+        ),
+    ];
 
-    assert_eq!(
-        evaluate_limits(&history, &limits_for_repetition()),
-        None,
-        "unrelated content must not be counted toward the same position"
+    let wrong: Vec<String> = cases
+        .iter()
+        .filter(|(earlier, judged, _)| repetition_outcome(earlier, judged).is_some())
+        .map(|(earlier, judged, why)| format!("{why}: {judged:?} after {earlier:?}"))
+        .collect();
+    assert!(
+        wrong.is_empty(),
+        "these posts must not be counted toward the same position: {wrong:#?}"
     );
 }
 
 #[test]
-fn repetition_counts_a_repeat_with_one_extra_word_at_the_default_distance() {
-    let mut history: Vec<HistoryEntry> = (0..3)
-        .map(|_| repetition_entry("the deployment failed again on staging", &["w-b"]))
-        .collect();
-    history.push(repetition_entry(
-        "build the deployment failed again on staging",
-        &["w-b"],
-    ));
+fn repetition_counts_a_repeat_with_one_extra_word_at_the_default_similarity() {
+    let cases: &[RepetitionCase] = &[
+        (
+            &["the deployment failed again on staging"; 3],
+            "build the deployment failed again on staging",
+            "one added word keeps an English body above the default similarity",
+        ),
+        (
+            &["ステージングでデプロイが失敗しました。ログを確認してください"; 3],
+            "ステージングでデプロイがまた失敗しました。ログを確認してください",
+            "one added word keeps a two-sentence Japanese body above the default similarity",
+        ),
+    ];
 
-    assert_eq!(
-        evaluate_limits(&history, &limits_for_repetition()),
-        Some(HaltReason::Repetition),
-        "one added word keeps the body within the default similarity distance"
+    let wrong: Vec<String> = cases
+        .iter()
+        .filter(|(earlier, judged, _)| {
+            repetition_outcome(earlier, judged) != Some(HaltReason::Repetition)
+        })
+        .map(|(earlier, judged, why)| format!("{why}: {judged:?} after {earlier:?}"))
+        .collect();
+    assert!(
+        wrong.is_empty(),
+        "these posts must count as the same position: {wrong:#?}"
     );
 }
 
@@ -1088,7 +1136,7 @@ fn chat_limits_default_matches_the_documented_values() {
 
     assert_eq!(limits.repetition_count, 4);
     assert_eq!(limits.repetition_window, 12);
-    assert_eq!(limits.repetition_distance, 6);
+    assert_eq!(limits.repetition_similarity_percent, 90);
     assert_eq!(limits.turn_message_max, 30);
     assert_eq!(limits.silence_timeout_secs, 300);
     assert_eq!(limits.history_max, 5_000);
@@ -1109,22 +1157,27 @@ fn validate_rejects_a_one_or_more_field_set_to_zero() {
 }
 
 #[test]
-fn validate_rejects_a_repetition_distance_past_its_upper_bound() {
-    let limits = ChatLimits {
-        repetition_distance: 65,
-        ..ChatLimits::default()
-    };
-    assert!(limits.validate().is_err());
+fn validate_rejects_a_repetition_similarity_outside_its_range() {
+    for value in [0, 101] {
+        let limits = ChatLimits {
+            repetition_similarity_percent: value,
+            ..ChatLimits::default()
+        };
+        assert!(
+            limits.validate().is_err(),
+            "a repetition similarity of {value} percent is outside 1..=100"
+        );
+    }
 }
 
 #[test]
-fn validate_accepts_a_repetition_distance_at_either_end_of_its_range() {
+fn validate_accepts_a_repetition_similarity_at_either_end_of_its_range() {
     let low = ChatLimits {
-        repetition_distance: 0,
+        repetition_similarity_percent: 1,
         ..ChatLimits::default()
     };
     let high = ChatLimits {
-        repetition_distance: 64,
+        repetition_similarity_percent: 100,
         ..ChatLimits::default()
     };
     assert_eq!(low.validate(), Ok(()));
@@ -1157,11 +1210,11 @@ fn validate_accepts_a_silence_timeout_at_either_end_of_its_range() {
 #[test]
 fn validate_error_names_the_field_and_the_range_it_violated() {
     let limits = ChatLimits {
-        repetition_distance: 65,
+        repetition_similarity_percent: 101,
         ..ChatLimits::default()
     };
     let Err(err) = limits.validate() else {
-        panic!("expected an out-of-range repetition_distance to be rejected");
+        panic!("expected an out-of-range repetition similarity to be rejected");
     };
     let ChatLimitsError {
         field,
@@ -1169,10 +1222,10 @@ fn validate_error_names_the_field_and_the_range_it_violated() {
         min,
         max,
     } = err;
-    assert_eq!(field, "repetition_distance");
-    assert_eq!(value, 65);
-    assert_eq!(min, 0);
-    assert_eq!(max, 64);
+    assert_eq!(field, "repetition_similarity_percent");
+    assert_eq!(value, 101);
+    assert_eq!(min, 1);
+    assert_eq!(max, 100);
     assert_eq!(
         err.to_string(),
         format!("{field} must be between {min} and {max}, got {value}")

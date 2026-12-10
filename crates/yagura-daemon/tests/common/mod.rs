@@ -2094,7 +2094,7 @@ pub struct ChatPlaybook<'a> {
     pub auto_approve: &'a [&'a str],
     pub repetition_count: Option<u64>,
     pub repetition_window: Option<u64>,
-    pub repetition_distance: Option<u64>,
+    pub repetition_similarity_percent: Option<u64>,
     pub turn_message_max: Option<u64>,
     pub silence_timeout_secs: Option<u64>,
     pub history_max: Option<u64>,
@@ -2112,7 +2112,7 @@ impl<'a> Default for ChatPlaybook<'a> {
             auto_approve: &["send_chat", "open_window"],
             repetition_count: None,
             repetition_window: None,
-            repetition_distance: None,
+            repetition_similarity_percent: None,
             turn_message_max: None,
             silence_timeout_secs: None,
             history_max: None,
@@ -2151,8 +2151,8 @@ fn chat_playbook_toml(spec: &ChatPlaybook<'_>) -> String {
     if let Some(v) = spec.repetition_window {
         out.push_str(&format!("repetition_window = {v}\n"));
     }
-    if let Some(v) = spec.repetition_distance {
-        out.push_str(&format!("repetition_distance = {v}\n"));
+    if let Some(v) = spec.repetition_similarity_percent {
+        out.push_str(&format!("repetition_similarity_percent = {v}\n"));
     }
     if let Some(v) = spec.turn_message_max {
         out.push_str(&format!("turn_message_max = {v}\n"));

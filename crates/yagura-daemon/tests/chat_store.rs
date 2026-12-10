@@ -103,7 +103,7 @@ fn generous_limits() -> ChatLimits {
     ChatLimits {
         repetition_count: 1000,
         repetition_window: 1000,
-        repetition_distance: 6,
+        repetition_similarity_percent: 90,
         turn_message_max: 1000,
         silence_timeout_secs: 300,
         history_max: 5000,

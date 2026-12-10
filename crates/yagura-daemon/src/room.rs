@@ -7,6 +7,8 @@
 //! can be checked with plain values, independent of a window, a connection
 //! or a clock.
 
+use std::collections::BTreeMap;
+
 use crate::handoff;
 use yagura_protocol::UnknownReason;
 
@@ -237,7 +239,8 @@ pub struct HistoryEntry {
     /// This entry's resolved mention targets (order-independent for
     /// position comparison).
     pub targets: Vec<String>,
-    /// The message text, compared by similarity for the repetition rule.
+    /// The message text, compared by character-pair similarity for the
+    /// repetition rule.
     pub body: String,
 }
 
@@ -251,25 +254,11 @@ pub enum HaltReason {
     TurnBudget,
 }
 
-const FNV_OFFSET_BASIS: u64 = 0xcbf29ce484222325;
-const FNV_PRIME: u64 = 0x100000001b3;
-
-/// FNV-1a over `bytes`, the per-token hash the repetition similarity check is
-/// built on.
-fn fnv1a_64(bytes: &[u8]) -> u64 {
-    let mut hash = FNV_OFFSET_BASIS;
-    for &byte in bytes {
-        hash ^= u64::from(byte);
-        hash = hash.wrapping_mul(FNV_PRIME);
-    }
-    hash
-}
-
 /// Normalizes text for the repetition similarity check: full-width Latin and
-/// punctuation folded to ASCII, ideographic space folded to a plain space,
-/// lowercased, anything but ASCII alphanumerics and spaces dropped, and runs
-/// of whitespace collapsed to one space.
-fn normalize_for_simhash(text: &str) -> String {
+/// punctuation folded to ASCII, ideographic space folded to a plain space, and
+/// lowercased by the Unicode case mapping. No other normalization is applied:
+/// a participant repeating itself repeats the same form.
+fn normalize_for_similarity(text: &str) -> String {
     let mut folded = String::with_capacity(text.len());
     for ch in text.chars() {
         match ch {
@@ -281,44 +270,87 @@ fn normalize_for_simhash(text: &str) -> String {
             other => folded.push(other),
         }
     }
-    let lowered = folded.to_lowercase();
-    let filtered: String = lowered
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric() || *c == ' ')
-        .collect();
-    filtered.split_whitespace().collect::<Vec<_>>().join(" ")
+    folded.to_lowercase()
 }
 
-/// A 64-bit simhash of `text`'s bag of words: each token votes on every bit
-/// of its FNV-1a hash, and a bit is set in the result iff its votes are
-/// positive. Word order does not affect the result, so a reordering of the
-/// same words produces the same hash.
-fn simhash64(text: &str) -> u64 {
-    let normalized = normalize_for_simhash(text);
-    let mut votes = [0i64; 64];
-    for token in normalized.split_whitespace() {
-        let hash = fnv1a_64(token.as_bytes());
-        for (bit, vote) in votes.iter_mut().enumerate() {
-            if hash & (1u64 << bit) == 0 {
-                *vote -= 1;
-            } else {
-                *vote += 1;
+/// A feature of a text unit: a pair of adjacent characters, or a lone
+/// character for a one-character unit.
+type CharPair = (char, Option<char>);
+
+/// The weighted character-pair features of a post body, in a fixed order so
+/// the floating-point sums do not depend on hash iteration order.
+#[derive(Debug, PartialEq)]
+struct SimilarityFeatures(BTreeMap<CharPair, f64>);
+
+impl SimilarityFeatures {
+    /// Splits the normalized body into units (maximal runs of alphanumeric
+    /// characters in any script; when there are none, runs of characters that
+    /// are neither alphanumeric nor whitespace) and gives each unit one vote:
+    /// its pair counts scaled to length 1, summed over the body.
+    fn of(body: &str) -> Self {
+        let normalized = normalize_for_similarity(body);
+        let mut units = split_runs(&normalized, char::is_alphanumeric);
+        if units.is_empty() {
+            units = split_runs(&normalized, |c| !c.is_alphanumeric() && !c.is_whitespace());
+        }
+        let mut features: BTreeMap<CharPair, f64> = BTreeMap::new();
+        for unit in units {
+            let mut counts: BTreeMap<CharPair, f64> = BTreeMap::new();
+            match unit.as_slice() {
+                [only] => *counts.entry((*only, None)).or_insert(0.0) += 1.0,
+                _ => {
+                    for pair in unit.windows(2) {
+                        *counts.entry((pair[0], Some(pair[1]))).or_insert(0.0) += 1.0;
+                    }
+                }
+            }
+            let norm = counts.values().map(|n| n * n).sum::<f64>().sqrt();
+            for (pair, count) in counts {
+                *features.entry(pair).or_insert(0.0) += count / norm;
             }
         }
+        Self(features)
     }
-    let mut result: u64 = 0;
-    for (bit, vote) in votes.iter().enumerate() {
-        if *vote > 0 {
-            result |= 1u64 << bit;
+
+    fn norm(&self) -> f64 {
+        self.0.values().map(|w| w * w).sum::<f64>().sqrt()
+    }
+
+    /// Whether the cosine similarity of `self` and `other` is at least
+    /// `percent` / 100. Identical features are the same without any
+    /// arithmetic, so rounding cannot lower an exact repeat below 100%; two
+    /// empty feature sets are the same, one empty and one not are different.
+    fn is_at_least(&self, other: &Self, percent: u64) -> bool {
+        if self == other {
+            return true;
         }
+        if self.0.is_empty() || other.0.is_empty() {
+            return false;
+        }
+        let dot: f64 = self
+            .0
+            .iter()
+            .filter_map(|(pair, a)| other.0.get(pair).map(|b| a * b))
+            .sum();
+        dot / (self.norm() * other.norm()) >= percent as f64 / 100.0
     }
-    result
 }
 
-/// The Hamming distance between two texts' [`simhash64`] values: 0 for
-/// identical bags of words, growing with how unrelated the texts are.
-fn simhash_distance(a: &str, b: &str) -> u32 {
-    (simhash64(a) ^ simhash64(b)).count_ones()
+/// The maximal runs of characters of `text` for which `in_run` holds.
+fn split_runs(text: &str, in_run: impl Fn(char) -> bool) -> Vec<Vec<char>> {
+    let mut runs = Vec::new();
+    let mut current: Vec<char> = Vec::new();
+    for ch in text.chars() {
+        if in_run(ch) {
+            current.push(ch);
+        } else if !current.is_empty() {
+            runs.push(std::mem::take(&mut current));
+        }
+    }
+    if !current.is_empty() {
+        runs.push(current);
+    }
+    runs
 }
 
 /// Whether `entry` is a [`Speaker::System`] entry -- excluded from every halt
@@ -346,8 +378,8 @@ fn same_position(a: &HistoryEntry, b: &HistoryEntry) -> bool {
 /// Whether the message under judgement (`history`'s last entry) trips the
 /// repetition rule: among the trailing `repetition_window` non-system
 /// entries, at least `repetition_count` of them share its position and have
-/// a body within `repetition_distance` of its body (the entry itself always
-/// counts, at distance 0).
+/// a body at least `repetition_similarity_percent` similar to its body (the
+/// entry itself always counts, at 100%).
 fn check_repetition(history: &[HistoryEntry], limits: &ChatLimits) -> bool {
     let Some(judged) = history.last() else {
         return false;
@@ -357,12 +389,13 @@ fn check_repetition(history: &[HistoryEntry], limits: &ChatLimits) -> bool {
     let window_start = non_system.len() - window_len;
     let window = &non_system[window_start..];
 
+    let judged_features = SimilarityFeatures::of(&judged.body);
     let count = window
         .iter()
         .filter(|entry| {
             same_position(entry, judged)
-                && u64::from(simhash_distance(&entry.body, &judged.body))
-                    <= limits.repetition_distance
+                && SimilarityFeatures::of(&entry.body)
+                    .is_at_least(&judged_features, limits.repetition_similarity_percent)
         })
         .count() as u64;
 
@@ -742,9 +775,9 @@ pub struct ChatLimits {
     /// How many trailing non-system messages the repetition check looks
     /// back over.
     pub repetition_window: u64,
-    /// The maximum simhash distance at which two bodies still count as the
-    /// same repeated message (0-64).
-    pub repetition_distance: u64,
+    /// The minimum similarity, in percent, at which two bodies still count
+    /// as the same repeated message (1-100).
+    pub repetition_similarity_percent: u64,
     /// How many AI messages since the last user message trip the
     /// turn-budget halt.
     pub turn_message_max: u64,
@@ -760,7 +793,7 @@ impl Default for ChatLimits {
         Self {
             repetition_count: 4,
             repetition_window: 12,
-            repetition_distance: 6,
+            repetition_similarity_percent: 90,
             turn_message_max: 30,
             silence_timeout_secs: 300,
             history_max: 5_000,
@@ -823,7 +856,12 @@ impl ChatLimits {
     pub fn validate(&self) -> Result<(), ChatLimitsError> {
         check_field_range("repetition_count", self.repetition_count, 1, u64::MAX)?;
         check_field_range("repetition_window", self.repetition_window, 1, u64::MAX)?;
-        check_field_range("repetition_distance", self.repetition_distance, 0, 64)?;
+        check_field_range(
+            "repetition_similarity_percent",
+            self.repetition_similarity_percent,
+            1,
+            100,
+        )?;
         check_field_range("turn_message_max", self.turn_message_max, 1, u64::MAX)?;
         check_field_range("silence_timeout_secs", self.silence_timeout_secs, 1, 86_400)?;
         check_field_range("history_max", self.history_max, 1, u64::MAX)?;

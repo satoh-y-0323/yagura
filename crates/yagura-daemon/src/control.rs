@@ -286,8 +286,8 @@ pub struct ChatSection {
     pub repetition_count: Option<u64>,
     /// See `[chat] repetition_window`.
     pub repetition_window: Option<u64>,
-    /// See `[chat] repetition_distance`.
-    pub repetition_distance: Option<u64>,
+    /// See `[chat] repetition_similarity_percent`.
+    pub repetition_similarity_percent: Option<u64>,
     /// See `[chat] turn_message_max`.
     pub turn_message_max: Option<u64>,
     /// See `[chat] silence_timeout_secs`.
@@ -298,6 +298,11 @@ pub struct ChatSection {
     /// longer halts on that, so any value is read, warned about and never used.
     #[serde(default)]
     pub monologue_max: Option<RetiredLimit>,
+    /// Deprecated: the largest simhash distance two posts could be apart and
+    /// still count as the same. Posts are now compared by character-pair
+    /// similarity, so any value is read, warned about and never used.
+    #[serde(default)]
+    pub repetition_distance: Option<RetiredLimit>,
     /// See `[chat] intro`. `None` keeps the built-in default text; `Some("")`
     /// disables intro delivery.
     pub intro: Option<String>,
@@ -446,9 +451,9 @@ pub fn chat_limits_from_section(
             repetition_window: section
                 .repetition_window
                 .unwrap_or(defaults.repetition_window),
-            repetition_distance: section
-                .repetition_distance
-                .unwrap_or(defaults.repetition_distance),
+            repetition_similarity_percent: section
+                .repetition_similarity_percent
+                .unwrap_or(defaults.repetition_similarity_percent),
             turn_message_max: section
                 .turn_message_max
                 .unwrap_or(defaults.turn_message_max),
@@ -554,6 +559,13 @@ fn warn_about_retired_keys(policy: &ApprovalPolicy) {
             chat.is_some_and(|c| c.monologue_max.is_some()),
             "the room no longer halts on consecutive posts from one speaker; repetition and \
              turn_message_max still apply",
+        ),
+        (
+            "chat",
+            "repetition_distance",
+            chat.is_some_and(|c| c.repetition_distance.is_some()),
+            "posts are compared by character-pair similarity now; use \
+             repetition_similarity_percent",
         ),
     ];
     for (table, key, present, reason) in retired {

@@ -1215,7 +1215,7 @@ fn apply_chat_section_writes_every_field_when_all_are_specified() {
     let section = ChatSection {
         repetition_count: Some(10),
         repetition_window: Some(20),
-        repetition_distance: Some(8),
+        repetition_similarity_percent: Some(80),
         turn_message_max: Some(15),
         silence_timeout_secs: Some(120),
         history_max: Some(1000),
@@ -1228,7 +1228,7 @@ fn apply_chat_section_writes_every_field_when_all_are_specified() {
 
     assert_eq!(config.chat_limits.repetition_count, 10);
     assert_eq!(config.chat_limits.repetition_window, 20);
-    assert_eq!(config.chat_limits.repetition_distance, 8);
+    assert_eq!(config.chat_limits.repetition_similarity_percent, 80);
     assert_eq!(config.chat_limits.turn_message_max, 15);
     assert_eq!(config.chat_limits.silence_timeout_secs, 120);
     assert_eq!(config.chat_limits.history_max, 1000);
@@ -1257,8 +1257,8 @@ fn apply_chat_section_keeps_the_built_in_defaults_when_no_section_is_given() {
         defaults.repetition_window
     );
     assert_eq!(
-        config.chat_limits.repetition_distance,
-        defaults.repetition_distance
+        config.chat_limits.repetition_similarity_percent,
+        defaults.repetition_similarity_percent
     );
     assert_eq!(
         config.chat_limits.turn_message_max,
@@ -1291,8 +1291,8 @@ fn apply_chat_section_overrides_only_the_specified_field() {
         defaults.repetition_window
     );
     assert_eq!(
-        config.chat_limits.repetition_distance,
-        defaults.repetition_distance
+        config.chat_limits.repetition_similarity_percent,
+        defaults.repetition_similarity_percent
     );
     assert_eq!(
         config.chat_limits.turn_message_max,
@@ -1377,14 +1377,14 @@ fn parse_policy_accepts_a_playbook_without_a_chat_section() {
 #[test]
 fn parse_policy_reads_every_chat_key() {
     let source = "[chat]\nrepetition_count = 6\nrepetition_window = 10\n\
-                  repetition_distance = 4\nturn_message_max = 8\n\
+                  repetition_similarity_percent = 80\nturn_message_max = 8\n\
                   silence_timeout_secs = 60\nhistory_max = 200\nintro = \"\"\n\
                   exclude_detections = [\"generic-shell\"]\n";
     let policy = parse_policy(source).expect("a well-formed [chat] table must parse");
     let chat = policy.chat.expect("[chat] is present");
     assert_eq!(chat.repetition_count, Some(6));
     assert_eq!(chat.repetition_window, Some(10));
-    assert_eq!(chat.repetition_distance, Some(4));
+    assert_eq!(chat.repetition_similarity_percent, Some(80));
     assert_eq!(chat.turn_message_max, Some(8));
     assert_eq!(chat.silence_timeout_secs, Some(60));
     assert_eq!(chat.history_max, Some(200));
@@ -1407,15 +1407,21 @@ fn parse_policy_rejects_an_unknown_key_inside_chat() {
 
 #[test]
 fn parse_policy_rejects_a_chat_value_outside_its_range() {
-    // repetition_distance's range (0..=64, room::ChatLimits::validate) is
-    // enforced through parse_policy rather than re-implemented here: this
-    // test only proves the wiring, not the boundary numbers themselves (those
-    // are room's own tests, see test-room).
-    let result = parse_policy("[chat]\nrepetition_distance = 65\n");
+    // The range of repetition_similarity_percent (1..=100) is enforced through
+    // parse_policy rather than re-implemented here: this test only proves the
+    // wiring, not the boundary numbers themselves (those are room's own tests).
+    // An unknown key also fails with Parse, so the message must be the range
+    // error and not the unknown-field one.
+    let result = parse_policy("[chat]\nrepetition_similarity_percent = 101\n");
+    let Err(PolicyError::Parse(err)) = result else {
+        panic!(
+            "a [chat] value outside room::ChatLimits::validate's range must fail the whole load, got {result:?}"
+        );
+    };
+    let message = err.to_string();
     assert!(
-        matches!(result, Err(PolicyError::Parse { .. })),
-        "a [chat] value outside room::ChatLimits::validate's range must fail the \
-         whole load, got {result:?}"
+        message.contains("repetition_similarity_percent must be between 1 and 100, got 101"),
+        "the failure must be the range error, got {message:?}"
     );
 }
 
@@ -1425,6 +1431,7 @@ fn parse_policy_rejects_a_chat_value_outside_its_range() {
 const RETIRED_KEYS: &[(&str, &str, &[u64])] = &[
     ("limits", "chat_delivery_max", &[0, 32, 257]),
     ("chat", "monologue_max", &[0, 1, 3, 5, 1_000]),
+    ("chat", "repetition_distance", &[6, 65]),
 ];
 
 #[test]
