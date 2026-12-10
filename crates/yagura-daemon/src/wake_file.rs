@@ -174,8 +174,6 @@ pub(crate) fn write_answers(dir: &Path, answers: &[(String, String)]) -> std::io
 /// it is larger than [`ANSWER_FILE_MAX_BYTES`].
 #[must_use]
 pub fn answer_beside(credentials_file: &Path, name: &str) -> Option<Vec<u8>> {
-    use std::io::Read as _;
-
     if !crate::profile_hook_events::is_hook_event_name(name) {
         return None;
     }
@@ -185,14 +183,11 @@ pub fn answer_beside(credentials_file: &Path, name: &str) -> Option<Vec<u8>> {
         Some(credentials_file),
         yagura_os::open_regular_file,
     )?;
-    let path = credentials_file.parent()?.join(answer_file_name(name));
-    let mut bytes = Vec::new();
-    yagura_os::open_regular_file(&path)
-        .ok()?
-        .take(ANSWER_FILE_MAX_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .ok()?;
-    (u64::try_from(bytes.len()).ok()? <= ANSWER_FILE_MAX_BYTES).then_some(bytes)
+    crate::config_file::read_folder_own_file(
+        credentials_file.parent()?,
+        &answer_file_name(name),
+        usize::try_from(ANSWER_FILE_MAX_BYTES).ok()?,
+    )
 }
 
 /// The file in a window's credentials folder that names the guest slot the
@@ -219,8 +214,11 @@ pub(crate) fn write_slot_record(dir: &Path, id: &WakeSlotId) -> std::io::Result<
 /// followed).
 #[must_use]
 pub(crate) fn read_slot_record(dir: &Path) -> Option<WakeSlotId> {
-    let path = dir.join(SLOT_RECORD_FILE_NAME);
-    let bytes = crate::config_file::read_config_file_up_to(&path, SLOT_RECORD_MAX_BYTES).ok()??;
+    let bytes = crate::config_file::read_folder_own_file(
+        dir,
+        SLOT_RECORD_FILE_NAME,
+        SLOT_RECORD_MAX_BYTES,
+    )?;
     serde_json::from_slice(&bytes).ok()
 }
 
@@ -771,5 +769,36 @@ mod tests {
                 "a WSL UNC path is no path on a Unix host: {unc}"
             );
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_slot_record_that_is_a_link_to_another_folders_record_is_not_read() {
+        let tree = yagura_test_support::paths::TempDir::new("yagura-slot-link", "link");
+        let id = WakeSlotId {
+            base: "/home/a/yagura".to_string(),
+            number: 3,
+        };
+        let own = tree.make_dir("own");
+        write_slot_record(&own, &id).unwrap();
+        assert_eq!(
+            read_slot_record(&own),
+            Some(id.clone()),
+            "the folder's own record is read"
+        );
+
+        let elsewhere = tree.make_dir("elsewhere");
+        write_slot_record(&elsewhere, &id).unwrap();
+        let linked = tree.make_dir("linked");
+        std::os::unix::fs::symlink(
+            elsewhere.join(SLOT_RECORD_FILE_NAME),
+            linked.join(SLOT_RECORD_FILE_NAME),
+        )
+        .unwrap();
+        assert_eq!(
+            read_slot_record(&linked),
+            None,
+            "a link to another folder's well-formed record names no slot of this folder"
+        );
     }
 }

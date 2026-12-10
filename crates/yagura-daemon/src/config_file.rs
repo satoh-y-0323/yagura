@@ -57,3 +57,19 @@ pub(crate) fn read_config_file_up_to(
     }
     Ok(Some(bytes))
 }
+
+/// The bytes of the file `name` that lies in the credentials folder `dir`
+/// itself, read up to `max_bytes`; `None` when it is absent, a link (a link
+/// could name another folder's file, so it is not followed), not a plain
+/// file, or larger than `max_bytes`.
+pub(crate) fn read_folder_own_file(dir: &Path, name: &str, max_bytes: usize) -> Option<Vec<u8>> {
+    let path = dir.join(name);
+    if std::fs::symlink_metadata(&path)
+        .ok()?
+        .file_type()
+        .is_symlink()
+    {
+        return None;
+    }
+    read_config_file_up_to(&path, max_bytes).ok()?
+}
