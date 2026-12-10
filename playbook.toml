@@ -54,10 +54,9 @@ require_approval = true
 # repetition_window = 12        # History window (most recent non-system
 #                                # entries) compared for repetition (1 or
 #                                # more).
-# repetition_distance = 6       # Maximum simhash Hamming distance still
-#                                # counted as the same state (0..=64).
-# monologue_max = 3             # Consecutive posts from the same window
-#                                # before the room halts (1 or more).
+# repetition_similarity_percent = 90  # Minimum similarity (percent) of two
+#                                # posts' text still counted as the same
+#                                # state (1..=100).
 # turn_message_max = 30         # AI posts allowed since the last user post
 #                                # before the room halts (1 or more).
 # silence_timeout_secs = 300    # Seconds of no reply before the room is
