@@ -2287,3 +2287,56 @@ fn open_regular_file_opens_only_regular_files_and_refuses_special_ones_without_b
     );
     drop(master);
 }
+
+/// Like `open_regular_file_bounded`, for the no-follow open.
+fn open_regular_file_no_follow_bounded(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    let (tx, rx) = mpsc::channel();
+    let owned = path.to_path_buf();
+    std::thread::spawn(move || {
+        let _ = tx.send(yagura_os::open_regular_file_no_follow(&owned));
+    });
+    rx.recv_timeout(HANG_GUARD).unwrap_or_else(|_| {
+        panic!("open_regular_file_no_follow blocked on {path:?} for {HANG_GUARD:?}")
+    })
+}
+
+#[test]
+fn open_regular_file_no_follow_opens_a_regular_file_and_refuses_a_link_and_a_fifo_without_blocking()
+{
+    let dir = secure_dir();
+
+    let file = dir.path().join("regular");
+    std::fs::write(&file, b"hello").expect("write the regular file");
+    let mut opened = open_regular_file_no_follow_bounded(&file).expect("a regular file must open");
+    let mut text = String::new();
+    opened
+        .read_to_string(&mut text)
+        .expect("read the opened file");
+    assert_eq!(text, "hello");
+
+    let missing = dir.path().join("missing");
+    let missing_err =
+        open_regular_file_no_follow_bounded(&missing).expect_err("a missing path must fail");
+    assert_eq!(missing_err.kind(), std::io::ErrorKind::NotFound);
+
+    let link = dir.path().join("link");
+    std::os::unix::fs::symlink(&file, &link).expect("symlink to the regular file");
+    assert!(
+        open_regular_file_no_follow_bounded(&link).is_err(),
+        "a symlink to a regular file must be refused, not followed"
+    );
+
+    assert!(
+        open_regular_file_no_follow_bounded(dir.path()).is_err(),
+        "a directory must be refused"
+    );
+
+    let fifo = dir.path().join("fifo");
+    let fifo_c = std::ffi::CString::new(fifo.to_str().expect("utf8 path")).expect("no NUL");
+    // SAFETY: `fifo_c` is a NUL-terminated path that outlives the call.
+    assert_eq!(unsafe { libc::mkfifo(fifo_c.as_ptr(), 0o600) }, 0);
+    assert!(
+        open_regular_file_no_follow_bounded(&fifo).is_err(),
+        "a FIFO must be refused, not waited on"
+    );
+}

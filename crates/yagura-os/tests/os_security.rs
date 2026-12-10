@@ -425,3 +425,58 @@ async fn open_regular_file_opens_only_regular_files_and_refuses_a_named_pipe_wit
         .expect("open_regular_file must not block on a named pipe");
     assert!(refused, "a named pipe must be refused");
 }
+
+// ---------------------------------------------------------------------
+// open_regular_file_no_follow
+// ---------------------------------------------------------------------
+
+#[tokio::test]
+async fn open_regular_file_no_follow_opens_a_regular_file_and_refuses_a_link_and_a_named_pipe() {
+    let dir = TempDir::new("os-security", "open-no-follow");
+    let file = dir.write_file("regular.txt", "hello");
+    let mut opened =
+        yagura_os::open_regular_file_no_follow(&file).expect("a regular file must open");
+    let mut text = String::new();
+    std::io::Read::read_to_string(&mut opened, &mut text).expect("read the opened file");
+    assert_eq!(text, "hello");
+
+    let missing = dir.path().join("missing.txt");
+    let missing_err =
+        yagura_os::open_regular_file_no_follow(&missing).expect_err("a missing path must fail");
+    assert_eq!(missing_err.kind(), std::io::ErrorKind::NotFound);
+
+    assert!(
+        yagura_os::open_regular_file_no_follow(dir.path()).is_err(),
+        "a directory must be refused"
+    );
+
+    // Creating a symlink needs a privilege (os error 1314 without it); the
+    // link row is measured only when it can be made, and says so otherwise.
+    let link = dir.path().join("link.txt");
+    match std::os::windows::fs::symlink_file(&file, &link) {
+        Ok(()) => assert!(
+            yagura_os::open_regular_file_no_follow(&link).is_err(),
+            "a symlink to a regular file must be refused, not followed"
+        ),
+        Err(error) => println!("NOT MEASURED: the symlink row (cannot create a symlink: {error})"),
+    }
+
+    let ipc = WindowsIpc;
+    let security = ipc
+        .endpoint_security()
+        .expect("endpoint_security should succeed");
+    let name = unique_endpoint_name(PIPE_PREFIX, "open-no-follow-pipe");
+    let _listener = ipc
+        .bind(&name, security)
+        .await
+        .expect("bind a pipe server that stays alive for the call");
+    let pipe_path = std::path::PathBuf::from(&name);
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(yagura_os::open_regular_file_no_follow(&pipe_path).is_err());
+    });
+    let refused = rx
+        .recv_timeout(yagura_test_support::HANG_GUARD)
+        .expect("open_regular_file_no_follow must not block on a named pipe");
+    assert!(refused, "a named pipe must be refused");
+}
