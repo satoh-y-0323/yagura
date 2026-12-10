@@ -195,6 +195,44 @@ pub fn answer_beside(credentials_file: &Path, name: &str) -> Option<Vec<u8>> {
     (u64::try_from(bytes.len()).ok()? <= ANSWER_FILE_MAX_BYTES).then_some(bytes)
 }
 
+/// The file in a window's credentials folder that names the guest slot the
+/// window holds, so a later daemon can hold it again before it accepts a
+/// connection. Not an answer: no hook reads it.
+const SLOT_RECORD_FILE_NAME: &str = "wake-slot.json";
+
+/// The largest slot record read: a base's name and a number.
+const SLOT_RECORD_MAX_BYTES: u64 = 4 * 1024;
+
+/// Blocking: records in the credentials folder `dir` that its window holds
+/// the slot `id`.
+///
+/// # Errors
+///
+/// The write failing.
+pub(crate) fn write_slot_record(dir: &Path, id: &WakeSlotId) -> std::io::Result<()> {
+    let body = serde_json::to_string(id).map_err(std::io::Error::other)?;
+    std::fs::write(dir.join(SLOT_RECORD_FILE_NAME), body)
+}
+
+/// Blocking: the slot the credentials folder `dir` records; `None` when it
+/// records none, or the file is no plain file of that shape (a link is not
+/// followed).
+#[must_use]
+pub(crate) fn read_slot_record(dir: &Path) -> Option<WakeSlotId> {
+    use std::io::Read as _;
+
+    let mut bytes = Vec::new();
+    yagura_os::open_regular_file(&dir.join(SLOT_RECORD_FILE_NAME))
+        .ok()?
+        .take(SLOT_RECORD_MAX_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if u64::try_from(bytes.len()).ok()? > SLOT_RECORD_MAX_BYTES {
+        return None;
+    }
+    serde_json::from_slice(&bytes).ok()
+}
+
 /// The slots this daemon's windows hold, per guest base: a number with its
 /// count of holders.
 #[derive(Debug, Clone, Default)]

@@ -2456,7 +2456,7 @@ async fn the_start_keeps_what_belongs_to_windows_that_stay_and_clears_the_rest()
 
     let mut first = sandbox.start().await;
     let mut opened = Vec::new();
-    for _ in 0..3 {
+    for _ in 0..4 {
         let before = folders();
         let window_id = first.open_profile_window(&sandbox, "launch").await;
         let added: Vec<PathBuf> = folders().difference(&before).cloned().collect();
@@ -2473,11 +2473,23 @@ async fn the_start_keeps_what_belongs_to_windows_that_stay_and_clears_the_rest()
         (taken, taken_folder),
         (mute, mute_folder),
         (lost, lost_folder),
-    ] = <[(String, PathBuf); 3]>::try_from(opened).unwrap();
+        (unread, unread_folder),
+    ] = <[(String, PathBuf); 4]>::try_from(opened).unwrap();
     let mute_record = record_of(&sandbox, &mute);
     let lost_record = record_of(&sandbox, &lost);
+    let unread_record = record_of(&sandbox, &unread);
     let _endpoints = KilledEndpoints::new(&sandbox, &[&lost]);
     first.kill_keeping_windows();
+    // A window whose holder runs but that has neither a row nor a record the daemon can
+    // read: the folder still belongs to a window that is there.
+    {
+        let conn = rusqlite::Connection::open(store_db(&sandbox)).unwrap();
+        conn.execute("DELETE FROM windows WHERE window_id = ?1", [&unread])
+            .unwrap();
+    }
+    let unread_path = holder_record_path(&sandbox.holders_dir(), &unread).unwrap();
+    let _restore = RestoreFile::new(unread_path.clone());
+    std::fs::write(&unread_path, b"{ not a record").unwrap();
     let mut mute_fake = replace_holder(
         &sandbox,
         &mute_record,
@@ -2549,6 +2561,15 @@ async fn the_start_keeps_what_belongs_to_windows_that_stay_and_clears_the_rest()
     }
 
     let _next = sandbox.start().await;
+    assert_ne!(
+        handle_of(
+            unread_record.holder_pid,
+            unread_record.holder_start.as_deref()
+        )
+        .liveness(),
+        Liveness::Dead,
+        "the holder of the window whose record cannot be read keeps running"
+    );
     settle!(sandbox, "the start's sweep did not keep what stays", {
         let mut problems = Vec::new();
         for (folder, kept, what) in [
@@ -2557,6 +2578,11 @@ async fn the_start_keeps_what_belongs_to_windows_that_stay_and_clears_the_rest()
                 &mute_folder,
                 true,
                 "the window that does not let the daemon in",
+            ),
+            (
+                &unread_folder,
+                true,
+                "the window whose holder runs but whose row and record cannot be read",
             ),
             (&lost_folder, false, "the lost window"),
             (&stray_folder, false, "no window"),
@@ -4794,6 +4820,7 @@ async fn a_window_whose_row_predates_the_wake_record_holds_no_wake_slot() {
     until_rows_settled(&sandbox, &[&older]).await;
     first.kill_keeping_windows();
     store_before_migration(&sandbox, WAKE_RECORD_MIGRATION);
+    remove_slot_record(&sandbox, &older);
 
     let mut next = start_with_token(&sandbox).await;
     listed(&mut next, &sandbox, &older).await;
@@ -4802,6 +4829,139 @@ async fn a_window_whose_row_predates_the_wake_record_holds_no_wake_slot() {
         sandbox_wake_paths(&sandbox, &later),
         wake_slot(&sandbox, &base, 0),
         "an older row holds no wake record and so no slot; daemon log:\n{}",
+        sandbox.daemon_log()
+    );
+}
+
+/// The file in a window's credentials folder that records its wake slot.
+#[cfg(windows)]
+const SLOT_RECORD: &str = "wake-slot.json";
+
+/// Removes the slot record of the window `window_id` from its credentials folder, as a
+/// window an earlier version opened has none; there is nothing to remove before a daemon
+/// writes one.
+#[cfg(windows)]
+fn remove_slot_record(sandbox: &Sandbox, window_id: &str) {
+    let folder = crate::hooks_injection::credentials_folder_of(sandbox.tree.path(), window_id)
+        .expect("a launch window has its credentials folder");
+    match std::fs::remove_file(folder.join(SLOT_RECORD)) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => panic!("the slot record of {window_id} could not be removed: {error}"),
+    }
+}
+
+/// Puts the bytes a file held back into it as the test ends, so that what the test spoiled
+/// does not keep the window it belongs to from being ended by its record.
+struct RestoreFile {
+    path: PathBuf,
+    bytes: Vec<u8>,
+}
+
+impl RestoreFile {
+    fn new(path: PathBuf) -> Self {
+        let bytes = std::fs::read(&path).expect("read the file before it is spoiled");
+        Self { path, bytes }
+    }
+}
+
+impl Drop for RestoreFile {
+    fn drop(&mut self) {
+        let _ = std::fs::write(&self.path, &self.bytes);
+    }
+}
+
+/// A guest window whose holder's record cannot be read is kept as it is, and so is the slot
+/// its open took: a window opened after the restart does not take that slot.
+#[cfg(windows)]
+#[tokio::test]
+#[ignore = "needs a WSL distribution; run with --include-ignored on a Windows host with one"]
+async fn a_guest_window_left_unread_keeps_its_wake_slot_across_a_restart() {
+    const WAKE: &str = "wake-left";
+    let base = crate::hooks_injection::WslBase::new("recover-wake-left");
+    let sandbox = Sandbox::new("recover-wake-left");
+    write_wake_profile(&sandbox, WAKE, &base);
+
+    let mut first = start_with_token(&sandbox).await;
+    let left = first.open_profile_window(&sandbox, WAKE).await;
+    assert_eq!(
+        sandbox_wake_paths(&sandbox, &left),
+        wake_slot(&sandbox, &base, 0)
+    );
+    until_rows_settled(&sandbox, &[&left]).await;
+    first.kill_keeping_windows();
+    let path = holder_record_path(&sandbox.holders_dir(), &left).unwrap();
+    let _restore = RestoreFile::new(path.clone());
+    std::fs::write(&path, b"{ not a record").unwrap();
+
+    let mut next = start_with_token(&sandbox).await;
+    let later = next.open_profile_window(&sandbox, WAKE).await;
+    assert_eq!(
+        sandbox_wake_paths(&sandbox, &later),
+        wake_slot(&sandbox, &base, 1),
+        "the window left unread still holds slot 0; daemon log:\n{}",
+        sandbox.daemon_log()
+    );
+}
+
+/// A guest window with no row, taken back from its holder's launch record, holds its slot
+/// from the start of its take-back: a window opened while the holder has not yet welcomed
+/// the daemon does not take that slot.
+#[cfg(windows)]
+#[tokio::test]
+#[ignore = "needs a WSL distribution; run with --include-ignored on a Windows host with one"]
+async fn a_rowless_guest_window_holds_its_wake_slot_before_its_holder_welcomes_the_daemon() {
+    const WAKE: &str = "wake-rowless";
+    let base = crate::hooks_injection::WslBase::new("recover-wake-rowless");
+    let sandbox = Sandbox::new("recover-wake-rowless");
+    write_wake_profile(&sandbox, WAKE, &base);
+
+    let mut first = start_with_token(&sandbox).await;
+    let a = first.open_profile_window(&sandbox, WAKE).await;
+    until_rows_settled(&sandbox, &[&a]).await;
+    let a_paths = sandbox_wake_paths(&sandbox, &a).expect("the window was handed its wake paths");
+    assert_eq!(Some(a_paths.clone()), wake_slot(&sandbox, &base, 0));
+    let a_record = record_of(&sandbox, &a);
+    first.kill_keeping_windows();
+    {
+        let db = rusqlite::Connection::open(store_db(&sandbox)).unwrap();
+        db.execute("DELETE FROM windows WHERE window_id = ?1", [&a])
+            .unwrap();
+    }
+    // The stand-in holds the Welcome back, so the window is taken back from this record
+    // alone and nothing else tells the daemon its slot.
+    let slot_base = a_paths[0]
+        .strip_suffix("/host-wake/0/yagura_wake")
+        .expect("a wake path ends in its slot's folder")
+        .to_owned();
+    let launch = serde_json::json!({
+        "window_id": a, "token": TOKEN,
+        "window": { "name": a, "cwd": ".", "command": ["idle"], "credentials": "launch",
+            "hooks": "injection",
+            "facts": { "wake": { "write": "x", "cli": a_paths[0],
+                "slot": { "base": slot_base, "number": 0 } } } },
+    })
+    .to_string();
+    let fakes = sandbox.tree.make_dir("fake");
+    let launch_file = fakes.join("a.record");
+    std::fs::write(&launch_file, launch).unwrap();
+    let fake = replace_holder_with(
+        &sandbox,
+        &a_record,
+        &["gate", utf8(&launch_file)],
+        fakes.join("a.log"),
+    )
+    .await;
+
+    let mut next = start_with_token(&sandbox).await;
+    listed(&mut next, &sandbox, &a).await;
+    fake.wait_logged("the next daemon's Hello", hello_logged)
+        .await;
+    let b = next.open_profile_window(&sandbox, WAKE).await;
+    assert_eq!(
+        sandbox_wake_paths(&sandbox, &b),
+        wake_slot(&sandbox, &base, 1),
+        "the window before its holder's Welcome holds slot 0; daemon log:\n{}",
         sandbox.daemon_log()
     );
 }

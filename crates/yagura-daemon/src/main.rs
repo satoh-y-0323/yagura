@@ -659,8 +659,9 @@ async fn async_main(
     // The endpoint is held and the windows that remain are known, so what is
     // left in there for any other window belongs to no window that may run.
     if let Some(dir) = config.mcp_config_dir.clone() {
+        let registry = Arc::clone(&registry);
         let _ = tokio::task::spawn_blocking(move || {
-            yagura_daemon::window::remove_stale_credentials(&dir, &remaining);
+            registry.remove_stale_credentials(&dir, &remaining);
         })
         .await;
     }

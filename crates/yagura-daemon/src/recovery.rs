@@ -26,7 +26,9 @@ use rusqlite::types::Value;
 use rusqlite::{Connection, TransactionBehavior, params};
 use tokio::sync::watch;
 use yagura_os::{Liveness, ProcessHandle, ProcessStart};
-use yagura_protocol::holder::{HolderRecord, holder_record_path, read_holder_record};
+use yagura_protocol::holder::{
+    HolderRecord, holder_record_path, is_plain_window_id, read_holder_record,
+};
 
 use crate::parcel_store::KeptReports;
 use crate::sql::FixedSql;
@@ -378,8 +380,9 @@ pub(crate) struct Survivor {
     /// The holder's process; `None` when the OS would not tell whether it
     /// runs, which is not taken for gone.
     pub(crate) holder: Option<ProcessHandle>,
-    /// The window's credentials folder, which the window taken back owns.
-    pub(crate) credentials: Option<PathBuf>,
+    /// The window's credentials folder with the slot it records, which the
+    /// window taken back owns.
+    pub(crate) credentials: Option<crate::window::FoundFolder>,
 }
 
 /// The windows the first step of a start found still there: what the
@@ -628,8 +631,18 @@ impl Judge<'_> {
     }
 
     fn rowless(&self, window_id: String, judged: &mut Judged) {
-        let Ok(Some(record)) = self.record(&window_id) else {
-            return;
+        let record = match self.record(&window_id) {
+            Ok(Some(record)) => record,
+            Ok(None) => return,
+            // A record that cannot be read may be a running holder's: the
+            // window is left as it is, as for a window with a row, so its
+            // credentials folder and wake slot are kept.
+            Err(()) => {
+                if is_plain_window_id(&window_id) {
+                    judged.left.push(window_id);
+                }
+                return;
+            }
         };
         match holder_of(&window_id, &record) {
             Holder::Gone => self.end_gone(&window_id, &record, None, judged),
@@ -717,12 +730,12 @@ impl Judge<'_> {
 /// Blocking: hands each of `survivors` the credentials folder in `config_dir`
 /// whose file names its window.
 fn give_credentials(survivors: &mut [Survivor], config_dir: &Path) {
-    for (dir, window_id) in crate::window::credentials_folders(config_dir) {
+    for found in crate::window::credentials_folders(config_dir) {
         let survivor = survivors
             .iter_mut()
-            .find(|survivor| window_id.as_deref() == Some(survivor.window_id.as_str()));
+            .find(|survivor| found.window_id.as_deref() == Some(survivor.window_id.as_str()));
         if let Some(survivor) = survivor {
-            survivor.credentials = Some(dir);
+            survivor.credentials = Some(found);
         }
     }
 }

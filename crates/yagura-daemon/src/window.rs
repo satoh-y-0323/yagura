@@ -1941,6 +1941,9 @@ pub struct WindowRegistry {
     mcp_config_write: AsyncMutex<()>,
     /// The guest wake slots this daemon's windows hold.
     wake_slots: crate::wake_file::WakeSlots,
+    /// The slots of windows a previous daemon left that this one does not
+    /// register, held until the daemon ends.
+    unregistered_wake_slots: Mutex<Vec<crate::wake_file::WakeSlot>>,
     /// Bounds the wake I/O of the opens and of the delivery agents together.
     wake_io: crate::wake_file::WakeIo,
     /// Windows whose id and token already exist but whose open has not yet
@@ -2007,6 +2010,7 @@ impl WindowRegistry {
             workspace_walks,
             mcp_config_write: AsyncMutex::new(()),
             wake_slots: crate::wake_file::WakeSlots::default(),
+            unregistered_wake_slots: Mutex::new(Vec::new()),
             wake_io,
             opening: Mutex::new(HashMap::new()),
             shutting_down: AtomicBool::new(false),
@@ -2539,20 +2543,22 @@ impl WindowRegistry {
         let record = match wake.and_then(|place| self.wake_slots.record(&place, &folder.dir)) {
             // A credentials folder is there already; a guest slot's folder
             // must be before the CLI starts watching in it.
-            Some((record, Some(slot))) => match self.wake_io.make_slot_folder(&record).await {
-                Ok(()) => {
-                    folder.wake.keep(slot);
-                    Some(record)
+            Some((record, Some(slot))) => {
+                match self.make_slot_folder_and_record(folder, &record).await {
+                    Ok(()) => {
+                        folder.wake.keep(slot);
+                        Some(record)
+                    }
+                    Err(err) => {
+                        tracing::warn!(
+                            error = %err,
+                            "the guest's wake folder could not be made or recorded; the window opens \
+                             without a wake file, so a message for it waits for its CLI's next event"
+                        );
+                        None
+                    }
                 }
-                Err(err) => {
-                    tracing::warn!(
-                        error = %err,
-                        "the guest's wake folder could not be made; the window opens without a \
-                         wake file, so a message for it waits for its CLI's next event"
-                    );
-                    None
-                }
-            },
+            }
             Some((record, None)) => Some(record),
             None => None,
         };
@@ -2576,6 +2582,27 @@ impl WindowRegistry {
                 None
             }
         }
+    }
+
+    /// Makes the guest slot folder `record` names, then records the slot in
+    /// `folder`, so a later daemon holds it again before accepting connections.
+    ///
+    /// # Errors
+    ///
+    /// Making the slot folder or writing the record failing.
+    async fn make_slot_folder_and_record(
+        &self,
+        folder: &CredentialsFolder,
+        record: &crate::wake_file::WakeRecord,
+    ) -> std::io::Result<()> {
+        self.wake_io.make_slot_folder(record).await?;
+        let Some(id) = record.slot.clone() else {
+            return Ok(());
+        };
+        let dir = folder.dir.clone();
+        tokio::task::spawn_blocking(move || crate::wake_file::write_slot_record(&dir, &id))
+            .await
+            .unwrap_or_else(|err| Err(std::io::Error::other(err.to_string())))
     }
 
     /// Writes the credentials of the window `window_id` into `folder`.
@@ -3303,20 +3330,26 @@ impl WindowRegistry {
         let session = Arc::new(session);
         // The folder goes once the window ends, as for a window opened here:
         // closed, its child exited, or its holder found gone. Its wake slot
-        // goes with it, held again from the values kept.
-        let wake = credentials.map(|dir| {
+        // goes with it, held again at once from the folder's record.
+        let mut facts_hold = None;
+        if let Some(found) = credentials {
             let wake = crate::wake_file::WakeHold::default();
+            match &found.slot {
+                Some(id) => wake.keep(self.wake_slots.hold(id)),
+                // A folder without a record is a previous version's: the slot
+                // is held from the window's facts instead, when they are known.
+                None => facts_hold = Some(wake.clone()),
+            }
             remove_credentials_when_exited(
                 &session,
                 CredentialsFolder {
-                    dir,
-                    wake: wake.clone(),
+                    dir: found.dir,
+                    wake,
                 },
             );
-            wake
-        });
+        }
         if !needs_values {
-            self.hold_wake_slot(wake.as_ref(), &values.facts);
+            self.hold_wake_slot(facts_hold.as_ref(), &values.facts);
         }
         let (entry, detector_handle, detected_rx) = self
             .taken_back_entry(&window_id, values, known, &session, status_token, row)
@@ -3331,7 +3364,7 @@ impl WindowRegistry {
                 let Some(registry) = registry.upgrade() else {
                     return;
                 };
-                registry.hold_wake_slot(wake.as_ref(), &welcome.values.facts);
+                registry.hold_wake_slot(facts_hold.as_ref(), &welcome.values.facts);
                 if registry.fill_taken_back(&entry, welcome.values).await
                     && let Some(token) = welcome.token
                 {
@@ -4130,22 +4163,57 @@ fn remove_credentials_when_exited(session: &PtySession, folder: CredentialsFolde
     });
 }
 
-/// Blocking: removes the credentials folders earlier daemon runs of this
-/// instance left in `config_dir`, but those of the windows `remaining` keeps
-/// the credentials of. Run once the instance's endpoint is held and the start
-/// has judged its windows, so no window that may still run loses its file.
-pub fn remove_stale_credentials(config_dir: &Path, remaining: &crate::recovery::Remaining) {
-    for (dir, window_id) in credentials_folders(config_dir) {
-        let kept = window_id.is_some_and(|window_id| remaining.keeps_credentials_of(&window_id));
-        if !kept && let Err(err) = std::fs::remove_dir_all(&dir) {
-            tracing::warn!(error = %err, "could not remove a stale credentials folder");
+/// A credentials folder an earlier daemon run left, as the start reads it.
+#[derive(Debug, Clone)]
+pub(crate) struct FoundFolder {
+    pub(crate) dir: PathBuf,
+    /// The window its credentials file names; `None` when it names none.
+    pub(crate) window_id: Option<String>,
+    /// The guest slot the folder records its window as holding.
+    pub(crate) slot: Option<crate::wake_file::WakeSlotId>,
+}
+
+impl WindowRegistry {
+    /// Blocking: removes the credentials folders earlier daemon runs of this
+    /// instance left in `config_dir`, but those of the windows `remaining`
+    /// keeps the credentials of. Run once the instance's endpoint is held and
+    /// the start has judged its windows, so no window that may still run loses
+    /// its file.
+    ///
+    /// The guest slot a kept folder records is already held when its window is
+    /// registered (see [`WindowRegistry::take_back`]); for a kept folder of no
+    /// registered window it is held here, for the daemon's whole life, since
+    /// that window may still run and its CLI may still watch the slot.
+    pub fn remove_stale_credentials(
+        &self,
+        config_dir: &Path,
+        remaining: &crate::recovery::Remaining,
+    ) {
+        for found in credentials_folders(config_dir) {
+            let kept = found
+                .window_id
+                .as_deref()
+                .is_some_and(|window_id| remaining.keeps_credentials_of(window_id));
+            if !kept {
+                if let Err(err) = std::fs::remove_dir_all(&found.dir) {
+                    tracing::warn!(error = %err, "could not remove a stale credentials folder");
+                }
+                continue;
+            }
+            let registered = found
+                .window_id
+                .as_deref()
+                .is_some_and(|window_id| self.get(window_id).is_some());
+            if let (false, Some(id)) = (registered, &found.slot) {
+                lock_recover(&self.unregistered_wake_slots).push(self.wake_slots.hold(id));
+            }
         }
     }
 }
 
 /// Blocking: every credentials folder in `config_dir` (never a link), with the
-/// window its file names, if it names one.
-pub(crate) fn credentials_folders(config_dir: &Path) -> Vec<(PathBuf, Option<String>)> {
+/// window its file names and the slot it records, if any.
+pub(crate) fn credentials_folders(config_dir: &Path) -> Vec<FoundFolder> {
     let Ok(entries) = std::fs::read_dir(config_dir) else {
         return Vec::new();
     };
@@ -4160,8 +4228,11 @@ pub(crate) fn credentials_folders(config_dir: &Path) -> Vec<(PathBuf, Option<Str
         })
         .map(|entry| {
             let dir = entry.path();
-            let window_id = credentials_window_id(&dir);
-            (dir, window_id)
+            FoundFolder {
+                window_id: credentials_window_id(&dir),
+                slot: crate::wake_file::read_slot_record(&dir),
+                dir,
+            }
         })
         .collect()
 }
