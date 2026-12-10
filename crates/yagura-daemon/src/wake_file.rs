@@ -201,7 +201,7 @@ pub fn answer_beside(credentials_file: &Path, name: &str) -> Option<Vec<u8>> {
 const SLOT_RECORD_FILE_NAME: &str = "wake-slot.json";
 
 /// The largest slot record read: a base's name and a number.
-const SLOT_RECORD_MAX_BYTES: u64 = 4 * 1024;
+const SLOT_RECORD_MAX_BYTES: usize = 4 * 1024;
 
 /// Blocking: records in the credentials folder `dir` that its window holds
 /// the slot `id`.
@@ -219,17 +219,8 @@ pub(crate) fn write_slot_record(dir: &Path, id: &WakeSlotId) -> std::io::Result<
 /// followed).
 #[must_use]
 pub(crate) fn read_slot_record(dir: &Path) -> Option<WakeSlotId> {
-    use std::io::Read as _;
-
-    let mut bytes = Vec::new();
-    yagura_os::open_regular_file(&dir.join(SLOT_RECORD_FILE_NAME))
-        .ok()?
-        .take(SLOT_RECORD_MAX_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .ok()?;
-    if u64::try_from(bytes.len()).ok()? > SLOT_RECORD_MAX_BYTES {
-        return None;
-    }
+    let path = dir.join(SLOT_RECORD_FILE_NAME);
+    let bytes = crate::config_file::read_config_file_up_to(&path, SLOT_RECORD_MAX_BYTES).ok()??;
     serde_json::from_slice(&bytes).ok()
 }
 

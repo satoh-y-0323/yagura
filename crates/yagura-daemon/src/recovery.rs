@@ -546,6 +546,14 @@ struct Judged {
 }
 
 impl Judged {
+    /// A record no row names whose holder cannot be judged: its window is left
+    /// as it is, if the record's name is a window's.
+    fn leave_rowless(&mut self, window_id: String) {
+        if is_plain_window_id(&window_id) {
+            self.left.push(window_id);
+        }
+    }
+
     fn absorb(&mut self, other: Judged) {
         self.survivors.extend(other.survivors);
         self.lost.extend(other.lost);
@@ -606,14 +614,7 @@ impl Judge<'_> {
         for row in rows {
             let window_id = row.window_id.clone();
             let state = row.state;
-            let one = isolated(&window_id, || {
-                let mut one = Judged::default();
-                self.row(row, &mut one);
-                #[cfg(feature = "fault-injection")]
-                self.faults.panic_take_back_judgment_once();
-                one
-            });
-            match one {
+            match self.one_window(&window_id, |one| self.row(row, one)) {
                 Some(one) => judged.absorb(one),
                 // Judged as a record that cannot be read is: the window and
                 // its files are left for the next start.
@@ -622,20 +623,28 @@ impl Judge<'_> {
             }
         }
         for window_id in rowless {
-            let one = isolated(&window_id, || {
-                let mut one = Judged::default();
-                self.rowless(window_id.clone(), &mut one);
-                #[cfg(feature = "fault-injection")]
-                self.faults.panic_take_back_judgment_once();
-                one
-            });
-            match one {
+            match self.one_window(&window_id, |one| self.rowless(window_id.clone(), one)) {
                 Some(one) => judged.absorb(one),
-                None if is_plain_window_id(&window_id) => judged.left.push(window_id),
-                None => {}
+                None => judged.leave_rowless(window_id),
             }
         }
         judged
+    }
+
+    /// Runs `step` on a fresh [`Judged`] for one window, so a panic in it
+    /// stays with that window; `None` after one.
+    fn one_window(
+        &self,
+        window_id: &str,
+        step: impl FnOnce(&mut Judged) + std::panic::UnwindSafe,
+    ) -> Option<Judged> {
+        isolated(window_id, || {
+            let mut one = Judged::default();
+            step(&mut one);
+            #[cfg(feature = "fault-injection")]
+            self.faults.panic_take_back_judgment_once();
+            one
+        })
     }
 
     fn row(&self, row: StoredWindow, judged: &mut Judged) {
@@ -704,9 +713,7 @@ impl Judge<'_> {
             // window is left as it is, as for a window with a row, so its
             // credentials folder and wake slot are kept.
             Err(()) => {
-                if is_plain_window_id(&window_id) {
-                    judged.left.push(window_id);
-                }
+                judged.leave_rowless(window_id);
                 return;
             }
         };
