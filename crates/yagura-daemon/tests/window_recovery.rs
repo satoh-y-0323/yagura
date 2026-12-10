@@ -5352,3 +5352,137 @@ async fn a_shutdown_leaves_no_credentials_folder_of_a_window_whose_holder_did_no
         folder.display()
     );
 }
+
+/// The credentials folders the sandbox's daemons hold, one per `launch` window.
+fn credentials_folders(sandbox: &Sandbox) -> BTreeSet<PathBuf> {
+    std::fs::read_dir(sandbox.state_root().join("mcp"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with("credentials-")
+        })
+        .map(|entry| entry.path())
+        .collect()
+}
+
+/// Opens a `launch` window and returns it with its record and its own credentials folder.
+async fn open_launch_window(
+    daemon: &mut RunningDaemon,
+    sandbox: &Sandbox,
+) -> (String, HolderRecord, PathBuf) {
+    let before = credentials_folders(sandbox);
+    let window_id = daemon.open_profile_window(sandbox, "launch").await;
+    let added: Vec<PathBuf> = credentials_folders(sandbox)
+        .difference(&before)
+        .cloned()
+        .collect();
+    assert_eq!(added.len(), 1, "one new credentials folder: {added:?}");
+    let record = record_of(sandbox, &window_id);
+    (window_id, record, added[0].clone())
+}
+
+/// The window list a daemon started without a connection answers once `ready` holds of it;
+/// the test fails, naming how the process ended, if it ends first.
+async fn listed_by_a_daemon_that_must_keep_serving(
+    sandbox: &Sandbox,
+    daemon: &mut common::real_daemon::UnconnectedDaemon,
+    ready: impl Fn(&[WindowInfo]) -> bool,
+) -> Vec<WindowInfo> {
+    match sandbox.listed_or_ended(daemon, ready).await {
+        common::real_daemon::ListedOrEnded::Listed(windows) => windows,
+        common::real_daemon::ListedOrEnded::Ended(status) => panic!(
+            "the daemon ended with {status:?} instead of serving; daemon log:\n{}",
+            sandbox.daemon_log()
+        ),
+    }
+}
+
+/// A take-back judgment that panics on one window leaves that one window to the next
+/// daemon, as one it could not judge, and takes the others back: the daemon goes on serving.
+/// Windows with rows are judged in the order they were opened, so the first one panics.
+#[tokio::test]
+async fn a_take_back_judgment_that_panics_on_one_window_leaves_that_window_and_serves_the_rest() {
+    let sandbox = Sandbox::new("judge-panic-row");
+    write_launch_profile(&sandbox);
+    let mut first = sandbox.start().await;
+    let (panicked, panicked_record, panicked_folder) =
+        open_launch_window(&mut first, &sandbox).await;
+    let (judged, judged_record, judged_folder) = open_launch_window(&mut first, &sandbox).await;
+    first.kill_keeping_windows();
+
+    let mut second = sandbox.spawn_at_fault(
+        yagura_daemon::fault_point::FaultPoint::TakeBackJudgmentPanicsOnce,
+        None,
+    );
+    let windows = listed_by_a_daemon_that_must_keep_serving(&sandbox, &mut second, |windows| {
+        windows.iter().any(|info| info.window_id == judged)
+    })
+    .await;
+
+    assert!(
+        windows.iter().all(|info| info.window_id != panicked),
+        "the window whose judgment panicked is not taken back: {windows:?}"
+    );
+    let mut problems = left_by_the_ended_daemon(&panicked_record, &panicked_folder);
+    problems.extend(left_by_the_ended_daemon(&judged_record, &judged_folder));
+    assert!(
+        problems.is_empty(),
+        "{problems:?}; daemon log:\n{}",
+        sandbox.daemon_log()
+    );
+
+    drop(second);
+    next_daemon_takes_the_window_back_and_ends_it(
+        &sandbox,
+        &panicked,
+        &panicked_record,
+        &panicked_folder,
+    )
+    .await;
+}
+
+/// The same for windows without a row, which are judged by their ids in order: the first
+/// one panics, its holder and credentials stay, and the other is taken back.
+#[tokio::test]
+async fn a_take_back_judgment_that_panics_on_a_window_without_a_row_leaves_it_and_serves_the_rest()
+{
+    let sandbox = Sandbox::new("judge-panic-rowless");
+    write_launch_profile(&sandbox);
+    let mut first = sandbox.start().await;
+    let one = open_launch_window(&mut first, &sandbox).await;
+    let other = open_launch_window(&mut first, &sandbox).await;
+    first.kill_keeping_windows();
+    {
+        let conn = rusqlite::Connection::open(store_db(&sandbox)).unwrap();
+        for (window_id, _, _) in [&one, &other] {
+            conn.execute("DELETE FROM windows WHERE window_id = ?1", [window_id])
+                .unwrap();
+        }
+    }
+    let (panicked, judged) = if one.0 < other.0 {
+        (one, other)
+    } else {
+        (other, one)
+    };
+
+    let mut second = sandbox.spawn_at_fault(
+        yagura_daemon::fault_point::FaultPoint::TakeBackJudgmentPanicsOnce,
+        None,
+    );
+    listed_by_a_daemon_that_must_keep_serving(&sandbox, &mut second, |windows| {
+        windows.iter().any(|info| info.window_id == judged.0)
+    })
+    .await;
+
+    let mut problems = left_by_the_ended_daemon(&panicked.1, &panicked.2);
+    problems.extend(left_by_the_ended_daemon(&judged.1, &judged.2));
+    assert!(
+        problems.is_empty(),
+        "{problems:?}; daemon log:\n{}",
+        sandbox.daemon_log()
+    );
+}

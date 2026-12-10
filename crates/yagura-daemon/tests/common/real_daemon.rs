@@ -18,9 +18,11 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use yagura_daemon::fault_point::{self, FaultPoint};
 use yagura_daemon::terminal_identity::launcher_terminal_names;
-use yagura_protocol::{ClientMessage, DaemonMessage};
+use yagura_os::{IpcTransport, PlatformIpc};
+use yagura_protocol::{ClientMessage, DaemonMessage, WindowInfo};
 use yagura_test_support::HANG_GUARD;
 use yagura_test_support::ipc::{Connection, InstanceEndpoint, connect_with_retry};
 use yagura_test_support::paths::{
@@ -409,6 +411,83 @@ pub async fn wait_for_end(child: &mut Child, what: &str) -> ExitStatus {
         }
     }
     child.wait().expect("the ended process must be waitable")
+}
+
+/// What a daemon started without a connection came to: it answered a window list, or its
+/// process ended.
+#[allow(dead_code)]
+pub enum ListedOrEnded {
+    Listed(Vec<WindowInfo>),
+    Ended(ExitStatus),
+}
+
+impl Sandbox {
+    /// Asks the daemon `daemon`, started without a connection, for its windows until a
+    /// list satisfies `ready`, and returns that list; returns how the process ended if it
+    /// ends first. A refused connection or one closed before an answer is taken up again
+    /// after the process's end is read, so the outcome is what happened to the daemon, never
+    /// a verdict from a wait running out: [`HANG_GUARD`] only bounds the whole wait, and
+    /// running out of it fails the test.
+    // As for `Sandbox::start_at_fault`.
+    #[allow(dead_code)]
+    pub async fn listed_or_ended(
+        &self,
+        daemon: &mut UnconnectedDaemon,
+        ready: impl Fn(&[WindowInfo]) -> bool,
+    ) -> ListedOrEnded {
+        let deadline = tokio::time::Instant::now() + HANG_GUARD;
+        let mut connection: Option<Connection> = None;
+        loop {
+            if let Some(status) = daemon
+                .0
+                .try_wait()
+                .expect("the daemon's status must be readable")
+            {
+                return ListedOrEnded::Ended(status);
+            }
+            if connection.is_none() {
+                connection = PlatformIpc::default()
+                    .connect(self.endpoint.endpoint())
+                    .await
+                    .ok();
+            }
+            if let Some(open) = connection.as_mut() {
+                let answered = tokio::time::timeout_at(deadline, window_list(open))
+                    .await
+                    .expect("the daemon neither answered a window list nor ended");
+                match answered {
+                    Some(windows) if ready(&windows) => return ListedOrEnded::Listed(windows),
+                    Some(_) => {}
+                    None => connection = None,
+                }
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "the daemon neither answered a ready window list nor ended within {HANG_GUARD:?}"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+}
+
+/// The window list `connection` answers to a request, or `None` when the connection
+/// closed before an answer.
+async fn window_list(connection: &mut Connection) -> Option<Vec<WindowInfo>> {
+    let frame = yagura_protocol::frame_encode(&yagura_protocol::encode_client_message(
+        &ClientMessage::ListWindows,
+    ));
+    connection.write_all(&frame).await.ok()?;
+    loop {
+        let mut length = [0u8; 4];
+        connection.read_exact(&mut length).await.ok()?;
+        let mut body = vec![0u8; u32::from_le_bytes(length) as usize];
+        connection.read_exact(&mut body).await.ok()?;
+        if let DaemonMessage::WindowList { windows } =
+            yagura_protocol::decode_daemon_message(&body).ok()?
+        {
+            return Some(windows);
+        }
+    }
 }
 
 impl RunningDaemon {

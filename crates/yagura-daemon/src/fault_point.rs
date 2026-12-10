@@ -76,11 +76,15 @@ pub enum FaultPoint {
     /// serve; it panics there, with every local of the body still alive. The
     /// daemon process then ends by that panic, not by an abort.
     PanicsBeforeServing,
+    /// The take-back judgment has decided one window's destination; it panics
+    /// there, once, and every later judgment goes on. The daemon process then
+    /// ends by what the panic becomes, not by an abort.
+    TakeBackJudgmentPanicsOnce,
 }
 
 impl FaultPoint {
     /// Every point, in the order of [`FaultPoint::name`]'s table.
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::HandoffDeposited,
         Self::WriteFails,
         Self::ParcelEndHalfSettled,
@@ -95,6 +99,7 @@ impl FaultPoint {
         Self::WindowRegistrationPaused,
         Self::ConnectionAcceptFails,
         Self::PanicsBeforeServing,
+        Self::TakeBackJudgmentPanicsOnce,
     ];
 
     /// The point's name, as [`POINT_ENV`] carries it.
@@ -115,6 +120,7 @@ impl FaultPoint {
             Self::WindowRegistrationPaused => "window_registration_paused",
             Self::ConnectionAcceptFails => "connection_accept_fails",
             Self::PanicsBeforeServing => "panics_before_serving",
+            Self::TakeBackJudgmentPanicsOnce => "take_back_judgment_panics_once",
         }
     }
 
@@ -138,6 +144,7 @@ impl FaultPoint {
                 | Self::WindowRegistrationPaused
                 | Self::ConnectionAcceptFails
                 | Self::PanicsBeforeServing
+                | Self::TakeBackJudgmentPanicsOnce
         )
     }
 
@@ -344,6 +351,23 @@ impl FaultPoints {
         };
         armed.reached.send_replace(true);
         panic!("fault point reached: panics_before_serving");
+    }
+
+    /// Panics, the first time only, when
+    /// [`FaultPoint::TakeBackJudgmentPanicsOnce`] is armed.
+    #[allow(clippy::panic)] // the take-back judgment's panic path is made on purpose to be tested
+    pub(crate) fn panic_take_back_judgment_once(&self) {
+        let Some(armed) = self
+            .armed
+            .as_ref()
+            .filter(|armed| armed.point == FaultPoint::TakeBackJudgmentPanicsOnce)
+        else {
+            return;
+        };
+        if armed.reached.send_replace(true) {
+            return;
+        }
+        panic!("fault point reached: take_back_judgment_panics_once");
     }
 
     /// Whether the window table writer's next write of a window's values

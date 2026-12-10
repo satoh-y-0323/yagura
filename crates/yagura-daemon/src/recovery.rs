@@ -458,20 +458,26 @@ pub async fn take_back_windows(
     };
     let credentials_dir = registry.config().mcp_config_dir.clone();
     let context_files = (context.instance.clone(), context.holders_dir.clone());
+    #[cfg(feature = "fault-injection")]
+    let faults = registry.config().faults.clone();
     let judged = tokio::task::spawn_blocking(move || {
         let judge = Judge {
             holders_dir: &context.holders_dir,
             instance: &context.instance,
+            #[cfg(feature = "fault-injection")]
+            faults: &faults,
         };
         let mut judged = judge.all(rows);
         if let Some(dir) = credentials_dir {
             give_credentials(&mut judged.survivors, &dir);
         }
         for window_id in &judged.lost_records {
-            clear_lost_record(&HolderFiles {
-                instance: &context.instance,
-                holders_dir: &context.holders_dir,
-                window_id,
+            isolated(window_id, || {
+                clear_lost_record(&HolderFiles {
+                    instance: &context.instance,
+                    holders_dir: &context.holders_dir,
+                    window_id,
+                });
             });
         }
         judged
@@ -539,6 +545,40 @@ struct Judged {
     lost_records: Vec<String>,
 }
 
+impl Judged {
+    fn absorb(&mut self, other: Judged) {
+        self.survivors.extend(other.survivors);
+        self.lost.extend(other.lost);
+        self.already_lost.extend(other.already_lost);
+        self.removed.extend(other.removed);
+        self.left.extend(other.left);
+        self.gone.extend(other.gone);
+        self.lost_records.extend(other.lost_records);
+    }
+}
+
+/// Runs one window's step so that a panic in it stays with that window: the
+/// caller falls back to the classification of a window it could not judge
+/// instead of failing the whole start. `None` after a panic.
+fn isolated<T>(window_id: &str, step: impl FnOnce() -> T + std::panic::UnwindSafe) -> Option<T> {
+    match std::panic::catch_unwind(step) {
+        Ok(value) => Some(value),
+        Err(payload) => {
+            let reason = payload
+                .downcast_ref::<&str>()
+                .copied()
+                .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+                .unwrap_or("unknown panic");
+            tracing::warn!(
+                window_id,
+                reason,
+                "judging a window panicked; it is left as it is"
+            );
+            None
+        }
+    }
+}
+
 /// Whether a record's holder runs.
 enum Holder {
     Gone,
@@ -552,6 +592,8 @@ struct Judge<'a> {
     // Read only to check a recorded scope's name (Linux).
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     instance: &'a OsStr,
+    #[cfg(feature = "fault-injection")]
+    faults: &'a crate::fault_point::FaultPoints,
 }
 
 impl Judge<'_> {
@@ -562,10 +604,36 @@ impl Judge<'_> {
         let rowless = records_without_rows(self.holders_dir, &named);
         let mut judged = Judged::default();
         for row in rows {
-            self.row(row, &mut judged);
+            let window_id = row.window_id.clone();
+            let state = row.state;
+            let one = isolated(&window_id, || {
+                let mut one = Judged::default();
+                self.row(row, &mut one);
+                #[cfg(feature = "fault-injection")]
+                self.faults.panic_take_back_judgment_once();
+                one
+            });
+            match one {
+                Some(one) => judged.absorb(one),
+                // Judged as a record that cannot be read is: the window and
+                // its files are left for the next start.
+                None if state == RowState::Lost => judged.already_lost.push(window_id),
+                None => judged.left.push(window_id),
+            }
         }
         for window_id in rowless {
-            self.rowless(window_id, &mut judged);
+            let one = isolated(&window_id, || {
+                let mut one = Judged::default();
+                self.rowless(window_id.clone(), &mut one);
+                #[cfg(feature = "fault-injection")]
+                self.faults.panic_take_back_judgment_once();
+                one
+            });
+            match one {
+                Some(one) => judged.absorb(one),
+                None if is_plain_window_id(&window_id) => judged.left.push(window_id),
+                None => {}
+            }
         }
         judged
     }
