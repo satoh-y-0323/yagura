@@ -719,7 +719,7 @@ impl<T: DaemonTransport + 'static> YaguraMcpServer<T> {
             The body rule is send_chat's, and @ mentions in it \
             still resolve, but the addressees are the room's participants either way. Prefer \
             send_chat when one window is meant to answer: a broadcast asks everyone at once and \
-            multiplies the room's traffic, which is what the room's repetition, monologue and \
+            multiplies the room's traffic, which is what the room's repetition and \
             turn-budget limits exist to stop. targets in the reply lists the windows this post \
             was handed to, and halted true means the room has stopped itself and nothing was \
             delivered; only a post from the human restarts it. This is a gated call, and a \
@@ -773,7 +773,7 @@ impl<T: DaemonTransport + 'static> YaguraMcpServer<T> {
             one was observed. A message \
             mentioning @user asks a human to decide something, and needs_user says the room is \
             waiting for one. halted, present only while the room has stopped itself, says why \
-            (repetition, monologue or turn_budget); a stopped room delivers nothing, and only a \
+            (repetition or turn_budget); a stopped room delivers nothing, and only a \
             post from the human restarts it. roster lists the room's participants as window_id \
             and name pairs -- the names send_chat can address -- and never includes the human \
             user. This is a plain read: it is never held for approval, and it marks nothing as \

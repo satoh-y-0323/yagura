@@ -499,8 +499,9 @@ const SCHEMA_DROPPING_UNSAVED_PARCELS: usize = 20;
 /// adds is dropped, a column a migration drops is added back as the earlier migration that
 /// added it declared it, and a table a migration drops is created again from the
 /// `CREATE TABLE` statement of the earlier migration that made it. Rows that were dropped
-/// with a column or a table do not come back. A later migration that does anything else
-/// cannot be undone this way, and panics.
+/// with a column or a table do not come back. A statement that only changes rows (`UPDATE`,
+/// `DELETE`) has no schema to undo and is skipped: a daemon opening the store applies it
+/// again. A later migration that does anything else cannot be undone this way, and panics.
 pub fn undo_schema_migrations_after(conn: &rusqlite::Connection, version: usize) {
     let migrations = yagura_daemon::store::MIGRATIONS;
     for (index, migration) in migrations.iter().enumerate().skip(version).rev() {
@@ -521,6 +522,7 @@ pub fn undo_schema_migrations_after(conn: &rusqlite::Connection, version: usize)
                     conn.execute(&creation, [])
                         .expect("creating a table a later schema dropped must succeed");
                 }
+                ["UPDATE" | "DELETE", ..] => {}
                 _ => panic!(
                     "only a column or a table a later migration adds or drops can be undone: \
                      {statement}"

@@ -5629,7 +5629,7 @@ pub struct ChatRoomInfo {
 /// A room's current halt, as reported by [`DaemonMessage::ChatMessages`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChatHalt {
-    /// Why the room halted: `"repetition"`, `"monologue"` or `"turn_budget"`.
+    /// Why the room halted: `"repetition"` or `"turn_budget"`.
     pub reason: String,
     /// When the halt began, in Unix epoch milliseconds.
     pub since_ms: u64,

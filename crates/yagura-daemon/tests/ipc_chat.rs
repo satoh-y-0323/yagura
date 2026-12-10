@@ -1464,7 +1464,7 @@ async fn a_post_still_waiting_when_the_daemon_stopped_reads_back_undelivered_aft
 async fn a_halt_and_needs_user_survive_a_daemon_restart_with_the_same_db_path() {
     let dir = unique_temp_dir("chat-g9-halt-restart");
     let spec = ChatPlaybook {
-        monologue_max: Some(1),
+        turn_message_max: Some(1),
         auto_approve: &["broadcast_chat"],
         ..ChatPlaybook::default()
     };
@@ -1479,7 +1479,10 @@ async fn a_halt_and_needs_user_survive_a_daemon_restart_with_the_same_db_path() 
         identify(&mut poster, &poster_id).await;
         let posted =
             expect_chat_posted(broadcast_chat_msg(&mut poster, None, "trip the halt").await);
-        assert!(posted.halted, "the first post must trip monologue_max = 1");
+        assert!(
+            posted.halted,
+            "the first post must trip turn_message_max = 1"
+        );
         room_id = posted.room_id;
     }
 
@@ -1493,7 +1496,7 @@ async fn a_halt_and_needs_user_survive_a_daemon_restart_with_the_same_db_path() 
     let halt = read_before_new_traffic
         .halted
         .expect("a halt recorded before the restart must still be reported after it");
-    assert_eq!(halt.reason, "monologue");
+    assert_eq!(halt.reason, "turn_budget");
     assert!(
         read_before_new_traffic.needs_user,
         "needs_user must still be true after a restart against the same halted room"
@@ -1602,38 +1605,6 @@ async fn a_follow_up_from_the_poster_itself_does_not_count_as_the_addressed_wind
 }
 
 // =============================================================================
-// Monologue
-// =============================================================================
-
-#[tokio::test]
-async fn monologue_halts_after_the_maximum_consecutive_posts() {
-    let dir = unique_temp_dir("chat-g12-monologue");
-    let h = start_chat(
-        "chat-g12-monologue",
-        &dir,
-        &ChatPlaybook {
-            monologue_max: Some(2),
-            ..ChatPlaybook::default()
-        },
-    )
-    .await;
-    let mut client = h.connect().await;
-    let poster_id = h.open_idle_window(&mut client).await;
-    identify(&mut client, &poster_id).await;
-
-    let first = expect_chat_posted(send_chat_msg(&mut client, None, "one").await);
-    assert!(!first.halted);
-    let second = expect_chat_posted(send_chat_msg(&mut client, None, "two, different text").await);
-    assert!(
-        second.halted,
-        "the 2nd consecutive post from the same window must trip monologue_max = 2"
-    );
-
-    let read = expect_chat_messages(read_chat_msg(&mut client, None, Some(0), None).await);
-    assert_eq!(read.halted.expect("must be halted").reason, "monologue");
-}
-
-// =============================================================================
 // Turn budget
 // =============================================================================
 
@@ -1645,7 +1616,6 @@ async fn turn_budget_halts_after_the_maximum_ai_posts_since_the_last_user_post()
         &dir,
         &ChatPlaybook {
             turn_message_max: Some(2),
-            monologue_max: Some(100),
             ..ChatPlaybook::default()
         },
     )
@@ -2043,7 +2013,7 @@ async fn an_undelivered_post_into_a_halted_room_pushes_chat_changed_of_its_own()
         "chat-halted-push",
         &dir,
         &ChatPlaybook {
-            monologue_max: Some(1),
+            turn_message_max: Some(1),
             auto_approve: &["broadcast_chat"],
             ..ChatPlaybook::default()
         },
@@ -2059,7 +2029,10 @@ async fn an_undelivered_post_into_a_halted_room_pushes_chat_changed_of_its_own()
 
     let halting =
         expect_chat_posted(broadcast_chat_msg(&mut poster_conn, None, "trip the halt").await);
-    assert!(halting.halted, "the first post must trip monologue_max = 1");
+    assert!(
+        halting.halted,
+        "the first post must trip turn_message_max = 1"
+    );
     // Take the halting post's own push before the second post, so what is
     // read below can only be the second post's.
     let halted_seq = next_chat_changed_needing_user(&mut approver).await;
@@ -2593,7 +2566,7 @@ async fn halt_and_its_clearing_and_notification_are_independent_per_room() {
         "chat-room-g4",
         &dir,
         &ChatPlaybook {
-            monologue_max: Some(2),
+            turn_message_max: Some(2),
             ..ChatPlaybook::default()
         },
     )
@@ -2616,7 +2589,7 @@ async fn halt_and_its_clearing_and_notification_are_independent_per_room() {
     let a_changed_room = next_chat_changed_needing_user_room(&mut approver).await;
     assert_eq!(a_changed_room, a_first.room_id);
 
-    // Room B's own monologue counter must be independent of room A's halt.
+    // Room B's own turn counter must be independent of room A's halt.
     let b_first = expect_chat_posted(send_chat_msg(&mut b_client, None, "B one").await);
     assert!(!b_first.halted);
     assert_ne!(b_first.room_id, a_first.room_id);

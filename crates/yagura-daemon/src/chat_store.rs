@@ -148,19 +148,15 @@ pub struct ChatStore {
 fn halt_reason_str(reason: room::HaltReason) -> &'static str {
     match reason {
         room::HaltReason::Repetition => "repetition",
-        room::HaltReason::Monologue => "monologue",
         room::HaltReason::TurnBudget => "turn_budget",
     }
 }
 
-/// The inverse of [`halt_reason_str`]. `None` for anything unrecognized --
-/// unreachable in practice, since that function is this column's only
-/// writer, but a mismatch here must read back as "not halted" rather than
-/// panic.
+/// The inverse of [`halt_reason_str`]. `None` for any reason this version does
+/// not have, which reads back as "not halted" rather than panicking.
 fn parse_halt_reason(reason: &str) -> Option<room::HaltReason> {
     match reason {
         "repetition" => Some(room::HaltReason::Repetition),
-        "monologue" => Some(room::HaltReason::Monologue),
         "turn_budget" => Some(room::HaltReason::TurnBudget),
         _ => None,
     }
@@ -785,7 +781,7 @@ impl ChatStore {
     }
 
     /// Appends `msg`, then evicts rows past `limits.history_max`, evaluates
-    /// the repetition / monologue / turn-budget rules over what remains, and
+    /// the repetition / turn-budget rules over what remains, and
     /// -- if they halt the room -- writes the halted state, raises
     /// `needs_user` and inserts a system notice mentioning `@user`, all in
     /// one transaction.

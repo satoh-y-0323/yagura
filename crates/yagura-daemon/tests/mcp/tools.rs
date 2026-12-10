@@ -4196,7 +4196,7 @@ async fn read_chat_maps_the_room_halt_when_present() {
         messages: Vec::new(),
         next_after_seq: 5,
         halted: Some(ChatHalt {
-            reason: "monologue".to_string(),
+            reason: "turn_budget".to_string(),
             since_ms: 4242,
         }),
         needs_user: true,
@@ -4210,7 +4210,7 @@ async fn read_chat_maps_the_room_halt_when_present() {
 
     let result = read_chat(&transport, args).await.expect("must succeed");
 
-    assert_eq!(result["halted"]["reason"], "monologue");
+    assert_eq!(result["halted"]["reason"], "turn_budget");
     assert_eq!(result["halted"]["since_ms"], 4242);
 }
 

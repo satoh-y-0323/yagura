@@ -255,7 +255,7 @@ pub struct PolicyLimits {
     pub chat_delivery_max: Option<RetiredLimit>,
 }
 
-/// The value of a deprecated `[limits]` key: whatever it is, it is read so an
+/// The value of a deprecated playbook key: whatever it is, it is read so an
 /// older playbook keeps loading, and dropped.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct RetiredLimit;
@@ -288,14 +288,16 @@ pub struct ChatSection {
     pub repetition_window: Option<u64>,
     /// See `[chat] repetition_distance`.
     pub repetition_distance: Option<u64>,
-    /// See `[chat] monologue_max`.
-    pub monologue_max: Option<u64>,
     /// See `[chat] turn_message_max`.
     pub turn_message_max: Option<u64>,
     /// See `[chat] silence_timeout_secs`.
     pub silence_timeout_secs: Option<u64>,
     /// See `[chat] history_max`.
     pub history_max: Option<u64>,
+    /// Deprecated: capped consecutive posts from one speaker. The room no
+    /// longer halts on that, so any value is read, warned about and never used.
+    #[serde(default)]
+    pub monologue_max: Option<RetiredLimit>,
     /// See `[chat] intro`. `None` keeps the built-in default text; `Some("")`
     /// disables intro delivery.
     pub intro: Option<String>,
@@ -417,7 +419,7 @@ impl ApprovalPolicy {
 pub fn parse_policy(source: &str) -> Result<ApprovalPolicy, PolicyError> {
     let policy: ApprovalPolicy = toml::from_str(source)?;
     warn_about_unknown_tool_names(&policy);
-    warn_about_retired_limits(policy.limits.as_ref());
+    warn_about_retired_keys(&policy);
     if let Err(err) = chat_limits_from_section(policy.chat.as_ref()) {
         return Err(PolicyError::Parse(toml::de::Error::custom(err.to_string())));
     }
@@ -447,7 +449,6 @@ pub fn chat_limits_from_section(
             repetition_distance: section
                 .repetition_distance
                 .unwrap_or(defaults.repetition_distance),
-            monologue_max: section.monologue_max.unwrap_or(defaults.monologue_max),
             turn_message_max: section
                 .turn_message_max
                 .unwrap_or(defaults.turn_message_max),
@@ -522,27 +523,44 @@ fn warn_about_unknown_tool_names(policy: &ApprovalPolicy) {
     }
 }
 
-fn warn_about_retired_limits(limits: Option<&PolicyLimits>) {
-    let Some(limits) = limits else {
-        return;
-    };
+/// Warns once per retired playbook key the policy still carries. This list is
+/// the one place a retired key is registered: `(table, key, present, reason)`.
+fn warn_about_retired_keys(policy: &ApprovalPolicy) {
+    const NO_TYPING: &str = "the daemon no longer types into windows";
+    let limits = policy.limits.as_ref();
+    let chat = policy.chat.as_ref();
     let retired = [
         (
+            "limits",
             "handoff_ready_timeout_secs",
-            limits.handoff_ready_timeout_secs,
+            limits.is_some_and(|l| l.handoff_ready_timeout_secs.is_some()),
+            NO_TYPING,
         ),
         (
+            "limits",
             "handoff_delivery_timeout_secs",
-            limits.handoff_delivery_timeout_secs,
+            limits.is_some_and(|l| l.handoff_delivery_timeout_secs.is_some()),
+            NO_TYPING,
         ),
-        ("chat_delivery_max", limits.chat_delivery_max),
+        (
+            "limits",
+            "chat_delivery_max",
+            limits.is_some_and(|l| l.chat_delivery_max.is_some()),
+            NO_TYPING,
+        ),
+        (
+            "chat",
+            "monologue_max",
+            chat.is_some_and(|c| c.monologue_max.is_some()),
+            "the room no longer halts on consecutive posts from one speaker; repetition and \
+             turn_message_max still apply",
+        ),
     ];
-    for (key, value) in retired {
-        if value.is_some() {
+    for (table, key, present, reason) in retired {
+        if present {
             tracing::warn!(
                 key,
-                "playbook [limits] {key} is deprecated and has no effect: the daemon no longer \
-                 types into windows; remove it"
+                "playbook [{table}] {key} is deprecated and has no effect: {reason}; remove it"
             );
         }
     }

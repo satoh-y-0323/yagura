@@ -458,8 +458,6 @@ export function describeHaltReason(messages: Messages, reason: string): UiText {
   switch (reason) {
     case 'repetition':
       return messages.chat.haltedRepetition;
-    case 'monologue':
-      return messages.chat.haltedMonologue;
     case 'turn_budget':
       return messages.chat.haltedTurnBudget;
     default:

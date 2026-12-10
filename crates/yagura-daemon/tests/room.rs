@@ -2,7 +2,7 @@
 
 //! `yagura_daemon::room`: the pure functions and types behind the shared chat
 //! room -- mention
-//! resolution, the repetition / monologue / turn-budget halt rules, the
+//! resolution, the repetition / turn-budget halt rules, the
 //! silence candidate rule, the chat envelope, and the `[chat]` limits'
 //! defaults and range check.
 //!
@@ -283,7 +283,7 @@ fn a_quoted_name_ending_in_an_at_sign_does_not_swallow_the_mention_after_it() {
 // settles the shape of `history` (a slice of `HistoryEntry`, oldest first,
 // with the message under judgement as the last element -- matching the
 // order `append_message` reads it back in) and of `HaltReason`
-// (`Repetition` / `Monologue` / `TurnBudget`).
+// (`Repetition` / `TurnBudget`).
 //
 // `HistoryEntry { speaker, mentions_user, targets, body }`: `speaker`
 // distinguishes a window (by id), the user, an external caller and a
@@ -302,19 +302,6 @@ fn limits_for_repetition() -> ChatLimits {
         repetition_count: 4,
         repetition_window: 12,
         repetition_distance: 6,
-        monologue_max: 1_000,
-        turn_message_max: 1_000,
-        silence_timeout_secs: 300,
-        history_max: 5_000,
-    }
-}
-
-fn limits_for_monologue() -> ChatLimits {
-    ChatLimits {
-        repetition_count: 1_000,
-        repetition_window: 1_000,
-        repetition_distance: 0,
-        monologue_max: 3,
         turn_message_max: 1_000,
         silence_timeout_secs: 300,
         history_max: 5_000,
@@ -326,7 +313,6 @@ fn limits_for_turn_budget() -> ChatLimits {
         repetition_count: 1_000,
         repetition_window: 1_000,
         repetition_distance: 0,
-        monologue_max: 1_000,
         turn_message_max: 30,
         silence_timeout_secs: 300,
         history_max: 5_000,
@@ -520,63 +506,6 @@ fn repetition_window_does_not_count_system_entries_toward_its_size() {
 }
 
 #[test]
-fn monologue_halts_once_the_same_speaker_reaches_the_configured_streak() {
-    let history = vec![
-        plain_entry(Speaker::Window("w-a".to_string()), "one"),
-        plain_entry(Speaker::Window("w-a".to_string()), "two"),
-        plain_entry(Speaker::Window("w-a".to_string()), "three"),
-    ];
-
-    assert_eq!(
-        evaluate_limits(&history, &limits_for_monologue()),
-        Some(HaltReason::Monologue)
-    );
-}
-
-#[test]
-fn monologue_streak_resets_when_a_different_speaker_intervenes() {
-    let history = vec![
-        plain_entry(Speaker::Window("w-a".to_string()), "one"),
-        plain_entry(Speaker::Window("w-a".to_string()), "two"),
-        plain_entry(Speaker::Window("w-b".to_string()), "hello"),
-        plain_entry(Speaker::Window("w-a".to_string()), "three"),
-        plain_entry(Speaker::Window("w-a".to_string()), "four"),
-    ];
-
-    assert_eq!(evaluate_limits(&history, &limits_for_monologue()), None);
-}
-
-#[test]
-fn monologue_streak_is_not_broken_by_a_system_entry() {
-    let history = vec![
-        plain_entry(Speaker::Window("w-a".to_string()), "one"),
-        plain_entry(Speaker::System, "the room is quiet"),
-        plain_entry(Speaker::Window("w-a".to_string()), "two"),
-        plain_entry(Speaker::Window("w-a".to_string()), "three"),
-    ];
-
-    assert_eq!(
-        evaluate_limits(&history, &limits_for_monologue()),
-        Some(HaltReason::Monologue),
-        "a system entry passes through without counting as a different speaker"
-    );
-}
-
-#[test]
-fn monologue_counts_external_as_its_own_speaker() {
-    let history = vec![
-        plain_entry(Speaker::External, "one"),
-        plain_entry(Speaker::External, "two"),
-        plain_entry(Speaker::External, "three"),
-    ];
-
-    assert_eq!(
-        evaluate_limits(&history, &limits_for_monologue()),
-        Some(HaltReason::Monologue)
-    );
-}
-
-#[test]
 fn turn_budget_halts_once_ai_messages_since_the_last_user_message_reach_the_configured_max() {
     let mut history = vec![plain_entry(Speaker::User, "kick things off")];
     for i in 0..30 {
@@ -595,17 +524,53 @@ fn turn_budget_halts_once_ai_messages_since_the_last_user_message_reach_the_conf
     );
 }
 
+// Bodies that share no word with each other, so no similarity rule can read
+// two of them as the same content.
+const UNRELATED_BODIES: [&str; 29] = [
+    "compiler warnings vanished overnight",
+    "database snapshot restored cleanly",
+    "keyboard shortcuts feel sluggish",
+    "network latency dropped sharply",
+    "scheduler heartbeat looks irregular",
+    "terminal scrollback needs trimming",
+    "certificate rotation completed quietly",
+    "frontend bundle shrank considerably",
+    "kernel upgrade awaits approval",
+    "billing export finished early",
+    "thumbnail renderer crashed twice",
+    "firewall ruleset gained exceptions",
+    "calendar invites duplicated themselves",
+    "audio capture stutters occasionally",
+    "backup retention policy tightened",
+    "sprinkler timers misbehaved yesterday",
+    "gradient shader compiles slowly",
+    "orchestrator reboot succeeded",
+    "pagination cursor overflowed",
+    "mirror synchronization lags behind",
+    "locale fallback chose english",
+    "vacuum routine reclaimed space",
+    "webhook retries exhausted quickly",
+    "tracing sampler flooded storage",
+    "cookie banner blocks navigation",
+    "dependency audit reports nothing",
+    "icon sprite sheet regenerated",
+    "proxy handshake negotiated successfully",
+    "benchmark variance settled down",
+];
+
 #[test]
 fn turn_budget_does_not_halt_one_short_of_the_configured_max() {
     let mut history = vec![plain_entry(Speaker::User, "kick things off")];
-    for i in 0..29 {
-        history.push(plain_entry(
-            Speaker::Window("w-a".to_string()),
-            &format!("update {i}"),
-        ));
+    for body in UNRELATED_BODIES {
+        history.push(plain_entry(Speaker::Window("w-a".to_string()), body));
     }
 
-    assert_eq!(evaluate_limits(&history, &limits_for_turn_budget()), None);
+    assert_eq!(
+        evaluate_limits(&history, &ChatLimits::default()),
+        None,
+        "one window may keep posting different content with no reply in between; only \
+         repetition and the turn budget stop a room"
+    );
 }
 
 #[test]
@@ -1124,7 +1089,6 @@ fn chat_limits_default_matches_the_documented_values() {
     assert_eq!(limits.repetition_count, 4);
     assert_eq!(limits.repetition_window, 12);
     assert_eq!(limits.repetition_distance, 6);
-    assert_eq!(limits.monologue_max, 3);
     assert_eq!(limits.turn_message_max, 30);
     assert_eq!(limits.silence_timeout_secs, 300);
     assert_eq!(limits.history_max, 5_000);

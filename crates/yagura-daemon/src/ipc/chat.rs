@@ -677,7 +677,6 @@ pub(super) fn room_members(
 fn chat_halt_reason_str(reason: room::HaltReason) -> &'static str {
     match reason {
         room::HaltReason::Repetition => "repetition",
-        room::HaltReason::Monologue => "monologue",
         room::HaltReason::TurnBudget => "turn_budget",
     }
 }
@@ -1941,7 +1940,6 @@ mod tests {
             repetition_count: 1000,
             repetition_window: 1000,
             repetition_distance: 6,
-            monologue_max: 1000,
             turn_message_max: 1000,
             silence_timeout_secs: 300,
             history_max: 5000,

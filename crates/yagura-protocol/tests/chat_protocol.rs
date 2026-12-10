@@ -200,7 +200,7 @@ fn daemon_message_chat_messages_round_trips_with_roster() {
         messages: vec![sample_chat_message()],
         next_after_seq: 3,
         halted: Some(ChatHalt {
-            reason: "monologue".to_string(),
+            reason: "turn_budget".to_string(),
             since_ms: 1_700_000_000_500,
         }),
         needs_user: true,
@@ -242,7 +242,7 @@ fn daemon_message_chat_messages_round_trips_with_roster() {
         value
             .pointer("/halted/reason")
             .and_then(serde_json::Value::as_str),
-        Some("monologue"),
+        Some("turn_budget"),
         "halted must nest a ChatHalt object when present, got: {value}"
     );
     assert_eq!(
@@ -507,7 +507,7 @@ fn daemon_message_chat_rooms_round_trips_with_multiple_rooms() {
                 has_open_windows: false,
             },
             sample_chat_room_info(Some(ChatHalt {
-                reason: "monologue".to_string(),
+                reason: "repetition".to_string(),
                 since_ms: 1_700_000_000_500,
             })),
         ],
@@ -529,7 +529,7 @@ fn daemon_message_chat_rooms_round_trips_with_multiple_rooms() {
         value
             .pointer("/rooms/1/halted/reason")
             .and_then(serde_json::Value::as_str),
-        Some("monologue"),
+        Some("repetition"),
         "halted must nest a ChatHalt object when present, got: {value}"
     );
     assert_eq!(

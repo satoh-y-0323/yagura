@@ -686,7 +686,6 @@ export const dummyMessages = {
     fromKindSystem: 'DUMMY_chat_fromKindSystem',
     fromKindExternal: 'DUMMY_chat_fromKindExternal',
     haltedRepetition: 'DUMMY_chat_haltedRepetition',
-    haltedMonologue: 'DUMMY_chat_haltedMonologue',
     haltedTurnBudget: 'DUMMY_chat_haltedTurnBudget',
     haltedUnknown: 'DUMMY_chat_haltedUnknown',
     deliveryPending: 'DUMMY_chat_deliveryPending',

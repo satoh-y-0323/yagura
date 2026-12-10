@@ -1,5 +1,5 @@
 //! The pure functions and types behind the chat rooms: mention
-//! resolution, the repetition / monologue / turn-budget halt rules, the
+//! resolution, the repetition / turn-budget halt rules, the
 //! silence candidate rule, the chat envelope, and the `[chat]` limits'
 //! defaults and range check.
 //!
@@ -209,7 +209,7 @@ pub fn parse_mentions(text: &str, roster: &[RosterEntry], self_window_id: &str) 
 }
 
 // =====================================================================
-// The repetition / monologue / turn-budget halt rules
+// The repetition / turn-budget halt rules
 // =====================================================================
 
 /// Who posted one [`HistoryEntry`].
@@ -247,8 +247,6 @@ pub enum HaltReason {
     /// The same speaker, target set and `@user` flag posted near-identical
     /// bodies too many times within the repetition window.
     Repetition,
-    /// The same speaker posted too many consecutive messages.
-    Monologue,
     /// Too many AI messages landed since the last user message.
     TurnBudget,
 }
@@ -371,24 +369,6 @@ fn check_repetition(history: &[HistoryEntry], limits: &ChatLimits) -> bool {
     count >= limits.repetition_count
 }
 
-/// Whether the trailing run of same-speaker non-system entries (ending at
-/// `history`'s last entry) reaches `monologue_max`. A system entry passes
-/// through without breaking the run.
-fn check_monologue(history: &[HistoryEntry], limits: &ChatLimits) -> bool {
-    let non_system: Vec<&HistoryEntry> = history.iter().filter(|e| !is_system(e)).collect();
-    let Some(last) = non_system.last() else {
-        return false;
-    };
-    let mut streak: u64 = 0;
-    for entry in non_system.iter().rev() {
-        if entry.speaker != last.speaker {
-            break;
-        }
-        streak += 1;
-    }
-    streak >= limits.monologue_max
-}
-
 /// Whether the number of non-user, non-system entries since the last
 /// [`Speaker::User`] entry reaches `turn_message_max`. [`Speaker::External`]
 /// counts the same as a window.
@@ -405,10 +385,9 @@ fn check_turn_budget(history: &[HistoryEntry], limits: &ChatLimits) -> bool {
 }
 
 /// Evaluates whether the message under judgement -- `history`'s last entry
-/// -- should halt the room, checking repetition, then monologue, then the
-/// turn budget (the three rules are independent; a history can only trip
-/// more than one at once if it is built to, which none of this module's
-/// callers do).
+/// -- should halt the room, checking repetition, then the turn
+/// budget (the two rules are independent; a history can only trip both at
+/// once if it is built to, which none of this module's callers do).
 ///
 /// # Examples
 ///
@@ -416,7 +395,7 @@ fn check_turn_budget(history: &[HistoryEntry], limits: &ChatLimits) -> bool {
 /// use yagura_daemon::room::{ChatLimits, HaltReason, HistoryEntry, Speaker, evaluate_limits};
 ///
 /// let limits = ChatLimits {
-///     monologue_max: 2,
+///     turn_message_max: 2,
 ///     ..ChatLimits::default()
 /// };
 /// let history = vec![
@@ -433,7 +412,7 @@ fn check_turn_budget(history: &[HistoryEntry], limits: &ChatLimits) -> bool {
 ///         body: "two".to_string(),
 ///     },
 /// ];
-/// assert_eq!(evaluate_limits(&history, &limits), Some(HaltReason::Monologue));
+/// assert_eq!(evaluate_limits(&history, &limits), Some(HaltReason::TurnBudget));
 /// ```
 #[must_use]
 pub fn evaluate_limits(history: &[HistoryEntry], limits: &ChatLimits) -> Option<HaltReason> {
@@ -442,9 +421,6 @@ pub fn evaluate_limits(history: &[HistoryEntry], limits: &ChatLimits) -> Option<
     }
     if check_repetition(history, limits) {
         return Some(HaltReason::Repetition);
-    }
-    if check_monologue(history, limits) {
-        return Some(HaltReason::Monologue);
     }
     if check_turn_budget(history, limits) {
         return Some(HaltReason::TurnBudget);
@@ -757,8 +733,7 @@ pub fn compose_chat_envelope(
 // `[chat]` limits' defaults and range
 // =====================================================================
 
-/// The `[chat]` policy limits: how many repeats, how long a monologue, how
-/// big a turn, and how long a silence are tolerated before the room halts.
+/// The `[chat]` policy limits: how many repeats, how big a turn, and how long a silence are tolerated before the room halts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ChatLimits {
     /// How many same-position messages within `repetition_window` trip the
@@ -770,8 +745,6 @@ pub struct ChatLimits {
     /// The maximum simhash distance at which two bodies still count as the
     /// same repeated message (0-64).
     pub repetition_distance: u64,
-    /// How many consecutive same-speaker messages trip the monologue halt.
-    pub monologue_max: u64,
     /// How many AI messages since the last user message trip the
     /// turn-budget halt.
     pub turn_message_max: u64,
@@ -788,7 +761,6 @@ impl Default for ChatLimits {
             repetition_count: 4,
             repetition_window: 12,
             repetition_distance: 6,
-            monologue_max: 3,
             turn_message_max: 30,
             silence_timeout_secs: 300,
             history_max: 5_000,
@@ -852,7 +824,6 @@ impl ChatLimits {
         check_field_range("repetition_count", self.repetition_count, 1, u64::MAX)?;
         check_field_range("repetition_window", self.repetition_window, 1, u64::MAX)?;
         check_field_range("repetition_distance", self.repetition_distance, 0, 64)?;
-        check_field_range("monologue_max", self.monologue_max, 1, u64::MAX)?;
         check_field_range("turn_message_max", self.turn_message_max, 1, u64::MAX)?;
         check_field_range("silence_timeout_secs", self.silence_timeout_secs, 1, 86_400)?;
         check_field_range("history_max", self.history_max, 1, u64::MAX)?;

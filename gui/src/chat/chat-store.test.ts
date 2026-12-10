@@ -414,7 +414,7 @@ describe('mergeChatMessages: halt, attention and roster', () => {
   it('clears a halt the room held once a page reports none', () => {
     const halted = mergeChatMessages(
       emptyChatRoom('main'),
-      page({ halted: { reason: 'monologue', since_ms: 1_700_000_000_000 } })
+      page({ halted: { reason: 'repetition', since_ms: 1_700_000_000_000 } })
     );
     expect(mergeChatMessages(halted, page()).halted).toBeNull();
   });
@@ -951,7 +951,7 @@ describe('applyChatChangedToRooms: a room already in the list', () => {
         displayName: formatPathForDisplay('yagura'),
         participant_count: 3,
         needs_user: false,
-        halted: { reason: 'monologue', since_ms: 1_700_000_000_000 },
+        halted: { reason: 'repetition', since_ms: 1_700_000_000_000 },
         last_at_ms: 42,
       }),
     ]);
@@ -965,7 +965,7 @@ describe('applyChatChangedToRooms: a room already in the list', () => {
       displayName: 'yagura',
       participant_count: 3,
       needs_user: true,
-      halted: { reason: 'monologue', since_ms: 1_700_000_000_000 },
+      halted: { reason: 'repetition', since_ms: 1_700_000_000_000 },
       last_at_ms: 42,
     });
   });

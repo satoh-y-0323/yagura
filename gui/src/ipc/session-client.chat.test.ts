@@ -581,9 +581,9 @@ describe('narrowChatRooms', () => {
 
   it('keeps a present halt verbatim', () => {
     const [room] = narrowChatRooms(
-      chatRoomsWire([chatRoomWire({ halted: { reason: 'monologue', since_ms: 2_000 } })])
+      chatRoomsWire([chatRoomWire({ halted: { reason: 'repetition', since_ms: 2_000 } })])
     );
-    expect(room?.halted).toEqual({ reason: 'monologue', since_ms: 2_000 });
+    expect(room?.halted).toEqual({ reason: 'repetition', since_ms: 2_000 });
   });
 
   it('folds an absent halted key to null, and still carries the key', () => {

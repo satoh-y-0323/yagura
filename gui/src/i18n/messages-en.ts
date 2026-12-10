@@ -852,8 +852,6 @@ export const messagesEn = {
 
     haltedRepetition:
       'The room stopped: repeated exchange. The same message came back too many times. Write something to start it again.',
-    haltedMonologue:
-      'The room stopped: one voice only. One participant spoke several times with no one answering. Write something to start it again.',
     haltedTurnBudget:
       'The room stopped: turn budget spent. The participants used up the messages allowed since your last one. Write something to start it again.',
     haltedUnknown: 'The room stopped. Write something to start it again.',

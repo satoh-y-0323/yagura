@@ -1360,6 +1360,53 @@ fn migrated_readonly(
     (db, conn)
 }
 
+/// A room an earlier version halted for the rule that was dropped (one participant posting
+/// several times in a row, reason `monologue`) reads as running again once the later
+/// migrations are applied: `halted_reason` and `halted_at_ms` are cleared, `needs_user` stays
+/// as it was, and a halt for a rule that still exists is left alone. Both rooms are read back
+/// before the later migrations too, so the seeded rows are known to be the halted ones.
+#[test]
+fn a_room_halted_by_the_dropped_consecutive_post_rule_runs_again_after_the_later_migrations() {
+    let db = temp_store_db("store-v29-monologue-halt");
+    let mut conn = rusqlite::Connection::open(&db.path).expect("a seed connection must open");
+    store::apply_migrations(&mut conn, &store::MIGRATIONS[..29])
+        .expect("the first 29 migrations must apply");
+    conn.execute_batch(
+        "INSERT INTO chat_room (room_id, halted_reason, halted_at_ms, needs_user) \
+         VALUES ('r-consecutive', 'monologue', 1000, 1), ('r-budget', 'turn_budget', 2000, 1);",
+    )
+    .expect("seeding two halted rooms must succeed");
+
+    let halt_of =
+        |conn: &rusqlite::Connection, room_id: &str| -> (Option<String>, Option<i64>, i64) {
+            conn.query_row(
+                "SELECT halted_reason, halted_at_ms, needs_user FROM chat_room WHERE room_id = ?1",
+                rusqlite::params![room_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .expect("the seeded room must be readable")
+        };
+    assert_eq!(
+        halt_of(&conn, "r-consecutive"),
+        (Some("monologue".to_string()), Some(1000), 1),
+        "the seeded room must start out halted"
+    );
+
+    store::apply_migrations(&mut conn, store::MIGRATIONS)
+        .expect("the later migrations must apply on top of version 29");
+
+    assert_eq!(
+        halt_of(&conn, "r-consecutive"),
+        (None, None, 1),
+        "the halt for the dropped rule must be lifted and needs_user must stay"
+    );
+    assert_eq!(
+        halt_of(&conn, "r-budget"),
+        (Some("turn_budget".to_string()), Some(2000), 1),
+        "a halt for a rule that still exists must be left alone"
+    );
+}
+
 /// What a migration that rebuilds `chat_delivery` must not disturb: a database built by
 /// running the whole shipped series at once and one upgraded onto it from the version
 /// before must be indistinguishable, and the rebuilt table must keep the columns it had.

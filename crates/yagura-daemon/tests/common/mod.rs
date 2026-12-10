@@ -2095,7 +2095,6 @@ pub struct ChatPlaybook<'a> {
     pub repetition_count: Option<u64>,
     pub repetition_window: Option<u64>,
     pub repetition_distance: Option<u64>,
-    pub monologue_max: Option<u64>,
     pub turn_message_max: Option<u64>,
     pub silence_timeout_secs: Option<u64>,
     pub history_max: Option<u64>,
@@ -2114,7 +2113,6 @@ impl<'a> Default for ChatPlaybook<'a> {
             repetition_count: None,
             repetition_window: None,
             repetition_distance: None,
-            monologue_max: None,
             turn_message_max: None,
             silence_timeout_secs: None,
             history_max: None,
@@ -2155,9 +2153,6 @@ fn chat_playbook_toml(spec: &ChatPlaybook<'_>) -> String {
     }
     if let Some(v) = spec.repetition_distance {
         out.push_str(&format!("repetition_distance = {v}\n"));
-    }
-    if let Some(v) = spec.monologue_max {
-        out.push_str(&format!("monologue_max = {v}\n"));
     }
     if let Some(v) = spec.turn_message_max {
         out.push_str(&format!("turn_message_max = {v}\n"));

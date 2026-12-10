@@ -1206,17 +1206,7 @@ fn daemon_config_defaults_to_the_built_in_approval_timeout() {
 /// A `[chat]` section with every key omitted, so a test overrides only the
 /// one field it cares about via struct-update syntax.
 fn empty_chat_section() -> ChatSection {
-    ChatSection {
-        repetition_count: None,
-        repetition_window: None,
-        repetition_distance: None,
-        monologue_max: None,
-        turn_message_max: None,
-        silence_timeout_secs: None,
-        history_max: None,
-        intro: None,
-        exclude_detections: None,
-    }
+    ChatSection::default()
 }
 
 #[test]
@@ -1226,12 +1216,12 @@ fn apply_chat_section_writes_every_field_when_all_are_specified() {
         repetition_count: Some(10),
         repetition_window: Some(20),
         repetition_distance: Some(8),
-        monologue_max: Some(5),
         turn_message_max: Some(15),
         silence_timeout_secs: Some(120),
         history_max: Some(1000),
         intro: Some("welcome to the room".to_string()),
         exclude_detections: Some(vec!["generic-shell".to_string(), "codex-cli".to_string()]),
+        ..ChatSection::default()
     };
 
     apply_chat_section(&mut config, Some(&section));
@@ -1239,7 +1229,6 @@ fn apply_chat_section_writes_every_field_when_all_are_specified() {
     assert_eq!(config.chat_limits.repetition_count, 10);
     assert_eq!(config.chat_limits.repetition_window, 20);
     assert_eq!(config.chat_limits.repetition_distance, 8);
-    assert_eq!(config.chat_limits.monologue_max, 5);
     assert_eq!(config.chat_limits.turn_message_max, 15);
     assert_eq!(config.chat_limits.silence_timeout_secs, 120);
     assert_eq!(config.chat_limits.history_max, 1000);
@@ -1271,7 +1260,6 @@ fn apply_chat_section_keeps_the_built_in_defaults_when_no_section_is_given() {
         config.chat_limits.repetition_distance,
         defaults.repetition_distance
     );
-    assert_eq!(config.chat_limits.monologue_max, defaults.monologue_max);
     assert_eq!(
         config.chat_limits.turn_message_max,
         defaults.turn_message_max
@@ -1306,7 +1294,6 @@ fn apply_chat_section_overrides_only_the_specified_field() {
         config.chat_limits.repetition_distance,
         defaults.repetition_distance
     );
-    assert_eq!(config.chat_limits.monologue_max, defaults.monologue_max);
     assert_eq!(
         config.chat_limits.turn_message_max,
         defaults.turn_message_max
@@ -1390,7 +1377,7 @@ fn parse_policy_accepts_a_playbook_without_a_chat_section() {
 #[test]
 fn parse_policy_reads_every_chat_key() {
     let source = "[chat]\nrepetition_count = 6\nrepetition_window = 10\n\
-                  repetition_distance = 4\nmonologue_max = 2\nturn_message_max = 8\n\
+                  repetition_distance = 4\nturn_message_max = 8\n\
                   silence_timeout_secs = 60\nhistory_max = 200\nintro = \"\"\n\
                   exclude_detections = [\"generic-shell\"]\n";
     let policy = parse_policy(source).expect("a well-formed [chat] table must parse");
@@ -1398,7 +1385,6 @@ fn parse_policy_reads_every_chat_key() {
     assert_eq!(chat.repetition_count, Some(6));
     assert_eq!(chat.repetition_window, Some(10));
     assert_eq!(chat.repetition_distance, Some(4));
-    assert_eq!(chat.monologue_max, Some(2));
     assert_eq!(chat.turn_message_max, Some(8));
     assert_eq!(chat.silence_timeout_secs, Some(60));
     assert_eq!(chat.history_max, Some(200));
@@ -1433,23 +1419,34 @@ fn parse_policy_rejects_a_chat_value_outside_its_range() {
     );
 }
 
-/// `[limits] chat_delivery_max` bounded the chat posts typed into windows at once.
-/// Nothing is typed any more, so an older playbook still writing it loads whatever the
-/// value, is told about it, and changes no setting.
+/// Playbook keys a daemon no longer acts on: `(table, key, values tried)`.
+/// An older playbook still writing one loads whatever the value, is told about
+/// it by name, and changes no setting.
+const RETIRED_KEYS: &[(&str, &str, &[u64])] = &[
+    ("limits", "chat_delivery_max", &[0, 32, 257]),
+    ("chat", "monologue_max", &[0, 1, 3, 5, 1_000]),
+];
+
 #[test]
 #[traced_test]
-fn chat_delivery_max_loads_with_a_warning_and_changes_no_setting_whatever_its_value() {
-    for value in [0u64, 32, 257] {
-        let source = format!("[limits]\nchat_delivery_max = {value}\n");
-        let policy = parse_policy(&source)
-            .unwrap_or_else(|err| panic!("chat_delivery_max = {value} must still load: {err}"));
-        let mut config = DaemonConfig::default();
-        apply_limits(&mut config, policy.limits());
-        assert_eq!(
-            format!("{config:?}"),
-            format!("{:?}", DaemonConfig::default()),
-            "chat_delivery_max = {value} must change no setting of the daemon"
+fn a_retired_key_loads_with_a_warning_and_changes_no_setting_whatever_its_value() {
+    for (table, key, values) in RETIRED_KEYS {
+        for value in *values {
+            let source = format!("[{table}]\n{key} = {value}\n");
+            let policy = parse_policy(&source)
+                .unwrap_or_else(|err| panic!("{table} {key} = {value} must still load: {err}"));
+            let mut config = DaemonConfig::default();
+            apply_limits(&mut config, policy.limits());
+            apply_chat_section(&mut config, policy.chat.as_ref());
+            assert_eq!(
+                format!("{config:?}"),
+                format!("{:?}", DaemonConfig::default()),
+                "{table} {key} = {value} must change no setting of the daemon"
+            );
+        }
+        assert!(
+            logs_contain(key),
+            "loading {table} {key} must warn, naming the key"
         );
     }
-    assert!(logs_contain("chat_delivery_max"));
 }

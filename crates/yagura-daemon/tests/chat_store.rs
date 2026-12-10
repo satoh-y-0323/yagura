@@ -104,7 +104,6 @@ fn generous_limits() -> ChatLimits {
         repetition_count: 1000,
         repetition_window: 1000,
         repetition_distance: 6,
-        monologue_max: 1000,
         turn_message_max: 1000,
         silence_timeout_secs: 300,
         history_max: 5000,
@@ -118,9 +117,9 @@ fn limits_with_history_max(history_max: u64) -> ChatLimits {
     }
 }
 
-fn limits_with_monologue_max(monologue_max: u64) -> ChatLimits {
+fn limits_with_turn_message_max(turn_message_max: u64) -> ChatLimits {
     ChatLimits {
-        monologue_max,
+        turn_message_max,
         ..generous_limits()
     }
 }
@@ -433,7 +432,7 @@ fn open_refuses_a_future_schema_version() {
 fn append_message_halts_atomically_with_the_system_notice_and_needs_user() {
     let path = db_path("chat-halt-atomic");
     let mut chat = ChatStore::open(&path).expect("ChatStore::open must succeed");
-    let limits = limits_with_monologue_max(1);
+    let limits = limits_with_turn_message_max(1);
 
     let appended = chat
         .append_message(
@@ -443,12 +442,12 @@ fn append_message_halts_atomically_with_the_system_notice_and_needs_user() {
         .expect("append_message must succeed even though it halts the room");
     assert_eq!(
         appended.halt,
-        Some(HaltReason::Monologue),
-        "a single post must already trip monologue_max = 1"
+        Some(HaltReason::TurnBudget),
+        "a single post must already trip turn_message_max = 1"
     );
 
     let (reason, at_ms, needs_user) = chat_room_state(&path);
-    assert_eq!(reason.as_deref(), Some("monologue"));
+    assert_eq!(reason.as_deref(), Some("turn_budget"));
     assert!(at_ms.is_some());
     assert!(
         needs_user,
@@ -581,10 +580,10 @@ fn append_message_records_pending_for_a_post_that_halts_the_room() {
     let appended = chat
         .append_message(
             window_message_to("w-a", "Alpha", "only one message needed", 1_000, &["w-b"]),
-            &limits_with_monologue_max(1),
+            &limits_with_turn_message_max(1),
         )
         .expect("append_message must succeed even though it halts the room");
-    assert_eq!(appended.halt, Some(HaltReason::Monologue));
+    assert_eq!(appended.halt, Some(HaltReason::TurnBudget));
 
     assert_eq!(
         deliveries_sorted(&chat, appended.seq),
@@ -1499,33 +1498,6 @@ fn a_user_post_resets_the_turn_budget_for_the_posts_after_it() {
 }
 
 #[test]
-fn consecutive_external_posts_trip_the_monologue_halt() {
-    let path = db_path("chat-external-monologue");
-    let mut chat = ChatStore::open(&path).expect("ChatStore::open must succeed");
-    let limits = limits_with_monologue_max(2);
-    let external_post = |body: &str, at_ms: i64| NewChatMessage {
-        from_kind: "external".to_string(),
-        from_window_id: None,
-        from_name: "external".to_string(),
-        ..window_message("unused", "unused", body, at_ms)
-    };
-
-    let first = chat
-        .append_message(external_post("first from outside", 1_000), &limits)
-        .expect("append_message must succeed");
-    assert_eq!(first.halt, None);
-    let second = chat
-        .append_message(external_post("second from outside", 2_000), &limits)
-        .expect("append_message must succeed");
-
-    assert_eq!(
-        second.halt,
-        Some(HaltReason::Monologue),
-        "an external caller is a speaker like any window, so its run counts toward monologue_max"
-    );
-}
-
-#[test]
 fn the_broadcast_flag_reads_back_as_it_was_posted() {
     let path = db_path("chat-broadcast-flag");
     let mut chat = ChatStore::open(&path).expect("ChatStore::open must succeed");
@@ -1686,7 +1658,7 @@ fn clearing_the_history_removes_messages_and_deliveries_but_keeps_the_room() {
 #[test]
 fn clearing_the_history_lifts_the_halt_and_needs_user() {
     let (mut chat, _path) = open_with_alpha_room("chat-clear-halt");
-    let limits = limits_with_monologue_max(2);
+    let limits = limits_with_turn_message_max(3);
     for n in 0..3 {
         chat.append_message(alpha_message("again", 2_000 + n, &[]), &limits)
             .expect("append_message must succeed");

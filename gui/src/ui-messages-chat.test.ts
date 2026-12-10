@@ -21,7 +21,7 @@ const DELIVERY_STATES = [
 ] as const;
 
 /** Every halt reason the daemon can report. */
-const HALT_REASONS = ['repetition', 'monologue', 'turn_budget'];
+const HALT_REASONS = ['repetition', 'turn_budget'];
 
 describe('describeDeliveryState', () => {
   it.each(DELIVERY_STATES)('renders %s as a non-empty string', (state) => {
@@ -48,12 +48,12 @@ describe('describeHaltReason', () => {
     expect(describeHaltReason(reason).length).toBeGreaterThan(0);
   });
 
-  it('renders the three reasons as three distinct strings', () => {
+  it('renders the two reasons as two distinct strings', () => {
     const rendered = HALT_REASONS.map((reason) => describeHaltReason(reason));
     expect(new Set(rendered).size).toBe(HALT_REASONS.length);
   });
 
-  it('renders an unrecognized reason as a non-empty string, distinct from the three', () => {
+  it('renders an unrecognized reason as a non-empty string, distinct from the two', () => {
     const fallback = describeHaltReason('sudden_silence');
     expect(fallback.length).toBeGreaterThan(0);
     const rendered = HALT_REASONS.map((reason) => describeHaltReason(reason));
