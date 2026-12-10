@@ -294,6 +294,11 @@ fn normalize_for_similarity(text: &str) -> String {
     folded.to_lowercase()
 }
 
+/// Slack for the rounding error of the computed cosine similarity, which is
+/// far below this for any body that fits in a post, so an exactly-at-threshold
+/// pair is not judged below it. It is far smaller than one percent step.
+const SIMILARITY_TOLERANCE: f64 = 1e-9;
+
 /// A feature of a text unit: a pair of adjacent characters, or a lone
 /// character for a one-character unit.
 type CharPair = (char, Option<char>);
@@ -338,22 +343,20 @@ impl SimilarityFeatures {
     }
 
     /// Whether the cosine similarity of `self` and `other` is at least
-    /// `percent` / 100. Identical features are the same without any
-    /// arithmetic, so rounding cannot lower an exact repeat below 100%; two
-    /// empty feature sets are the same, one empty and one not are different.
+    /// `percent` / 100, up to [`SIMILARITY_TOLERANCE`] of rounding error. Two
+    /// empty feature sets are the same; one empty and one not are different.
     fn is_at_least(&self, other: &Self, percent: u64) -> bool {
-        if self == other {
-            return true;
-        }
-        if self.0.is_empty() || other.0.is_empty() {
-            return false;
+        match (self.0.is_empty(), other.0.is_empty()) {
+            (true, true) => return true,
+            (true, false) | (false, true) => return false,
+            (false, false) => {}
         }
         let dot: f64 = self
             .0
             .iter()
             .filter_map(|(pair, a)| other.0.get(pair).map(|b| a * b))
             .sum();
-        dot / (self.norm() * other.norm()) >= percent as f64 / 100.0
+        dot / (self.norm() * other.norm()) + SIMILARITY_TOLERANCE >= percent as f64 / 100.0
     }
 }
 
@@ -787,7 +790,8 @@ pub fn compose_chat_envelope(
 // `[chat]` limits' defaults and range
 // =====================================================================
 
-/// The `[chat]` policy limits: how many repeats, how big a turn, and how long a silence are tolerated before the room halts.
+/// The `[chat]` policy limits: how many repeats, how big a turn, and how long
+/// a silence are tolerated before the room halts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ChatLimits {
     /// How many same-position messages within `repetition_window` trip the

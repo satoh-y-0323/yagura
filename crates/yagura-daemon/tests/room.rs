@@ -371,27 +371,48 @@ fn repetition_counts_a_lightly_reworded_repeat_within_the_configured_similarity(
     );
 }
 
-/// `(earlier posts, the post judged, why)`: each earlier post is repeated as
-/// many times as listed; the judged post follows them from the same speaker to
-/// the same target.
-type RepetitionCase<'a> = (&'a [&'a str], &'a str, &'a str);
+/// `(earlier posts, the post judged, why, similarity percent)`: each earlier
+/// post is repeated as many times as listed; the judged post follows them from
+/// the same speaker to the same target. `None` keeps the default percent.
+type RepetitionCase<'a> = (&'a [&'a str], &'a str, &'a str, Option<u64>);
 
-fn repetition_outcome(earlier: &[&str], judged: &str) -> Option<HaltReason> {
+fn repetition_outcome(earlier: &[&str], judged: &str, percent: Option<u64>) -> Option<HaltReason> {
     let mut history: Vec<HistoryEntry> = earlier
         .iter()
         .map(|body| repetition_entry(body, &["w-b"]))
         .collect();
     history.push(repetition_entry(judged, &["w-b"]));
-    evaluate_limits(&history, &limits_for_repetition())
+    let mut limits = limits_for_repetition();
+    if let Some(percent) = percent {
+        limits.repetition_similarity_percent = percent;
+    }
+    evaluate_limits(&history, &limits)
+}
+
+/// 40 two-character words with pairwise distinct character pairs, so two
+/// posts built from them share exactly the words they have in common.
+fn forty_distinct_words(last: &str) -> String {
+    let mut words: Vec<String> = (0..39u8)
+        .map(|i| {
+            let first = char::from(b'a' + i / 26);
+            let second = char::from(b'a' + i % 26);
+            format!("{first}{second}")
+        })
+        .collect();
+    words.push(last.to_string());
+    words.join(" ")
 }
 
 #[test]
 fn repetition_does_not_count_a_clearly_different_message() {
+    let forty_words = forty_distinct_words("bn");
+    let forty_words_one_changed = forty_distinct_words("zz");
     let cases: &[RepetitionCase] = &[
         (
             &["the deployment failed again on staging"; 3],
             "coffee machine needs a new filter today",
             "unrelated English content",
+            None,
         ),
         (
             &[
@@ -401,11 +422,13 @@ fn repetition_does_not_count_a_clearly_different_message() {
             ],
             "計画を直したので確認してください",
             "four different Japanese posts are different content",
+            None,
         ),
         (
             &["👍", "🎉", "✅"],
             "🙏",
             "four different emoji-only posts are different content",
+            None,
         ),
         (
             &[
@@ -415,13 +438,24 @@ fn repetition_does_not_count_a_clearly_different_message() {
             ],
             "unrelated filler message 4",
             "short boilerplate that differs only by a number is not a repeat",
+            None,
+        ),
+        // Exact similarity is 39/40: the tolerance must stay far below one
+        // word in forty (it does not pin the tolerance itself).
+        (
+            &[forty_words.as_str(); 3],
+            forty_words_one_changed.as_str(),
+            "one word in forty differing is not an exact repeat at 100%",
+            Some(100),
         ),
     ];
 
     let wrong: Vec<String> = cases
         .iter()
-        .filter(|(earlier, judged, _)| repetition_outcome(earlier, judged).is_some())
-        .map(|(earlier, judged, why)| format!("{why}: {judged:?} after {earlier:?}"))
+        .filter(|(earlier, judged, _, percent)| {
+            repetition_outcome(earlier, judged, *percent).is_some()
+        })
+        .map(|(earlier, judged, why, _)| format!("{why}: {judged:?} after {earlier:?}"))
         .collect();
     assert!(
         wrong.is_empty(),
@@ -436,20 +470,37 @@ fn repetition_counts_a_repeat_with_one_extra_word_at_the_default_similarity() {
             &["the deployment failed again on staging"; 3],
             "build the deployment failed again on staging",
             "one added word keeps an English body above the default similarity",
+            None,
         ),
         (
             &["ステージングでデプロイが失敗しました。ログを確認してください"; 3],
             "ステージングでデプロイがまた失敗しました。ログを確認してください",
             "one added word keeps a two-sentence Japanese body above the default similarity",
+            None,
+        ),
+        // Exact similarity is 9/10: a boundary the computed value must not
+        // fall below because of rounding.
+        (
+            &["ab cd ef gh ij kl mn op qr st"; 3],
+            "ab cd ef gh ij kl mn op qr zz",
+            "nine of ten words shared is exactly the default similarity",
+            None,
+        ),
+        // Self-similarity computes to just under 1.0 for this body.
+        (
+            &["hfhfaehf ejf"; 3],
+            "hfhfaehf ejf",
+            "identical posts are the same position even at 100%",
+            Some(100),
         ),
     ];
 
     let wrong: Vec<String> = cases
         .iter()
-        .filter(|(earlier, judged, _)| {
-            repetition_outcome(earlier, judged) != Some(HaltReason::Repetition)
+        .filter(|(earlier, judged, _, percent)| {
+            repetition_outcome(earlier, judged, *percent) != Some(HaltReason::Repetition)
         })
-        .map(|(earlier, judged, why)| format!("{why}: {judged:?} after {earlier:?}"))
+        .map(|(earlier, judged, why, _)| format!("{why}: {judged:?} after {earlier:?}"))
         .collect();
     assert!(
         wrong.is_empty(),
