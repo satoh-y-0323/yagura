@@ -436,10 +436,15 @@ impl Remaining {
 /// holder's files are removed, and those a `lost` row still has are cleared
 /// without signalling or waiting for anything; an `opening` row whose holder
 /// never started the child is removed. Returns the windows that remain.
+///
+/// # Errors
+///
+/// The judgment of the holders' records panicked: no window was judged, and the
+/// start must not go on as if none were left.
 pub async fn take_back_windows(
     registry: &Arc<WindowRegistry>,
     begin: watch::Receiver<bool>,
-) -> Remaining {
+) -> Result<Remaining, tokio::task::JoinError> {
     let table = registry.window_table();
     let rows = match &table {
         Some(table) => table.rows().await,
@@ -449,7 +454,7 @@ pub async fn take_back_windows(
     let Some(context) = registry.take_back_context() else {
         // Holders end with this daemon, so no record tells whether a row's
         // window still runs; every row stays as it is.
-        return unjudged;
+        return Ok(unjudged);
     };
     let credentials_dir = registry.config().mcp_config_dir.clone();
     let context_files = (context.instance.clone(), context.holders_dir.clone());
@@ -471,14 +476,7 @@ pub async fn take_back_windows(
         }
         judged
     })
-    .await;
-    let judged = match judged {
-        Ok(judged) => judged,
-        Err(error) => {
-            tracing::error!(%error, "cannot read the holders' records; no window is taken back");
-            return unjudged;
-        }
-    };
+    .await?;
     if let Some(table) = &table {
         table
             .settle_start(judged.lost.clone(), judged.removed.clone())
@@ -499,7 +497,7 @@ pub async fn take_back_windows(
             }
         }
     }
-    remaining
+    Ok(remaining)
 }
 
 /// The reports the store kept for each window taken back, read once as the

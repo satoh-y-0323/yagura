@@ -1423,6 +1423,13 @@ impl IpcServer {
                 accepted = ipc.accept(&mut listener) => {
                     match accepted {
                         Ok(connection) => {
+                            #[cfg(feature = "fault-injection")]
+                            if self.config().faults.accept_fails() {
+                                drop(connection);
+                                return Err(IpcError::EndpointBindFailed(OsError::Io(
+                                    std::io::Error::other("simulated accept failure"),
+                                )));
+                            }
                             let server = self.clone();
                             let owner = Arc::clone(&owner);
                             tokio::spawn(async move {

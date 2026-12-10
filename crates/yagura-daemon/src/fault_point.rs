@@ -20,8 +20,10 @@ use crate::parcel_store::{ParcelStore, WaitedStore};
 /// The variable a daemon process reads the name of its armed point from.
 pub const POINT_ENV: &str = "YAGURA_FAULT_POINT";
 
-/// The variable naming the file whose existence holds [`FaultPoint::WriteFails`]
-/// in a daemon process: removing the file releases it.
+/// The variable naming the file whose existence holds a point that fails or
+/// stops until released ([`FaultPoint::WriteFails`],
+/// [`FaultPoint::ConnectionAcceptFails`] and the like) in a daemon process:
+/// removing the file releases it.
 pub const SIGNAL_ENV: &str = "YAGURA_FAULT_SIGNAL";
 
 /// One point a test can arm.
@@ -66,11 +68,19 @@ pub enum FaultPoint {
     /// window is not registered yet. Every such open stops there until the
     /// fault is released. Released only in-process.
     WindowRegistrationPaused,
+    /// While the signal file exists, the listener's next accepted connection
+    /// is dropped and the serving loop returns the error a failed accept
+    /// returns. The daemon process then ends by that error, not by an abort.
+    ConnectionAcceptFails,
+    /// The daemon's body has built everything it serves with and is about to
+    /// serve; it panics there, with every local of the body still alive. The
+    /// daemon process then ends by that panic, not by an abort.
+    PanicsBeforeServing,
 }
 
 impl FaultPoint {
     /// Every point, in the order of [`FaultPoint::name`]'s table.
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 14] = [
         Self::HandoffDeposited,
         Self::WriteFails,
         Self::ParcelEndHalfSettled,
@@ -83,6 +93,8 @@ impl FaultPoint {
         Self::WindowRowUpdatePaused,
         Self::WindowRowUpdateFails,
         Self::WindowRegistrationPaused,
+        Self::ConnectionAcceptFails,
+        Self::PanicsBeforeServing,
     ];
 
     /// The point's name, as [`POINT_ENV`] carries it.
@@ -101,6 +113,8 @@ impl FaultPoint {
             Self::WindowRowUpdatePaused => "window_row_update_paused",
             Self::WindowRowUpdateFails => "window_row_update_fails",
             Self::WindowRegistrationPaused => "window_registration_paused",
+            Self::ConnectionAcceptFails => "connection_accept_fails",
+            Self::PanicsBeforeServing => "panics_before_serving",
         }
     }
 
@@ -110,10 +124,10 @@ impl FaultPoint {
         Self::ALL.into_iter().find(|point| point.name() == name)
     }
 
-    /// Whether the daemon ends itself at this point; the others stop or fail
-    /// its work until released.
+    /// Whether the daemon aborts at this point; the others stop or fail its
+    /// work until released, or end it by an error or a panic.
     #[must_use]
-    pub const fn ends_daemon(self) -> bool {
+    pub const fn aborts_daemon(self) -> bool {
         !matches!(
             self,
             Self::WriteFails
@@ -122,6 +136,8 @@ impl FaultPoint {
                 | Self::WindowRowUpdatePaused
                 | Self::WindowRowUpdateFails
                 | Self::WindowRegistrationPaused
+                | Self::ConnectionAcceptFails
+                | Self::PanicsBeforeServing
         )
     }
 
@@ -251,7 +267,7 @@ impl FaultPoints {
         let Some(armed) = &self.armed else {
             return;
         };
-        if armed.point.ends_daemon() {
+        if armed.point.aborts_daemon() {
             *armed.store.lock().unwrap_or_else(PoisonError::into_inner) = Some(store.waited());
         }
         store.arm_writer(self.clone());
@@ -296,7 +312,7 @@ impl FaultPoints {
     fn ending_at(&self, point: FaultPoint) -> Option<&Armed> {
         self.armed
             .as_deref()
-            .filter(|armed| armed.point == point && point.ends_daemon())
+            .filter(|armed| armed.point == point && point.aborts_daemon())
     }
 
     /// Whether the parcel writer's next write fails.
@@ -308,6 +324,26 @@ impl FaultPoints {
     /// released.
     pub(crate) fn pause_writer(&self) {
         self.pause_at(FaultPoint::WriterPaused);
+    }
+
+    /// Whether the connection the listener just accepted is to be dropped and
+    /// the serving loop ended by an accept error.
+    pub(crate) fn accept_fails(&self) -> bool {
+        self.fails_at(FaultPoint::ConnectionAcceptFails)
+    }
+
+    /// Panics when [`FaultPoint::PanicsBeforeServing`] is armed.
+    #[allow(clippy::panic)] // the daemon body's panic path is made on purpose to be tested
+    pub fn panic_before_serving(&self) {
+        let Some(armed) = self
+            .armed
+            .as_ref()
+            .filter(|armed| armed.point == FaultPoint::PanicsBeforeServing)
+        else {
+            return;
+        };
+        armed.reached.send_replace(true);
+        panic!("fault point reached: panics_before_serving");
     }
 
     /// Whether the window table writer's next write of a window's values

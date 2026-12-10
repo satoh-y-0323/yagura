@@ -620,6 +620,72 @@ async fn async_main(
     }
 
     let registry = Arc::new(WindowRegistry::new(config.clone()));
+    // Held out here so that a body that ends any way but by `--shutdown` leaves
+    // the registry, and with it every window and credentials folder, undropped.
+    let kept_registry = Arc::clone(&registry);
+    let body = tokio::spawn(async move {
+        serve(
+            registry,
+            config,
+            ServeInputs {
+                endpoint,
+                listener,
+                daemon_sid,
+                env_store_db,
+                data_base_dir,
+                namespace,
+            },
+        )
+        .await
+    });
+    match body.await {
+        Ok(Ok(code)) => {
+            drop(kept_registry);
+            Ok(code)
+        }
+        Ok(Err(error)) => {
+            tracing::error!(
+                "the daemon stopped with an error; its windows and their credentials are left \
+                 for the next daemon: {error:#}"
+            );
+            std::process::exit(1);
+        }
+        Err(error) => {
+            tracing::error!(
+                "the daemon stopped on a panic; its windows and their credentials are left \
+                 for the next daemon: {error}"
+            );
+            std::process::exit(1);
+        }
+    }
+}
+
+/// What `serve` takes from the start besides the registry and the config.
+struct ServeInputs {
+    endpoint: String,
+    listener: <PlatformIpc as IpcTransport>::Listener,
+    daemon_sid: String,
+    env_store_db: Option<std::ffi::OsString>,
+    data_base_dir: Option<PathBuf>,
+    namespace: yagura_os::InstanceNamespace,
+}
+
+/// Everything after the registry exists, up to and including the serve loop.
+/// Returns only by `--shutdown` (`Ok`) or by an error; the caller leaves the
+/// windows alone for either failure.
+async fn serve(
+    registry: Arc<WindowRegistry>,
+    mut config: DaemonConfig,
+    inputs: ServeInputs,
+) -> Result<ExitCode> {
+    let ServeInputs {
+        endpoint,
+        listener,
+        daemon_sid,
+        env_store_db,
+        data_base_dir,
+        namespace,
+    } = inputs;
 
     // The store is wired before any window can be opened or taken back.
     let explicit_db_path = config.store_db_path.clone();
@@ -653,17 +719,20 @@ async fn async_main(
     // before any connection is accepted; each one's holder is reached once
     // the server accepts, since a holder lets in only a daemon it can reach.
     let (accepting, accepted) = tokio::sync::watch::channel(false);
-    let remaining = yagura_daemon::recovery::take_back_windows(&registry, accepted).await;
+    let remaining = yagura_daemon::recovery::take_back_windows(&registry, accepted)
+        .await
+        .context("taking the windows back panicked")?;
     let remaining_ids = remaining.window_ids();
 
     // The endpoint is held and the windows that remain are known, so what is
     // left in there for any other window belongs to no window that may run.
     if let Some(dir) = config.mcp_config_dir.clone() {
         let registry = Arc::clone(&registry);
-        let _ = tokio::task::spawn_blocking(move || {
+        tokio::task::spawn_blocking(move || {
             registry.remove_stale_credentials(&dir, &remaining);
         })
-        .await;
+        .await
+        .context("the startup credentials cleanup panicked")?;
     }
 
     // Opening a database is blocking I/O, so it runs on a blocking thread
@@ -702,6 +771,8 @@ async fn async_main(
     .await
     .context("default palette store initialization panicked")?;
 
+    #[cfg(feature = "fault-injection")]
+    let faults = config.faults.clone();
     let mut server = IpcServer::new_with_chat(registry, endpoint, config, chat)
         .with_ledger(ledger)
         .with_accepting(accepting);
@@ -710,6 +781,8 @@ async fn async_main(
     }
     server.restore_kept_parcels().await;
     let server = Arc::new(server);
+    #[cfg(feature = "fault-injection")]
+    faults.panic_before_serving();
     server
         .run_with_listener(listener, daemon_sid)
         .await

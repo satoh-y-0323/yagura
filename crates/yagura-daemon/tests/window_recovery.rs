@@ -5111,3 +5111,244 @@ async fn a_taken_back_wait_window_with_no_wait_is_asked_again_and_its_next_wait_
     assert_eq!(stream, yagura_protocol::DeliveryStream::Stderr);
     assert_eq!(code, 2);
 }
+
+/// A window of `profile` "launch": a `hex` holder child with a credentials folder of its
+/// own.
+fn write_launch_profile(sandbox: &Sandbox) {
+    sandbox.write_probe_profile(
+        "launch",
+        &[&holder_child(), "hex"],
+        "\n[credentials]\nmode = \"launch\"\n\n[hooks]\nargs = [\"--creds\", \"{credentials_file}\"]\n",
+    );
+}
+
+/// The one credentials folder the sandbox's daemons hold.
+fn only_credentials_folder(sandbox: &Sandbox) -> PathBuf {
+    let folders: Vec<PathBuf> = std::fs::read_dir(sandbox.state_root().join("mcp"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with("credentials-")
+        })
+        .map(|entry| entry.path())
+        .collect();
+    assert_eq!(
+        folders.len(),
+        1,
+        "one launch window has one credentials folder: {folders:?}"
+    );
+    folders[0].clone()
+}
+
+fn process_alive(pid: u32, start: Option<&str>) -> bool {
+    let start: ProcessStart = start
+        .expect("the record carries the process's start")
+        .parse()
+        .expect("the record's start reads back");
+    yagura_os::process_liveness(pid, &start) == Liveness::Alive
+}
+
+/// What a daemon that ended other than by `--shutdown` must have left of the window
+/// `record` names: its holder and child running, and its credentials folder with the file.
+fn left_by_the_ended_daemon(record: &HolderRecord, folder: &Path) -> Vec<String> {
+    let mut problems = Vec::new();
+    if !process_alive(record.holder_pid, record.holder_start.as_deref()) {
+        problems.push("the window's holder ended".to_owned());
+    }
+    if !record
+        .child_pid
+        .is_some_and(|pid| process_alive(pid, record.child_start.as_deref()))
+    {
+        problems.push("the window's child ended".to_owned());
+    }
+    if !folder.join("credentials.json").exists() {
+        problems.push(format!(
+            "the window's credentials folder or file is gone: {}",
+            folder.display()
+        ));
+    }
+    problems
+}
+
+/// Starts the next daemon, which must take the window back, and closes the window through
+/// it: the holder ends and the credentials folder goes with the window.
+async fn next_daemon_takes_the_window_back_and_ends_it(
+    sandbox: &Sandbox,
+    window_id: &str,
+    record: &HolderRecord,
+    folder: &Path,
+) {
+    let mut next = sandbox.start().await;
+    listed(&mut next, sandbox, window_id).await;
+    assert!(
+        folder.join("credentials.json").exists(),
+        "the next daemon's start must keep the window's credentials"
+    );
+    let holder = handle_of(record.holder_pid, record.holder_start.as_deref());
+    send(
+        &mut next.client,
+        &ClientMessage::CloseWindow {
+            window_id: window_id.to_owned(),
+            force: Some(false),
+        },
+    )
+    .await;
+    match read_response(&mut next.client).await {
+        DaemonMessage::WindowClosed { .. } => {}
+        other => panic!("expected window_closed, got {other:?}"),
+    }
+    crate::hooks_injection::until_gone(folder).await;
+    wait_dead(&holder, "the holder of the window the next daemon closed").await;
+}
+
+/// A daemon that ends by the error its serving loop returns (here a failed accept) ends
+/// with exit code 1 and ends no window: the windows' holders and children keep running and
+/// their credentials stay, and the next daemon takes the windows back.
+#[tokio::test]
+async fn a_daemon_that_ends_by_an_error_leaves_its_windows_and_their_credentials_to_the_next() {
+    let sandbox = Sandbox::new("exit-error");
+    write_launch_profile(&sandbox);
+    let signal = sandbox.tree.path().join("accept-fails");
+    let mut first = sandbox
+        .start_at_fault(
+            yagura_daemon::fault_point::FaultPoint::ConnectionAcceptFails,
+            Some(&signal),
+        )
+        .await;
+    let window_id = first.open_profile_window(&sandbox, "launch").await;
+    let folder = only_credentials_folder(&sandbox);
+    let record = record_of(&sandbox, &window_id);
+
+    std::fs::write(&signal, b"").unwrap();
+    // The one connection the armed loop accepts and drops.
+    let _accepted = connect(&sandbox).await;
+    let ended = first.wait_for_fault_end().await;
+
+    let mut problems = left_by_the_ended_daemon(&record, &folder);
+    if ended.code() != Some(1) {
+        problems.push(format!("the daemon ended with {ended:?}, not exit code 1"));
+    }
+    assert!(
+        problems.is_empty(),
+        "{problems:?}; daemon log:\n{}",
+        sandbox.daemon_log()
+    );
+    next_daemon_takes_the_window_back_and_ends_it(&sandbox, &window_id, &record, &folder).await;
+}
+
+/// A daemon whose body panics ends with exit code 1 as one that returns an error does,
+/// and ends no window: the next daemon takes back the window the first left.
+#[tokio::test]
+async fn a_daemon_whose_body_panics_leaves_its_windows_and_their_credentials_to_the_next() {
+    let sandbox = Sandbox::new("exit-panic");
+    write_launch_profile(&sandbox);
+    let mut first = sandbox.start().await;
+    let window_id = first.open_profile_window(&sandbox, "launch").await;
+    let folder = only_credentials_folder(&sandbox);
+    let record = record_of(&sandbox, &window_id);
+    first.kill_keeping_windows();
+
+    // The daemon ends before it serves anyone, so nothing connects to it: its end is the
+    // process's own.
+    let mut second = sandbox.spawn_at_fault(
+        yagura_daemon::fault_point::FaultPoint::PanicsBeforeServing,
+        None,
+    );
+    let ended = second.wait_for_end().await;
+
+    let mut problems = left_by_the_ended_daemon(&record, &folder);
+    if ended.code() != Some(1) {
+        problems.push(format!("the daemon ended with {ended:?}, not exit code 1"));
+    }
+    assert!(
+        problems.is_empty(),
+        "{problems:?}; daemon log:\n{}",
+        sandbox.daemon_log()
+    );
+    next_daemon_takes_the_window_back_and_ends_it(&sandbox, &window_id, &record, &folder).await;
+}
+
+/// A `--shutdown` ends the daemon through the same exit as the other ends, which drops the
+/// windows' values: a window whose holder does not end within the shutdown's grace has its
+/// credentials folder removed with the daemon, not left behind.
+#[tokio::test]
+async fn a_shutdown_leaves_no_credentials_folder_of_a_window_whose_holder_did_not_end() {
+    const NAME: &str = "shutdown-record";
+    let sandbox = Sandbox::new("exit-shutdown");
+    write_launch_profile(&sandbox);
+    let mut first = sandbox.start().await;
+    let window_id = first.open_profile_window(&sandbox, "launch").await;
+    let folder = only_credentials_folder(&sandbox);
+    let record = record_of(&sandbox, &window_id);
+    first.kill_keeping_windows();
+    // A window without a row takes the values its holder's launch record keeps, and only
+    // once the holder has welcomed the daemon: the record's name is not listed before.
+    {
+        let conn = rusqlite::Connection::open(store_db(&sandbox)).unwrap();
+        conn.execute("DELETE FROM windows WHERE window_id = ?1", [&window_id])
+            .unwrap();
+    }
+    let fakes = sandbox.tree.make_dir("fake");
+    let launch_file = fakes.join("shutdown.record");
+    std::fs::write(
+        &launch_file,
+        serde_json::json!({
+            "window_id": window_id,
+            "token": TOKEN,
+            "window": { "name": NAME, "cwd": ".", "command": ["idle"], "credentials": "launch" },
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let mut stand_in = replace_holder_with(
+        &sandbox,
+        &record,
+        &["gate", utf8(&launch_file)],
+        fakes.join("shutdown.log"),
+    )
+    .await;
+
+    let mut next = sandbox.start().await;
+    let before = listed(&mut next, &sandbox, &window_id).await;
+    stand_in
+        .wait_logged("the next daemon's Hello", hello_logged)
+        .await;
+    assert_ne!(
+        before.name, NAME,
+        "the record's name must not be listed before the holder's Welcome"
+    );
+    stand_in.answer(&stand_in.welcome_own_child());
+    until_named(&mut next, &sandbox, &window_id, NAME).await;
+
+    send(&mut next.client, &ClientMessage::Shutdown).await;
+    let ended = next.wait_for_fault_end().await;
+
+    // The scene: the stand-in was asked to end and did not, and outlives the daemon.
+    let (holder_runs, _) = stand_in.running();
+    assert!(
+        holder_runs,
+        "the stand-in holder must outlive the daemon's shutdown"
+    );
+    assert!(
+        stand_in
+            .log_lines()
+            .iter()
+            .any(|line| line.starts_with("FRAME Terminate")),
+        "the daemon must have asked the stand-in holder to end: {:?}",
+        stand_in.log_lines()
+    );
+    assert!(
+        ended.success(),
+        "the shutdown ends the daemon cleanly, got {ended:?}"
+    );
+    assert!(
+        !folder.exists(),
+        "the credentials folder of a window whose holder outlived the shutdown must go with \
+         the daemon: {}",
+        folder.display()
+    );
+}

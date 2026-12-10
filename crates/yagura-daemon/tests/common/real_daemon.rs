@@ -257,6 +257,25 @@ impl Sandbox {
         self.start_from(&env).await
     }
 
+    /// Starts the daemon with `point` armed, as [`Sandbox::start_at_fault`] does, and does
+    /// not connect to it: for a point at which the daemon ends before it serves anyone, so
+    /// no connection can be made to wait on. The process's end is read with
+    /// [`UnconnectedDaemon::wait_for_end`].
+    // As for `Sandbox::start_at_fault`.
+    #[allow(dead_code)]
+    pub fn spawn_at_fault(&self, point: FaultPoint, signal: Option<&Path>) -> UnconnectedDaemon {
+        let signal = signal.map(|path| {
+            path.to_str()
+                .expect("the fault signal path must be UTF-8")
+                .to_string()
+        });
+        let mut env = vec![(fault_point::POINT_ENV, point.name())];
+        if let Some(signal) = signal.as_deref() {
+            env.push((fault_point::SIGNAL_ENV, signal));
+        }
+        UnconnectedDaemon(self.spawn_daemon(&daemon_bin(), &env, true, &[]))
+    }
+
     /// [`Sandbox::start`] with `args` added to the daemon's command line.
     pub async fn start_with_args(&self, args: &[&str]) -> RunningDaemon {
         self.start_from_with_args(&[], args).await
@@ -341,6 +360,26 @@ impl Drop for RunningDaemon {
             let _ =
                 yagura_test_support::process::end_recorded_holders(dir, Some(instance.as_ref()));
         }
+    }
+}
+
+/// A daemon process nothing is connected to. Dropping it kills the process, which leaves
+/// its windows' holders to the sandbox's drop.
+pub struct UnconnectedDaemon(Child);
+
+impl Drop for UnconnectedDaemon {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+impl UnconnectedDaemon {
+    /// Waits for the process to end and returns how it ended; [`HANG_GUARD`] only bounds
+    /// the wait (see [`wait_for_end`]).
+    #[allow(dead_code)]
+    pub async fn wait_for_end(&mut self) -> ExitStatus {
+        wait_for_end(&mut self.0, "the daemon started without a connection").await
     }
 }
 
