@@ -254,6 +254,27 @@ pub enum HaltReason {
     TurnBudget,
 }
 
+impl HaltReason {
+    /// The one spelling of this reason, shared by the store column and the wire.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Repetition => "repetition",
+            Self::TurnBudget => "turn_budget",
+        }
+    }
+
+    /// The reason `value` spells, or `None` for one this version does not have.
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "repetition" => Some(Self::Repetition),
+            "turn_budget" => Some(Self::TurnBudget),
+            _ => None,
+        }
+    }
+}
+
 /// Normalizes text for the repetition similarity check: full-width Latin and
 /// punctuation folded to ASCII, ideographic space folded to a plain space, and
 /// lowercased by the Unicode case mapping. No other normalization is applied:

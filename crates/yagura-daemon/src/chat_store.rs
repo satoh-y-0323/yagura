@@ -144,24 +144,6 @@ pub struct ChatStore {
     conn: Connection,
 }
 
-/// The wire vocabulary [`room::HaltReason`] is stored as, in `chat_room.halted_reason`.
-fn halt_reason_str(reason: room::HaltReason) -> &'static str {
-    match reason {
-        room::HaltReason::Repetition => "repetition",
-        room::HaltReason::TurnBudget => "turn_budget",
-    }
-}
-
-/// The inverse of [`halt_reason_str`]. `None` for any reason this version does
-/// not have, which reads back as "not halted" rather than panicking.
-fn parse_halt_reason(reason: &str) -> Option<room::HaltReason> {
-    match reason {
-        "repetition" => Some(room::HaltReason::Repetition),
-        "turn_budget" => Some(room::HaltReason::TurnBudget),
-        _ => None,
-    }
-}
-
 /// `chat_room`'s persisted halt and `needs_user` flag for one room: the
 /// single source of truth [`ChatStore::room_status`] reads back, exactly as
 /// any writer in this module last left it -- including one from a previous
@@ -224,7 +206,7 @@ fn row_to_room_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<RoomRow> {
     let last_at_ms: Option<i64> = row.get(7)?;
 
     let halted = match (halted_reason.as_deref(), halted_at_ms) {
-        (Some(reason_str), Some(at_ms)) => parse_halt_reason(reason_str).map(|r| (r, at_ms)),
+        (Some(reason_str), Some(at_ms)) => room::HaltReason::parse(reason_str).map(|r| (r, at_ms)),
         _ => None,
     };
     Ok(RoomRow {
@@ -247,7 +229,7 @@ fn read_room_status(conn: &Connection, room_id: &str) -> Result<RoomStatus, Stor
         |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
     )?;
     let halted = match (reason.as_deref(), at_ms) {
-        (Some(reason_str), Some(at_ms)) => parse_halt_reason(reason_str).map(|r| (r, at_ms)),
+        (Some(reason_str), Some(at_ms)) => room::HaltReason::parse(reason_str).map(|r| (r, at_ms)),
         _ => None,
     };
     Ok(RoomStatus {
@@ -355,7 +337,7 @@ fn append_in(
             "system",
             None,
             "system",
-            &format!("the room halted ({})", halt_reason_str(reason)),
+            &format!("the room halted ({})", reason.as_str()),
             &[],
             true,
             false,
@@ -584,7 +566,7 @@ fn apply_halt(
     tx.execute_fixed(
         "UPDATE chat_room SET halted_reason = ?2, halted_at_ms = ?3, needs_user = 1 \
          WHERE room_id = ?1",
-        params![room_id, halt_reason_str(reason), at_ms],
+        params![room_id, reason.as_str(), at_ms],
     )?;
     Ok(())
 }

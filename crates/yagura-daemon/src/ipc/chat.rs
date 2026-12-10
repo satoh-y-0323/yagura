@@ -672,15 +672,6 @@ pub(super) fn room_members(
         .collect()
 }
 
-/// The wire spelling of a [`room::HaltReason`], the same vocabulary
-/// [`ChatHalt::reason`] carries.
-fn chat_halt_reason_str(reason: room::HaltReason) -> &'static str {
-    match reason {
-        room::HaltReason::Repetition => "repetition",
-        room::HaltReason::TurnBudget => "turn_budget",
-    }
-}
-
 /// `(from_kind, from_name, from_window_id, envelope_from)` for the poster
 /// named by `origin`.
 fn poster_identity(
@@ -1657,7 +1648,7 @@ pub(super) async fn handle_read_chat(
         .collect();
 
     let halted = status.halted.map(|(reason, since_ms)| ChatHalt {
-        reason: chat_halt_reason_str(reason).to_string(),
+        reason: reason.as_str().to_string(),
         since_ms: u64::try_from(since_ms).unwrap_or(0),
     });
     let needs_user = status.needs_user;
@@ -1739,7 +1730,7 @@ pub(super) async fn handle_list_chat_rooms(
                 participant_count: u32::try_from(members).unwrap_or(u32::MAX),
                 needs_user: row.needs_user,
                 halted: row.halted.map(|(reason, since_ms)| ChatHalt {
-                    reason: chat_halt_reason_str(reason).to_string(),
+                    reason: reason.as_str().to_string(),
                     since_ms: u64::try_from(since_ms).unwrap_or(0),
                 }),
                 last_at_ms: row
