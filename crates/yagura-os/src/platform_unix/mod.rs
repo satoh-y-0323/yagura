@@ -1099,6 +1099,24 @@ pub fn open_regular_file(path: &Path) -> std::io::Result<std::fs::File> {
     Ok(file)
 }
 
+/// Opens `path` read-only if it is a regular file and not a link. `O_NOFOLLOW`
+/// makes the open itself refuse a link; the pre-open `symlink_metadata` keeps
+/// a FIFO or device from being opened at all, and the post-open check on the
+/// same handle covers a swap in between.
+pub fn open_regular_file_no_follow(path: &Path) -> std::io::Result<std::fs::File> {
+    if !std::fs::symlink_metadata(path)?.is_file() {
+        return Err(not_a_regular_file());
+    }
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY | libc::O_CLOEXEC)
+        .open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(not_a_regular_file());
+    }
+    Ok(file)
+}
+
 fn not_a_regular_file() -> std::io::Error {
     std::io::Error::new(std::io::ErrorKind::InvalidInput, "not a regular file")
 }

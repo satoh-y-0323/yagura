@@ -77,8 +77,8 @@ pub enum FaultPoint {
     /// daemon process then ends by that panic, not by an abort.
     PanicsBeforeServing,
     /// The take-back judgment has decided one window's destination; it panics
-    /// there, once, and every later judgment goes on. The daemon process then
-    /// ends by what the panic becomes, not by an abort.
+    /// there, once, and every later judgment goes on. The panic stays with that
+    /// window; the daemon keeps serving.
     TakeBackJudgmentPanicsOnce,
 }
 
@@ -130,8 +130,9 @@ impl FaultPoint {
         Self::ALL.into_iter().find(|point| point.name() == name)
     }
 
-    /// Whether the daemon aborts at this point; the others stop or fail its
-    /// work until released, or end it by an error or a panic.
+    /// Whether the daemon aborts at this point; the others do not abort it:
+    /// they stop or fail its work until released, end it by an error or a
+    /// panic, or (the take-back judgment's panic) leave it serving.
     #[must_use]
     pub const fn aborts_daemon(self) -> bool {
         !matches!(

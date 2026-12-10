@@ -98,6 +98,31 @@ pub fn open_regular_file(path: &Path) -> std::io::Result<std::fs::File> {
     }
 }
 
+/// Opens `path` for reading only if it is a regular file that is not reached
+/// through a link: a link at `path` is refused, not followed.
+///
+/// On Unix the open itself refuses a link (`O_NOFOLLOW`) and the opened handle
+/// is then checked to be a regular file, so there is no gap between a check and
+/// the open for a link to be swapped into. On Windows a link is refused by a
+/// check before [`open_regular_file`] opens the path; that open follows a link
+/// swapped in between, which Windows has no single call to close.
+///
+/// # Errors
+///
+/// Returns the open error as is (so a missing path is `NotFound`), and
+/// [`std::io::ErrorKind::InvalidInput`] when the path is a link or not a
+/// regular file (on Unix a link may instead come back as the open's own error).
+pub fn open_regular_file_no_follow(path: &Path) -> std::io::Result<std::fs::File> {
+    #[cfg(windows)]
+    {
+        platform_windows::open_regular_file_no_follow(path)
+    }
+    #[cfg(not(windows))]
+    {
+        platform_unix::open_regular_file_no_follow(path)
+    }
+}
+
 /// Failure of an operating-system operation behind this boundary.
 #[derive(Debug, thiserror::Error)]
 pub enum OsError {

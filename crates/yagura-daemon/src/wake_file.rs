@@ -219,7 +219,13 @@ pub(crate) fn read_slot_record(dir: &Path) -> Option<WakeSlotId> {
         SLOT_RECORD_FILE_NAME,
         SLOT_RECORD_MAX_BYTES,
     )?;
-    serde_json::from_slice(&bytes).ok()
+    serde_json::from_slice(&bytes)
+        .inspect_err(|_| {
+            tracing::warn!(
+                "a credentials folder's wake slot record is not a slot; it is read as a previous version's folder"
+            );
+        })
+        .ok()
 }
 
 /// The slots this daemon's windows hold, per guest base: a number with its
@@ -799,6 +805,44 @@ mod tests {
             read_slot_record(&linked),
             None,
             "a link to another folder's well-formed record names no slot of this folder"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_answer_that_is_a_link_to_another_folders_answer_is_not_read() {
+        let tree = yagura_test_support::paths::TempDir::new("yagura-answer-link", "link");
+        let credentials = |dir: &Path| {
+            let file = dir.join("credentials.json");
+            std::fs::write(
+                &file,
+                r#"{"window_id":"w-answer","token":"00112233445566778899aabbccddeeff"}"#,
+            )
+            .unwrap();
+            file
+        };
+        let own = tree.make_dir("own");
+        let own_credentials = credentials(&own);
+        std::fs::write(own.join(answer_file_name("SessionStart")), "answer").unwrap();
+        assert_eq!(
+            answer_beside(&own_credentials, "SessionStart"),
+            Some(b"answer".to_vec()),
+            "the folder's own answer is read"
+        );
+
+        let elsewhere = tree.make_dir("elsewhere");
+        std::fs::write(elsewhere.join(answer_file_name("SessionStart")), "other").unwrap();
+        let linked = tree.make_dir("linked");
+        let linked_credentials = credentials(&linked);
+        std::os::unix::fs::symlink(
+            elsewhere.join(answer_file_name("SessionStart")),
+            linked.join(answer_file_name("SessionStart")),
+        )
+        .unwrap();
+        assert_eq!(
+            answer_beside(&linked_credentials, "SessionStart"),
+            None,
+            "a link to another folder's answer is not this folder's answer"
         );
     }
 }

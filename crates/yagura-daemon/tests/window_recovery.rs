@@ -218,11 +218,15 @@ fn record_of(sandbox: &Sandbox, window_id: &str) -> HolderRecord {
     })
 }
 
-fn handle_of(pid: u32, start: Option<&str>) -> ProcessHandle {
-    let start: ProcessStart = start
+fn recorded_start(start: Option<&str>) -> ProcessStart {
+    start
         .expect("the record carries the process's start")
         .parse()
-        .expect("the record's start reads back");
+        .expect("the record's start reads back")
+}
+
+fn handle_of(pid: u32, start: Option<&str>) -> ProcessHandle {
+    let start = recorded_start(start);
     ProcessHandle::open(pid, &start)
         .expect("open the recorded process")
         .expect("the recorded process must be running")
@@ -5124,32 +5128,17 @@ fn write_launch_profile(sandbox: &Sandbox) {
 
 /// The one credentials folder the sandbox's daemons hold.
 fn only_credentials_folder(sandbox: &Sandbox) -> PathBuf {
-    let folders: Vec<PathBuf> = std::fs::read_dir(sandbox.state_root().join("mcp"))
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|entry| {
-            entry
-                .file_name()
-                .to_string_lossy()
-                .starts_with("credentials-")
-        })
-        .map(|entry| entry.path())
-        .collect();
+    let folders = credentials_folders(sandbox);
     assert_eq!(
         folders.len(),
         1,
         "one launch window has one credentials folder: {folders:?}"
     );
-    folders[0].clone()
+    folders.into_iter().next().expect("one folder")
 }
 
 fn process_alive(pid: u32, start: Option<&str>) -> bool {
-    let start: ProcessStart = start
-        .expect("the record carries the process's start")
-        .parse()
-        .expect("the record's start reads back");
-    yagura_os::process_liveness(pid, &start) == Liveness::Alive
+    yagura_os::process_liveness(pid, &recorded_start(start)) == Liveness::Alive
 }
 
 /// What a daemon that ended other than by `--shutdown` must have left of the window

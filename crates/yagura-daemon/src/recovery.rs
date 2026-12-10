@@ -471,15 +471,6 @@ pub async fn take_back_windows(
         if let Some(dir) = credentials_dir {
             give_credentials(&mut judged.survivors, &dir);
         }
-        for window_id in &judged.lost_records {
-            isolated(window_id, || {
-                clear_lost_record(&HolderFiles {
-                    instance: &context.instance,
-                    holders_dir: &context.holders_dir,
-                    window_id,
-                });
-            });
-        }
         judged
     })
     .await?;
@@ -540,9 +531,6 @@ struct Judged {
     /// Windows whose holder is gone: what follows whose end is left until the
     /// daemon accepts connections.
     gone: Vec<String>,
-    /// Windows whose row is `lost` and still has the record of a holder that
-    /// may run: cleared at once, as there is no end to publish first.
-    lost_records: Vec<String>,
 }
 
 impl Judged {
@@ -561,7 +549,6 @@ impl Judged {
         self.removed.extend(other.removed);
         self.left.extend(other.left);
         self.gone.extend(other.gone);
-        self.lost_records.extend(other.lost_records);
     }
 }
 
@@ -571,17 +558,9 @@ impl Judged {
 fn isolated<T>(window_id: &str, step: impl FnOnce() -> T + std::panic::UnwindSafe) -> Option<T> {
     match std::panic::catch_unwind(step) {
         Ok(value) => Some(value),
-        Err(payload) => {
-            let reason = payload
-                .downcast_ref::<&str>()
-                .copied()
-                .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
-                .unwrap_or("unknown panic");
-            tracing::warn!(
-                window_id,
-                reason,
-                "judging a window panicked; it is left as it is"
-            );
+        Err(_) => {
+            // The panic's text may quote what the step read, so it is not logged.
+            tracing::warn!(window_id, "judging a window panicked; it is left as it is");
             None
         }
     }
@@ -679,7 +658,13 @@ impl Judge<'_> {
             // `lost` is an end, but this holder's end is not known: nothing
             // its record names is signalled or waited for to clear it.
             (RowState::Lost, Holder::Runs(_)) => {
-                judged.lost_records.push(window_id.clone());
+                // Cleared at once, as there is no end to publish first. It runs
+                // inside this window's isolated step, with the rest of its judgment.
+                clear_lost_record(&HolderFiles {
+                    instance: self.instance,
+                    holders_dir: self.holders_dir,
+                    window_id: &window_id,
+                });
                 judged.already_lost.push(window_id);
             }
             // A holder that has not started the child would start it on a

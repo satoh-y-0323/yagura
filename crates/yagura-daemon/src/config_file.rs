@@ -1,4 +1,4 @@
-//! Reading an operator's config file with a size cap.
+//! Reading files the daemon takes in from disk, with a size cap.
 
 use std::io::Read;
 use std::path::Path;
@@ -43,7 +43,14 @@ pub(crate) fn read_config_file_up_to(
     path: &Path,
     max_bytes: usize,
 ) -> Result<Option<Vec<u8>>, ConfigFileError> {
-    let file = match yagura_os::open_regular_file(path) {
+    read_opened_up_to(yagura_os::open_regular_file(path), max_bytes)
+}
+
+fn read_opened_up_to(
+    opened: std::io::Result<std::fs::File>,
+    max_bytes: usize,
+) -> Result<Option<Vec<u8>>, ConfigFileError> {
+    let file = match opened {
         Ok(file) => file,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(err) => return Err(ConfigFileError::Io(err)),
@@ -60,16 +67,9 @@ pub(crate) fn read_config_file_up_to(
 
 /// The bytes of the file `name` that lies in the credentials folder `dir`
 /// itself, read up to `max_bytes`; `None` when it is absent, a link (a link
-/// could name another folder's file, so it is not followed), not a plain
-/// file, or larger than `max_bytes`.
+/// could name another folder's file, so it is refused when opened, not
+/// followed), not a plain file, or larger than `max_bytes`.
 pub(crate) fn read_folder_own_file(dir: &Path, name: &str, max_bytes: usize) -> Option<Vec<u8>> {
-    let path = dir.join(name);
-    if std::fs::symlink_metadata(&path)
-        .ok()?
-        .file_type()
-        .is_symlink()
-    {
-        return None;
-    }
-    read_config_file_up_to(&path, max_bytes).ok()?
+    let opened = yagura_os::open_regular_file_no_follow(&dir.join(name));
+    read_opened_up_to(opened, max_bytes).ok()?
 }

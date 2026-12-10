@@ -502,6 +502,18 @@ pub fn open_regular_file(path: &Path) -> std::io::Result<std::fs::File> {
     Ok(file)
 }
 
+/// Opens `path` read-only if it is a regular file and not a link. A link is
+/// refused by `symlink_metadata` before [`open_regular_file`] opens the path.
+pub fn open_regular_file_no_follow(path: &Path) -> std::io::Result<std::fs::File> {
+    if !std::fs::symlink_metadata(path)?.is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "not a regular file",
+        ));
+    }
+    open_regular_file(path)
+}
+
 /// Moves the file or directory `from` to `to` without replacing anything.
 ///
 /// `MoveFileExW` without `MOVEFILE_REPLACE_EXISTING` fails with
