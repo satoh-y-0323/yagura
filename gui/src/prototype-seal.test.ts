@@ -25,10 +25,9 @@ const { mountMock, sealedWhenMounted } = vi.hoisted(() => {
   };
 });
 
-vi.mock('svelte', async (importOriginal) => {
-  const actual = await importOriginal<Record<string, unknown>>();
-  return { ...actual, mount: mountMock };
-});
+// The entry point takes only `mount` from Svelte. Loading the real runtime as well
+// would spend most of this test's time budget on modules it never calls.
+vi.mock('svelte', () => ({ mount: mountMock }));
 
 // Only the order of sealing and mounting is measured; loading the real App would
 // tie this test's run time to the size of the whole app.
