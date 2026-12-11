@@ -7,9 +7,9 @@
 //! `TaskReport`), and `PlanTaskInfo.report`.
 
 use yagura_protocol::{
-    ClientMessage, DaemonMessage, DeliveryState, REPORT_PATH_MAX_BYTES, REPORT_SUMMARY_MAX_BYTES,
-    ReceivedReport, ReportOutcome, ReportTaskRef, TaskReport, decode_client_message,
-    decode_daemon_message, encode_client_message, encode_daemon_message,
+    ClientMessage, DaemonMessage, DeliveryState, REPORT_SUMMARY_MAX_BYTES, ReceivedReport,
+    ReportOutcome, ReportTaskRef, TaskReport, decode_client_message, decode_daemon_message,
+    encode_client_message, encode_daemon_message, validate_attachment_id,
 };
 
 fn as_json(value: &impl serde::Serialize) -> serde_json::Value {
@@ -21,13 +21,17 @@ fn as_json(value: &impl serde::Serialize) -> serde_json::Value {
 // =============================================================================
 
 #[test]
-fn send_report_round_trips_with_a_path() {
+fn send_report_round_trips_with_an_attachment_id_and_carries_no_path() {
     let decoded = ClientMessage::SendReport {
         outcome: ReportOutcome::Succeeded,
         summary: "finished the work".to_string(),
-        path: Some("/tmp/result.txt".to_string()),
+        attachment_id: Some("a-0123456789abcdef0123456789abcdef".to_string()),
     };
     let value = as_json(&decoded);
+    assert!(
+        value.get("path").is_none(),
+        "send_report must not carry a path, got: {value}"
+    );
     assert_eq!(
         value.get("type").and_then(serde_json::Value::as_str),
         Some("send_report")
@@ -40,17 +44,18 @@ fn send_report_round_trips_with_a_path() {
 }
 
 #[test]
-fn send_report_missing_path_decodes_to_none() {
+fn send_report_missing_attachment_id_decodes_to_none() {
     let body = br#"{"type":"send_report","outcome":"failed","summary":"it broke"}"#;
-    let decoded = decode_client_message(body).expect("send_report without path must decode");
+    let decoded =
+        decode_client_message(body).expect("send_report without attachment_id must decode");
     assert_eq!(
         decoded,
         ClientMessage::SendReport {
             outcome: ReportOutcome::Failed,
             summary: "it broke".to_string(),
-            path: None,
+            attachment_id: None,
         },
-        "an omitted path must decode to None rather than failing the frame"
+        "an omitted attachment_id must decode to None rather than failing the frame"
     );
 }
 
@@ -146,7 +151,7 @@ fn reports_elements_always_carry_their_keys_null_when_absent() {
             from_name: "child".to_string(),
             outcome: ReportOutcome::Succeeded,
             summary: "done".to_string(),
-            path: None,
+            attachment_id: None,
             task: None,
             at_ms: 1_700_000_000_000,
         }],
@@ -162,7 +167,7 @@ fn reports_elements_always_carry_their_keys_null_when_absent() {
         "from_name",
         "outcome",
         "summary",
-        "path",
+        "attachment_id",
         "task",
         "at_ms",
     ] {
@@ -171,13 +176,52 @@ fn reports_elements_always_carry_their_keys_null_when_absent() {
             "reports element must always carry the key \"{key}\", got: {value}"
         );
     }
-    assert_eq!(element.get("path"), Some(&serde_json::Value::Null));
+    assert_eq!(element.get("attachment_id"), Some(&serde_json::Value::Null));
     assert_eq!(element.get("task"), Some(&serde_json::Value::Null));
     let encoded = encode_daemon_message(&decoded);
     assert_eq!(
         decode_daemon_message(&encoded).expect("reports must round trip"),
         decoded
     );
+}
+
+/// A stored report written before revision 44 names a `path`.
+#[test]
+fn a_received_report_that_carries_a_path_key_reads_with_no_attachment() {
+    let row = serde_json::json!({
+        "from_window_id": "w2-child",
+        "from_name": "child",
+        "outcome": "succeeded",
+        "summary": "done",
+        "path": "result.txt",
+        "task": null,
+        "at_ms": 1_700_000_000_000_u64
+    });
+    let decoded: ReceivedReport =
+        serde_json::from_value(row).expect("an older stored report must still decode");
+    assert_eq!(decoded.summary, "done");
+    assert_eq!(decoded.attachment_id, None);
+}
+
+#[test]
+fn an_attachment_id_is_a_prefix_and_32_lowercase_hex_digits_and_nothing_else() {
+    assert!(validate_attachment_id("a-0123456789abcdef0123456789abcdef").is_ok());
+    for refused in [
+        "",
+        "a-",
+        "a-0123456789abcdef0123456789abcde",
+        "a-0123456789abcdef0123456789abcdef0",
+        "a-0123456789ABCDEF0123456789abcdef",
+        "a-0123456789abcdeg0123456789abcdef",
+        "b-0123456789abcdef0123456789abcdef",
+        "0123456789abcdef0123456789abcdef",
+        "a-0123456789abcdef0123456789abcde\n",
+    ] {
+        assert!(
+            validate_attachment_id(refused).is_err(),
+            "{refused:?} must be refused"
+        );
+    }
 }
 
 // =============================================================================
@@ -216,7 +260,7 @@ fn a_frame_carrying_an_unknown_outcome_value_fails_to_decode() {
 // =============================================================================
 
 #[test]
-fn plan_task_info_decodes_a_report_object_whose_path_is_null() {
+fn plan_task_info_decodes_a_report_object_whose_attachment_id_is_null() {
     let plan_task_json = serde_json::json!({
         "task_id": "t1",
         "title": "write the tests",
@@ -231,7 +275,7 @@ fn plan_task_info_decodes_a_report_object_whose_path_is_null() {
         "report": {
             "outcome": "succeeded",
             "summary": "shipped",
-            "path": null,
+            "attachment_id": null,
             "reported_at": 1_700_000_000
         }
     });
@@ -242,7 +286,7 @@ fn plan_task_info_decodes_a_report_object_whose_path_is_null() {
         Some(TaskReport {
             outcome: ReportOutcome::Succeeded,
             summary: "shipped".to_string(),
-            path: None,
+            attachment_id: None,
             reported_at: 1_700_000_000,
         })
     );
@@ -296,6 +340,7 @@ fn plan_task_info_report_none_key_is_absent_not_null_on_the_wire() {
         window_id: None,
         report: None,
         instruction: None,
+        instruction_attachment_id: None,
         instruction_notice: None,
         review_mark: None,
     };
@@ -315,9 +360,8 @@ fn plan_task_info_report_none_key_is_absent_not_null_on_the_wire() {
 // =============================================================================
 
 #[test]
-fn report_summary_and_path_byte_limits_are_fixed() {
+fn the_report_summary_byte_limit_is_fixed() {
     assert_eq!(REPORT_SUMMARY_MAX_BYTES, 1024);
-    assert_eq!(REPORT_PATH_MAX_BYTES, 512);
 }
 
 // =============================================================================

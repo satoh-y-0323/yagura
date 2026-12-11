@@ -342,6 +342,7 @@ async fn ask_handoff(client: &mut Connection, window_id: &str, note: &str) {
             effort: None,
             reference: "src/lib.rs".to_string(),
             note: note.to_string(),
+            attachment_id: None,
         },
     )
     .await;

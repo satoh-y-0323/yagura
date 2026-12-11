@@ -83,6 +83,7 @@ fn task(task_id: &str) -> PlanTaskSpec {
         depends_on: Vec::new(),
         writes: vec![format!("{task_id}.txt")],
         instruction: None,
+        instruction_attachment_id: None,
     }
 }
 
@@ -198,7 +199,7 @@ async fn send_report(client: &mut Connection, summary: &str) -> DaemonMessage {
         &ClientMessage::SendReport {
             outcome: ReportOutcome::Succeeded,
             summary: summary.to_string(),
-            path: None,
+            attachment_id: None,
         },
     )
     .await;

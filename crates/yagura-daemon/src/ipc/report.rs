@@ -33,9 +33,8 @@ use std::time::Duration;
 
 use tokio::sync::oneshot;
 use yagura_protocol::{
-    AwaitingWindow, DaemonMessage, DaemonPush, DeliveryState, REPORT_PATH_MAX_BYTES,
-    REPORT_SUMMARY_MAX_BYTES, ReceivedReport, ReportOutcome, ReportTaskRef, WindowStatus,
-    validate_handoff_text,
+    AwaitingWindow, DaemonMessage, DaemonPush, DeliveryState, REPORT_SUMMARY_MAX_BYTES,
+    ReceivedReport, ReportOutcome, ReportTaskRef, WindowStatus, validate_handoff_text,
 };
 
 use crate::approval::ApprovalBroker;
@@ -65,7 +64,6 @@ const REPORT_NOTICE_KEY: &str = "report";
 pub(super) struct ReportBody {
     pub(super) outcome: ReportOutcome,
     pub(super) summary: String,
-    pub(super) path: Option<String>,
 }
 
 /// Every window's inbox of received reports, together with the
@@ -1137,10 +1135,6 @@ pub(super) async fn handle_send_report(
 fn validate_body(body: &ReportBody) -> Result<(), DaemonMessage> {
     validate_handoff_text(&body.summary, REPORT_SUMMARY_MAX_BYTES)
         .map_err(|err| error_msg("invalid_argument", &format!("summary: {err}")))?;
-    if let Some(path) = body.path.as_deref() {
-        validate_handoff_text(path, REPORT_PATH_MAX_BYTES)
-            .map_err(|err| error_msg("invalid_argument", &format!("path: {err}")))?;
-    }
     Ok(())
 }
 
@@ -1211,11 +1205,7 @@ async fn send_task_report(
     let registry_in_store = Arc::clone(registry);
     let inboxes_in_store = Arc::clone(inboxes);
     let task_report = Arc::clone(entry.task_report());
-    let ReportBody {
-        outcome,
-        summary,
-        path,
-    } = body;
+    let ReportBody { outcome, summary } = body;
     let decided = ledger
         .with_store(move |store| {
             let permit = plan_permit::issue_report(&reporter, &task_id, guard, store)
@@ -1238,7 +1228,7 @@ async fn send_task_report(
                     &permit,
                     outcome,
                     &summary,
-                    path.as_deref(),
+                    None,
                     placing.as_ref().and_then(Placing::row),
                     || {
                         #[cfg(feature = "fault-injection")]
@@ -1300,7 +1290,7 @@ fn received_report(
         from_name: entry.name(),
         outcome: body.outcome,
         summary: body.summary.clone(),
-        path: body.path.clone(),
+        attachment_id: None,
         task,
         at_ms: now_ms(),
     }
@@ -1479,7 +1469,7 @@ mod tests {
             from_name: "child".to_string(),
             outcome: ReportOutcome::Succeeded,
             summary: summary.to_string(),
-            path: None,
+            attachment_id: None,
             task: None,
             at_ms: 0,
         }

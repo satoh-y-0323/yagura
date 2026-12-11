@@ -22,7 +22,7 @@ use std::sync::{Arc, mpsc};
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, Params, params};
 use tokio::sync::oneshot;
-use yagura_protocol::{REPORT_PATH_MAX_BYTES, REPORT_SUMMARY_MAX_BYTES, ReceivedReport};
+use yagura_protocol::{REPORT_SUMMARY_MAX_BYTES, ReceivedReport};
 
 use crate::chat_store::{ParcelEndRecord, settle_parcel_end_in};
 use crate::room::DeliveryOutcome;
@@ -41,7 +41,7 @@ const MAX_KEPT_REPORTS: i64 = crate::ipc::report::REPORT_INBOX_MAX as i64;
 
 /// The longest report row read back: a report's text fields within their
 /// limits, with room for its names and JSON.
-const MAX_REPORT_JSON_BYTES: usize = 4 * (REPORT_SUMMARY_MAX_BYTES + REPORT_PATH_MAX_BYTES) + 4096;
+const MAX_REPORT_JSON_BYTES: usize = 4 * REPORT_SUMMARY_MAX_BYTES + 4096;
 
 /// The most delivery marks one window reads back at a time.
 const MAX_KEPT_MARKS: i64 = 64;
@@ -857,7 +857,4 @@ fn read_marks(conn: &Connection, window_id: &str) -> rusqlite::Result<Vec<String
 /// Whether a report read back keeps to what `send_report` accepts.
 fn within_limits(report: &ReceivedReport) -> bool {
     yagura_protocol::validate_handoff_text(&report.summary, REPORT_SUMMARY_MAX_BYTES).is_ok()
-        && report.path.as_deref().is_none_or(|path| {
-            yagura_protocol::validate_handoff_text(path, REPORT_PATH_MAX_BYTES).is_ok()
-        })
 }

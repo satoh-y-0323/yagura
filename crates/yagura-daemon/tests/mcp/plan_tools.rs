@@ -166,6 +166,7 @@ fn full_task_spec() -> PlanTaskSpec {
         depends_on: vec!["lay-out-types".to_string()],
         writes: vec!["src/parser.rs".to_string(), "tests/parser.rs".to_string()],
         instruction: None,
+        instruction_attachment_id: None,
     }
 }
 
@@ -189,6 +190,7 @@ fn bare_task_spec() -> PlanTaskSpec {
         depends_on: Vec::new(),
         writes: vec!["src/types.rs".to_string()],
         instruction: None,
+        instruction_attachment_id: None,
     }
 }
 
@@ -230,6 +232,7 @@ fn sample_plan() -> PlanInfo {
             instruction: None,
             instruction_notice: None,
             review_mark: None,
+            instruction_attachment_id: None,
         }],
         roles_warning: Some("roles.toml could not be parsed".to_string()),
         review: None,
@@ -742,6 +745,7 @@ fn task_spec(task_id: &str, depends_on: &[&str], writes: &[&str]) -> PlanTaskSpe
         depends_on: depends_on.iter().map(|s| s.to_string()).collect(),
         writes: writes.iter().map(|s| s.to_string()).collect(),
         instruction: None,
+        instruction_attachment_id: None,
     }
 }
 
@@ -1360,6 +1364,7 @@ fn two_task_plan() -> PlanInfo {
         instruction: None,
         instruction_notice: None,
         review_mark: None,
+        instruction_attachment_id: None,
     });
     plan
 }

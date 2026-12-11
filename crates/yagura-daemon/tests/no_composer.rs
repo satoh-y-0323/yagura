@@ -149,6 +149,7 @@ fn handoff_to(window_id: &str) -> ClientMessage {
         effort: None,
         reference: "src/foo.rs".to_string(),
         note: "please look at the error handling".to_string(),
+        attachment_id: None,
     }
 }
 
@@ -491,6 +492,7 @@ fn task_spec(task_id: &str, profile: &str, instruction: Option<&str>) -> PlanTas
         depends_on: Vec::new(),
         writes: vec![format!("{task_id}.txt")],
         instruction: instruction.map(str::to_string),
+        instruction_attachment_id: None,
     }
 }
 
@@ -655,7 +657,7 @@ async fn call_send_report(client: &mut Connection, summary: &str) -> DaemonMessa
         &ClientMessage::SendReport {
             outcome: ReportOutcome::Succeeded,
             summary: summary.to_string(),
-            path: None,
+            attachment_id: None,
         },
     )
     .await;

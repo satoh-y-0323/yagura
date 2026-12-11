@@ -1677,7 +1677,7 @@ fn wire_task_report(report: PlanTaskReport) -> yagura_protocol::TaskReport {
     yagura_protocol::TaskReport {
         outcome: report.outcome,
         summary: report.summary,
-        path: report.path,
+        attachment_id: None,
         reported_at: u64::try_from(report.reported_at).unwrap_or(0),
     }
 }
@@ -1808,6 +1808,7 @@ fn build_plan_info_from_detail(
                 window_id,
                 report: report.map(wire_task_report),
                 instruction,
+                instruction_attachment_id: None,
                 instruction_notice: instruction_notice.map(wire_instruction_notice),
                 review_mark,
             }

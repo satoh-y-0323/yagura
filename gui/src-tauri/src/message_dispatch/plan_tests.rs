@@ -47,6 +47,7 @@ fn sample_plan_task_info() -> PlanTaskInfo {
         window_id: Some("window-a".to_owned()),
         report: None,
         instruction: None,
+        instruction_attachment_id: None,
         instruction_notice: None,
         review_mark: None,
     }

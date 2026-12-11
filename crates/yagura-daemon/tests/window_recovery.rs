@@ -1363,6 +1363,7 @@ async fn handoff_answer(daemon: &mut RunningDaemon, window_id: &str) -> DaemonMe
             effort: None,
             reference: "window-recovery".to_owned(),
             note: "HOOK-ROUTE-NOTE".to_owned(),
+            attachment_id: None,
         },
     )
     .await;
@@ -1964,7 +1965,7 @@ async fn report_from(
         &ClientMessage::SendReport {
             outcome: yagura_protocol::ReportOutcome::Succeeded,
             summary: summary.to_owned(),
-            path: None,
+            attachment_id: None,
         },
         ClientRead::One,
     );

@@ -54,6 +54,7 @@ fn sample_plan_task_spec() -> PlanTaskSpec {
         depends_on: vec!["t0".to_string()],
         writes: vec!["crates/yagura-protocol/tests/plan_protocol.rs".to_string()],
         instruction: None,
+        instruction_attachment_id: None,
     }
 }
 
@@ -86,6 +87,7 @@ fn sample_plan_task_info() -> PlanTaskInfo {
         window_id: Some("w1-abc".to_string()),
         report: None,
         instruction: None,
+        instruction_attachment_id: None,
         instruction_notice: None,
         review_mark: None,
     }
@@ -845,6 +847,7 @@ fn plan_task_spec_absent_optionals_serialize_as_null_not_omitted() {
         depends_on: vec![],
         writes: vec![],
         instruction: None,
+        instruction_attachment_id: None,
     });
     let object = value
         .as_object()
@@ -856,6 +859,10 @@ fn plan_task_spec_absent_optionals_serialize_as_null_not_omitted() {
             "{key} must be present as null when absent, not omitted, got: {value}"
         );
     }
+    assert!(
+        !object.contains_key("instruction_attachment_id"),
+        "an absent instruction_attachment_id must be omitted, got: {value}"
+    );
 }
 
 #[test]
@@ -911,6 +918,7 @@ fn plan_task_info_absent_optionals_serialize_as_null_not_omitted() {
         window_id: None,
         report: None,
         instruction: None,
+        instruction_attachment_id: None,
         instruction_notice: None,
         // Same note as `sample_plan_task_info` above.
         review_mark: None,
@@ -925,6 +933,10 @@ fn plan_task_info_absent_optionals_serialize_as_null_not_omitted() {
             "{key} must be present as null when absent, not omitted, got: {value}"
         );
     }
+    assert!(
+        !object.contains_key("instruction_attachment_id"),
+        "an absent instruction_attachment_id must be omitted, got: {value}"
+    );
 }
 
 #[test]

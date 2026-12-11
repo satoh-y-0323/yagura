@@ -2520,6 +2520,7 @@ pub async fn send_handoff_from_profile_with_options(
             effort: effort.map(str::to_string),
             reference: reference.to_string(),
             note: note.to_string(),
+            attachment_id: None,
         },
     )
     .await;

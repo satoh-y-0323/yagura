@@ -27,6 +27,7 @@ fn sample_plan_task_spec(instruction: Option<String>) -> PlanTaskSpec {
         depends_on: vec![],
         writes: vec![],
         instruction,
+        instruction_attachment_id: None,
     }
 }
 
@@ -47,6 +48,7 @@ fn sample_plan_task_info(instruction: Option<String>) -> PlanTaskInfo {
         window_id: None,
         report: None,
         instruction,
+        instruction_attachment_id: None,
         instruction_notice: None,
         review_mark: None,
     }

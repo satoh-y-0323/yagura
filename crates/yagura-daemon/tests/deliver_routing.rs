@@ -638,6 +638,7 @@ fn handoff_to(window_id: &str, note: &str) -> ClientMessage {
         effort: None,
         reference: "docs/handoff.md".to_string(),
         note: note.to_string(),
+        attachment_id: None,
     }
 }
 
@@ -976,7 +977,7 @@ async fn a_report_reaches_its_parent_through_the_parents_wait() {
         ClientMessage::SendReport {
             outcome: ReportOutcome::Succeeded,
             summary: "R3REPORTSUMMARY".to_string(),
-            path: None,
+            attachment_id: None,
         },
     )
     .await
@@ -1011,6 +1012,7 @@ fn task(task_id: &str, profile: &str, instruction: Option<&str>) -> PlanTaskSpec
         depends_on: Vec::new(),
         writes: vec![format!("{task_id}.txt")],
         instruction: instruction.map(str::to_string),
+        instruction_attachment_id: None,
     }
 }
 
@@ -1254,6 +1256,7 @@ async fn a_handoff_that_opens_a_window_through_a_cmd_shim_is_refused_and_nothing
             effort: None,
             reference: "docs/handoff.md".to_string(),
             note: "R4BHANDOFF".to_string(),
+            attachment_id: None,
         },
     )
     .await;
@@ -1565,6 +1568,7 @@ async fn a_handoff_that_opens_a_window_hands_the_envelope_over_as_its_launch_pro
                 effort: None,
                 reference: "docs/handoff.md".to_string(),
                 note: "R11OPENED".to_string(),
+                attachment_id: None,
             },
         )
         .await,
@@ -1722,7 +1726,7 @@ impl BoundTask {
             ClientMessage::SendReport {
                 outcome: ReportOutcome::Succeeded,
                 summary: summary.to_string(),
-                path: None,
+                attachment_id: None,
             },
         )
         .await

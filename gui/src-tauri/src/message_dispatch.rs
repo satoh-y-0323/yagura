@@ -459,6 +459,10 @@ answer_table! {
         // neither `send_report` nor `wait_for_report`.
         DaemonMessage::ReportSent { .. },
         DaemonMessage::Reports { .. },
+        // The GUI sends none of the attachment requests.
+        DaemonMessage::AttachmentWritten { .. },
+        DaemonMessage::AttachmentRead { .. },
+        DaemonMessage::AttachmentDeleted { .. },
         // Delivery, DeliverConfirmed and SessionRecorded answer the doors a
         // CLI's hook reads a window's inbox through; this client never sends
         // those.

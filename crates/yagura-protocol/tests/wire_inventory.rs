@@ -462,6 +462,7 @@ wire_sample!(struct PlanTaskSpec {
     depends_on,
     writes,
     instruction,
+    instruction_attachment_id,
 });
 wire_sample!(struct TaskAssignment {
     profile,
@@ -483,6 +484,7 @@ wire_sample!(struct PlanTaskInfo {
     window_id,
     report,
     instruction,
+    instruction_attachment_id,
     instruction_notice,
     review_mark,
 });
@@ -498,14 +500,14 @@ wire_sample!(struct ReceivedReport {
     from_name,
     outcome,
     summary,
-    path,
+    attachment_id,
     task,
     at_ms,
 });
 wire_sample!(struct TaskReport {
     outcome,
     summary,
-    path,
+    attachment_id,
     reported_at,
 });
 wire_sample!(struct PlanInfo {
@@ -718,6 +720,7 @@ fn client_message_corpus() -> Vec<ClientMessage> {
             effort,
             reference,
             note,
+            attachment_id,
         }),
         wire_sample!(ClientMessage::ApprovalDecision {
             request_id,
@@ -798,9 +801,16 @@ fn client_message_corpus() -> Vec<ClientMessage> {
         wire_sample!(ClientMessage::SendReport {
             outcome,
             summary,
-            path,
+            attachment_id,
         }),
         wire_sample!(ClientMessage::WaitForReport { timeout_sec }),
+        wire_sample!(ClientMessage::WriteAttachment { text }),
+        wire_sample!(ClientMessage::ReadAttachment {
+            attachment_id,
+            offset,
+            length,
+        }),
+        wire_sample!(ClientMessage::DeleteAttachment { attachment_id }),
         wire_sample!(ClientMessage::ListModelChoices {
             profile,
             request_id,
@@ -1062,6 +1072,17 @@ fn daemon_message_corpus() -> Vec<DaemonMessage> {
             note
         }),
         wire_sample!(DaemonMessage::Reports { reports, awaiting }),
+        wire_sample!(DaemonMessage::AttachmentWritten {
+            attachment_id,
+            total_bytes,
+        }),
+        wire_sample!(DaemonMessage::AttachmentRead {
+            offset,
+            next_offset,
+            total_bytes,
+            text,
+        }),
+        wire_sample!(DaemonMessage::AttachmentDeleted { attachment_id }),
         wire_sample!(DaemonMessage::ModelChoicesRequested {
             request_id,
             profile,

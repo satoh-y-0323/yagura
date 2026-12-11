@@ -209,6 +209,7 @@ fn task_with_role(task_id: &str, role: Option<&str>) -> PlanTaskSpec {
         depends_on: Vec::new(),
         writes: vec![format!("{task_id}.txt")],
         instruction: None,
+        instruction_attachment_id: None,
     }
 }
 
@@ -549,6 +550,7 @@ async fn create_plan_accepts_a_task_naming_a_disabled_profile() {
             depends_on: Vec::new(),
             writes: vec!["t1.txt".to_string()],
             instruction: None,
+            instruction_attachment_id: None,
         }],
     )
     .await;

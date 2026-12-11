@@ -3033,6 +3033,7 @@ async fn a_single_send_handoff_request_creates_exactly_one_pending_approval() {
             effort: None,
             reference: "src/foo.rs".to_string(),
             note: "please look at the error handling".to_string(),
+            attachment_id: None,
         },
     )
     .await;
@@ -3820,6 +3821,7 @@ async fn send_handoff_to_ones_own_window_needs_no_playbook_and_queues_the_envelo
             effort: None,
             reference: "src/foo.rs".to_string(),
             note: "please look at the error handling".to_string(),
+            attachment_id: None,
         },
     )
     .await;
@@ -3876,6 +3878,7 @@ async fn send_handoff_from_an_external_connection_to_another_window_without_a_po
             effort: None,
             reference: "src/foo.rs".to_string(),
             note: "please look at the error handling".to_string(),
+            attachment_id: None,
         },
     )
     .await;
@@ -3909,6 +3912,7 @@ async fn send_handoff_between_two_windows_succeeds_when_the_playbook_lists_send_
             effort: None,
             reference: "src/foo.rs".to_string(),
             note: "please look at the error handling".to_string(),
+            attachment_id: None,
         },
     )
     .await;
@@ -3955,6 +3959,7 @@ async fn send_handoff_to_an_unknown_window_is_status_unknown_even_for_the_window
             effort: None,
             reference: "src/foo.rs".to_string(),
             note: "please look at the error handling".to_string(),
+            attachment_id: None,
         },
     )
     .await;
@@ -3983,6 +3988,7 @@ async fn send_handoff_to_an_exited_window_is_child_exited_even_with_an_approving
             effort: None,
             reference: "src/foo.rs".to_string(),
             note: "please look at the error handling".to_string(),
+            attachment_id: None,
         },
     )
     .await;
@@ -4010,6 +4016,7 @@ async fn send_handoff_with_a_missing_window_id_and_a_multiline_note_is_invalid_a
             effort: None,
             reference: "src/foo.rs".to_string(),
             note: "line one\nline two".to_string(),
+            attachment_id: None,
         },
     )
     .await;
@@ -4041,6 +4048,7 @@ async fn send_handoff_with_a_reference_over_the_size_limit_is_invalid_argument_e
             effort: None,
             reference: oversized_reference,
             note: "please look at the error handling".to_string(),
+            attachment_id: None,
         },
     )
     .await;
@@ -4072,6 +4080,7 @@ async fn send_handoff_with_a_note_over_the_size_limit_is_invalid_argument_even_w
             effort: None,
             reference: "src/foo.rs".to_string(),
             note: oversized_note,
+            attachment_id: None,
         },
     )
     .await;
@@ -4102,6 +4111,7 @@ async fn send_handoff_denied_by_the_approver_leaves_the_targets_pty_unchanged() 
             effort: None,
             reference: "src/foo.rs".to_string(),
             note: "please look at the error handling".to_string(),
+            attachment_id: None,
         },
     )
     .await;
@@ -4162,6 +4172,7 @@ async fn a_pending_send_handoff_is_refused_status_unknown_if_the_target_falls_ba
             effort: None,
             reference: "src/foo.rs".to_string(),
             note: "please look at the error handling".to_string(),
+            attachment_id: None,
         },
     )
     .await;
@@ -4209,6 +4220,7 @@ async fn send_handoff_between_two_windows_approved_by_a_registered_approver_queu
             effort: None,
             reference: "src/foo.rs".to_string(),
             note: "please look at the error handling".to_string(),
+            attachment_id: None,
         },
     )
     .await;

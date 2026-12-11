@@ -418,6 +418,7 @@ fn task(task_id: &str, role: Option<&str>, profile: &str) -> PlanTaskSpec {
         depends_on: Vec::new(),
         writes: vec![format!("{task_id}.txt")],
         instruction: None,
+        instruction_attachment_id: None,
     }
 }
 
@@ -489,6 +490,7 @@ async fn a_participant_opened_with_a_prompt_gets_the_intro_as_its_launch_context
             effort: None,
             reference: "docs/handoff.md".to_string(),
             note: "R6HANDOFFNOTE".to_string(),
+            attachment_id: None,
         },
     )
     .await;

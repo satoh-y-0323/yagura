@@ -184,6 +184,7 @@ fn task(task_id: &str, role: Option<&str>) -> PlanTaskSpec {
         depends_on: Vec::new(),
         writes: vec![format!("{task_id}.txt")],
         instruction: None,
+        instruction_attachment_id: None,
     }
 }
 

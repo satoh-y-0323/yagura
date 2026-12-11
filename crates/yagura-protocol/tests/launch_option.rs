@@ -528,6 +528,7 @@ fn send_handoff_writes_an_absent_value_as_null_and_round_trips_a_supplied_one() 
         effort: None,
         reference: "r".to_string(),
         note: "t".to_string(),
+        attachment_id: None,
     };
     let encoded = String::from_utf8(encode_client_message(&absent)).expect("valid UTF-8");
     assert!(encoded.contains("\"model\":null"), "got {encoded}");
@@ -542,6 +543,7 @@ fn send_handoff_writes_an_absent_value_as_null_and_round_trips_a_supplied_one() 
         effort: Some("tier-c".to_string()),
         reference: "r".to_string(),
         note: "t".to_string(),
+        attachment_id: None,
     };
     let decoded = decode_client_message(&encode_client_message(&supplied)).expect("must decode");
     assert_eq!(decoded, supplied);

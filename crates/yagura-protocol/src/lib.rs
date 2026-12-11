@@ -307,6 +307,22 @@
 //! `open_task_window` and `send_handoff`) refuse a profile `profile_list`
 //! reports as not launchable with the error code `profile_unavailable`,
 //! carrying the listed reason as the message.
+//!
+//! Revision 44 lets a window leave a long text with the daemon and point to it
+//! by id. `write_attachment`, `read_attachment` and `delete_attachment` are
+//! new, answered with `attachment_written`, `attachment_read` and
+//! `attachment_deleted`; an id the caller cannot read, or that does not exist,
+//! is refused with the error code `attachment_not_found`
+//! ([`validate_attachment_id`] gives the shape of an id, and a read returns at
+//! most [`ATTACHMENT_READ_MAX_BYTES`] unless the last character crosses it).
+//! `send_report` takes `attachment_id` in place of `path`, and a received or a
+//! recorded report carries `attachment_id` in place of `path`. `send_handoff`
+//! takes an optional `attachment_id`, and a plan task carries an optional
+//! `instruction_attachment_id`. A window bound to a task is not sent the other
+//! tasks' instructions and reports by `get_plan`. These fields are added to
+//! existing variants because their only sender is the MCP side of the same
+//! daemon build, and the GUI establishes the peer's revision before it talks,
+//! which satisfies R1.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -331,7 +347,7 @@ pub use screen_copy::{
 /// anything a peer can observe on the wire. It is what a peer reports when
 /// asked which wire it speaks, and what the GUI compares against before it
 /// uses a daemon at all.
-pub const PROTOCOL_REVISION: u32 = 43;
+pub const PROTOCOL_REVISION: u32 = 44;
 
 /// The largest column count, and the largest row count, a window takes.
 ///
@@ -1429,9 +1445,44 @@ pub const HANDOFF_ENVELOPE_MAX_BYTES: usize = APPROVAL_TEXT_MAX_BYTES;
 /// own account of how the work ended.
 pub const REPORT_SUMMARY_MAX_BYTES: usize = 1024;
 
-/// Upper bound (bytes) on a task report's `path`: where a longer result was
-/// written.
-pub const REPORT_PATH_MAX_BYTES: usize = 512;
+/// Upper bound (bytes) on one `read_attachment` answer's text. The daemon's
+/// settings may lower it and cannot raise it.
+pub const ATTACHMENT_READ_MAX_BYTES: usize = 16 * 1024;
+
+/// An `attachment_id` is not `a-` followed by 32 lowercase hexadecimal digits.
+///
+/// The rejected value is not carried, so it cannot reach a log through the
+/// error path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("attachment_id must be \"a-\" followed by 32 lowercase hexadecimal digits")]
+pub struct AttachmentIdError;
+
+/// Checks the shape of an `attachment_id`, before it is looked up or logged.
+/// It does not say whether such an attachment exists.
+///
+/// # Errors
+///
+/// [`AttachmentIdError`] when `value` is not `a-` followed by 32 lowercase
+/// hexadecimal digits.
+///
+/// # Examples
+///
+/// ```
+/// use yagura_protocol::validate_attachment_id;
+///
+/// assert!(validate_attachment_id("a-0123456789abcdef0123456789abcdef").is_ok());
+/// assert!(validate_attachment_id("a-0123").is_err());
+/// ```
+pub fn validate_attachment_id(value: &str) -> Result<(), AttachmentIdError> {
+    match value.strip_prefix("a-") {
+        Some(hex)
+            if hex.len() == 32 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) =>
+        {
+            Ok(())
+        }
+        _ => Err(AttachmentIdError),
+    }
+}
 
 /// Why a handoff's target arguments were rejected.
 ///
@@ -3375,6 +3426,10 @@ pub enum ClientMessage {
         /// The requester's own words. Opaque to the daemon, bounded by
         /// [`HANDOFF_NOTE_MAX_BYTES`].
         note: String,
+        /// A text left with the daemon that the receiver is to read; see
+        /// [`validate_attachment_id`].
+        #[serde(default)]
+        attachment_id: Option<String>,
     },
     /// Settles one pending [`ApprovalRequest`]. Only accepted from a
     /// connection that has sent `register_approver`.
@@ -3645,9 +3700,10 @@ pub enum ClientMessage {
         /// The reporting window's account, bounded by
         /// [`REPORT_SUMMARY_MAX_BYTES`].
         summary: String,
-        /// Where a longer result was written, bounded by
-        /// [`REPORT_PATH_MAX_BYTES`].
-        path: Option<String>,
+        /// A text left with the daemon that carries a longer result; see
+        /// [`validate_attachment_id`].
+        #[serde(default)]
+        attachment_id: Option<String>,
     },
     /// Takes every report waiting for the calling window, waiting up to
     /// `timeout_sec` for one when none is waiting; answered with
@@ -3655,6 +3711,32 @@ pub enum ClientMessage {
     WaitForReport {
         /// How long to wait for a report, in seconds. `0` returns at once.
         timeout_sec: u64,
+    },
+    /// Leaves a long text with the daemon; answered with
+    /// [`DaemonMessage::AttachmentWritten`]. Only a window may send it.
+    WriteAttachment {
+        /// The text. Its size limit is a daemon setting.
+        text: String,
+    },
+    /// Reads part of an attachment; answered with
+    /// [`DaemonMessage::AttachmentRead`]. Positions are bytes of the text's
+    /// UTF-8.
+    ReadAttachment {
+        /// The attachment to read.
+        attachment_id: String,
+        /// Where the part starts, on a character boundary. Absent means the
+        /// start.
+        #[serde(default)]
+        offset: Option<u64>,
+        /// How many bytes to return. Absent means the daemon's default.
+        #[serde(default)]
+        length: Option<u64>,
+    },
+    /// Removes an attachment; answered with
+    /// [`DaemonMessage::AttachmentDeleted`].
+    DeleteAttachment {
+        /// The attachment to remove.
+        attachment_id: String,
     },
     /// Asks for the models a profile's `model` launch option can take;
     /// answered at once with [`DaemonMessage::ModelChoicesRequested`], and
@@ -4425,6 +4507,30 @@ pub enum DaemonMessage {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         awaiting: Option<Vec<AwaitingWindow>>,
     },
+    /// Response to [`ClientMessage::WriteAttachment`].
+    AttachmentWritten {
+        /// The new attachment's id.
+        attachment_id: String,
+        /// The size of the stored text in bytes.
+        total_bytes: u64,
+    },
+    /// Response to [`ClientMessage::ReadAttachment`].
+    AttachmentRead {
+        /// Where `text` starts, in bytes.
+        offset: u64,
+        /// The offset to read next. Always present on the wire, as `null` when
+        /// `text` reaches the end.
+        next_offset: Option<u64>,
+        /// The size of the whole text in bytes.
+        total_bytes: u64,
+        /// The part read.
+        text: String,
+    },
+    /// Response to [`ClientMessage::DeleteAttachment`].
+    AttachmentDeleted {
+        /// The attachment removed.
+        attachment_id: String,
+    },
     /// Immediate answer to [`ClientMessage::ListModelChoices`]: the request
     /// was accepted, and [`DaemonMessage::ModelChoices`] follows.
     ModelChoicesRequested {
@@ -4638,6 +4744,9 @@ impl DaemonMessage {
             | Self::TaskWindowOpened { .. }
             | Self::ReportSent { .. }
             | Self::Reports { .. }
+            | Self::AttachmentWritten { .. }
+            | Self::AttachmentRead { .. }
+            | Self::AttachmentDeleted { .. }
             | Self::ModelChoicesRequested { .. }
             | Self::ModelAliasesSaved { .. }
             | Self::ProfileEnabledSet { .. }
@@ -5153,8 +5262,9 @@ pub struct ReceivedReport {
     pub outcome: ReportOutcome,
     /// The reporting window's account.
     pub summary: String,
-    /// Where a longer result was written, if the reporter named a file.
-    pub path: Option<String>,
+    /// The attachment carrying a longer result, if the reporter named one.
+    #[serde(default)]
+    pub attachment_id: Option<String>,
     /// The plan task the report was recorded against, if any.
     pub task: Option<ReportTaskRef>,
     /// When the report was received, in Unix epoch milliseconds.
@@ -5179,15 +5289,16 @@ pub struct AwaitingWindow {
 
 /// The latest report recorded against a plan task.
 ///
-/// Every field is always present on the wire; an absent `path` is `null`.
+/// Every field is always present on the wire; an absent `attachment_id` is
+/// `null`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TaskReport {
     /// Whether the work succeeded.
     pub outcome: ReportOutcome,
     /// The reporting window's account.
     pub summary: String,
-    /// Where a longer result was written, if the reporter named a file.
-    pub path: Option<String>,
+    /// The attachment carrying a longer result, if the reporter named one.
+    pub attachment_id: Option<String>,
     /// When the report was recorded, in Unix epoch seconds.
     pub reported_at: u64,
 }
@@ -5219,6 +5330,10 @@ pub struct PlanTaskSpec {
     /// still decodes (and produces) a valid `PlanTaskSpec`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instruction: Option<String>,
+    /// An attachment holding the request, for one too long for `instruction`.
+    /// Omitted from the wire when `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instruction_attachment_id: Option<String>,
 }
 
 /// A launch profile together with the launch options passed through it.
@@ -5309,6 +5424,10 @@ pub struct PlanTaskInfo {
     /// field still decodes (and produces) a valid `PlanTaskInfo`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instruction: Option<String>,
+    /// Mirrors [`PlanTaskSpec::instruction_attachment_id`]. Omitted from the
+    /// wire when `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instruction_attachment_id: Option<String>,
     /// Where delivering the task's `instruction` to its window stands.
     /// `None` when there is nothing to deliver, or when the daemon predates
     /// this field; omitted from the wire when `None`, so both read alike as
@@ -5870,6 +5989,9 @@ const CLIENT_MESSAGE_TYPES: &[&str] = &[
     "mark_plan_seen",
     "send_report",
     "wait_for_report",
+    "write_attachment",
+    "read_attachment",
+    "delete_attachment",
     "list_model_choices",
     "save_model_aliases",
     "set_profile_enabled",
@@ -5938,6 +6060,9 @@ const DAEMON_MESSAGE_TYPES: &[&str] = &[
     "plan_changed",
     "report_sent",
     "reports",
+    "attachment_written",
+    "attachment_read",
+    "attachment_deleted",
     "model_choices_requested",
     "model_choices",
     "model_aliases_saved",

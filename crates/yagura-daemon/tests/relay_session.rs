@@ -1086,7 +1086,7 @@ async fn report_to_parent(h: &Harness, summary: &str) -> (String, String) {
         &yagura_protocol::ClientMessage::SendReport {
             outcome: yagura_protocol::ReportOutcome::Succeeded,
             summary: summary.to_string(),
-            path: None,
+            attachment_id: None,
         },
     )
     .await;

@@ -56,6 +56,7 @@ fn sample_plan_task_info(review_mark: Option<ReviewMark>) -> PlanTaskInfo {
         window_id: None,
         report: None,
         instruction: None,
+        instruction_attachment_id: None,
         instruction_notice: None,
         review_mark,
     }

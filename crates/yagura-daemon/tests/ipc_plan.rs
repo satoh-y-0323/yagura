@@ -78,6 +78,7 @@ fn task(task_id: &str) -> PlanTaskSpec {
         depends_on: Vec::new(),
         writes: vec![format!("{task_id}.txt")],
         instruction: None,
+        instruction_attachment_id: None,
     }
 }
 
@@ -735,6 +736,7 @@ fn max_size_tasks() -> Vec<PlanTaskSpec> {
                 depends_on,
                 writes: writes.clone(),
                 instruction: None,
+                instruction_attachment_id: None,
             }
         })
         .collect()

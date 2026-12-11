@@ -328,6 +328,9 @@ pub(crate) fn message_kind(message: &DaemonMessage) -> &'static str {
         DaemonMessage::WindowLayoutUpdated { .. } => "WindowLayoutUpdated",
         DaemonMessage::ProfileList { .. } => "ProfileList",
         DaemonMessage::Identified { .. } => "Identified",
+        DaemonMessage::AttachmentWritten { .. } => "AttachmentWritten",
+        DaemonMessage::AttachmentRead { .. } => "AttachmentRead",
+        DaemonMessage::AttachmentDeleted { .. } => "AttachmentDeleted",
         DaemonMessage::ApproverRegistered { .. } => "ApproverRegistered",
         DaemonMessage::ApprovalRequested { .. } => "ApprovalRequested",
         DaemonMessage::ApprovalWithdrawn { .. } => "ApprovalWithdrawn",
@@ -1070,6 +1073,7 @@ pub async fn send_handoff<T: DaemonTransport>(
             effort: args.effort,
             reference,
             note,
+            attachment_id: None,
         })
         .await
         .map_err(map_transport_error)?;

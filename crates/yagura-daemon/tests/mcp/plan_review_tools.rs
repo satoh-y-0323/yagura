@@ -92,6 +92,7 @@ fn task(task_id: &str, review_mark: Option<ReviewMark>) -> PlanTaskInfo {
         instruction: None,
         instruction_notice: None,
         review_mark,
+        instruction_attachment_id: None,
     }
 }
 

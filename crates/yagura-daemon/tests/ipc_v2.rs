@@ -231,6 +231,9 @@ fn daemon_message_kind(msg: &DaemonMessage) -> String {
         DaemonMessage::Frame(_) => "Frame".to_string(),
         DaemonMessage::SelectionText { .. } => "SelectionText".to_string(),
         DaemonMessage::Pong => "Pong".to_string(),
+        DaemonMessage::AttachmentWritten { .. } => "AttachmentWritten".to_string(),
+        DaemonMessage::AttachmentRead { .. } => "AttachmentRead".to_string(),
+        DaemonMessage::AttachmentDeleted { .. } => "AttachmentDeleted".to_string(),
         // `code` is a fixed machine-readable label, not user/PTY data, so it is
         // safe to include.
         DaemonMessage::Error { code, .. } => format!("Error(code={code})"),

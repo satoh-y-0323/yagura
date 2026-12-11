@@ -307,6 +307,7 @@ async fn post_handoff(sandbox: &Sandbox, window_id: &str, note: &str) -> Connect
             effort: None,
             reference: "parcels-survive-restart".to_owned(),
             note: note.to_owned(),
+            attachment_id: None,
         },
     )
     .await;
@@ -529,7 +530,7 @@ async fn report_to_opener(
         &ClientMessage::SendReport {
             outcome: ReportOutcome::Succeeded,
             summary: summary.to_owned(),
-            path: None,
+            attachment_id: None,
         },
     )
     .await
@@ -845,6 +846,7 @@ fn report_task(task_id: &str) -> yagura_protocol::PlanTaskSpec {
         depends_on: Vec::new(),
         writes: vec![format!("{task_id}.txt")],
         instruction: None,
+        instruction_attachment_id: None,
     }
 }
 
@@ -920,7 +922,7 @@ async fn a_task_report_half_written_as_the_daemon_ends_shows_in_both_places_or_n
         &ClientMessage::SendReport {
             outcome: ReportOutcome::Succeeded,
             summary: REPORT_MARK.to_owned(),
-            path: None,
+            attachment_id: None,
         },
         ClientRead::Nothing,
     );

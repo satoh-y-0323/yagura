@@ -68,7 +68,7 @@ pub async fn send_report<T: DaemonTransport>(
         .round_trip(ClientMessage::SendReport {
             outcome,
             summary,
-            path: args.path,
+            attachment_id: None,
         })
         .await
         .map_err(map_transport_error)?;
@@ -91,7 +91,7 @@ pub async fn send_report<T: DaemonTransport>(
 
 /// `wait_for_report`: `timeout_sec` is required; `0` returns at once. Replies
 /// with `{ "reports": [...] }`, each report carrying the wire's keys with an
-/// absent `path` or `task` as `null`. An `awaiting` list the daemon sent is
+/// absent `attachment_id` or `task` as `null`. An `awaiting` list the daemon sent is
 /// passed through; without one the key is left out.
 ///
 /// # Errors

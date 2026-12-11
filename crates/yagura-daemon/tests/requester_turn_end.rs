@@ -268,7 +268,7 @@ async fn report(stage: &Stage, child: &str, summary: &str) {
         &ClientMessage::SendReport {
             outcome: ReportOutcome::Succeeded,
             summary: summary.to_string(),
-            path: None,
+            attachment_id: None,
         },
     )
     .await;

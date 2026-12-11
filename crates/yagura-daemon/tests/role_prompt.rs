@@ -244,6 +244,7 @@ pub(crate) fn plan_task(task_id: &str, role: Option<&str>, profile: Option<&str>
         depends_on: Vec::new(),
         writes: vec![format!("{task_id}.txt")],
         instruction: None,
+        instruction_attachment_id: None,
     }
 }
 

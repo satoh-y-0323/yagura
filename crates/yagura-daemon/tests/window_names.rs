@@ -705,6 +705,7 @@ fn task_titled(task_id: &str, title: &str, writes: &str) -> PlanTaskSpec {
         depends_on: Vec::new(),
         writes: vec![writes.to_string()],
         instruction: None,
+        instruction_attachment_id: None,
     }
 }
 

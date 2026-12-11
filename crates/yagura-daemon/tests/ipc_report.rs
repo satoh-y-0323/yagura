@@ -29,9 +29,8 @@ use yagura_daemon::fault_point::{FaultPoint, FaultPoints};
 use yagura_daemon::ipc::report::REPORT_INBOX_MAX;
 use yagura_daemon::store;
 use yagura_protocol::{
-    ClientMessage, DaemonMessage, PlanInfo, PlanTaskSpec, REPORT_PATH_MAX_BYTES,
-    REPORT_SUMMARY_MAX_BYTES, ReceivedReport, ReportOutcome, ReportState, ReportTaskRef,
-    TaskReportMark, WindowStatus,
+    ClientMessage, DaemonMessage, PlanInfo, PlanTaskSpec, REPORT_SUMMARY_MAX_BYTES, ReceivedReport,
+    ReportOutcome, ReportState, ReportTaskRef, TaskReportMark, WindowStatus,
 };
 use yagura_test_support::detection::CONTROL_READY_LINE;
 use yagura_test_support::ipc::Connection;
@@ -83,6 +82,7 @@ fn task(task_id: &str) -> PlanTaskSpec {
         depends_on: Vec::new(),
         writes: vec![format!("{task_id}.txt")],
         instruction: None,
+        instruction_attachment_id: None,
     }
 }
 
@@ -280,14 +280,14 @@ async fn call_send_report(
     client: &mut Connection,
     outcome: ReportOutcome,
     summary: &str,
-    path: Option<&str>,
+    attachment_id: Option<&str>,
 ) -> DaemonMessage {
     send(
         client,
         &ClientMessage::SendReport {
             outcome,
             summary: summary.to_string(),
-            path: path.map(str::to_string),
+            attachment_id: attachment_id.map(str::to_string),
         },
     )
     .await;
@@ -488,13 +488,7 @@ async fn a_window_opened_by_an_identified_connection_becomes_its_opener_and_rece
     identify(&mut b, &window_b).await;
 
     let sent_after = unix_ms_now();
-    let reply = call_send_report(
-        &mut b,
-        ReportOutcome::Succeeded,
-        "build finished",
-        Some("C:\\out\\log.txt"),
-    )
-    .await;
+    let reply = call_send_report(&mut b, ReportOutcome::Succeeded, "build finished", None).await;
     let answered_before = unix_ms_now();
     let (delivered_to, task) = expect_report_sent(reply);
     assert_eq!(delivered_to.as_deref(), Some(window_a.as_str()));
@@ -506,7 +500,7 @@ async fn a_window_opened_by_an_identified_connection_becomes_its_opener_and_rece
     assert_eq!(report.from_window_id, window_b);
     assert_eq!(report.outcome, ReportOutcome::Succeeded);
     assert_eq!(report.summary, "build finished");
-    assert_eq!(report.path.as_deref(), Some("C:\\out\\log.txt"));
+    assert_eq!(report.attachment_id, None);
     assert_eq!(report.task, None);
     assert!(
         (sent_after..=answered_before).contains(&report.at_ms),
@@ -689,7 +683,7 @@ async fn send_report_and_wait_for_report_are_refused_for_external_and_approver_c
 // --- Argument validation -------------------------------------------------
 
 #[tokio::test]
-async fn send_report_rejects_a_malformed_summary_or_path_before_ever_delivering_it() {
+async fn send_report_rejects_a_malformed_summary_before_ever_delivering_it() {
     let h = Harness::start("report-validation", base_config()).await;
     let window_a = h.open(echo_child_command(), None).await;
     let mut a = h.connect().await;
@@ -713,21 +707,6 @@ async fn send_report_rejects_a_malformed_summary_or_path_before_ever_delivering_
         assert!(
             !message.contains("poison-"),
             "a rejected summary must never be echoed back, got {message:?}"
-        );
-    }
-
-    let too_long_path = "x".repeat(REPORT_PATH_MAX_BYTES + 1);
-    let bad_paths: [&str; 3] = ["", "one\ntwo", &too_long_path];
-    for path in bad_paths {
-        expect_error(
-            call_send_report(
-                &mut b,
-                ReportOutcome::Succeeded,
-                "a fine summary",
-                Some(path),
-            )
-            .await,
-            "invalid_argument",
         );
     }
 }
@@ -789,7 +768,7 @@ async fn a_bound_windows_report_reaches_the_plans_alive_owner_and_lands_on_the_t
         &mut bound,
         ReportOutcome::Succeeded,
         "the build passed",
-        Some("C:\\out\\result.txt"),
+        None,
     )
     .await;
     let (delivered_to, task) = expect_report_sent(reply);
@@ -809,7 +788,7 @@ async fn a_bound_windows_report_reaches_the_plans_alive_owner_and_lands_on_the_t
     assert_eq!(reports[0].from_window_id, bound_window);
     assert_eq!(reports[0].outcome, ReportOutcome::Succeeded);
     assert_eq!(reports[0].summary, "the build passed");
-    assert_eq!(reports[0].path.as_deref(), Some("C:\\out\\result.txt"));
+    assert_eq!(reports[0].attachment_id, None);
     assert_eq!(
         reports[0].task,
         Some(ReportTaskRef {
@@ -826,7 +805,7 @@ async fn a_bound_windows_report_reaches_the_plans_alive_owner_and_lands_on_the_t
         .expect("t1 must carry the recorded report");
     assert_eq!(report.outcome, ReportOutcome::Succeeded);
     assert_eq!(report.summary, "the build passed");
-    assert_eq!(report.path.as_deref(), Some("C:\\out\\result.txt"));
+    assert_eq!(report.attachment_id, None);
     assert!(report.reported_at > 0);
 
     // The window now waits on its owner: the report stands until a new
@@ -1732,7 +1711,7 @@ async fn an_ais_interrupt_ends_the_windows_wait_for_report_and_loses_no_report()
         &ClientMessage::SendReport {
             outcome: ReportOutcome::Succeeded,
             summary: "AS-THE-INTERRUPT".to_string(),
-            path: None,
+            attachment_id: None,
         },
     )
     .await;

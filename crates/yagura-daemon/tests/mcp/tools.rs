@@ -3595,6 +3595,7 @@ async fn send_handoff_sends_a_send_handoff_message_and_maps_a_window_target_resp
             effort: None,
             reference: "src/foo.rs".to_string(),
             note: "Please review the error handling.".to_string(),
+            attachment_id: None,
         }
     );
     assert_eq!(result["window_id"], "w1");
@@ -3621,6 +3622,7 @@ async fn send_handoff_sends_a_send_handoff_message_and_maps_a_profile_target_res
             effort: None,
             reference: "src/foo.rs".to_string(),
             note: "Please review the error handling.".to_string(),
+            attachment_id: None,
         }
     );
     assert_eq!(result["window_id"], "w9");

@@ -1952,6 +1952,7 @@ impl IpcServer {
                 effort,
                 reference,
                 note,
+                attachment_id: _,
             }) => {
                 self.handle_send_handoff(
                     outbound,
@@ -2403,7 +2404,7 @@ impl IpcServer {
             Ok(ClientMessage::SendReport {
                 outcome,
                 summary,
-                path,
+                attachment_id: _,
             }) => {
                 report::handle_send_report(
                     &self.reports,
@@ -2412,13 +2413,20 @@ impl IpcServer {
                     &self.broker,
                     outbound,
                     state,
-                    report::ReportBody {
-                        outcome,
-                        summary,
-                        path,
-                    },
+                    report::ReportBody { outcome, summary },
                 )
                 .await;
+                FrameOutcome::Continue
+            }
+            Ok(
+                ClientMessage::WriteAttachment { .. }
+                | ClientMessage::ReadAttachment { .. }
+                | ClientMessage::DeleteAttachment { .. },
+            ) => {
+                outbound.reply(&error_msg(
+                    "unsupported",
+                    "attachments are not available on this daemon",
+                ));
                 FrameOutcome::Continue
             }
             Ok(ClientMessage::WaitForReport { timeout_sec }) => {

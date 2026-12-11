@@ -160,7 +160,7 @@ async fn call_send_report(client: &mut Connection, summary: &str) {
         &ClientMessage::SendReport {
             outcome: ReportOutcome::Succeeded,
             summary: summary.to_string(),
-            path: None,
+            attachment_id: None,
         },
     )
     .await;
@@ -213,6 +213,7 @@ async fn create_plan(client: &mut Connection, task_ids: &[&str]) -> PlanInfo {
             depends_on: Vec::new(),
             writes: vec![format!("{task_id}.txt")],
             instruction: None,
+            instruction_attachment_id: None,
         })
         .collect();
     send(

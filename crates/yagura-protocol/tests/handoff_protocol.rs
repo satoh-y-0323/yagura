@@ -32,6 +32,7 @@ fn send_handoff_to_an_existing_window_decodes() {
             effort,
             reference,
             note,
+            attachment_id,
         } => {
             assert_eq!(window_id.as_deref(), Some("w1"));
             assert_eq!(profile, None);
@@ -41,6 +42,7 @@ fn send_handoff_to_an_existing_window_decodes() {
             assert_eq!(effort, None);
             assert_eq!(reference, "src/foo.rs");
             assert_eq!(note, "please review");
+            assert_eq!(attachment_id, None);
         }
         other => panic!("expected ClientMessage::SendHandoff, got {other:?}"),
     }
@@ -74,11 +76,16 @@ fn send_handoff_omitting_the_optional_fields_decodes() {
         decode_client_message(body).expect("send_handoff must decode without profile/cwd/name");
     match decoded {
         ClientMessage::SendHandoff {
-            profile, cwd, name, ..
+            profile,
+            cwd,
+            name,
+            attachment_id,
+            ..
         } => {
             assert_eq!(profile, None);
             assert_eq!(cwd, None);
             assert_eq!(name, None);
+            assert_eq!(attachment_id, None);
         }
         other => panic!("expected ClientMessage::SendHandoff, got {other:?}"),
     }

@@ -151,18 +151,17 @@ async fn call(tool: ReportTool, transport: &MockTransport) -> Result<Value, Tool
 // --- send_report sends the wire message and relays report_sent -----
 
 #[tokio::test]
-async fn send_report_sends_the_outcome_the_summary_and_the_optional_path() {
+async fn send_report_sends_the_outcome_and_the_summary() {
     let cases = [
         (
             json!({
                 "outcome": "succeeded",
                 "summary": "Parser done; see the file.",
-                "path": "reports/parser.md",
             }),
             ClientMessage::SendReport {
                 outcome: ReportOutcome::Succeeded,
                 summary: "Parser done; see the file.".to_string(),
-                path: Some("reports/parser.md".to_string()),
+                attachment_id: None,
             },
         ),
         (
@@ -170,7 +169,7 @@ async fn send_report_sends_the_outcome_the_summary_and_the_optional_path() {
             ClientMessage::SendReport {
                 outcome: ReportOutcome::Failed,
                 summary: "The build does not link.".to_string(),
-                path: None,
+                attachment_id: None,
             },
         ),
     ];
@@ -387,7 +386,7 @@ async fn wait_for_report_reports_every_report_with_the_wire_keys_and_nulls() {
                 from_name: "parser".to_string(),
                 outcome: ReportOutcome::Succeeded,
                 summary: "Parser done.".to_string(),
-                path: Some("reports/parser.md".to_string()),
+                attachment_id: Some("a-0123456789abcdef0123456789abcdef".to_string()),
                 task: Some(ReportTaskRef {
                     plan_id: "plan-7".to_string(),
                     task_id: "build-parser".to_string(),
@@ -399,7 +398,7 @@ async fn wait_for_report_reports_every_report_with_the_wire_keys_and_nulls() {
                 from_name: "helper".to_string(),
                 outcome: ReportOutcome::Failed,
                 summary: "Could not reproduce.".to_string(),
-                path: None,
+                attachment_id: None,
                 task: None,
                 at_ms: 1_700_000_000_456,
             },
@@ -420,7 +419,7 @@ async fn wait_for_report_reports_every_report_with_the_wire_keys_and_nulls() {
                     "from_name": "parser",
                     "outcome": "succeeded",
                     "summary": "Parser done.",
-                    "path": "reports/parser.md",
+                    "attachment_id": "a-0123456789abcdef0123456789abcdef",
                     "task": { "plan_id": "plan-7", "task_id": "build-parser" },
                     "at_ms": 1_700_000_000_123_u64,
                 },
@@ -429,7 +428,7 @@ async fn wait_for_report_reports_every_report_with_the_wire_keys_and_nulls() {
                     "from_name": "helper",
                     "outcome": "failed",
                     "summary": "Could not reproduce.",
-                    "path": null,
+                    "attachment_id": null,
                     "task": null,
                     "at_ms": 1_700_000_000_456_u64,
                 },
@@ -440,8 +439,8 @@ async fn wait_for_report_reports_every_report_with_the_wire_keys_and_nulls() {
         .as_object()
         .expect("each report must be a JSON object");
     assert!(
-        second.contains_key("path") && second.contains_key("task"),
-        "an absent path or task must stay a null key, as on the wire: {result}"
+        second.contains_key("attachment_id") && second.contains_key("task"),
+        "an absent attachment_id or task must stay a null key, as on the wire: {result}"
     );
 }
 

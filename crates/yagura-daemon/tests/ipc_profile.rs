@@ -3174,6 +3174,7 @@ async fn send_handoff_addressed_to_an_existing_window_refuses_a_launch_option() 
             effort: None,
             reference: "handoff-reference-marker".to_string(),
             note: "handoff-note-marker".to_string(),
+            attachment_id: None,
         },
     )
     .await;

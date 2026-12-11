@@ -50,6 +50,7 @@ fn sample_plan_task_info(instruction_notice: Option<InstructionNotice>) -> PlanT
         window_id: None,
         report: None,
         instruction: None,
+        instruction_attachment_id: None,
         instruction_notice,
         review_mark: None,
     }
