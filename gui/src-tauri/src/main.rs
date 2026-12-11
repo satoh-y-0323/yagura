@@ -264,6 +264,7 @@ fn main() -> anyhow::Result<()> {
             commands::delete_chat_room,
             commands::list_plans,
             commands::get_plan,
+            commands::read_attachment,
             commands::delete_plan,
             commands::set_task_assignment,
             commands::clear_task_assignment,

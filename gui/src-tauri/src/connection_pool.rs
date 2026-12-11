@@ -23,8 +23,8 @@ use yagura_protocol::{
 };
 
 use crate::commands::{
-    ApprovalSettingsReply, ChatMessagesReply, ChatPostedReply, ChatRoomListReply,
-    DaemonHealthReply, DetectionListReply, McpRegistrationRequestedReply,
+    ApprovalSettingsReply, AttachmentReadReply, ChatMessagesReply, ChatPostedReply,
+    ChatRoomListReply, DaemonHealthReply, DetectionListReply, McpRegistrationRequestedReply,
     McpRegistrationsListedReply, ModelAliasesSavedReply, ModelChoicesRequestedReply,
     OpenWindowReply, ProfileCommandSetReply, ProfileDetailReply, ProfileEnabledSetReply,
     ProfileListReply, RestoreCandidateListReply, RoleDetailReply, RoleListReply,
@@ -505,6 +505,24 @@ impl ConnectionPool {
         plan_id: String,
     ) -> Result<PlanInfo, IpcError> {
         self.control(app).await?.get_plan(plan_id).await
+    }
+
+    /// Reads part of an attachment, through the control connection.
+    ///
+    /// # Errors
+    /// Returns [`IpcError`] when the daemon cannot be reached or rejects the
+    /// request.
+    pub async fn read_attachment(
+        &self,
+        app: &impl GuiHost,
+        attachment_id: String,
+        offset: Option<u64>,
+        length: Option<u64>,
+    ) -> Result<AttachmentReadReply, IpcError> {
+        self.control(app)
+            .await?
+            .read_attachment(attachment_id, offset, length)
+            .await
     }
 
     /// Deletes one plan, through the control connection.

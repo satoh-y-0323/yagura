@@ -91,6 +91,8 @@ const APPROVAL_BODY_KEPT_CONTROLS: ReadonlySet<string> = new Set(['\n']);
 // `sanitize_output` for integration output.
 const CHAT_BODY_KEPT_CONTROLS: ReadonlySet<string> = new Set(['\n', '\r']);
 const OUTPUT_KEPT_CONTROLS: ReadonlySet<string> = new Set(['\n', '\t']);
+// A long text an agent left (an attachment or an instruction) may come from a Windows file.
+const DOCUMENT_KEPT_CONTROLS: ReadonlySet<string> = new Set(['\n', '\r', '\t']);
 
 const VARIATION_SELECTOR_TEXT = 0xfe0e;
 const VARIATION_SELECTOR_EMOJI = 0xfe0f;
@@ -439,6 +441,22 @@ export function formatOutputBlock(value: string): DisplayBlock {
     value,
     MAX_BLOCK_TEXT_CHARS,
     OUTPUT_KEPT_CONTROLS,
+    shapesEmoji
+  ) as DisplayBlock;
+}
+
+/**
+ * Prepares part of a long text an agent wrote (a report or an instruction):
+ * the output block's rule, keeping carriage returns too. Capped at
+ * {@link MAX_BLOCK_TEXT_CHARS} code points before escaping, so a longer text is
+ * prepared in parts no longer than that.
+ * @param value the part to display
+ */
+export function formatDocumentBlock(value: string): DisplayBlock {
+  return formatMultilineText(
+    value,
+    MAX_BLOCK_TEXT_CHARS,
+    DOCUMENT_KEPT_CONTROLS,
     shapesEmoji
   ) as DisplayBlock;
 }

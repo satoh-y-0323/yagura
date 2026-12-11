@@ -47,6 +47,8 @@ function task(taskId: string, assignment: TaskAssignment | null = SHOWN): PlanTa
     report: null,
     review_mark: null,
     has_instruction: false,
+    instruction: null,
+    instruction_attachment_id: null,
   };
 }
 

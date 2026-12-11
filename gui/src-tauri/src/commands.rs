@@ -422,6 +422,20 @@ pub struct TaskWindowOpenedReply {
     pub assignment: yagura_protocol::ResolvedAssignment,
 }
 
+/// The reply of [`read_attachment`]: one part of an attachment, with the
+/// daemon's `AttachmentRead` field names.
+#[derive(Debug, serde::Serialize)]
+pub struct AttachmentReadReply {
+    /// Where `text` starts, in bytes.
+    pub offset: u64,
+    /// The offset to read next, `null` when `text` reaches the end.
+    pub next_offset: Option<u64>,
+    /// The size of the whole text in bytes.
+    pub total_bytes: u64,
+    /// The part read.
+    pub text: String,
+}
+
 /// The reply of [`update_window_layout`]: the window whose layout was stored.
 #[derive(Debug, serde::Serialize)]
 pub struct UpdateWindowLayoutReply {
@@ -1271,6 +1285,27 @@ pub async fn get_plan(
         .map_err(CommandFailure::from)
 }
 
+/// Reads part of an attachment: from `offset` (the start when absent), for
+/// `length` bytes (the daemon's default when absent).
+///
+/// # Errors
+/// Returns a [`CommandFailure`] when `attachment_id` is not shaped like one,
+/// `length` is out of range, the daemon cannot be reached, or it rejects the
+/// request (`attachment_not_found` included).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn read_attachment(
+    app: AppHandle,
+    attachment_id: String,
+    offset: Option<u64>,
+    length: Option<u64>,
+    pool: State<'_, Arc<ConnectionPool>>,
+) -> Result<AttachmentReadReply, CommandFailure> {
+    validate_attachment_read(&attachment_id, length)?;
+    pool.read_attachment(&app, attachment_id, offset, length)
+        .await
+        .map_err(CommandFailure::from)
+}
+
 /// Deletes one plan and returns the id the daemon deleted.
 ///
 /// # Errors
@@ -1852,6 +1887,24 @@ fn validate_window_id(window_id: &str) -> Result<(), IpcError> {
         Err(IpcError::InvalidArgument("window_id must not be empty"))
     } else {
         Ok(())
+    }
+}
+
+/// Rejects an attachment id of the wrong shape and a length no daemon
+/// setting allows. An offset past the end is the daemon's to refuse: only it
+/// knows the size.
+fn validate_attachment_read(attachment_id: &str, length: Option<u64>) -> Result<(), IpcError> {
+    if yagura_protocol::validate_attachment_id(attachment_id).is_err() {
+        return Err(IpcError::InvalidArgument(
+            "attachment_id must be \"a-\" followed by 32 lowercase hexadecimal digits",
+        ));
+    }
+    let max = yagura_protocol::ATTACHMENT_READ_MAX_BYTES as u64;
+    match length {
+        Some(length) if length == 0 || length > max => Err(IpcError::InvalidArgument(
+            "length must be between 1 and the largest read",
+        )),
+        _ => Ok(()),
     }
 }
 

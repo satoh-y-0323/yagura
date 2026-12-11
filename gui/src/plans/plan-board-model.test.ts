@@ -89,6 +89,8 @@ function task(taskId: string, wave: number, overrides: Partial<PlanTaskInfo> = {
     report: null,
     review_mark: null,
     has_instruction: false,
+    instruction: null,
+    instruction_attachment_id: null,
     ...overrides,
   };
 }

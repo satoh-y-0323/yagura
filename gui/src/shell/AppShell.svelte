@@ -175,6 +175,7 @@
     invokeDeletePlan,
     invokeGetPlan,
     invokeListPlans,
+    invokeReadAttachment,
     invokeListRoles,
     invokeMarkPlanSeen,
     invokeSaveRoles,
@@ -4830,6 +4831,8 @@
             onApprovePlan={() => void approvePlan()}
             onGoToWindow={goToListedWindowByUser}
             profileOptions={offeredProfileOptions}
+            onReadAttachment={invokeReadAttachment}
+            onCopyText={writeClipboardText}
           />
         {/if}
         <NoticeLane

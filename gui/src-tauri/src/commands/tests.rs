@@ -73,6 +73,31 @@ fn a_frame_ack_for_an_unusable_window_id_is_dropped() {
 }
 
 #[test]
+fn an_attachment_read_takes_only_a_well_formed_id_and_a_length_within_one_read() {
+    const ID: &str = "a-0123456789abcdef0123456789abcdef";
+    let max = yagura_protocol::ATTACHMENT_READ_MAX_BYTES as u64;
+    for length in [None, Some(1), Some(max)] {
+        assert!(validate_attachment_read(ID, length).is_ok(), "{length:?}");
+    }
+    for length in [0, max + 1] {
+        assert!(
+            validate_attachment_read(ID, Some(length)).is_err(),
+            "{length}"
+        );
+    }
+    for id in [
+        "",
+        "a-1",
+        "A-0123456789abcdef0123456789abcdef",
+        "a-0123456789ABCDEF0123456789abcdef",
+        "a-0123456789abcdef0123456789abcdef0",
+        "../a-0123456789abcdef0123456789abcdef",
+    ] {
+        assert!(validate_attachment_read(id, None).is_err(), "{id:?}");
+    }
+}
+
+#[test]
 fn validate_window_id_accepts_a_non_empty_id() {
     assert!(validate_window_id("w1-3f9a").is_ok());
 }

@@ -90,6 +90,34 @@ export const ICON_SHAPES = {
   ],
   'loader-circle': [{ tag: 'path', attrs: { d: 'M21 12a9 9 0 1 1-6.219-8.56' } }],
   circle: [{ tag: 'circle', attrs: { cx: '12', cy: '12', r: '10' } }],
+  'circle-check': [
+    { tag: 'circle', attrs: { cx: '12', cy: '12', r: '10' } },
+    { tag: 'path', attrs: { d: 'm9 12 2 2 4-4' } },
+  ],
+  'file-text': [
+    { tag: 'path', attrs: { d: 'M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z' } },
+    { tag: 'path', attrs: { d: 'M14 2v4a2 2 0 0 0 2 2h4' } },
+    { tag: 'path', attrs: { d: 'M10 9H8' } },
+    { tag: 'path', attrs: { d: 'M16 13H8' } },
+    { tag: 'path', attrs: { d: 'M16 17H8' } },
+  ],
+  'file-x': [
+    { tag: 'path', attrs: { d: 'M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z' } },
+    { tag: 'path', attrs: { d: 'M14 2v4a2 2 0 0 0 2 2h4' } },
+    { tag: 'path', attrs: { d: 'm14.5 12.5-5 5' } },
+    { tag: 'path', attrs: { d: 'm9.5 12.5 5 5' } },
+  ],
+  'scroll-text': [
+    { tag: 'path', attrs: { d: 'M15 12h-5' } },
+    { tag: 'path', attrs: { d: 'M15 8h-5' } },
+    { tag: 'path', attrs: { d: 'M19 17V5a2 2 0 0 0-2-2H4' } },
+    {
+      tag: 'path',
+      attrs: {
+        d: 'M8 21h12a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3',
+      },
+    },
+  ],
   'circle-x': [
     { tag: 'circle', attrs: { cx: '12', cy: '12', r: '10' } },
     { tag: 'path', attrs: { d: 'm15 9-6 6' } },

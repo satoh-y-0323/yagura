@@ -51,6 +51,33 @@ export function bodyEscapePanel<P>(event: PanelKeyLike, context: BodyEscapeConte
 }
 
 /**
+ * Svelte action: like {@link closeOnEscape} for a part that closes before the
+ * panel holding it. The Escape it acts on is marked handled, so the panel above
+ * keeps open; while `onClose` is `null` the key passes on.
+ */
+export function claimEscape(
+  node: EventTarget,
+  onClose: (() => void) | null
+): { update: (next: (() => void) | null) => void; destroy: () => void } {
+  let close = onClose;
+  const handleKeydown = (event: Event): void => {
+    if (close !== null && isPanelCloseKey(event as KeyboardEvent)) {
+      event.preventDefault();
+      close();
+    }
+  };
+  node.addEventListener('keydown', handleKeydown);
+  return {
+    update(next: (() => void) | null): void {
+      close = next;
+    },
+    destroy(): void {
+      node.removeEventListener('keydown', handleKeydown);
+    },
+  };
+}
+
+/**
  * Svelte action: calls `onClose` for a panel-closing Escape that bubbles up to
  * `node`. It listens in the bubble phase so a handler nearer the key (the chat
  * mention list) can claim the Escape first.

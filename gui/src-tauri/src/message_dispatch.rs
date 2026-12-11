@@ -15,8 +15,8 @@ use yagura_protocol::{
 };
 
 use crate::commands::{
-    ApprovalSettingsReply, ChatMessagesReply, ChatPostedReply, ChatRoomListReply,
-    DaemonHealthReply, DetectionListReply, McpRegistrationRequestedReply,
+    ApprovalSettingsReply, AttachmentReadReply, ChatMessagesReply, ChatPostedReply,
+    ChatRoomListReply, DaemonHealthReply, DetectionListReply, McpRegistrationRequestedReply,
     McpRegistrationsListedReply, ModelAliasesSavedReply, ModelChoicesRequestedReply,
     OpenWindowReply, ProfileCommandSetReply, ProfileDetailReply, ProfileEnabledSetReply,
     ProfileListReply, RestoreCandidateListReply, RoleDetailReply, RoleListReply,
@@ -373,6 +373,13 @@ answer_table! {
         PlanDetail { plan } => PlanDetail: Reply::PlanDetail(plan),
         PlanList { plans } => PlanList: Reply::PlanList(plans),
         PlanDeleted { plan_id } => PlanDeleted: Reply::PlanDeleted(plan_id),
+        AttachmentRead { offset, next_offset, total_bytes, text } => AttachmentRead:
+            Reply::AttachmentRead(AttachmentReadReply {
+                offset,
+                next_offset,
+                total_bytes,
+                text,
+            }),
         RoleList { roles, default_role } => RoleList: Reply::RoleList(RoleListReply {
             roles,
             default_role,
@@ -459,9 +466,8 @@ answer_table! {
         // neither `send_report` nor `wait_for_report`.
         DaemonMessage::ReportSent { .. },
         DaemonMessage::Reports { .. },
-        // The GUI sends none of the attachment requests.
+        // The GUI only reads attachments; it neither writes nor deletes them.
         DaemonMessage::AttachmentWritten { .. },
-        DaemonMessage::AttachmentRead { .. },
         DaemonMessage::AttachmentDeleted { .. },
         // Delivery, DeliverConfirmed and SessionRecorded answer the doors a
         // CLI's hook reads a window's inbox through; this client never sends

@@ -12,11 +12,13 @@ import { type UnlistenFn } from '@tauri-apps/api/event';
 
 import { invokeDaemonCommand } from './command-invoke';
 import {
+  narrowAttachmentPart,
   narrowPlanChanged,
   narrowPlanInfo,
   narrowPlanList,
   narrowRoleDetail,
   narrowRoleList,
+  type AttachmentPart,
   type PlanChanged,
   type PlanInfo,
   type PlanSummary,
@@ -45,6 +47,21 @@ export async function invokeListPlans(): Promise<PlanSummary[]> {
  */
 export async function invokeGetPlan(planId: string): Promise<PlanInfo> {
   return narrowPlanInfo(await invokeDaemonCommand('get_plan', { plan_id: planId }));
+}
+
+/**
+ * Reads part of an attachment, from `offset` for as many bytes as the daemon
+ * reads by default.
+ *
+ * @throws when the core rejects the request or the reply fails validation.
+ */
+export async function invokeReadAttachment(
+  attachmentId: string,
+  offset: number
+): Promise<AttachmentPart> {
+  return narrowAttachmentPart(
+    await invokeDaemonCommand('read_attachment', { attachment_id: attachmentId, offset })
+  );
 }
 
 /**

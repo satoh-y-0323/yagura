@@ -29,8 +29,8 @@ use yagura_protocol::{
 };
 
 use crate::commands::{
-    ApprovalSettingsReply, ChatMessagesReply, ChatPostedReply, ChatRoomListReply,
-    DaemonHealthReply, DetectionListReply, McpRegistrationRequestedReply,
+    ApprovalSettingsReply, AttachmentReadReply, ChatMessagesReply, ChatPostedReply,
+    ChatRoomListReply, DaemonHealthReply, DetectionListReply, McpRegistrationRequestedReply,
     McpRegistrationsListedReply, ModelAliasesSavedReply, ModelChoicesRequestedReply,
     OpenWindowReply, ProfileCommandSetReply, ProfileDetailReply, ProfileEnabledSetReply,
     ProfileListReply, RestoreCandidateListReply, RoleDetailReply, RoleListReply,
@@ -242,6 +242,7 @@ pub(crate) enum PendingKind {
     PlanDetail,
     PlanList,
     PlanDeleted,
+    AttachmentRead,
     /// Both role requests wait under one tag: the daemon answers reading and
     /// saving the table with the same `role_list` frame.
     RoleList,
@@ -309,6 +310,7 @@ pub(crate) enum Reply {
     PlanList(Vec<PlanSummary>),
     /// The id of the plan the daemon deleted.
     PlanDeleted(String),
+    AttachmentRead(AttachmentReadReply),
     RoleList(RoleListReply),
     RoleDetail(RoleDetailReply),
     // This client never sends `open_task_window`, so no request method reads
@@ -933,6 +935,34 @@ impl IpcClient {
     pub async fn get_plan(&self, plan_id: String) -> Result<PlanInfo, IpcError> {
         self.request_plan_detail(&ClientMessage::GetPlan { plan_id })
             .await
+    }
+
+    /// Reads part of an attachment. The daemon answers an unknown or removed
+    /// one with `attachment_not_found`.
+    ///
+    /// # Errors
+    /// Returns [`IpcError`] when the daemon cannot be reached or rejects the
+    /// request.
+    pub async fn read_attachment(
+        &self,
+        attachment_id: String,
+        offset: Option<u64>,
+        length: Option<u64>,
+    ) -> Result<AttachmentReadReply, IpcError> {
+        match self
+            .request(
+                &ClientMessage::ReadAttachment {
+                    attachment_id,
+                    offset,
+                    length,
+                },
+                PendingKind::AttachmentRead,
+            )
+            .await?
+        {
+            Reply::AttachmentRead(part) => Ok(part),
+            _ => Err(IpcError::UnexpectedReply),
+        }
     }
 
     /// Deletes one plan and returns the id the daemon deleted.

@@ -6,6 +6,7 @@ import { describe, it, expect } from 'vitest';
 
 import {
   bodyEscapePanel,
+  claimEscape,
   closeOnEscape,
   isPanelCloseKey,
   type BodyEscapeContext,
@@ -78,6 +79,27 @@ function keydown(fields: Partial<KeyFields>): Event {
   }
   return event;
 }
+
+describe('claimEscape', () => {
+  it('closes and marks the Escape handled, so the panel around it stays open', () => {
+    const target = new EventTarget();
+    let closed = 0;
+    const action = claimEscape(target, () => {
+      closed += 1;
+    });
+
+    const escape = keydown({});
+    target.dispatchEvent(escape);
+    expect(closed).toBe(1);
+    expect(escape.defaultPrevented).toBe(true);
+
+    action.update(null);
+    const passed = keydown({});
+    target.dispatchEvent(passed);
+    expect(closed).toBe(1);
+    expect(passed.defaultPrevented).toBe(false);
+  });
+});
 
 describe('closeOnEscape', () => {
   it('calls onClose once for an Escape and never for other keys', () => {

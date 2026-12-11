@@ -47,6 +47,7 @@ export const DAEMON_COMMAND_NAMES = [
   'mark_plan_seen',
   'next_frames',
   'open_window',
+  'read_attachment',
   'read_chat',
   'reconnect_daemon',
   'rename_window',

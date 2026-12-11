@@ -39,6 +39,7 @@ import {
   invokeListPlans,
   invokeListRoles,
   invokeMarkPlanSeen,
+  invokeReadAttachment,
   invokeSaveRolePrompt,
   invokeSaveRoles,
   invokeSetPlanOwner,
@@ -163,6 +164,33 @@ describe('invokeGetPlan', () => {
     invokeMock.mockResolvedValueOnce(wire);
 
     await expect(invokeGetPlan('p-abc123')).rejects.toThrow(BoundaryError);
+  });
+});
+
+describe('invokeReadAttachment', () => {
+  const ID = 'a-0123456789abcdef0123456789abcdef';
+
+  it('calls read_attachment with the id and offset, leaving the length to the daemon', async () => {
+    invokeMock.mockResolvedValueOnce({
+      offset: 8192,
+      next_offset: null,
+      total_bytes: 8194,
+      text: 'ok',
+    });
+
+    const part = await invokeReadAttachment(ID, 8192);
+
+    expect(invokeMock).toHaveBeenCalledWith('read_attachment', {
+      attachment_id: ID,
+      offset: 8192,
+    });
+    expect(part.text.raw).toBe('ok');
+  });
+
+  it('rejects with BoundaryError when the reply fails validation', async () => {
+    invokeMock.mockResolvedValueOnce({ offset: 0, total_bytes: 1, text: 'x' });
+
+    await expect(invokeReadAttachment(ID, 0)).rejects.toThrow(BoundaryError);
   });
 });
 

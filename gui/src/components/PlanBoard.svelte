@@ -4,13 +4,16 @@
    * the one selected, with its review banner, owner nomination and one column
    * per wave with a card per task.
    *
-   * It owns no IPC and no state of its own: the plans, the window list and the
-   * unapplied assignment edits are handed in, and every change goes back out
-   * through the callbacks the shell supplies. Liveness and the owner
-   * candidates come from the window list, not from the plan.
+   * It owns no IPC: the plans, the window list and the unapplied assignment
+   * edits are handed in, and every change goes back out through the callbacks
+   * the shell supplies. Its one state of its own is which task's text the
+   * reading pane shows. Liveness and the owner candidates come from the window
+   * list, not from the plan.
    */
+  import { tick } from 'svelte';
+
   import type { UiText } from '../display/ui-text';
-  import type { PlanSummary } from '../ipc/plan-boundary';
+  import type { AttachmentPart, PlanSummary } from '../ipc/plan-boundary';
   import {
     PLAN_LIST_SCOPE,
     assignmentFromEditor,
@@ -31,6 +34,12 @@
     type EditorFields,
     type TaskCard,
   } from '../plans/plan-board-model';
+  import {
+    READER_OVERLAY_BELOW,
+    readingSourceOf,
+    type ReadingKind,
+    type ReadingSource,
+  } from '../plans/reading-pane-model';
   import { mappedLaunchOptionValues } from '../profile/launch-profile-choices';
   import { hints, nav, plans } from '../ui-messages';
   import type { ProfileOption } from './add-window-dialog-types';
@@ -39,6 +48,8 @@
   import LaunchProfileFields from './LaunchProfileFields.svelte';
   import { tooltip } from './tooltip';
   import PopupMenu from './PopupMenu.svelte';
+  import ReadingPane from './ReadingPane.svelte';
+  import { claimEscape } from './panel-focus';
   import StatusBadge from './StatusBadge.svelte';
   import { keepFocus } from './focus-keeper';
   import type { Rect } from './menu-position';
@@ -78,6 +89,10 @@
   export let onGoToWindow: (windowId: string) => void;
   /** The launch profiles an assignment's profile is chosen from. */
   export let profileOptions: ProfileOption[];
+  /** Reads part of an attachment for the reading pane. */
+  export let onReadAttachment: (attachmentId: string, offset: number) => Promise<AttachmentPart>;
+  /** Writes the clipboard; rejects when it cannot. */
+  export let onCopyText: (text: string) => Promise<void>;
 
   const APPROVE_BLOCK_ID = 'plan-board-approve-block';
   const OWNER_BLOCK_ID = 'plan-board-owner-block';
@@ -150,6 +165,88 @@
     return typeof value === 'string' ? value : null;
   }
 
+  /** What the reading pane was opened on. */
+  interface OpenedText {
+    planId: string;
+    taskId: string;
+    kind: ReadingKind;
+    source: ReadingSource;
+  }
+
+  let opened: OpenedText | null = null;
+  let isTextGone = false;
+  let opener: HTMLButtonElement | null = null;
+  let workElement: HTMLElement | undefined;
+  /** The width the waves and the pane share, `null` until measured. */
+  let workWidth: number | null = null;
+
+  $: openedTask =
+    opened === null || plan === null || plan.plan_id !== opened.planId
+      ? undefined
+      : plan.tasks.find((task) => task.task_id === opened?.taskId);
+  $: dropStaleReading(plan);
+  $: isOverlaid = workWidth !== null && workWidth < READER_OVERLAY_BELOW;
+
+  // Another plan, or a task no longer in it, leaves nothing to read beside the board.
+  function dropStaleReading(current: PlanView | null): void {
+    if (
+      opened !== null &&
+      (current === null ||
+        current.plan_id !== opened.planId ||
+        !current.tasks.some((task) => task.task_id === opened?.taskId))
+    ) {
+      opened = null;
+    }
+  }
+
+  function isShown(current: OpenedText | null, taskId: string, kind: ReadingKind): boolean {
+    return current !== null && current.taskId === taskId && current.kind === kind;
+  }
+
+  function toggleReader(
+    planId: string,
+    task: TaskView,
+    kind: ReadingKind,
+    event: MouseEvent
+  ): void {
+    if (isShown(opened, task.task_id, kind)) {
+      void closeReader();
+      return;
+    }
+    const source = readingSourceOf(task, kind);
+    if (source === null) {
+      return;
+    }
+    opener = event.currentTarget instanceof HTMLButtonElement ? event.currentTarget : null;
+    isTextGone = false;
+    opened = { planId, taskId: task.task_id, kind, source };
+  }
+
+  function setTextGone(isGone: boolean): void {
+    isTextGone = isGone;
+  }
+
+  async function closeReader(): Promise<void> {
+    opened = null;
+    // The columns the pane lay over take focus again only once it is gone.
+    await tick();
+    if (opener?.isConnected === true) {
+      opener.focus();
+    }
+  }
+
+  /** Follows the width of the row the waves and the pane share. */
+  function measureWork(node: HTMLElement): { destroy: () => void } {
+    const measure = (): void => {
+      // A row that is not laid out has no width to judge the pane by.
+      workWidth = node.clientWidth > 0 ? node.clientWidth : null;
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    measure();
+    return { destroy: () => observer.disconnect() };
+  }
+
   function deleteShownPlan(): void {
     if (plan !== null) {
       onDeletePlan(plan.plan_id);
@@ -157,7 +254,7 @@
   }
 </script>
 
-<div class="plan-board">
+<div class="plan-board" use:claimEscape={opened === null ? null : () => void closeReader()}>
   {#if planList.length === 0}
     <div class="plan-board__empty" data-focus-scope={PLAN_LIST_SCOPE}>
       <h2 class="plan-board__empty-title" tabindex="-1" data-focus-heading>
@@ -307,152 +404,219 @@
             <p class="plan-board__refused" role="alert">{ownerAssignmentFailure}</p>
           {/if}
 
-          <div class="plan-board__columns ring-room">
-            {#each buildWaveColumns(plan, windows) as column (column.wave)}
-              <section class="plan-board__column">
-                <h3 class="plan-board__wave">{column.wave + 1}</h3>
-                <ul class="plan-board__cards">
-                  {#each column.cards as card (card.task.task_id)}
-                    {@const fields = draftFor(drafts, card.task)}
-                    {@const refusal = taskOpenRefusal(card.task, profileOptions)}
-                    <li
-                      class="plan-card"
-                      data-focus-scope="task:{card.task.task_id}"
-                      data-unassigned={isUnassigned(card.task.resolved)}
-                      data-review-mark={card.task.review_mark}
-                    >
-                      {#if card.task.review_mark === 'new'}
-                        <span class="plan-card__mark" data-mark="new">{plans.reviewMarkNew}</span>
-                      {:else if card.task.review_mark === 'changed'}
-                        <span class="plan-card__mark" data-mark="changed"
-                          >{plans.reviewMarkChanged}</span
-                        >
-                      {/if}
-                      <div class="plan-card__head">
-                        <!-- The card's home: a key pressed on its title changes nothing. -->
-                        <span class="plan-card__title" tabindex="-1" data-focus-home
-                          >{card.task.title}</span
-                        >
-                        {#if card.task.role !== null}
-                          <span class="plan-card__role">{card.task.role}</span>
-                        {/if}
-                      </div>
-                      <div class="plan-card__assignment">
-                        <span>{assignmentLine(card.task.resolved.assignment)}</span>
-                        <span class="plan-card__source" data-source={card.task.resolved.source}
-                          >{plansLabel(assignmentSourceKey(card.task.resolved.source))}</span
-                        >
-                      </div>
-                      {#if refusal !== null}
-                        <div class="plan-card__refusal">{refusal}</div>
-                      {/if}
-                      {#if card.task.writes.length > 0}
-                        <div class="plan-card__writes">
-                          {plans.taskWritesLine(card.task.writes)}
-                        </div>
-                      {/if}
-                      {#if card.task.depends_on.length > 0}
-                        <div class="plan-card__depends">
-                          {plans.taskDependsOnLine(card.task.depends_on)}
-                        </div>
-                      {/if}
-                      {#if card.window.kind === 'live'}
-                        {@const windowId = card.window.windowId}
-                        <button
-                          type="button"
-                          class="plan-card__window"
-                          on:click={() => onGoToWindow(windowId)}
-                        >
-                          <StatusBadge status={card.window.detected.status} variant="icon" />
-                          <span class="plan-card__window-name">{card.window.displayName}</span>
-                        </button>
-                      {:else if card.task.window_id !== null}
-                        <div class="plan-card__no-window plan-board__muted">—</div>
-                      {/if}
-                      {#if card.task.report !== null}
-                        <div class="plan-card__report" data-outcome={card.task.report.outcome}>
-                          <span class="plan-card__outcome"
-                            >{plansLabel(reportOutcomeKey(card.task.report.outcome))}</span
+          <div class="plan-board__work" bind:this={workElement} use:measureWork>
+            <div
+              class="plan-board__columns ring-room"
+              class:plan-board__columns--covered={isOverlaid && opened !== null}
+              inert={isOverlaid && opened !== null}
+            >
+              {#each buildWaveColumns(plan, windows) as column (column.wave)}
+                <section class="plan-board__column">
+                  <h3 class="plan-board__wave">{column.wave + 1}</h3>
+                  <ul class="plan-board__cards">
+                    {#each column.cards as card (card.task.task_id)}
+                      {@const fields = draftFor(drafts, card.task)}
+                      {@const refusal = taskOpenRefusal(card.task, profileOptions)}
+                      <li
+                        class="plan-card"
+                        data-reading={opened?.taskId === card.task.task_id ? 'true' : undefined}
+                        data-focus-scope="task:{card.task.task_id}"
+                        data-unassigned={isUnassigned(card.task.resolved)}
+                        data-review-mark={card.task.review_mark}
+                      >
+                        {#if card.task.review_mark === 'new'}
+                          <span class="plan-card__mark" data-mark="new">{plans.reviewMarkNew}</span>
+                        {:else if card.task.review_mark === 'changed'}
+                          <span class="plan-card__mark" data-mark="changed"
+                            >{plans.reviewMarkChanged}</span
                           >
-                          <p class="plan-card__summary">{card.task.report.summary}</p>
-                          {#if card.task.report.path !== null}
-                            <div class="plan-card__path">
-                              {plans.reportPathLabel}: {card.task.report.path}
-                            </div>
+                        {/if}
+                        <div class="plan-card__head">
+                          <!-- The card's home: a key pressed on its title changes nothing. -->
+                          <span class="plan-card__title" tabindex="-1" data-focus-home
+                            >{card.task.title}</span
+                          >
+                          {#if card.task.role !== null}
+                            <span class="plan-card__role">{card.task.role}</span>
                           {/if}
                         </div>
-                      {/if}
-                      <div class="plan-card__editor">
-                        <LaunchProfileFields
-                          {profileOptions}
-                          profileValue={fields.profile}
-                          onProfileChange={(value: string) =>
-                            editDraft(planId, card.task, 'profile', value)}
-                          modelValue={fields.model}
-                          onModelChange={(value: string) =>
-                            editDraft(planId, card.task, 'model', value)}
-                          effortValue={fields.effort}
-                          onEffortChange={(value: string) =>
-                            editDraft(planId, card.task, 'effort', value)}
-                          customOptionLabel={plans.sourceUnassigned}
-                        />
-                        <div class="plan-card__actions">
-                          <IconButton
-                            class="btn btn-primary plan-card__icon-button"
-                            label={plans.applyAssignmentButton}
-                            data-focus-part="assign"
-                            disabledReason={fields.profile === ''
-                              ? plans.applyNeedsProfile
-                              : undefined}
-                            on:click={() =>
-                              onSetTaskAssignment(
-                                planId,
-                                card.task.task_id,
-                                assignmentOf(fields),
-                                fields
-                              )}
+                        <div class="plan-card__assignment">
+                          <span>{assignmentLine(card.task.resolved.assignment)}</span>
+                          <span class="plan-card__source" data-source={card.task.resolved.source}
+                            >{plansLabel(assignmentSourceKey(card.task.resolved.source))}</span
                           >
-                            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-                              <path d="M20 6 9 17l-5-5" />
-                            </svg>
-                          </IconButton>
-                          <IconButton
-                            class="btn btn-secondary plan-card__icon-button"
-                            label={plans.clearAssignmentButton}
-                            data-focus-part="clear"
-                            disabledReason={card.task.user === null
-                              ? plans.nothingToReset
-                              : undefined}
-                            on:click={() => onClearTaskAssignment(planId, card.task.task_id)}
-                          >
-                            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-                              <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
-                              <path d="M3 3v5h5" />
-                            </svg>
-                          </IconButton>
-                          <IconButton
-                            class="btn btn-secondary plan-card__icon-button"
-                            label={plans.discardAssignmentButton}
-                            data-focus-part="discard"
-                            disabledReason={unappliedTaskIds(plan, drafts).includes(
-                              card.task.task_id
-                            )
-                              ? undefined
-                              : plans.nothingToDiscard}
-                            on:click={() => onDiscardDraft(planId, card.task.task_id)}
-                          >
-                            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-                              <path d="M18 6 6 18" />
-                              <path d="m6 6 12 12" />
-                            </svg>
-                          </IconButton>
                         </div>
-                      </div>
-                    </li>
-                  {/each}
-                </ul>
-              </section>
-            {/each}
+                        {#if refusal !== null}
+                          <div class="plan-card__refusal">{refusal}</div>
+                        {/if}
+                        {#if card.task.writes.length > 0}
+                          <div class="plan-card__writes">
+                            {plans.taskWritesLine(card.task.writes)}
+                          </div>
+                        {/if}
+                        {#if card.task.depends_on.length > 0}
+                          <div class="plan-card__depends">
+                            {plans.taskDependsOnLine(card.task.depends_on)}
+                          </div>
+                        {/if}
+                        {#if card.task.has_instruction}
+                          {@const isOpen = isShown(opened, card.task.task_id, 'instruction')}
+                          <button
+                            type="button"
+                            class="plan-card__open"
+                            data-focus-part="instruction"
+                            data-gone={isOpen && isTextGone ? 'true' : undefined}
+                            aria-expanded={isOpen}
+                            aria-controls={isOpen ? 'reading-pane' : undefined}
+                            use:tooltip={{
+                              text:
+                                isOpen && isTextGone
+                                  ? plans.textGoneHint
+                                  : plans.openInstructionHint,
+                            }}
+                            on:click={(event) =>
+                              toggleReader(planId, card.task, 'instruction', event)}
+                          >
+                            <Icon
+                              name={isOpen && isTextGone ? 'file-x' : 'scroll-text'}
+                              size="sm"
+                            />
+                            <span>{plans.openInstructionButton}</span>
+                          </button>
+                        {/if}
+                        {#if card.window.kind === 'live'}
+                          {@const windowId = card.window.windowId}
+                          <button
+                            type="button"
+                            class="plan-card__window"
+                            on:click={() => onGoToWindow(windowId)}
+                          >
+                            <StatusBadge status={card.window.detected.status} variant="icon" />
+                            <span class="plan-card__window-name">{card.window.displayName}</span>
+                          </button>
+                        {:else if card.task.window_id !== null}
+                          <div class="plan-card__no-window plan-board__muted">—</div>
+                        {/if}
+                        {#if card.task.report !== null}
+                          <div class="plan-card__report" data-outcome={card.task.report.outcome}>
+                            <span class="plan-card__outcome"
+                              >{plansLabel(reportOutcomeKey(card.task.report.outcome))}</span
+                            >
+                            <p class="plan-card__summary">{card.task.report.summary}</p>
+                            {#if card.task.report.attachment_id !== null}
+                              {@const isOpen = isShown(opened, card.task.task_id, 'report')}
+                              <button
+                                type="button"
+                                class="plan-card__open"
+                                data-focus-part="report"
+                                data-gone={isOpen && isTextGone ? 'true' : undefined}
+                                aria-expanded={isOpen}
+                                aria-controls={isOpen ? 'reading-pane' : undefined}
+                                use:tooltip={{
+                                  text:
+                                    isOpen && isTextGone
+                                      ? plans.textGoneHint
+                                      : plans.openReportHint,
+                                }}
+                                on:click={(event) =>
+                                  toggleReader(planId, card.task, 'report', event)}
+                              >
+                                <Icon
+                                  name={isOpen && isTextGone ? 'file-x' : 'file-text'}
+                                  size="sm"
+                                />
+                                <span>{plans.openReportButton}</span>
+                              </button>
+                            {/if}
+                          </div>
+                        {/if}
+                        <div class="plan-card__editor">
+                          <LaunchProfileFields
+                            {profileOptions}
+                            profileValue={fields.profile}
+                            onProfileChange={(value: string) =>
+                              editDraft(planId, card.task, 'profile', value)}
+                            modelValue={fields.model}
+                            onModelChange={(value: string) =>
+                              editDraft(planId, card.task, 'model', value)}
+                            effortValue={fields.effort}
+                            onEffortChange={(value: string) =>
+                              editDraft(planId, card.task, 'effort', value)}
+                            customOptionLabel={plans.sourceUnassigned}
+                          />
+                          <div class="plan-card__actions">
+                            <IconButton
+                              class="btn btn-primary plan-card__icon-button"
+                              label={plans.applyAssignmentButton}
+                              data-focus-part="assign"
+                              disabledReason={fields.profile === ''
+                                ? plans.applyNeedsProfile
+                                : undefined}
+                              on:click={() =>
+                                onSetTaskAssignment(
+                                  planId,
+                                  card.task.task_id,
+                                  assignmentOf(fields),
+                                  fields
+                                )}
+                            >
+                              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                                <path d="M20 6 9 17l-5-5" />
+                              </svg>
+                            </IconButton>
+                            <IconButton
+                              class="btn btn-secondary plan-card__icon-button"
+                              label={plans.clearAssignmentButton}
+                              data-focus-part="clear"
+                              disabledReason={card.task.user === null
+                                ? plans.nothingToReset
+                                : undefined}
+                              on:click={() => onClearTaskAssignment(planId, card.task.task_id)}
+                            >
+                              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                                <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+                                <path d="M3 3v5h5" />
+                              </svg>
+                            </IconButton>
+                            <IconButton
+                              class="btn btn-secondary plan-card__icon-button"
+                              label={plans.discardAssignmentButton}
+                              data-focus-part="discard"
+                              disabledReason={unappliedTaskIds(plan, drafts).includes(
+                                card.task.task_id
+                              )
+                                ? undefined
+                                : plans.nothingToDiscard}
+                              on:click={() => onDiscardDraft(planId, card.task.task_id)}
+                            >
+                              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                                <path d="M18 6 6 18" />
+                                <path d="m6 6 12 12" />
+                              </svg>
+                            </IconButton>
+                          </div>
+                        </div>
+                      </li>
+                    {/each}
+                  </ul>
+                </section>
+              {/each}
+            </div>
+            {#if opened !== null && openedTask !== undefined}
+              {#key `${opened.taskId} ${opened.kind}`}
+                <ReadingPane
+                  task={openedTask}
+                  kind={opened.kind}
+                  source={opened.source}
+                  {isOverlaid}
+                  {workWidth}
+                  onRead={onReadAttachment}
+                  onCopy={onCopyText}
+                  onClose={() => void closeReader()}
+                  onGoneChange={setTextGone}
+                />
+              {/key}
+            {/if}
           </div>
         </div>
       {/if}
@@ -725,7 +889,21 @@
     color: var(--fg-muted);
   }
 
+  /* The waves and the reading pane; the pane narrows the waves, or lies over them. */
+  .plan-board__work {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    gap: var(--space-3);
+    position: relative;
+  }
+
+  .plan-board__columns--covered {
+    opacity: 0.5;
+  }
+
   .plan-board__columns {
+    min-width: 0;
     flex: 1 1 auto;
     display: flex;
     gap: var(--space-2);
@@ -764,6 +942,63 @@
     border-radius: var(--radius-sm);
     background-color: var(--bg-canvas);
     font-size: var(--text-md);
+  }
+
+  /* The card the pane shows: told by its frame and its button's `aria-expanded`. */
+  .plan-card[data-reading='true'] {
+    border-color: var(--accent);
+    box-shadow: inset 0 0 0 1px var(--accent);
+  }
+
+  .plan-card__open {
+    align-self: flex-start;
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    max-width: 100%;
+    min-height: 24px;
+    padding: var(--space-0_5) var(--space-1_5) var(--space-0_5) var(--space-1);
+    border: var(--line-width) solid var(--line);
+    border-radius: var(--radius-sm);
+    background: none;
+    color: var(--fg-default);
+    font: inherit;
+    font-size: var(--text-xs);
+    cursor: pointer;
+  }
+
+  .plan-card__open:hover {
+    background-color: var(--bg-hover);
+  }
+
+  .plan-card__open:focus-visible {
+    outline: var(--line-width-strong) solid var(--ring);
+    outline-offset: var(--ring-offset);
+  }
+
+  .plan-card__open[aria-expanded='true'] {
+    border-color: var(--accent);
+    background-color: var(--bg-mark);
+  }
+
+  .plan-card__open > :global(.icon) {
+    color: var(--fg-muted);
+  }
+
+  .plan-card__open[aria-expanded='true'] > :global(.icon) {
+    color: var(--accent);
+  }
+
+  .plan-card__open[data-gone='true'] {
+    color: var(--fg-muted);
+    border-style: dashed;
+  }
+
+  @media (forced-colors: active) {
+    .plan-card[data-reading='true'],
+    .plan-card__open[aria-expanded='true'] {
+      border-color: Highlight;
+    }
   }
 
   .plan-card[data-unassigned='true'] {
@@ -878,13 +1113,6 @@
     margin: 0;
     color: var(--fg-default);
     white-space: pre-wrap;
-    overflow-wrap: anywhere;
-  }
-
-  .plan-card__path {
-    font-family: var(--font-mono);
-    font-size: var(--text-xs);
-    color: var(--fg-muted);
     overflow-wrap: anywhere;
   }
 

@@ -12,10 +12,11 @@
  */
 import { describe, it, expect } from 'vitest';
 
-import { formatPathForDisplay, sanitizeForDisplay } from '../display/untrusted-text';
+import { sanitizeForDisplay } from '../display/untrusted-text';
 import {
   BoundaryError,
   narrowPlanChanged,
+  narrowAttachmentPart,
   narrowPlanInfo,
   narrowPlanList,
   narrowRoleDetail,
@@ -74,7 +75,7 @@ function taskReportWire(overrides: Record<string, unknown> = {}): Record<string,
   return {
     outcome: 'succeeded',
     summary: 'Tests pass; the ledger records the report.',
-    path: 'reports/impl.md',
+    attachment_id: 'a-0123456789abcdef0123456789abcdef',
     reported_at: 1_790_000_000,
     ...overrides,
   };
@@ -164,11 +165,46 @@ describe('narrowPlanInfo', () => {
 
   it('reads whether a task carries an instruction, which the core omits when it has none', () => {
     const withOne = narrowPlanInfo(
-      planInfoWire({ tasks: [planTaskInfoWire({ instruction: 'Say hello.' })] })
+      planInfoWire({ tasks: [planTaskInfoWire({ instruction: 'Say\u202e hello.' })] })
+    );
+    const stored = narrowPlanInfo(
+      planInfoWire({ tasks: [planTaskInfoWire({ instruction_attachment_id: 'a-1' })] })
     );
     const without = narrowPlanInfo(planInfoWire({ tasks: [planTaskInfoWire()] }));
+    // The text is kept as sent for copying and prepared for drawing.
+    expect(withOne.tasks[0]?.instruction).toEqual({
+      raw: 'Say\u202e hello.',
+      shown: 'Say\\u{202E} hello.',
+    });
     expect(withOne.tasks[0]?.has_instruction).toBe(true);
+    expect(stored.tasks[0]?.has_instruction).toBe(true);
+    expect(stored.tasks[0]?.instruction_attachment_id).toBe('a-1');
     expect(without.tasks[0]?.has_instruction).toBe(false);
+    expect(without.tasks[0]?.instruction).toBeNull();
+    expect(() =>
+      narrowPlanInfo(planInfoWire({ tasks: [planTaskInfoWire({ instruction_attachment_id: 7 })] }))
+    ).toThrow(BoundaryError);
+  });
+
+  it('reads an attachment part, keeping the end as null and refusing a missing or mistyped field', () => {
+    const wire = { offset: 0, next_offset: null, total_bytes: 3, text: 'a\r\n', extra: 'ignored' };
+    expect(narrowAttachmentPart(wire)).toEqual({
+      offset: 0,
+      next_offset: null,
+      total_bytes: 3,
+      text: { raw: 'a\r\n', shown: 'a\r\n' },
+    });
+    expect(narrowAttachmentPart({ ...wire, next_offset: 2 }).next_offset).toBe(2);
+    for (const broken of [
+      { ...wire, next_offset: undefined },
+      { ...wire, next_offset: -1 },
+      { ...wire, offset: '0' },
+      { ...wire, total_bytes: 1.5 },
+      { ...wire, text: null },
+      null,
+    ]) {
+      expect(() => narrowAttachmentPart(broken)).toThrow(BoundaryError);
+    }
   });
 
   it('accepts a resolved assignment with no source and a null assignment', () => {
@@ -325,7 +361,7 @@ describe('TaskReport', () => {
     const expected: TaskReport = {
       outcome: 'failed',
       summary: sanitizeForDisplay('Two cases still fail on Linux.'),
-      path: formatPathForDisplay('reports/confirm.md'),
+      attachment_id: 'a-0123456789abcdef0123456789abcdef',
       reported_at: 1_790_000_123,
     };
     expect(narrowedReport(taskReportWire({ ...expected }))).toEqual(expected);
@@ -333,11 +369,11 @@ describe('TaskReport', () => {
     expect(narrowedReport(taskReportWire({ summary: longSummary }))?.summary).toBe(longSummary);
   });
 
-  it('accepts a report whose path is null', () => {
-    expect(narrowedReport(taskReportWire({ path: null }))).toEqual({
+  it('accepts a report whose attachment_id is absent', () => {
+    expect(narrowedReport(taskReportWire({ attachment_id: undefined }))).toEqual({
       outcome: 'succeeded',
       summary: 'Tests pass; the ledger records the report.',
-      path: null,
+      attachment_id: null,
       reported_at: 1_790_000_000,
     });
   });
@@ -383,9 +419,9 @@ describe('TaskReport', () => {
     expectReportRejected(report);
   });
 
-  it('rejects a path that is neither a string nor null', () => {
-    expectReportRejected(taskReportWire({ path: 7 }));
-    expectReportRejected(taskReportWire({ path: ['reports/impl.md'] }));
+  it('rejects an attachment_id that is neither a string nor null', () => {
+    expectReportRejected(taskReportWire({ attachment_id: 7 }));
+    expectReportRejected(taskReportWire({ attachment_id: ['a-1'] }));
   });
 
   it('rejects a reported_at that is not a non-negative integer', () => {

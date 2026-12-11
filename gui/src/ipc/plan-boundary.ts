@@ -8,8 +8,10 @@
  * through an ownership test.
  */
 import {
+  formatDocumentBlock,
   formatPathForDisplay,
   sanitizeForDisplay,
+  type DisplayBlock,
   type DisplayLine,
 } from '../display/untrusted-text';
 import {
@@ -61,13 +63,30 @@ export type ReportOutcome = 'succeeded' | 'failed';
 
 const REPORT_OUTCOME_VALUES: ReadonlySet<string> = new Set<ReportOutcome>(['succeeded', 'failed']);
 
+/** A stretch of text an agent wrote: as sent, for copying, and prepared, for drawing. */
+export interface AgentText {
+  raw: string;
+  shown: DisplayBlock;
+}
+
+/** One part of an attachment, as `read_attachment` replies with it. */
+export interface AttachmentPart {
+  /** Where the part starts, in bytes of the whole text. */
+  offset: number;
+  /** The offset to read next, `null` when the part reaches the end. */
+  next_offset: number | null;
+  /** The size of the whole text in bytes. */
+  total_bytes: number;
+  text: AgentText;
+}
+
 /** The latest report recorded against a task. */
 export interface TaskReport {
   outcome: ReportOutcome;
   /** The reporting window's account, folded onto one line for display. */
   summary: DisplayLine;
-  /** Where a longer result was written, for display; `null` when none was named. */
-  path: DisplayLine | null;
+  /** The attachment holding the full result, `null` when the report has none. */
+  attachment_id: string | null;
   /** When the report was recorded, in Unix epoch seconds. */
   reported_at: number;
 }
@@ -115,6 +134,10 @@ export interface PlanTaskInfo {
   review_mark: ReviewMark | null;
   /** Whether the task carries an instruction, which its window is handed at launch. */
   has_instruction: boolean;
+  /** The instruction as given in the plan, `null` when the task has none or keeps it as an attachment. */
+  instruction: AgentText | null;
+  /** The attachment holding the instruction, `null` when there is none. */
+  instruction_attachment_id: string | null;
 }
 
 /** One stored plan in full, as `get_plan` and every plan update reply with it. */
@@ -375,9 +398,34 @@ export function narrowPlanChanged(value: unknown): PlanChanged {
   return { plan_id: requireString(record, 'plan_id', context) };
 }
 
+/**
+ * Validates the reply to `read_attachment`.
+ *
+ * @throws {BoundaryError} when the reply does not match the contract.
+ */
+export function narrowAttachmentPart(value: unknown): AttachmentPart {
+  const context = 'read_attachment';
+  const record = requireRecord(value, context);
+  return {
+    offset: requireNonNegativeInteger(record, 'offset', context),
+    next_offset:
+      readOwnField(record, 'next_offset') === null
+        ? null
+        : requireNonNegativeInteger(record, 'next_offset', context),
+    total_bytes: requireNonNegativeInteger(record, 'total_bytes', context),
+    text: agentText(requireString(record, 'text', context)),
+  };
+}
+
+function agentText(raw: string): AgentText {
+  return { raw, shown: formatDocumentBlock(raw) };
+}
+
 function narrowPlanTaskInfo(value: unknown, context: string): PlanTaskInfo {
   const record = requireRecord(value, context);
   const role = readOptionalPrepared(record, 'role', context, sanitizeForDisplay);
+  const instruction = readOptionalString(record, 'instruction', context);
+  const attachmentId = readOptionalString(record, 'instruction_attachment_id', context);
   return {
     task_id: requireString(record, 'task_id', context),
     title: sanitizeForDisplay(requireString(record, 'title', context)),
@@ -391,7 +439,9 @@ function narrowPlanTaskInfo(value: unknown, context: string): PlanTaskInfo {
     window_id: readOptionalString(record, 'window_id', context),
     report: readOptionalReport(record, context),
     review_mark: readOptionalClosed(record, 'review_mark', context, REVIEW_MARK_VALUES),
-    has_instruction: readOptionalString(record, 'instruction', context) !== null,
+    has_instruction: instruction !== null || attachmentId !== null,
+    instruction: instruction === null ? null : agentText(instruction),
+    instruction_attachment_id: attachmentId,
   };
 }
 
@@ -419,11 +469,10 @@ function readOptionalReport(record: UntrustedRecord, context: string): TaskRepor
   }
   const reportContext = `${context}.report`;
   const report = requireRecord(value, reportContext);
-  const path = readOptionalPrepared(report, 'path', reportContext, formatPathForDisplay);
   return {
     outcome: requireReportOutcome(report, reportContext),
     summary: sanitizeForDisplay(requireString(report, 'summary', reportContext)),
-    path,
+    attachment_id: readOptionalString(report, 'attachment_id', reportContext),
     reported_at: requireNonNegativeInteger(report, 'reported_at', reportContext),
   };
 }

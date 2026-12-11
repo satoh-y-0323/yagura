@@ -188,6 +188,14 @@ says **No plans yet**. A plan's new and changed task marks are cleared when its 
 when you open the Board page, or press a badge in an owner window's header and that plan carries
 marks.
 
+**Reading a report or an instruction.** A report that points to an attachment has a **Full report**
+button on its card, and a task with an instruction has an **Instruction** button. Either opens a
+reading pane beside the waves (over them when the page is narrow; the plan list stays in view). The
+pane shows the text as text, never as markup, and reads an attachment a part at a time with **Load
+more**. **Copy** works once the whole text is read. If the task gets a newer report or instruction
+while the pane is open, the pane says so and shows it when you press **Show newer**. `Esc` closes
+the pane before it closes the page.
+
 **Unapplied assignments.** What you change in a task's assignment (profile, model, effort or launch
 options) stays a draft until you choose **Apply** or **Discard**. The draft is kept when you close
 the page, choose a window, switch to Settings, or look at another plan, the plan's row says **Unapplied**, and the

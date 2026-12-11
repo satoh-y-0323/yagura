@@ -38,6 +38,8 @@
   export let onApprovePlan: BoardProps['onApprovePlan'];
   export let onGoToWindow: BoardProps['onGoToWindow'];
   export let profileOptions: BoardProps['profileOptions'];
+  export let onReadAttachment: BoardProps['onReadAttachment'];
+  export let onCopyText: BoardProps['onCopyText'];
 
   const HEADING_ID = 'board-page-heading';
 
@@ -88,6 +90,8 @@
       {onApprovePlan}
       {onGoToWindow}
       {profileOptions}
+      {onReadAttachment}
+      {onCopyText}
     />
   </div>
 </section>
