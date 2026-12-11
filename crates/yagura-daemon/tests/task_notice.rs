@@ -15,7 +15,8 @@ use std::time::Duration;
 
 use common::{
     Harness, approver_base_config, call_list_windows, composer_section_toml, detection_config,
-    identify, policy, read_response, send, unique_temp_dir, wait_until_status, write_profile,
+    identify, policy, read_response, send, unique_temp_dir, wait_until_status, write_attachment,
+    write_profile,
 };
 
 use yagura_daemon::DaemonConfig;
@@ -146,8 +147,10 @@ async fn scene_with_roles(
     std::fs::create_dir_all(&detection_dir).expect("create detection dir");
     write_definitions(&detection_dir);
     let logs = write_task_profile(&profiles_dir, &dir.join("logs"), "tn-profile", detection);
-    let (h, _locks) =
-        Harness::start_with_ledger(tag, ledger_config(&dir, profiles_dir, &detection_dir)).await;
+    let config = ledger_config(&dir, profiles_dir, &detection_dir);
+    let database = config.store_db_path_resolved.clone();
+    let (h, _locks) = Harness::start_with_ledger(tag, config).await;
+    yagura_daemon::store::wire_into(&h.registry, database);
     let mut owner = h.connect().await;
     open_and_identify(&h, &mut owner).await;
     Scene { h, owner, logs }
@@ -380,6 +383,23 @@ async fn a_task_with_an_instruction_is_started_with_the_fixed_notice_never_the_b
     );
     wait_until_status(&mut owner, &window_id, WindowStatus::WaitingInput).await;
     assert_nothing_typed(&h, &window_id, &logs).await;
+    h.registry.terminate_all().await;
+
+    // A request held in an attachment alone is one too.
+    let Scene { h, mut owner, logs } = scene("tn2-attached", READY_DETECTION).await;
+    let attached = write_attachment(&mut owner, &instruction).await;
+    let spec = PlanTaskSpec {
+        instruction_attachment_id: Some(attached),
+        ..task("t1", "tn-profile", None)
+    };
+    let plan = create_ok(&mut owner, "plan", vec![spec]).await;
+    send_open_task_window(&mut owner, &plan.plan_id, "t1", "tn2-attached-window").await;
+    expect_task_window_opened(read_ledger_reply(&mut owner).await);
+    let (_, prompt) = started_with(&logs).await;
+    assert_eq!(
+        prompt.as_deref(),
+        Some(expected_notice(&plan.plan_id, "t1").as_str())
+    );
     h.registry.terminate_all().await;
 }
 

@@ -6,23 +6,37 @@
 //! boundaries, how long a text is kept, who may delete it and the bounds one
 //! window writes under. The window rows that bound a text's life are written
 //! and removed directly, as the window table does when windows open and close.
+//!
+//! The last section drives the daemon: the three tools over IPC, and when a
+//! window that is handed an attachment can read it.
 
 use crate::common;
 use crate::common::bins::{self, echo_child_path};
+use crate::common::real_daemon::{ClientCommand, ClientLog, ClientRead, Sandbox};
 use crate::common::store_fixtures::{create_schema, insert_window_table_row};
+use crate::common::{
+    CONTROL_DETECTION_NAME, Harness, decide, expect_approval_requested_skipping_pushes,
+    expect_error, expect_handoff_sent, expect_reads, expect_unreadable, identify, policy,
+    read_attachment, read_response, register_approver, send, write_attachment,
+};
+use crate::send_message_lifecycle::{close_own_window, open_wait_window, sending_config};
 
 use std::path::PathBuf;
 
+use yagura_daemon::DaemonConfig;
 use yagura_daemon::attachment_store::{
     AttachmentError, AttachmentLimits, AttachmentStore, GrantOutcome, Reader, ReaderGrant,
     ReaderSource,
 };
 use yagura_daemon::control::RequestOrigin;
+use yagura_daemon::fault_point::{FaultPoint, FaultPoints};
 use yagura_daemon::plan::{PlanSpec, TaskSpec, ValidatedPlan, validate_plan};
 use yagura_daemon::plan_permit::{self, ChangeKind, ChangePermit, LockTable};
 use yagura_daemon::plan_store::{PlanStore, PlanStoreError};
 use yagura_daemon::window::{OpenWindowRequest, WindowRegistry};
-use yagura_protocol::ReportOutcome;
+use yagura_protocol::{ClientMessage, DaemonMessage, PlanTaskSpec, ReportOutcome};
+use yagura_test_support::ipc::Connection;
+use yagura_test_support::paths::TempDir;
 
 const LIMITS: AttachmentLimits = AttachmentLimits {
     max_bytes: 64,
@@ -582,4 +596,399 @@ async fn a_report_a_plan_points_at_is_kept_until_the_report_or_the_plan_goes() {
     let permit = ledger.change(&plan_id, ChangeKind::DeletePlan).await;
     ledger.plans.delete_plan(permit).expect("delete_plan");
     assert!(!kept(&ledger.attachments, &fourth));
+}
+
+// --- the tools over IPC ----------------------------------------------------
+
+/// `base` over a database of its own, whose windows get rows once [`serve`]
+/// wires it.
+fn stored(dir: &std::path::Path, base: DaemonConfig) -> DaemonConfig {
+    DaemonConfig {
+        store_db_path_resolved: Some(dir.join("yagura.db")),
+        plan_approval_required: false,
+        ..base
+    }
+}
+
+async fn serve(tag: &str, config: DaemonConfig) -> Harness {
+    let database = config.store_db_path_resolved.clone();
+    let (h, _locks) = Harness::start_with_ledger(tag, config).await;
+    yagura_daemon::store::wire_into(&h.registry, database);
+    h
+}
+
+/// A window a handoff can land on, and the connection identified as it.
+async fn window(h: &Harness) -> (String, Connection) {
+    let mut client = h.connect().await;
+    let window_id = open_wait_window(h, &mut client, CONTROL_DETECTION_NAME).await;
+    identify(&mut client, &window_id).await;
+    (window_id, client)
+}
+
+async fn ask(client: &mut Connection, message: ClientMessage) -> DaemonMessage {
+    send(client, &message).await;
+    read_response(client).await
+}
+
+async fn delete(client: &mut Connection, attachment_id: &str) -> DaemonMessage {
+    let attachment_id = attachment_id.to_owned();
+    ask(client, ClientMessage::DeleteAttachment { attachment_id }).await
+}
+
+fn handoff_of(to_window: &str, attachment_id: &str) -> ClientMessage {
+    ClientMessage::SendHandoff {
+        window_id: Some(to_window.to_owned()),
+        profile: None,
+        cwd: None,
+        name: None,
+        model: None,
+        effort: None,
+        reference: "src/lib.rs".to_owned(),
+        note: "see the attachment".to_owned(),
+        attachment_id: Some(attachment_id.to_owned()),
+    }
+}
+
+#[tokio::test]
+async fn the_tools_write_within_the_configured_bounds_and_only_the_writer_deletes() {
+    let dir = common::unique_temp_dir("attachment-tools");
+    let config = DaemonConfig {
+        attachment_max_bytes: 32,
+        attachments_per_window: 2,
+        attachment_read_max_bytes: 16,
+        attachment_read_default_bytes: 16,
+        ..stored(&dir, sending_config(&dir))
+    };
+    let h = serve("attachment-tools", config).await;
+    let (_, mut writer) = window(&h).await;
+    let (reader_id, mut reader) = window(&h).await;
+    let (_, mut outsider) = window(&h).await;
+    let mut external = h.connect().await;
+    let mut approver = h.connect().await;
+    register_approver(&mut approver).await;
+
+    // Writing and deleting are a window's own.
+    let text = "short".to_owned();
+    expect_error(
+        ask(&mut external, ClientMessage::WriteAttachment { text }).await,
+        "auth_failed",
+    );
+    let text = "x".repeat(33);
+    expect_error(
+        ask(&mut writer, ClientMessage::WriteAttachment { text }).await,
+        "invalid_argument",
+    );
+    let id = write_attachment(&mut writer, "handed over").await;
+    let planned = write_attachment(&mut writer, "planned").await;
+    let text = "third".to_owned();
+    expect_error(
+        ask(&mut writer, ClientMessage::WriteAttachment { text }).await,
+        "resource_exhausted",
+    );
+    expect_error(read_attachment(&mut external, &id).await, "auth_failed");
+    expect_reads(&mut approver, &id, "handed over").await;
+    expect_error(delete(&mut approver, &id).await, "auth_failed");
+    let too_long = ClientMessage::ReadAttachment {
+        attachment_id: id.clone(),
+        offset: None,
+        length: Some(17),
+    };
+    expect_error(ask(&mut writer, too_long).await, "invalid_argument");
+    expect_error(
+        read_attachment(&mut writer, "not-an-id").await,
+        "invalid_argument",
+    );
+
+    expect_unreadable(&mut reader, &id).await;
+    expect_handoff_sent(ask(&mut writer, handoff_of(&reader_id, &id)).await);
+    expect_reads(&mut reader, &id, "handed over").await;
+    expect_error(delete(&mut writer, &id).await, "invalid_state");
+    expect_error(delete(&mut reader, &id).await, "invalid_state");
+    expect_error(delete(&mut outsider, &id).await, "attachment_not_found");
+
+    // What a plan points at is the plan's.
+    let create = ClientMessage::CreatePlan {
+        title: "plan".to_owned(),
+        tasks: vec![PlanTaskSpec {
+            task_id: "t1".to_owned(),
+            title: "t1".to_owned(),
+            role: None,
+            profile: None,
+            model: None,
+            effort: None,
+            depends_on: Vec::new(),
+            writes: Vec::new(),
+            instruction: None,
+            instruction_attachment_id: Some(planned.clone()),
+        }],
+        ticket_ref: None,
+    };
+    let created = ask(&mut writer, create).await;
+    assert!(
+        matches!(created, DaemonMessage::PlanDetail { .. }),
+        "{created:?}"
+    );
+    expect_error(delete(&mut writer, &planned).await, "invalid_state");
+
+    close_own_window(&mut reader, &reader_id).await;
+    let deleted = delete(&mut writer, &id).await;
+    assert!(
+        matches!(deleted, DaemonMessage::AttachmentDeleted { .. }),
+        "{deleted:?}"
+    );
+    // The first approver has the plan's push waiting.
+    let mut approver = h.connect().await;
+    register_approver(&mut approver).await;
+    expect_unreadable(&mut approver, &id).await;
+    // Its room is free again.
+    write_attachment(&mut writer, "third").await;
+    h.registry.terminate_all().await;
+}
+
+#[tokio::test]
+async fn a_handoff_that_waits_for_approval_lets_its_target_read_only_once_approved() {
+    let dir = common::unique_temp_dir("attachment-approval");
+    let base = DaemonConfig {
+        approval_policy: Some(policy(&["open_window"])),
+        ..sending_config(&dir)
+    };
+    // `None` leaves the request to time out.
+    for (tag, decision) in [
+        ("attachment-denied", Some(false)),
+        ("attachment-approved", Some(true)),
+        ("attachment-timeout", None),
+    ] {
+        let sub = common::unique_temp_dir(tag);
+        let config = DaemonConfig {
+            approval_timeout_secs: if decision.is_none() { 1 } else { 600 },
+            ..stored(&sub, base.clone())
+        };
+        let h = serve(tag, config).await;
+        let (_, mut writer) = window(&h).await;
+        let (target_id, mut target) = window(&h).await;
+        let mut approver = h.connect().await;
+        register_approver(&mut approver).await;
+        let id = write_attachment(&mut writer, "handed over").await;
+
+        send(&mut writer, &handoff_of(&target_id, &id)).await;
+        let request = expect_approval_requested_skipping_pushes(&mut approver).await;
+        expect_unreadable(&mut target, &id).await;
+        if let Some(approved) = decision {
+            decide(&mut approver, &request.request_id, approved).await;
+        }
+        let answer = read_response(&mut writer).await;
+        if decision == Some(true) {
+            expect_handoff_sent(answer);
+            expect_reads(&mut target, &id, "handed over").await;
+        } else {
+            assert!(
+                matches!(answer, DaemonMessage::Error { .. }),
+                "{tag}: {answer:?}"
+            );
+            expect_unreadable(&mut target, &id).await;
+        }
+        h.registry.terminate_all().await;
+    }
+}
+
+#[tokio::test]
+async fn a_window_without_a_row_writes_nothing_and_no_window_starts_without_its_grant() {
+    let tree = TempDir::new("yagura-cli-test", "attachment-rowless");
+    let profiles = tree.make_dir("profiles");
+    let detection = tree.make_dir("detection");
+    common::write_profile(
+        &profiles,
+        "attachment-rowless-profile",
+        &common::launch_prompt_profile_source("Rowless", None, ""),
+    );
+    let mut config = common::handoff_profile_config(
+        Some(profiles),
+        common::empty_lookup(),
+        &detection,
+        None,
+        Some(policy(&["send_handoff"])),
+        30,
+    );
+    config.faults = FaultPoints::arm(FaultPoint::WindowRowReserveFails);
+    let dir = common::unique_temp_dir("attachment-rowless");
+    let h = serve("attachment-rowless", stored(&dir, config)).await;
+
+    let writer_id = h.open(bins::echo_child_command(), None).await;
+    let mut writer = h.connect().await;
+    identify(&mut writer, &writer_id).await;
+    let text = "handed over".to_owned();
+    expect_error(
+        ask(&mut writer, ClientMessage::WriteAttachment { text }).await,
+        "invalid_state",
+    );
+
+    // A row the fault did not write, so there is an attachment to hand on.
+    open_row(&dir.join("yagura.db"), &writer_id);
+    let id = write_attachment(&mut writer, "handed over").await;
+    let mut message = handoff_of(&writer_id, &id);
+    if let ClientMessage::SendHandoff {
+        window_id, profile, ..
+    } = &mut message
+    {
+        *window_id = None;
+        *profile = Some("attachment-rowless-profile".to_owned());
+    }
+    expect_error(ask(&mut writer, message).await, "internal");
+    assert_eq!(common::call_list_windows(&mut writer).await.len(), 1);
+    h.registry.terminate_all().await;
+}
+
+// --- readable from the first request ---------------------------------------
+
+/// A profile whose window identifies as itself, reads `attachment_id` as its
+/// first request and ends. Returns where its answer arrives.
+fn write_reader_profile(
+    sandbox: &Sandbox,
+    profile: &str,
+    attachment_id: &str,
+) -> (ClientLog, ClientCommand) {
+    let mut log = ClientLog::new(sandbox, profile);
+    let identify = ClientMessage::Identify {
+        window_id: "$YAGURA_WINDOW_ID".to_owned(),
+        token: "$YAGURA_STATUS_TOKEN".to_owned(),
+        declaration: None,
+    };
+    let read = ClientMessage::ReadAttachment {
+        attachment_id: attachment_id.to_owned(),
+        offset: None,
+        length: None,
+    };
+    let first = log.exchange("c", &identify, ClientRead::One);
+    let second = log.exchange("c", &read, ClientRead::One);
+    let commands: String = [(&first, &identify), (&second, &read)]
+        .into_iter()
+        .map(|(command, message)| {
+            let line = serde_json::json!({
+                "id": command.id,
+                "op": "exchange",
+                "conn": "c",
+                "message": serde_json::to_value(message).expect("a client message encodes"),
+                "read": "one",
+            });
+            format!("{line}\n")
+        })
+        .collect();
+    let script = sandbox
+        .tree
+        .make_dir(&format!("script-{profile}"))
+        .join("commands");
+    std::fs::write(&script, commands).expect("write the commands");
+    let argv = [
+        bins::window_client_path(),
+        PathBuf::from("once"),
+        log.path().to_path_buf(),
+        script,
+    ];
+    let argv: Vec<&str> = argv
+        .iter()
+        .map(|element| element.to_str().expect("a UTF-8 path"))
+        .collect();
+    sandbox.write_probe_profile(profile, &argv, common::LAUNCH_PROMPT_TABLE);
+    (log, second)
+}
+
+#[tokio::test]
+async fn a_task_window_and_a_handoff_window_read_their_attachment_as_their_first_request() {
+    let sandbox = Sandbox::new("attachment-first-request");
+    let mut log = ClientLog::new(&sandbox, "owner");
+    let owner_command = bins::window_client_command(log.path());
+    let owner_command: Vec<&str> = owner_command.iter().map(String::as_str).collect();
+    sandbox.write_probe_profile("owner", &owner_command, "");
+    let playbook = sandbox
+        .tree
+        .make_dir("attachment-playbook")
+        .join("playbook.toml");
+    std::fs::write(
+        &playbook,
+        "[approval]\nauto_approve = [\"open_window\", \"send_handoff\"]\n\
+         [plans]\nrequire_approval = false\n",
+    )
+    .expect("write the playbook");
+    let playbook = playbook.to_str().expect("a UTF-8 path");
+    let mut daemon = sandbox.start_from(&[("YAGURA_PLAYBOOK", playbook)]).await;
+    let owner = daemon.open_profile_window(&sandbox, "owner").await;
+    let conn = log.new_conn();
+
+    // The owner's own connection, from inside its window.
+    macro_rules! owner_asks {
+        ($message:expr) => {{
+            let command = log.exchange(&conn, &$message, ClientRead::One);
+            daemon.type_command(&owner, &command).await;
+            command
+        }};
+    }
+    let identify = owner_asks!(ClientMessage::Identify {
+        window_id: "$YAGURA_WINDOW_ID".to_owned(),
+        token: "$YAGURA_STATUS_TOKEN".to_owned(),
+        declaration: None,
+    });
+    log.message(&identify).await;
+    let write = owner_asks!(ClientMessage::WriteAttachment {
+        text: "read me first".to_owned(),
+    });
+    let attachment_id = match log.message(&write).await {
+        DaemonMessage::AttachmentWritten { attachment_id, .. } => attachment_id,
+        other => panic!("expected attachment_written, got {other:?}"),
+    };
+    let (mut task_log, task_read) = write_reader_profile(&sandbox, "task-reader", &attachment_id);
+    let (mut handoff_log, handoff_read) =
+        write_reader_profile(&sandbox, "handoff-reader", &attachment_id);
+
+    let create = owner_asks!(ClientMessage::CreatePlan {
+        title: "plan".to_owned(),
+        tasks: vec![PlanTaskSpec {
+            task_id: "t1".to_owned(),
+            title: "t1".to_owned(),
+            role: None,
+            profile: Some("task-reader".to_owned()),
+            model: None,
+            effort: None,
+            depends_on: Vec::new(),
+            writes: Vec::new(),
+            instruction: None,
+            instruction_attachment_id: Some(attachment_id.clone()),
+        }],
+        ticket_ref: None,
+    });
+    let plan_id = match log.message(&create).await {
+        DaemonMessage::PlanDetail { plan } => plan.plan_id,
+        other => panic!("expected plan_detail, got {other:?}"),
+    };
+    let open = owner_asks!(ClientMessage::OpenTaskWindow {
+        plan_id,
+        task_id: "t1".to_owned(),
+        name: None,
+    });
+    let opened = log.message(&open).await;
+    assert!(
+        matches!(opened, DaemonMessage::TaskWindowOpened { .. }),
+        "{opened:?} {}",
+        sandbox.daemon_log()
+    );
+    let expect_read = |answer: DaemonMessage| match answer {
+        DaemonMessage::AttachmentRead { text, .. } => assert_eq!(text, "read me first"),
+        other => panic!(
+            "expected attachment_read, got {other:?}; daemon log:\n{}",
+            sandbox.daemon_log()
+        ),
+    };
+    expect_read(task_log.message(&task_read).await);
+
+    owner_asks!(ClientMessage::SendHandoff {
+        window_id: None,
+        profile: Some("handoff-reader".to_owned()),
+        cwd: None,
+        name: None,
+        model: None,
+        effort: None,
+        reference: "src/lib.rs".to_owned(),
+        note: "see the attachment".to_owned(),
+        attachment_id: Some(attachment_id),
+    });
+    expect_read(handoff_log.message(&handoff_read).await);
 }

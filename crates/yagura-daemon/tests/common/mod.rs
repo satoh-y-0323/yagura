@@ -770,6 +770,29 @@ impl Harness {
         }
     }
 
+    /// [`Harness::start`] over `config`'s database, serving the attachment tools,
+    /// with the windows' rows wired as `main.rs` wires them: without its row no
+    /// window keeps an attachment.
+    pub async fn start_with_attachments(tag: &str, config: DaemonConfig) -> Self {
+        let config = bins::config_with_holder(config);
+        let registry = Arc::new(WindowRegistry::new(config.clone()));
+        yagura_daemon::store::wire_into(&registry, config.store_db_path_resolved.clone());
+        let endpoint = unique_pipe_name(tag);
+        let server = Arc::new(
+            IpcServer::new(registry.clone(), endpoint.clone(), config.clone())
+                .with_attachments(attachment_runtime(&config).await),
+        );
+        let handle = tokio::spawn(async move {
+            let _ = server.run().await;
+        });
+        Self {
+            registry,
+            endpoint,
+            delivery: config.delivery.clone(),
+            _server: handle,
+        }
+    }
+
     /// Same as [`Harness::start`], but with the chat runtime wired in: a
     /// `WindowRegistry` gets its `set_window_opened_hook`
     /// before any window is opened by the caller, and the `IpcServer` serves
@@ -834,12 +857,10 @@ impl Harness {
         );
         let locks = ledger.locks();
         let endpoint = unique_pipe_name(tag);
-        let server = Arc::new(IpcServer::new_with_ledger(
-            registry.clone(),
-            endpoint.clone(),
-            config.clone(),
-            ledger,
-        ));
+        let server = Arc::new(
+            IpcServer::new_with_ledger(registry.clone(), endpoint.clone(), config.clone(), ledger)
+                .with_attachments(attachment_runtime(&config).await),
+        );
         let handle = tokio::spawn(async move {
             let _ = server.run().await;
         });
@@ -891,7 +912,8 @@ impl Harness {
         let endpoint = unique_pipe_name(tag);
         let server = Arc::new(
             IpcServer::new_with_chat(registry.clone(), endpoint.clone(), config.clone(), chat)
-                .with_ledger(ledger),
+                .with_ledger(ledger)
+                .with_attachments(attachment_runtime(&config).await),
         );
         let handle = tokio::spawn(async move {
             let _ = server.run().await;
@@ -3082,4 +3104,83 @@ pub async fn interrupt_with_the_turn_end_key(entry: &yagura_daemon::WindowEntry)
     );
     views::entry_script_write(entry, TURN_END_KEY_READY).await;
     wait_for_entry_status(entry, WindowStatus::WaitingInput).await;
+}
+
+/// The attachment tools' store as `main.rs` builds it, or none when `config`
+/// names no database. A window gets the row an attachment needs only once the
+/// test wires the same database with `store::wire_into`.
+async fn attachment_runtime(
+    config: &DaemonConfig,
+) -> Arc<yagura_daemon::ipc::attachment::AttachmentRuntime> {
+    use yagura_daemon::ipc::attachment::AttachmentRuntime;
+    if config.store_db_path_resolved.is_none() {
+        return Arc::new(AttachmentRuntime::disabled());
+    }
+    let config = config.clone();
+    Arc::new(
+        tokio::task::spawn_blocking(move || AttachmentRuntime::from_config(&config))
+            .await
+            .expect("AttachmentRuntime::from_config must not panic"),
+    )
+}
+
+/// Writes `text` as an attachment of the window `client` is, returning its id.
+pub async fn write_attachment(client: &mut Connection, text: &str) -> String {
+    send(
+        client,
+        &ClientMessage::WriteAttachment {
+            text: text.to_string(),
+        },
+    )
+    .await;
+    match read_response(client).await {
+        DaemonMessage::AttachmentWritten {
+            attachment_id,
+            total_bytes,
+        } => {
+            assert_eq!(total_bytes, text.len() as u64);
+            attachment_id
+        }
+        other => panic!("expected attachment_written, got {other:?}"),
+    }
+}
+
+/// One `read_attachment` with neither offset nor length.
+pub async fn read_attachment(client: &mut Connection, attachment_id: &str) -> DaemonMessage {
+    send(
+        client,
+        &ClientMessage::ReadAttachment {
+            attachment_id: attachment_id.to_string(),
+            offset: None,
+            length: None,
+        },
+    )
+    .await;
+    read_response(client).await
+}
+
+/// Asserts `client` reads the whole of `text` from `attachment_id`.
+pub async fn expect_reads(client: &mut Connection, attachment_id: &str, text: &str) {
+    match read_attachment(client, attachment_id).await {
+        DaemonMessage::AttachmentRead {
+            text: read,
+            next_offset,
+            ..
+        } => assert_eq!((read.as_str(), next_offset), (text, None)),
+        other => panic!("expected attachment_read, got {other:?}"),
+    }
+}
+
+/// Asserts `client` is told of `attachment_id` what it is told of an id that
+/// names nothing.
+pub async fn expect_unreadable(client: &mut Connection, attachment_id: &str) {
+    let refused = expect_error(
+        read_attachment(client, attachment_id).await,
+        "attachment_not_found",
+    );
+    let unknown = expect_error(
+        read_attachment(client, "a-00000000000000000000000000000000").await,
+        "attachment_not_found",
+    );
+    assert_eq!(refused, unknown);
 }

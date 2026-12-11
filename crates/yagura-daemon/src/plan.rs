@@ -11,8 +11,9 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use yagura_protocol::{
-    TaskInstructionError, is_valid_token, validate_display_label, validate_launch_option_value,
-    validate_task_instruction, validate_ticket_ref, validate_window_name,
+    TaskInstructionError, is_valid_token, validate_attachment_id, validate_display_label,
+    validate_launch_option_value, validate_task_instruction, validate_ticket_ref,
+    validate_window_name,
 };
 
 /// Maximum number of tasks a single plan may declare.
@@ -269,6 +270,10 @@ pub enum PlanError {
     /// A task's `instruction` failed [`validate_task_instruction`].
     #[error(transparent)]
     InvalidInstruction(TaskInstructionError),
+    /// A task's `instruction_attachment_id` failed
+    /// [`validate_attachment_id`].
+    #[error("instruction_attachment_id is invalid")]
+    InvalidAttachmentId,
 }
 
 /// Normalizes a raw write-target path: converts `\` to `/`, drops a leading
@@ -522,6 +527,11 @@ pub fn validate_plan(
             && let Err(err) = validate_task_instruction(instruction)
         {
             errors.push(PlanError::InvalidInstruction(err));
+        }
+        if let Some(attachment_id) = &t.instruction_attachment_id
+            && validate_attachment_id(attachment_id).is_err()
+        {
+            errors.push(PlanError::InvalidAttachmentId);
         }
 
         if t.writes.len() > MAX_TASK_WRITES {

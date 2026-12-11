@@ -11,6 +11,8 @@ use tokio::sync::Semaphore;
 use yagura_os::program::ProgramLookup;
 use yagura_os::{FileIdentity, InstanceNamespace};
 
+use yagura_protocol::ATTACHMENT_READ_MAX_BYTES;
+
 use crate::child_env::ChildBaseEnv;
 use crate::control::ApprovalPolicy;
 use crate::inbox::DeliverySpec;
@@ -298,6 +300,27 @@ pub struct DaemonConfig {
     /// with `[limits] max_queued_per_sender`.
     pub max_queued_per_sender: usize,
 
+    /// The longest one attachment, in bytes. A playbook overrides it with
+    /// `[limits] attachment_max_bytes`.
+    pub attachment_max_bytes: usize,
+
+    /// The most attachments one window may have written and still kept
+    /// (`[limits] attachments_per_window`).
+    pub attachments_per_window: usize,
+
+    /// The most bytes one window's kept attachments may come to
+    /// (`[limits] attachment_bytes_per_window`).
+    pub attachment_bytes_per_window: usize,
+
+    /// The longest `length` one attachment read may ask for
+    /// (`[limits] attachment_read_max_bytes`), at most
+    /// [`ATTACHMENT_READ_MAX_BYTES`].
+    pub attachment_read_max_bytes: usize,
+
+    /// The `length` of an attachment read that names none
+    /// (`[limits] attachment_read_default_bytes`).
+    pub attachment_read_default_bytes: usize,
+
     /// Detection definition names excluded from chat participation.
     /// Defaults to `["generic-shell"]`.
     pub chat_exclude_detections: Vec<String>,
@@ -532,6 +555,18 @@ pub const DEFAULT_INBOX_CAPACITY: usize = 64;
 /// Default value of [`DaemonConfig::max_queued_per_sender`].
 pub const DEFAULT_MAX_QUEUED_PER_SENDER: usize = 8;
 
+/// Default value of [`DaemonConfig::attachment_max_bytes`].
+pub const DEFAULT_ATTACHMENT_MAX_BYTES: usize = 256 * 1024;
+
+/// Default value of [`DaemonConfig::attachments_per_window`].
+pub const DEFAULT_ATTACHMENTS_PER_WINDOW: usize = 64;
+
+/// Default value of [`DaemonConfig::attachment_bytes_per_window`].
+pub const DEFAULT_ATTACHMENT_BYTES_PER_WINDOW: usize = 2 * 1024 * 1024;
+
+/// Default value of [`DaemonConfig::attachment_read_default_bytes`].
+pub const DEFAULT_ATTACHMENT_READ_DEFAULT_BYTES: usize = 8 * 1024;
+
 /// Default value of [`DaemonConfig::model_choices_max_concurrent`].
 const DEFAULT_MODEL_CHOICES_MAX_CONCURRENT: usize = 2;
 
@@ -701,6 +736,11 @@ impl Default for DaemonConfig {
             delivery: DeliverySpec::default(),
             inbox_capacity: DEFAULT_INBOX_CAPACITY,
             max_queued_per_sender: DEFAULT_MAX_QUEUED_PER_SENDER,
+            attachment_max_bytes: DEFAULT_ATTACHMENT_MAX_BYTES,
+            attachments_per_window: DEFAULT_ATTACHMENTS_PER_WINDOW,
+            attachment_bytes_per_window: DEFAULT_ATTACHMENT_BYTES_PER_WINDOW,
+            attachment_read_max_bytes: ATTACHMENT_READ_MAX_BYTES,
+            attachment_read_default_bytes: DEFAULT_ATTACHMENT_READ_DEFAULT_BYTES,
             chat_exclude_detections: vec![DEFAULT_DETECTION_NAME.to_string()],
             mcp_bridge: None,
             mcp_config_dir: None,

@@ -45,6 +45,21 @@ require_approval = true
 #                                     # within 1 and the inbox's capacity (64)
 #                                     # -- a value outside is warned about
 #                                     # and the default 8 is used.
+# attachment_max_bytes = 262144       # Longest one attachment, in bytes
+#                                     # (1024..=2097152). A value outside a
+#                                     # range below is warned about and the
+#                                     # default is used.
+# attachments_per_window = 64         # Attachments one window may keep
+#                                     # (1..=1024).
+# attachment_bytes_per_window = 2097152
+#                                     # Bytes one window's attachments may
+#                                     # come to (attachment_max_bytes..=
+#                                     # 67108864).
+# attachment_read_max_bytes = 16384   # Longest length one read may ask for
+#                                     # (1024..=16384).
+# attachment_read_default_bytes = 8192
+#                                     # Length of a read that names none
+#                                     # (1024..=attachment_read_max_bytes).
 
 # [chat]
 # Optional overrides for the chat rooms; every field defaults to a

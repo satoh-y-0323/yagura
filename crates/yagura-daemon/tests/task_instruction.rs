@@ -21,8 +21,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use common::{
-    Harness, approver_base_config, expect_error, identify, read_response, register_approver, send,
-    unique_temp_dir, write_profile,
+    Harness, approver_base_config, expect_error, expect_unreadable, identify, read_response,
+    register_approver, send, unique_temp_dir, write_attachment, write_profile,
 };
 use yagura_daemon::DaemonConfig;
 use yagura_daemon::plan_permit::LockTable;
@@ -69,7 +69,11 @@ fn ledger_config_with_profile(dir: &Path) -> DaemonConfig {
 }
 
 async fn start_ledger(tag: &str, config: DaemonConfig) -> (Harness, Arc<LockTable>) {
-    Harness::start_with_ledger(tag, config).await
+    let database = config.store_db_path_resolved.clone();
+    let (h, locks) = Harness::start_with_ledger(tag, config).await;
+    // The windows' rows, without which none of them keeps an attachment.
+    store::wire_into(&h.registry, database);
+    (h, locks)
 }
 
 fn task(task_id: &str) -> PlanTaskSpec {
@@ -90,6 +94,13 @@ fn task(task_id: &str) -> PlanTaskSpec {
 fn task_with_instruction(task_id: &str, instruction: &str) -> PlanTaskSpec {
     PlanTaskSpec {
         instruction: Some(instruction.to_string()),
+        ..task(task_id)
+    }
+}
+
+fn task_with_attachment(task_id: &str, attachment_id: &str) -> PlanTaskSpec {
+    PlanTaskSpec {
+        instruction_attachment_id: Some(attachment_id.to_string()),
         ..task(task_id)
     }
 }
@@ -246,10 +257,12 @@ async fn lg_s_1_create_plan_stores_each_tasks_instruction_and_get_plan_returns_i
     let config = ledger_config(&dir, None, &[]);
 
     let plan_id;
+    let attached;
     {
         let (h, _locks) = start_ledger("task-instruction-create-a", config.clone()).await;
         let mut owner = h.connect().await;
         open_and_identify(&h, &mut owner).await;
+        attached = write_attachment(&mut owner, "the long instruction").await;
 
         let created = expect_plan_detail(
             create_plan(
@@ -259,6 +272,7 @@ async fn lg_s_1_create_plan_stores_each_tasks_instruction_and_get_plan_returns_i
                     task_with_instruction("t1", INSTRUCTION_A),
                     task("t2"),
                     task_with_instruction("t3", INSTRUCTION_B),
+                    task_with_attachment("t4", &attached),
                 ],
             )
             .await,
@@ -281,6 +295,10 @@ async fn lg_s_1_create_plan_stores_each_tasks_instruction_and_get_plan_returns_i
             Some(INSTRUCTION_B.as_bytes()),
             "get_plan must return t3's instruction byte for byte"
         );
+        assert_eq!(
+            task_info(&read, "t4").instruction_attachment_id.as_deref(),
+            Some(attached.as_str())
+        );
     }
 
     // A fresh daemon on the same database: the instruction was persisted,
@@ -297,6 +315,10 @@ async fn lg_s_1_create_plan_stores_each_tasks_instruction_and_get_plan_returns_i
     assert_eq!(
         instruction_of(&reread, "t3").map(str::as_bytes),
         Some(INSTRUCTION_B.as_bytes())
+    );
+    assert_eq!(
+        task_info(&reread, "t4").instruction_attachment_id,
+        Some(attached)
     );
 }
 
@@ -468,6 +490,19 @@ async fn lg_v_1_create_plan_refuses_an_invalid_instruction_and_stores_no_plan() 
         );
     }
 
+    // An attachment the creator cannot read refuses the whole plan.
+    let reply = create_plan(
+        &mut owner,
+        "plan",
+        vec![
+            task("t1"),
+            task_with_attachment("t2", "a-00000000000000000000000000000000"),
+        ],
+    )
+    .await;
+    expect_error(reply, "attachment_not_found");
+    assert_eq!(plan_count(&mut owner).await, 0);
+
     // The limit is inclusive: exactly the maximum is accepted.
     let at_limit = "y".repeat(TASK_INSTRUCTION_MAX_BYTES);
     let plan = expect_plan_detail(
@@ -540,14 +575,28 @@ async fn lg_p_1_a_bound_task_window_reads_its_instruction_and_an_outside_window_
 
     let mut owner = h.connect().await;
     open_and_identify(&h, &mut owner).await;
-    let plan =
-        expect_plan_detail(create_plan(&mut owner, "plan", vec![with_profile(task("t1"))]).await);
+    let others = write_attachment(&mut owner, "another task's instruction").await;
+    let other_task = PlanTaskSpec {
+        instruction: Some(INSTRUCTION_B.to_string()),
+        ..task_with_attachment("t2", &others)
+    };
+    let plan = expect_plan_detail(
+        create_plan(
+            &mut owner,
+            "plan",
+            vec![with_profile(task("t1")), other_task.clone()],
+        )
+        .await,
+    );
     let bound_window = expect_bound_window(open_task_window(&mut owner, &plan.plan_id, "t1").await);
     expect_plan_detail(
         update_plan(
             &mut owner,
             &plan.plan_id,
-            vec![with_profile(task_with_instruction("t1", INSTRUCTION_A))],
+            vec![
+                with_profile(task_with_instruction("t1", INSTRUCTION_A)),
+                other_task,
+            ],
         )
         .await,
     );
@@ -565,6 +614,18 @@ async fn lg_p_1_a_bound_task_window_reads_its_instruction_and_an_outside_window_
         Some(INSTRUCTION_A),
         "the window bound to t1 must read t1's instruction through get_plan"
     );
+    assert_eq!(instruction_of(&read, "t2"), None);
+    assert_eq!(task_info(&read, "t2").instruction_attachment_id, None);
+    expect_unreadable(&mut bound, &others).await;
+    let mut approver = approver_connection(&h).await;
+    for reader in [&mut owner, &mut approver] {
+        let whole = expect_plan_detail(get_plan(reader, &plan.plan_id).await);
+        assert_eq!(instruction_of(&whole, "t2"), Some(INSTRUCTION_B));
+        assert_eq!(
+            task_info(&whole, "t2").instruction_attachment_id.as_deref(),
+            Some(others.as_str())
+        );
+    }
 
     let mut outsider = h.connect().await;
     open_and_identify(&h, &mut outsider).await;

@@ -172,6 +172,15 @@ pub struct EnvelopeTooLong {
 /// ```
 #[must_use]
 pub fn compose_envelope(from: &EnvelopeFrom, reference: &str, note: &str) -> Envelope {
+    compose(from, reference, note, None)
+}
+
+fn compose(
+    from: &EnvelopeFrom,
+    reference: &str,
+    note: &str,
+    attachment_id: Option<&str>,
+) -> Envelope {
     let encoded_reference = json_string(reference);
     let encoded_note = json_string(note);
 
@@ -195,9 +204,12 @@ pub fn compose_envelope(from: &EnvelopeFrom, reference: &str, note: &str) -> Env
         ),
     };
 
+    let attachment_json = attachment_id.map_or_else(String::new, |attachment_id| {
+        format!(",\"attachment_id\":{}", json_string(attachment_id))
+    });
     let text = format!(
         "{ENVELOPE_PREFIX}{{\"from\":{from_json},\"reference\":{encoded_reference},\
-         \"note\":{encoded_note}{reply_json}}}"
+         \"note\":{encoded_note}{attachment_json}{reply_json}}}"
     );
 
     let name = content_len(&encoded_name);
@@ -317,17 +329,19 @@ pub fn envelope_id(text: &str) -> Option<String> {
     object.get("id")?.as_str().map(str::to_string)
 }
 
-/// [`compose_envelope`] with `id` as the object's first key, counted in
-/// [`EnvelopeParts::overhead`]: the envelope a `send_handoff` puts in a
-/// window's inbox or starts a window with.
+/// [`compose_envelope`] with `id` as the object's first key and, when the
+/// handoff points at an attachment, `attachment_id` after `note`; both are
+/// counted in [`EnvelopeParts::overhead`]: the envelope a `send_handoff` puts
+/// in a window's inbox or starts a window with.
 #[must_use]
 pub fn compose_identified_envelope(
     from: &EnvelopeFrom,
     id: &str,
     reference: &str,
     note: &str,
+    attachment_id: Option<&str>,
 ) -> Envelope {
-    let envelope = compose_envelope(from, reference, note);
+    let envelope = compose(from, reference, note, attachment_id);
     let text = with_envelope_id(&envelope.text, id);
     let parts = EnvelopeParts {
         overhead: envelope.parts.overhead + text.len() - envelope.text.len(),

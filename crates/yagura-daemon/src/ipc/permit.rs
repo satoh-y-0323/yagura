@@ -23,8 +23,9 @@ use crate::live_policy;
 use crate::window::WindowEntry;
 
 use super::{
-    ApprovalEnd, GateContext, HandoffSlot, InterruptMeans, LeftWatch, PendingAction,
-    approval_limits, await_approval, deny_msg, deny_no_approver, error_msg, requester_for,
+    ApprovalEnd, GateContext, HandoffAttachment, HandoffSlot, InterruptMeans, LeftWatch,
+    PendingAction, approval_limits, await_approval, deny_msg, deny_no_approver, error_msg,
+    requester_for,
 };
 
 /// One gated tool, named as a type so that a permit can be tied to it.
@@ -461,6 +462,7 @@ pub(super) enum PermittedAction {
         sender: Sender,
         requester: Option<String>,
         slot: Option<HandoffSlot>,
+        attachment: Option<HandoffAttachment>,
         permit: Permit<SendHandoff>,
     },
 }
@@ -495,11 +497,13 @@ pub(super) fn gate_approved(action: PendingAction, detected: DetectedStatus) -> 
             sender,
             requester,
             slot,
+            attachment,
         } => PermittedAction::SendHandoff {
             text,
             sender,
             requester,
             slot,
+            attachment,
             permit: Permit::issue(),
         },
     })

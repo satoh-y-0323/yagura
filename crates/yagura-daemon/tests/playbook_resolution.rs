@@ -302,3 +302,63 @@ fn approval_timeout_secs_out_of_range_message_still_names_its_own_key() {
         Ok(_) => panic!("0 is outside 1..=600 and must fail the whole load"),
     }
 }
+
+/// The five `[limits]` keys of the attachment tools set their bounds. One out of
+/// its range is warned about and keeps the default, and leaves the others set.
+#[test]
+fn the_attachment_bounds_come_from_the_limits_table_and_one_out_of_range_keeps_the_default() {
+    let keys = [
+        "attachment_max_bytes",
+        "attachments_per_window",
+        "attachment_bytes_per_window",
+        "attachment_read_max_bytes",
+        "attachment_read_default_bytes",
+    ];
+    let bounds = |config: &DaemonConfig| {
+        [
+            config.attachment_max_bytes,
+            config.attachments_per_window,
+            config.attachment_bytes_per_window,
+            config.attachment_read_max_bytes,
+            config.attachment_read_default_bytes,
+        ]
+    };
+    let defaults = bounds(&DaemonConfig::default());
+    let applied = |values: [u64; 5]| {
+        let mut text = "[limits]\n".to_owned();
+        for (key, value) in keys.iter().zip(values) {
+            text.push_str(&format!("{key} = {value}\n"));
+        }
+        let policy = parse_policy(&text).unwrap_or_else(|err| panic!("{text} must load: {err}"));
+        let mut config = DaemonConfig::default();
+        let (events, ()) = capture_warn_events(|| apply_limits(&mut config, policy.limits()));
+        (bounds(&config), events)
+    };
+
+    // The total is above the default of one text, so that default coming back
+    // leaves it in range.
+    let set = [2048, 3, 1 << 20, 2048, 1024];
+    let (config, events) = applied(set);
+    assert_eq!(config, set.map(|value| value as usize));
+    assert!(keys.iter().all(|key| !warned_about(&events, key)));
+
+    for (at, value) in [
+        (0, 1023),
+        (0, 2 * 1024 * 1024 + 1),
+        (1, 0),
+        (1, 1025),
+        (2, 64 * 1024 * 1024 + 1),
+        (3, 16 * 1024 + 1),
+        (4, 2049),
+    ] {
+        let mut values = set;
+        values[at] = value;
+        let (config, events) = applied(values);
+        assert!(warned_about(&events, keys[at]), "{} = {value}", keys[at]);
+        // A default read longer than the longest one is cut to it.
+        let mut expected = set.map(|value| value as usize);
+        expected[at] = defaults[at];
+        expected[4] = expected[4].min(expected[3]);
+        assert_eq!(config, expected, "{} = {value}", keys[at]);
+    }
+}

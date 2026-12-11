@@ -15,7 +15,7 @@ use serde::Deserialize;
 use serde::de::Error as _;
 use thiserror::Error;
 use tokio::sync::Semaphore;
-use yagura_protocol::{DetectedStatus, UnknownReason};
+use yagura_protocol::{ATTACHMENT_READ_MAX_BYTES, DetectedStatus, UnknownReason};
 
 use crate::config::DaemonConfig;
 use crate::room::{ChatLimits, ChatLimitsError};
@@ -238,6 +238,22 @@ pub struct PolicyLimits {
     /// inbox's capacity is warned about by [`apply_limits`], which keeps the
     /// default.
     pub max_queued_per_sender: Option<u64>,
+    /// The longest one attachment ([`DaemonConfig::attachment_max_bytes`]).
+    /// A value out of range is warned about by [`apply_limits`], which keeps
+    /// the default; so are the four attachment keys below.
+    pub attachment_max_bytes: Option<u64>,
+    /// How many attachments one window may keep
+    /// ([`DaemonConfig::attachments_per_window`]).
+    pub attachments_per_window: Option<u64>,
+    /// How many bytes one window's attachments may come to
+    /// ([`DaemonConfig::attachment_bytes_per_window`]).
+    pub attachment_bytes_per_window: Option<u64>,
+    /// The longest `length` one read may ask for
+    /// ([`DaemonConfig::attachment_read_max_bytes`]).
+    pub attachment_read_max_bytes: Option<u64>,
+    /// The `length` of a read that names none
+    /// ([`DaemonConfig::attachment_read_default_bytes`]).
+    pub attachment_read_default_bytes: Option<u64>,
     /// Deprecated: bounded how long a delivery typed into a window waited for
     /// it to start up. Nothing is typed into a window any more, so any value
     /// is read, warned about and never used.
@@ -735,6 +751,73 @@ pub fn apply_limits(config: &mut DaemonConfig, limits: Option<&PolicyLimits>) {
                 config.inbox_capacity
             ),
         }
+    }
+    apply_attachment_limits(config, limits);
+}
+
+const KIB: usize = 1024;
+
+/// The attachment keys of `[limits]`. A value out of range keeps what `config`
+/// holds, with a warning: one bad key must not lose the rest of the playbook.
+fn apply_attachment_limits(config: &mut DaemonConfig, limits: &PolicyLimits) {
+    // The order matters: the total's range depends on the one-text bound, and
+    // the default read's on the read bound.
+    apply_bounded(
+        &mut config.attachment_max_bytes,
+        "attachment_max_bytes",
+        limits.attachment_max_bytes,
+        KIB..=2 * KIB * KIB,
+    );
+    apply_bounded(
+        &mut config.attachments_per_window,
+        "attachments_per_window",
+        limits.attachments_per_window,
+        1..=1024,
+    );
+    let max_bytes = config.attachment_max_bytes;
+    apply_bounded(
+        &mut config.attachment_bytes_per_window,
+        "attachment_bytes_per_window",
+        limits.attachment_bytes_per_window,
+        max_bytes..=64 * KIB * KIB,
+    );
+    apply_bounded(
+        &mut config.attachment_read_max_bytes,
+        "attachment_read_max_bytes",
+        limits.attachment_read_max_bytes,
+        KIB..=ATTACHMENT_READ_MAX_BYTES,
+    );
+    let read_max = config.attachment_read_max_bytes;
+    // A read bound set below the default read must not leave every read that
+    // names no length out of range.
+    config.attachment_read_default_bytes = config.attachment_read_default_bytes.min(read_max);
+    apply_bounded(
+        &mut config.attachment_read_default_bytes,
+        "attachment_read_default_bytes",
+        limits.attachment_read_default_bytes,
+        KIB..=read_max,
+    );
+}
+
+fn apply_bounded(
+    slot: &mut usize,
+    key: &'static str,
+    value: Option<u64>,
+    range: std::ops::RangeInclusive<usize>,
+) {
+    let Some(value) = value else {
+        return;
+    };
+    match usize::try_from(value) {
+        Ok(value) if range.contains(&value) => *slot = value,
+        _ => tracing::warn!(
+            key,
+            value,
+            default = *slot,
+            "playbook [limits] {key} must be between {} and {}; the default is used",
+            range.start(),
+            range.end()
+        ),
     }
 }
 

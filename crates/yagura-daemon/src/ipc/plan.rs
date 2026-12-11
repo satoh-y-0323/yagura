@@ -28,7 +28,7 @@ use crate::handoff::compose_plan_approved_notice;
 use crate::inbox::Parcel;
 use crate::live_policy::PolicyCell;
 use crate::plan;
-use crate::plan_permit::{self, ChangeKind, LockTable, PermitError};
+use crate::plan_permit::{self, ChangeKind, LockTable, PermitError, ReadScope};
 use crate::plan_store::{
     ApproveOutcome, ClearOutcome, PlanDetail, PlanStore, PlanStoreError, PlanTaskInstructionNotice,
     PlanTaskRecord, PlanTaskReport,
@@ -480,10 +480,12 @@ pub(super) async fn handle_get_plan(
         .with_store(move |store| -> Result<PlanDetail, ReadOutcome> {
             let permit = plan_permit::issue_read(&origin, &plan_id, store, &registry)
                 .map_err(ReadOutcome::Permit)?;
-            store
+            let mut detail = store
                 .get_plan(permit.plan_id())
                 .map_err(ReadOutcome::Store)?
-                .ok_or(ReadOutcome::NotFound)
+                .ok_or(ReadOutcome::NotFound)?;
+            narrow_to_scope(&mut detail, permit.scope());
+            Ok(detail)
         })
         .await;
 
@@ -500,6 +502,21 @@ pub(super) async fn handle_get_plan(
             outbound.reply(&internal_msg());
         }
         Err(access_err) => outbound.reply(&map_access_error(access_err)),
+    }
+}
+
+/// Drops from `detail` what `scope` does not let its reader see: the
+/// instructions and reports of the tasks bound to another window or to none.
+fn narrow_to_scope(detail: &mut PlanDetail, scope: &ReadScope) {
+    let ReadScope::Bound { window_id } = scope else {
+        return;
+    };
+    for task in &mut detail.tasks {
+        if task.window_id.as_deref() != Some(window_id.as_str()) {
+            task.instruction = None;
+            task.instruction_attachment_id = None;
+            task.report = None;
+        }
     }
 }
 

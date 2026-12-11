@@ -31,11 +31,12 @@ use yagura_protocol::{
     PointerKind, ProfileInfo, RestoreCandidate, TerminalSize, WindowInfo, WindowStatus,
     check_input_bounds, decode_correlated_client_message, encode_correlated_daemon_message,
     encode_daemon_message, frame_decode, frame_encode, is_valid_source, read_frame_label,
-    settle_window_name, validate_handoff_target, validate_handoff_text,
+    settle_window_name, validate_attachment_id, validate_handoff_target, validate_handoff_text,
     validate_launch_option_value, validate_message_text, window_mark,
 };
 
 mod approval_settings;
+pub mod attachment;
 pub mod chat;
 mod hook;
 mod inbox;
@@ -57,6 +58,7 @@ mod window_role;
 use crate::approval::{
     ApprovalBroker, ApprovalLimits, ApproverSink, DecideError, Ticket, WithdrawReason,
 };
+use crate::attachment_store::{GrantOutcome, ReaderGrant, ReaderSource};
 use crate::config::DaemonConfig;
 use crate::control::{
     self, ControlError, DenyReason, DestructiveTool, GateVerdict, RateBucket, RequestOrigin,
@@ -440,13 +442,15 @@ enum PendingAction {
     Interrupt(InterruptMeans),
     Close(bool),
     /// A handoff envelope and who sends it, plus the requesting window's id
-    /// for the audit line (the envelope's own bytes are never logged) and the
-    /// budget slot of this handoff, given back when the action is dropped.
+    /// for the audit line (the envelope's own bytes are never logged), the
+    /// budget slot of this handoff, given back when the action is dropped, and
+    /// the attachment the envelope points at.
     SendHandoff {
         text: String,
         sender: Sender,
         requester: Option<String>,
         slot: Option<HandoffSlot>,
+        attachment: Option<HandoffAttachment>,
     },
 }
 
@@ -490,6 +494,13 @@ struct HandoffRequest {
     effort: Option<String>,
     reference: String,
     note: String,
+    attachment_id: Option<String>,
+}
+
+/// The attachment a handoff points at, with the grant its delivery makes.
+struct HandoffAttachment {
+    runtime: Arc<attachment::AttachmentRuntime>,
+    grant: ReaderGrant,
 }
 
 /// A launch profile resolved into everything the registry needs, with
@@ -603,9 +614,13 @@ struct OpenTaskPrelude {
     parent: Option<crate::plan::Assignment>,
     user: Option<crate::plan::Assignment>,
     role: Option<String>,
-    /// The task's request. When present, a `[yagura task]` notice is queued
-    /// on the window this handler opens; `None` queues none.
-    instruction: Option<String>,
+    /// Whether the task has a request, in its text or in an attachment. When
+    /// it has one, a `[yagura task]` notice is queued on the window this
+    /// handler opens.
+    needs_notice: bool,
+    /// The attachment holding the task's request, which the window is to be
+    /// let read.
+    instruction_attachment_id: Option<String>,
 }
 
 /// Why [`IpcServer::handle_open_task_window`]'s locked prelude refused,
@@ -694,6 +709,8 @@ struct DeliveryJob {
     /// The licence this delivery runs under, taken by value so a job cannot
     /// be assembled for a handoff no gate allowed.
     permit: Permit<permit::SendHandoff>,
+    /// What the target is let read once the envelope is put in.
+    attachment: Option<HandoffAttachment>,
 }
 
 /// One outstanding-handoff slot: a handoff this caller has accepted and
@@ -1128,6 +1145,8 @@ pub struct IpcServer {
     /// [`IpcServer::new_with_chat`] build this disabled the same way `chat`
     /// is; the ledger-serving entry point is [`IpcServer::new_with_ledger`].
     ledger: Arc<plan::PlanRuntime>,
+    /// The attachment store, disabled until [`IpcServer::with_attachments`].
+    attachments: Arc<attachment::AttachmentRuntime>,
     /// Admits every access to the role files (`role_files::with_role_files`)
     /// so none runs on a request's own async task, sized the same way
     /// `WindowRegistry`'s own `workspace_walks` is.
@@ -1264,6 +1283,7 @@ impl IpcServer {
             accepting: None,
             chat,
             ledger,
+            attachments: Arc::new(attachment::AttachmentRuntime::disabled()),
             role_and_profile_reads,
             role_files_write: tokio::sync::Mutex::new(()),
             window_text_reads,
@@ -1306,6 +1326,14 @@ impl IpcServer {
     #[must_use]
     pub fn with_ledger(mut self, ledger: Arc<plan::PlanRuntime>) -> Self {
         self.ledger = ledger;
+        self
+    }
+
+    /// Serves the attachment tools through `attachments`, built by the caller
+    /// the way a plan ledger is, instead of `unsupported`.
+    #[must_use]
+    pub fn with_attachments(mut self, attachments: Arc<attachment::AttachmentRuntime>) -> Self {
+        self.attachments = attachments;
         self
     }
 
@@ -1952,7 +1980,7 @@ impl IpcServer {
                 effort,
                 reference,
                 note,
-                attachment_id: _,
+                attachment_id,
             }) => {
                 self.handle_send_handoff(
                     outbound,
@@ -1966,6 +1994,7 @@ impl IpcServer {
                         effort,
                         reference,
                         note,
+                        attachment_id,
                     },
                 )
                 .await;
@@ -2404,7 +2433,7 @@ impl IpcServer {
             Ok(ClientMessage::SendReport {
                 outcome,
                 summary,
-                attachment_id: _,
+                attachment_id,
             }) => {
                 report::handle_send_report(
                     &self.reports,
@@ -2413,20 +2442,50 @@ impl IpcServer {
                     &self.broker,
                     outbound,
                     state,
-                    report::ReportBody { outcome, summary },
+                    report::ReportBody {
+                        outcome,
+                        summary,
+                        attachment_id,
+                    },
                 )
                 .await;
                 FrameOutcome::Continue
             }
-            Ok(
-                ClientMessage::WriteAttachment { .. }
-                | ClientMessage::ReadAttachment { .. }
-                | ClientMessage::DeleteAttachment { .. },
-            ) => {
-                outbound.reply(&error_msg(
-                    "unsupported",
-                    "attachments are not available on this daemon",
-                ));
+            Ok(ClientMessage::WriteAttachment { text }) => {
+                attachment::handle_write_attachment(
+                    &self.attachments,
+                    outbound,
+                    state.origin(),
+                    text,
+                )
+                .await;
+                FrameOutcome::Continue
+            }
+            Ok(ClientMessage::ReadAttachment {
+                attachment_id,
+                offset,
+                length,
+            }) => {
+                attachment::handle_read_attachment(
+                    &self.attachments,
+                    outbound,
+                    state.origin(),
+                    attachment_id,
+                    offset,
+                    length,
+                )
+                .await;
+                FrameOutcome::Continue
+            }
+            Ok(ClientMessage::DeleteAttachment { attachment_id }) => {
+                attachment::handle_delete_attachment(
+                    &self.attachments,
+                    &self.registry,
+                    outbound,
+                    state.origin(),
+                    attachment_id,
+                )
+                .await;
                 FrameOutcome::Continue
             }
             Ok(ClientMessage::WaitForReport { timeout_sec }) => {
@@ -3381,6 +3440,7 @@ impl IpcServer {
                 {
                     return Err(OpenTaskOutcome::AlreadyBound);
                 }
+                let needs_notice = task.needs_notice();
                 Ok(OpenTaskPrelude {
                     permit,
                     cwd: detail.cwd,
@@ -3388,7 +3448,8 @@ impl IpcServer {
                     parent: task.parent,
                     user: task.user,
                     role: task.role,
-                    instruction: task.instruction,
+                    needs_notice,
+                    instruction_attachment_id: task.instruction_attachment_id,
                 })
             })
             .await;
@@ -3456,7 +3517,15 @@ impl IpcServer {
             Some(name) => (Some(name), OnNameTaken::Refuse),
             None => (settle_window_name(&prelude.title), OnNameTaken::Number),
         };
-        let has_instruction = prelude.instruction.is_some();
+        let has_instruction = prelude.needs_notice;
+        let attachment_grants = prelude
+            .instruction_attachment_id
+            .into_iter()
+            .map(|attachment_id| ReaderGrant {
+                attachment_id,
+                source: ReaderSource::Ledger,
+            })
+            .collect();
 
         let mut planned = match self
             .plan_from_profile(
@@ -3525,6 +3594,7 @@ impl IpcServer {
             has_instruction,
             role_name,
             resolved,
+            attachment_grants,
         };
         self.open_when_permitted(outbound, state, &description, move |verdict| async move {
             match verdict {
@@ -3853,6 +3923,7 @@ impl IpcServer {
             effort,
             reference,
             note,
+            attachment_id,
         } = request;
         let options = crate::profile::LaunchOptionValues { model, effort };
 
@@ -3875,14 +3946,53 @@ impl IpcServer {
             return;
         }
 
+        if let Some(attachment_id) = &attachment_id
+            && let Err(err) = validate_attachment_id(attachment_id)
+        {
+            outbound.reply(&error_msg("invalid_argument", &err.to_string()));
+            return;
+        }
+
         let requester = requester_window(&self.registry, state.origin());
         let id = handoff::new_envelope_id();
-        let envelope =
-            compose_identified_envelope(&envelope_from(requester.as_ref()), &id, &reference, &note);
+        let envelope = compose_identified_envelope(
+            &envelope_from(requester.as_ref()),
+            &id,
+            &reference,
+            &note,
+            attachment_id.as_deref(),
+        );
         if let Err(err) = check_envelope_len(&envelope) {
             outbound.reply(&error_msg("invalid_argument", &err.to_string()));
             return;
         }
+        // Judged before any gate, so no approver is shown a handoff that could
+        // not go through. Delivery judges it again, in the transaction that
+        // adds the reader row.
+        let grant = match attachment_id {
+            Some(attachment_id) => {
+                let RequestOrigin::Window(source) = state.origin() else {
+                    outbound.reply(&plan::attachment_not_found_msg());
+                    return;
+                };
+                match self.attachments.readable(source, &attachment_id).await {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        outbound.reply(&plan::attachment_not_found_msg());
+                        return;
+                    }
+                    Err(message) => {
+                        outbound.reply(&message);
+                        return;
+                    }
+                }
+                Some(ReaderGrant {
+                    attachment_id,
+                    source: ReaderSource::Window(source.clone()),
+                })
+            }
+            None => None,
+        };
         let requester_id = requester.as_ref().map(|info| info.window_id.clone());
         let sender = sender_from(requester.as_ref(), state);
 
@@ -3926,6 +4036,10 @@ impl IpcServer {
                     );
                     return;
                 }
+                let attachment = grant.map(|grant| HandoffAttachment {
+                    runtime: Arc::clone(&self.attachments),
+                    grant,
+                });
                 let permit = match gate_destructive(
                     &self.gate_context(state),
                     &entry,
@@ -3944,6 +4058,7 @@ impl IpcServer {
                                 sender,
                                 requester: requester_id,
                                 slot: Some(slot),
+                                attachment,
                             },
                             ticket,
                         );
@@ -3969,6 +4084,7 @@ impl IpcServer {
                     slot: Some(slot),
                     closed: left,
                     permit,
+                    attachment,
                 }));
             }
             (None, Some(profile)) => {
@@ -4057,6 +4173,7 @@ impl IpcServer {
                     planned,
                     provenance: WindowProvenance {
                         opener: opener_of(state.origin()),
+                        attachment_grants: grant.into_iter().collect(),
                         ..WindowProvenance::default()
                     },
                     outbound: Arc::clone(outbound),
@@ -5747,6 +5864,7 @@ async fn deliver_handoff(job: DeliveryJob) {
         slot,
         closed,
         permit: _permit,
+        attachment,
     } = job;
 
     // A requester gone before anything was put in leaves nothing to deliver.
@@ -5779,6 +5897,32 @@ async fn deliver_handoff(job: DeliveryJob) {
         registry.boot_nonce(),
         NEXT_HANDOFF_PARCEL.fetch_add(1, Ordering::Relaxed)
     );
+    // Before the envelope: its receiver may read at once.
+    let mut granted_now = None;
+    if let Some(HandoffAttachment { runtime, grant }) = attachment {
+        let attachment_id = grant.attachment_id.clone();
+        let refusal = match runtime.grant(grant, entry.window_id()).await {
+            Ok(GrantOutcome::Granted { new }) => {
+                if new {
+                    granted_now = Some((runtime, attachment_id));
+                }
+                None
+            }
+            Ok(GrantOutcome::NotReadable) => Some(plan::attachment_not_found_msg()),
+            // Nothing could bound how long it reads the attachment.
+            Ok(GrantOutcome::NoWindowRow) => Some(error_msg(
+                "invalid_state",
+                "the target window has no row to keep an attachment with",
+            )),
+            Err(message) => Some(message),
+        };
+        if let Some(refusal) = refusal {
+            drop(slot);
+            outbound.reply(&refusal);
+            return;
+        }
+    }
+
     // A next daemon never hands out an envelope whose sender it cannot
     // answer: the daemon's end withdraws it.
     let parcel = Parcel::new(key.clone(), envelope)
@@ -5794,7 +5938,13 @@ async fn deliver_handoff(job: DeliveryJob) {
             }
             answer_deposit(&entry, tracked, false).await
         }
-        Err(refused) => Err(refused),
+        // The envelope never went in, so neither does the row it came with.
+        Err(refused) => {
+            if let Some((runtime, attachment_id)) = granted_now {
+                runtime.drop_reader(&attachment_id, entry.window_id()).await;
+            }
+            Err(refused)
+        }
     };
     tracing::info!(
         requester = ?requester,
@@ -6153,6 +6303,7 @@ struct TaskWindowOpen {
     has_instruction: bool,
     role_name: Option<String>,
     resolved: crate::plan::ResolvedAssignment,
+    attachment_grants: Vec<ReaderGrant>,
 }
 
 /// Opens the window for a plan task under the permit the open gate issued,
@@ -6175,6 +6326,7 @@ async fn open_task_window(job: TaskWindowOpen, permit: Permit<OpenWindow>) {
         has_instruction,
         role_name,
         resolved,
+        attachment_grants,
     } = job;
     // Handed over as the launch prompt only, so a window started again from
     // what is stored is never handed the task a second time.
@@ -6197,10 +6349,19 @@ async fn open_task_window(job: TaskWindowOpen, permit: Permit<OpenWindow>) {
             plan_id: plan_id.clone(),
             task_id: task_id.clone(),
         }),
+        attachment_grants,
         ..WindowProvenance::default()
     };
     let opened = match open_planned(&registry, &config, planned, provenance, permit).await {
         Ok(opened) => opened,
+        Err(WindowOpenError::AttachmentNotFound) => {
+            outbound.reply(&error_msg(
+                "attachment_not_found",
+                "the task's instruction attachment no longer exists; point the task at another \
+                 with update_plan",
+            ));
+            return;
+        }
         Err(err) => {
             outbound.reply(&window_open_error_msg(&err));
             return;
@@ -6888,6 +7049,7 @@ fn spawn_pending(
                 sender,
                 requester,
                 slot,
+                attachment,
                 permit,
             } => {
                 deliver_handoff(DeliveryJob {
@@ -6900,6 +7062,7 @@ fn spawn_pending(
                     slot,
                     closed,
                     permit,
+                    attachment,
                 })
                 .await;
             }
@@ -7475,6 +7638,10 @@ fn window_open_error_msg(err: &WindowOpenError) -> DaemonMessage {
             "the daemon already holds the maximum number of windows",
         ),
         WindowOpenError::ShuttingDown => error_msg("invalid_state", "the daemon is shutting down"),
+        WindowOpenError::AttachmentNotFound => plan::attachment_not_found_msg(),
+        WindowOpenError::AttachmentUnwritable => {
+            error_msg("internal", "the window's row could not be written")
+        }
     }
 }
 

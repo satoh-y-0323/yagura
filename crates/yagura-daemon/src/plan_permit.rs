@@ -148,17 +148,37 @@ impl ChangePermit {
     }
 }
 
+/// How much of a plan a [`ReadPermit`] lets its holder read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReadScope {
+    /// Every task in full.
+    Whole,
+    /// Every task's shape, but the instruction and report only of the tasks
+    /// bound to this window.
+    Bound {
+        /// The window bound to one of the plan's tasks.
+        window_id: String,
+    },
+}
+
 /// Proof that reading one plan is authorized. Reading never checks
 /// liveness, so this carries no guard.
 #[derive(Debug)]
 pub struct ReadPermit {
     plan_id: String,
+    scope: ReadScope,
 }
 
 impl ReadPermit {
     /// The plan this permit licenses reading.
     pub(crate) fn plan_id(&self) -> &str {
         &self.plan_id
+    }
+
+    /// How much of the plan this permit lets its holder read.
+    #[must_use]
+    pub fn scope(&self) -> &ReadScope {
+        &self.scope
     }
 }
 
@@ -456,11 +476,19 @@ pub fn issue_read(
         RequestOrigin::External => Err(PermitError::AuthFailed),
         RequestOrigin::Approver => Ok(ReadPermit {
             plan_id: plan_id.to_string(),
+            scope: ReadScope::Whole,
         }),
         RequestOrigin::Window(window_id) => {
             match relation_for(store, registry, plan_id, window_id) {
-                Relation::Owner { .. } | Relation::Bound => Ok(ReadPermit {
+                Relation::Owner { .. } => Ok(ReadPermit {
                     plan_id: plan_id.to_string(),
+                    scope: ReadScope::Whole,
+                }),
+                Relation::Bound => Ok(ReadPermit {
+                    plan_id: plan_id.to_string(),
+                    scope: ReadScope::Bound {
+                        window_id: window_id.clone(),
+                    },
                 }),
                 Relation::OutOfRange => Err(PermitError::PlanNotFound),
             }

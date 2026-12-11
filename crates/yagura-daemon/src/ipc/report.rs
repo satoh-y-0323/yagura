@@ -34,10 +34,12 @@ use std::time::Duration;
 use tokio::sync::oneshot;
 use yagura_protocol::{
     AwaitingWindow, DaemonMessage, DaemonPush, DeliveryState, REPORT_SUMMARY_MAX_BYTES,
-    ReceivedReport, ReportOutcome, ReportTaskRef, WindowStatus, validate_handoff_text,
+    ReceivedReport, ReportOutcome, ReportTaskRef, WindowStatus, validate_attachment_id,
+    validate_handoff_text,
 };
 
 use crate::approval::ApprovalBroker;
+use crate::attachment_store::{ReaderGrant, ReaderSource};
 use crate::config::DaemonConfig;
 use crate::control::RequestOrigin;
 use crate::inbox::SaveOutcome;
@@ -49,6 +51,7 @@ use crate::store::StoreError;
 use crate::window::{TaskOrigin, WindowEntry, WindowLiveness, WindowRegistry};
 
 use super::RequestWatch;
+use super::attachment;
 use super::notice_queue;
 use super::plan::{self, PlanRuntime};
 use super::{ConnectionState, Outbound, error_msg, now_ms};
@@ -64,6 +67,8 @@ const REPORT_NOTICE_KEY: &str = "report";
 pub(super) struct ReportBody {
     pub(super) outcome: ReportOutcome,
     pub(super) summary: String,
+    /// The attachment holding the longer result, if any.
+    pub(super) attachment_id: Option<String>,
 }
 
 /// Every window's inbox of received reports, together with the
@@ -341,8 +346,17 @@ impl ReportInboxes {
             let landed = self.put(window_id, vec![report], true, false);
             return ReportSaving::Ready(landed);
         };
+        // The row that lets the parent read what the report points at is
+        // written in the report row's transaction.
+        let grant = report.attachment_id.as_ref().map(|attachment_id| {
+            let grant = ReaderGrant {
+                attachment_id: attachment_id.clone(),
+                source: ReaderSource::Window(report.from_window_id.clone()),
+            };
+            (grant, window_id.to_owned())
+        });
         let (seq, written) = self.hold_place(window_id, entry.as_ref(), report, |seq, report| {
-            store.keep_reports(window_id, &[(seq, report)], None)
+            store.keep_reports(window_id, &[(seq, report)], grant)
         });
         let (told, outcome) = oneshot::channel();
         let inboxes = Arc::clone(self);
@@ -1135,6 +1149,10 @@ pub(super) async fn handle_send_report(
 fn validate_body(body: &ReportBody) -> Result<(), DaemonMessage> {
     validate_handoff_text(&body.summary, REPORT_SUMMARY_MAX_BYTES)
         .map_err(|err| error_msg("invalid_argument", &format!("summary: {err}")))?;
+    if let Some(attachment_id) = &body.attachment_id {
+        validate_attachment_id(attachment_id)
+            .map_err(|err| error_msg("invalid_argument", &format!("attachment_id: {err}")))?;
+    }
     Ok(())
 }
 
@@ -1147,6 +1165,10 @@ async fn send_opener_report(
     let Some(parent) = live_opener(registry, entry) else {
         return no_parent_msg();
     };
+    // Without a store there is no row to let the parent read it by.
+    if body.attachment_id.is_some() && registry.parcel_store().is_none() {
+        return attachment::unsupported_msg();
+    }
     let Some(slot) = inboxes.reserve(&parent) else {
         return inbox_full_msg();
     };
@@ -1207,7 +1229,11 @@ async fn send_task_report(
     let registry_in_store = Arc::clone(registry);
     let inboxes_in_store = Arc::clone(inboxes);
     let task_report = Arc::clone(entry.task_report());
-    let ReportBody { outcome, summary } = body;
+    let ReportBody {
+        outcome,
+        summary,
+        attachment_id,
+    } = body;
     let decided = ledger
         .with_store(move |store| {
             let permit = plan_permit::issue_report(&reporter, &task_id, guard, store)
@@ -1230,7 +1256,7 @@ async fn send_task_report(
                     &permit,
                     outcome,
                     &summary,
-                    None,
+                    attachment_id.as_deref(),
                     placing.as_ref().and_then(Placing::row),
                     || {
                         #[cfg(feature = "fault-injection")]
@@ -1299,7 +1325,7 @@ fn received_report(
         from_name: entry.name(),
         outcome: body.outcome,
         summary: body.summary.clone(),
-        attachment_id: None,
+        attachment_id: body.attachment_id.clone(),
         task,
         at_ms: now_ms(),
     }

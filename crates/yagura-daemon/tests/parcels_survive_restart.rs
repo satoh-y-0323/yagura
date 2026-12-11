@@ -1289,3 +1289,54 @@ async fn a_post_a_door_holds_when_its_rooms_history_goes_is_printed_and_settles_
         sandbox.daemon_log()
     );
 }
+
+/// An attachment read in part is read on from the same offset by the next daemon,
+/// and the parts join into what was written.
+#[tokio::test]
+async fn a_partly_read_attachment_is_read_on_after_the_daemon_is_killed() {
+    let text = "0123456789\u{65e5}\u{672c}abcdef";
+    let sandbox = Sandbox::new("persist-attachment");
+    let mut log = new_log(&sandbox);
+    write_delivering_profile(&sandbox, &log);
+
+    let mut first = start_first(&sandbox).await;
+    let window_id = first.open_profile_window(&sandbox, PROFILE).await;
+    let conn = identified(&mut first, &mut log, &window_id).await;
+    let write = ClientMessage::WriteAttachment {
+        text: text.to_owned(),
+    };
+    let attachment_id = match ask(&mut first, &mut log, &window_id, &conn, &write).await {
+        DaemonMessage::AttachmentWritten { attachment_id, .. } => attachment_id,
+        other => panic!("expected attachment_written, got {other:?}"),
+    };
+    let from = |offset| ClientMessage::ReadAttachment {
+        attachment_id: attachment_id.clone(),
+        offset: Some(offset),
+        length: None,
+    };
+    let part = |answer| match answer {
+        DaemonMessage::AttachmentRead {
+            text, next_offset, ..
+        } => (text, next_offset),
+        other => panic!("expected attachment_read, got {other:?}"),
+    };
+    let (head, next) = part(
+        ask(&mut first, &mut log, &window_id, &conn, &{
+            ClientMessage::ReadAttachment {
+                attachment_id: attachment_id.clone(),
+                offset: None,
+                length: Some(11),
+            }
+        })
+        .await,
+    );
+    let next = next.expect("the first part is not the whole text");
+    first.kill_keeping_windows();
+
+    let mut second = sandbox.start().await;
+    listed(&mut second, &sandbox, &window_id).await;
+    let conn = identified(&mut second, &mut log, &window_id).await;
+    let (tail, end) = part(ask(&mut second, &mut log, &window_id, &conn, &from(next)).await);
+    assert_eq!(end, None);
+    assert_eq!(format!("{head}{tail}"), text);
+}

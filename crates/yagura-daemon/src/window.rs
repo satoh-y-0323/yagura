@@ -27,6 +27,7 @@ use yagura_protocol::{
     validate_window_vendor, window_mark, window_marks_apart,
 };
 
+use crate::attachment_store::ReaderGrant;
 use crate::config::DaemonConfig;
 use crate::detector::definition::{Definition, DefinitionError, is_valid_detection_name};
 use crate::detector::engine::{
@@ -455,6 +456,10 @@ pub struct WindowProvenance {
     /// leaves `PATH` as it is; a window opened without going through the IPC
     /// and a window taken back have none.
     pub report_folder: Option<PathBuf>,
+    /// The attachments this window is to be let read, added to it in the
+    /// transaction that writes its row, before it starts. Empty for a window
+    /// taken back.
+    pub attachment_grants: Vec<ReaderGrant>,
 }
 
 /// Whether what the daemon sends of its own accord can reach a CLI: its
@@ -752,6 +757,14 @@ pub enum WindowOpenError {
     /// is refused, so no window is left running past it.
     #[error("the daemon is shutting down")]
     ShuttingDown,
+    /// An attachment the window was to be let read is not readable by who
+    /// handed it over.
+    #[error("the attachment does not exist or this window cannot read it")]
+    AttachmentNotFound,
+    /// The window was to be let read attachments and its row could not be
+    /// written, so nothing could bound how long it reads them.
+    #[error("the window's row could not be written")]
+    AttachmentUnwritable,
 }
 
 impl WindowOpenError {
@@ -2223,7 +2236,9 @@ impl WindowRegistry {
                 detection.as_ref(),
             )
         };
-        let (window_id, row) = self.reserve_window_id(&values).await?;
+        let (window_id, row) = self
+            .reserve_window_id(&values, &provenance.attachment_grants)
+            .await?;
         let status_token = self.acquire_status_token();
         let opening = self.begin_opening(&window_id, &name);
         drop(open_guard);
@@ -2842,6 +2857,7 @@ impl WindowRegistry {
     async fn reserve_window_id(
         &self,
         values: &WindowValues,
+        grants: &[ReaderGrant],
     ) -> Result<(String, OpeningRow), WindowOpenError> {
         let table = lock_recover(&self.window_table).clone();
         let holders_dir = self.holder_host.holders_dir();
@@ -2872,10 +2888,15 @@ impl WindowRegistry {
                 any_picked = true;
                 // Named for each id tried: a name is never used for two starts.
                 let scopes = self.holder_host.scope_names(&window_id);
-                if let Reservation::Reserved(row) =
-                    OpeningRow::reserve(table.as_ref(), &window_id, values, scopes, &[]).await
+                match OpeningRow::reserve(table.as_ref(), &window_id, values, scopes, grants).await
                 {
-                    return Ok((window_id, row));
+                    Reservation::Reserved(row) => return Ok((window_id, row)),
+                    Reservation::Taken => {}
+                    // Another id would meet the same attachments.
+                    Reservation::AttachmentNotFound => {
+                        return Err(WindowOpenError::AttachmentNotFound);
+                    }
+                    Reservation::Unwritable => return Err(WindowOpenError::AttachmentUnwritable),
                 }
             }
             // Only running out of marks falls back; ids the table already
@@ -3486,6 +3507,8 @@ impl WindowRegistry {
             .map(|profile| profile_determined(&self.config, window_id, profile))
             .unwrap_or_default();
         let provenance = WindowProvenance {
+            // Its reader rows are kept with the window's row.
+            attachment_grants: Vec::new(),
             opener: values.opener.clone(),
             task_origin: values
                 .task_plan_id
@@ -5260,7 +5283,7 @@ mod tests {
 
         for _ in 0..RESERVED_WINDOWS {
             let (window_id, _row) = registry
-                .reserve_window_id(&unknown_values("reserved"))
+                .reserve_window_id(&unknown_values("reserved"), &[])
                 .await
                 .expect("a reservation finds a window id");
             let mark = window_mark(&window_id);

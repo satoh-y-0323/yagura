@@ -18,10 +18,10 @@ use crate::send_message_lifecycle::{
 };
 use common::{
     CONTROL_DETECTION_NAME, Harness, approver_base_config, attach, call_open_window,
-    call_send_handoff_from_profile, detection_config, empty_lookup, expect_error,
-    expect_handoff_sent, handoff_profile_config, identify, launch_prompt_profile_source, policy,
+    detection_config, empty_lookup, expect_error, expect_handoff_sent, expect_reads,
+    expect_unreadable, handoff_profile_config, identify, launch_prompt_profile_source, policy,
     read_frame, read_response, register_approver, send, unique_temp_dir, wait_until_status,
-    write_interactive_input, write_profile,
+    write_attachment, write_interactive_input, write_profile,
 };
 
 use yagura_daemon::DaemonConfig;
@@ -67,6 +67,15 @@ fn report_ledger_config(dir: &Path, profiles_dir: PathBuf, auto_approve: &[&str]
     config.profiles_dir = Some(profiles_dir);
     config.plan_approval_required = false;
     config
+}
+
+/// `config` with a store, for the cases that point a report or a handoff at an
+/// attachment.
+fn with_store(config: DaemonConfig, dir: &Path) -> DaemonConfig {
+    DaemonConfig {
+        store_db_path_resolved: Some(dir.join("yagura.db")),
+        ..config
+    }
 }
 
 // --- plan/task fixtures -------------------------------------------------------
@@ -478,7 +487,9 @@ async fn approver_nominate(client: &mut Connection, plan_id: &str, window_id: &s
 
 #[tokio::test]
 async fn a_window_opened_by_an_identified_connection_becomes_its_opener_and_receives_its_report() {
-    let h = Harness::start("report-opener-basic", base_config()).await;
+    let dir = unique_temp_dir("report-opener-basic");
+    let h = Harness::start_with_attachments("report-opener-basic", with_store(base_config(), &dir))
+        .await;
 
     let window_a = h.open(echo_child_command(), None).await;
     let mut a = h.connect().await;
@@ -487,8 +498,19 @@ async fn a_window_opened_by_an_identified_connection_becomes_its_opener_and_rece
     let mut b = h.connect().await;
     identify(&mut b, &window_b).await;
 
+    let result = write_attachment(&mut b, "the long result").await;
+    let mut outsider = h.connect().await;
+    open_and_identify(&h, &mut outsider).await;
+    expect_unreadable(&mut a, &result).await;
+
     let sent_after = unix_ms_now();
-    let reply = call_send_report(&mut b, ReportOutcome::Succeeded, "build finished", None).await;
+    let reply = call_send_report(
+        &mut b,
+        ReportOutcome::Succeeded,
+        "build finished",
+        Some(&result),
+    )
+    .await;
     let answered_before = unix_ms_now();
     let (delivered_to, task) = expect_report_sent(reply);
     assert_eq!(delivered_to.as_deref(), Some(window_a.as_str()));
@@ -500,7 +522,9 @@ async fn a_window_opened_by_an_identified_connection_becomes_its_opener_and_rece
     assert_eq!(report.from_window_id, window_b);
     assert_eq!(report.outcome, ReportOutcome::Succeeded);
     assert_eq!(report.summary, "build finished");
-    assert_eq!(report.attachment_id, None);
+    assert_eq!(report.attachment_id.as_deref(), Some(result.as_str()));
+    expect_reads(&mut a, &result, "the long result").await;
+    expect_unreadable(&mut outsider, &result).await;
     assert_eq!(report.task, None);
     assert!(
         (sent_after..=answered_before).contains(&report.at_ms),
@@ -602,25 +626,36 @@ async fn a_window_opened_via_a_profile_addressed_send_handoff_becomes_its_opener
         Some(policy(&["send_handoff"])),
         30,
     );
-    let h = Harness::start("report-opener-handoff-profile", config).await;
+    let dir = unique_temp_dir("report-opener-handoff-profile");
+    let h =
+        Harness::start_with_attachments("report-opener-handoff-profile", with_store(config, &dir))
+            .await;
 
     let window_a = h.open(echo_child_command(), None).await;
     let mut a = h.connect().await;
     identify(&mut a, &window_a).await;
+    let brief = write_attachment(&mut a, "the long brief").await;
 
-    let msg = call_send_handoff_from_profile(
+    send(
         &mut a,
-        "report-handoff-profile",
-        None,
-        None,
-        "src/foo.rs",
-        "look here",
+        &ClientMessage::SendHandoff {
+            window_id: None,
+            profile: Some("report-handoff-profile".to_string()),
+            cwd: None,
+            name: None,
+            model: None,
+            effort: None,
+            reference: "src/foo.rs".to_string(),
+            note: "look here".to_string(),
+            attachment_id: Some(brief.clone()),
+        },
     )
     .await;
-    let (window_b, _opened, _delivery) = expect_handoff_sent(msg);
+    let (window_b, _opened, _delivery) = expect_handoff_sent(read_response(&mut a).await);
 
     let mut b = h.connect().await;
     identify(&mut b, &window_b).await;
+    expect_reads(&mut b, &brief, "the long brief").await;
     let reply = call_send_report(&mut b, ReportOutcome::Succeeded, "handoff-opened", None).await;
     let (delivered_to, _) = expect_report_sent(reply);
     assert_eq!(delivered_to.as_deref(), Some(window_a.as_str()));
@@ -683,8 +718,10 @@ async fn send_report_and_wait_for_report_are_refused_for_external_and_approver_c
 // --- Argument validation -------------------------------------------------
 
 #[tokio::test]
-async fn send_report_rejects_a_malformed_summary_before_ever_delivering_it() {
-    let h = Harness::start("report-validation", base_config()).await;
+async fn send_report_rejects_a_malformed_summary_or_attachment_before_ever_delivering_it() {
+    let dir = unique_temp_dir("report-validation");
+    let h =
+        Harness::start_with_attachments("report-validation", with_store(base_config(), &dir)).await;
     let window_a = h.open(echo_child_command(), None).await;
     let mut a = h.connect().await;
     identify(&mut a, &window_a).await;
@@ -709,6 +746,22 @@ async fn send_report_rejects_a_malformed_summary_before_ever_delivering_it() {
             "a rejected summary must never be echoed back, got {message:?}"
         );
     }
+
+    let own = write_attachment(&mut a, "the parent's own").await;
+    for (attachment_id, code) in [
+        ("poison-value", "invalid_argument"),
+        (own.as_str(), "attachment_not_found"),
+    ] {
+        let reply = call_send_report(
+            &mut b,
+            ReportOutcome::Succeeded,
+            "done",
+            Some(attachment_id),
+        )
+        .await;
+        assert!(!expect_error(reply, code).contains(attachment_id));
+    }
+    assert!(expect_reports(call_wait_for_report(&mut a, 0).await).is_empty());
 }
 
 // --- Opener closed, non-task window --------------------------------------
@@ -747,19 +800,28 @@ async fn a_bound_windows_report_reaches_the_plans_alive_owner_and_lands_on_the_t
         )
     };
     let (h, _locks) = Harness::start_with_ledger("report-task-basic", config).await;
+    store::wire_into(&h.registry, Some(dir.join("plan.db")));
 
     let mut owner = h.connect().await;
     let owner_window = open_and_identify(&h, &mut owner).await;
     let plan = create_ok(
         &mut owner,
         "plan",
-        vec![task_with_profile("t1", "report-task-profile")],
+        vec![
+            task_with_profile("t1", "report-task-profile"),
+            task_with_profile("t2", "report-task-profile"),
+        ],
     )
     .await;
     let (_, _, bound_window, _) =
         expect_task_window_opened(open_task_window(&mut owner, &plan.plan_id, "t1").await);
     let mut bound = h.connect().await;
     identify(&mut bound, &bound_window).await;
+    let (_, _, sibling_window, _) =
+        expect_task_window_opened(open_task_window(&mut owner, &plan.plan_id, "t2").await);
+    let mut sibling = h.connect().await;
+    identify(&mut sibling, &sibling_window).await;
+    let result = write_attachment(&mut bound, "the long result").await;
 
     let mut approver = approver_connection(&h).await;
     wait_until_status(&mut owner, &bound_window, WindowStatus::Idle).await;
@@ -768,7 +830,7 @@ async fn a_bound_windows_report_reaches_the_plans_alive_owner_and_lands_on_the_t
         &mut bound,
         ReportOutcome::Succeeded,
         "the build passed",
-        None,
+        Some(&result),
     )
     .await;
     let (delivered_to, task) = expect_report_sent(reply);
@@ -788,7 +850,15 @@ async fn a_bound_windows_report_reaches_the_plans_alive_owner_and_lands_on_the_t
     assert_eq!(reports[0].from_window_id, bound_window);
     assert_eq!(reports[0].outcome, ReportOutcome::Succeeded);
     assert_eq!(reports[0].summary, "the build passed");
-    assert_eq!(reports[0].attachment_id, None);
+    assert_eq!(reports[0].attachment_id.as_deref(), Some(result.as_str()));
+    expect_reads(&mut owner, &result, "the long result").await;
+    expect_unreadable(&mut sibling, &result).await;
+    let seen = expect_plan_detail(get_plan(&mut sibling, &plan.plan_id).await);
+    assert_eq!(
+        task_info(&seen, "t1").report,
+        None,
+        "another task's window is not shown the report"
+    );
     assert_eq!(
         reports[0].task,
         Some(ReportTaskRef {
@@ -805,7 +875,7 @@ async fn a_bound_windows_report_reaches_the_plans_alive_owner_and_lands_on_the_t
         .expect("t1 must carry the recorded report");
     assert_eq!(report.outcome, ReportOutcome::Succeeded);
     assert_eq!(report.summary, "the build passed");
-    assert_eq!(report.attachment_id, None);
+    assert_eq!(report.attachment_id.as_deref(), Some(result.as_str()));
     assert!(report.reported_at > 0);
 
     // The window now waits on its owner: the report stands until a new
@@ -1000,6 +1070,7 @@ async fn a_standing_report_follows_a_later_owner_nomination_and_ends_with_the_ne
         ),
     )
     .await;
+    store::wire_into(&h.registry, Some(dir.join("plan.db")));
 
     let mut owner_a = h.connect().await;
     let window_a = open_and_identify(&h, &mut owner_a).await;
@@ -1019,7 +1090,9 @@ async fn a_standing_report_follows_a_later_owner_nomination_and_ends_with_the_ne
     let window_c = open_and_identify(&h, &mut owner_c).await;
 
     wait_until_status(&mut owner_a, &bound_window, WindowStatus::Idle).await;
-    let reply = call_send_report(&mut bound, ReportOutcome::Succeeded, "first", None).await;
+    let result = write_attachment(&mut bound, "the long result").await;
+    let reply =
+        call_send_report(&mut bound, ReportOutcome::Succeeded, "first", Some(&result)).await;
     let (delivered_to, _) = expect_report_sent(reply);
     assert_eq!(delivered_to.as_deref(), Some(window_a.as_str()));
     assert_eq!(
@@ -1032,7 +1105,9 @@ async fn a_standing_report_follows_a_later_owner_nomination_and_ends_with_the_ne
     );
 
     let mut approver = approver_connection(&h).await;
+    expect_unreadable(&mut owner_b, &result).await;
     approver_nominate(&mut approver, &plan.plan_id, &window_b).await;
+    expect_reads(&mut owner_b, &result, "the long result").await;
     assert_eq!(
         task_mark(&mut owner_a, &bound_window).await,
         mark(1, ReportState::Standing),
@@ -1296,6 +1371,7 @@ async fn a_full_inbox_refuses_a_bound_windows_report_too_and_never_writes_it_to_
         report_ledger_config(&dir, profiles_dir, &[]),
     )
     .await;
+    store::wire_into(&h.registry, Some(dir.join("plan.db")));
 
     let mut owner = h.connect().await;
     open_and_identify(&h, &mut owner).await;
@@ -1325,8 +1401,16 @@ async fn a_full_inbox_refuses_a_bound_windows_report_too_and_never_writes_it_to_
         );
     }
 
-    let reply = call_send_report(&mut bound, ReportOutcome::Succeeded, "task done", None).await;
+    let result = write_attachment(&mut bound, "the long result").await;
+    let reply = call_send_report(
+        &mut bound,
+        ReportOutcome::Succeeded,
+        "task done",
+        Some(&result),
+    )
+    .await;
     expect_error(reply, "resource_exhausted");
+    expect_unreadable(&mut owner, &result).await;
 
     let detail = expect_plan_detail(get_plan(&mut bound, &plan.plan_id).await);
     assert!(
@@ -1510,10 +1594,9 @@ async fn a_report_handed_directly_to_a_waiter_never_also_sits_in_the_inbox() {
 async fn start_with_failing_writes(tag: &str) -> (Harness, FaultPoints) {
     let dir = unique_temp_dir(tag);
     let faults = FaultPoints::arm(FaultPoint::WriteFails);
-    let mut config = base_config();
+    let mut config = with_store(base_config(), &dir);
     config.faults = faults.clone();
-    let h = Harness::start(tag, config).await;
-    store::wire_into(&h.registry, Some(dir.join("yagura.db")));
+    let h = Harness::start_with_attachments(tag, config).await;
     (h, faults)
 }
 
@@ -1530,10 +1613,18 @@ async fn a_report_that_cannot_be_written_is_refused_and_never_shown() {
     let mut b = h.connect().await;
     identify(&mut b, &window_b).await;
 
+    let result = write_attachment(&mut b, "the long result").await;
     expect_error(
-        call_send_report(&mut b, ReportOutcome::Succeeded, "never written", None).await,
+        call_send_report(
+            &mut b,
+            ReportOutcome::Succeeded,
+            "never written",
+            Some(&result),
+        )
+        .await,
         "internal",
     );
+    expect_unreadable(&mut a, &result).await;
     let shown = expect_reports(call_wait_for_report(&mut a, 0).await);
     assert!(
         shown.is_empty(),

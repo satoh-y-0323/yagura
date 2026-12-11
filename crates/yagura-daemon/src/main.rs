@@ -42,7 +42,7 @@ use yagura_daemon::detector::definition::bundled_definition_names;
 use yagura_daemon::detector::layers::DetectionLayers;
 use yagura_daemon::holder_host::{HolderPlace, holder_file_name};
 use yagura_daemon::inbox::{PointerValue, is_session_id, values_at_pointers};
-use yagura_daemon::ipc::{chat, plan};
+use yagura_daemon::ipc::{attachment, chat, plan};
 use yagura_daemon::palette_store::PaletteStore;
 use yagura_daemon::profile::ProfileOs;
 use yagura_daemon::profile_hook_events::HookOrigin;
@@ -761,6 +761,15 @@ async fn serve(
         .context("plan ledger initialization panicked")?,
     );
 
+    let attachments = Arc::new(
+        tokio::task::spawn_blocking({
+            let config = config.clone();
+            move || attachment::AttachmentRuntime::from_config(&config)
+        })
+        .await
+        .context("attachment store initialization panicked")?,
+    );
+
     // Read before any window can be opened, so the first one already answers
     // with what the GUI last sent.
     let palette_store = tokio::task::spawn_blocking({
@@ -775,6 +784,7 @@ async fn serve(
     let faults = config.faults.clone();
     let mut server = IpcServer::new_with_chat(registry, endpoint, config, chat)
         .with_ledger(ledger)
+        .with_attachments(attachments)
         .with_accepting(accepting);
     if let Some(palette_store) = palette_store {
         server = server.with_palette_store(palette_store);

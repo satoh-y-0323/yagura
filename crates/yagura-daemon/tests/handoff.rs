@@ -23,13 +23,15 @@ use crate::send_message_lifecycle::{
     send_text, sending_config, state_of, take_and_print, until, window_sender, withdraw,
 };
 use common::{
-    CONTROL_DETECTION_NAME, Harness, expect_delivery, read_response, send, unique_temp_dir,
+    CONTROL_DETECTION_NAME, Harness, expect_delivery, expect_unreadable, identify, read_response,
+    send, unique_temp_dir, write_attachment,
 };
+use yagura_daemon::DaemonConfig;
 use yagura_test_support::ipc::Connection;
 
 use yagura_daemon::handoff::{
     Envelope, EnvelopeFrom, EnvelopeParts, EnvelopeTooLong, check_envelope_len, compose_envelope,
-    is_ready,
+    compose_identified_envelope, is_ready,
 };
 use yagura_protocol::{ClientMessage, DaemonMessage, HANDOFF_ENVELOPE_MAX_BYTES, WindowStatus};
 
@@ -99,6 +101,29 @@ fn compose_envelope_base_fixture_is_valid_single_line_json_with_the_documented_k
     assert_eq!(value["note"], "t");
     assert_eq!(value["reply"]["tool"], "send_handoff");
     assert_eq!(value["reply"]["window_id"], "A");
+
+    // An attachment's id follows the note, and is absent without one.
+    assert!(!envelope.text.contains("attachment_id"));
+    let attached = compose_identified_envelope(
+        &window_from("A", "n", "c"),
+        "i",
+        "r",
+        "t",
+        Some("a-00000000000000000000000000000000"),
+    );
+    assert!(
+        attached.text.contains(
+            "\"note\":\"t\",\"attachment_id\":\"a-00000000000000000000000000000000\",\"reply\":"
+        ),
+        "{}",
+        attached.text
+    );
+    let plain = compose_identified_envelope(&window_from("A", "n", "c"), "i", "r", "t", None);
+    assert!(!plain.text.contains("attachment_id"));
+    assert_eq!(
+        attached.parts.overhead - plain.parts.overhead,
+        attached.text.len() - plain.text.len()
+    );
 }
 
 #[test]
@@ -521,6 +546,45 @@ async fn one_sender_leaves_at_most_eight_envelopes_waiting_in_a_window_and_the_n
         !taken.contains("TOO-MANY"),
         "a refused envelope is never put in: {taken:?}"
     );
+
+    // A handoff refused for the bound lets its target read nothing. Attachments
+    // need a store, so this part runs on a daemon of its own with one.
+    let config = DaemonConfig {
+        store_db_path_resolved: Some(dir.join("yagura.db")),
+        ..sending_config(&dir)
+    };
+    let h = Harness::start_with_attachments("sender-bound-attached", config).await;
+    let mut external = h.connect().await;
+    let (_, mut sender) = window_sender(&h).await;
+    let target = open_wait_window(&h, &mut external, CONTROL_DETECTION_NAME).await;
+    let mut as_target = h.connect().await;
+    identify(&mut as_target, &target).await;
+    for n in 0..SENDER_BOUND {
+        send_queued(&mut sender, &target, &format!("FILL-{n}")).await;
+    }
+    let attached = write_attachment(&mut sender, "the long brief").await;
+    send(
+        &mut sender,
+        &ClientMessage::SendHandoff {
+            window_id: Some(target),
+            profile: None,
+            cwd: None,
+            name: None,
+            model: None,
+            effort: None,
+            reference: "src/lib.rs".to_string(),
+            note: "NINTH".to_string(),
+            attachment_id: Some(attached.clone()),
+        },
+    )
+    .await;
+    let refused = read_response(&mut sender).await;
+    assert_eq!(
+        state_of(&refused).as_deref(),
+        Some("resource_exhausted"),
+        "{refused:?}"
+    );
+    expect_unreadable(&mut as_target, &attached).await;
 }
 
 /// The bound counts each window that sends on its own, while every caller that is no
