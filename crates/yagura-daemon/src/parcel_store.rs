@@ -645,7 +645,7 @@ fn settle_push_rows(
 ) -> rusqlite::Result<usize> {
     let at_ms = i64::try_from(crate::ipc::now_ms()).unwrap_or(i64::MAX);
     let window_id = push.window_id.as_str();
-    let tx = conn.unchecked_transaction()?;
+    let tx = crate::store::begin_write(conn)?;
     let mut rows = 0;
     for row in &push.rows {
         match &row.delivery {
@@ -685,7 +685,7 @@ fn keep_report_rows(
     reports: &[(i64, String)],
     grant: Option<&(ReaderGrant, String)>,
 ) -> rusqlite::Result<Option<usize>> {
-    let tx = conn.unchecked_transaction()?;
+    let tx = crate::store::begin_write(conn)?;
     // A window to grant that has no row takes no report either.
     if let Some((grant, to_window)) = grant
         && grant_reader_in(&tx, &grant.attachment_id, &grant.source, to_window)?
@@ -891,4 +891,53 @@ fn within_limits(report: &ReceivedReport) -> bool {
             .attachment_id
             .as_deref()
             .is_none_or(|id| validate_attachment_id(id).is_ok())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+
+    use super::*;
+    use crate::attachment_store::ReaderSource;
+
+    thread_local! {
+        /// The other writer, until the connection under test waits for it.
+        static OTHER_WRITER: RefCell<Option<Connection>> = const { RefCell::new(None) };
+    }
+
+    /// Ends the other writer's transaction once SQLite waits for its lock.
+    fn end_other_writer(_attempts: i32) -> bool {
+        OTHER_WRITER.with_borrow_mut(Option::take).is_some()
+    }
+
+    #[test]
+    fn a_report_that_grants_an_attachment_waits_for_another_writer() {
+        let dir = yagura_test_support::paths::unique_temp_dir("parcel", "report-grant-busy");
+        let db = dir.join("yagura.db");
+        let mut conn = crate::store::open_migrated(&db).unwrap();
+        conn.execute_batch_fixed(
+            "INSERT INTO attachment (attachment_id, writer_window, body, bytes) \
+             VALUES ('a-1', 'w1', x'78', 1)",
+        )
+        .unwrap();
+        let other = crate::store::open_migrated(&db).unwrap();
+        other
+            .execute_batch_fixed("BEGIN IMMEDIATE; UPDATE attachment SET sealed = 0")
+            .unwrap();
+        OTHER_WRITER.set(Some(other));
+        conn.busy_handler(Some(end_other_writer)).unwrap();
+
+        let grant = ReaderGrant {
+            attachment_id: "a-1".to_owned(),
+            source: ReaderSource::Ledger,
+        };
+        let kept = keep_report_rows(
+            &conn,
+            "w2",
+            &[(0, String::new())],
+            Some(&(grant, "w2".into())),
+        );
+
+        assert_eq!(kept.unwrap(), Some(0));
+    }
 }

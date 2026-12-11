@@ -625,7 +625,7 @@ const MARK_LOST_SQL: &str = "UPDATE windows SET state = 'lost' \
 
 /// Marks the `lost` rows `opened_seqs` name as offered, all or none.
 fn mark_offered_rows(conn: &Connection, opened_seqs: &[i64]) -> rusqlite::Result<()> {
-    let tx = conn.unchecked_transaction()?;
+    let tx = crate::store::begin_write(conn)?;
     for opened_seq in opened_seqs {
         tx.execute_fixed(
             "UPDATE windows SET offered = 1 WHERE opened_seq = ?1 AND state = 'lost'",
@@ -766,7 +766,7 @@ fn reserve_row(
     child_scope: Option<String>,
     grants: &[ReaderGrant],
 ) -> rusqlite::Result<Reserved> {
-    let tx = conn.unchecked_transaction()?;
+    let tx = crate::store::begin_write(conn)?;
     if insert_opening(&tx, window_id, values, child_scope)? == 0 {
         return Ok(Reserved::Taken);
     }

@@ -18,7 +18,7 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::types::ValueRef;
-use rusqlite::{Connection, OpenFlags, params};
+use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior, params};
 use thiserror::Error;
 
 use crate::sql::FixedSql;
@@ -197,6 +197,20 @@ fn apply_connection_pragmas(conn: &Connection) -> Result<(), StoreError> {
 fn apply_write_pragmas(conn: &Connection) -> Result<(), StoreError> {
     conn.pragma_update_fixed("journal_mode", "WAL")?;
     Ok(())
+}
+
+/// Begins a transaction that will write, over a connection shared by `&`.
+///
+/// It takes the write lock at `BEGIN`, where `busy_timeout` waits for another
+/// writer. A deferred transaction that reads first and then writes is refused
+/// at once with `SQLITE_BUSY` when another writer holds the lock, without the
+/// wait, because SQLite cannot wait there without risking a deadlock.
+///
+/// # Errors
+///
+/// Any SQLite failure, including `SQLITE_BUSY` once `busy_timeout` runs out.
+pub(crate) fn begin_write(conn: &Connection) -> rusqlite::Result<Transaction<'_>> {
+    Transaction::new_unchecked(conn, TransactionBehavior::Immediate)
 }
 
 /// Applies every migration in `migrations` whose version is newer than the
