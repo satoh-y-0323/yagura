@@ -8,6 +8,8 @@ import { describe, it, expect } from 'vitest';
 
 import { formatDocumentBlock, sanitizeForDisplay } from '../display/untrusted-text';
 import type { PlanTaskInfo } from '../ipc/plan-boundary';
+import type { ReadingSource } from '../plans/reading-pane-model';
+import { plans } from '../ui-messages';
 
 import ReadingPane from './ReadingPane.svelte';
 
@@ -33,20 +35,24 @@ const TASK: PlanTaskInfo = {
   instruction_attachment_id: null,
 };
 
-describe('ReadingPane', () => {
-  const { body } = render(ReadingPane, {
+function draw(task: PlanTaskInfo, source: ReadingSource): string {
+  return render(ReadingPane, {
     props: {
-      task: TASK,
+      task,
       kind: 'instruction',
-      source: { kind: 'inline', text: INSTRUCTION },
+      source,
       isOverlaid: false,
       workWidth: null,
-      onRead: () => Promise.reject(new Error('an inline text is not read')),
+      onRead: () => Promise.reject(new Error('nothing is read on the server')),
       onCopy: () => Promise.resolve(),
       onClose: () => undefined,
       onGoneChange: () => undefined,
     },
-  });
+  }).body;
+}
+
+describe('ReadingPane', () => {
+  const body = draw(TASK, { kind: 'inline', text: INSTRUCTION });
 
   it('draws the text and the title as text, with a hidden character written out', () => {
     expect(body).not.toContain('<script>');
@@ -55,5 +61,27 @@ describe('ReadingPane', () => {
     expect(body).toContain('&lt;script>');
     expect(body).toContain('\\u{202E}');
     expect(body).not.toContain('\u202E');
+  });
+
+  it('draws the instruction the plan carries above the attachment, as text', () => {
+    const attachmentId = 'a-00000000000000000000000000000001';
+    const task = { ...TASK, instruction_attachment_id: attachmentId };
+    const both = draw(task, { kind: 'attachment', attachmentId, note: INSTRUCTION });
+    expect(both).not.toContain('<script>');
+    expect(both).toContain('\\u{202E}');
+    const noteAt = both.indexOf('&lt;script>');
+    expect(noteAt).toBeGreaterThan(-1);
+    expect(both.indexOf('<hr')).toBeGreaterThan(noteAt);
+    expect(both.indexOf('aria-busy="true"')).toBeGreaterThan(both.indexOf('<hr'));
+    expect(both).not.toContain(plans.newerInstruction);
+
+    // Only the plan's own text was replaced.
+    const replaced = { raw: 'Stop.', shown: formatDocumentBlock('Stop.') };
+    expect(
+      draw(
+        { ...task, instruction: replaced },
+        { kind: 'attachment', attachmentId, note: INSTRUCTION }
+      )
+    ).toContain(plans.newerInstruction);
   });
 });

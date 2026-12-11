@@ -19,9 +19,13 @@ export const READING_PANE_WIDTH: StoredWidthSpec = {
 
 export type ReadingKind = 'report' | 'instruction';
 
-/** Where a text is: an attachment to read, or text the plan itself carries. */
+/**
+ * Where a text is: an attachment to read, or text the plan itself carries. A task
+ * may hold both for its instruction; the plan's own is then the attachment's `note`.
+ */
 export type ReadingSource =
-  { kind: 'attachment'; attachmentId: string } | { kind: 'inline'; text: AgentText };
+  | { kind: 'attachment'; attachmentId: string; note: AgentText | null }
+  | { kind: 'inline'; text: AgentText };
 
 export interface Reading {
   kind: ReadingKind;
@@ -43,12 +47,11 @@ export interface Reading {
 export function readingSourceOf(task: PlanTaskInfo, kind: ReadingKind): ReadingSource | null {
   const attachmentId =
     kind === 'report' ? (task.report?.attachment_id ?? null) : task.instruction_attachment_id;
+  const inline = kind === 'instruction' ? task.instruction : null;
   if (attachmentId !== null) {
-    return { kind: 'attachment', attachmentId };
+    return { kind: 'attachment', attachmentId, note: inline };
   }
-  return kind === 'instruction' && task.instruction !== null
-    ? { kind: 'inline', text: task.instruction }
-    : null;
+  return inline !== null ? { kind: 'inline', text: inline } : null;
 }
 
 /** Starts reading `source`; a text the plan carries is read whole at once. */
@@ -127,11 +130,14 @@ export function newerSource(reading: Reading, task: PlanTaskInfo): ReadingSource
   if (current === null) {
     return null;
   }
-  const isSame =
-    current.kind === 'attachment'
-      ? reading.source.kind === 'attachment' && reading.source.attachmentId === current.attachmentId
-      : reading.source.kind === 'inline' && reading.source.text.raw === current.text.raw;
-  return isSame ? null : current;
+  return isSameSource(reading.source, current) ? null : current;
+}
+
+function isSameSource(a: ReadingSource, b: ReadingSource): boolean {
+  if (a.kind === 'inline' || b.kind === 'inline') {
+    return a.kind === 'inline' && b.kind === 'inline' && a.text.raw === b.text.raw;
+  }
+  return a.attachmentId === b.attachmentId && a.note?.raw === b.note?.raw;
 }
 
 /** Bytes of the text read so far. */
@@ -139,9 +145,15 @@ export function readBytes(reading: Reading): number {
   return reading.nextOffset ?? reading.totalBytes;
 }
 
-/** The whole text as sent, `null` until every part of it is read. */
+/**
+ * The whole text as sent, `null` until every part of it is read. A note comes
+ * first, a blank line before the attachment.
+ */
 export function wholeText(reading: Reading): string | null {
-  return reading.phase === 'ready' && reading.nextOffset === null
-    ? reading.parts.map((part) => part.raw).join('')
-    : null;
+  if (reading.phase !== 'ready' || reading.nextOffset !== null) {
+    return null;
+  }
+  const body = reading.parts.map((part) => part.raw).join('');
+  const note = reading.source.kind === 'attachment' ? reading.source.note : null;
+  return note === null ? body : `${note.raw}\n\n${body}`;
 }

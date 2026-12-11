@@ -78,6 +78,7 @@
 
   $: newer = newerSource(reading, task);
   $: text = wholeText(reading);
+  $: note = reading.source.kind === 'attachment' ? reading.source.note : null;
   $: widthRange = storedWidthRange(READING_PANE_WIDTH, workWidth ?? undefined);
   $: shownWidth = isOverlaid
     ? storedWidth
@@ -328,7 +329,7 @@
     {#if announcement !== null}{announcement}{/if}
   </p>
 
-  <div class="reader__body">
+  {#snippet content()}
     {#if reading.phase === 'loading'}
       <pre class="reader__text" aria-busy="true" inert aria-hidden="true"></pre>
     {:else if reading.phase === 'gone'}
@@ -351,6 +352,20 @@
         >
       </div>
     {:else}
+      <!-- Parts take focus from code only (-1); the check reads the expression as possibly 0. -->
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+      <pre
+        class="reader__text"
+        bind:this={textElement}>{#each reading.parts as part, index (index)}<span
+            class="reader__chunk"
+            tabindex={index > 0 ? -1 : undefined}>{part.shown}</span
+          >{/each}</pre>
+    {/if}
+  {/snippet}
+
+  <div class="reader__body">
+    <!-- A note scrolls with its attachment, and stays up while that is not shown. -->
+    {#if reading.phase === 'ready' || note !== null}
       <!-- A scrolling region must be reachable by keyboard. -->
       <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
       <div
@@ -359,13 +374,14 @@
         role="region"
         aria-label={isReport ? plans.readerReportRegion : plans.readerInstructionRegion}
       >
-        <pre
-          class="reader__text"
-          bind:this={textElement}>{#each reading.parts as part, index (index)}<span
-              class="reader__chunk"
-              tabindex={index > 0 ? -1 : undefined}>{part.shown}</span
-            >{/each}</pre>
+        {#if note !== null}
+          <pre class="reader__text">{note.shown}</pre>
+          <hr class="reader__divider" />
+        {/if}
+        {@render content()}
       </div>
+    {:else}
+      {@render content()}
     {/if}
   </div>
 
@@ -660,6 +676,13 @@
     overflow-wrap: anywhere;
     tab-size: 4;
     color: var(--fg-default);
+  }
+
+  /* Solid and stronger than the dashed lines between the parts of one attachment. */
+  .reader__divider {
+    margin: 0 var(--space-3);
+    border: 0;
+    border-top: var(--line-width-strong) solid var(--line);
   }
 
   .reader__chunk {

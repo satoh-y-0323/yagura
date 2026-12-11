@@ -112,7 +112,7 @@ describe('reading an attachment', () => {
 });
 
 describe('the text a task holds', () => {
-  it('is the attachment, else the instruction the plan carries, else nothing', () => {
+  it('is the attachment with any instruction beside it, else that instruction, else nothing', () => {
     const inline = task({ report: null, instruction: agentText('Go.'), has_instruction: true });
     expect(readingSourceOf(inline, 'report')).toBeNull();
     expect(readingSourceOf(inline, 'instruction')).toEqual({
@@ -122,7 +122,28 @@ describe('the text a task holds', () => {
     expect(readingSourceOf(task({ instruction_attachment_id: SECOND }), 'instruction')).toEqual({
       kind: 'attachment',
       attachmentId: SECOND,
+      note: null,
     });
+    const both = task({
+      instruction: agentText('Go.'),
+      instruction_attachment_id: SECOND,
+      has_instruction: true,
+    });
+    expect(readingSourceOf(both, 'instruction')).toEqual({
+      kind: 'attachment',
+      attachmentId: SECOND,
+      note: both.instruction,
+    });
+    expect(readingSourceOf(both, 'report')).toEqual({
+      kind: 'attachment',
+      attachmentId: FIRST,
+      note: null,
+    });
+    let combined = open(both, 'instruction');
+    expect(pendingRead(combined)).toEqual({ attachmentId: SECOND, offset: 0 });
+    expect(wholeText(combined)).toBeNull();
+    combined = receivePart(combined, 1, part('body', null, 4));
+    expect(wholeText(combined)).toBe('Go.\n\nbody');
 
     const reading = open(inline, 'instruction');
     expect(reading.phase).toBe('ready');
@@ -135,11 +156,28 @@ describe('the text a task holds', () => {
     expect(newerSource(reading, task())).toBeNull();
     expect(newerSource(reading, task({ report: null }))).toBeNull();
     const replaced = task({ report: { ...REPORT, attachment_id: SECOND } });
-    expect(newerSource(reading, replaced)).toEqual({ kind: 'attachment', attachmentId: SECOND });
+    expect(newerSource(reading, replaced)).toEqual({
+      kind: 'attachment',
+      attachmentId: SECOND,
+      note: null,
+    });
 
     const inline = task({ instruction: agentText('Go.'), has_instruction: true });
     const opened = open(inline, 'instruction');
     expect(newerSource(opened, inline)).toBeNull();
     expect(newerSource(opened, task({ instruction: agentText('Stop.') }))).not.toBeNull();
+
+    // With both, a change to either one counts, as does either one going away.
+    const held = { instruction: agentText('Go.'), instruction_attachment_id: FIRST };
+    const both = open(task(held), 'instruction');
+    expect(newerSource(both, task(held))).toBeNull();
+    for (const change of [
+      { instruction: agentText('Stop.') },
+      { instruction_attachment_id: SECOND },
+      { instruction: null },
+      { instruction_attachment_id: null },
+    ]) {
+      expect(newerSource(both, task({ ...held, ...change }))).not.toBeNull();
+    }
   });
 });
