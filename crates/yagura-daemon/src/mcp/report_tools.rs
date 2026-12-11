@@ -2,11 +2,11 @@
 //! sends over [`super::DaemonTransport`], and the mapping of the
 //! daemon's reply onto the MCP tool contract.
 //!
-//! The size and shape rules for `summary` and `path` belong to the daemon:
-//! they are forwarded as given and the daemon's own `invalid_argument`
-//! refusal is relayed unchanged. The only checks made here are for a required
-//! argument being absent or empty, and for an `outcome` outside the wire's
-//! vocabulary, before any daemon round trip.
+//! The size and shape rules for `summary` and `attachment_id` belong to the
+//! daemon: they are forwarded as given and the daemon's own refusal is relayed
+//! unchanged. The only checks made here are for a required argument being
+//! absent or empty, for an `outcome` outside the wire's vocabulary and for the
+//! removed `path`, before any daemon round trip.
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -38,8 +38,12 @@ pub struct SendReportArgs {
     pub outcome: Option<String>,
     /// The reporting window's account of the work (required, non-empty).
     pub summary: Option<String>,
-    /// Where a longer result was written. Forwarded verbatim when present.
-    pub path: Option<String>,
+    /// The attachment holding a longer result, from `write_attachment`.
+    pub attachment_id: Option<String>,
+    /// Removed. Still read so that a caller passing it is told, instead of
+    /// having its result dropped without a word.
+    #[serde(default)]
+    pub path: Option<Value>,
 }
 
 /// Arguments for the `wait_for_report` tool.
@@ -50,25 +54,32 @@ pub struct WaitForReportArgs {
 }
 
 /// `send_report`: `outcome` and `summary` are required; `outcome` must be
-/// `succeeded` or `failed` and `summary` non-empty. Replies with
+/// `succeeded` or `failed` and `summary` non-empty; `path` is refused.
+/// Replies with
 /// `{ "delivered_to", "task" }`, each `null` when absent.
 ///
 /// # Errors
 ///
-/// `invalid_argument` for a missing or malformed argument (checked before any
-/// round trip) and every daemon refusal, mapped by [`map_daemon_error`];
+/// `invalid_argument` for a missing or malformed argument or a `path` (checked
+/// before any round trip) and every daemon refusal, mapped by [`map_daemon_error`];
 /// transport failures are mapped by [`map_transport_error`].
 pub async fn send_report<T: DaemonTransport>(
     transport: &T,
     args: SendReportArgs,
 ) -> Result<Value, ToolError> {
+    if args.path.is_some() {
+        return Err(ToolError::InvalidArgument(
+            "path was removed; write the result with write_attachment and pass attachment_id"
+                .to_string(),
+        ));
+    }
     let outcome = parse_outcome(args.outcome)?;
     let summary = require_non_empty(args.summary, "summary")?;
     let response = transport
         .round_trip(ClientMessage::SendReport {
             outcome,
             summary,
-            attachment_id: None,
+            attachment_id: args.attachment_id,
         })
         .await
         .map_err(map_transport_error)?;

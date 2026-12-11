@@ -108,6 +108,10 @@ pub enum ToolError {
     /// Not an argument error: the identifier names nothing this host can launch.
     #[error("profile not found: {0}")]
     ProfileNotFound(String),
+    /// The attachment does not exist or the caller may not read it. The two
+    /// are not told apart.
+    #[error("attachment not found: {0}")]
+    AttachmentNotFound(String),
     /// A contract violation by the daemon (undecodable/unexpected
     /// response), or any other failure that is not the caller's fault.
     #[error("internal error: {0}")]
@@ -143,6 +147,7 @@ impl ToolError {
             Self::ProfileDisabled(_) => "profile_disabled",
             Self::ProfileUnavailable(_) => "profile_unavailable",
             Self::ProfileNotFound(_) => "profile_not_found",
+            Self::AttachmentNotFound(_) => "attachment_not_found",
             Self::Internal(_) => "internal",
         }
     }
@@ -271,6 +276,8 @@ pub struct SendHandoffArgs {
     /// Effort launch option for a window `profile` opens. Rejected alongside
     /// `window_id`.
     pub effort: Option<String>,
+    /// An attachment the receiver is given to read, by id.
+    pub attachment_id: Option<String>,
 }
 
 /// Arguments for the `send_chat` and `broadcast_chat` tools, which address
@@ -412,6 +419,7 @@ pub(crate) fn map_daemon_error(code: &str, message: String) -> ToolError {
         "profile_disabled" => ToolError::ProfileDisabled(message),
         "profile_unavailable" => ToolError::ProfileUnavailable(message),
         "profile_not_found" => ToolError::ProfileNotFound(message),
+        "attachment_not_found" => ToolError::AttachmentNotFound(message),
         _ => ToolError::Internal(message),
     }
 }
@@ -1073,7 +1081,7 @@ pub async fn send_handoff<T: DaemonTransport>(
             effort: args.effort,
             reference,
             note,
-            attachment_id: None,
+            attachment_id: args.attachment_id,
         })
         .await
         .map_err(map_transport_error)?;

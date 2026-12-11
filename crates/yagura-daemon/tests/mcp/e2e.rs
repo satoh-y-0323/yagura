@@ -1589,6 +1589,7 @@ async fn send_handoff_puts_the_envelope_in_an_existing_windows_inbox_when_approv
             note: Some("Please take a look.".to_string()),
             model: None,
             effort: None,
+            attachment_id: None,
         },
     )
     .await
@@ -1710,6 +1711,7 @@ async fn send_handoff_opens_a_new_window_from_a_profile_with_the_envelope_as_its
             note: Some("Please take a look.".to_string()),
             model: None,
             effort: None,
+            attachment_id: None,
         },
     )
     .await

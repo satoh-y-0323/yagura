@@ -10,6 +10,7 @@ use std::future::Future;
 
 use yagura_protocol::{ClientMessage, DaemonMessage};
 
+pub mod attachment_tools;
 pub mod plan_tools;
 pub(crate) mod relay_session;
 pub mod report_tools;

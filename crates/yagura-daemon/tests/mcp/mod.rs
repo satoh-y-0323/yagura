@@ -4,6 +4,7 @@
 //! transport or a real daemon's endpoint, the rmcp server on an in-memory
 //! pipe, and relay sessions spoken the way a CLI's relay speaks them.
 
+mod attachment_tools;
 mod cancellation;
 mod e2e;
 mod list_windows_surface;

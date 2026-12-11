@@ -3359,6 +3359,7 @@ fn valid_window_handoff_args() -> SendHandoffArgs {
         note: Some("Please review the error handling.".to_string()),
         model: None,
         effort: None,
+        attachment_id: None,
     }
 }
 
@@ -3374,6 +3375,7 @@ fn valid_profile_handoff_args() -> SendHandoffArgs {
         note: Some("Please review the error handling.".to_string()),
         model: None,
         effort: None,
+        attachment_id: None,
     }
 }
 

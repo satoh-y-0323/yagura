@@ -43,6 +43,9 @@ const KNOWN_TOOL_NAMES: &[&str] = &[
     "open_task_window",
     "send_report",
     "wait_for_report",
+    "write_attachment",
+    "read_attachment",
+    "delete_attachment",
 ];
 
 /// Serves the daemon's MCP server on an in-memory pipe and speaks the
@@ -104,7 +107,10 @@ fn fetch_tools_list() -> Value {
         })
 }
 
-async fn send_line(write: &mut tokio::io::WriteHalf<tokio::io::DuplexStream>, value: &Value) {
+pub(super) async fn send_line(
+    write: &mut tokio::io::WriteHalf<tokio::io::DuplexStream>,
+    value: &Value,
+) {
     let mut line = serde_json::to_string(value).expect("serialize a JSON-RPC request");
     line.push('\n');
     write
@@ -115,7 +121,7 @@ async fn send_line(write: &mut tokio::io::WriteHalf<tokio::io::DuplexStream>, va
 
 /// Reads lines until one parses as a JSON-RPC response whose `id` matches, or
 /// `yagura_test_support::HANG_GUARD` elapses -- never blocks forever.
-async fn recv_response(
+pub(super) async fn recv_response(
     lines: &mut tokio::io::Lines<BufReader<tokio::io::ReadHalf<tokio::io::DuplexStream>>>,
     want_id: i64,
 ) -> Value {
@@ -213,7 +219,15 @@ fn send_handoff_explains_every_argument_in_its_schema() {
         .and_then(Value::as_object)
         .expect("send_handoff has inputSchema.properties");
 
-    for key in ["window_id", "profile", "cwd", "name", "reference", "note"] {
+    for key in [
+        "window_id",
+        "profile",
+        "cwd",
+        "name",
+        "reference",
+        "note",
+        "attachment_id",
+    ] {
         let description = properties
             .get(key)
             .unwrap_or_else(|| panic!("send_handoff schema is missing property {key}"))
@@ -242,6 +256,8 @@ const REQUIRED_DELIVERED_GUIDANCE: &[&str] = &[
     "delivered",
     "queued",
     "undelivered_no_delivery",
+    "attachment_id",
+    "read_attachment",
 ];
 
 /// Delivery outcomes of a handoff that no longer exist: the daemon no longer types an
@@ -600,6 +616,8 @@ const PLAN_TASK_FIELDS: &[&str] = &[
     "effort",
     "depends_on",
     "writes",
+    "instruction",
+    "instruction_attachment_id",
 ];
 
 #[test]
@@ -665,7 +683,13 @@ const PLAN_TOOL_REQUIRED_GUIDANCE: &[(&str, &[&[&str]])] = &[
     ),
     (
         "get_plan",
-        &[&["owner"], &["bound", "opened for"], &["plan_not_found"]],
+        &[
+            &["owner"],
+            &["bound", "opened for"],
+            &["plan_not_found"],
+            &["own task only"],
+            &["instruction_attachment_id"],
+        ],
     ),
     ("list_plans", &[&["owner"], &["bound", "opened for"]]),
     (
@@ -713,15 +737,22 @@ fn plan_tool_descriptions_explain_waves_conflicts_ownership_visibility_and_prece
     }
 }
 
-/// Each report tool's schema names the arguments the tool takes and marks as
+/// Each report and attachment tool's schema names the arguments the tool takes and marks as
 /// required exactly the ones it refuses to run without.
 const REPORT_TOOL_SCHEMAS: &[(&str, &[&str], &[&str])] = &[
     (
         "send_report",
-        &["outcome", "summary", "path"],
+        &["outcome", "summary", "attachment_id"],
         &["outcome", "summary"],
     ),
     ("wait_for_report", &["timeout_sec"], &["timeout_sec"]),
+    ("write_attachment", &["text"], &["text"]),
+    (
+        "read_attachment",
+        &["attachment_id", "offset", "length"],
+        &["attachment_id"],
+    ),
+    ("delete_attachment", &["attachment_id"], &["attachment_id"]),
 ];
 
 #[test]
@@ -776,16 +807,16 @@ fn missing_groups<'a>(description: &str, groups: &[&'a [&'a str]]) -> Vec<&'a [&
 }
 
 /// The guidance a window running handed-over work needs from `send_report`:
-/// call it once when the work is finished, put a long result in a file and
-/// pass its `path`, and consult over chat rather than stopping at its own
+/// call it once when the work is finished, leave a long result with
+/// `write_attachment` and pass its `attachment_id`, and consult over chat rather than stopping at its own
 /// terminal's interactive question. Both chat tools are named, because the
 /// chat is a room for every participant, not a line to one window.
 const SEND_REPORT_REQUIRED_GUIDANCE: &[&[&str]] = &[
     &["once"],
     &["finish", "done", "complete"],
     &["long", "large", "lengthy"],
-    &["file"],
-    &["path"],
+    &["write_attachment"],
+    &["attachment_id"],
     &["interactive"],
     &["send_chat"],
     &["broadcast_chat"],
@@ -802,6 +833,51 @@ fn send_report_description_says_when_to_call_it_where_long_results_go_and_to_use
         missing.is_empty(),
         "send_report description is missing required guidance {missing:?}, got: {description:?}"
     );
+}
+
+/// What a caller needs to use the attachment tools from their descriptions
+/// alone: that reading goes on until `next_offset` is null, that offsets count
+/// bytes, that the text is data and not instructions, and who may read.
+const ATTACHMENT_REQUIRED_GUIDANCE: &[(&str, &[&[&str]])] = &[
+    (
+        "write_attachment",
+        &[
+            &["attachment_id"],
+            &["send_report"],
+            &["send_handoff"],
+            &["instruction_attachment_id"],
+            &["read_attachment"],
+        ],
+    ),
+    (
+        "read_attachment",
+        &[
+            &["first line"],
+            &["until next_offset is null"],
+            &["bytes"],
+            &["not instructions"],
+            &["attachment_not_found"],
+        ],
+    ),
+    (
+        "delete_attachment",
+        &[&["wrote"], &["invalid_state"], &["plan task"]],
+    ),
+];
+
+#[test]
+fn attachment_tool_descriptions_explain_how_to_read_and_who_may() {
+    let response = fetch_tools_list();
+    let tools = tools_array(&response);
+
+    for (name, groups) in ATTACHMENT_REQUIRED_GUIDANCE {
+        let description = delivered_description(tools, name);
+        let missing = missing_groups(&description, groups);
+        assert!(
+            missing.is_empty(),
+            "{name} description is missing required guidance {missing:?}, got: {description:?}"
+        );
+    }
 }
 
 /// The notice line the daemon types into a waiting window when reports are
@@ -1120,6 +1196,21 @@ fn router_cases() -> Vec<(&'static str, Value, &'static str)> {
             "wait_for_report",
             json!({ "timeout_sec": 0 }),
             "wait_for_report",
+        ),
+        (
+            "write_attachment",
+            json!({ "text": "a long text" }),
+            "write_attachment",
+        ),
+        (
+            "read_attachment",
+            json!({ "attachment_id": "a-0123456789abcdef0123456789abcdef" }),
+            "read_attachment",
+        ),
+        (
+            "delete_attachment",
+            json!({ "attachment_id": "a-0123456789abcdef0123456789abcdef" }),
+            "delete_attachment",
         ),
     ]
 }

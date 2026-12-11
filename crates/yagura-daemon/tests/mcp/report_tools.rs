@@ -24,7 +24,7 @@ use yagura_protocol::{
 
 /// Replays queued responses in order and records every request, so a test
 /// can assert both what came back and whether the daemon was contacted.
-struct MockTransport {
+pub(super) struct MockTransport {
     responses: Mutex<Vec<Result<DaemonMessage, TransportError>>>,
     sent: Mutex<Vec<ClientMessage>>,
     call_count: AtomicUsize,
@@ -33,7 +33,7 @@ struct MockTransport {
 impl MockTransport {
     /// A transport whose `round_trip` panics, so a missing short-circuit
     /// fails loudly instead of passing silently.
-    fn never_called() -> Self {
+    pub(super) fn never_called() -> Self {
         Self {
             responses: Mutex::new(Vec::new()),
             sent: Mutex::new(Vec::new()),
@@ -41,7 +41,7 @@ impl MockTransport {
         }
     }
 
-    fn with_response(response: Result<DaemonMessage, TransportError>) -> Self {
+    pub(super) fn with_response(response: Result<DaemonMessage, TransportError>) -> Self {
         Self {
             responses: Mutex::new(vec![response]),
             sent: Mutex::new(Vec::new()),
@@ -49,11 +49,11 @@ impl MockTransport {
         }
     }
 
-    fn call_count(&self) -> usize {
+    pub(super) fn call_count(&self) -> usize {
         self.call_count.load(Ordering::SeqCst)
     }
 
-    fn last_sent(&self) -> ClientMessage {
+    pub(super) fn last_sent(&self) -> ClientMessage {
         self.sent
             .lock()
             .expect("sent log mutex must not be poisoned")
@@ -85,7 +85,7 @@ impl DaemonTransport for MockTransport {
     }
 }
 
-fn daemon_error(code: &str, message: &str) -> DaemonMessage {
+pub(super) fn daemon_error(code: &str, message: &str) -> DaemonMessage {
     DaemonMessage::Error {
         code: code.to_string(),
         message: message.to_string(),
@@ -113,7 +113,11 @@ fn report_sent_to_parent() -> DaemonMessage {
     }
 }
 
-fn assert_refused_locally(result: Result<Value, ToolError>, transport: &MockTransport, case: &str) {
+pub(super) fn assert_refused_locally(
+    result: Result<Value, ToolError>,
+    transport: &MockTransport,
+    case: &str,
+) {
     let err = result.expect_err(case);
     assert_eq!(err.code(), "invalid_argument", "{case}: got {err:?}");
     assert_eq!(
@@ -151,7 +155,7 @@ async fn call(tool: ReportTool, transport: &MockTransport) -> Result<Value, Tool
 // --- send_report sends the wire message and relays report_sent -----
 
 #[tokio::test]
-async fn send_report_sends_the_outcome_and_the_summary() {
+async fn send_report_sends_the_outcome_the_summary_and_the_attachment_id() {
     let cases = [
         (
             json!({
@@ -162,6 +166,18 @@ async fn send_report_sends_the_outcome_and_the_summary() {
                 outcome: ReportOutcome::Succeeded,
                 summary: "Parser done; see the file.".to_string(),
                 attachment_id: None,
+            },
+        ),
+        (
+            json!({
+                "outcome": "succeeded",
+                "summary": "Parser done.",
+                "attachment_id": "a-0123456789abcdef0123456789abcdef",
+            }),
+            ClientMessage::SendReport {
+                outcome: ReportOutcome::Succeeded,
+                summary: "Parser done.".to_string(),
+                attachment_id: Some("a-0123456789abcdef0123456789abcdef".to_string()),
             },
         ),
         (
@@ -261,7 +277,7 @@ async fn send_report_refuses_an_outcome_outside_the_two_values_before_any_round_
 }
 
 #[tokio::test]
-async fn send_report_refuses_a_missing_or_empty_summary_before_any_round_trip() {
+async fn send_report_refuses_a_missing_summary_or_a_path_before_any_round_trip() {
     for (case, args) in [
         ("missing summary", json!({ "outcome": "succeeded" })),
         (
