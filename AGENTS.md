@@ -111,6 +111,7 @@ Use these words in code, docs and UI text.
 | handoff | A one-to-one message passing a reference and a note to another window | transfer, delegate |
 | instance | One independent copy of yagura (its own endpoint, config, state and data) | profile, environment |
 | plan, wave, role | A parent window's tasks; the dependency stages derived from them; a key the user names in `roles.toml` (yagura does not interpret the name), with the prompt file of the same name -- what done means and how to check it, handed to a window as opaque text. A window can be opened with a role as well as a task's | stage, phase |
+| attachment | A long text a window leaves with the daemon and points to by its `attachment_id` from a report, a handoff or a task; read in parts with `read_attachment` | file, body (and not the attach of a connection to a window) |
 | ticket_ref | A reference, kept as an opaque string, to a ticket the user tracks outside yagura; a plan may carry one. yagura stores and shows it, and never opens or resolves it | ticket, issue |
 
 Window states are fixed to seven: `Running`, `WaitingInput`, `WaitingApproval`, `Interrupted`, `Idle`,

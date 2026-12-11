@@ -108,10 +108,11 @@ default instead of being an error.
   [Task reports](#task-reports)), and only while the task is still bound to it.
 - **The operator can hand a plan to another window** from the GUI. This works whether or not the
   current owner is still alive, and the window named must itself be alive.
-- **A daemon restart clears every plan's owner**, and every task's link to the window opened for
-  it: window ids do not survive a restart, so a plan never keeps pointing at a window that no longer
-  exists. The plans themselves, their tasks and the operator's overrides are kept. A plan left
-  without an owner stays read-only to agents until the operator names a new one.
+- **A daemon restart clears the owner and the task links only of windows it did not find.** A
+  window the next daemon takes back keeps its id, and with it the plans it owns and the task it is
+  bound to; a plan never keeps pointing at a window that no longer exists. The plans themselves,
+  their tasks and the operator's overrides are kept. A plan left without an owner stays read-only
+  to agents until the operator names a new one.
 - **The GUI** can also set or clear a task's override, delete any plan, and edit the role table.
   Agents cannot do any of these.
 
@@ -201,6 +202,11 @@ A window can read a plan when it is the plan's owner or when it was opened for o
 tasks. To any other window the plan does not exist: `get_plan` answers `plan_not_found` -- exactly
 what an unknown plan id gets -- and `list_plans` leaves it out. The GUI reads every plan.
 
+The owner and the GUI see every task whole. A task's window sees the other tasks without their
+`instruction`, `instruction_attachment_id` and `report` (see
+[docs/mcp-setup.md](mcp-setup.md#get_plan)); it still sees how the plan is laid out. A task that
+needs an earlier task's result gets it from the owner, who points to its attachment.
+
 ## When a window counts as alive
 
 A window is alive when it has not been closed and its child process has not exited. A window that
@@ -219,7 +225,10 @@ closed or its process exits, opening the task again starts a fresh window and re
 ## Task instructions
 
 A task can carry an `instruction`: the request the parent has for the window opened for that task,
-in as many lines as it needs. yagura never hands the request itself to that window.
+in as many lines as it needs. It can also, or instead, carry an `instruction_attachment_id`: a
+longer text left with [write_attachment](mcp-setup.md#write_attachment), which the window reads
+with `read_attachment`. What this section says of a task with an instruction holds for a task with
+either. yagura never hands the request itself to that window.
 It stores it with the task, starts the window with a short fixed notice as its first request, and
 the window reads the request back with `get_plan`. This is how a parent hands a window a long request
 that stays readable for as long as the plan lasts: a `send_message` text is bounded by what one answer
@@ -285,8 +294,8 @@ Instructions are kept in the session store in plain text; do not put secrets in 
 ## Task reports
 
 A window opened for a task reports how its work ended with `send_report`: an outcome
-(`succeeded` or `failed`), a one-line summary and, optionally, the path of a file holding a longer
-result. yagura does not decide on its own whether a task is finished; the task's report is the
+(`succeeded` or `failed`), a one-line summary and, optionally, the `attachment_id` of a longer
+result (see [docs/mcp-setup.md](mcp-setup.md#write_attachment)). yagura does not decide on its own whether a task is finished; the task's report is the
 only record of that, and it is only as reliable as the window that wrote it.
 
 - **The report is recorded against the task in the ledger** and shown by `get_plan` (the task's
@@ -299,8 +308,8 @@ only record of that, and it is only as reliable as the window that wrote it.
   attempt, so the previous attempt's report no longer describes the task. Dropping the task with
   `update_plan`, or deleting the plan, removes the report with it. A task kept by `update_plan`
   keeps its report.
-- **A daemon restart keeps every report.** The restart clears each task's window link, but a task
-  that was reported done stays reported done.
+- **A daemon restart keeps every report.** A task that was reported done stays reported done,
+  whether or not its window is found again.
 - **Only the window the task is currently bound to can report on it.** Once the task has been
   opened again in another window, dropped by `update_plan`, or its plan deleted, a report from the
   old window is refused (`invalid_state`) and is neither recorded nor delivered, so an earlier
@@ -545,6 +554,7 @@ it (refused if the row is gone by then).
 | Write targets of one task | 64 |
 | Length of one write target | 512 bytes |
 | Task instruction | 1 to 16384 bytes; newlines and tabs allowed, no other control characters and no characters that could reorder or hide text |
+| Attachments, including a task's instruction attachment | `[limits]` keys, see [docs/mcp-setup.md](mcp-setup.md#playbooks-approval-and-limits) |
 | Rows in `roles.toml` | 64 |
 | Role prompt | 1 to 16384 bytes of text after normalization (a file over 65536 bytes is not read) |
 | Plan and task titles | the window name rule: 1 to 128 bytes, no forbidden characters |
@@ -599,6 +609,8 @@ window. Reaching either plan limit refuses creation with `resource_exhausted`.
 - Put a long request in the task's `instruction` rather than sending it with `send_message`, and
   check the task's `instruction_notice` in `get_plan` to see whether the
   window has been told about it (see [Task instructions](#task-instructions)).
+- To hand one task's result to a later task, put the report's `attachment_id` in that task's
+  `instruction_attachment_id`.
 - Use `get_plan` to read the current assignments before opening a window: the operator may have
   changed them since the plan was created.
 - Delete a plan with `delete_plan` when it is finished, so it does not count toward the limits.
