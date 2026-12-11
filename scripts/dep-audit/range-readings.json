@@ -30,6 +30,15 @@
     "reason": "The trailing \"+\" means \"this version and later\"; no patched version is named."
   },
   {
+    "ghsa_id": "GHSA-3752-7rr2-r6rm",
+    "package": "smallvec",
+    "range": "2.0.0-beta.1+",
+    "reading": [
+      ">= 2.0.0-beta.1"
+    ],
+    "reason": "The trailing \"+\" means \"this version and later\"; the patched version \"2.0.0-rc.2+\" carries the same suffix, so the range is read without an upper bound."
+  },
+  {
     "ghsa_id": "GHSA-5h7v-3586-wm8c",
     "package": "smallvec",
     "range": "none",
