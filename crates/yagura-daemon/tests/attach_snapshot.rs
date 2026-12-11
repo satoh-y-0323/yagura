@@ -13,7 +13,9 @@ use crate::common::bins;
 use std::io::{Read, Write};
 use std::time::Duration;
 
-use common::views::{cr_burst_payload, grid_differs_from_model, model_screen};
+use common::views::{
+    grid_differs_from_model, model_screen, numbered_lines, open_script_window, script_command,
+};
 use common::{Harness, expect_error, read_response, send};
 use yagura_daemon::{DaemonConfig, PtySession};
 use yagura_protocol::{CellColor, CellFlag, ClientMessage, TerminalSize};
@@ -249,12 +251,16 @@ async fn attaching_at_a_size_out_of_range_is_invalid_argument_and_changes_nothin
 #[tokio::test]
 async fn a_burst_that_outruns_the_acknowledgements_ends_on_the_latest_screen() {
     let h = Harness::start("attach-snapshot-burst", DaemonConfig::default()).await;
-    let window_id = h.open(bins::echo_child_command(), None).await;
+    // A child that echoes nothing: the tail then reaches the screen only as the
+    // child's last output, never as the echo of the input that asks for it.
+    let window_id = open_script_window(&h).await;
     let mut view = ViewClient::attach_unacknowledged(h.connect().await, &window_id, None).await;
     let first = view.grid.last_seq.expect("the first frame completed");
 
+    let mut burst = numbered_lines(1, 2000);
+    burst.extend_from_slice(b"burst-tail;");
     view.send(&ClientMessage::Paste {
-        text: String::from_utf8(cr_burst_payload("burst-tail;")).unwrap(),
+        text: String::from_utf8(script_command(&burst)).unwrap(),
     })
     .await;
     common::views::wait_until_copy_shows(&h, &window_id, b"burst-tail;").await;
