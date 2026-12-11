@@ -804,7 +804,7 @@ fn client_message_corpus() -> Vec<ClientMessage> {
             attachment_id,
         }),
         wire_sample!(ClientMessage::WaitForReport { timeout_sec }),
-        wire_sample!(ClientMessage::WriteAttachment { text }),
+        wire_sample!(ClientMessage::WriteAttachment { text, append_to }),
         wire_sample!(ClientMessage::ReadAttachment {
             attachment_id,
             offset,

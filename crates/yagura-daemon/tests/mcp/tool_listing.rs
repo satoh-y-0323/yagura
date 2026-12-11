@@ -746,7 +746,7 @@ const REPORT_TOOL_SCHEMAS: &[(&str, &[&str], &[&str])] = &[
         &["outcome", "summary"],
     ),
     ("wait_for_report", &["timeout_sec"], &["timeout_sec"]),
-    ("write_attachment", &["text"], &["text"]),
+    ("write_attachment", &["text", "append_to"], &["text"]),
     (
         "read_attachment",
         &["attachment_id", "offset", "length"],
@@ -847,6 +847,8 @@ const ATTACHMENT_REQUIRED_GUIDANCE: &[(&str, &[&[&str]])] = &[
             &["send_handoff"],
             &["instruction_attachment_id"],
             &["read_attachment"],
+            &["append_to"],
+            &["sealed"],
         ],
     ),
     (

@@ -2451,12 +2451,13 @@ impl IpcServer {
                 .await;
                 FrameOutcome::Continue
             }
-            Ok(ClientMessage::WriteAttachment { text }) => {
+            Ok(ClientMessage::WriteAttachment { text, append_to }) => {
                 attachment::handle_write_attachment(
                     &self.attachments,
                     outbound,
                     state.origin(),
                     text,
+                    append_to,
                 )
                 .await;
                 FrameOutcome::Continue
@@ -3967,15 +3968,20 @@ impl IpcServer {
             return;
         }
         // Judged before any gate, so no approver is shown a handoff that could
-        // not go through. Delivery judges it again, in the transaction that
-        // adds the reader row.
+        // not go through, and sealed there, so the text does not change while
+        // approval is awaited. Delivery judges it again, in the transaction
+        // that adds the reader row.
         let grant = match attachment_id {
             Some(attachment_id) => {
                 let RequestOrigin::Window(source) = state.origin() else {
                     outbound.reply(&plan::attachment_not_found_msg());
                     return;
                 };
-                match self.attachments.readable(source, &attachment_id).await {
+                match self
+                    .attachments
+                    .readable_then_seal(source, &attachment_id)
+                    .await
+                {
                     Ok(true) => {}
                     Ok(false) => {
                         outbound.reply(&plan::attachment_not_found_msg());

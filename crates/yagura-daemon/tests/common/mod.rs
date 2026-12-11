@@ -3130,6 +3130,7 @@ pub async fn write_attachment(client: &mut Connection, text: &str) -> String {
         client,
         &ClientMessage::WriteAttachment {
             text: text.to_string(),
+            append_to: None,
         },
     )
     .await;

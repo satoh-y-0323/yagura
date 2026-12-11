@@ -21,6 +21,8 @@ use yagura_protocol::{ClientMessage, DaemonMessage, normalize_to_lf};
 pub struct WriteAttachmentArgs {
     /// The text to keep (required, non-empty).
     pub text: Option<String>,
+    /// An attachment of the caller's own to add `text` to the end of.
+    pub append_to: Option<String>,
 }
 
 /// Arguments for the `read_attachment` tool.
@@ -43,8 +45,8 @@ pub struct DeleteAttachmentArgs {
 }
 
 /// `write_attachment`: `text` is required and non-empty. Its line endings are
-/// normalized to LF before it is sent. Replies with
-/// `{ "attachment_id", "total_bytes" }`.
+/// normalized to LF before it is sent. `append_to` is forwarded as given.
+/// Replies with `{ "attachment_id", "total_bytes" }`.
 ///
 /// # Errors
 ///
@@ -57,7 +59,10 @@ pub async fn write_attachment<T: DaemonTransport>(
 ) -> Result<Value, ToolError> {
     let text = normalize_to_lf(&require_non_empty(args.text, "text")?);
     let response = transport
-        .round_trip(ClientMessage::WriteAttachment { text })
+        .round_trip(ClientMessage::WriteAttachment {
+            text,
+            append_to: args.append_to,
+        })
         .await
         .map_err(map_transport_error)?;
     match response {

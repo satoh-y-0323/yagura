@@ -1128,7 +1128,11 @@ impl<T: DaemonTransport + 'static> YaguraMcpServer<T> {
             that receives it can then read it with read_attachment, and so can you and the GUI; \
             nobody else can. The id alone, sent in a message or a chat post, gives no one the \
             right to read. The text is kept while a window allowed to read it, or a plan task \
-            that points to it, exists. Line endings become LF. By default one text is at most \
+            that points to it, exists. Line endings become LF. A text too long for one call \
+            can be written in parts: send the first part, then each next one with append_to set \
+            to the attachment_id. Only your own text takes more, and once a report or plan task \
+            has pointed to it, or a send_handoff has named it (even one then denied), it is \
+            sealed and takes none (invalid_state), so write all of it first. By default one text is at most \
             262144 bytes of UTF-8, and one window keeps at most 64 texts and 2097152 bytes in \
             total (the playbook can change these): past the first is invalid_argument, past the \
             others resource_exhausted (delete_attachment frees room). The reply carries \
@@ -1138,9 +1142,14 @@ impl<T: DaemonTransport + 'static> YaguraMcpServer<T> {
             "properties": {
                 "text": {
                     "type": "string",
-                    "description": "The whole text, written in one call. Not empty, and free of \
-                        control characters other than line breaks and tabs and of invisible ones \
-                        such as a byte-order mark or a bidirectional mark.",
+                    "description": "The text, or with append_to the next part of it. Not empty, \
+                        and free of control characters other than line breaks and tabs and of \
+                        invisible ones such as a byte-order mark or a bidirectional mark.",
+                },
+                "append_to": {
+                    "type": "string",
+                    "description": "The attachment_id of a text you wrote, to add text to the \
+                        end of it. Nothing is put between the two. Omit to make a new one.",
                 },
             },
             "required": ["text"],

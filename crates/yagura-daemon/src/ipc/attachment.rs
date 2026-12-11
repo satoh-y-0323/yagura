@@ -65,14 +65,14 @@ impl AttachmentRuntime {
         }
     }
 
-    /// Whether `window_id` may read `attachment_id`, or the refusal to answer.
+    /// [`AttachmentStore::readable_then_seal`], or the refusal to answer.
     ///
     /// # Errors
     ///
     /// `unsupported` without a store, `internal` when it cannot be read.
     // The error is the wire reply itself, as in `IpcServer::plan_from_profile`.
     #[allow(clippy::result_large_err)]
-    pub(super) async fn readable(
+    pub(super) async fn readable_then_seal(
         &self,
         window_id: &str,
         attachment_id: &str,
@@ -80,11 +80,11 @@ impl AttachmentRuntime {
         let window_id = window_id.to_owned();
         let attachment_id = attachment_id.to_owned();
         self.store
-            .with_store(move |store| store.readable(&window_id, &attachment_id))
+            .with_store(move |store| store.readable_then_seal(&window_id, &attachment_id))
             .await
             .map_err(access_msg)?
             .map_err(|err| {
-                tracing::warn!(error = %err, "attachment read check failed");
+                tracing::warn!(error = %err, "attachment check and seal failed");
                 internal_msg()
             })
     }
@@ -93,7 +93,7 @@ impl AttachmentRuntime {
     ///
     /// # Errors
     ///
-    /// Same as [`Self::readable`].
+    /// Same as [`Self::readable_then_seal`].
     // The error is the wire reply itself, as in `IpcServer::plan_from_profile`.
     #[allow(clippy::result_large_err)]
     pub(super) async fn grant(
@@ -142,16 +142,30 @@ pub(super) async fn handle_write_attachment(
     outbound: &Outbound,
     origin: &RequestOrigin,
     text: String,
+    append_to: Option<String>,
 ) {
     let RequestOrigin::Window(window_id) = origin else {
         outbound.reply(&not_a_window_msg());
         return;
     };
+    if !attachments.store.is_enabled() {
+        outbound.reply(&unsupported_msg());
+        return;
+    }
+    if let Some(attachment_id) = &append_to
+        && let Err(err) = validate_attachment_id(attachment_id)
+    {
+        outbound.reply(&error_msg("invalid_argument", &err.to_string()));
+        return;
+    }
     let limits = attachments.limits;
     let writer = window_id.clone();
     let written = attachments
         .store
-        .with_store(move |store| store.write(&writer, &text, &limits))
+        .with_store(move |store| match append_to {
+            Some(attachment_id) => store.append(&writer, &attachment_id, &text, &limits),
+            None => store.write(&writer, &text, &limits),
+        })
         .await;
     outbound.reply(&match written {
         Ok(Ok(written)) => {
@@ -280,6 +294,8 @@ fn refusal_msg(err: &AttachmentError) -> DaemonMessage {
         AttachmentError::NotFound => attachment_not_found_msg(),
         AttachmentError::NoWindowRow
         | AttachmentError::NotWriter
+        | AttachmentError::NotAppender
+        | AttachmentError::Sealed
         | AttachmentError::StillRead
         | AttachmentError::HeldByPlan => error_msg("invalid_state", &err.to_string()),
         AttachmentError::TooManyAttachments | AttachmentError::TooManyBytes => {

@@ -22,7 +22,9 @@ use std::path::Path;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use thiserror::Error;
 
-use crate::attachment_store::{ReaderSource, grant_reader_in, readable_in, sweep_unheld_in};
+use crate::attachment_store::{
+    ReaderSource, grant_reader_in, readable_in, seal_in, sweep_unheld_in,
+};
 use crate::plan::{Assignment, ValidatedPlan, ValidatedTask};
 use crate::plan_permit::{ChangePermit, CreatePermit, NominatePermit, NoticePermit, ReportPermit};
 use crate::sql::FixedSql;
@@ -603,6 +605,11 @@ fn insert_tasks(
                 task.instruction_attachment_id
             ],
         )?;
+        // The plan's readers come later, so pointing at the text seals it even
+        // when no window is granted now.
+        if let Some(attachment_id) = &task.instruction_attachment_id {
+            seal_in(tx, attachment_id)?;
+        }
         for dependency in &task.depends_on {
             tx.execute_fixed(
                 "INSERT INTO plan_task_dep (plan_id, task_id, depends_on) VALUES (?1, ?2, ?3)",
@@ -1424,6 +1431,10 @@ impl PlanStore {
             ],
         )
         .map_err(StoreError::from)?;
+        // The ledger keeps the id even when no parent is there to be granted.
+        if let Some(attachment_id) = attachment_id {
+            seal_in(&tx, attachment_id).map_err(StoreError::from)?;
+        }
         between();
         let rows = match parent_row {
             Some(row) => {

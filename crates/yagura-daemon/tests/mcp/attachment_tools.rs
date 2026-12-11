@@ -115,9 +115,29 @@ async fn the_attachment_tools_send_what_they_were_given() {
     assert_eq!(
         transport.last_sent(),
         ClientMessage::WriteAttachment {
-            text: "a\nb\nc\n".to_string()
+            text: "a\nb\nc\n".to_string(),
+            append_to: None,
         },
         "line endings are normalized before the daemon counts and keeps the text"
+    );
+
+    let transport = MockTransport::with_response(Ok(DaemonMessage::AttachmentWritten {
+        attachment_id: ID.to_string(),
+        total_bytes: 12,
+    }));
+    let appended = write_attachment(
+        &transport,
+        args(json!({ "text": "more\r\n", "append_to": ID })),
+    )
+    .await
+    .expect("write_attachment");
+    assert_eq!(appended, json!({ "attachment_id": ID, "total_bytes": 12 }));
+    assert_eq!(
+        transport.last_sent(),
+        ClientMessage::WriteAttachment {
+            text: "more\n".to_string(),
+            append_to: Some(ID.to_string()),
+        }
     );
 
     let transport = MockTransport::with_response(Ok(part("x", 7, None, 8)));

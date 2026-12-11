@@ -1304,6 +1304,7 @@ async fn a_partly_read_attachment_is_read_on_after_the_daemon_is_killed() {
     let conn = identified(&mut first, &mut log, &window_id).await;
     let write = ClientMessage::WriteAttachment {
         text: text.to_owned(),
+        append_to: None,
     };
     let attachment_id = match ask(&mut first, &mut log, &window_id, &conn, &write).await {
         DaemonMessage::AttachmentWritten { attachment_id, .. } => attachment_id,

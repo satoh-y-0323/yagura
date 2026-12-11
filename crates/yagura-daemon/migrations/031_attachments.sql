@@ -5,7 +5,10 @@ CREATE TABLE attachment (
     attachment_id TEXT PRIMARY KEY,
     writer_window TEXT NOT NULL,
     body BLOB NOT NULL,
-    bytes INTEGER NOT NULL CHECK (bytes > 0)
+    bytes INTEGER NOT NULL CHECK (bytes > 0),
+    -- Set once an exchange or a plan task points at the text: from then on
+    -- nothing is appended, so what a reader was handed does not change.
+    sealed INTEGER NOT NULL DEFAULT 0 CHECK (sealed IN (0, 1))
 );
 CREATE INDEX attachment_by_writer ON attachment (writer_window);
 CREATE TABLE attachment_reader (

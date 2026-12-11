@@ -76,6 +76,12 @@ pub enum AttachmentError {
     /// A readable attachment the caller did not write.
     #[error("only the window that wrote an attachment can delete it")]
     NotWriter,
+    /// An append to a readable attachment the caller did not write.
+    #[error("only the window that wrote an attachment can add to it")]
+    NotAppender,
+    /// An append to an attachment something has been pointed at.
+    #[error("the attachment was passed on and can no longer change")]
+    Sealed,
     /// A live window other than the writer can still read it.
     #[error("another live window can still read this attachment")]
     StillRead,
@@ -191,6 +197,29 @@ fn exists_in(conn: &Connection, attachment_id: &str) -> rusqlite::Result<bool> {
     )
 }
 
+/// Closes `attachment_id` to appends. For the transaction that points
+/// something at it.
+///
+/// # Errors
+///
+/// Any SQLite failure.
+pub fn seal_in(conn: &Connection, attachment_id: &str) -> rusqlite::Result<()> {
+    conn.execute_fixed(
+        "UPDATE attachment SET sealed = 1 WHERE attachment_id = ?1",
+        params![attachment_id],
+    )?;
+    Ok(())
+}
+
+/// How many attachments `window_id` keeps, and their bytes.
+fn written_by_in(conn: &Connection, window_id: &str) -> rusqlite::Result<(i64, i64)> {
+    conn.query_row_fixed(
+        "SELECT COUNT(*), COALESCE(SUM(bytes), 0) FROM attachment WHERE writer_window = ?1",
+        params![window_id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )
+}
+
 fn window_has_row_in(conn: &Connection, window_id: &str) -> rusqlite::Result<bool> {
     conn.query_row_fixed(
         "SELECT EXISTS (SELECT 1 FROM windows WHERE window_id = ?1)",
@@ -200,8 +229,8 @@ fn window_has_row_in(conn: &Connection, window_id: &str) -> rusqlite::Result<boo
 }
 
 /// Lets `to_window` read `attachment_id`, over `conn`, inside the transaction
-/// of the exchange that points at it. Nothing is written unless the answer is
-/// [`GrantOutcome::Granted`].
+/// of the exchange that points at it, and seals the attachment. Nothing is
+/// written unless the answer is [`GrantOutcome::Granted`].
 ///
 /// # Errors
 ///
@@ -226,6 +255,7 @@ pub fn grant_reader_in(
         "INSERT OR IGNORE INTO attachment_reader (attachment_id, window_id) VALUES (?1, ?2)",
         params![attachment_id, to_window],
     )?;
+    seal_in(conn, attachment_id)?;
     Ok(GrantOutcome::Granted { new: added > 0 })
 }
 
@@ -380,11 +410,7 @@ impl AttachmentStore {
         if !window_has_row_in(&tx, window_id)? {
             return Err(AttachmentError::NoWindowRow);
         }
-        let (count, kept): (i64, i64) = tx.query_row_fixed(
-            "SELECT COUNT(*), COALESCE(SUM(bytes), 0) FROM attachment WHERE writer_window = ?1",
-            params![window_id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )?;
+        let (count, kept) = written_by_in(&tx, window_id)?;
         let bytes = i64::try_from(text.len()).unwrap_or(i64::MAX);
         if count >= i64::try_from(limits.per_window).unwrap_or(i64::MAX) {
             return Err(AttachmentError::TooManyAttachments);
@@ -405,6 +431,66 @@ impl AttachmentStore {
         Ok(WrittenAttachment {
             attachment_id,
             total_bytes: u64::try_from(text.len()).unwrap_or(u64::MAX),
+        })
+    }
+
+    /// Adds `text` to the end of `attachment_id`, which `window_id` wrote and
+    /// nothing has been pointed at yet. `total_bytes` is the length after.
+    ///
+    /// # Errors
+    ///
+    /// [`AttachmentError::InvalidText`] (also when the whole text would be too
+    /// long), [`AttachmentError::NotFound`], [`AttachmentError::NotAppender`],
+    /// [`AttachmentError::Sealed`], [`AttachmentError::TooManyBytes`] or
+    /// [`AttachmentError::Store`]. Nothing is written then.
+    pub fn append(
+        &mut self,
+        window_id: &str,
+        attachment_id: &str,
+        text: &str,
+        limits: &AttachmentLimits,
+    ) -> Result<WrittenAttachment, AttachmentError> {
+        validate_multiline_text(text, limits.max_bytes).map_err(AttachmentError::InvalidText)?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if !readable_in(&tx, attachment_id, window_id)? {
+            return Err(AttachmentError::NotFound);
+        }
+        let (writer, sealed, bytes): (String, bool, i64) = tx.query_row_fixed(
+            "SELECT writer_window, sealed, bytes FROM attachment WHERE attachment_id = ?1",
+            params![attachment_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )?;
+        if writer != window_id {
+            return Err(AttachmentError::NotAppender);
+        }
+        if sealed {
+            return Err(AttachmentError::Sealed);
+        }
+        let added = i64::try_from(text.len()).unwrap_or(i64::MAX);
+        let total = bytes.saturating_add(added);
+        if total > i64::try_from(limits.max_bytes).unwrap_or(i64::MAX) {
+            return Err(AttachmentError::InvalidText(MultilineTextError::TooLong {
+                len: usize::try_from(total).unwrap_or(usize::MAX),
+                max: limits.max_bytes,
+            }));
+        }
+        let (_, kept) = written_by_in(&tx, window_id)?;
+        if kept.saturating_add(added) > i64::try_from(limits.bytes_per_window).unwrap_or(i64::MAX) {
+            return Err(AttachmentError::TooManyBytes);
+        }
+        // `||` yields TEXT even for blobs, and `substr` would then count
+        // characters instead of bytes.
+        tx.execute_fixed(
+            "UPDATE attachment SET body = CAST(body || ?2 AS BLOB), bytes = ?3 \
+             WHERE attachment_id = ?1",
+            params![attachment_id, text.as_bytes(), total],
+        )?;
+        tx.commit()?;
+        Ok(WrittenAttachment {
+            attachment_id: attachment_id.to_owned(),
+            total_bytes: u64::try_from(total).map_err(|_| AttachmentError::Corrupt)?,
         })
     }
 
@@ -531,6 +617,30 @@ impl AttachmentStore {
     /// [`StoreError`] from the underlying query.
     pub fn readable(&self, window_id: &str, attachment_id: &str) -> Result<bool, StoreError> {
         Ok(readable_in(&self.conn, attachment_id, window_id)?)
+    }
+
+    /// Whether `window_id` may read `attachment_id`, sealing it if so, in one
+    /// transaction: for an exchange that is judged now and delivered later, so
+    /// that the text cannot change in between. It stays sealed if the exchange
+    /// then does not happen.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError`] from the underlying transaction.
+    pub fn readable_then_seal(
+        &mut self,
+        window_id: &str,
+        attachment_id: &str,
+    ) -> Result<bool, StoreError> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let readable = readable_in(&tx, attachment_id, window_id)?;
+        if readable {
+            seal_in(&tx, attachment_id)?;
+        }
+        tx.commit()?;
+        Ok(readable)
     }
 
     /// [`grant_reader_in`] in a transaction of its own, for an exchange that

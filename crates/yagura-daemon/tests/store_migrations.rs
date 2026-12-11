@@ -2071,4 +2071,21 @@ fn a_report_stored_with_a_path_at_v30_reads_with_no_attachment_after_migration_0
         serde_json::from_str(&kept).expect("a report kept with a path key must still read");
     assert_eq!(kept.summary, "old summary");
     assert_eq!(kept.attachment_id, None);
+
+    let conn = rusqlite::Connection::open(&db.path).expect("a writing connection must open");
+    conn.execute(
+        "INSERT INTO attachment (attachment_id, writer_window, body, bytes) \
+         VALUES ('a-new', 'w-parent', x'61', 1)",
+        [],
+    )
+    .expect("an attachment needs no sealed value");
+    let sealed: i64 = conn
+        .query_row("SELECT sealed FROM attachment", [], |row| row.get(0))
+        .expect("the attachment reads back");
+    assert_eq!(sealed, 0, "a new attachment takes appends");
+    assert!(
+        conn.execute("UPDATE attachment SET sealed = 2", [])
+            .is_err(),
+        "sealed is 0 or 1"
+    );
 }

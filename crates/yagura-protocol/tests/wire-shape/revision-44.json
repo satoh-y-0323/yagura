@@ -555,6 +555,7 @@
         "type": "string"
       },
       "write_attachment": {
+        "append_to": "string",
         "text": "string",
         "type": "string"
       }

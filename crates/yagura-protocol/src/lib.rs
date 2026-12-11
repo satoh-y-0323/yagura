@@ -315,6 +315,8 @@
 //! is refused with the error code `attachment_not_found`
 //! ([`validate_attachment_id`] gives the shape of an id, and a read returns at
 //! most [`ATTACHMENT_READ_MAX_BYTES`] unless the last character crosses it).
+//! `write_attachment` takes an optional `append_to`, which adds to an
+//! attachment the caller wrote and has not yet pointed anything at.
 //! `send_report` takes `attachment_id` in place of `path`, and a received or a
 //! recorded report carries `attachment_id` in place of `path`. `send_handoff`
 //! takes an optional `attachment_id`, and a plan task carries an optional
@@ -3712,11 +3714,16 @@ pub enum ClientMessage {
         /// How long to wait for a report, in seconds. `0` returns at once.
         timeout_sec: u64,
     },
-    /// Leaves a long text with the daemon; answered with
+    /// Leaves a long text with the daemon, or adds to one; answered with
     /// [`DaemonMessage::AttachmentWritten`]. Only a window may send it.
     WriteAttachment {
         /// The text. Its size limit is a daemon setting.
         text: String,
+        /// The attachment to add `text` to the end of, instead of making a
+        /// new one. Only its writer may, and only until a report or a plan
+        /// task points at it or a handoff names it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        append_to: Option<String>,
     },
     /// Reads part of an attachment; answered with
     /// [`DaemonMessage::AttachmentRead`]. Positions are bytes of the text's
@@ -4509,9 +4516,9 @@ pub enum DaemonMessage {
     },
     /// Response to [`ClientMessage::WriteAttachment`].
     AttachmentWritten {
-        /// The new attachment's id.
+        /// The id of the attachment written to.
         attachment_id: String,
-        /// The size of the stored text in bytes.
+        /// The size of the whole stored text in bytes.
         total_bytes: u64,
     },
     /// Response to [`ClientMessage::ReadAttachment`].

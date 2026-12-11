@@ -94,6 +94,14 @@ fn kept(store: &AttachmentStore, id: &str) -> bool {
     }
 }
 
+/// Asserts that `window`, which wrote `id`, can no longer add to it.
+fn assert_sealed(store: &mut AttachmentStore, window: &str, id: &str) {
+    assert!(matches!(
+        store.append(window, id, "!", &LIMITS),
+        Err(AttachmentError::Sealed)
+    ));
+}
+
 fn grant(source: &str, id: &str) -> ReaderGrant {
     ReaderGrant {
         attachment_id: id.to_owned(),
@@ -108,8 +116,16 @@ fn every_part_starts_and_ends_on_a_character_boundary_and_the_parts_join_into_th
     let path = database("attachment-parts", &["w-writer"]);
     let mut store = store(&path);
     let text = "a\u{e9}\u{65e5}\u{1f600}bc\n\u{e9}\u{65e5}";
-    let id = write(&mut store, "w-writer", text);
+    // Written in two parts, split between multi-byte characters: everything
+    // below reads it by bytes, as one text.
+    let (head, tail) = text.split_at("a\u{e9}\u{65e5}".len());
+    let id = write(&mut store, "w-writer", head);
+    let appended = store
+        .append("w-writer", &id, tail, &LIMITS)
+        .expect("the writer appends");
+    assert_eq!(appended.attachment_id, id);
     let total = text.len() as u64;
+    assert_eq!(appended.total_bytes, total);
     let boundaries: Vec<usize> = (0..=text.len())
         .filter(|at| text.is_char_boundary(*at))
         .collect();
@@ -237,6 +253,30 @@ fn a_text_is_kept_while_one_of_its_readers_has_a_row() {
         GrantOutcome::Granted { new: false }
     );
 
+    assert!(matches!(
+        store.append("w-writer", &shared, "!", &LIMITS),
+        Err(AttachmentError::Sealed)
+    ));
+    assert!(matches!(
+        store.append("w-a", &shared, "!", &LIMITS),
+        Err(AttachmentError::NotAppender)
+    ));
+    assert!(matches!(
+        store.append("w-a", &alone, "!", &LIMITS),
+        Err(AttachmentError::NotFound)
+    ));
+    store
+        .append("w-writer", &alone, "!", &LIMITS)
+        .expect("nothing points at it yet");
+    assert_eq!(
+        store.grant(&grant("w-writer", &alone), "w-writer").unwrap(),
+        GrantOutcome::Granted { new: false }
+    );
+    assert!(matches!(
+        store.append("w-writer", &alone, "!", &LIMITS),
+        Err(AttachmentError::Sealed)
+    ));
+
     // Neither a window without a row nor a source that cannot read grants.
     assert_eq!(
         store.grant(&grant("w-writer", &shared), "w-gone").unwrap(),
@@ -303,7 +343,18 @@ fn one_window_writes_within_its_bounds_and_a_refused_write_keeps_the_earlier_one
         refused(&mut store, "w-writer", &"b".repeat(37)),
         AttachmentError::TooManyBytes
     ));
-    write(&mut store, "w-writer", &"b".repeat(36));
+    let second = write(&mut store, "w-writer", &"b".repeat(30));
+    assert!(matches!(
+        store.append("w-writer", &second, &"b".repeat(7), &LIMITS),
+        Err(AttachmentError::TooManyBytes)
+    ));
+    assert!(matches!(
+        store.append("w-writer", &second, &"b".repeat(35), &LIMITS),
+        Err(AttachmentError::InvalidText(_))
+    ));
+    store
+        .append("w-writer", &second, &"b".repeat(6), &LIMITS)
+        .expect("up to the window's bytes");
     // The bounds are each window's own.
     write(&mut store, "w-other", &"c".repeat(64));
     store.delete("w-writer", &first, &|_| false).unwrap();
@@ -491,6 +542,14 @@ async fn an_instruction_a_plan_points_at_outlives_the_windows_that_could_read_it
         Err(AttachmentError::HeldByPlan)
     ));
 
+    assert_sealed(&mut ledger.attachments, &owner, &old);
+    let early = write(&mut ledger.attachments, &owner, "before any window");
+    ledger
+        .replace(&plan_id, vec![task("t1", Some(&early))])
+        .await;
+    assert_sealed(&mut ledger.attachments, &owner, &early);
+    ledger.replace(&plan_id, vec![task("t1", Some(&old))]).await;
+
     close_row(&ledger.path, &owner);
     assert!(
         kept(&ledger.attachments, &old),
@@ -568,6 +627,7 @@ async fn a_report_a_plan_points_at_is_kept_until_the_report_or_the_plan_goes() {
         .await
         .expect("the reporter reads it");
     assert_eq!(ledger.reported_attachment(&plan_id), Some(first.clone()));
+    assert_sealed(&mut ledger.attachments, &worker, &first);
     close_row(&ledger.path, &worker);
     assert!(kept(&ledger.attachments, &first));
     // The first has no reader left, so the report that replaces it removes it.
@@ -630,6 +690,13 @@ async fn ask(client: &mut Connection, message: ClientMessage) -> DaemonMessage {
     read_response(client).await
 }
 
+fn writing(text: &str, append_to: Option<&str>) -> ClientMessage {
+    ClientMessage::WriteAttachment {
+        text: text.to_owned(),
+        append_to: append_to.map(str::to_owned),
+    }
+}
+
 async fn delete(client: &mut Connection, attachment_id: &str) -> DaemonMessage {
     let attachment_id = attachment_id.to_owned();
     ask(client, ClientMessage::DeleteAttachment { attachment_id }).await
@@ -668,25 +735,46 @@ async fn the_tools_write_within_the_configured_bounds_and_only_the_writer_delete
     register_approver(&mut approver).await;
 
     // Writing and deleting are a window's own.
-    let text = "short".to_owned();
     expect_error(
-        ask(&mut external, ClientMessage::WriteAttachment { text }).await,
+        ask(&mut external, writing("short", None)).await,
         "auth_failed",
     );
-    let text = "x".repeat(33);
     expect_error(
-        ask(&mut writer, ClientMessage::WriteAttachment { text }).await,
+        ask(&mut writer, writing(&"x".repeat(33), None)).await,
         "invalid_argument",
     );
     let id = write_attachment(&mut writer, "handed over").await;
     let planned = write_attachment(&mut writer, "planned").await;
-    let text = "third".to_owned();
     expect_error(
-        ask(&mut writer, ClientMessage::WriteAttachment { text }).await,
+        ask(&mut writer, writing("third", None)).await,
         "resource_exhausted",
     );
+    // Adding to a text takes no further place among the window's texts.
+    match ask(&mut writer, writing(" in", Some(&id))).await {
+        DaemonMessage::AttachmentWritten {
+            attachment_id,
+            total_bytes,
+        } => assert_eq!((attachment_id, total_bytes), (id.clone(), 14)),
+        other => panic!("expected attachment_written, got {other:?}"),
+    }
+    match ask(&mut writer, writing(" 2", Some(&id))).await {
+        DaemonMessage::AttachmentWritten { total_bytes, .. } => assert_eq!(total_bytes, 16),
+        other => panic!("expected attachment_written, got {other:?}"),
+    }
+    expect_error(
+        ask(&mut writer, writing(&"x".repeat(17), Some(&id))).await,
+        "invalid_argument",
+    );
+    expect_error(
+        ask(&mut writer, writing("x", Some("not-an-id"))).await,
+        "invalid_argument",
+    );
+    expect_error(
+        ask(&mut outsider, writing("x", Some(&id))).await,
+        "attachment_not_found",
+    );
     expect_error(read_attachment(&mut external, &id).await, "auth_failed");
-    expect_reads(&mut approver, &id, "handed over").await;
+    expect_reads(&mut approver, &id, "handed over in 2").await;
     expect_error(delete(&mut approver, &id).await, "auth_failed");
     let too_long = ClientMessage::ReadAttachment {
         attachment_id: id.clone(),
@@ -701,7 +789,18 @@ async fn the_tools_write_within_the_configured_bounds_and_only_the_writer_delete
 
     expect_unreadable(&mut reader, &id).await;
     expect_handoff_sent(ask(&mut writer, handoff_of(&reader_id, &id)).await);
-    expect_reads(&mut reader, &id, "handed over").await;
+    expect_reads(&mut reader, &id, "handed over in 2").await;
+    // Handed on, it takes nothing more; a reader that did not write it never
+    // could.
+    expect_error(
+        ask(&mut writer, writing("!", Some(&id))).await,
+        "invalid_state",
+    );
+    expect_error(
+        ask(&mut reader, writing("!", Some(&id))).await,
+        "invalid_state",
+    );
+    expect_reads(&mut reader, &id, "handed over in 2").await;
     expect_error(delete(&mut writer, &id).await, "invalid_state");
     expect_error(delete(&mut reader, &id).await, "invalid_state");
     expect_error(delete(&mut outsider, &id).await, "attachment_not_found");
@@ -729,6 +828,10 @@ async fn the_tools_write_within_the_configured_bounds_and_only_the_writer_delete
         "{created:?}"
     );
     expect_error(delete(&mut writer, &planned).await, "invalid_state");
+    expect_error(
+        ask(&mut writer, writing("!", Some(&planned))).await,
+        "invalid_state",
+    );
 
     close_own_window(&mut reader, &reader_id).await;
     let deleted = delete(&mut writer, &id).await;
@@ -787,6 +890,11 @@ async fn a_handoff_that_waits_for_approval_lets_its_target_read_only_once_approv
             );
             expect_unreadable(&mut target, &id).await;
         }
+        // Sealed from the moment approval was asked, whatever came of it.
+        expect_error(
+            ask(&mut writer, writing("!", Some(&id))).await,
+            "invalid_state",
+        );
         h.registry.terminate_all().await;
     }
 }
@@ -816,9 +924,8 @@ async fn a_window_without_a_row_writes_nothing_and_no_window_starts_without_its_
     let writer_id = h.open(bins::echo_child_command(), None).await;
     let mut writer = h.connect().await;
     identify(&mut writer, &writer_id).await;
-    let text = "handed over".to_owned();
     expect_error(
-        ask(&mut writer, ClientMessage::WriteAttachment { text }).await,
+        ask(&mut writer, writing("handed over", None)).await,
         "invalid_state",
     );
 
@@ -930,6 +1037,7 @@ async fn a_task_window_and_a_handoff_window_read_their_attachment_as_their_first
     log.message(&identify).await;
     let write = owner_asks!(ClientMessage::WriteAttachment {
         text: "read me first".to_owned(),
+        append_to: None,
     });
     let attachment_id = match log.message(&write).await {
         DaemonMessage::AttachmentWritten { attachment_id, .. } => attachment_id,
