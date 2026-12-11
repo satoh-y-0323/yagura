@@ -524,7 +524,12 @@ pub fn undo_schema_migrations_after(conn: &rusqlite::Connection, version: usize)
                 }
                 // Dropping the object takes back what created it. A trigger's
                 // body splits into statements of its own, ending in `END`.
-                ["CREATE", kind @ ("TABLE" | "INDEX" | "TRIGGER"), name, ..] => {
+                [
+                    "CREATE",
+                    kind @ ("TABLE" | "INDEX" | "TRIGGER" | "VIEW"),
+                    name,
+                    ..,
+                ] => {
                     conn.execute(&format!("DROP {kind} {name}"), [])
                         .expect("dropping an object a later schema created must succeed");
                 }

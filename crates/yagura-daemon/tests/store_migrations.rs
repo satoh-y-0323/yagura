@@ -447,16 +447,19 @@ fn fresh_open_store_reaches_the_shipped_schema_version_with_the_same_object_name
             "snapshot_meta".to_string(),
             "snapshot_windows".to_string(),
             "windows".to_string(),
+            "attachment_readers_take_their_attachment".to_string(),
             "windows_take_their_attachments".to_string(),
             "windows_take_their_delivery_marks".to_string(),
             "windows_take_their_parcels".to_string(),
+            "attachment_in_plan".to_string(),
+            "unheld_attachment".to_string(),
         ],
         "migration 007 (the plan module) adds four new tables, migration 014 the chat numbering \
          table, migration 015 the default palettes table, migration 016 the five ticket \
          tables (migration 027 drops them again), migration 017 the window table, migration 018 the two parcel tables with \
          the trigger that removes them with a window's row and migration 019 the delivery \
          marks table with its own such trigger, and migration 031 the two attachment tables, their \
-         indexes and trigger, on top of the six the chat and \
+         indexes, views and triggers, on top of the six the chat and \
          session-store migrations already left in place; nothing after the fourth migration changes any of those first six object \
          names"
     );

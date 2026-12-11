@@ -4,9 +4,9 @@
 //! A reader row is added only inside the transaction that records the exchange
 //! pointing at the text ([`grant_reader_in`]), so the stores that record
 //! exchanges call the free functions here on their own transactions. An
-//! attachment is kept while it has a reader row or a plan task points to it.
-//! The window table's delete trigger and the functions here both apply that
-//! rule.
+//! attachment is kept while it has a reader row or a plan task points to it:
+//! the `unheld_attachment` view states that rule. A trigger applies it when a
+//! reader row goes, [`sweep_unheld_in`] when a plan stops pointing.
 
 use std::path::Path;
 
@@ -23,18 +23,6 @@ const ATTACHMENT_ID_RANDOM_BYTES: usize = 16;
 
 /// A UTF-8 character is at most this many bytes.
 const MAX_CHAR_BYTES: u64 = 4;
-
-/// "Neither a reader row nor a plan task holds the attachment", for a query
-/// whose outer row is `attachment`.
-macro_rules! unheld {
-    () => {
-        "NOT EXISTS (SELECT 1 FROM attachment_reader o \
-                     WHERE o.attachment_id = attachment.attachment_id) \
-         AND NOT EXISTS (SELECT 1 FROM plan_task p \
-                         WHERE p.instruction_attachment_id = attachment.attachment_id \
-                            OR p.report_attachment_id = attachment.attachment_id)"
-    };
-}
 
 /// The operator's bounds on attachments, in bytes and counts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -259,8 +247,8 @@ pub fn grant_reader_in(
     Ok(GrantOutcome::Granted { new: added > 0 })
 }
 
-/// Takes `window_id`'s reader row back, and the attachment with it if nothing
-/// else holds it.
+/// Takes `window_id`'s reader row back. The schema removes the attachment with
+/// it if nothing else holds it.
 ///
 /// # Errors
 ///
@@ -274,7 +262,7 @@ pub fn drop_reader_in(
         "DELETE FROM attachment_reader WHERE attachment_id = ?1 AND window_id = ?2",
         params![attachment_id, window_id],
     )?;
-    sweep_unheld_in(conn, [attachment_id])
+    Ok(())
 }
 
 /// Removes those of `candidates` that neither a reader row nor a plan task
@@ -289,10 +277,8 @@ pub fn sweep_unheld_in<'a>(
 ) -> rusqlite::Result<()> {
     for attachment_id in candidates {
         conn.execute_fixed(
-            concat!(
-                "DELETE FROM attachment WHERE attachment_id = ?1 AND ",
-                unheld!()
-            ),
+            "DELETE FROM attachment WHERE attachment_id = ?1 AND EXISTS \
+             (SELECT 1 FROM unheld_attachment u WHERE u.attachment_id = ?1)",
             params![attachment_id],
         )?;
     }
@@ -571,10 +557,8 @@ impl AttachmentStore {
             return Err(AttachmentError::NotFound);
         }
         let (writer, held_by_plan): (String, bool) = tx.query_row_fixed(
-            "SELECT writer_window, EXISTS (SELECT 1 FROM plan_task p \
-             WHERE p.instruction_attachment_id = attachment.attachment_id \
-             OR p.report_attachment_id = attachment.attachment_id) \
-             FROM attachment WHERE attachment_id = ?1",
+            "SELECT writer_window, EXISTS (SELECT 1 FROM attachment_in_plan p \
+             WHERE p.attachment_id = ?1) FROM attachment WHERE attachment_id = ?1",
             params![attachment_id],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )?;
@@ -598,12 +582,9 @@ impl AttachmentStore {
                 }
             }
         }
+        // No plan points at it, so the text goes with its reader rows.
         tx.execute_fixed(
             "DELETE FROM attachment_reader WHERE attachment_id = ?1",
-            params![attachment_id],
-        )?;
-        tx.execute_fixed(
-            "DELETE FROM attachment WHERE attachment_id = ?1",
             params![attachment_id],
         )?;
         tx.commit()?;

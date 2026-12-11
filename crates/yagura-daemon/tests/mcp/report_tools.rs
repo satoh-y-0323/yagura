@@ -284,6 +284,10 @@ async fn send_report_refuses_a_missing_summary_or_a_path_before_any_round_trip()
             "empty summary",
             json!({ "outcome": "succeeded", "summary": "" }),
         ),
+        (
+            "a path",
+            json!({ "outcome": "succeeded", "summary": "Parser done.", "path": "result.md" }),
+        ),
     ] {
         let transport = MockTransport::never_called();
         let result = send_report(&transport, send_args(args)).await;

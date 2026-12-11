@@ -651,7 +651,30 @@ async fn a_report_a_plan_points_at_is_kept_until_the_report_or_the_plan_goes() {
         .report(&plan_id, "t1", &next, Some(&fourth))
         .await
         .expect("the reporter reads it");
+    // The delivery of a report is what lets the owner read it.
+    ledger
+        .attachments
+        .grant(&grant(&next, &fourth), &owner)
+        .expect("grant");
+    // With its writer and the plan's owner both gone, only the plan holds it.
     close_row(&ledger.path, &next);
+    close_row(&ledger.path, &owner);
+    assert!(kept(&ledger.attachments, &fourth));
+    let successor = ledger.window().await;
+    ledger.nominate(&plan_id, &successor).await;
+    assert_eq!(
+        ledger
+            .attachments
+            .read_slice(Reader::Window(&successor), &fourth, None, None, &LIMITS)
+            .expect("the new owner reads the report")
+            .text,
+        "fourth r"
+    );
+    // Back to the plan alone holding it.
+    ledger
+        .attachments
+        .drop_reader(&fourth, &successor)
+        .expect("drop_reader");
     assert!(kept(&ledger.attachments, &fourth));
     let permit = ledger.change(&plan_id, ChangeKind::DeletePlan).await;
     ledger.plans.delete_plan(permit).expect("delete_plan");
