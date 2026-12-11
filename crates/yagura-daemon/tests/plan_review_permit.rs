@@ -79,6 +79,7 @@ fn one_task_plan() -> ValidatedPlan {
             depends_on: Vec::new(),
             writes: vec!["a.txt".to_string()],
             instruction: None,
+            instruction_attachment_id: None,
         }],
         ticket_ref: None,
     };

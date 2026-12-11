@@ -522,9 +522,16 @@ pub fn undo_schema_migrations_after(conn: &rusqlite::Connection, version: usize)
                     conn.execute(&creation, [])
                         .expect("creating a table a later schema dropped must succeed");
                 }
-                ["UPDATE" | "DELETE", ..] => {}
+                // Dropping the object takes back what created it. A trigger's
+                // body splits into statements of its own, ending in `END`.
+                ["CREATE", kind @ ("TABLE" | "INDEX" | "TRIGGER"), name, ..] => {
+                    conn.execute(&format!("DROP {kind} {name}"), [])
+                        .expect("dropping an object a later schema created must succeed");
+                }
+                ["UPDATE" | "DELETE", ..] | ["END"] => {}
                 _ => panic!(
-                    "only a column or a table a later migration adds or drops can be undone: \
+                    "only what a later migration creates, or a column or table it adds or drops, \
+                     can be undone: \
                      {statement}"
                 ),
             }

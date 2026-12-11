@@ -2873,7 +2873,7 @@ impl WindowRegistry {
                 // Named for each id tried: a name is never used for two starts.
                 let scopes = self.holder_host.scope_names(&window_id);
                 if let Reservation::Reserved(row) =
-                    OpeningRow::reserve(table.as_ref(), &window_id, values, scopes).await
+                    OpeningRow::reserve(table.as_ref(), &window_id, values, scopes, &[]).await
                 {
                     return Ok((window_id, row));
                 }

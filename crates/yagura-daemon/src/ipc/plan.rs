@@ -257,6 +257,9 @@ pub(super) async fn handle_create_plan(
         Ok(Err(CreateOutcome::Create(PlanStoreError::ResourceExhausted(_)))) => {
             outbound.reply(&resource_exhausted_msg());
         }
+        Ok(Err(CreateOutcome::Create(PlanStoreError::AttachmentNotFound))) => {
+            outbound.reply(&attachment_not_found_msg());
+        }
         Ok(Err(CreateOutcome::Create(PlanStoreError::Store(store_err)))) => {
             tracing::warn!(error = %store_err, "plan create failed");
             outbound.reply(&internal_msg());
@@ -279,6 +282,7 @@ pub(super) async fn handle_create_plan(
 enum UpdateOutcome {
     Permit(PermitError),
     Write(StoreError),
+    AttachmentNotFound,
     /// Unreachable in practice, the same way [`CreateOutcome::Vanished`] is.
     Vanished,
 }
@@ -368,7 +372,13 @@ pub(super) async fn handle_update_plan(
                 bound_windows(store, permit.plan_id()).map_err(UpdateOutcome::Write)?;
             store
                 .replace_tasks(&permit, &validated)
-                .map_err(UpdateOutcome::Write)?;
+                .map_err(|error| match error {
+                    PlanStoreError::Store(error) => UpdateOutcome::Write(error),
+                    // A replace is never refused on a resource limit.
+                    PlanStoreError::AttachmentNotFound | PlanStoreError::ResourceExhausted(_) => {
+                        UpdateOutcome::AttachmentNotFound
+                    }
+                })?;
             // Still under the plan's lock: a task left out of the plan
             // unbinds its window.
             let dropped: Vec<String> = bound_before
@@ -405,6 +415,9 @@ pub(super) async fn handle_update_plan(
         Ok(Err(UpdateOutcome::Write(store_err))) => {
             tracing::warn!(error = %store_err, "plan update failed");
             outbound.reply(&internal_msg());
+        }
+        Ok(Err(UpdateOutcome::AttachmentNotFound)) => {
+            outbound.reply(&attachment_not_found_msg());
         }
         Ok(Err(UpdateOutcome::Vanished)) => {
             tracing::warn!("plan update succeeded but the row could not be read back");
@@ -742,6 +755,9 @@ async fn reply_with_changed_plan(
         Ok(Err(UpdateOutcome::Write(store_err))) => {
             tracing::warn!(error = %store_err, "plan change failed");
             outbound.reply(&internal_msg());
+        }
+        Ok(Err(UpdateOutcome::AttachmentNotFound)) => {
+            outbound.reply(&attachment_not_found_msg());
         }
         Ok(Err(UpdateOutcome::Vanished)) => {
             tracing::warn!("plan change succeeded but the row could not be read back");
@@ -1665,6 +1681,7 @@ fn to_task_spec(spec: PlanTaskSpec) -> plan::TaskSpec {
         depends_on: spec.depends_on,
         writes: spec.writes,
         instruction: spec.instruction,
+        instruction_attachment_id: spec.instruction_attachment_id,
     }
 }
 
@@ -1677,7 +1694,7 @@ fn wire_task_report(report: PlanTaskReport) -> yagura_protocol::TaskReport {
     yagura_protocol::TaskReport {
         outcome: report.outcome,
         summary: report.summary,
-        attachment_id: None,
+        attachment_id: report.attachment_id,
         reported_at: u64::try_from(report.reported_at).unwrap_or(0),
     }
 }
@@ -1746,6 +1763,7 @@ fn task_spec_from_record(record: &PlanTaskRecord) -> plan::TaskSpec {
         depends_on: record.depends_on.clone(),
         writes: record.writes.clone(),
         instruction: record.instruction.clone(),
+        instruction_attachment_id: record.instruction_attachment_id.clone(),
     }
 }
 
@@ -1782,6 +1800,7 @@ fn build_plan_info_from_detail(
                 window_id,
                 report,
                 instruction,
+                instruction_attachment_id,
                 instruction_notice,
                 review_mark,
                 ..
@@ -1808,7 +1827,7 @@ fn build_plan_info_from_detail(
                 window_id,
                 report: report.map(wire_task_report),
                 instruction,
-                instruction_attachment_id: None,
+                instruction_attachment_id,
                 instruction_notice: instruction_notice.map(wire_instruction_notice),
                 review_mark,
             }
@@ -1914,6 +1933,13 @@ pub(super) fn auth_failed_msg() -> DaemonMessage {
     error_msg(
         "auth_failed",
         "this connection is not authorized for the plan ledger",
+    )
+}
+
+pub(super) fn attachment_not_found_msg() -> DaemonMessage {
+    error_msg(
+        "attachment_not_found",
+        "the attachment does not exist or this window cannot read it",
     )
 }
 

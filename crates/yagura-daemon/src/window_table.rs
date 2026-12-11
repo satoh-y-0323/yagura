@@ -27,6 +27,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::oneshot;
 use yagura_protocol::holder::HolderScopes;
 
+use crate::attachment_store::{GrantOutcome, ReaderGrant, grant_reader_in};
 use crate::profile::{CredentialsMode, HookTimeouts};
 use crate::pty::lock_recover;
 use crate::sql::FixedSql;
@@ -389,6 +390,8 @@ enum Command {
         window_id: String,
         values: WindowValues,
         child_scope: Option<String>,
+        /// What the window being opened is let read, added with its row.
+        grants: Vec<ReaderGrant>,
         reply: oneshot::Sender<Reserved>,
     },
     Live {
@@ -416,6 +419,9 @@ enum Reserved {
     Taken,
     /// The row could not be written; the window opens without one.
     Unwritten,
+    /// An attachment the window was to be let read is gone, or its source
+    /// cannot read it; nothing was written.
+    AttachmentNotFound,
 }
 
 /// The writer of one database's window table.
@@ -457,7 +463,7 @@ impl WindowTable {
     /// holder runs without one, or whose row's values do not read back; a row
     /// already there keeps its state and takes `values`.
     pub(crate) async fn restore_row(&self, window_id: &str, values: &WindowValues) -> WindowRow {
-        match OpeningRow::reserve(Some(self), window_id, values, None).await {
+        match OpeningRow::reserve(Some(self), window_id, values, None, &[]).await {
             Reservation::Reserved(row) => {
                 let opened: Result<((), WindowRow), std::convert::Infallible> =
                     row.open(async { Ok(()) }).await;
@@ -466,7 +472,8 @@ impl WindowTable {
                     Err(never) => match never {},
                 }
             }
-            Reservation::Taken => {
+            // The two attachment refusals need grants, and none is passed.
+            Reservation::Taken | Reservation::AttachmentNotFound | Reservation::Unwritable => {
                 let row = WindowRow::taken_back(Some(self.clone()), window_id);
                 row.update(|| values.clone());
                 row
@@ -682,16 +689,22 @@ fn write_rows(conn: &Connection, received: &mpsc::Receiver<Command>) {
                 window_id,
                 values,
                 child_scope,
+                grants,
                 reply,
             } => {
-                let reserved = match insert_opening(conn, &window_id, &values, child_scope) {
-                    Ok(0) => Reserved::Taken,
-                    Ok(_) => Reserved::Written,
-                    Err(error) => {
-                        warn(error);
-                        Reserved::Unwritten
-                    }
+                let write = || reserve_row(conn, &window_id, &values, child_scope, &grants);
+                #[cfg(feature = "fault-injection")]
+                let written = if faults.row_reserve_fails() {
+                    Err(crate::fault_point::simulated_write_failure())
+                } else {
+                    write()
                 };
+                #[cfg(not(feature = "fault-injection"))]
+                let written = write();
+                let reserved = written.unwrap_or_else(|error| {
+                    warn(error);
+                    Reserved::Unwritten
+                });
                 let _ = reply.send(reserved);
             }
             Command::Live { window_id } => {
@@ -742,6 +755,31 @@ fn write_rows(conn: &Connection, received: &mpsc::Receiver<Command>) {
             Command::ArmWriter(armed) => faults = armed,
         }
     }
+}
+
+/// Writes a window's `opening` row and the reader rows of `grants` in one
+/// transaction.
+fn reserve_row(
+    conn: &Connection,
+    window_id: &str,
+    values: &WindowValues,
+    child_scope: Option<String>,
+    grants: &[ReaderGrant],
+) -> rusqlite::Result<Reserved> {
+    let tx = conn.unchecked_transaction()?;
+    if insert_opening(&tx, window_id, values, child_scope)? == 0 {
+        return Ok(Reserved::Taken);
+    }
+    for grant in grants {
+        // The row was just written, so only the attachment can be missing.
+        if grant_reader_in(&tx, &grant.attachment_id, &grant.source, window_id)?
+            == GrantOutcome::NotReadable
+        {
+            return Ok(Reserved::AttachmentNotFound);
+        }
+    }
+    tx.commit()?;
+    Ok(Reserved::Written)
 }
 
 fn insert_opening(
@@ -1018,18 +1056,25 @@ pub(crate) enum Reservation {
     Reserved(OpeningRow),
     /// The table already has a row with the id.
     Taken,
+    /// An attachment the window was to be let read is not readable.
+    AttachmentNotFound,
+    /// The row of a window that was to be let read attachments could not be
+    /// written.
+    Unwritable,
 }
 
 impl OpeningRow {
     /// Writes `window_id`'s row as `opening` with `values` and the child's
     /// scope name of `scopes`, and returns once it is written. With no
     /// `table`, or when the row cannot be written, the window opens without a
-    /// row, and without scopes.
+    /// row, and without scopes. With `grants` it does not: the window could
+    /// never read what it is handed.
     pub(crate) async fn reserve(
         table: Option<&WindowTable>,
         window_id: &str,
         values: &WindowValues,
         scopes: Option<HolderScopes>,
+        grants: &[ReaderGrant],
     ) -> Reservation {
         let row = |table: Option<WindowTable>, scopes: Option<HolderScopes>| {
             Reservation::Reserved(Self {
@@ -1042,23 +1087,32 @@ impl OpeningRow {
                 scopes,
             })
         };
+        let unwritten = || {
+            if grants.is_empty() {
+                row(None, None)
+            } else {
+                Reservation::Unwritable
+            }
+        };
         let Some(table) = table else {
-            return row(None, None);
+            return unwritten();
         };
         let (reply, written) = oneshot::channel();
         let sent = table.send(Command::Reserve {
             window_id: window_id.to_owned(),
             values: values.clone(),
             child_scope: scopes.as_ref().map(|scopes| scopes.child.clone()),
+            grants: grants.to_vec(),
             reply,
         });
         if !sent {
-            return row(None, None);
+            return unwritten();
         }
         match written.await {
             Ok(Reserved::Written) => row(Some(table.clone()), scopes),
             Ok(Reserved::Taken) => Reservation::Taken,
-            Ok(Reserved::Unwritten) | Err(_) => row(None, None),
+            Ok(Reserved::AttachmentNotFound) => Reservation::AttachmentNotFound,
+            Ok(Reserved::Unwritten) | Err(_) => unwritten(),
         }
     }
 

@@ -22,6 +22,7 @@ use std::path::Path;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use thiserror::Error;
 
+use crate::attachment_store::{ReaderSource, grant_reader_in, readable_in, sweep_unheld_in};
 use crate::plan::{Assignment, ValidatedPlan, ValidatedTask};
 use crate::plan_permit::{ChangePermit, CreatePermit, NominatePermit, NoticePermit, ReportPermit};
 use crate::sql::FixedSql;
@@ -62,6 +63,10 @@ pub enum PlanStoreError {
     /// bounds in [`ResourceLimitKind`]. No row was written.
     #[error("plan creation was refused: the resource limit is already reached")]
     ResourceExhausted(ResourceLimitKind),
+    /// A task points at an attachment the plan's owner cannot read, or one
+    /// there is none of. No row was written.
+    #[error("the attachment does not exist or this window cannot read it")]
+    AttachmentNotFound,
 }
 
 /// A resolved profile/model/effort triple as stored, mirroring
@@ -104,8 +109,8 @@ pub struct PlanTaskReport {
     pub outcome: yagura_protocol::ReportOutcome,
     /// The reporting window's account of what happened.
     pub summary: String,
-    /// Where a longer result was written, if the reporter named a file.
-    pub path: Option<String>,
+    /// The attachment holding a longer result, if the reporter named one.
+    pub attachment_id: Option<String>,
     /// When the report was recorded, in the same epoch-seconds unit
     /// `plan.created_at` / `plan.updated_at` use.
     pub reported_at: i64,
@@ -139,14 +144,14 @@ fn report_outcome_from_column(value: &str) -> Option<yagura_protocol::ReportOutc
 fn report_from_columns(
     outcome: Option<String>,
     summary: Option<String>,
-    path: Option<String>,
+    attachment_id: Option<String>,
     reported_at: Option<i64>,
 ) -> Option<PlanTaskReport> {
     let outcome = report_outcome_from_column(outcome.as_deref()?)?;
     Some(PlanTaskReport {
         outcome,
         summary: summary.unwrap_or_default(),
-        path,
+        attachment_id,
         reported_at: reported_at.unwrap_or(0),
     })
 }
@@ -295,6 +300,8 @@ pub struct PlanTaskRecord {
     pub report: Option<PlanTaskReport>,
     /// The task's instruction text, if any.
     pub instruction: Option<String>,
+    /// The attachment holding a longer instruction, if any.
+    pub instruction_attachment_id: Option<String>,
     /// Where delivering `instruction` to the bound window stands, if the
     /// task has been bound while carrying one.
     pub instruction_notice: Option<PlanTaskInstructionNotice>,
@@ -348,7 +355,7 @@ pub struct PlanSummary {
 const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";
 
 /// Encodes `bytes` as lowercase hex, one nibble at a time.
-fn to_lowercase_hex(bytes: &[u8]) -> String {
+pub(crate) fn to_lowercase_hex(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len() * 2);
     for byte in bytes {
         out.push(char::from(HEX_DIGITS[usize::from(byte >> 4)]));
@@ -389,7 +396,7 @@ static PLAN_ID_FALLBACK_COUNTER: std::sync::atomic::AtomicU64 =
 /// report and instruction notice) [`PlanStore::replace_tasks`] carries across
 /// the delete-and-reinsert it otherwise shares with [`PlanStore::create_plan`]:
 /// `(user_profile, user_model, user_effort, window_id, report_outcome,
-/// report_summary, report_path, reported_at, instruction_notice_state,
+/// report_summary, report_attachment_id, reported_at, instruction_notice_state,
 /// instruction_notice_at)`, kept in their raw stored form so
 /// [`insert_tasks`] can bind them straight back into the same `INSERT`.
 #[allow(clippy::type_complexity)]
@@ -433,7 +440,64 @@ type TaskRow = (
     Option<String>,
     Option<i64>,
     Option<String>,
+    Option<String>,
 );
+
+/// Whether a window opened for a task with these is handed a notice to read
+/// them.
+fn needs_notice(instruction: Option<&str>, instruction_attachment_id: Option<&str>) -> bool {
+    instruction.is_some() || instruction_attachment_id.is_some()
+}
+
+impl PlanTaskRecord {
+    /// Whether a window opened for this task is handed a notice to read its
+    /// instruction.
+    #[must_use]
+    pub fn needs_notice(&self) -> bool {
+        needs_notice(
+            self.instruction.as_deref(),
+            self.instruction_attachment_id.as_deref(),
+        )
+    }
+
+    /// The attachments this task points at.
+    fn attachment_ids(&self) -> impl Iterator<Item = &str> {
+        self.instruction_attachment_id.as_deref().into_iter().chain(
+            self.report
+                .as_ref()
+                .and_then(|report| report.attachment_id.as_deref()),
+        )
+    }
+}
+
+/// Every attachment `plan_id`'s tasks point at.
+fn plan_attachment_ids(conn: &Connection, plan_id: &str) -> Result<Vec<String>, StoreError> {
+    let mut stmt = conn.prepare_fixed(
+        "SELECT instruction_attachment_id FROM plan_task WHERE plan_id = ?1 \
+         AND instruction_attachment_id IS NOT NULL \
+         UNION SELECT report_attachment_id FROM plan_task WHERE plan_id = ?1 \
+         AND report_attachment_id IS NOT NULL",
+    )?;
+    let rows = stmt.query_map(params![plan_id], |row| row.get::<_, String>(0))?;
+    rows.collect::<rusqlite::Result<_>>()
+        .map_err(StoreError::from)
+}
+
+/// The attachment `task_id`'s recorded report points at, if any.
+fn report_attachment_id_in(
+    conn: &Connection,
+    plan_id: &str,
+    task_id: &str,
+) -> Result<Option<String>, StoreError> {
+    Ok(conn
+        .query_row_fixed(
+            "SELECT report_attachment_id FROM plan_task WHERE plan_id = ?1 AND task_id = ?2",
+            params![plan_id, task_id],
+            |row| row.get::<_, Option<String>>(0),
+        )
+        .optional()?
+        .flatten())
+}
 
 /// Whether `new` differs from `old` in anything the operator reviews: the
 /// title, the role, the parent's assignment, the dependencies, the write
@@ -446,6 +510,7 @@ fn task_differs(old: &PlanTaskRecord, new: &ValidatedTask) -> bool {
         || old.depends_on != new.depends_on
         || old.writes != new.writes
         || old.instruction != new.instruction
+        || old.instruction_attachment_id != new.instruction_attachment_id
 }
 
 /// The mark `new` carries after a replace of an approved plan whose previous
@@ -491,12 +556,15 @@ fn insert_tasks(
             window_id,
             report_outcome,
             report_summary,
-            report_path,
+            report_attachment_id,
             reported_at,
             notice_state,
             notice_at,
         ) = survivors.get(&task.task_id).cloned().unwrap_or_default();
-        let (notice_state, notice_at) = if task.instruction.is_some() {
+        let (notice_state, notice_at) = if needs_notice(
+            task.instruction.as_deref(),
+            task.instruction_attachment_id.as_deref(),
+        ) {
             (notice_state, notice_at)
         } else {
             (None, None)
@@ -506,10 +574,11 @@ fn insert_tasks(
             "INSERT INTO plan_task \
              (plan_id, task_id, seq, title, role, parent_profile, parent_model, \
               parent_effort, user_profile, user_model, user_effort, window_id, \
-              report_outcome, report_summary, report_path, reported_at, instruction, \
-              instruction_notice_state, instruction_notice_at, review_mark) \
+              report_outcome, report_summary, report_attachment_id, reported_at, instruction, \
+              instruction_notice_state, instruction_notice_at, review_mark, \
+              instruction_attachment_id) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, \
-              ?18, ?19, ?20)",
+              ?18, ?19, ?20, ?21)",
             params![
                 plan_id,
                 task.task_id,
@@ -525,12 +594,13 @@ fn insert_tasks(
                 window_id,
                 report_outcome,
                 report_summary,
-                report_path,
+                report_attachment_id,
                 reported_at,
                 task.instruction,
                 notice_state,
                 notice_at,
-                review_mark
+                review_mark,
+                task.instruction_attachment_id
             ],
         )?;
         for dependency in &task.depends_on {
@@ -587,8 +657,9 @@ fn read_plan(conn: &Connection, plan_id: &str) -> Result<Option<PlanDetail>, Sto
     let mut stmt = conn.prepare_fixed(
         "SELECT task_id, seq, title, role, parent_profile, parent_model, parent_effort, \
          user_profile, user_model, user_effort, window_id, \
-         report_outcome, report_summary, report_path, reported_at, instruction, \
-         instruction_notice_state, instruction_notice_at, review_mark \
+         report_outcome, report_summary, report_attachment_id, reported_at, instruction, \
+         instruction_notice_state, instruction_notice_at, review_mark, \
+         instruction_attachment_id \
          FROM plan_task WHERE plan_id = ?1 ORDER BY seq ASC",
     )?;
     let task_rows: Vec<TaskRow> = stmt
@@ -613,6 +684,7 @@ fn read_plan(conn: &Connection, plan_id: &str) -> Result<Option<PlanDetail>, Sto
                 row.get(16)?,
                 row.get(17)?,
                 row.get(18)?,
+                row.get(19)?,
             ))
         })?
         .collect::<rusqlite::Result<_>>()?;
@@ -632,12 +704,13 @@ fn read_plan(conn: &Connection, plan_id: &str) -> Result<Option<PlanDetail>, Sto
         window_id,
         report_outcome,
         report_summary,
-        report_path,
+        report_attachment_id,
         reported_at,
         instruction,
         notice_state,
         notice_at,
         review_mark,
+        instruction_attachment_id,
     ) in task_rows
     {
         let depends_on = read_task_deps(conn, plan_id, &task_id)?;
@@ -652,8 +725,14 @@ fn read_plan(conn: &Connection, plan_id: &str) -> Result<Option<PlanDetail>, Sto
             parent: assignment_from_columns(parent_profile, parent_model, parent_effort),
             user: assignment_from_columns(user_profile, user_model, user_effort),
             window_id,
-            report: report_from_columns(report_outcome, report_summary, report_path, reported_at),
+            report: report_from_columns(
+                report_outcome,
+                report_summary,
+                report_attachment_id,
+                reported_at,
+            ),
             instruction,
+            instruction_attachment_id,
             instruction_notice: instruction_notice_from_columns(notice_state, notice_at),
             review_mark: review_mark_from_column(review_mark.as_deref()),
         });
@@ -825,6 +904,16 @@ impl PlanStore {
             ));
         }
 
+        for attachment_id in plan
+            .tasks
+            .iter()
+            .filter_map(|task| task.instruction_attachment_id.as_deref())
+        {
+            if !readable_in(&tx, attachment_id, permit.owner_window()).map_err(StoreError::from)? {
+                return Err(PlanStoreError::AttachmentNotFound);
+            }
+        }
+
         let plan_id = generate_plan_id();
         let now = store::current_epoch_secs();
         tx.execute_fixed(
@@ -860,19 +949,24 @@ impl PlanStore {
     ///
     /// # Errors
     ///
-    /// Any [`StoreError`] from the underlying transaction.
+    /// [`PlanStoreError::AttachmentNotFound`] when a task newly points at an
+    /// attachment the plan's owner cannot read, and
+    /// [`PlanStoreError::Store`] for any underlying storage failure. Nothing
+    /// is written then.
     pub fn replace_tasks(
         &mut self,
         permit: &ChangePermit,
         plan: &ValidatedPlan,
-    ) -> Result<(), StoreError> {
+    ) -> Result<(), PlanStoreError> {
         let plan_id = permit.plan_id();
         let tx = self
             .conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(StoreError::from)?;
 
+        let previous = read_plan(&tx, plan_id)?;
         let mut marks: HashMap<String, ReviewMark> = HashMap::new();
-        if let Some(previous) = read_plan(&tx, plan_id)?
+        if let Some(previous) = &previous
             && previous.review == Some(PlanReview::Approved)
         {
             for task in &plan.tasks {
@@ -886,29 +980,69 @@ impl PlanStore {
             }
         }
 
+        // An id kept from the stored task is not judged again: one whose
+        // attachment is gone must not stop every other change to the plan.
+        let owner = previous
+            .as_ref()
+            .and_then(|plan| plan.owner_window.as_deref());
+        for task in &plan.tasks {
+            let Some(attachment_id) = task.instruction_attachment_id.as_deref() else {
+                continue;
+            };
+            let old = previous
+                .as_ref()
+                .and_then(|plan| plan.tasks.iter().find(|old| old.task_id == task.task_id));
+            if old
+                .is_some_and(|old| old.instruction_attachment_id.as_deref() == Some(attachment_id))
+            {
+                continue;
+            }
+            let Some(owner) = owner else {
+                return Err(PlanStoreError::AttachmentNotFound);
+            };
+            if !readable_in(&tx, attachment_id, owner).map_err(StoreError::from)? {
+                return Err(PlanStoreError::AttachmentNotFound);
+            }
+            // The task's open window reads the new text from now on; a window
+            // that has no row is gone and is granted nothing.
+            if let Some(window_id) = old.and_then(|old| old.window_id.as_deref()) {
+                grant_reader_in(
+                    &tx,
+                    attachment_id,
+                    &ReaderSource::Window(owner.to_owned()),
+                    window_id,
+                )
+                .map_err(StoreError::from)?;
+            }
+        }
+
         let mut survivors: HashMap<String, SurvivorState> = HashMap::new();
         {
-            let mut stmt = tx.prepare_fixed(
-                "SELECT task_id, user_profile, user_model, user_effort, window_id, \
-                 report_outcome, report_summary, report_path, reported_at, \
-                 instruction_notice_state, instruction_notice_at \
-                 FROM plan_task WHERE plan_id = ?1",
-            )?;
-            let rows = stmt.query_map(params![plan_id], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, Option<String>>(1)?,
-                    row.get::<_, Option<String>>(2)?,
-                    row.get::<_, Option<String>>(3)?,
-                    row.get::<_, Option<String>>(4)?,
-                    row.get::<_, Option<String>>(5)?,
-                    row.get::<_, Option<String>>(6)?,
-                    row.get::<_, Option<String>>(7)?,
-                    row.get::<_, Option<i64>>(8)?,
-                    row.get::<_, Option<String>>(9)?,
-                    row.get::<_, Option<i64>>(10)?,
-                ))
-            })?;
+            let mut stmt = tx
+                .prepare_fixed(
+                    "SELECT task_id, user_profile, user_model, user_effort, window_id, \
+                     report_outcome, report_summary, report_attachment_id, reported_at, \
+                     instruction_notice_state, instruction_notice_at \
+                     FROM plan_task WHERE plan_id = ?1",
+                )
+                .map_err(StoreError::from)?;
+            let rows = stmt
+                .query_map(params![plan_id], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, Option<String>>(1)?,
+                        row.get::<_, Option<String>>(2)?,
+                        row.get::<_, Option<String>>(3)?,
+                        row.get::<_, Option<String>>(4)?,
+                        row.get::<_, Option<String>>(5)?,
+                        row.get::<_, Option<String>>(6)?,
+                        row.get::<_, Option<String>>(7)?,
+                        row.get::<_, Option<i64>>(8)?,
+                        row.get::<_, Option<String>>(9)?,
+                        row.get::<_, Option<i64>>(10)?,
+                    ))
+                })
+                .map_err(StoreError::from)?;
             for row in rows {
                 let (
                     task_id,
@@ -918,11 +1052,11 @@ impl PlanStore {
                     window_id,
                     report_outcome,
                     report_summary,
-                    report_path,
+                    report_attachment_id,
                     reported_at,
                     notice_state,
                     notice_at,
-                ) = row?;
+                ) = row.map_err(StoreError::from)?;
                 survivors.insert(
                     task_id,
                     (
@@ -932,7 +1066,7 @@ impl PlanStore {
                         window_id,
                         report_outcome,
                         report_summary,
-                        report_path,
+                        report_attachment_id,
                         reported_at,
                         notice_state,
                         notice_at,
@@ -944,12 +1078,15 @@ impl PlanStore {
         tx.execute_fixed(
             "DELETE FROM plan_task_write WHERE plan_id = ?1",
             params![plan_id],
-        )?;
+        )
+        .map_err(StoreError::from)?;
         tx.execute_fixed(
             "DELETE FROM plan_task_dep WHERE plan_id = ?1",
             params![plan_id],
-        )?;
-        tx.execute_fixed("DELETE FROM plan_task WHERE plan_id = ?1", params![plan_id])?;
+        )
+        .map_err(StoreError::from)?;
+        tx.execute_fixed("DELETE FROM plan_task WHERE plan_id = ?1", params![plan_id])
+            .map_err(StoreError::from)?;
 
         insert_tasks(&tx, plan_id, &plan.tasks, &survivors, &marks)?;
 
@@ -957,9 +1094,20 @@ impl PlanStore {
             "UPDATE plan SET title = ?2, updated_at = ?3, version = version + 1 \
              WHERE plan_id = ?1",
             params![plan_id, plan.title, store::current_epoch_secs()],
-        )?;
+        )
+        .map_err(StoreError::from)?;
+        if let Some(previous) = &previous {
+            sweep_unheld_in(
+                &tx,
+                previous
+                    .tasks
+                    .iter()
+                    .flat_map(PlanTaskRecord::attachment_ids),
+            )
+            .map_err(StoreError::from)?;
+        }
 
-        tx.commit()?;
+        tx.commit().map_err(StoreError::from)?;
         Ok(())
     }
 
@@ -1096,6 +1244,7 @@ impl PlanStore {
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let held = plan_attachment_ids(&tx, plan_id)?;
         tx.execute_fixed(
             "DELETE FROM plan_task_write WHERE plan_id = ?1",
             params![plan_id],
@@ -1106,6 +1255,7 @@ impl PlanStore {
         )?;
         tx.execute_fixed("DELETE FROM plan_task WHERE plan_id = ?1", params![plan_id])?;
         tx.execute_fixed("DELETE FROM plan WHERE plan_id = ?1", params![plan_id])?;
+        sweep_unheld_in(&tx, held.iter().map(String::as_str))?;
         tx.commit()?;
         Ok(())
     }
@@ -1160,10 +1310,12 @@ impl PlanStore {
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let dropped = report_attachment_id_in(&tx, plan_id, task_id)?;
         tx.execute_fixed(
             "UPDATE plan_task SET window_id = ?3, report_outcome = NULL, \
-             report_summary = NULL, report_path = NULL, reported_at = NULL, \
-             instruction_notice_state = CASE WHEN instruction IS NULL THEN NULL ELSE ?4 END, \
+             report_summary = NULL, report_attachment_id = NULL, reported_at = NULL, \
+             instruction_notice_state = CASE WHEN instruction IS NULL \
+             AND instruction_attachment_id IS NULL THEN NULL ELSE ?4 END, \
              instruction_notice_at = NULL \
              WHERE plan_id = ?1 AND task_id = ?2",
             params![
@@ -1179,6 +1331,7 @@ impl PlanStore {
             "UPDATE plan SET updated_at = ?2 WHERE plan_id = ?1",
             params![plan_id, store::current_epoch_secs()],
         )?;
+        sweep_unheld_in(&tx, dropped.as_deref())?;
         tx.commit()?;
         Ok(())
     }
@@ -1191,15 +1344,17 @@ impl PlanStore {
     ///
     /// # Errors
     ///
-    /// Any [`StoreError`] from the underlying transaction.
+    /// [`PlanStoreError::AttachmentNotFound`] when the window bound to the
+    /// task cannot read `attachment_id`, and [`PlanStoreError::Store`] for any
+    /// underlying storage failure. Nothing is written then.
     pub fn write_task_report(
         &mut self,
         permit: &ReportPermit,
         outcome: yagura_protocol::ReportOutcome,
         summary: &str,
-        path: Option<&str>,
-    ) -> Result<(), StoreError> {
-        self.write_task_report_kept(permit, outcome, summary, path, None, || {})
+        attachment_id: Option<&str>,
+    ) -> Result<(), PlanStoreError> {
+        self.write_task_report_kept(permit, outcome, summary, attachment_id, None, || {})
             .map(|_| ())
     }
 
@@ -1212,37 +1367,84 @@ impl PlanStore {
     ///
     /// # Errors
     ///
-    /// Any [`StoreError`] from the underlying transaction. Nothing is written
-    /// then.
+    /// Same as [`Self::write_task_report`].
     pub(crate) fn write_task_report_kept(
         &mut self,
         permit: &ReportPermit,
         outcome: yagura_protocol::ReportOutcome,
         summary: &str,
-        path: Option<&str>,
+        attachment_id: Option<&str>,
         parent_row: Option<ParentReportRow<'_>>,
         between: impl FnOnce(),
-    ) -> Result<usize, StoreError> {
+    ) -> Result<usize, PlanStoreError> {
         let plan_id = permit.plan_id();
         let task_id = permit.task_id();
         let outcome_column = report_outcome_to_column(outcome);
         let reported_at = store::current_epoch_secs();
         let tx = self
             .conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(StoreError::from)?;
+        // A permit is issued for the window bound to the task, and the plan's
+        // lock it holds keeps that binding until this returns.
+        let reporter: Option<String> = match attachment_id {
+            Some(attachment_id) => {
+                let bound: Option<String> = tx
+                    .query_row_fixed(
+                        "SELECT window_id FROM plan_task WHERE plan_id = ?1 AND task_id = ?2",
+                        params![plan_id, task_id],
+                        |row| row.get(0),
+                    )
+                    .optional()
+                    .map_err(StoreError::from)?
+                    .flatten();
+                match bound {
+                    Some(window_id)
+                        if readable_in(&tx, attachment_id, &window_id)
+                            .map_err(StoreError::from)? =>
+                    {
+                        Some(window_id)
+                    }
+                    _ => return Err(PlanStoreError::AttachmentNotFound),
+                }
+            }
+            None => None,
+        };
+        let replaced = report_attachment_id_in(&tx, plan_id, task_id)?;
         tx.execute_fixed(
             "UPDATE plan_task SET report_outcome = ?3, report_summary = ?4, \
-             report_path = ?5, reported_at = ?6 WHERE plan_id = ?1 AND task_id = ?2",
-            params![plan_id, task_id, outcome_column, summary, path, reported_at],
-        )?;
+             report_attachment_id = ?5, reported_at = ?6 WHERE plan_id = ?1 AND task_id = ?2",
+            params![
+                plan_id,
+                task_id,
+                outcome_column,
+                summary,
+                attachment_id,
+                reported_at
+            ],
+        )
+        .map_err(StoreError::from)?;
         between();
         let rows = match parent_row {
             Some(row) => {
-                crate::parcel_store::keep_report_row(&tx, row.window_id, row.seq, row.report_json)?
+                // A parent without a row is granted nothing and takes no row:
+                // the ledger alone holds the report.
+                if let (Some(attachment_id), Some(reporter)) = (attachment_id, reporter) {
+                    grant_reader_in(
+                        &tx,
+                        attachment_id,
+                        &ReaderSource::Window(reporter),
+                        row.window_id,
+                    )
+                    .map_err(StoreError::from)?;
+                }
+                crate::parcel_store::keep_report_row(&tx, row.window_id, row.seq, row.report_json)
+                    .map_err(StoreError::from)?
             }
             None => 0,
         };
-        tx.commit()?;
+        sweep_unheld_in(&tx, replaced.as_deref()).map_err(StoreError::from)?;
+        tx.commit().map_err(StoreError::from)?;
         Ok(rows)
     }
 
@@ -1297,6 +1499,11 @@ impl PlanStore {
             "UPDATE plan SET owner_window = ?2, updated_at = ?3 WHERE plan_id = ?1",
             params![plan_id, new_owner, store::current_epoch_secs()],
         )?;
+        // The new owner reads what the plan points at. An attachment that is
+        // gone is skipped.
+        for attachment_id in plan_attachment_ids(&tx, &plan_id)? {
+            grant_reader_in(&tx, &attachment_id, &ReaderSource::Ledger, &new_owner)?;
+        }
         tx.commit()?;
         Ok(())
     }

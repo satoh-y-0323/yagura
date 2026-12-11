@@ -702,6 +702,8 @@ pub(crate) enum SaveOutcome {
     NoRow,
     /// The write failed.
     Failed,
+    /// The attachment it points at is not readable: nothing was written.
+    AttachmentNotFound,
 }
 
 impl SaveOutcome {
@@ -710,6 +712,7 @@ impl SaveOutcome {
             Written::Rows(0) => Self::NoRow,
             Written::Rows(_) => Self::Saved,
             Written::Failed => Self::Failed,
+            Written::AttachmentNotFound => Self::AttachmentNotFound,
         }
     }
 }

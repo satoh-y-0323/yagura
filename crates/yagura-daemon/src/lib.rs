@@ -1,4 +1,5 @@
 pub mod approval;
+pub mod attachment_store;
 pub mod chat_store;
 pub mod child_env;
 pub mod cli;

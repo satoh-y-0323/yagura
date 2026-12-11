@@ -100,6 +100,7 @@ fn two_task_plan() -> ValidatedPlan {
                 depends_on: Vec::new(),
                 writes: vec!["a.txt".to_string()],
                 instruction: None,
+                instruction_attachment_id: None,
             },
             TaskSpec {
                 task_id: "t2".to_string(),
@@ -111,6 +112,7 @@ fn two_task_plan() -> ValidatedPlan {
                 depends_on: Vec::new(),
                 writes: vec!["b.txt".to_string()],
                 instruction: None,
+                instruction_attachment_id: None,
             },
         ],
         ticket_ref: None,
@@ -133,6 +135,7 @@ fn one_task_plan(task_id: &str) -> ValidatedPlan {
             depends_on: Vec::new(),
             writes: vec!["a.txt".to_string()],
             instruction: None,
+            instruction_attachment_id: None,
         }],
         ticket_ref: None,
     };
@@ -216,12 +219,7 @@ async fn writing_a_report_updates_only_the_reported_tasks_report_columns() {
     )
     .expect("the window bound to t1 must be authorized to report against it");
     store
-        .write_task_report(
-            &report_permit,
-            ReportOutcome::Succeeded,
-            "done",
-            Some("out.txt"),
-        )
+        .write_task_report(&report_permit, ReportOutcome::Succeeded, "done", None)
         .expect("write_task_report must succeed for a validly issued permit");
 
     let detail = store
@@ -245,7 +243,7 @@ async fn writing_a_report_updates_only_the_reported_tasks_report_columns() {
         .expect("t1 must carry the report just written");
     assert_eq!(report.outcome, ReportOutcome::Succeeded);
     assert_eq!(report.summary, "done");
-    assert_eq!(report.path.as_deref(), Some("out.txt"));
+    assert_eq!(report.attachment_id, None);
     assert!(
         report.reported_at > 0,
         "reported_at must be stamped with a positive epoch-seconds value, got {}",
@@ -310,7 +308,7 @@ async fn a_second_report_against_the_same_task_overwrites_the_first() {
             &second_permit,
             ReportOutcome::Succeeded,
             "retried and succeeded",
-            Some("result.txt"),
+            None,
         )
         .expect("the second write_task_report must succeed");
 
@@ -326,7 +324,6 @@ async fn a_second_report_against_the_same_task_overwrites_the_first() {
         .expect("t1 must carry a report after two writes");
     assert_eq!(report.outcome, ReportOutcome::Succeeded);
     assert_eq!(report.summary, "retried and succeeded");
-    assert_eq!(report.path.as_deref(), Some("result.txt"));
 }
 
 // --- Rebinding a task's window (set_task_window) clears that task's report; an
@@ -492,6 +489,7 @@ async fn replacing_tasks_carries_over_a_survivors_report_and_drops_the_rest() {
                 depends_on: Vec::new(),
                 writes: vec!["a.txt".to_string()],
                 instruction: None,
+                instruction_attachment_id: None,
             },
             TaskSpec {
                 task_id: "t3".to_string(),
@@ -503,6 +501,7 @@ async fn replacing_tasks_carries_over_a_survivors_report_and_drops_the_rest() {
                 depends_on: Vec::new(),
                 writes: vec!["c.txt".to_string()],
                 instruction: None,
+                instruction_attachment_id: None,
             },
         ],
         ticket_ref: None,

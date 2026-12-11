@@ -1,0 +1,585 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+// The window rows are removed with SQL of the test's own.
+#![allow(clippy::disallowed_methods)]
+
+//! Contracts of the attachment store: reading in parts at character
+//! boundaries, how long a text is kept, who may delete it and the bounds one
+//! window writes under. The window rows that bound a text's life are written
+//! and removed directly, as the window table does when windows open and close.
+
+use crate::common;
+use crate::common::bins::{self, echo_child_path};
+use crate::common::store_fixtures::{create_schema, insert_window_table_row};
+
+use std::path::PathBuf;
+
+use yagura_daemon::attachment_store::{
+    AttachmentError, AttachmentLimits, AttachmentStore, GrantOutcome, Reader, ReaderGrant,
+    ReaderSource,
+};
+use yagura_daemon::control::RequestOrigin;
+use yagura_daemon::plan::{PlanSpec, TaskSpec, ValidatedPlan, validate_plan};
+use yagura_daemon::plan_permit::{self, ChangeKind, ChangePermit, LockTable};
+use yagura_daemon::plan_store::{PlanStore, PlanStoreError};
+use yagura_daemon::window::{OpenWindowRequest, WindowRegistry};
+use yagura_protocol::ReportOutcome;
+
+const LIMITS: AttachmentLimits = AttachmentLimits {
+    max_bytes: 64,
+    per_window: 3,
+    bytes_per_window: 100,
+    read_max_bytes: 16,
+    read_default_bytes: 8,
+};
+
+/// A migrated database with a row for each of `windows`.
+fn database(tag: &str, windows: &[&str]) -> PathBuf {
+    let path = common::unique_temp_dir(tag).join("yagura.db");
+    create_schema(&path);
+    for window in windows {
+        open_row(&path, window);
+    }
+    path
+}
+
+fn open_row(path: &std::path::Path, window: &str) {
+    let conn = rusqlite::Connection::open(path).expect("a seeding connection must open");
+    insert_window_table_row(
+        &conn,
+        window,
+        window,
+        "live",
+        rusqlite::types::Value::Text("[\"cmd.exe\"]".to_owned()),
+        rusqlite::types::Value::Null,
+    );
+}
+
+fn close_row(path: &std::path::Path, window: &str) {
+    let conn = rusqlite::Connection::open(path).expect("a closing connection must open");
+    conn.execute("DELETE FROM windows WHERE window_id = ?1", [window])
+        .expect("removing a window's row must succeed");
+}
+
+fn store(path: &std::path::Path) -> AttachmentStore {
+    AttachmentStore::open(path).expect("AttachmentStore::open must succeed")
+}
+
+fn write(store: &mut AttachmentStore, window: &str, text: &str) -> String {
+    store
+        .write(window, text, &LIMITS)
+        .expect("a text within the bounds must be written")
+        .attachment_id
+}
+
+/// Whether the attachment is there at all, as the approver sees it.
+fn kept(store: &AttachmentStore, id: &str) -> bool {
+    match store.read_slice(Reader::Approver, id, None, None, &LIMITS) {
+        Ok(_) => true,
+        Err(AttachmentError::NotFound) => false,
+        Err(error) => panic!("unexpected read refusal: {error}"),
+    }
+}
+
+fn grant(source: &str, id: &str) -> ReaderGrant {
+    ReaderGrant {
+        attachment_id: id.to_owned(),
+        source: ReaderSource::Window(source.to_owned()),
+    }
+}
+
+// --- reading in parts ------------------------------------------------------
+
+#[test]
+fn every_part_starts_and_ends_on_a_character_boundary_and_the_parts_join_into_the_text() {
+    let path = database("attachment-parts", &["w-writer"]);
+    let mut store = store(&path);
+    let text = "a\u{e9}\u{65e5}\u{1f600}bc\n\u{e9}\u{65e5}";
+    let id = write(&mut store, "w-writer", text);
+    let total = text.len() as u64;
+    let boundaries: Vec<usize> = (0..=text.len())
+        .filter(|at| text.is_char_boundary(*at))
+        .collect();
+    let read = |offset: u64, length: u64| {
+        store.read_slice(
+            Reader::Window("w-writer"),
+            &id,
+            Some(offset),
+            Some(length),
+            &LIMITS,
+        )
+    };
+
+    for offset in 0..=text.len() {
+        if !text.is_char_boundary(offset) {
+            let before = boundaries.iter().rev().find(|at| **at < offset).unwrap();
+            let refusal = read(offset as u64, 4).expect_err("an offset inside a character");
+            assert!(
+                matches!(refusal, AttachmentError::InvalidRead(_))
+                    && refusal
+                        .to_string()
+                        .ends_with(&format!("the boundary before it is {before}")),
+                "offset {offset}: {refusal}"
+            );
+            continue;
+        }
+        for length in 1..=8u64 {
+            let part = read(offset as u64, length).expect("a read at a boundary");
+            let end = offset + part.text.len();
+            assert_eq!(
+                part.text,
+                text[offset..end],
+                "offset {offset} length {length}"
+            );
+            assert_eq!(part.total_bytes, total);
+            assert_eq!(part.next_offset, (end < text.len()).then_some(end as u64));
+            if offset < text.len() {
+                let width = text[offset..].chars().next().unwrap().len_utf8();
+                assert!(
+                    !part.text.is_empty() && part.text.len() as u64 <= length.max(width as u64),
+                    "offset {offset} length {length} gave {:?}",
+                    part.text
+                );
+            } else {
+                assert_eq!(part.text, "");
+            }
+        }
+    }
+
+    let mut joined = String::new();
+    let mut next = Some(0);
+    while let Some(offset) = next {
+        let part = read(offset, 5).expect("following next_offset");
+        joined.push_str(&part.text);
+        next = part.next_offset;
+    }
+    assert_eq!(joined, text);
+
+    // The default length, and what no read can take.
+    let first = store
+        .read_slice(Reader::Approver, &id, None, None, &LIMITS)
+        .expect("a read with neither argument");
+    assert_eq!(first.offset, 0);
+    assert!(first.text.len() <= LIMITS.read_default_bytes);
+    for (offset, length) in [(total + 1, 1), (u64::MAX, 1), (0, 0), (0, 17)] {
+        assert!(
+            matches!(read(offset, length), Err(AttachmentError::InvalidRead(_))),
+            "offset {offset} length {length}"
+        );
+    }
+}
+
+#[test]
+fn only_a_window_with_a_reader_row_and_the_approver_read_and_nothing_else_is_told_apart() {
+    let path = database("attachment-readers", &["w-writer", "w-other"]);
+    let mut store = store(&path);
+    let id = write(&mut store, "w-writer", "secret");
+    let unknown = "a-00000000000000000000000000000000";
+
+    // Arguments no read can take are not judged for a window that cannot read.
+    let strangers = [
+        store.read_slice(Reader::Window("w-other"), &id, Some(999), Some(0), &LIMITS),
+        store.read_slice(Reader::Window("w-writer"), unknown, None, None, &LIMITS),
+        store.read_slice(Reader::Approver, unknown, None, None, &LIMITS),
+    ];
+    let messages: Vec<String> = strangers
+        .into_iter()
+        .map(|result| {
+            let refusal = result.expect_err("nothing to read");
+            assert!(matches!(refusal, AttachmentError::NotFound), "{refusal}");
+            refusal.to_string()
+        })
+        .collect();
+    assert!(messages.windows(2).all(|pair| pair[0] == pair[1]));
+    assert!(!messages[0].contains(&id));
+
+    for reader in [Reader::Window("w-writer"), Reader::Approver] {
+        assert_eq!(
+            store
+                .read_slice(reader, &id, None, None, &LIMITS)
+                .expect("a reader")
+                .text,
+            "secret"
+        );
+    }
+}
+
+// --- lifetime --------------------------------------------------------------
+
+#[test]
+fn a_text_is_kept_while_one_of_its_readers_has_a_row() {
+    let path = database("attachment-life", &["w-writer", "w-a", "w-b"]);
+    let mut store = store(&path);
+
+    let alone = write(&mut store, "w-writer", "alone");
+    let shared = write(&mut store, "w-writer", "shared");
+    for window in ["w-a", "w-b"] {
+        assert_eq!(
+            store.grant(&grant("w-writer", &shared), window).unwrap(),
+            GrantOutcome::Granted { new: true }
+        );
+    }
+    assert_eq!(
+        store.grant(&grant("w-a", &shared), "w-b").unwrap(),
+        GrantOutcome::Granted { new: false }
+    );
+
+    // Neither a window without a row nor a source that cannot read grants.
+    assert_eq!(
+        store.grant(&grant("w-writer", &shared), "w-gone").unwrap(),
+        GrantOutcome::NoWindowRow
+    );
+    assert_eq!(
+        store.grant(&grant("w-a", &alone), "w-b").unwrap(),
+        GrantOutcome::NotReadable
+    );
+    assert!(!store.readable("w-b", &alone).unwrap());
+
+    close_row(&path, "w-writer");
+    assert!(!kept(&store, &alone), "no window is left to read it");
+    assert!(store.readable("w-a", &shared).unwrap());
+
+    // Taking a grant back keeps the same rule as closing a window.
+    store.drop_reader(&shared, "w-a").unwrap();
+    assert!(kept(&store, &shared), "w-b still reads it");
+    store.drop_reader(&shared, "w-b").unwrap();
+    assert!(!kept(&store, &shared));
+
+    let ledger = ReaderGrant {
+        attachment_id: shared,
+        source: ReaderSource::Ledger,
+    };
+    assert_eq!(
+        store.grant(&ledger, "w-a").unwrap(),
+        GrantOutcome::NotReadable
+    );
+
+    let last = write(&mut store, "w-a", "closed with its last reader");
+    store.grant(&grant("w-a", &last), "w-b").unwrap();
+    close_row(&path, "w-b");
+    assert!(kept(&store, &last));
+    close_row(&path, "w-a");
+    assert!(!kept(&store, &last));
+}
+
+// --- bounds and deletion ---------------------------------------------------
+
+#[test]
+fn one_window_writes_within_its_bounds_and_a_refused_write_keeps_the_earlier_ones() {
+    let path = database("attachment-bounds", &["w-writer", "w-other"]);
+    let mut store = store(&path);
+    let refused = |store: &mut AttachmentStore, window: &str, text: &str| {
+        store
+            .write(window, text, &LIMITS)
+            .expect_err("a refused write")
+    };
+
+    for text in [String::new(), "x".repeat(65), "bell\u{7}".to_owned()] {
+        assert!(matches!(
+            refused(&mut store, "w-writer", &text),
+            AttachmentError::InvalidText(_)
+        ));
+    }
+    assert!(matches!(
+        refused(&mut store, "w-gone", "x"),
+        AttachmentError::NoWindowRow
+    ));
+
+    let first = write(&mut store, "w-writer", &"a".repeat(64));
+    assert!(matches!(
+        refused(&mut store, "w-writer", &"b".repeat(37)),
+        AttachmentError::TooManyBytes
+    ));
+    write(&mut store, "w-writer", &"b".repeat(36));
+    // The bounds are each window's own.
+    write(&mut store, "w-other", &"c".repeat(64));
+    store.delete("w-writer", &first, &|_| false).unwrap();
+    write(&mut store, "w-writer", "c");
+    write(&mut store, "w-writer", "d");
+    assert!(matches!(
+        refused(&mut store, "w-writer", "e"),
+        AttachmentError::TooManyAttachments
+    ));
+}
+
+#[test]
+fn only_the_writer_deletes_and_only_while_no_other_live_window_can_read() {
+    let path = database("attachment-delete", &["w-writer", "w-reader", "w-other"]);
+    let mut store = store(&path);
+    let id = write(&mut store, "w-writer", "text");
+    store.grant(&grant("w-writer", &id), "w-reader").unwrap();
+
+    assert!(matches!(
+        store.delete("w-other", &id, &|_| false),
+        Err(AttachmentError::NotFound)
+    ));
+    assert!(matches!(
+        store.delete("w-reader", &id, &|_| false),
+        Err(AttachmentError::NotWriter)
+    ));
+    assert!(matches!(
+        store.delete("w-writer", &id, &|window| window == "w-reader"),
+        Err(AttachmentError::StillRead)
+    ));
+    assert!(kept(&store, &id));
+    store
+        .delete("w-writer", &id, &|window| window == "w-writer")
+        .expect("no other live window reads it");
+    assert!(!kept(&store, &id));
+}
+
+// --- what a plan points at -------------------------------------------------
+
+fn task(task_id: &str, attachment: Option<&str>) -> TaskSpec {
+    TaskSpec {
+        task_id: task_id.to_owned(),
+        title: task_id.to_owned(),
+        role: None,
+        profile: None,
+        model: None,
+        effort: None,
+        depends_on: Vec::new(),
+        writes: Vec::new(),
+        instruction: None,
+        instruction_attachment_id: attachment.map(str::to_owned),
+    }
+}
+
+fn plan_of(tasks: Vec<TaskSpec>) -> ValidatedPlan {
+    let spec = PlanSpec {
+        title: "plan".to_owned(),
+        tasks,
+        ticket_ref: None,
+    };
+    validate_plan(&spec, |_| true).expect("a valid plan")
+}
+
+/// A plan owned by an alive window, with the stores over its database.
+struct Ledger {
+    path: PathBuf,
+    registry: WindowRegistry,
+    locks: LockTable,
+    plans: PlanStore,
+    attachments: AttachmentStore,
+    owner: String,
+}
+
+impl Ledger {
+    async fn new(tag: &str) -> Self {
+        let path = database(tag, &[]);
+        let registry = WindowRegistry::new(bins::default_config_with_holder());
+        let mut ledger = Self {
+            plans: PlanStore::open(&path).expect("PlanStore::open must succeed"),
+            attachments: store(&path),
+            path,
+            registry,
+            locks: LockTable::new(),
+            owner: String::new(),
+        };
+        ledger.owner = ledger.window().await;
+        ledger
+    }
+
+    /// An alive window with a row.
+    async fn window(&self) -> String {
+        let child = echo_child_path();
+        let request = OpenWindowRequest {
+            command: vec![child.to_str().expect("a UTF-8 path").to_owned()],
+            cwd: None,
+            name: None,
+            vendor: None,
+            detection: None,
+            on_name_taken: Default::default(),
+        };
+        let window = self.registry.open(request).await.expect("open").window_id;
+        open_row(&self.path, &window);
+        window
+    }
+
+    fn create(&mut self, plan: &ValidatedPlan) -> Result<String, PlanStoreError> {
+        let permit =
+            plan_permit::issue_create(&RequestOrigin::Window(self.owner.clone()), &self.registry)
+                .expect("an alive window creates plans");
+        self.plans.create_plan(&permit, plan, None)
+    }
+
+    async fn change(&self, plan_id: &str, kind: ChangeKind) -> ChangePermit {
+        let guard = self.locks.lock(plan_id).await;
+        let origin = RequestOrigin::Window(self.owner.clone());
+        plan_permit::issue_change(&origin, kind, guard, &self.plans, &self.registry)
+            .expect("the owner changes its plan")
+    }
+
+    async fn bind(&mut self, plan_id: &str, task_id: &str, window: &str) {
+        let permit = self.change(plan_id, ChangeKind::OpenTaskWindow).await;
+        self.plans
+            .set_task_window(&permit, task_id, window)
+            .expect("bind");
+    }
+
+    async fn replace(&mut self, plan_id: &str, tasks: Vec<TaskSpec>) {
+        let permit = self.change(plan_id, ChangeKind::UpdatePlan).await;
+        self.plans
+            .replace_tasks(&permit, &plan_of(tasks))
+            .expect("replace_tasks");
+    }
+
+    async fn report(
+        &mut self,
+        plan_id: &str,
+        task_id: &str,
+        window: &str,
+        attachment: Option<&str>,
+    ) -> Result<(), PlanStoreError> {
+        let guard = self.locks.lock(plan_id).await;
+        let origin = RequestOrigin::Window(window.to_owned());
+        let permit = plan_permit::issue_report(&origin, task_id, guard, &self.plans)
+            .expect("the bound window reports");
+        self.plans
+            .write_task_report(&permit, ReportOutcome::Succeeded, "done", attachment)
+    }
+
+    async fn nominate(&mut self, plan_id: &str, window: &str) {
+        let guard = self.locks.lock(plan_id).await;
+        let permit =
+            plan_permit::issue_nominate(&RequestOrigin::Approver, guard, window, &self.registry)
+                .expect("the approver nominates an alive window");
+        self.plans.set_owner(permit).expect("set_owner");
+        self.owner = window.to_owned();
+    }
+
+    fn reported_attachment(&self, plan_id: &str) -> Option<String> {
+        let plan = self.plans.get_plan(plan_id).expect("get_plan");
+        plan.expect("the plan").tasks[0]
+            .report
+            .clone()
+            .and_then(|report| report.attachment_id)
+    }
+}
+
+#[tokio::test]
+async fn an_instruction_a_plan_points_at_outlives_the_windows_that_could_read_it() {
+    let mut ledger = Ledger::new("attachment-plan-instruction").await;
+    let owner = ledger.owner.clone();
+    let old = write(&mut ledger.attachments, &owner, "old instruction");
+    let foreign_writer = ledger.window().await;
+    let foreign = write(&mut ledger.attachments, &foreign_writer, "not the owner's");
+
+    assert!(matches!(
+        ledger.create(&plan_of(vec![task("t1", Some(&foreign))])),
+        Err(PlanStoreError::AttachmentNotFound)
+    ));
+    assert!(ledger.plans.list_plans().unwrap().is_empty());
+    let plan_id = ledger
+        .create(&plan_of(vec![task("t1", Some(&old))]))
+        .expect("create_plan");
+    assert!(matches!(
+        ledger.attachments.delete(&owner, &old, &|_| false),
+        Err(AttachmentError::HeldByPlan)
+    ));
+
+    close_row(&ledger.path, &owner);
+    assert!(
+        kept(&ledger.attachments, &old),
+        "the plan still points at it"
+    );
+
+    let successor = ledger.window().await;
+    ledger.nominate(&plan_id, &successor).await;
+    assert!(ledger.attachments.readable(&successor, &old).unwrap());
+
+    // The task's window is granted from the ledger alone.
+    let worker = ledger.window().await;
+    ledger.bind(&plan_id, "t1", &worker).await;
+    let bound = ledger.plans.get_plan(&plan_id).unwrap().unwrap();
+    assert!(
+        bound.tasks[0].instruction_notice.is_some(),
+        "a task with only an attached instruction is handed a notice"
+    );
+    let from_ledger = ReaderGrant {
+        attachment_id: old.clone(),
+        source: ReaderSource::Ledger,
+    };
+    assert_eq!(
+        ledger.attachments.grant(&from_ledger, &worker).unwrap(),
+        GrantOutcome::Granted { new: true }
+    );
+
+    // A newly pointed text is read by the task's open window; the old one stays
+    // while a window reads it.
+    let new = write(&mut ledger.attachments, &successor, "new instruction");
+    ledger.replace(&plan_id, vec![task("t1", Some(&new))]).await;
+    assert!(ledger.attachments.readable(&worker, &new).unwrap());
+    assert!(kept(&ledger.attachments, &old));
+    close_row(&ledger.path, &worker);
+    close_row(&ledger.path, &successor);
+    assert!(!kept(&ledger.attachments, &old));
+    assert!(kept(&ledger.attachments, &new), "the plan points at it");
+
+    // A pointer the owner can no longer read does not stop other changes, and
+    // the text goes with the last pointer to it.
+    let third = ledger.window().await;
+    ledger.nominate(&plan_id, &third).await;
+    close_row(&ledger.path, &third);
+    ledger
+        .replace(&plan_id, vec![task("t1", Some(&new)), task("t2", None)])
+        .await;
+    assert!(kept(&ledger.attachments, &new));
+    ledger.replace(&plan_id, vec![task("t1", None)]).await;
+    assert!(!kept(&ledger.attachments, &new));
+}
+
+#[tokio::test]
+async fn a_report_a_plan_points_at_is_kept_until_the_report_or_the_plan_goes() {
+    let mut ledger = Ledger::new("attachment-plan-report").await;
+    let owner = ledger.owner.clone();
+    let plan_id = ledger
+        .create(&plan_of(vec![task("t1", None)]))
+        .expect("create_plan");
+    let worker = ledger.window().await;
+    ledger.bind(&plan_id, "t1", &worker).await;
+
+    let unreadable = write(&mut ledger.attachments, &owner, "the owner's own");
+    assert!(matches!(
+        ledger
+            .report(&plan_id, "t1", &worker, Some(&unreadable))
+            .await,
+        Err(PlanStoreError::AttachmentNotFound)
+    ));
+    assert_eq!(ledger.reported_attachment(&plan_id), None);
+
+    // Each pointer that is dropped takes a text nobody else holds with it.
+    let first = write(&mut ledger.attachments, &worker, "first result");
+    ledger
+        .report(&plan_id, "t1", &worker, Some(&first))
+        .await
+        .expect("the reporter reads it");
+    assert_eq!(ledger.reported_attachment(&plan_id), Some(first.clone()));
+    close_row(&ledger.path, &worker);
+    assert!(kept(&ledger.attachments, &first));
+    // The first has no reader left, so the report that replaces it removes it.
+    open_row(&ledger.path, &worker);
+    let third = write(&mut ledger.attachments, &worker, "third result");
+    ledger
+        .report(&plan_id, "t1", &worker, Some(&third))
+        .await
+        .expect("the reporter reads it");
+    assert!(!kept(&ledger.attachments, &first));
+
+    // Binding the task again drops the report and what only it held.
+    close_row(&ledger.path, &worker);
+    let next = ledger.window().await;
+    ledger.bind(&plan_id, "t1", &next).await;
+    assert!(!kept(&ledger.attachments, &third));
+
+    // Deleting the plan drops the last pointer.
+    let fourth = write(&mut ledger.attachments, &next, "fourth result");
+    ledger
+        .report(&plan_id, "t1", &next, Some(&fourth))
+        .await
+        .expect("the reporter reads it");
+    close_row(&ledger.path, &next);
+    assert!(kept(&ledger.attachments, &fourth));
+    let permit = ledger.change(&plan_id, ChangeKind::DeletePlan).await;
+    ledger.plans.delete_plan(permit).expect("delete_plan");
+    assert!(!kept(&ledger.attachments, &fourth));
+}

@@ -427,7 +427,11 @@ fn fresh_open_store_reaches_the_shipped_schema_version_with_the_same_object_name
     assert_eq!(
         names,
         vec![
+            "attachment_by_writer".to_string(),
+            "attachment_reader_by_window".to_string(),
             "chat_room_workspace".to_string(),
+            "attachment".to_string(),
+            "attachment_reader".to_string(),
             "chat_delivery".to_string(),
             "chat_message".to_string(),
             "chat_room".to_string(),
@@ -443,6 +447,7 @@ fn fresh_open_store_reaches_the_shipped_schema_version_with_the_same_object_name
             "snapshot_meta".to_string(),
             "snapshot_windows".to_string(),
             "windows".to_string(),
+            "windows_take_their_attachments".to_string(),
             "windows_take_their_delivery_marks".to_string(),
             "windows_take_their_parcels".to_string(),
         ],
@@ -450,7 +455,8 @@ fn fresh_open_store_reaches_the_shipped_schema_version_with_the_same_object_name
          table, migration 015 the default palettes table, migration 016 the five ticket \
          tables (migration 027 drops them again), migration 017 the window table, migration 018 the two parcel tables with \
          the trigger that removes them with a window's row and migration 019 the delivery \
-         marks table with its own such trigger on top of the six the chat and \
+         marks table with its own such trigger, and migration 031 the two attachment tables, their \
+         indexes and trigger, on top of the six the chat and \
          session-store migrations already left in place; nothing after the fourth migration changes any of those first six object \
          names"
     );
@@ -804,8 +810,8 @@ fn a_task_row_written_at_v8_reads_a_null_instruction_after_migration_009() {
     let conn = store::open_readonly(&db.path).expect("open_readonly must succeed");
     let row: LegacyTaskRow = conn
         .query_row(
-            "SELECT instruction, title, window_id, report_outcome, report_summary, report_path, \
-             reported_at FROM plan_task WHERE plan_id = 'p-legacy' AND task_id = 't1'",
+            "SELECT instruction, title, window_id, report_outcome, report_summary, \
+             report_attachment_id, reported_at FROM plan_task WHERE plan_id = 'p-legacy' AND task_id = 't1'",
             [],
             |r| {
                 Ok((
@@ -828,7 +834,7 @@ fn a_task_row_written_at_v8_reads_a_null_instruction_after_migration_009() {
             Some("w-old".to_string()),
             Some("failed".to_string()),
             Some("old summary".to_string()),
-            Some("C:/out/r.txt".to_string()),
+            None,
             Some(2000),
         ),
         "migration 009 must leave a v8 row's values intact and its instruction NULL"
@@ -1094,9 +1100,8 @@ fn report_outcome_check_rejects_a_value_outside_the_allowed_set() {
 
     let refused = conn.execute(
         "INSERT INTO plan_task \
-         (plan_id, task_id, seq, title, report_outcome, report_summary, report_path, \
-          reported_at) \
-         VALUES ('p-check', 't1', 0, 'do the thing', 'done', NULL, NULL, 1000)",
+         (plan_id, task_id, seq, title, report_outcome, report_summary, reported_at) \
+         VALUES ('p-check', 't1', 0, 'do the thing', 'done', NULL, 1000)",
         [],
     );
     let Err(rusqlite::Error::SqliteFailure(ffi_error, _)) = refused else {
@@ -2004,4 +2009,66 @@ fn migration_014_seeds_chat_seq_with_each_rooms_highest_seq() {
         vec![("main".to_string(), 3), ("r-a".to_string(), 7)],
         "each room's counter starts at its highest stored seq"
     );
+}
+
+/// Migration 031 drops a task's stored report path, which the daemon never
+/// opened, and a report kept in a parent's inbox with a `path` key still reads.
+#[test]
+fn a_report_stored_with_a_path_at_v30_reads_with_no_attachment_after_migration_031() {
+    let db = temp_store_db("store-report-path-v30");
+    let report_json = "{\"from_window_id\":\"w-old\",\"from_name\":\"old\",\
+         \"outcome\":\"failed\",\"summary\":\"old summary\",\"path\":\"C:/out/r.txt\",\
+         \"task\":null,\"at_ms\":2000}";
+    {
+        let mut conn = rusqlite::Connection::open(&db.path).expect("a seed connection must open");
+        store::apply_migrations(&mut conn, &store::MIGRATIONS[..30])
+            .expect("the first thirty migrations must apply");
+        conn.execute_batch(
+            "INSERT INTO plan (plan_id, title, cwd, owner_window, created_at, updated_at) \
+             VALUES ('p-legacy', 'legacy', 'C:/work', NULL, 1000, 1000); \
+             INSERT INTO plan_task (plan_id, task_id, seq, title, report_outcome, \
+             report_summary, report_path, reported_at) \
+             VALUES ('p-legacy', 't1', 0, 'old task', 'failed', 'old summary', \
+             'C:/out/r.txt', 2000); \
+             INSERT INTO windows (window_id, name, cwd, command_json, credentials, state) \
+             VALUES ('w-parent', 'parent', 'C:/work', '[\"cmd.exe\"]', 'env', 'lost');",
+        )
+        .expect("seeding v30 rows must succeed");
+        conn.execute(
+            "INSERT INTO report_parcels (window_id, seq, report_json) VALUES ('w-parent', 0, ?1)",
+            [report_json],
+        )
+        .expect("seeding a kept report must succeed");
+    }
+
+    let ledger = yagura_daemon::plan_store::PlanStore::open(&db.path)
+        .expect("opening a v30 store must migrate it");
+    let plan = ledger
+        .get_plan("p-legacy")
+        .expect("get_plan must not error")
+        .expect("the plan survives the migration");
+    let report = plan.tasks[0]
+        .report
+        .as_ref()
+        .expect("the task keeps its report");
+    assert_eq!(report.summary, "old summary");
+    assert_eq!(report.attachment_id, None);
+    assert_eq!(plan.tasks[0].instruction_attachment_id, None);
+
+    let conn = store::open_readonly(&db.path).expect("open_readonly must succeed");
+    assert!(
+        !column_names(&conn, "plan_task").contains(&"report_path".to_string()),
+        "migration 031 must drop the report path"
+    );
+    let kept: String = conn
+        .query_row(
+            "SELECT report_json FROM report_parcels WHERE window_id = 'w-parent'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("the kept report stays");
+    let kept: yagura_protocol::ReceivedReport =
+        serde_json::from_str(&kept).expect("a report kept with a path key must still read");
+    assert_eq!(kept.summary, "old summary");
+    assert_eq!(kept.attachment_id, None);
 }

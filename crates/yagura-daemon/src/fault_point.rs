@@ -80,11 +80,14 @@ pub enum FaultPoint {
     /// there, once, and every later judgment goes on. The panic stays with that
     /// window; the daemon keeps serving.
     TakeBackJudgmentPanicsOnce,
+    /// Every write of a window's `opening` row fails until the fault is
+    /// released, so a window opens without a row.
+    WindowRowReserveFails,
 }
 
 impl FaultPoint {
     /// Every point, in the order of [`FaultPoint::name`]'s table.
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::HandoffDeposited,
         Self::WriteFails,
         Self::ParcelEndHalfSettled,
@@ -100,6 +103,7 @@ impl FaultPoint {
         Self::ConnectionAcceptFails,
         Self::PanicsBeforeServing,
         Self::TakeBackJudgmentPanicsOnce,
+        Self::WindowRowReserveFails,
     ];
 
     /// The point's name, as [`POINT_ENV`] carries it.
@@ -121,6 +125,7 @@ impl FaultPoint {
             Self::ConnectionAcceptFails => "connection_accept_fails",
             Self::PanicsBeforeServing => "panics_before_serving",
             Self::TakeBackJudgmentPanicsOnce => "take_back_judgment_panics_once",
+            Self::WindowRowReserveFails => "window_row_reserve_fails",
         }
     }
 
@@ -146,6 +151,7 @@ impl FaultPoint {
                 | Self::ConnectionAcceptFails
                 | Self::PanicsBeforeServing
                 | Self::TakeBackJudgmentPanicsOnce
+                | Self::WindowRowReserveFails
         )
     }
 
@@ -375,6 +381,12 @@ impl FaultPoints {
     /// fails.
     pub(crate) fn row_update_fails(&self) -> bool {
         self.fails_at(FaultPoint::WindowRowUpdateFails)
+    }
+
+    /// Whether the window table writer's next write of an `opening` row
+    /// fails.
+    pub(crate) fn row_reserve_fails(&self) -> bool {
+        self.fails_at(FaultPoint::WindowRowReserveFails)
     }
 
     /// Stops the window table's writer, on its own thread, before it writes

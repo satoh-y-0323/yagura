@@ -71,6 +71,7 @@ fn one_task_plan(task_id: &str) -> ValidatedPlan {
             depends_on: Vec::new(),
             writes: vec!["a.txt".to_string()],
             instruction: None,
+            instruction_attachment_id: None,
         }],
         ticket_ref: None,
     };
@@ -93,6 +94,7 @@ fn two_task_plan() -> ValidatedPlan {
                 depends_on: Vec::new(),
                 writes: vec!["a.txt".to_string()],
                 instruction: None,
+                instruction_attachment_id: None,
             },
             TaskSpec {
                 task_id: "t2".to_string(),
@@ -104,6 +106,7 @@ fn two_task_plan() -> ValidatedPlan {
                 depends_on: Vec::new(),
                 writes: vec!["b.txt".to_string()],
                 instruction: None,
+                instruction_attachment_id: None,
             },
         ],
         ticket_ref: None,
@@ -140,6 +143,7 @@ async fn create_get_list_and_delete_round_trip_a_plan() {
                 depends_on: vec!["a".to_string()],
                 writes: vec!["src/B.rs".to_string()],
                 instruction: None,
+                instruction_attachment_id: None,
             },
             TaskSpec {
                 task_id: "a".to_string(),
@@ -151,6 +155,7 @@ async fn create_get_list_and_delete_round_trip_a_plan() {
                 depends_on: Vec::new(),
                 writes: vec!["src/A.rs".to_string()],
                 instruction: None,
+                instruction_attachment_id: None,
             },
         ],
         ticket_ref: None,
@@ -432,6 +437,7 @@ async fn replacing_tasks_carries_over_surviving_state_and_drops_the_rest() {
                 depends_on: Vec::new(),
                 writes: vec!["a.txt".to_string()],
                 instruction: None,
+                instruction_attachment_id: None,
             },
             TaskSpec {
                 task_id: "t3".to_string(),
@@ -443,6 +449,7 @@ async fn replacing_tasks_carries_over_surviving_state_and_drops_the_rest() {
                 depends_on: Vec::new(),
                 writes: vec!["c.txt".to_string()],
                 instruction: None,
+                instruction_attachment_id: None,
             },
         ],
         ticket_ref: None,

@@ -82,6 +82,7 @@ fn one_task_plan(task_id: &str) -> ValidatedPlan {
             depends_on: Vec::new(),
             writes: vec!["a.txt".to_string()],
             instruction: None,
+            instruction_attachment_id: None,
         }],
         ticket_ref: None,
     };
@@ -648,6 +649,7 @@ fn two_task_plan_with_one_role() -> ValidatedPlan {
         depends_on: Vec::new(),
         writes: vec![format!("{task_id}.txt")],
         instruction: None,
+        instruction_attachment_id: None,
     };
     let spec = PlanSpec {
         title: "binding read fixture plan".to_string(),

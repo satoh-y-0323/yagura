@@ -22,8 +22,9 @@ use std::sync::{Arc, mpsc};
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, Params, params};
 use tokio::sync::oneshot;
-use yagura_protocol::{REPORT_SUMMARY_MAX_BYTES, ReceivedReport};
+use yagura_protocol::{REPORT_SUMMARY_MAX_BYTES, ReceivedReport, validate_attachment_id};
 
+use crate::attachment_store::{GrantOutcome, ReaderGrant, grant_reader_in};
 use crate::chat_store::{ParcelEndRecord, settle_parcel_end_in};
 use crate::room::DeliveryOutcome;
 use crate::sql::FixedSql;
@@ -54,6 +55,9 @@ pub(crate) enum Written {
     Rows(usize),
     /// Failed: nothing changed.
     Failed,
+    /// The attachment a report points at is not one its writer can read:
+    /// nothing was written.
+    AttachmentNotFound,
 }
 
 /// Told, on the writer's thread, how a parcel's write ended; returns whether
@@ -142,6 +146,8 @@ enum Command {
     KeepReports {
         window_id: String,
         reports: Vec<(i64, String)>,
+        /// The reader row the reports add, and the window it is for.
+        grant: Option<(ReaderGrant, String)>,
         written: oneshot::Sender<Written>,
     },
     ForgetReports {
@@ -287,12 +293,14 @@ impl ParcelStore {
     }
 
     /// Keeps `reports` at the places their seqs give them in `window_id`'s
-    /// report inbox, in one transaction; yields how that was written, and is
-    /// dropped unanswered once the writer is gone.
+    /// report inbox, and adds `grant` for the window it names, in one
+    /// transaction; yields how that was written, and is dropped unanswered
+    /// once the writer is gone.
     pub(crate) fn keep_reports(
         &self,
         window_id: &str,
         reports: &[(i64, &ReceivedReport)],
+        grant: Option<(ReaderGrant, String)>,
     ) -> oneshot::Receiver<Written> {
         let encoded = reports
             .iter()
@@ -302,6 +310,7 @@ impl ParcelStore {
         self.send(Command::KeepReports {
             window_id: window_id.to_owned(),
             reports: encoded,
+            grant,
             written,
         });
         outcome
@@ -500,7 +509,10 @@ impl Writer<'_> {
         let Owed::Settle { rows, settled } = write;
         match self.write(|conn| settle_push_rows(conn, &rows, &half_settled)) {
             Written::Rows(_) => settled(),
-            Written::Failed => self.owed.push(Owed::Settle { rows, settled }),
+            // A settling points at no attachment.
+            Written::Failed | Written::AttachmentNotFound => {
+                self.owed.push(Owed::Settle { rows, settled });
+            }
         }
     }
 }
@@ -560,9 +572,18 @@ fn write_parcels(conn: &Connection, received: &mpsc::Receiver<Command>, on_shown
             Command::KeepReports {
                 window_id,
                 reports,
+                grant,
                 written,
             } => {
-                let outcome = writer.write(|conn| keep_report_rows(conn, &window_id, &reports));
+                let mut unreadable = false;
+                let mut outcome = writer.write(|conn| {
+                    let rows = keep_report_rows(conn, &window_id, &reports, grant.as_ref())?;
+                    unreadable = rows.is_none();
+                    Ok(rows.unwrap_or(0))
+                });
+                if unreadable {
+                    outcome = Written::AttachmentNotFound;
+                }
                 let _ = written.send(outcome);
             }
             Command::ForgetReports { window_id, seqs } => {
@@ -655,20 +676,29 @@ const FORGET_PARCEL_AT_SQL: &str = "DELETE FROM inbox_parcels WHERE window_id = 
 /// Forgets the delivery mark of one body in its window.
 const FORGET_MARK_SQL: &str = "DELETE FROM delivery_marks WHERE window_id = ?1 AND body = ?2";
 
-/// Writes `reports` for `window_id` in one transaction, returning how many
-/// rows it wrote.
+/// Writes `reports` for `window_id`, and `grant`, in one transaction,
+/// returning how many report rows it wrote; `None`, with nothing written, when
+/// the grant's attachment is not readable.
 fn keep_report_rows(
     conn: &Connection,
     window_id: &str,
     reports: &[(i64, String)],
-) -> rusqlite::Result<usize> {
+    grant: Option<&(ReaderGrant, String)>,
+) -> rusqlite::Result<Option<usize>> {
     let tx = conn.unchecked_transaction()?;
+    // A window to grant that has no row takes no report either.
+    if let Some((grant, to_window)) = grant
+        && grant_reader_in(&tx, &grant.attachment_id, &grant.source, to_window)?
+            == GrantOutcome::NotReadable
+    {
+        return Ok(None);
+    }
     let mut rows = 0;
     for (seq, report_json) in reports {
         rows += keep_report_row(&tx, window_id, *seq, report_json)?;
     }
     tx.commit()?;
-    Ok(rows)
+    Ok(Some(rows))
 }
 
 /// Keeps a parcel at its place in its window's inbox, while the window has a
@@ -857,4 +887,8 @@ fn read_marks(conn: &Connection, window_id: &str) -> rusqlite::Result<Vec<String
 /// Whether a report read back keeps to what `send_report` accepts.
 fn within_limits(report: &ReceivedReport) -> bool {
     yagura_protocol::validate_handoff_text(&report.summary, REPORT_SUMMARY_MAX_BYTES).is_ok()
+        && report
+            .attachment_id
+            .as_deref()
+            .is_none_or(|id| validate_attachment_id(id).is_ok())
 }

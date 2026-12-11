@@ -76,6 +76,7 @@ fn task_spec(task_id: &str, instruction: Option<&str>) -> TaskSpec {
         depends_on: Vec::new(),
         writes: vec![format!("{task_id}.txt")],
         instruction: instruction.map(str::to_string),
+        instruction_attachment_id: None,
     }
 }
 

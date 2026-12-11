@@ -3,6 +3,7 @@
 
 mod approval_broker;
 mod attach_snapshot;
+mod attachments;
 mod bundled_conpty_host;
 mod bundled_credentials;
 mod bundled_definitions;

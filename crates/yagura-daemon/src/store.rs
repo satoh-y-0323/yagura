@@ -173,6 +173,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/028_window_role.sql"),
     include_str!("../migrations/029_window_offered.sql"),
     include_str!("../migrations/030_drop_monologue_halt.sql"),
+    include_str!("../migrations/031_attachments.sql"),
 ];
 
 /// The schema version recorded in the database's `user_version`: `0` for a

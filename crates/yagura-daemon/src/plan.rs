@@ -50,6 +50,8 @@ pub struct TaskSpec {
     /// Optional instruction text, validated against
     /// [`validate_task_instruction`].
     pub instruction: Option<String>,
+    /// The attachment holding a longer instruction, if any.
+    pub instruction_attachment_id: Option<String>,
 }
 
 /// A plan as submitted for validation.
@@ -127,6 +129,8 @@ pub struct ValidatedTask {
     pub parent: Option<Assignment>,
     /// The task's instruction text, if any.
     pub instruction: Option<String>,
+    /// The attachment holding a longer instruction, if any.
+    pub instruction_attachment_id: Option<String>,
 }
 
 /// A plan that passed every check in [`validate_plan`].
@@ -640,6 +644,7 @@ pub fn validate_plan(
                 effort: t.effort.clone(),
             }),
             instruction: t.instruction.clone(),
+            instruction_attachment_id: t.instruction_attachment_id.clone(),
         })
         .collect();
 

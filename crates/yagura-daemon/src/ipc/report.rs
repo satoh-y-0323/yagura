@@ -43,7 +43,7 @@ use crate::control::RequestOrigin;
 use crate::inbox::SaveOutcome;
 use crate::parcel_store::{KeptReports, Written};
 use crate::plan_permit::{self, PermitError, TaskBinding};
-use crate::plan_store::ParentReportRow;
+use crate::plan_store::{ParentReportRow, PlanStoreError};
 use crate::pty::lock_recover;
 use crate::store::StoreError;
 use crate::window::{TaskOrigin, WindowEntry, WindowLiveness, WindowRegistry};
@@ -289,7 +289,7 @@ impl ReportInboxes {
             if let Some(store) = &store {
                 let kept: Vec<(i64, &ReceivedReport)> =
                     places.iter().copied().zip(&reports).collect();
-                drop(store.keep_reports(window_id, &kept));
+                drop(store.keep_reports(window_id, &kept, None));
             }
             let placed = places.into_iter().zip(reports).collect();
             let Some(reports) = self.hand_to_waiter(inbox, window_id, placed) else {
@@ -342,7 +342,7 @@ impl ReportInboxes {
             return ReportSaving::Ready(landed);
         };
         let (seq, written) = self.hold_place(window_id, entry.as_ref(), report, |seq, report| {
-            store.keep_reports(window_id, &[(seq, report)])
+            store.keep_reports(window_id, &[(seq, report)], None)
         });
         let (told, outcome) = oneshot::channel();
         let inboxes = Arc::clone(self);
@@ -1163,6 +1163,7 @@ async fn send_opener_report(
         }
         // The parent's row is gone: it is closing.
         (SaveOutcome::NoRow, _) => no_parent_msg(),
+        (SaveOutcome::AttachmentNotFound, _) => plan::attachment_not_found_msg(),
         (SaveOutcome::Failed, _) => {
             tracing::warn!("a report's row could not be written; it is refused");
             plan::internal_msg()
@@ -1175,6 +1176,7 @@ enum TaskReportRefusal {
     Permit(PermitError),
     InboxFull,
     Write(StoreError),
+    AttachmentNotFound,
 }
 
 async fn send_task_report(
@@ -1238,7 +1240,13 @@ async fn send_task_report(
                             .reach(crate::fault_point::FaultPoint::TaskReportHalfWritten);
                     },
                 )
-                .map_err(TaskReportRefusal::Write)?;
+                .map_err(|error| match error {
+                    PlanStoreError::Store(error) => TaskReportRefusal::Write(error),
+                    // A report is never refused on a resource limit.
+                    PlanStoreError::AttachmentNotFound | PlanStoreError::ResourceExhausted(_) => {
+                        TaskReportRefusal::AttachmentNotFound
+                    }
+                })?;
             let (parent, landed) = match placing.map(|placing| placing.finish(rows)) {
                 // The parent's row is gone: the ledger alone holds it.
                 Some((SaveOutcome::NoRow, _)) | None => (None, Landed::Inbox),
@@ -1272,6 +1280,7 @@ async fn send_task_report(
         Ok(Err(TaskReportRefusal::Permit(PermitError::InvalidState))) => unbound_msg(),
         Ok(Err(TaskReportRefusal::Permit(err))) => plan::permit_error_msg(err),
         Ok(Err(TaskReportRefusal::InboxFull)) => inbox_full_msg(),
+        Ok(Err(TaskReportRefusal::AttachmentNotFound)) => plan::attachment_not_found_msg(),
         Ok(Err(TaskReportRefusal::Write(err))) => {
             tracing::warn!(error = %err, "task report write failed");
             plan::internal_msg()
