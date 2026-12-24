@@ -152,13 +152,14 @@ fn parse_args_accepts_a_detection_name_at_the_sixty_four_character_boundary() {
 #[test]
 fn parse_args_rejects_invalid_detection_names() {
     let too_long = "a".repeat(65);
-    let invalid_names: [&str; 6] = [
+    let invalid_names: [&str; 7] = [
         "a/b",     // path separator (forward slash)
         "a\\b",    // path separator (backslash)
         "..",      // parent-directory traversal
         "Claude",  // uppercase is not in [a-z0-9_-]
         "",        // empty
         &too_long, // exceeds the 64-character limit
+        "con",     // opens a Windows device
     ];
     for name in invalid_names {
         let result = parse_args(&args(&["--detection", name]));
@@ -167,6 +168,43 @@ fn parse_args_rejects_invalid_detection_names() {
             "expected --detection {name:?} to be rejected as an invalid detection name \
              (is_valid_detection_name), got {result:?}"
         );
+        assert_eq!(
+            result.unwrap_err().without_values(),
+            "invalid value for --detection",
+            "{name:?}: a hook's log names the flag alone"
+        );
+    }
+}
+
+/// Whether a definition of that name exists is decided when it is loaded.
+#[test]
+fn parse_args_accepts_a_well_formed_detection_name_no_definition_has() {
+    let result = parse_args(&args(&["--detection", "bogus"]));
+    assert!(
+        matches!(&result, Ok(CliCommand::Run { detection_name: Some(name), .. }) if name == "bogus"),
+        "got {result:?}"
+    );
+}
+
+/// The naming rule in the `--detection` message belongs to that flag alone.
+#[test]
+fn the_other_flags_name_only_the_flag_and_the_rejected_value() {
+    for (line, expected) in [
+        (
+            &["--emit-status", "running", "--source", "Bad"][..],
+            r#"invalid value for --source: "Bad""#,
+        ),
+        (
+            &["--hook", "Bad", "Stop"],
+            r#"invalid value for --hook: "Bad""#,
+        ),
+        (
+            &["--daemon-grace-ms", "soon"],
+            r#"invalid value for --daemon-grace-ms: "soon""#,
+        ),
+    ] {
+        let error = parse_args(&args(line)).expect_err("the value is invalid");
+        assert_eq!(error.to_string(), expected, "{line:?}");
     }
 }
 

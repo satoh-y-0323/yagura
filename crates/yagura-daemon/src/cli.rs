@@ -28,7 +28,7 @@ use yagura_protocol::{
     is_valid_source,
 };
 
-use crate::detector::definition::is_valid_detection_name;
+use crate::detector::definition::{DetectionNameError, validate_detection_name};
 use crate::profile::validate_profile_id;
 use crate::profile_hook_events::{HookEffect, is_hook_event_name, parse_window_status};
 
@@ -358,6 +358,14 @@ pub enum CliError {
         /// The rejected value.
         value: String,
     },
+    /// `--detection` was given a name no definition can have.
+    #[error("invalid value for --detection: {value:?}: {reason}")]
+    InvalidDetectionName {
+        /// The rejected name.
+        value: String,
+        /// The rule it breaks.
+        reason: DetectionNameError,
+    },
     /// A flag that may be given only once was repeated.
     #[error("{0} may be given only once")]
     RepeatedArgument(String),
@@ -383,6 +391,7 @@ impl CliError {
             Self::UnknownArgument(_) => "unknown argument".to_string(),
             Self::MissingValue { flag } => format!("missing value for {flag}"),
             Self::InvalidValue { flag, .. } => format!("invalid value for {flag}"),
+            Self::InvalidDetectionName { .. } => "invalid value for --detection".to_string(),
             Self::RepeatedArgument(flag) => format!("{flag} repeated"),
             Self::ConflictingCommands => "conflicting commands".to_string(),
         }
@@ -393,7 +402,7 @@ impl CliError {
 /// single command the binary should perform.
 ///
 /// Values are validated at parse time against the same rules the receiving
-/// side enforces -- `is_valid_detection_name` for `--detection`,
+/// side enforces -- [`validate_detection_name`] for `--detection`,
 /// [`is_valid_source`] for `--source` -- so an invalid command line never reaches the
 /// daemon. When a flag is repeated, the last occurrence wins, except
 /// `--for-instance` and `--credentials`, which are read only when given once.
@@ -530,9 +539,12 @@ pub fn parse_args(args: &[String]) -> Result<CliCommand, CliError> {
             }
             "--detection" => {
                 let value = next_value(&mut remaining, "--detection")?;
-                if !is_valid_detection_name(value) {
-                    return Err(invalid("--detection", value));
-                }
+                validate_detection_name(value).map_err(|reason| {
+                    CliError::InvalidDetectionName {
+                        value: value.clone(),
+                        reason,
+                    }
+                })?;
                 detection_name = Some(value.clone());
             }
             "--detection-dir" => {

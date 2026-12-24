@@ -11,8 +11,9 @@
 use crate::common;
 use crate::common::bins::{env_probe_path, install_window_runtime};
 
+use std::io::Read as _;
 use std::path::PathBuf;
-use std::process::{Child, ExitStatus};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::Duration;
 
 use common::real_daemon::{RunningDaemon, Sandbox, daemon_bin, shell_path, wait_for_end};
@@ -20,8 +21,11 @@ use yagura_os::{IpcTransport, PeerAuth, PlatformIpc};
 use yagura_protocol::{ClientMessage, DaemonMessage, MCP_BRIDGE_ENV};
 use yagura_test_support::HANG_GUARD;
 use yagura_test_support::ipc::{ReadOutcome, read_daemon_frame};
-use yagura_test_support::paths::strip_extended_length_prefix;
+use yagura_test_support::paths::{
+    redirect_base_dirs, redirect_temp_dir, strip_extended_length_prefix,
+};
 use yagura_test_support::process::install_exe;
+use yagura_test_support::window_env::scrub;
 
 #[cfg(windows)]
 const HOST: &str = "OpenConsole.exe";
@@ -319,6 +323,62 @@ async fn a_daemon_whose_endpoint_is_held_by_a_non_daemon_exits_as_a_failure() {
          daemon log:\n{}",
         sandbox.daemon_log()
     );
+}
+
+/// What the daemon started with `--detection <name>` leaves on stderr, and how it ends.
+// The compiled binary is run as a real child process: its exit code and stderr are what is
+// measured.
+#[allow(clippy::disallowed_methods)]
+async fn run_with_detection(name: &str) -> (ExitStatus, String) {
+    let sandbox = Sandbox::new("launch-detection-name");
+    let mut command = Command::new(daemon_bin());
+    scrub(&mut command);
+    command
+        .args(["--detection", name])
+        .env("YAGURA_INSTANCE", &sandbox.instance)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    redirect_base_dirs(&mut command, &sandbox.tree);
+    redirect_temp_dir(&mut command, &sandbox.tree);
+    let mut daemon = command.spawn().expect("failed to spawn the daemon");
+    let status = wait_for_exit(&mut daemon, &sandbox).await;
+    let mut stderr = String::new();
+    daemon
+        .stderr
+        .take()
+        .expect("stderr is piped")
+        .read_to_string(&mut stderr)
+        .expect("stderr must be UTF-8");
+    (status, stderr)
+}
+
+#[tokio::test]
+async fn a_refused_detection_name_ends_the_start_and_says_which_names_can_be_used() {
+    const DEVICE_REASON: &str = "this name is reserved for a Windows device";
+    for (name, is_device) in [("Claude-Code", false), ("con", true)] {
+        let (status, stderr) = run_with_detection(name).await;
+
+        assert!(!status.success(), "{name}: got {status:?}; {stderr}");
+        for expected in [
+            format!("invalid value for --detection: {name:?}"),
+            "1 to 64 characters".to_string(),
+            "lowercase letter a-z, a digit, '_' or '-'".to_string(),
+            "[a-z0-9_-]{1,64}".to_string(),
+            "not a Windows device name (con, prn, aux, nul, com0 to com9, lpt0 to lpt9)"
+                .to_string(),
+        ] {
+            assert!(
+                stderr.contains(&expected),
+                "{name}: stderr must hold {expected:?}, got: {stderr}"
+            );
+        }
+        assert_eq!(
+            stderr.contains(DEVICE_REASON),
+            is_device,
+            "{name}: only a device name is refused as one, got: {stderr}"
+        );
+    }
 }
 
 #[tokio::test]
