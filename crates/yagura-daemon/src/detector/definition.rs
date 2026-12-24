@@ -39,6 +39,27 @@ const REGEX_SIZE_LIMIT_BYTES: usize = 1024 * 1024;
 /// `RegexBuilder::dfa_size_limit` applied to every compiled rule pattern.
 const REGEX_DFA_SIZE_LIMIT_BYTES: usize = 10 * 1024 * 1024;
 
+/// The whole rule for a detection name, in words. Every [`DetectionNameError`]
+/// states it, so that a name corrected for one reason is not refused for the
+/// other.
+const DETECTION_NAME_RULE: &str = "a detection name is 1 to 64 characters, each a lowercase \
+     letter a-z, a digit, '_' or '-' ([a-z0-9_-]{1,64}), and not a Windows device name (con, prn, \
+     aux, nul, com0 to com9, lpt0 to lpt9)";
+
+/// Why a detection name was refused. The text never repeats the name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+pub enum DetectionNameError {
+    /// The name does not match `[a-z0-9_-]{1,64}`.
+    #[error("{}", DETECTION_NAME_RULE)]
+    Malformed,
+    /// The name opens a Windows device instead of a file.
+    #[error(
+        "this name is reserved for a Windows device and is refused on every operating system; {}",
+        DETECTION_NAME_RULE
+    )]
+    ReservedDevice,
+}
+
 /// Validates a `--detection <name>` value (and the equivalent
 /// `DaemonConfig::detection_name` value received over config/IPC).
 ///
@@ -49,8 +70,24 @@ const REGEX_DFA_SIZE_LIMIT_BYTES: usize = 10 * 1024 * 1024;
 /// admit no path separator, `..`, uppercase or empty input, and no name that
 /// opens a Windows device instead of a file. Callers must not re-implement
 /// the check.
+///
+/// # Errors
+///
+/// Returns the [`DetectionNameError`] that says which of the two rules the
+/// name breaks, the character rule first.
+pub fn validate_detection_name(name: &str) -> Result<(), DetectionNameError> {
+    if !yagura_protocol::is_valid_token(name) {
+        return Err(DetectionNameError::Malformed);
+    }
+    if yagura_protocol::is_reserved_device_name(name) {
+        return Err(DetectionNameError::ReservedDevice);
+    }
+    Ok(())
+}
+
+/// Whether [`validate_detection_name`] accepts `name`.
 pub fn is_valid_detection_name(name: &str) -> bool {
-    yagura_protocol::is_valid_token(name) && !yagura_protocol::is_reserved_device_name(name)
+    validate_detection_name(name).is_ok()
 }
 
 /// The region of the screen a [`Rule`] pattern is matched against.
