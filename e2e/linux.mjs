@@ -1,10 +1,17 @@
 // What the E2E needs to know of Linux: how the application is started on a screen of its own, reached
 // by a WebDriver and kept to one directory, and how its processes are found.
 import { spawn } from "node:child_process";
-import { mkdirSync, readFileSync, readdirSync, readlinkSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  readlinkSync,
+} from "node:fs";
+import { createServer } from "node:net";
 import { join } from "node:path";
 
-import { KEYS } from "./webdriver.mjs";
+import { KEYS, request, waitFor } from "./webdriver.mjs";
 
 /** The executables beside each other in the build's directory, and their process names. */
 export const GUI = "yagura-gui";
@@ -12,6 +19,11 @@ export const DAEMON = "yagura-daemon";
 
 /** The keys held for copy (`c`) and paste (`v`) in a window. */
 export const CLIPBOARD_KEYS = [KEYS.control, KEYS.shift];
+
+/** The command that runs npm with `args`. */
+export function npm(args) {
+  return ["npm", ...args];
+}
 
 /** The command that runs `command` on a virtual screen. */
 export function onOwnScreen(command) {
@@ -38,9 +50,9 @@ export function signalAll(child, signal) {
 }
 
 /**
- * The environment in which the application keeps to `home`, as `instance`, and where it then puts
- * its endpoint and its logs. It is built from nothing rather than from the caller's: a variable
- * that leads to the user's own yagura, session bus or CLIs cannot slip through.
+ * The environment in which the application keeps to `home`, as `instance`, where it then puts its
+ * logs, and how to tell that its daemon is there. It is built from nothing rather than from the
+ * caller's: a variable that leads to the user's own yagura, session bus or CLIs cannot slip through.
  */
 export function isolate(home, instance) {
   const directory = (name) => {
@@ -51,7 +63,7 @@ export function isolate(home, instance) {
   const runtime = directory("run");
   const state = directory("state");
   return {
-    endpoint: join(runtime, `yagura-${instance}.sock`),
+    hasDaemon: () => existsSync(join(runtime, `yagura-${instance}.sock`)),
     logs: join(state, `yagura-${instance}`, "logs"),
     env: {
       YAGURA_INSTANCE: instance,
@@ -78,18 +90,47 @@ export function isolate(home, instance) {
   };
 }
 
-/** Starts the WebDriver server on `port`; the application it starts inherits `env`. */
-export function startDriver(port, env) {
-  return spawn("WebKitWebDriver", ["--host=127.0.0.1", `--port=${port}`], {
-    env,
-    stdio: ["ignore", "inherit", "inherit"],
-  });
+async function freePort() {
+  const server = createServer();
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address();
+  await new Promise((resolve) => server.close(resolve));
+  return port;
 }
 
-/** The WebDriver capabilities that make the server start the application in `binDir`. */
-export function capabilities(binDir) {
+/**
+ * Starts the application in `binDir`, isolated as `isolate` answered, and connects to its page. The
+ * screen from `onOwnScreen` has a clipboard of its own.
+ */
+export async function open(binDir, { env }) {
+  const port = await freePort();
+  const base = `http://127.0.0.1:${port}`;
+  // The application it starts inherits its environment.
+  const driver = spawn(
+    "WebKitWebDriver",
+    ["--host=127.0.0.1", `--port=${port}`],
+    { env, stdio: ["ignore", "inherit", "inherit"] },
+  );
+  await waitFor(
+    "the WebDriver server",
+    async () => (await request(base, "GET", "/status")).ready,
+  );
+  const { sessionId } = await request(base, "POST", "/session", {
+    capabilities: {
+      alwaysMatch: {
+        "webkitgtk:browserOptions": { binary: join(binDir, GUI), args: [] },
+      },
+    },
+  });
+  const session = `/session/${sessionId}`;
   return {
-    "webkitgtk:browserOptions": { binary: join(binDir, GUI), args: [] },
+    send: (method, path, body) =>
+      request(base, method, `${session}${path}`, body),
+    /** Closes the application. */
+    async end() {
+      await request(base, "DELETE", session);
+      driver.kill();
+    },
   };
 }
 

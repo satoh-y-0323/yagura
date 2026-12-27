@@ -69,42 +69,46 @@ test("a new window runs its command in the chosen folder and draws what it print
   }));
 
 test("text typed into a window and text copied from it reach its program, and its answer the screen", () =>
-  withApp("input", async (app) => {
-    const { page } = app;
-    await app.connected();
-    const shownText = token();
-    const typed = `typed ${token()}`;
-    const { command, starts, received, answer } = recorder(app, shownText);
-    await app.openWindow({ command, folder: app.project, name: "listener" });
-    await waitFor("the program", () => lines(starts).length === 1);
+  withApp(
+    "input",
+    async (app) => {
+      const { page } = app;
+      await app.connected();
+      const shownText = token();
+      const typed = `typed ${token()}`;
+      const { command, starts, received, answer } = recorder(app, shownText);
+      await app.openWindow({ command, folder: app.project, name: "listener" });
+      await waitFor("the program", () => lines(starts).length === 1);
 
-    await app.clickTerminal("listener");
-    await page.type(typed + KEYS.enter);
-    await waitFor("the typed line", () => lines(received).length === 1);
-    assert.deepEqual(lines(received), [typed]);
-    await app.painted(answer);
+      await app.clickTerminal("listener");
+      await page.type(typed + KEYS.enter);
+      await waitFor("the typed line", () => lines(received).length === 1);
+      assert.deepEqual(lines(received), [typed]);
+      await app.painted(answer);
 
-    const unselected = await app.pictureOfFirstLine("listener");
-    const isSelected = async () =>
-      (await app.pictureOfFirstLine("listener")) !== unselected;
-    await app.clickTerminal("listener", 2);
-    await waitFor("the selection", isSelected);
-    await app.capture("selected");
-    // The clipboard is written and read in the background, so each key waits for the one before: a
-    // finished copy clears the selection, and a finished paste has reached the program.
-    await page.chord(CLIPBOARD_KEYS, "c");
-    await waitFor("the copy", async () => !(await isSelected()));
-    await page.chord(CLIPBOARD_KEYS, "v");
-    await waitFor("the paste", () => contents(received).endsWith(shownText));
-    await page.type(KEYS.enter);
-    await waitFor("the pasted line", () => lines(received).length === 2);
-    assert.deepEqual(lines(received), [typed, shownText]);
+      const unselected = await app.pictureOfFirstLine("listener");
+      const isSelected = async () =>
+        (await app.pictureOfFirstLine("listener")) !== unselected;
+      await app.clickTerminal("listener", 2);
+      await waitFor("the selection", isSelected);
+      await app.capture("selected");
+      // The clipboard is written and read in the background, so each key waits for the one before: a
+      // finished copy clears the selection, and a finished paste has reached the program.
+      await page.chord(CLIPBOARD_KEYS, "c");
+      await waitFor("the copy", async () => !(await isSelected()));
+      await page.chord(CLIPBOARD_KEYS, "v");
+      await waitFor("the paste", () => contents(received).endsWith(shownText));
+      await page.type(KEYS.enter);
+      await waitFor("the pasted line", () => lines(received).length === 2);
+      assert.deepEqual(lines(received), [typed, shownText]);
 
-    const colour = randomColour();
-    await page.type(paint(colour) + KEYS.enter);
-    await app.painted(colour);
-    await app.capture("answered");
-  }));
+      const colour = randomColour();
+      await page.type(paint(colour) + KEYS.enter);
+      await app.painted(colour);
+      await app.capture("answered");
+    },
+    { ownClipboard: true },
+  ));
 
 test("a renamed window keeps its name and keeps running while the application is closed", () =>
   withApp("rename", async (app) => {

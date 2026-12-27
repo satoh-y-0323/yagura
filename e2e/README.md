@@ -10,16 +10,24 @@ as a user does. How to run it, what it needs and what it leaves behind is in
 | `yagura.test.mjs` | The tests: what a user does and what must come of it |
 | `app.mjs` | One isolated yagura, and the steps several tests share |
 | `webdriver.mjs` | The WebDriver protocol, spoken directly, so the tests use no npm package |
-| `platform.mjs`, `linux.mjs` | Everything that depends on the operating system |
+| `platform.mjs`, `linux.mjs`, `windows.mjs` | Everything that depends on the operating system |
+| `devtools.mjs`, `windows-screen.mjs`, `win32.mjs` | What `windows.mjs` is made of: the connection to WebView2, the screen, and the Windows functions |
 | `programs/` | What the windows run |
 
 ## How the tests stay apart from your own yagura
 
 Each test starts the application as an instance with a random name and with an environment built from
-nothing (`isolate` in `linux.mjs`), whose home, XDG, runtime and temporary directories are all in a
-directory of that test. No session bus is reachable from it, and its `PATH` holds the system's
-programs only, so none of your agent CLIs is found. A test ends every process that runs with its home
-or holds a file in it, and waits for them, whether it passed or not.
+nothing (`isolate` in the system's module), whose home, data, runtime and temporary directories are
+all in a directory of that test. Its `PATH` holds the system's programs only, so none of your agent
+CLIs is found, and on Linux no session bus is reachable from it. A test ends every process that runs
+with its home or uses that directory, and waits for them, whether it passed or not.
+
+On Windows yagura gives a window's command your own default environment, not its own, so there a test
+program does see your profile. It must not look for anything in it.
+
+**A test that copies takes `{ ownClipboard: true }`** as the last argument of `withApp`. On Windows its
+application is then apart from your clipboard; without it, the test overwrites what you copied. Such
+an application cannot be closed there, so it is for tests that do not quit it.
 
 ## Adding a test
 
@@ -40,7 +48,7 @@ window's program prints comes later, so wait for its bar with `painted` first.
 ## Adding an operating system
 
 A test never asks which system it runs on. Write a module that exports what `linux.mjs` does -- a
-screen, an isolated environment, the WebDriver server with its capabilities, the processes of a
-directory, the clipboard keys -- and list it in `platform.mjs`. Before the first
-run there, confirm that `isolate` moves everything the application and its web view write away from
-your own data (see [instances.md](../docs/instances.md)).
+screen, an isolated environment, a connection to the application it starts that answers WebDriver
+commands, the processes of a directory, the clipboard keys -- and list it in `platform.mjs`. Before
+the first run there, confirm that `isolate` moves everything the application and its web view write
+away from your own data (see [instances.md](../docs/instances.md)).
