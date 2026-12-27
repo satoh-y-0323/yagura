@@ -32,6 +32,7 @@ export class Inspector extends RemotePage {
   #last = 0;
   #waiting = new Map();
   #flags = 0;
+  #isPressed = false;
   /** How many keys and buttons were released, as the page should see them. */
   #released = 0;
 
@@ -147,7 +148,9 @@ export class Inspector extends RemotePage {
 
   async point(type, spot, clicks) {
     if (type === "up") this.#released += 1;
-    await this.ask("point", { type, ...spot, clicks });
+    if (type !== "move") this.#isPressed = type === "down";
+    const event = type === "move" && this.#isPressed ? "drag" : type;
+    await this.ask("point", { type: event, ...spot, clicks });
   }
 
   async key(value, isDown) {

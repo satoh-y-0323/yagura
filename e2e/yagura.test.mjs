@@ -41,6 +41,19 @@ function recorder(app, text) {
   return { command, starts, received, answer };
 }
 
+/** Whether two boxes share more than an edge. */
+function overlap(one, other) {
+  return (
+    Math.min(one.right, other.right) - Math.max(one.left, other.left) > 1 &&
+    Math.min(one.bottom, other.bottom) - Math.max(one.top, other.top) > 1
+  );
+}
+
+/** Whether nothing around what `drawn` found cuts it off sideways. */
+function isWhole({ box, width }) {
+  return box.right - box.left > width - 1;
+}
+
 const paint = (colour) => `paint ${colour.join(";")}`;
 
 test("the application starts and shows its main window", () =>
@@ -346,6 +359,7 @@ test("the marks that ask for the user say how many wait and leave the icons in v
       plan: "Waiting plan",
       window: "asker",
       vendor: "claude-code",
+      question: "Do you want to go on?",
       plans: 12,
     });
     await app.openWindow({ command, folder: app.project, name: "agent" });
@@ -816,4 +830,134 @@ test("with many windows side by side every header keeps its name and its close b
       button("Close window", part("dialog", "Close “Worker 2”?")),
     );
     await page.waitGone(row("Worker 2"));
+  }));
+
+test("with Chat open on a small screen, the room, the posts and the waiting window can be told, and nothing sticks out", () =>
+  withApp("narrow", async (app) => {
+    const { page } = app;
+    await app.connected();
+    const rail = part("navigation", "");
+    const sidebar = part("complementary", "");
+    const settings = part("region", "Settings");
+    const board = part("region", "Board");
+    const chat = part("complementary", "Chat");
+    const card = button(/^“release-notes/);
+    const waiting = "release-notes-writer-for-the-documentation-site";
+    const vendor = "claude-code";
+    const asks = async (plan, window, name) => {
+      const question = "Do you want to proceed?";
+      const command = app.agent({ plan, window, vendor, question });
+      await app.openWindow({ command, folder: app.project, name });
+      await page.find(row(window));
+    };
+
+    const widthBefore = (await page.box(sidebar)).width;
+    await asks("A plan", waiting, "agent");
+    await page.find(card);
+    assert.equal(
+      (await page.box(sidebar)).width,
+      widthBefore,
+      "a long name changed the width of the list",
+    );
+    // A second one, for which there is only a count beside the first one's card.
+    await asks("Another plan", "helper", "other agent");
+
+    await page.click(button("Chat", rail));
+    await page.fill(part("textbox", undefined, chat), "A post");
+    await page.click(button("Send", chat));
+
+    for (const theme of ["Light", "Dark"]) {
+      await page.layOut(1200, 600);
+      await page.click(button("Settings", rail));
+      await page.click(button("Appearance", settings));
+      await page.click(
+        part("radio", theme, part("radiogroup", "App theme", settings)),
+      );
+      await page.click(button("Close", settings));
+
+      for (const [width, height] of [
+        [800, 600],
+        [720, 450],
+      ]) {
+        await page.layOut(width, height);
+        const step = `${theme.toLowerCase()}-${width}`;
+        const nothingSticksOut = async (shown) => {
+          await app.capture(`${step}-${shown}`);
+          assert.equal(await page.sticksOut(), 0, `${step}-${shown}`);
+        };
+
+        await page.find(button("+1 waiting for you"));
+        await nothingSticksOut("chat");
+        const drawn = await page.drawn(chat);
+        for (const [index, one] of drawn.entries()) {
+          assert.ok(
+            one.text !== "" || isWhole(one),
+            `${step}: an icon of Chat is cut off`,
+          );
+          for (const other of drawn.slice(index + 1)) {
+            assert.ok(
+              !overlap(one.box, other.box),
+              `${step}: “${one.text}” and “${other.text}” overlap`,
+            );
+          }
+        }
+        for (const text of ["main", "Show windows", "A post"]) {
+          assert.ok(
+            drawn.some((one) => one.text === text && isWhole(one)),
+            `${step}: “${text}” is cut off`,
+          );
+        }
+
+        const sentence = await page.drawn(card);
+        const name = sentence.find(({ text }) => text === waiting);
+        assert.ok(
+          name !== undefined && name.box.right - name.box.left > 80,
+          `${step}: too little of the name is left`,
+        );
+        assert.ok(
+          sentence.every((one) => one === name || isWhole(one)),
+          `${step}: more than the name is cut short`,
+        );
+
+        await page.click(button(/^Board/, rail));
+        await page.find(button(/^A plan/, board));
+        await nothingSticksOut("board");
+        await page.click(button("Settings", rail));
+        await page.find(settings);
+        await nothingSticksOut("settings");
+        await page.click(button("Close", settings));
+        await page.waitGone(settings);
+      }
+    }
+  }));
+
+test("the list of windows is as wide as it was dragged, and its header fits at every width", () =>
+  withApp("sidebar", async (app) => {
+    const { page } = app;
+    await app.connected();
+    const sidebar = part("complementary", "");
+    const command = recorder(app, "ready").command;
+    const name = "release-notes-writer-for-the-documentation-site";
+    await app.openWindow({ command, folder: app.project, name });
+
+    for (const width of [360, 200]) {
+      const { right, width: before } = await page.box(sidebar);
+      await page.drag({ x: right + 2, y: 300 }, width - before);
+      await waitFor(
+        `a list ${width} wide`,
+        async () => (await page.box(sidebar)).width === width,
+      );
+      await app.capture(`dragged-to-${width}`);
+      const list = await page.box(sidebar);
+      const drawn = await page.drawn(sidebar);
+      for (const [index, one] of drawn.entries()) {
+        assert.ok(one.box.right <= list.right, `“${one.text}” leaves the list`);
+        for (const other of drawn.slice(index + 1)) {
+          assert.ok(
+            !overlap(one.box, other.box),
+            `“${one.text}” and “${other.text}” overlap`,
+          );
+        }
+      }
+    }
   }));

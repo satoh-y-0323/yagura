@@ -44,7 +44,7 @@
   export let onDismiss: (event: MouseEvent) => void;
   export let onExpire: () => void;
 
-  /** A line the card draws: split around a name that alone is cut short, or one sentence cut at its end. */
+  /** A line the card draws: split around a name that keeps its room, or one sentence cut at its end. */
   type Line = { kind: 'split'; parts: TitleParts } | { kind: 'whole'; text: UiText | DisplayLine };
 
   const LIFETIME_MS = 8000;
@@ -166,7 +166,15 @@
     <!-- Both lines share one cell, so the swap cross-fades in place without moving the card. -->
     <span class="lane-card__lines">
       <span class="lane-card__line lane-card__line--title">
-        {#if titleLine.kind === 'split'}
+        {#if titleLine.kind === 'split' && titleLine.parts.state !== undefined}
+          <span class="lane-card__fitting">
+            <span class="lane-card__whom"
+              ><span class="lane-card__keep">{titleLine.parts.before}</span><span
+                class="lane-card__name">{titleLine.parts.name}</span
+              ><span class="lane-card__keep">{titleLine.parts.after}</span></span
+            ><span class="lane-card__state">{titleLine.parts.state}</span>
+          </span>
+        {:else if titleLine.kind === 'split'}
           <span class="lane-card__keep">{titleLine.parts.before}</span><span class="lane-card__name"
             >{titleLine.parts.name}</span
           ><span class="lane-card__rest">{titleLine.parts.after}</span>
@@ -182,7 +190,7 @@
         {#if actionLine.kind === 'split'}
           <span class="lane-card__keep">{actionLine.parts.before}</span><span
             class="lane-card__name">{actionLine.parts.name}</span
-          ><span class="lane-card__rest">{actionLine.parts.after}</span>
+          ><span class="lane-card__keep">{actionLine.parts.after}</span>
         {:else if actionLine.kind === 'whole'}
           <span class="lane-card__sentence">{actionLine.text}</span>
         {/if}
@@ -303,15 +311,42 @@
     flex: 0 0 auto;
   }
 
-  /* The name gives way first: its weight makes the rest's share of any shortfall too small to draw. */
+  /* One line high: the words of the state wrap out of sight when they do not fit whole beside the
+     name, and the card's icon says them alone. */
+  .lane-card__fitting {
+    display: flex;
+    flex: 0 1 auto;
+    flex-wrap: wrap;
+    min-width: 0;
+    height: var(--leading-sm);
+    overflow: hidden;
+  }
+
+  .lane-card__whom {
+    display: flex;
+    max-width: 100%;
+  }
+
+  .lane-card__state {
+    flex: 0 0 auto;
+    white-space: pre;
+  }
+
   .lane-card__name {
-    flex: 0 100000 auto;
+    flex: 0 1 auto;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
   }
 
-  .lane-card__rest,
+  /* Gives way before the name does, down to a few letters: no icon says what these words do. */
+  .lane-card__rest {
+    flex: 0 100000 auto;
+    min-width: 3em;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
   .lane-card__sentence {
     flex: 0 1 auto;
     min-width: 0;

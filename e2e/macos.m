@@ -189,6 +189,7 @@ static void point(NSDictionary *request, Answer answer) {
   NSPoint spot = NSMakePoint([request[@"x"] doubleValue], [request[@"y"] doubleValue] + web.safeAreaInsets.top);
   NSDictionary *types = @{
     @"move" : @(NSEventTypeMouseMoved),
+    @"drag" : @(NSEventTypeLeftMouseDragged),
     @"down" : @(NSEventTypeLeftMouseDown),
     @"up" : @(NSEventTypeLeftMouseUp),
   };
@@ -205,6 +206,7 @@ static void point(NSDictionary *request, Answer answer) {
   // Straight to the view: its window takes presses for the gestures of a real mouse, and does not
   // pass on moves while the real pointer is elsewhere.
   if (type == NSEventTypeMouseMoved) [web _simulateMouseMove:event];
+  else if (type == NSEventTypeLeftMouseDragged) [web mouseDragged:event];
   else if (type == NSEventTypeLeftMouseDown) [web mouseDown:event];
   else [web mouseUp:event];
   answer(nil, nil);
