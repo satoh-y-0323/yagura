@@ -307,16 +307,7 @@ test("the quiet words and the warnings can be read in the light theme and in the
         );
       };
 
-      await page.click(button("Settings", rail));
-      await page.click(button("Appearance", settings));
-      await page.click(
-        part("radio", theme, part("radiogroup", "App theme", settings)),
-      );
-      await waitFor(
-        `a screen in the ${theme} theme`,
-        async () =>
-          (await page.look()).brightness > 0.5 === (theme === "Light"),
-      );
+      await app.chooseTheme(theme);
       await page.click(button("Permissions", settings));
       await areReadable("permissions", settings, [
         /^An agent can run any command/,
@@ -333,5 +324,55 @@ test("the quiet words and the warnings can be read in the light theme and in the
       ]);
       await areReadable("window", frame("helper"), [/^w[0-9a-z]{8}$/]);
       await areReadable("chat", chat, [/^\d+:\d+/, /^Write a message first$/]);
+    }
+  }));
+
+test("the marks that ask for the user say how many wait and leave the icons in view", () =>
+  withApp("marks", async (app) => {
+    const { page } = app;
+    await app.connected();
+    const command = app.agent({
+      plan: "Waiting plan",
+      window: "asker",
+      vendor: "claude-code",
+      plans: 12,
+    });
+    await app.openWindow({ command, folder: app.project, name: "agent" });
+
+    const rail = part("navigation", "");
+    const board = part("region", "Board");
+    const shown = (text) => [{ text, hides: false, fits: true }];
+    for (const theme of ["Light", "Dark"]) {
+      await app.chooseTheme(theme);
+      await page.click(button("Board", rail));
+      await page.find(
+        part("img", "12 plans are waiting for your review", board),
+      );
+      for (const name of ["Windows", "Board", "Chat"]) {
+        await waitFor(
+          `the mark of ${name}`,
+          async () => (await page.marks(button(name, rail))).length > 0,
+        );
+      }
+      await app.capture(theme.toLowerCase());
+
+      assert.deepEqual(await page.marks(button("Windows", rail)), shown("1"));
+      assert.deepEqual(await page.marks(button("Board", rail)), shown("12"));
+      assert.deepEqual(await page.marks(button("Chat", rail)), shown(""));
+      for (const [where, numbers] of [
+        [button("Windows", rail), ["1"]],
+        [button("Board", rail), ["12"]],
+        [part("img", undefined, board), ["12"]],
+      ]) {
+        const words = await page.contrasts(where);
+        assert.deepEqual(
+          words.map(({ text }) => text),
+          numbers,
+        );
+        assert.ok(
+          words.every(({ contrast }) => contrast >= 4.5),
+          `too faint in the ${theme} theme`,
+        );
+      }
     }
   }));

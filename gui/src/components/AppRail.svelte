@@ -45,7 +45,7 @@
   let notificationsButton: HTMLButtonElement | undefined;
   $: onNotificationsButton(notificationsButton);
 
-  // The badge is a bare dot, so the button itself carries the reason as a
+  // The badge shows only a number, so the button itself carries the reason as a
   // hover tooltip; an aria-label alone is never shown to a sighted user.
   $: plansAttentionText =
     plansAttention === null
@@ -54,6 +54,8 @@
   // The button's own name replaces the badge's, so the count is described instead.
   $: windowsHint =
     windowsSummary.count > 0 ? describeAttentionBadge(windowsSummary.count) : undefined;
+  $: hasWindowsMark =
+    windowsSummary.unknownOnly || (windowsSummary.count > 0 && windowsSummary.mark !== null);
   $: notificationsLabel =
     notificationsUnseen > 0
       ? banners.notificationsUnseen(notificationsUnseen)
@@ -71,7 +73,13 @@
     aria-current={surface === 'windows' ? 'page' : undefined}
     on:click={onWindowsSelect}
   >
-    <svg class="app-rail__icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+    <svg
+      class="app-rail__icon"
+      class:app-rail__icon--below-mark={hasWindowsMark}
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+      focusable="false"
+    >
       <rect
         x="3"
         y="4"
@@ -101,7 +109,13 @@
     aria-current={surface === 'board' ? 'page' : undefined}
     on:click={onPlansToggle}
   >
-    <svg class="app-rail__icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+    <svg
+      class="app-rail__icon"
+      class:app-rail__icon--below-mark={plansAttention !== null}
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+      focusable="false"
+    >
       <rect
         x="3"
         y="4"
@@ -134,7 +148,7 @@
       />
     </svg>
     {#if plansAttention !== null}
-      <span class="app-rail__plans-mark"><PlansAttentionMark attention={plansAttention} /></span>
+      <span class="app-rail__badge"><PlansAttentionMark attention={plansAttention} /></span>
     {/if}
     {#if hasUnappliedPlans}
       <span
@@ -296,6 +310,11 @@
     height: 18px;
   }
 
+  /* A mark as tall as a line of text takes the top of the button; the icon makes room for it. */
+  .app-rail__icon--below-mark {
+    transform: translateY(6px);
+  }
+
   .app-rail__badge {
     position: absolute;
     top: -2px;
@@ -303,10 +322,10 @@
     display: flex;
   }
 
-  /* The chat asks for the user: a bare dot in the input-needed colour. */
+  /* The chat asks for the user: a bare dot in the input-needed colour, in the corner beside the icon. */
   .app-rail__badge--dot {
-    top: var(--space-1);
-    right: var(--space-1);
+    top: 0;
+    right: 0;
     width: 7px;
     height: 7px;
     border-radius: var(--radius-full);
@@ -322,7 +341,7 @@
   /* The plans' attention mark holds the top corner, so this dot takes the bottom one. */
   .app-rail__unapplied {
     top: auto;
-    bottom: var(--space-1);
+    bottom: 0;
   }
 
   .app-rail__count {
@@ -338,13 +357,6 @@
     font-size: var(--text-2xs);
     font-weight: 600;
     font-variant-numeric: tabular-nums;
-  }
-
-  .app-rail__plans-mark {
-    position: absolute;
-    top: -2px;
-    right: -3px;
-    display: flex;
   }
 
   .app-rail__spacer {

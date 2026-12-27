@@ -70,6 +70,9 @@ const CANDIDATES = {
   textbox: "input, textarea",
 };
 
+/** The roles with two names in ARIA: the one a driver may answer, and the one the tests use. */
+const SYNONYMS = { image: "img" };
+
 /**
  * The part of the screen with that accessible role and name, as assistive technology is told them,
  * inside the part `within`. `name` is the whole name, a pattern, or left out for any.
@@ -260,6 +263,35 @@ export class Session {
     );
   }
 
+  /**
+   * The marks the button `wanted` shows beside its icon, which it draws first: the `text` of each,
+   * whether it `hides` a piece of the icon, and whether all of it `fits` -- its text inside the mark
+   * and the mark inside the page.
+   */
+  async marks(wanted) {
+    return this.run(
+      `const [icon, ...others] = arguments[0].children;
+       const strokes = [...icon.children].map((stroke) => stroke.getBoundingClientRect());
+       return others.filter((other) => other.checkVisibility()).map((mark) => {
+         const box = mark.getBoundingClientRect();
+         const range = document.createRange();
+         range.selectNodeContents(mark);
+         const inside = (inner, outer) =>
+           inner.left >= outer.left && inner.right <= outer.right &&
+           inner.top >= outer.top && inner.bottom <= outer.bottom;
+         return {
+           text: mark.textContent.trim(),
+           hides: strokes.some((stroke) =>
+             stroke.left < box.right && stroke.right > box.left &&
+             stroke.top < box.bottom && stroke.bottom > box.top),
+           fits: inside(box, new DOMRect(0, 0, innerWidth, innerHeight)) &&
+             [...range.getClientRects()].every((piece) => inside(piece, box)),
+         };
+       });`,
+      await this.find(wanted),
+    );
+  }
+
   ask(element, what) {
     return this.send("GET", `/element/${element[ELEMENT]}/${what}`);
   }
@@ -282,7 +314,8 @@ export class Session {
       for (const found of await this.send("POST", `${scope}/elements`, query)) {
         const visible = await this.visiblePart(found);
         if (!(await this.ask(visible, "displayed"))) continue;
-        if ((await this.ask(found, "computedrole")) !== role) continue;
+        const told = await this.ask(found, "computedrole");
+        if ((SYNONYMS[told] ?? told) !== role) continue;
         const label = (await this.ask(found, "computedlabel")).trim();
         const matches =
           name instanceof RegExp

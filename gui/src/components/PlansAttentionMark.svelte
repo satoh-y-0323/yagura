@@ -1,5 +1,5 @@
 <script lang="ts">
-  /** The mark that flags plans needing the user; shared by the rail and the Board page heading. */
+  /** The mark that flags plans needing the user, and how many; shared by the rail and the Board page heading. */
   import type { PlansAttention } from '../plans/plan-board-model';
   import { plans } from '../ui-messages';
   import { tooltip } from './tooltip';
@@ -17,30 +17,34 @@
   data-tone="attention"
   role="img"
   aria-label={text}
-  use:tooltip={{ text, announcedElsewhere: true }}
-></span>
+  use:tooltip={{ text, announcedElsewhere: true }}>{attention.count}</span
+>
 
 <style>
   .plans-attention-mark {
     display: inline-block;
+    flex: 0 0 auto;
     min-width: 16px;
     height: 16px;
-    padding: 0 3px;
-    border-radius: 999px;
+    padding: 0 var(--space-1);
+    border-radius: var(--radius-full);
     background-color: var(--st-approval-tint);
     color: var(--fg-default);
     box-shadow: inset 0 0 0 var(--line-width) var(--st-approval);
-    font-size: 10px;
-    line-height: 16px;
+    font-size: var(--text-2xs);
+    font-weight: var(--weight-semibold);
+    font-variant-numeric: tabular-nums;
+    line-height: var(--leading-2xs);
     text-align: center;
     vertical-align: middle;
   }
 
-  /* Forced colours drop the fill and the ring, so the mark draws its own in system colours. */
+  /* Forced colours drop the fill and the ring, so the mark draws itself in system colours. */
   @media (forced-colors: active) {
     .plans-attention-mark {
       forced-color-adjust: none;
       background-color: Canvas;
+      color: CanvasText;
       box-shadow: inset 0 0 0 var(--line-width-strong) CanvasText;
     }
   }
