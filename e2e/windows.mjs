@@ -2,6 +2,7 @@
 // reached through its web view and kept to one directory, and how its processes are found.
 import { spawn } from "node:child_process";
 import { mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { DevTools } from "./devtools.mjs";
@@ -25,6 +26,14 @@ export const CLIPBOARD_KEYS = [KEYS.control, KEYS.shift];
 
 const SYSTEM = join(process.env.SystemRoot ?? "C:\\Windows", "System32");
 const PIPES = "\\\\.\\pipe\\";
+
+/** Where the tests keep their files. */
+export const TEMPORARY = tmpdir();
+
+/** The commands that build what only the tests need, beside the application in `binDir`. */
+export function builds() {
+  return [];
+}
 
 /** The command that runs npm with `args`; npm is a script here, which only a shell starts. */
 export function npm(args) {

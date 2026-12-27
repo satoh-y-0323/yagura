@@ -9,9 +9,13 @@ import {
   readlinkSync,
 } from "node:fs";
 import { createServer } from "node:net";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { withChildren } from "./unix.mjs";
 import { KEYS, request, waitFor } from "./webdriver.mjs";
+
+export { npm, signalAll } from "./unix.mjs";
 
 /** The executables beside each other in the build's directory, and their process names. */
 export const GUI = "yagura-gui";
@@ -20,9 +24,12 @@ export const DAEMON = "yagura-daemon";
 /** The keys held for copy (`c`) and paste (`v`) in a window. */
 export const CLIPBOARD_KEYS = [KEYS.control, KEYS.shift];
 
-/** The command that runs npm with `args`. */
-export function npm(args) {
-  return ["npm", ...args];
+/** Where the tests keep their files. */
+export const TEMPORARY = tmpdir();
+
+/** The commands that build what only the tests need, beside the application in `binDir`. */
+export function builds() {
+  return [];
 }
 
 /** The command that runs `command` on a virtual screen. */
@@ -36,17 +43,6 @@ export function onOwnScreen(command) {
 /** Whether this process has a screen from `onOwnScreen`. */
 export function hasScreen() {
   return Boolean(process.env.DISPLAY);
-}
-
-/** Sends `signal` to `child`, started detached, and all it started; whether any of them is left. */
-export function signalAll(child, signal) {
-  try {
-    if (child?.pid === undefined) return false;
-    process.kill(-child.pid, signal);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 /**
@@ -178,19 +174,7 @@ export function processesAtHome(directory) {
     .filter((entry) => /^\d+$/.test(entry) && Number(entry) !== process.pid)
     .map((entry) => status(Number(entry)))
     .filter((found) => found !== undefined);
-  const pids = new Set(
-    running.filter(({ pid }) => uses(pid, directory)).map(({ pid }) => pid),
-  );
-  let before;
-  do {
-    before = pids.size;
-    for (const { pid, parent } of running) {
-      if (pids.has(parent)) pids.add(pid);
-    }
-  } while (pids.size > before);
-  return running
-    .filter(({ pid }) => pids.has(pid))
-    .map(({ pid, name }) => ({ pid, name }));
+  return withChildren(running, ({ pid }) => uses(pid, directory));
 }
 
 export function isRunning(pid) {

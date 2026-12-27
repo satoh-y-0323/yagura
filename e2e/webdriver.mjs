@@ -7,7 +7,12 @@ import { setTimeout as delay } from "node:timers/promises";
 export const ELEMENT = "element-6066-11e4-a52e-4f735466cecf";
 const POLL_MS = 100;
 
-export const KEYS = { enter: "\uE007", control: "\uE009", shift: "\uE008" };
+export const KEYS = {
+  enter: "\uE007",
+  control: "\uE009",
+  shift: "\uE008",
+  meta: "\uE03D",
+};
 
 /** A colour nothing else on the screen has. */
 export function randomColour() {
