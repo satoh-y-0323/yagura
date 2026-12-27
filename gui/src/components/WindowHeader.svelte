@@ -12,6 +12,10 @@
    * The marks are icons, so what each means -- with the vendor and the
    * working directory, which are not shown as text -- is the header's
    * accessible description rather than a tooltip alone.
+   *
+   * A header too narrow for everything drops its parts in one fixed order: the ID,
+   * the place, the marks and the badge, the status word, then the buttons the
+   * window menu repeats. The name, the status icon and close never go.
    */
   import type { WindowActions } from '../session/window-actions';
   import type { WindowEntry } from '../stores/window-registry';
@@ -75,105 +79,124 @@
   aria-labelledby={titleId}
   aria-describedby={descriptionId}
 >
-  <span class="window-header__place">
-    <Icon name={entry.room === null ? 'folder' : 'messages-square'} size="xs" />
-    <span
-      class="window-header__place-name"
-      use:tooltip={{ text: placeName, announcedElsewhere: true }}>{placeName}</span
-    >
-    <Icon name="chevron-right" size="xs" />
-  </span>
-  <h2
-    id={titleId}
-    class="window-header__title"
-    use:tooltip={{ text: entry.displayName, announcedElsewhere: true }}
-  >
-    {entry.displayName}
-  </h2>
-  <StatusBadge
-    status={entry.detected.status}
-    variant="label"
-    reason={describeUnknownReasonSuffix(entry.detected)}
-  />
-  {#if unknownExplanation !== null}
-    <IconButton
-      data-window-control
-      class="window-header__why"
-      label={hints.whyUnknown}
-      toggletip={unknownExplanation}
-    >
-      <Icon name="info" size="sm" />
-    </IconButton>
-  {/if}
-  <span class="window-header__marks">
-    <McpMark mcpConnected={entry.mcpConnected} />
-    <StatusReportMark statusReportsMissing={entry.statusReportsMissing} />
-    <QueuedMark count={entry.queuedCount} />
-  </span>
-  {#if ticketChip !== null && onOpenTicketChip !== undefined}
-    {@const chip = ticketChip}
-    {@const open = onOpenTicketChip}
-    {@const ref = badgeReference(chip.ref)}
-    <!-- A window control: pressing it leaves the keyboard where it was rather than in the terminal. -->
-    <button
-      type="button"
-      class="window-header__ticket"
-      data-window-control
-      use:tooltip={{ text: plans.windowBadgeDescription(chip.others) }}
-      on:click={() => open(chip)}
-    >
-      <span class="window-header__ticket-ref"
-        >{ref.text}{#if ref.cut}…{/if}</span
+  <div class="window-header__row">
+    <span class="window-header__place">
+      <Icon name={entry.room === null ? 'folder' : 'messages-square'} size="xs" />
+      <span
+        class="window-header__place-name"
+        use:tooltip={{ text: placeName, announcedElsewhere: true }}>{placeName}</span
       >
-      <span class="window-header__ticket-title">{plans.windowBadgeTitle(chip.planTitle)}</span>
-      {#if chip.others > 0}
-        <span class="window-header__ticket-others">{plans.windowBadgeOthers(chip.others)}</span>
-      {/if}
-    </button>
-  {/if}
-  <span class="window-header__spacer"></span>
-  <span class="window-header__mark">
-    <WindowMark mark={entry.mark} windowId={entry.displayWindowId} size="header" />
-  </span>
-  <WindowControls
-    {entry}
-    {actions}
-    {themeStore}
-    {onRename}
-    offersSizeControls={variant === 'canvas'}
-  />
-  <span id={descriptionId} hidden>{description}</span>
+      <Icon name="chevron-right" size="xs" />
+    </span>
+    <h2
+      id={titleId}
+      class="window-header__title"
+      use:tooltip={{ text: entry.displayName, announcedElsewhere: true }}
+    >
+      {entry.displayName}
+    </h2>
+    <StatusBadge
+      status={entry.detected.status}
+      variant="label"
+      reason={describeUnknownReasonSuffix(entry.detected)}
+    />
+    {#if unknownExplanation !== null}
+      <IconButton
+        data-window-control
+        class="window-header__why"
+        label={hints.whyUnknown}
+        toggletip={unknownExplanation}
+      >
+        <Icon name="info" size="sm" />
+      </IconButton>
+    {/if}
+    <span class="window-header__marks">
+      <McpMark mcpConnected={entry.mcpConnected} />
+      <StatusReportMark statusReportsMissing={entry.statusReportsMissing} />
+      <QueuedMark count={entry.queuedCount} />
+    </span>
+    {#if ticketChip !== null && onOpenTicketChip !== undefined}
+      {@const chip = ticketChip}
+      {@const open = onOpenTicketChip}
+      {@const ref = badgeReference(chip.ref)}
+      <!-- A window control: pressing it leaves the keyboard where it was rather than in the terminal. -->
+      <button
+        type="button"
+        class="window-header__ticket"
+        data-window-control
+        use:tooltip={{ text: plans.windowBadgeDescription(chip.others) }}
+        on:click={() => open(chip)}
+      >
+        <span class="window-header__ticket-ref"
+          >{ref.text}{#if ref.cut}…{/if}</span
+        >
+        <span class="window-header__ticket-title">{plans.windowBadgeTitle(chip.planTitle)}</span>
+        {#if chip.others > 0}
+          <span class="window-header__ticket-others">{plans.windowBadgeOthers(chip.others)}</span>
+        {/if}
+      </button>
+    {/if}
+    <span class="window-header__spacer"></span>
+    <span class="window-header__mark">
+      <WindowMark mark={entry.mark} windowId={entry.displayWindowId} size="header" />
+    </span>
+    <WindowControls
+      {entry}
+      {actions}
+      {themeStore}
+      {onRename}
+      {ticketChip}
+      {onOpenTicketChip}
+      offersSizeControls={variant === 'canvas'}
+    />
+    <span id={descriptionId} hidden>{description}</span>
+  </div>
 </div>
 
 <style>
   .window-header {
     flex: 0 0 auto;
-    display: flex;
     container-type: inline-size;
-    align-items: center;
-    gap: var(--space-2);
     min-width: 0;
     border-bottom: var(--line-width) solid var(--line);
     background-color: var(--bg-chrome);
     color: var(--fg-default);
   }
 
+  /* The padding sits here, inside the container, so that a narrow header can give it up. */
+  .window-header__row {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    height: 100%;
+  }
+
   .window-header--focus {
+    container-name: focus-header;
     height: 36px;
+  }
+
+  .window-header--focus .window-header__row {
     padding: 0 var(--space-2) 0 var(--space-3);
   }
 
   .window-header--canvas {
+    container-name: canvas-header;
     height: 32px;
+  }
+
+  .window-header--canvas .window-header__row {
     padding: 0 var(--space-1) 0 var(--space-2);
   }
 
+  /* The place, the name and the badge give way before the status word does; the
+     floors leave the place and the badge the start of their text. */
   .window-header__place {
     display: inline-flex;
-    flex: 0 1 auto;
+    flex: 0 100 auto;
     align-items: center;
     gap: var(--space-1);
-    min-width: 0;
+    min-width: 48px;
     max-width: 30%;
     color: var(--fg-muted);
     font-size: var(--text-xs);
@@ -187,11 +210,16 @@
   }
 
   .window-header__title {
-    flex: 0 1 auto;
+    flex: 0 100 auto;
     min-width: 0;
     margin: 0;
     font-size: var(--text-sm);
     font-weight: var(--weight-semibold);
+  }
+
+  .window-header__row :global(.status-badge--label) {
+    flex-shrink: 1;
+    min-width: 26px;
   }
 
   /* A ghost icon button: no frame, the hover and focus layers come from the tokens. */
@@ -232,12 +260,12 @@
     color: var(--fg-muted);
   }
 
-  /* The plan's title gives way first; the reference (at most 18 characters) and "+N" stay whole. */
+  /* The plan's title gives way first, then the end of the reference; "+N" stays whole. */
   .window-header__ticket {
     display: inline-flex;
-    flex: 0 1 auto;
+    flex: 0 100 auto;
     align-items: center;
-    min-width: 0;
+    min-width: 40px;
     max-width: 40%;
     padding: 0 var(--space-1_5);
     border: var(--line-width) solid var(--line);
@@ -260,12 +288,15 @@
   }
 
   .window-header__ticket-ref {
-    flex: 0 0 auto;
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
     white-space: nowrap;
   }
 
   .window-header__ticket-title {
-    flex: 0 1 auto;
+    flex: 0 1000 auto;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -288,16 +319,145 @@
     flex: 0 0 auto;
   }
 
-  /* Where the title and the place have shrunk as far as they go, the ID goes first, then the mark. */
-  @container (inline-size < 360px) {
+  /* A badge can crowd a header of any width; below this one it may be gone. */
+  @container (inline-size >= 448px) {
+    .window-header__row:has(.window-header__ticket) .window-header__title {
+      min-width: 5em;
+    }
+  }
+
+  /* The name's floor: a few letters, whatever stands beside it. The status word stays
+     whole and the reason after it is cut, so a long reason does not push out the place. */
+  @container (inline-size < 700px) {
+    .window-header__title {
+      min-width: 5em;
+    }
+
+    .window-header__row :global(.status-badge--label) {
+      max-width: 130px;
+    }
+  }
+
+  /* What goes as the header narrows, in this order. Each width is where the parts still
+     shown, at their widest, would leave the name less than its floor. Canvas needs more
+     because of its two size buttons; Focus never gets narrow enough to lose a button
+     (MIN_WINDOW_SIZE in float-layout.ts). */
+  @container canvas-header (inline-size < 576px) {
     .window-header__mark :global(.window-mark__id) {
       display: none;
     }
   }
 
-  @container (inline-size < 280px) {
+  @container canvas-header (inline-size < 508px) {
+    .window-header__place {
+      display: none;
+    }
+  }
+
+  @container canvas-header (inline-size < 448px) {
+    .window-header__marks,
+    .window-header__ticket,
     .window-header__mark {
       display: none;
+    }
+  }
+
+  @container canvas-header (inline-size < 384px) {
+    /* Hidden from sight only: the word stays the status's name for assistive technology. */
+    .window-header__row :global(.status-badge__text) {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      clip-path: inset(50%);
+    }
+
+    .window-header__row :global(.status-badge--label) {
+      padding: 0 var(--space-1_5);
+    }
+  }
+
+  @container canvas-header (inline-size < 288px) {
+    .window-header__row {
+      gap: var(--space-1_5);
+    }
+
+    .window-header__title {
+      min-width: 4em;
+    }
+
+    .window-header__row :global(.window-header__why),
+    .window-header__row :global(.window-controls__extra) {
+      display: none;
+    }
+  }
+
+  @container focus-header (inline-size < 528px) {
+    .window-header__mark :global(.window-mark__id) {
+      display: none;
+    }
+  }
+
+  @container focus-header (inline-size < 464px) {
+    .window-header__place {
+      display: none;
+    }
+  }
+
+  @container focus-header (inline-size < 404px) {
+    .window-header__marks,
+    .window-header__ticket,
+    .window-header__mark {
+      display: none;
+    }
+  }
+
+  @container focus-header (inline-size < 340px) {
+    /* Hidden from sight only: the word stays the status's name for assistive technology. */
+    .window-header__row :global(.status-badge__text) {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      clip-path: inset(50%);
+    }
+
+    .window-header__row :global(.status-badge--label) {
+      padding: 0 var(--space-1_5);
+    }
+  }
+
+  /* Only a tiled window is this narrow. The sidebar row's menu still has every operation. */
+  @container canvas-header (inline-size < 160px) {
+    .window-header--canvas .window-header__row {
+      gap: var(--space-1);
+      padding: 0 var(--space-0_5) 0 var(--space-1);
+    }
+
+    .window-header__title {
+      flex: 1 1 auto;
+      min-width: 0;
+    }
+
+    .window-header__row :global(.status-badge--label) {
+      min-width: 0;
+      padding: 0;
+      background-color: transparent;
+    }
+
+    .window-header__spacer,
+    .window-header__row :global(.window-controls__menu) {
+      display: none;
+    }
+  }
+
+  /* An ellipsis would take the room of the few letters that fit. */
+  @container canvas-header (inline-size < 100px) {
+    .window-header--canvas .window-header__row {
+      gap: var(--space-0_5);
+      padding: 0 var(--space-0_5);
+    }
+
+    .window-header__title {
+      text-overflow: clip;
     }
   }
 </style>

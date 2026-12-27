@@ -36,7 +36,8 @@ yagura has two work views. In **Focus** (the default) the current window fills t
 the other windows keep running out of sight. In **Canvas** windows float and can be dragged,
 resized, minimized and maximized. Switch from the view menu in the sidebar header; yagura
 remembers your choice. "The current window" is the window on screen in Focus and the front window
-in Canvas. `minimize-window` and `toggle-maximize-window` work only in Canvas, and do nothing in
+in Canvas. A header too narrow for all its buttons drops the ones used less often; the window's menu,
+under `⋯` in the header and on its row in the sidebar, has them all. `minimize-window` and `toggle-maximize-window` work only in Canvas, and do nothing in
 Focus. With no window on screen, the operations on the current window do nothing.
 
 Next and previous follow the order of the sidebar, top to bottom, and wrap around at both ends; a
