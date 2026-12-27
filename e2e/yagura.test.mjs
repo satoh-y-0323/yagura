@@ -6,8 +6,10 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { frame, row, withApp } from "./app.mjs";
-import { isRunning } from "./processes.mjs";
-import { KEYS, button, waitFor } from "./webdriver.mjs";
+import { platform } from "./platform.mjs";
+import { KEYS, button, part, waitFor } from "./webdriver.mjs";
+
+const { CLIPBOARD_KEYS, isRunning } = platform;
 
 const token = () => `t${randomBytes(6).toString("hex")}`;
 
@@ -17,97 +19,48 @@ function lines(path) {
     : [];
 }
 
-/** Records each start with its folder, shows `text`, then records every line it is sent. */
+/** The command of a window that runs `recorder.mjs` showing `text`, and the files it writes. */
 function recorder(app, text) {
-  const starts = join(app.home, "starts");
-  const received = join(app.home, "received");
-  const script = app.script(
-    "recorder.sh",
-    `echo "$$ $PWD" >> '${starts}'
-printf '%s\\n' '${text}'
-while IFS= read -r line; do printf '%s\\n' "$line" >> '${received}'; done
-`,
-  );
-  return { command: ["/bin/sh", script], starts, received };
+  const id = token();
+  const starts = join(app.home, `${id}-starts`);
+  const received = join(app.home, `${id}-received`);
+  const command = app.program("recorder.mjs", starts, received, text);
+  return { command, starts, received };
 }
 
-/** Where the terminal of the window called `name` is on the page. */
-function terminalOf(page, name) {
-  return page.run(
-    `for (const frame of document.querySelectorAll('article')) {
-       if (frame.querySelector('h2').textContent.trim() !== arguments[0]) continue;
-       const { x, y, width, height } = frame.querySelector('canvas').getBoundingClientRect();
-       return { x, y, width, height };
-     }
-     return null;`,
-    name,
-  );
+/** A colour nothing else on the screen has. */
+function randomColour() {
+  return [randomInt(200, 256), randomInt(0, 40), randomInt(120, 256)];
 }
 
-/** How many pixels of that terminal have exactly the colour `rgb`. */
-function pixelsOf(page, name, rgb) {
-  return page.run(
-    `for (const frame of document.querySelectorAll('article')) {
-       if (frame.querySelector('h2').textContent.trim() !== arguments[0]) continue;
-       const canvas = frame.querySelector('canvas');
-       const { data } = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
-       const [r, g, b] = arguments[1];
-       let count = 0;
-       for (let i = 0; i < data.length; i += 4) {
-         if (data[i] === r && data[i + 1] === g && data[i + 2] === b) count += 1;
-       }
-       return count;
-     }
-     return 0;`,
-    name,
-    rgb,
-  );
-}
+const paint = (colour) => `paint ${colour.join(";")}`;
 
 test("the application starts and shows its main window", () =>
   withApp("startup", async ({ page }) => {
     assert.equal(await page.run("return document.readyState"), "complete");
-    assert.equal(
-      await page.run("return document.querySelector('nav').checkVisibility()"),
-      true,
-    );
+    await page.find(button("Windows", part("navigation")));
   }));
 
 test("a new window runs its command in the chosen folder and draws what it prints", () =>
   withApp("open", async (app) => {
     const { page } = app;
     await app.connected();
-    const colour = [randomInt(200, 256), randomInt(0, 40), randomInt(120, 256)];
-    const ranIn = join(app.home, "ran-in");
-    // Ten cells of a colour nothing else on the page uses.
-    const script = app.script(
-      "colour.sh",
-      `pwd > '${ranIn}'
-printf '\\033[48;2;${colour.join(";")}m          \\033[0m\\n'
-read -r line
-`,
-    );
+    const colour = randomColour();
+    const { command, starts } = recorder(app, paint(colour));
 
-    await app.openWindow({
-      command: ["/bin/sh", script],
-      folder: app.project,
-      name: "painter",
-    });
+    await app.openWindow({ command, folder: app.project, name: "painter" });
 
     await page.find(frame("painter"));
     await waitFor(
       "the folder the command ran in",
-      () => lines(ranIn).length === 1,
+      () => lines(starts).length === 1,
     );
-    assert.deepEqual(lines(ranIn), [app.project]);
-    await waitFor(
-      "the printed colour on screen",
-      async () => (await pixelsOf(page, "painter", colour)) > 500,
-    );
+    assert.equal(lines(starts)[0].split(" ")[1], app.project);
+    await app.painted(colour);
     await app.capture("drawn");
   }));
 
-test("text typed into a window and text copied from it reach its program", () =>
+test("text typed into a window and text copied from it reach its program, and its answer the screen", () =>
   withApp("input", async (app) => {
     const { page } = app;
     await app.connected();
@@ -116,23 +69,24 @@ test("text typed into a window and text copied from it reach its program", () =>
     const { command, starts, received } = recorder(app, shownText);
     await app.openWindow({ command, folder: app.project, name: "listener" });
     await waitFor("the program", () => lines(starts).length === 1);
-    const terminal = await waitFor("the terminal", () =>
-      terminalOf(page, "listener"),
-    );
-    const firstLine = [terminal.x + 30, terminal.y + 10];
 
-    await page.clickAt(...firstLine);
+    await app.clickTerminal("listener");
     await page.type(typed + KEYS.enter);
     await waitFor("the typed line", () => lines(received).length === 1);
     assert.deepEqual(lines(received), [typed]);
 
-    await page.clickAt(...firstLine, 2);
+    await app.clickTerminal("listener", 2);
     await app.capture("selected");
-    await page.chord([KEYS.control, KEYS.shift], "c");
-    await page.chord([KEYS.control, KEYS.shift], "v");
+    await page.chord(CLIPBOARD_KEYS, "c");
+    await page.chord(CLIPBOARD_KEYS, "v");
     await page.type(KEYS.enter);
     await waitFor("the pasted line", () => lines(received).length === 2);
     assert.deepEqual(lines(received), [typed, shownText]);
+
+    const colour = randomColour();
+    await page.type(paint(colour) + KEYS.enter);
+    await app.painted(colour);
+    await app.capture("answered");
   }));
 
 test("a renamed window keeps its name and keeps running while the application is closed", () =>
@@ -143,11 +97,10 @@ test("a renamed window keeps its name and keeps running while the application is
     await waitFor("the program", () => lines(starts).length === 1);
 
     await app.page.click(button("Window menu", frame("before")));
-    await app.page.click(
-      '//button[@role="menuitem"][normalize-space(.)="Rename…"]',
-    );
-    await app.page.fill("//dialog[@open]//input", "after");
-    await app.page.click(button("Rename", "//dialog[@open]"));
+    await app.page.click(part("menuitem", "Rename…"));
+    const dialog = part("dialog", "Rename window");
+    await app.page.fill(part("textbox", undefined, dialog), "after");
+    await app.page.click(button("Rename", dialog));
     await app.page.find(row("after"));
     await app.page.find(frame("after"));
     await app.page.waitGone(row("before"));
@@ -161,10 +114,7 @@ test("a renamed window keeps its name and keeps running while the application is
     await app.start();
 
     await app.page.find(row("after"));
-    const terminal = await waitFor("the terminal", () =>
-      terminalOf(app.page, "after"),
-    );
-    await app.page.clickAt(terminal.x + 30, terminal.y + 10);
+    await app.clickTerminal("after");
     const typed = token();
     await app.page.type(typed + KEYS.enter);
     await waitFor(
@@ -175,28 +125,56 @@ test("a renamed window keeps its name and keeps running while the application is
     assert.equal(lines(starts).length, 1, "the program was started again");
   }));
 
+test("choosing a window in the list shows it, and typing goes to it alone", () =>
+  withApp("switch", async (app) => {
+    const { page } = app;
+    await app.connected();
+    const windows = ["first", "second"].map((name) => {
+      const colour = randomColour();
+      return { name, colour, ...recorder(app, paint(colour)) };
+    });
+    const [first, second] = windows;
+    const isShown = async ({ name, colour }) => {
+      await page.find(frame(name));
+      await app.painted(colour);
+    };
+    for (const { name, command } of windows) {
+      await app.openWindow({ command, folder: app.project, name });
+    }
+    await isShown(second);
+    await app.capture("second-opened");
+
+    for (const [chosen, other] of [
+      [first, second],
+      [second, first],
+    ]) {
+      await page.click(row(chosen.name));
+
+      await page.waitGone(frame(other.name));
+      await isShown(chosen);
+      assert.equal((await page.look(other.colour)).pixels, 0);
+      await app.clickTerminal(chosen.name);
+      await page.type(`for ${chosen.name}${KEYS.enter}`);
+      await waitFor("the line", () => lines(chosen.received).length === 1);
+      assert.deepEqual(lines(chosen.received), [`for ${chosen.name}`]);
+      await app.capture(`${chosen.name}-chosen`);
+    }
+    assert.deepEqual(lines(first.received), ["for first"]);
+  }));
+
 test("closing a window asks first, then ends the window and every process it started", () =>
   withApp("close", async (app) => {
     const { page } = app;
     await app.connected();
     const pids = join(app.home, "pids");
-    const script = app.script(
-      "family.sh",
-      `sleep 100000 &
-echo "$!" >> '${pids}'
-echo "$$" >> '${pids}'
-wait
-`,
-    );
     await app.openWindow({
-      command: ["/bin/sh", script],
+      command: app.program("family.mjs", pids),
       folder: app.project,
       name: "family",
     });
     await waitFor("both processes", () => lines(pids).length === 2);
     const family = lines(pids).map(Number);
-    const dialog =
-      '//dialog[@open][.//h2[normalize-space(.)="Close “family”?"]]';
+    const dialog = part("dialog", "Close “family”?");
 
     await page.click(button("Close", frame("family")));
     await page.find(dialog);
@@ -209,8 +187,9 @@ wait
     await page.click(button("Close", frame("family")));
     await page.click(button("Close window", dialog));
     await page.waitGone(row("family"));
-    await page.find('//h2[normalize-space(.)="No windows open"]');
+    await page.find(part("heading", "No windows open"));
     await waitFor("both processes to end", () => !family.some(isRunning));
+    await app.capture("closed");
   }));
 
 test("the windows lost when the machine went down can be reopened", () =>
@@ -225,7 +204,7 @@ test("the windows lost when the machine went down can be reopened", () =>
 
     await app.page.click(button("Choose windows…"));
     await app.page.find(
-      '//dialog[@open]//label[.//span[normalize-space(.)="keeper"]]',
+      part("checkbox", /^keeper/, part("dialog", "Reopen windows")),
     );
     await app.capture("offered");
     await app.page.click(button("Reopen 1 window"));
@@ -235,4 +214,34 @@ test("the windows lost when the machine went down can be reopened", () =>
     const again = lines(starts)[1].split(" ");
     assert.equal(again[1], app.project);
     assert.ok(isRunning(Number(again[0])));
+  }));
+
+test("the theme chosen in Settings changes how the application looks", () =>
+  withApp("theme", async (app) => {
+    const { page } = app;
+    const settings = part("region", "Settings");
+    const isBright = async () => (await page.look()).brightness > 0.5;
+
+    await page.click(button("Settings", part("navigation")));
+    await page.find(part("heading", "Appearance", settings));
+    await app.capture("settings");
+    // Back again as well: whichever theme it starts with, one of the choices changes it.
+    for (const [theme, bright] of [
+      ["Dark", false],
+      ["Light", true],
+      ["Dark", false],
+    ]) {
+      await page.click(
+        part("radio", theme, part("radiogroup", "App theme", settings)),
+      );
+      await waitFor(
+        `a screen in the ${theme} theme`,
+        async () => (await isBright()) === bright,
+      );
+      await app.capture(theme.toLowerCase());
+    }
+
+    await page.click(button("Close", settings));
+    await page.waitGone(settings);
+    assert.equal(await isBright(), false, "leaving Settings undid the theme");
   }));

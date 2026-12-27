@@ -1,4 +1,4 @@
-// The part of the W3C WebDriver protocol the tests use, spoken directly to WebKitWebDriver, so
+// The part of the W3C WebDriver protocol the tests use, spoken directly to the system's driver, so
 // the E2E needs no package of its own.
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -40,15 +40,38 @@ async function request(base, method, path, body) {
   return value;
 }
 
-/** An XPath string literal for `text`, whatever quotes it holds. */
-function literal(text) {
-  return text.includes('"') ? `'${text}'` : `"${text}"`;
+/**
+ * The elements that can have a role without saying so in a `role` attribute. This only narrows the
+ * search: the driver says which role and name each one really has.
+ */
+const CANDIDATES = {
+  article: "article",
+  button: "button",
+  checkbox: "input",
+  complementary: "aside",
+  dialog: "dialog",
+  heading: "h1, h2, h3",
+  navigation: "nav",
+  radio: "input",
+  region: "section",
+  textbox: "input, textarea",
+};
+
+/**
+ * The part of the screen with that accessible role and name, as assistive technology is told them,
+ * inside the part `within`. `name` is the whole name, a pattern, or left out for any.
+ */
+export function part(role, name, within) {
+  return { role, name, within };
 }
 
-/** The buttons a reader would call `name`, by label or by text, below `scope` (an XPath). */
-export function button(name, scope = "") {
-  const wanted = literal(name);
-  return `${scope}//button[@aria-label=${wanted} or normalize-space(.)=${wanted}]`;
+export function button(name, within) {
+  return part("button", name, within);
+}
+
+function describe({ role, name, within }) {
+  const own = name === undefined ? role : `${role} ${name}`;
+  return within === undefined ? own : `${own} in ${describe(within)}`;
 }
 
 export class Session {
@@ -57,11 +80,9 @@ export class Session {
     this.path = `/session/${id}`;
   }
 
-  static async start(base, binary) {
+  static async start(base, capabilities) {
     const { sessionId } = await request(base, "POST", "/session", {
-      capabilities: {
-        alwaysMatch: { "webkitgtk:browserOptions": { binary, args: [] } },
-      },
+      capabilities: { alwaysMatch: capabilities },
     });
     return new Session(base, sessionId);
   }
@@ -86,55 +107,116 @@ export class Session {
     return Buffer.from(await this.send("GET", "/screenshot"), "base64");
   }
 
-  /** The elements `xpath` finds that are on screen. */
-  async shown(xpath) {
-    const found = await this.send("POST", "/elements", {
-      using: "xpath",
-      value: xpath,
-    });
+  /**
+   * What the screen shows, read from a screenshot: how many pixels have exactly the colour `rgb`,
+   * and how bright all of them are on average, from 0 (black) to 1 (white).
+   */
+  async look(rgb = []) {
+    // The page only decodes the image; none of its own elements is asked.
+    return this.run(
+      `const [png, rgb] = arguments;
+       return (async () => {
+         const image = new Image();
+         image.src = "data:image/png;base64," + png;
+         await image.decode();
+         const canvas = document.createElement("canvas");
+         canvas.width = image.width;
+         canvas.height = image.height;
+         const context = canvas.getContext("2d");
+         context.drawImage(image, 0, 0);
+         const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
+         let pixels = 0;
+         let sum = 0;
+         for (let i = 0; i < data.length; i += 4) {
+           const [r, g, b] = data.subarray(i, i + 3);
+           if (r === rgb[0] && g === rgb[1] && b === rgb[2]) pixels += 1;
+           sum += r + g + b;
+         }
+         return { pixels, brightness: sum / (data.length / 4) / 3 / 255 };
+       })();`,
+      await this.send("GET", "/screenshot"),
+      rgb,
+    );
+  }
+
+  ask(element, what) {
+    return this.send("GET", `/element/${element[ELEMENT]}/${what}`);
+  }
+
+  /** The elements on screen that are `wanted`. */
+  async shown(wanted) {
+    const { role, name, within } = wanted;
+    const query = {
+      using: "css selector",
+      value: [CANDIDATES[role] ?? [], `[role="${role}"]`].flat().join(", "),
+    };
+    const scopes =
+      within === undefined
+        ? [""]
+        : (await this.shown(within)).map(
+            (outer) => `/element/${outer[ELEMENT]}`,
+          );
     const shown = [];
-    for (const element of found) {
-      if (await this.send("GET", `/element/${element[ELEMENT]}/displayed`))
-        shown.push(element);
+    for (const scope of scopes) {
+      for (const found of await this.send("POST", `${scope}/elements`, query)) {
+        const visible = await this.visiblePart(found);
+        if (!(await this.ask(visible, "displayed"))) continue;
+        if ((await this.ask(found, "computedrole")) !== role) continue;
+        const label = (await this.ask(found, "computedlabel")).trim();
+        const matches =
+          name instanceof RegExp
+            ? name.test(label)
+            : name === undefined || name === label;
+        if (matches) shown.push(visible);
+      }
     }
     return shown;
   }
 
-  /** Waits for the one element on screen `xpath` finds. */
-  find(xpath) {
-    return waitFor(xpath, async () => {
-      const shown = await this.shown(xpath);
+  /** What there is to see and press of `element`: a choice may be drawn by its label alone. */
+  visiblePart(element) {
+    return this.run(
+      `const [element] = arguments;
+       return ["radio", "checkbox"].includes(element.type) ? element.closest("label") ?? element : element;`,
+      element,
+    );
+  }
+
+  /** Waits for the one element on screen that is `wanted`. */
+  find(wanted) {
+    return waitFor(describe(wanted), async () => {
+      const shown = await this.shown(wanted);
       if (shown.length > 1) throw new Error(`${shown.length} elements match`);
       return shown[0];
     });
   }
 
-  waitGone(xpath) {
+  waitGone(wanted) {
     return waitFor(
-      `no ${xpath}`,
-      async () => (await this.shown(xpath)).length === 0,
+      `no ${describe(wanted)}`,
+      async () => (await this.shown(wanted)).length === 0,
     );
   }
 
-  async click(xpath) {
-    const element = await this.find(xpath);
-    // The driver scrolls the page only, not a list that scrolls inside it.
+  /** Finds the one element that is `wanted` and scrolls it into view, to act on it. */
+  async reach(wanted) {
+    const element = await this.find(wanted);
+    // The driver scrolls the page only, not a list or a dialog that scrolls inside it.
     await this.run(
       "arguments[0].scrollIntoView({ block: 'nearest' })",
       element,
     );
-    await this.send("POST", `/element/${element[ELEMENT]}/click`, {});
+    return `/element/${element[ELEMENT]}`;
   }
 
-  async fill(xpath, text) {
-    const element = await this.find(xpath);
-    await this.send("POST", `/element/${element[ELEMENT]}/clear`, {});
-    await this.send("POST", `/element/${element[ELEMENT]}/value`, { text });
+  async click(wanted) {
+    await this.send("POST", `${await this.reach(wanted)}/click`, {});
   }
 
-  async text(xpath) {
-    const element = await this.find(xpath);
-    return this.send("GET", `/element/${element[ELEMENT]}/text`);
+  async fill(wanted, text) {
+    const path = await this.reach(wanted);
+    await this.send("POST", `${path}/clear`, {});
+    await this.send("POST", `${path}/value`, { text });
   }
 
   /** Types `text` where the focus is, one key at a time. */

@@ -1,7 +1,7 @@
 // One isolated yagura: the built GUI and the daemon it starts, with every place they write to
 // inside a directory of the test's own.
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import {
   cpSync,
   existsSync,
@@ -12,11 +12,13 @@ import {
 import { createServer } from "node:net";
 import { join } from "node:path";
 
-import { endAtHome, processesAtHome } from "./processes.mjs";
-import { KEYS, Session, button, waitFor } from "./webdriver.mjs";
+import { platform } from "./platform.mjs";
+import { endAtHome } from "./processes.mjs";
+import { KEYS, Session, button, part, waitFor } from "./webdriver.mjs";
 
-const { E2E_BIN_DIR, E2E_RUN_DIR, E2E_RESULTS_DIR, DISPLAY, XAUTHORITY } =
-  process.env;
+const { E2E_BIN_DIR, E2E_RUN_DIR, E2E_RESULTS_DIR } = process.env;
+const DIALOG = part("dialog");
+const SIDEBAR = part("complementary");
 
 async function freePort() {
   const server = createServer();
@@ -30,62 +32,26 @@ export class App {
   constructor(name) {
     this.name = name;
     this.home = mkdtempSync(join(E2E_RUN_DIR, "t-"));
-    const directory = (path) => {
-      const full = join(this.home, path);
-      mkdirSync(full, { recursive: true, mode: 0o700 });
-      return full;
-    };
-    this.data = directory("data");
-    this.state = directory("state");
-    this.runtime = directory("run");
-    this.project = directory("project");
-    // Built from nothing rather than from the caller's environment: a variable that leads to the
-    // user's own yagura, session bus or CLIs cannot slip through.
-    this.env = {
-      HOME: this.home,
-      XDG_CONFIG_HOME: directory("config"),
-      XDG_DATA_HOME: this.data,
-      XDG_STATE_HOME: this.state,
-      XDG_CACHE_HOME: directory("cache"),
-      XDG_RUNTIME_DIR: this.runtime,
-      TMPDIR: directory("tmp"),
-      DBUS_SESSION_BUS_ADDRESS: `unix:path=${join(this.runtime, "no-bus")}`,
-      PATH: "/usr/bin:/bin",
-      SHELL: "/bin/sh",
-      LANG: "C.UTF-8",
-      // With a terminal's TERM the daemon takes this environment as it is; without one it reads
-      // the login shell's.
-      TERM: "xterm-256color",
-      DISPLAY,
-      XAUTHORITY,
-      GDK_BACKEND: "x11",
-      NO_AT_BRIDGE: "1",
-      TAURI_WEBVIEW_AUTOMATION: "true",
-    };
+    this.project = join(this.home, "project");
+    mkdirSync(this.project);
+    // An instance of its own as well as a home of its own, so not even a name is shared.
+    const instance = `e2e-${randomBytes(4).toString("hex")}`;
+    Object.assign(this, platform.isolate(this.home, instance));
   }
 
   /** Starts the GUI, which starts the daemon unless one of this home is running. */
   async start() {
     const port = await freePort();
     const base = `http://127.0.0.1:${port}`;
-    this.driver = spawn(
-      "WebKitWebDriver",
-      ["--host=127.0.0.1", `--port=${port}`],
-      {
-        env: this.env,
-        stdio: ["ignore", "inherit", "inherit"],
-      },
-    );
-    await waitFor("WebKitWebDriver", () => Session.isReady(base));
-    this.page = await Session.start(base, join(E2E_BIN_DIR, "yagura-gui"));
-    await this.page.find('//nav[contains(@class, "app-rail")]');
+    this.driver = platform.startDriver(port, this.env);
+    await waitFor("the WebDriver server", () => Session.isReady(base));
+    this.page = await Session.start(base, platform.capabilities(E2E_BIN_DIR));
+    await this.page.find(part("navigation"));
   }
 
   /** Waits until the GUI is talking to a daemon, and that one is this test's own. */
   async connected() {
-    await waitFor("the daemon of this test", () =>
-      existsSync(join(this.runtime, "yagura.sock")),
-    );
+    await waitFor("the daemon of this test", () => existsSync(this.endpoint));
   }
 
   /** Quits the GUI and leaves the daemon, as closing the application does. */
@@ -95,7 +61,9 @@ export class App {
     await waitFor(
       "the GUI to end",
       () =>
-        !processesAtHome(this.home).some(({ name }) => name === "yagura-gui"),
+        !platform
+          .processesAtHome(this.home)
+          .some(({ name }) => name === platform.GUI),
     );
     this.driver.kill();
     this.driver = undefined;
@@ -105,33 +73,55 @@ export class App {
   async loseEverything() {
     await this.quitGui();
     // The daemon first, so it cannot take note of its windows ending.
-    await endAtHome(this.home, "yagura-daemon");
+    await endAtHome(this.home, platform.DAEMON);
     await endAtHome(this.home);
   }
 
-  /** Writes a shell script a window can run, and returns its path. */
-  script(name, body) {
-    const path = join(this.home, name);
-    writeFileSync(path, body);
-    return path;
+  /** The command that runs `file` of the test programs in a window. */
+  program(file, ...args) {
+    return [
+      process.execPath,
+      join(import.meta.dirname, "programs", file),
+      ...args,
+    ];
   }
 
   /** Opens a window from the New window form with a custom command. */
   async openWindow({ command, folder, name }) {
     const { page } = this;
-    await page.click(button("New window", "//aside"));
-    const dialog = "//dialog[@open]";
+    await page.click(button("New window", SIDEBAR));
     // The profiles come from the daemon; the form picks one when they arrive.
-    await page.find(`${dialog}//label[.//span[normalize-space(.)="Shell"]]`);
-    await page.click(
-      `${dialog}//label[.//span[normalize-space(.)="Custom command"]]`,
+    await page.find(part("radio", "Shell", DIALOG));
+    await page.click(part("radio", "Custom command", DIALOG));
+    await page.fill(
+      part("textbox", /^Command/, DIALOG),
+      command.join(KEYS.enter),
     );
-    await page.fill(`${dialog}//textarea`, command.join(KEYS.enter));
-    await page.fill(field("Folder"), folder);
-    await page.fill(field("Name"), name);
-    await page.click(button("Open", dialog));
-    await page.waitGone(dialog);
+    await page.fill(part("textbox", "Folder", DIALOG), folder);
+    await page.fill(part("textbox", /^Name/, DIALOG), name);
+    await page.click(button("Open", DIALOG));
+    await page.waitGone(DIALOG);
     await page.find(row(name));
+  }
+
+  /** Clicks in the first line of the terminal of the window called `name`, `count` times. */
+  async clickTerminal(name, count = 1) {
+    const { page } = this;
+    // The terminal is a drawing, which has no role; its window has.
+    const { x, y } = await page.run(
+      `const { x, y } = arguments[0].querySelector("canvas").getBoundingClientRect();
+       return { x, y };`,
+      await page.find(frame(name)),
+    );
+    await page.clickAt(x + 30, y + 10, count);
+  }
+
+  /** Waits until the screen shows a bar of the colour `rgb`, as the test programs paint one. */
+  async painted(rgb) {
+    await waitFor(
+      `the colour ${rgb} on screen`,
+      async () => (await this.page.look(rgb)).pixels > 500,
+    );
   }
 
   /** Saves what the screen shows as evidence. */
@@ -145,9 +135,8 @@ export class App {
   async dispose() {
     try {
       if (this.page !== undefined) await this.capture("end").catch(() => {});
-      const logs = join(this.state, "yagura", "logs");
-      if (existsSync(logs)) {
-        cpSync(logs, join(E2E_RESULTS_DIR, `${this.name}-logs`), {
+      if (existsSync(this.logs)) {
+        cpSync(this.logs, join(E2E_RESULTS_DIR, `${this.name}-logs`), {
           recursive: true,
         });
       }
@@ -158,25 +147,20 @@ export class App {
   }
 }
 
-/** The input of the open dialog labelled `label`. */
-export function field(label) {
-  return `//dialog[@open]//input[@id=//label[starts-with(normalize-space(.), "${label}")]/@for]`;
-}
-
-/** The sidebar row of the window called `name`. */
+/** The sidebar row of the window called `name`; its name goes on with the window's status. */
 export function row(name) {
-  return `//aside//button[@data-window-id][.//span[contains(@class, "navigator-row__name") and normalize-space(.)="${name}"]]`;
+  return button(new RegExp(`^${RegExp.escape(name)}, `), SIDEBAR);
 }
 
-/** The frame of the window whose header says `name`. */
+/** The frame of the window called `name`. */
 export function frame(name) {
-  return `//article[.//h2[normalize-space(.)="${name}"]]`;
+  return part("article", name);
 }
 
 /** Runs `body` with an App of its own, and ends everything it started however that goes. */
 export async function withApp(name, body) {
   assert.ok(
-    E2E_BIN_DIR && E2E_RUN_DIR && E2E_RESULTS_DIR && DISPLAY,
+    E2E_BIN_DIR && E2E_RUN_DIR && E2E_RESULTS_DIR && platform?.hasScreen(),
     "start with e2e/run.mjs",
   );
   const app = new App(name);
