@@ -333,7 +333,13 @@ export class Session {
          if (node.nodeType !== Node.TEXT_NODE || node.data.trim() === "") continue;
          const range = document.createRange();
          range.selectNodeContents(node);
-         for (const line of range.getClientRects()) add(holder, node.data.trim(), line);
+         // Chromium lists a line it ends in an ellipsis twice: whole, then as far as it is drawn.
+         const starts = new Set();
+         for (const line of range.getClientRects()) {
+           const start = line.left + " " + line.top;
+           if (!starts.has(start)) add(holder, node.data.trim(), line);
+           starts.add(start);
+         }
        }
        return found;`,
       await this.find(wanted),
