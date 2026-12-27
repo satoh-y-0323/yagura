@@ -38,6 +38,7 @@ export const dummyMessages = {
     reconnect: 'DUMMY_reconnect',
     howToInstall: 'DUMMY_howToInstall',
     retry: 'DUMMY_retry',
+    retrying: 'DUMMY_retrying',
   },
   dialogs: {
     closeWindowConfirmTitle: (name) => `DUMMY_closeWindowConfirmTitle(${name})`,
@@ -628,6 +629,15 @@ export const dummyMessages = {
     }),
     exitedBody: 'DUMMY_workArea_exitedBody',
     goToWindow: (name) => `DUMMY_workArea_goToWindow(${name})`,
+    connectingTitle: 'DUMMY_workArea_connectingTitle',
+    connectingBody: 'DUMMY_workArea_connectingBody',
+    daemonStartFailedTitle: 'DUMMY_workArea_daemonStartFailedTitle',
+    daemonStartFailures: {
+      not_found: 'DUMMY_workArea_daemonStartFailures_not_found',
+      spawn_failed: 'DUMMY_workArea_daemonStartFailures_spawn_failed',
+      no_answer: 'DUMMY_workArea_daemonStartFailures_no_answer',
+    },
+    windowListFailed: 'DUMMY_workArea_windowListFailed',
   },
   actionBlocks: {
     noWindowOnScreen: 'DUMMY_actionBlocks_noWindowOnScreen',
@@ -635,6 +645,7 @@ export const dummyMessages = {
     boardOpen: 'DUMMY_actionBlocks_boardOpen',
     nowhereToGo: 'DUMMY_actionBlocks_nowhereToGo',
     noWindows: 'DUMMY_actionBlocks_noWindows',
+    windowsUnread: 'DUMMY_actionBlocks_windowsUnread',
     nothingNeedsYou: 'DUMMY_actionBlocks_nothingNeedsYou',
   },
   picker: {
@@ -647,6 +658,7 @@ export const dummyMessages = {
     otherWindowsHeading: 'DUMMY_picker_otherWindowsHeading',
     current: 'DUMMY_picker_current',
     noWindows: 'DUMMY_picker_noWindows',
+    windowsUnread: 'DUMMY_picker_windowsUnread',
     noWindowMatch: (query) => `DUMMY_picker_noWindowMatch(${query})`,
     noWindowMatchHint: 'DUMMY_picker_noWindowMatchHint',
     noCommandMatch: (query) => `DUMMY_picker_noCommandMatch(${query})`,

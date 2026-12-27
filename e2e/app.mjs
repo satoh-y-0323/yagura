@@ -3,13 +3,15 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import {
+  copyFileSync,
   cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { extname, join } from "node:path";
 
 import { platform } from "./platform.mjs";
 import { endAtHome } from "./processes.mjs";
@@ -18,6 +20,8 @@ import { KEYS, Session, button, part, waitFor } from "./webdriver.mjs";
 const { E2E_BIN_DIR, E2E_RUN_DIR, E2E_RESULTS_DIR } = process.env;
 const DIALOG = part("dialog");
 const SIDEBAR = part("complementary");
+/** What a build leaves beside the programs that none of them reads. */
+const BUILD_ONLY = [".d", ".pdb", ".rlib"];
 
 export class App {
   constructor(name, options = {}) {
@@ -29,12 +33,34 @@ export class App {
     // An instance of its own as well as a home of its own, so not even a name is shared.
     const instance = `tmp-e2e-${randomBytes(4).toString("hex")}`;
     this.isolated = platform.isolate(this.home, instance);
+    this.binDir = options.ownPrograms ? this.copyPrograms() : E2E_BIN_DIR;
+  }
+
+  /** Copies the application without its daemon to a directory of this test, and returns that. */
+  copyPrograms() {
+    const directory = join(this.home, "bin");
+    mkdirSync(directory);
+    for (const entry of readdirSync(E2E_BIN_DIR, { withFileTypes: true })) {
+      const { name } = entry;
+      if (!entry.isFile() || name === platform.DAEMON) continue;
+      if (BUILD_ONLY.includes(extname(name))) continue;
+      copyFileSync(join(E2E_BIN_DIR, name), join(directory, name));
+    }
+    return directory;
+  }
+
+  /** Puts `program` of the build where this test's copy of the application looks for its daemon. */
+  installDaemon(program = platform.DAEMON) {
+    copyFileSync(
+      join(E2E_BIN_DIR, program),
+      join(this.binDir, platform.DAEMON),
+    );
   }
 
   /** Starts the GUI, which starts the daemon unless one of this home is running. */
   async start() {
     this.page = new Session(
-      await platform.open(E2E_BIN_DIR, this.isolated, this.options),
+      await platform.open(this.binDir, this.isolated, this.options),
     );
     await this.page.find(part("navigation"));
   }
@@ -78,6 +104,23 @@ export class App {
   agent({ plan, window, vendor }) {
     const bridge = join(E2E_BIN_DIR, "yagura-mcp");
     return this.program("agent.mjs", bridge, plan, window, vendor);
+  }
+
+  /** Chooses the application's theme in Settings and goes back to the windows. */
+  async chooseTheme(theme) {
+    const { page } = this;
+    const settings = part("region", "Settings");
+    await page.click(button("Settings", part("navigation")));
+    await page.click(button("Appearance", settings));
+    await page.click(
+      part("radio", theme, part("radiogroup", "App theme", settings)),
+    );
+    await waitFor(
+      `a screen in the ${theme} theme`,
+      async () => (await page.look()).brightness > 0.5 === (theme === "Light"),
+    );
+    await page.click(button("Close", settings));
+    await page.waitGone(settings);
   }
 
   /** Opens a window from the New window form with a custom command. */
@@ -168,7 +211,8 @@ export function frame(name) {
 /**
  * Runs `body` with an App of its own, and ends everything it started however that goes. A test that
  * copies takes `{ ownClipboard: true }`, or it could write to the clipboard of the user; such an App
- * cannot quit.
+ * cannot quit. With `{ ownPrograms: true }` it runs a copy of the application that has no daemon until
+ * `installDaemon`. `beforeStart` gets the App before the application starts.
  */
 export async function withApp(name, body, options) {
   assert.ok(
@@ -177,6 +221,7 @@ export async function withApp(name, body, options) {
   );
   const app = new App(name, options);
   try {
+    options?.beforeStart?.(app);
     await app.start();
     await body(app);
   } finally {

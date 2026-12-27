@@ -24,6 +24,7 @@ import type { ApprovalRequesterKind, WindowMark, WithdrawReason } from '../sessi
 import type {
   ClientConfigFailure,
   DaemonRecoveryStatus,
+  DaemonUnavailableReason,
   StartupEnvFailure,
 } from '../session/recovery-types';
 import type { DesktopNoticeAvailability, GuiPresence } from '../notices/notice-model';
@@ -840,6 +841,14 @@ export type CommandFailure =
       kind: 'unsupported';
       /** The wire tag of the request that was refused; never for display. */
       requestType: string;
+      /** The sentence the failure is told by. */
+      text: string;
+    }
+  | {
+      /** No daemon was running and none could be brought up, so the request was never sent. */
+      kind: 'daemon_unavailable';
+      /** What stood in the way. */
+      reason: DaemonUnavailableReason;
       /** The sentence the failure is told by. */
       text: string;
     }
@@ -1882,6 +1891,12 @@ const GUI_PRESENCES: Readonly<Record<GuiPresence, true>> = {
   lost: true,
 };
 
+const DAEMON_UNAVAILABLE_REASONS: Readonly<Record<DaemonUnavailableReason, true>> = {
+  not_found: true,
+  spawn_failed: true,
+  no_answer: true,
+};
+
 /** Reads `record[key]` as a key `values` owns, or throws naming `context`. */
 function requireOwnedKey(
   record: UntrustedRecord,
@@ -1976,6 +1991,18 @@ export function narrowCommandFailure(value: unknown): CommandFailure {
     return {
       kind: 'unsupported',
       requestType: requireString(value, 'request_type', context),
+      text: requireString(value, 'text', context),
+    };
+  }
+  if (kind === 'daemon_unavailable') {
+    return {
+      kind: 'daemon_unavailable',
+      reason: requireOwnedKey(
+        value,
+        'reason',
+        DAEMON_UNAVAILABLE_REASONS,
+        context
+      ) as DaemonUnavailableReason,
       text: requireString(value, 'text', context),
     };
   }

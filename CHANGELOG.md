@@ -230,6 +230,7 @@ and versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **yagura says so on its first screen when it can't start the daemon.** It used to show **No windows open**, and the cause came up only when you tried to open a window. The work area now says why the daemon could not be started and what to do about it, with a **Retry** button, and goes back to normal as soon as the daemon is reached. Until yagura has read which windows are open it no longer says that there are none; when that takes longer than a moment it says that it is connecting.
 - **Times, counts, window ids and vendors can be read in both built-in themes.** The faintest text keeps a contrast of at least 4.5:1 on every surface, in a hovered or selected row too, and a theme from `themes.toml` follows the same rule (see [`docs/themes.md`](docs/themes.md#contrast-and-color-validity)). The light theme's warning color is darker, so **Needs review** on the Board and the warnings under Settings > Permissions reach it as well, and the dark theme's secondary text is slightly lighter.
 - **On Windows, a screen reader is told which window a frame belongs to.** The frame around a window's terminal had no name of its own.
 - **On Linux, the first click on a profile in New window selects it.** With a window already open, the rows could move as the mouse was pressed, so the click landed beside the row and changed nothing.

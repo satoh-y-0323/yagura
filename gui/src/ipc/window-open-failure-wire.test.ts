@@ -24,6 +24,8 @@ interface WireVariant {
   required: string[];
   /** Keys the wire may omit or send as null. */
   optional: string[];
+  /** The values of each key whose type is an enum of the same source. */
+  closed: ReadonlyMap<string, readonly string[]>;
 }
 
 /** The serde representation of the failure: a tagged enum flattened beside shared keys. */
@@ -84,17 +86,44 @@ function splitByPresence(fields: RustField[]): { required: string[]; optional: s
   };
 }
 
-/** The index of the enum named `typeName`, whatever its visibility. */
-function enumHeaderIndex(source: string, typeName: string): number {
+/** Where the enum named `typeName` starts, whatever its visibility; -1 when there is none. */
+function findEnum(source: string, typeName: string): number {
   const header = new RegExp(
     `^[ \\t]*(?:pub(?:\\([^)]*\\))?[ \\t]+)?enum[ \\t]+${typeName}[ \\t]*\\{`,
     'm'
   );
-  const index = source.search(header);
+  return source.search(header);
+}
+
+/** The index of the enum named `typeName`, whatever its visibility. */
+function enumHeaderIndex(source: string, typeName: string): number {
+  const index = findEnum(source, typeName);
   if (index === -1) {
     throw new Error(`no Rust enum found named: ${typeName}`);
   }
   return index;
+}
+
+/** The values of each of `fields` whose type is a `snake_case` enum of `source`, by key. */
+function closedValues(source: string, fields: RustField[]): Map<string, string[]> {
+  const values = new Map<string, string[]>();
+  for (const { name, type } of fields) {
+    if (!/^[A-Z]\w*$/.test(type) || findEnum(source, type) === -1) {
+      continue;
+    }
+    const index = enumHeaderIndex(source, type);
+    const args = serdeAttributeArgs(source, index, type);
+    if (!/^\s*rename_all\s*=\s*"snake_case"\s*$/.test(args)) {
+      throw new Error(`unsupported serde attribute above ${type}: ${args}`);
+    }
+    const body = bracedBody(source, source.indexOf('{', index));
+    const names = [...body.matchAll(/^[ \t]*([A-Z]\w*)[ \t]*,/gm)];
+    values.set(
+      name,
+      names.map((match) => snakeCase(match[1] ?? ''))
+    );
+  }
+  return values;
 }
 
 /**
@@ -132,22 +161,22 @@ function wireShapeOf(source: string, structHeader: string): WireShape {
   let match: RegExpExecArray | null;
   while ((match = variantHeader.exec(body)) !== null) {
     const name = match[1] ?? '';
-    const own =
-      match[2] === '{'
-        ? splitByPresence(rustFields(bracedBody(body, match.index + match[0].length - 1)))
-        : { required: [], optional: [] };
+    const ownFields =
+      match[2] === '{' ? rustFields(bracedBody(body, match.index + match[0].length - 1)) : [];
+    const own = splitByPresence(ownFields);
     variants.push({
       tagValue: snakeCase(name),
       required: [...own.required, ...sharedFields.required],
       optional: own.optional,
+      closed: closedValues(source, ownFields),
     });
   }
   return { tagKey, shared: sharedFields.required, variants };
 }
 
 /** The distinct value sent under `key`, so its landing place can be found. */
-function sampleFor(key: string): string {
-  return `value-sent-under-${key}`;
+function sampleFor(variant: WireVariant, key: string): string {
+  return variant.closed.get(key)?.[0] ?? `value-sent-under-${key}`;
 }
 
 /** The string values a narrowed failure ended up carrying, under any name. */
@@ -162,7 +191,7 @@ function carriedStrings(failure: CommandFailure): Set<string> {
 function wireObject(shape: WireShape, variant: WireVariant): Record<string, unknown> {
   const object: Record<string, unknown> = { [shape.tagKey]: variant.tagValue };
   for (const key of [...variant.required, ...variant.optional]) {
-    object[key] = sampleFor(key);
+    object[key] = sampleFor(variant, key);
   }
   return object;
 }
@@ -178,8 +207,8 @@ function withKeyRenamed(object: Record<string, unknown>, key: string): Record<st
 
 /**
  * Every way `shape`'s key names and the boundary's disagree: a key the
- * boundary does not read, an arm it does not recognize, or a key it reads
- * from a spelling `shape` never uses. Empty when the two agree.
+ * boundary does not read, an arm or an enum's value it does not recognize, or a
+ * key it reads from a spelling `shape` never uses. Empty when the two agree.
  */
 function disagreementsWithBoundary(shape: WireShape): string[] {
   const problems: string[] = [];
@@ -198,8 +227,17 @@ function disagreementsWithBoundary(shape: WireShape): string[] {
     }
     const carried = carriedStrings(narrowed);
     for (const key of [...variant.required, ...variant.optional]) {
-      if (!carried.has(sampleFor(key))) {
+      if (!carried.has(sampleFor(variant, key))) {
         problems.push(`${variant.tagValue}.${key}: the value under this key did not arrive`);
+      }
+    }
+    for (const [key, values] of variant.closed) {
+      for (const value of values) {
+        try {
+          narrowCommandFailure({ ...whole, [key]: value });
+        } catch {
+          problems.push(`${variant.tagValue}.${key}: the value "${value}" was refused`);
+        }
       }
     }
     for (const key of variant.required) {
@@ -217,7 +255,7 @@ function disagreementsWithBoundary(shape: WireShape): string[] {
     }
     for (const key of variant.optional) {
       const stillCarried = carriedStrings(narrowCommandFailure(withKeyRenamed(whole, key)));
-      if (stillCarried.has(sampleFor(key))) {
+      if (stillCarried.has(sampleFor(variant, key))) {
         problems.push(`${variant.tagValue}.${key}: read from a spelling the Rust side never sends`);
       }
     }
@@ -347,6 +385,17 @@ describe('the agreement check answers for a source that disagrees', () => {
         '    },',
         ...LOCAL_ARM,
       ]),
+    ],
+    [
+      'an enum value the boundary does not know',
+      [
+        failureSource(['    DaemonUnavailable {', '        reason: Reason,', '    },']),
+        '#[serde(rename_all = "snake_case")]',
+        'enum Reason {',
+        '    NotFound,',
+        '    Exploded,',
+        '}',
+      ].join('\n'),
     ],
     [
       'the shared sentence under another name',

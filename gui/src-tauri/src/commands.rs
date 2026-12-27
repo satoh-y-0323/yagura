@@ -186,6 +186,25 @@ enum FailureKind {
         /// [`yagura_protocol::client_message_wire_tags`].
         request_type: String,
     },
+    /// No daemon was running and none could be brought up, so the request was
+    /// never sent.
+    DaemonUnavailable {
+        /// What stood in the way.
+        reason: DaemonUnavailableReason,
+    },
+}
+
+/// Why no daemon could be brought up, for a WebView that tells the user what
+/// to do about each. Serializes as a `snake_case` string.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+enum DaemonUnavailableReason {
+    /// Its executable is not next to the GUI's.
+    NotFound,
+    /// The operating system did not start its executable.
+    SpawnFailed,
+    /// It was started and accepted no connection in time.
+    NoAnswer,
 }
 
 /// The reply of [`list_restore_candidates`]: the windows lost before the
@@ -2103,16 +2122,22 @@ impl From<IpcError> for CommandFailure {
                 rejected_argument,
             },
             IpcError::Unsupported { request_type } => FailureKind::Unsupported { request_type },
+            IpcError::DaemonNotFound => FailureKind::DaemonUnavailable {
+                reason: DaemonUnavailableReason::NotFound,
+            },
+            IpcError::DaemonSpawn => FailureKind::DaemonUnavailable {
+                reason: DaemonUnavailableReason::SpawnFailed,
+            },
+            IpcError::ConnectTimeout => FailureKind::DaemonUnavailable {
+                reason: DaemonUnavailableReason::NoAnswer,
+            },
             // Refusals this Rust layer raised on its own: no `error.code` stands
             // behind them. Named one by one so a new variant has to be classified.
             IpcError::EndpointName(_)
             | IpcError::NotConnected
             | IpcError::ConnectionLost
-            | IpcError::ConnectTimeout
             | IpcError::UnexpectedReply
             | IpcError::Write
-            | IpcError::DaemonNotFound
-            | IpcError::DaemonSpawn
             | IpcError::InvalidArgument(_)
             | IpcError::WindowNotAttached { .. }
             | IpcError::ApproverNotRegistered => FailureKind::Local,

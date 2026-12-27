@@ -10,6 +10,12 @@
 export type DaemonRecoveryStatus = 'idle' | 'retrying' | 'exhausted';
 
 /**
+ * Why no daemon could be brought up for a command that needed one (mirrors the
+ * Rust `DaemonUnavailableReason` enum).
+ */
+export type DaemonUnavailableReason = 'not_found' | 'spawn_failed' | 'no_answer';
+
+/**
  * Why `client.toml` could not be loaded (mirrors the Rust
  * `ClientConfigFailure` enum).
  */

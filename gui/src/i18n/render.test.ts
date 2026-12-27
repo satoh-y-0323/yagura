@@ -447,6 +447,9 @@ describe('describeActionBlock: which message each reason picks', () => {
     expect(describeActionBlock(dummyMessages, 'no-windows')).toBe(
       dummyMessages.actionBlocks.noWindows
     );
+    expect(describeActionBlock(dummyMessages, 'windows-unread')).toBe(
+      dummyMessages.actionBlocks.windowsUnread
+    );
     expect(describeActionBlock(dummyMessages, 'board-open')).toBe(
       dummyMessages.actionBlocks.boardOpen
     );
@@ -476,6 +479,10 @@ describe('describePickerEmpty and describePickerResults', () => {
   it('names each kind of empty result, quoting what was typed and pointing to the other mode', () => {
     expect(describePickerEmpty(dummyMessages, { kind: 'no-windows' })).toEqual({
       title: dummyMessages.picker.noWindows,
+      hint: null,
+    });
+    expect(describePickerEmpty(dummyMessages, { kind: 'windows-unread' })).toEqual({
+      title: dummyMessages.picker.windowsUnread,
       hint: null,
     });
     expect(describePickerEmpty(dummyMessages, { kind: 'no-window-match', query: REV })).toEqual({

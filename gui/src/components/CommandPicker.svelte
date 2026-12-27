@@ -74,6 +74,8 @@
   export let mode: PickerMode;
   /** The open windows, in sidebar order. */
   export let windows: readonly WindowEntry[];
+  /** Whether a window list was read since the app started. */
+  export let isWindowListRead: boolean;
   export let currentId: string | null;
   /** The windows whose permission request waits for the user. */
   export let awaitingPermission: ReadonlySet<string>;
@@ -146,7 +148,12 @@
   }
 
   function sourceNow(): PickerSource<PickerEntry, PickerEntryAction> {
-    return { windows: windows.map(pickerWindowOf), currentId, actions: actionsNow() };
+    return {
+      windows: windows.map(pickerWindowOf),
+      isWindowListRead,
+      currentId,
+      actions: actionsNow(),
+    };
   }
 
   function followOpen(open: boolean): void {
@@ -167,13 +174,17 @@
 
   // Takes every source of the rows as an argument, so a pushed change reaches the
   // open picker and the picker's own state is not one of the `$:`'s dependencies.
-  function refreshFor(_windows: readonly WindowEntry[], _currentId: string | null): void {
+  function refreshFor(
+    _windows: readonly WindowEntry[],
+    _isWindowListRead: boolean,
+    _currentId: string | null
+  ): void {
     if (state !== null) {
       state = refreshPicker(state, sourceNow());
     }
   }
 
-  $: refreshFor(windows, currentId);
+  $: refreshFor(windows, isWindowListRead, currentId);
 
   /** Writes the input a mode opens with and puts the caret where that mode wants it. */
   async function showInput(shownMode: PickerMode): Promise<void> {
