@@ -836,7 +836,7 @@ impl Relay {
                 again.push_back(Held::Request(request));
             }
         }
-        again.extend(self.held.drain(..));
+        again.append(&mut self.held);
         self.held = again;
         if window {
             self.start_attempt();

@@ -520,7 +520,10 @@ mod detached {
 
     use crate::common::bins::capture_child_path;
     use windows::Win32::Foundation::{BOOL, CloseHandle, HANDLE};
-    use windows::Win32::System::JobObjects::IsProcessInJob;
+    use windows::Win32::System::JobObjects::{
+        IsProcessInJob, JOBOBJECT_BASIC_PROCESS_ID_LIST, JobObjectBasicProcessIdList,
+        QueryInformationJobObject,
+    };
     use windows::Win32::System::Threading::{
         GetCurrentProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
         TerminateProcess,
@@ -534,6 +537,28 @@ mod detached {
         // out-parameter for the call.
         unsafe { IsProcessInJob(process, None, &mut result) }.expect("IsProcessInJob");
         result.as_bool()
+    }
+
+    /// The processes in the job this process belongs to; of nested jobs, the innermost one.
+    fn own_job_processes() -> Vec<u32> {
+        const CAPACITY: usize = 4096;
+        let header = std::mem::offset_of!(JOBOBJECT_BASIC_PROCESS_ID_LIST, ProcessIdList);
+        let mut buffer = vec![0usize; header / size_of::<usize>() + CAPACITY];
+        let bytes = u32::try_from(size_of_val(buffer.as_slice())).unwrap();
+        // SAFETY: `buffer` is writable for `bytes` and aligned for the list, whose fields are
+        // integers, and the call writes no more ids than fit.
+        unsafe {
+            let list = buffer
+                .as_mut_ptr()
+                .cast::<JOBOBJECT_BASIC_PROCESS_ID_LIST>();
+            QueryInformationJobObject(None, JobObjectBasicProcessIdList, list.cast(), bytes, None)
+                .expect("QueryInformationJobObject");
+            let count = (*list).NumberOfProcessIdsInList as usize;
+            std::slice::from_raw_parts((&raw const (*list).ProcessIdList).cast::<usize>(), count)
+                .iter()
+                .map(|pid| u32::try_from(*pid).unwrap())
+                .collect()
+        }
     }
 
     // Only the GUI starts the daemon this way; `used_fallback` is what it tells the user
@@ -577,14 +602,22 @@ mod detached {
             )
         }
         .expect("the detached program must be openable");
-        let child_in_job = in_any_job(process);
+        // SAFETY: the pseudo handle of the current process needs no closing.
+        let caller_in_job = in_any_job(unsafe { GetCurrentProcess() });
+        // A job around the caller's own may refuse the breakaway and keep the child, so only
+        // the caller's own job says whether the child left it.
+        let child_in_callers_job = if caller_in_job {
+            let processes = own_job_processes();
+            assert!(processes.contains(&own_pid), "the caller's own job");
+            processes.contains(&pid)
+        } else {
+            in_any_job(process)
+        };
         // SAFETY: `process` is the live handle opened above and is closed exactly once.
         unsafe {
             let _ = TerminateProcess(process, 1);
             let _ = CloseHandle(process);
         }
-        // SAFETY: the pseudo handle of the current process needs no closing.
-        let caller_in_job = in_any_job(unsafe { GetCurrentProcess() });
 
         if outcome.used_fallback {
             assert!(
@@ -593,7 +626,7 @@ mod detached {
             );
         } else {
             assert!(
-                !child_in_job,
+                !child_in_callers_job,
                 "without the fallback reported, the daemon must not share the caller's job"
             );
         }
