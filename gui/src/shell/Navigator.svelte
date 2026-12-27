@@ -12,6 +12,7 @@
   import PopupMenu from '../components/PopupMenu.svelte';
   import StatusBadge from '../components/StatusBadge.svelte';
   import WindowMenu from '../components/WindowMenu.svelte';
+  import { tooltip } from '../components/tooltip';
   import type { Rect } from '../components/menu-position';
   import type { ActionVerdict } from '../keymap/action-availability';
   import { ariaKeyShortcutsOf, chordText } from '../keymap/key-chord';
@@ -47,6 +48,9 @@
   import { keepFocus } from '../components/focus-keeper';
 
   keepFocus();
+
+  /** The narrowest sidebar whose header has room for the filter's words beside the title and the buttons. */
+  const FILTER_WORDS_MIN_WIDTH = 280;
 
   export let entries: readonly WindowEntry[];
   /** The rooms as the sidebar renders them, top to bottom. */
@@ -124,6 +128,7 @@
   let menuTrigger: HTMLElement | undefined;
 
   $: needingCount = attentionCount(entries);
+  $: isFilterIconOnly = width < FILTER_WORDS_MIN_WIDTH;
   $: isCanvas = workMode === 'canvas';
   $: goToWindowKey = goToWindowChord === null ? null : chordText(goToWindowChord, platform);
   $: sections = needsYouView === null ? [] : needsYouSections(needsYouView.rows);
@@ -515,10 +520,13 @@
       type="button"
       class="btn btn-ghost navigator__tool navigator__filter"
       aria-pressed={needsYouView !== null}
+      use:tooltip={isFilterIconOnly
+        ? { text: sidebar.needsYou, announcedElsewhere: true }
+        : undefined}
       on:click={onToggleNeedsYou}
     >
       <Icon name="funnel" size="xs" />
-      {sidebar.needsYou}
+      <span class:navigator__filter-label--hidden={isFilterIconOnly}>{sidebar.needsYou}</span>
       {#if needingCount > 0}
         <span class="navigator__filter-count">{needingCount}</span>
       {/if}
@@ -813,6 +821,8 @@
     display: flex;
     flex: 0 0 auto;
     flex-direction: column;
+    /* The width is the user's alone: without this, a long name would widen the sidebar past it. */
+    min-width: 0;
     min-height: 0;
     background-color: var(--bg-chrome);
   }
@@ -830,8 +840,11 @@
     flex: 1 1 auto;
     min-width: 0;
     margin: 0;
+    overflow: hidden;
     font-size: var(--text-sm);
     font-weight: var(--weight-semibold);
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .navigator__count {
@@ -867,6 +880,15 @@
   .navigator__filter-count {
     font-weight: var(--weight-semibold);
     font-variant-numeric: tabular-nums;
+  }
+
+  /* The icon stands for the words, which stay the button's name. */
+  .navigator__filter-label--hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
 
   /* Drawn as a search field, since it opens the search by name, yet it is a button. */

@@ -68,6 +68,8 @@ window's program prints comes later, so wait for its bar with `painted` first.
   own for tests.
 - **Check that words can be read** with `contrasts`, which measures each word of a part against what the
   screenshot shows behind it. It names no colour, so a new palette that can be read fails no test.
+- **Check a small screen** with `layOut`, which gives the page that size; `drawn` answers which words and
+  icons are left of a part and where, and `sticksOut` how far the page reaches past its edge.
 
 ## Adding an operating system
 

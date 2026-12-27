@@ -484,7 +484,7 @@
     <div class="chat-drawer__head-actions">
       <button
         type="button"
-        class="btn btn-ghost"
+        class="btn btn-ghost chat-drawer__show-windows"
         aria-disabled={showWindowsBlock === null ? undefined : 'true'}
         aria-describedby={showWindowsBlock === null ? undefined : SHOW_WINDOWS_BLOCK_ID}
         use:tooltip={showWindowsBlock === null
@@ -598,7 +598,7 @@
           {@const status = windowStatuses.get(participant.window_id)}
           <span class="participant-chip">
             {#if status !== undefined}<StatusBadge {status} variant="icon" />{/if}
-            {participant.displayName}
+            <span class="participant-chip__name">{participant.displayName}</span>
           </span>
         {/each}
       </summary>
@@ -744,6 +744,7 @@
     flex-direction: column;
     min-width: 0;
     min-height: 0;
+    container-type: inline-size;
     border-left: var(--line-width) solid var(--line);
     background-color: var(--bg-raised);
     color: var(--fg-default);
@@ -802,6 +803,32 @@
     display: flex;
     align-items: center;
     gap: var(--space-0_5);
+  }
+
+  /* Half of a small window is less than the drawer's minimum: Show windows takes a row of its own,
+     so the room's name keeps the first one. */
+  @container (inline-size < 300px) {
+    .chat-drawer__head {
+      flex-wrap: wrap;
+      gap: var(--space-0_5);
+    }
+
+    /* Narrower still, beside a very wide sidebar: the buttons go below the name, not over it. */
+    .chat-drawer__heading {
+      flex-basis: 0;
+      min-width: min(96px, 100%);
+    }
+
+    .chat-drawer__head-actions {
+      display: contents;
+    }
+
+    .chat-drawer__show-windows {
+      flex: 1 0 100%;
+      order: 1;
+      padding-inline: var(--space-2);
+      text-align: start;
+    }
   }
 
   .chat-drawer__head-actions :global(.chat-drawer__icon) {
@@ -964,10 +991,19 @@
     display: inline-flex;
     align-items: center;
     gap: var(--space-1);
+    box-sizing: border-box;
+    max-width: 100%;
     padding: 0 var(--space-2);
     border: var(--line-width) solid var(--line);
     border-radius: var(--radius-full);
     color: var(--fg-default);
+  }
+
+  .participant-chip__name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .participants__list {

@@ -4985,6 +4985,9 @@
     flex: 1 1 auto;
     min-width: 0;
     min-height: 0;
+    /* A sidebar the user made very wide keeps its width in a small window; what is then too wide
+       for the rest is cut off here instead of making the whole page scroll. */
+    overflow-x: clip;
   }
 
   /* The windows over the notice lane: the lane takes its own height, so it covers nothing. */

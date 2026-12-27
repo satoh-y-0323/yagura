@@ -74,10 +74,14 @@ export class App {
     ];
   }
 
-  /** The command that makes the plan `plan` and opens the window `window` of `vendor`, as an agent does. */
-  agent({ plan, window, vendor }) {
+  /**
+   * The command that makes the plan `plan` and opens the window `window` of `vendor`, as an agent does.
+   * That window asks `question`, if there is one, as the vendor's CLI would.
+   */
+  agent({ plan, window, vendor, question }) {
     const bridge = join(E2E_BIN_DIR, "yagura-mcp");
-    return this.program("agent.mjs", bridge, plan, window, vendor);
+    const asked = question === undefined ? [] : [question];
+    return this.program("agent.mjs", bridge, plan, window, vendor, ...asked);
   }
 
   /** Opens a window from the New window form with a custom command. */

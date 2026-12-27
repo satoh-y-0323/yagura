@@ -260,6 +260,111 @@ export class Session {
     );
   }
 
+  /**
+   * Lays the page out in `width` by `height`, as on a screen that small. The application asks its
+   * window to be larger, so resizing the window could not get there.
+   */
+  async layOut(width, height) {
+    await this.run(
+      `const [width, height] = arguments;
+       const { style } = document.querySelector("main");
+       style.width = \`\${width}px\`;
+       style.height = \`\${height}px\`;
+       // What follows from a new size is drawn by the second frame.
+       return new Promise((resolve) =>
+         requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))));`,
+      width,
+      height,
+    );
+  }
+
+  /** How many pixels of what the page shows stick out of its right edge. */
+  sticksOut() {
+    return this.run(
+      `const main = document.querySelector("main");
+       const { right } = main.getBoundingClientRect();
+       // A part that is cut off by one around it does not stick out.
+       const reach = (element, limit) => {
+         const box = element.getBoundingClientRect();
+         const clips = getComputedStyle(element).overflowX !== "visible";
+         const own = Math.min(box.right, limit);
+         return Math.max(own, ...[...element.children].map((child) => reach(child, clips ? own : limit)));
+       };
+       return Math.max(0, Math.round(reach(main, Infinity) - right));`,
+    );
+  }
+
+  /** Where the part `wanted` is. */
+  async box(wanted) {
+    return this.run(
+      `const { left, top, right, bottom, width } = arguments[0].getBoundingClientRect();
+       return { left, top, right, bottom, width };`,
+      await this.find(wanted),
+    );
+  }
+
+  /**
+   * The words and icons in the part `wanted`, each with the `box` that is left of it where a part
+   * around it cuts it off, and the `width` it would have whole. An icon's `text` is empty.
+   */
+  async drawn(wanted) {
+    return this.run(
+      `const [element] = arguments;
+       const found = [];
+       const add = (node, text, { left, top, right, bottom, width }) => {
+         const box = { left, top, right, bottom };
+         for (let outer = node; outer !== null; outer = outer.parentElement) {
+           if (getComputedStyle(outer).overflowX === "visible") continue;
+           const edge = outer.getBoundingClientRect();
+           box.left = Math.max(box.left, edge.left);
+           box.top = Math.max(box.top, edge.top);
+           box.right = Math.min(box.right, edge.right);
+           box.bottom = Math.min(box.bottom, edge.bottom);
+         }
+         if (box.right <= box.left || box.bottom <= box.top) return;
+         found.push({ text, box, width });
+       };
+       const nodes = document.createTreeWalker(element, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+       while (nodes.nextNode()) {
+         const node = nodes.currentNode;
+         const holder = node.parentElement;
+         if (!holder.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
+         if (node.localName === "svg") add(node, "", node.getBoundingClientRect());
+         if (node.nodeType !== Node.TEXT_NODE || node.data.trim() === "") continue;
+         const range = document.createRange();
+         range.selectNodeContents(node);
+         for (const line of range.getClientRects()) add(holder, node.data.trim(), line);
+       }
+       return found;`,
+      await this.find(wanted),
+    );
+  }
+
+  /** Presses at one spot of the page, moves by `dx` and lets go. */
+  async drag({ x, y }, dx) {
+    const move = (to) => ({
+      type: "pointerMove",
+      duration: 0,
+      x: Math.round(to),
+      y: Math.round(y),
+    });
+    await this.send("POST", "/actions", {
+      actions: [
+        {
+          type: "pointer",
+          id: "mouse",
+          parameters: { pointerType: "mouse" },
+          actions: [
+            move(x),
+            { type: "pointerDown", button: 0 },
+            move(x + dx),
+            { type: "pointerUp", button: 0 },
+          ],
+        },
+      ],
+    });
+  }
+
   ask(element, what) {
     return this.send("GET", `/element/${element[ELEMENT]}/${what}`);
   }

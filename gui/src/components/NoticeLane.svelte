@@ -1,7 +1,8 @@
 <script lang="ts">
   /**
    * The notice lane: one line at the foot of the work surface, in the layout
-   * rather than over it. Display only: which cards show, in what order, and
+   * rather than over it; the counts get a second line only where they would leave
+   * a lone card too little for a name. Display only: which cards show, in what order, and
    * how many are left over is the feed's; this draws them left to right and
    * calls back. While it holds nothing it stays as an empty band of the same
    * height and is no landmark.
@@ -186,6 +187,7 @@
 <!-- A section with an accessible name is a region landmark; an empty lane has no name. -->
 <section
   class="notice-lane"
+  class:notice-lane--alone={alone}
   aria-label={empty ? undefined : banners.noticeLane}
   bind:this={element}
   on:focusin={forgetPress}
@@ -251,9 +253,22 @@
     min-width: var(--lane-card-min-width);
   }
 
-  /* A lone card takes what the counts leave, down to nothing: the counts reach every item. */
+  .notice-lane--alone {
+    flex: 0 0 auto;
+    flex-wrap: wrap;
+    align-content: center;
+    row-gap: var(--space-1);
+    height: auto;
+    min-height: var(--notice-lane-height);
+    padding-block: var(--space-0_5);
+  }
+
+  /* Wraps the counts once they would leave it less than a card's minimum; alone on its line, it
+     shrinks with the lane. */
   .notice-lane__slot--alone {
+    flex: 1 1 var(--lane-card-min-width);
     min-width: 0;
+    max-width: var(--lane-card-width);
   }
 
   .notice-lane__more {
@@ -284,6 +299,12 @@
     line-height: var(--leading-xs);
     white-space: nowrap;
     cursor: pointer;
+  }
+
+  /* Beside a lone card every pixel goes to the name on it, so a count is no wider than its text. */
+  .notice-lane__slot--alone + .notice-lane__more :global(.notice-lane__count) {
+    flex-basis: auto;
+    width: auto;
   }
 
   .notice-lane :global(.notice-lane__count:hover) {

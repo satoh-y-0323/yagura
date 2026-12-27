@@ -230,6 +230,7 @@ and versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **Chat, the notice cards and the sidebar stay readable in a small window** (800 pixels wide, or a small screen at 200% scaling). In a narrow Chat, **Show windows** goes below the room's name instead of over it. A card for a window that needs approval or input keeps the window's name and leaves the words to its icon when both do not fit. A long window name no longer widens the sidebar past the width you gave it, and a sidebar narrower than 280 pixels shows **Needs you** as its icon. With Chat open, neither the windows, the Board nor Settings makes the whole page scroll sideways.
 - **Times, counts, window ids and vendors can be read in both built-in themes.** The faintest text keeps a contrast of at least 4.5:1 on every surface, in a hovered or selected row too, and a theme from `themes.toml` follows the same rule (see [`docs/themes.md`](docs/themes.md#contrast-and-color-validity)). The light theme's warning color is darker, so **Needs review** on the Board and the warnings under Settings > Permissions reach it as well, and the dark theme's secondary text is slightly lighter.
 - **On Windows, a screen reader is told which window a frame belongs to.** The frame around a window's terminal had no name of its own.
 - **On Linux, the first click on a profile in New window selects it.** With a window already open, the rows could move as the mouse was pressed, so the click landed beside the row and changed nothing.

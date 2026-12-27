@@ -6,7 +6,7 @@
 import { describe, it, expect } from 'vitest';
 
 import { sanitizeForDisplay } from '../display/untrusted-text';
-import { resolveMessages } from './messages';
+import { resolveMessages, type TitleParts } from './messages';
 import {
   describeGoToCallingWindowParts,
   describeWindowCall,
@@ -33,8 +33,8 @@ describe('unknownReasons', () => {
 it('builds the window call titles and the card’s go-to sentence from their parts, and leaves the exited card’s go-to sentence as it is', () => {
   const english = resolveMessages();
   const { workArea } = english;
-  const joined = (parts: { before: string; name: string; after: string }): string =>
-    `${parts.before}${parts.name}${parts.after}`;
+  const joined = (parts: TitleParts): string =>
+    `${parts.before}${parts.name}${parts.after}${parts.state ?? ''}`;
   const reviewer = sanitizeForDisplay('reviewer');
 
   for (const [status, sentence] of [
@@ -44,7 +44,8 @@ it('builds the window call titles and the card’s go-to sentence from their par
     const parts = describeWindowCallParts(english, reviewer, status);
     expect(parts.name).toBe('reviewer');
     expect(joined(parts)).toBe(sentence);
-    expect(parts.sentence).toBe(`${parts.before}${parts.name}${parts.after}`);
+    // The icon of the status stands in for these words alone, so the name keeps both its quotes.
+    expect(`${parts.before}${parts.name}${parts.after}`).toBe('“reviewer”');
     expect(parts.sentence).toBe(sentence);
     expect(describeWindowCall(english, reviewer, status)).toBe(sentence);
   }

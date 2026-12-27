@@ -27,6 +27,8 @@ const COUNT = new Intl.NumberFormat('en-US');
 export interface TitleWords {
   before: string;
   after: string;
+  /** Words at the end that an icon beside the sentence says too, so a card may leave them out. */
+  state?: string;
 }
 
 /** The words of an approval heading, which the maker joins with the names. */
@@ -640,8 +642,12 @@ export const messagesEn = {
     /** A card that later events of its kind were folded into: the latest event's sentence first. */
     noticeAndMore: (sentence: UiText | DisplayLine, count: number): string =>
       `${sentence} and ${count} more`,
-    windowNeedsApprovalWords: { before: '“', after: '” needs approval' } satisfies TitleWords,
-    windowNeedsInputWords: { before: '“', after: '” needs input' } satisfies TitleWords,
+    windowNeedsApprovalWords: {
+      before: '“',
+      after: '”',
+      state: ' needs approval',
+    } satisfies TitleWords,
+    windowNeedsInputWords: { before: '“', after: '”', state: ' needs input' } satisfies TitleWords,
     // A card's go-to sentence; the arrow beside it is drawn, not said.
     goToCallingWindowWords: { before: 'Go to “', after: '”' } satisfies TitleWords,
     waitingForYouMore: (count: number): string => `+${count} waiting for you`,
