@@ -12,7 +12,7 @@ import {
 import { createServer } from "node:net";
 import { join } from "node:path";
 
-import { killAtHome, processesAtHome } from "./processes.mjs";
+import { endAtHome, processesAtHome } from "./processes.mjs";
 import { KEYS, Session, button, waitFor } from "./webdriver.mjs";
 
 const { E2E_BIN_DIR, E2E_RUN_DIR, E2E_RESULTS_DIR, DISPLAY, XAUTHORITY } =
@@ -105,12 +105,8 @@ export class App {
   async loseEverything() {
     await this.quitGui();
     // The daemon first, so it cannot take note of its windows ending.
-    killAtHome(this.home, "yagura-daemon");
-    killAtHome(this.home);
-    await waitFor(
-      "every process to end",
-      () => processesAtHome(this.home).length === 0,
-    );
+    await endAtHome(this.home, "yagura-daemon");
+    await endAtHome(this.home);
   }
 
   /** Writes a shell script a window can run, and returns its path. */
@@ -157,12 +153,8 @@ export class App {
       }
     } finally {
       this.driver?.kill();
-      killAtHome(this.home);
+      await endAtHome(this.home);
     }
-    await waitFor(
-      "every process to end",
-      () => processesAtHome(this.home).length === 0,
-    );
   }
 }
 

@@ -23,7 +23,8 @@ and `webkit2gtk-driver`, called `webkitgtk-webdriver` on newer releases), and wh
 Each test starts the application with an environment built from nothing (`app.mjs`), whose home, XDG,
 runtime and temporary directories are all in a directory of that test. No session bus is reachable
 from it, and its `PATH` holds the system's programs only, so none of your agent CLIs is found. A test
-ends every process that runs with its home, whether it passed or not.
+ends every process that runs with its home or holds a file in it, and waits for them, whether it
+passed or not.
 
 ## Adding a test
 

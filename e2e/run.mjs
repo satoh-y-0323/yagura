@@ -3,11 +3,12 @@
 // tests' own exit code.
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { killAtHome } from "./processes.mjs";
+import { endAtHome } from "./processes.mjs";
+import { waitFor } from "./webdriver.mjs";
 
 const E2E_DIR = import.meta.dirname;
 const ROOT = join(E2E_DIR, "..");
@@ -69,28 +70,39 @@ const binDir = join(JSON.parse(metadata.stdout).target_directory, "debug");
 rmSync(RESULTS, { recursive: true, force: true });
 mkdirSync(RESULTS, { recursive: true });
 // Short, because the sockets below it must fit in a socket address.
-const runDir = mkdtempSync(join(tmpdir(), "yg-e2e-"));
+const runDir = realpathSync(mkdtempSync(join(tmpdir(), "yg-e2e-")));
 let tests;
 
-function cleanUp() {
+/** Sends `signal` to the group of xvfb-run, its Xvfb and the tests; whether any of it is left. */
+function signalTests(signal) {
   try {
-    // The group holds xvfb-run, its Xvfb and the tests.
-    if (tests !== undefined) process.kill(-tests.pid, "SIGTERM");
+    if (tests?.pid === undefined) return false;
+    process.kill(-tests.pid, signal);
+    return true;
   } catch {
-    // All of them ended already.
+    return false;
   }
-  killAtHome(runDir);
-  rmSync(runDir, {
-    recursive: true,
-    force: true,
-    maxRetries: 5,
-    retryDelay: 100,
-  });
+}
+
+async function cleanUp() {
+  try {
+    signalTests("SIGTERM");
+    await waitFor("the tests to end", () => !signalTests(0), 10_000).catch(() =>
+      signalTests("SIGKILL"),
+    );
+    await endAtHome(runDir);
+  } finally {
+    rmSync(runDir, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 100,
+    });
+  }
 }
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
   process.on(signal, () => {
-    cleanUp();
-    process.exit(1);
+    void cleanUp().finally(() => process.exit(1));
   });
 }
 
@@ -123,6 +135,6 @@ try {
   const [status] = await once(tests, "exit");
   code = status ?? 1;
 } finally {
-  cleanUp();
+  await cleanUp();
 }
 process.exit(code);
