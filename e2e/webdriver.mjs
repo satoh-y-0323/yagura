@@ -196,6 +196,70 @@ export class Session {
     );
   }
 
+  /**
+   * The words the page shows in the part `wanted`, each with its contrast to what the screen shows
+   * behind it, from 1 (none) to 21. Words of a control that cannot act now are left out.
+   */
+  async contrasts(wanted) {
+    const element = await this.find(wanted);
+    const png = (await this.screenshot()).toString("base64");
+    return this.run(
+      `const [element, png] = arguments;
+       return (async () => {
+         const image = new Image();
+         image.src = "data:image/png;base64," + png;
+         await image.decode();
+         const canvas = document.createElement("canvas");
+         canvas.width = image.width;
+         canvas.height = image.height;
+         const context = canvas.getContext("2d", { willReadFrequently: true });
+         context.drawImage(image, 0, 0);
+         const scale = image.width / innerWidth;
+
+         const luminance = (rgb) => {
+           const [r, g, b] = rgb.map((value) => {
+             const part = value / 255;
+             return part <= 0.03928 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4;
+           });
+           return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+         };
+         // Letters cover less than half of the box around them, so its commonest colour is the ground.
+         const groundOf = ({ x, y, width, height }) => {
+           const box = [x, y, width, height].map((value) => Math.round(value * scale));
+           const { data } = context.getImageData(...box);
+           const counts = new Map();
+           for (let i = 0; i < data.length; i += 4) {
+             const colour = data.subarray(i, i + 3).join();
+             counts.set(colour, (counts.get(colour) ?? 0) + 1);
+           }
+           const [[ground]] = [...counts].sort(([, a], [, b]) => b - a);
+           return ground.split(",").map(Number);
+         };
+
+         const found = [];
+         const texts = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+         while (texts.nextNode()) {
+           const { data, parentElement } = texts.currentNode;
+           const text = data.trim();
+           if (text === "" || !parentElement.checkVisibility({ opacityProperty: true })) continue;
+           if (parentElement.closest(":disabled, [aria-disabled='true']")) continue;
+           const range = document.createRange();
+           range.selectNodeContents(texts.currentNode);
+           const box = range.getClientRects()[0];
+           const middle = box && [box.x + box.width / 2, box.y + box.height / 2];
+           // Scrolled away, cut off or covered.
+           if (!middle || !parentElement.contains(document.elementFromPoint(...middle))) continue;
+           const colour = getComputedStyle(parentElement).color.match(/[\\d.]+/g).slice(0, 3).map(Number);
+           const [light, dark] = [colour, groundOf(box)].map(luminance).sort((a, b) => b - a);
+           found.push({ text, contrast: (light + 0.05) / (dark + 0.05) });
+         }
+         return found;
+       })();`,
+      element,
+      png,
+    );
+  }
+
   ask(element, what) {
     return this.send("GET", `/element/${element[ELEMENT]}/${what}`);
   }

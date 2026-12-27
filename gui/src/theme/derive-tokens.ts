@@ -20,6 +20,11 @@ const LIGHT_BACKGROUND_LUMINANCE = 0.179;
 // status icon must keep.
 const LINE_STRONG_TARGET_RATIO = 3.2;
 
+const TEXT_TARGET_RATIO = 4.5;
+
+// Percent of the way to the background that `--fg-faint` goes at most, however strong the source.
+const FAINT_TEXT_MAX_STEP = 35;
+
 function parseHex(value: string | undefined): Rgb {
   const match = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(value ?? '');
   if (!match) {
@@ -56,6 +61,16 @@ function mix(from: Rgb, to: Rgb, amount: number): Rgb {
   ];
 }
 
+/** The color as `toHex` writes it, so a ratio is measured on what is drawn. */
+function rounded(c: Rgb): Rgb {
+  return [Math.round(c[0]), Math.round(c[1]), Math.round(c[2])];
+}
+
+/** What `withAlpha(fill, alpha)` looks like over `surface`. */
+function filled(surface: Rgb, fill: Rgb, alpha: number): Rgb {
+  return rounded(mix(surface, fill, Math.round(alpha * 255) / 255));
+}
+
 function luminance(c: Rgb): number {
   const channel = (v: number): number => {
     const s = v / 255;
@@ -89,15 +104,21 @@ function strongLine(background: Rgb, foreground: Rgb, surfaces: readonly Rgb[]):
 }
 
 /**
- * The faintest mix of `muted` toward the background that keeps the target
- * contrast against every surface, so a quiet status icon stays visible on each
- * of them. `muted` itself is returned when no mix qualifies: it is measured as
- * text at 4.5:1, so it also clears 3:1.
+ * The faintest mix of `muted` toward the background, at most `maxStep` percent
+ * of the way, that keeps `ratio` against every ground. `muted` itself when no
+ * mix qualifies: it is the readable end of the scale, and a palette whose own
+ * color is weaker than `ratio` is not corrected.
  */
-function quietIcon(muted: Rgb, background: Rgb, surfaces: readonly Rgb[]): Rgb {
-  for (let step = 100; step >= 1; step -= 1) {
-    const candidate = mix(muted, background, step / 100);
-    if (surfaces.every((surface) => contrast(candidate, surface) >= LINE_STRONG_TARGET_RATIO)) {
+function faintestMix(
+  muted: Rgb,
+  background: Rgb,
+  grounds: readonly Rgb[],
+  ratio: number,
+  maxStep: number
+): Rgb {
+  for (let step = maxStep; step >= 1; step -= 1) {
+    const candidate = rounded(mix(muted, background, step / 100));
+    if (grounds.every((ground) => contrast(candidate, ground) >= ratio)) {
       return candidate;
     }
   }
@@ -122,9 +143,20 @@ export function deriveTokens(palette: Palette): DerivedTokens {
 
   const chrome = light ? mix(background, foreground, 0.045) : mix(background, BLACK, 0.25);
   const muted = textSecondary;
-  const faint = mix(muted, background, 0.35);
   const [hover, pressed, selected] = light ? [0.05, 0.09, 0.08] : [0.07, 0.11, 0.1];
   const tintAlpha = light ? 0.12 : 0.16;
+
+  const surfaces = [background, chrome, surface];
+  // Quiet text also sits in rows that are pointed at or chosen, where the contrast is lower.
+  const textGrounds = surfaces
+    .map(rounded)
+    .flatMap((ground) => [
+      ground,
+      filled(ground, foreground, hover),
+      filled(ground, foreground, selected),
+    ]);
+  const faint = faintestMix(muted, background, textGrounds, TEXT_TARGET_RATIO, FAINT_TEXT_MAX_STEP);
+  const quietIcon = faintestMix(muted, background, surfaces, LINE_STRONG_TARGET_RATIO, 100);
 
   const tokens: Record<string, string> = {
     '--bg-canvas': toHex(background),
@@ -136,7 +168,7 @@ export function deriveTokens(palette: Palette): DerivedTokens {
     // Its own token, though the value matches the input tint: a search match is not a status.
     '--bg-mark': withAlpha(primary, tintAlpha),
     '--line': toHex(parseHex(palette['color-border'])),
-    '--line-strong': toHex(strongLine(background, foreground, [background, chrome, surface])),
+    '--line-strong': toHex(strongLine(background, foreground, surfaces)),
     '--fg-default': toHex(parseHex(palette['color-text-primary'])),
     '--fg-muted': toHex(muted),
     '--fg-faint': toHex(faint),
@@ -163,7 +195,7 @@ export function deriveTokens(palette: Palette): DerivedTokens {
     ['running', success],
     ['halted', muted],
     ['unknown', muted],
-    ['idle', quietIcon(muted, background, [background, chrome, surface])],
+    ['idle', quietIcon],
   ];
   for (const [name, color] of statuses) {
     tokens[`--st-${name}`] = toHex(color);

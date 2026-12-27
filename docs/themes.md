@@ -215,6 +215,11 @@ a semantic layout (e.g. background, surface, primary), but yagura enforces only 
 format (`#RRGGBB`) and that all 29 required keys are present. It is your responsibility to choose values that are
 readable on your display and for your use case.
 
+yagura does choose how faint its faintest text (times, counts, window ids, vendors) is, so that it can be read. That
+text is `color-text-secondary` mixed up to 35% toward `color-background`, but only as far as it keeps a contrast of
+4.5:1 on every surface, in a hovered or selected row too. When `color-text-secondary` itself has less contrast than that, the
+faintest text is drawn in `color-text-secondary` as it is.
+
 ## Loading and Updating
 
 ### Startup Behavior
