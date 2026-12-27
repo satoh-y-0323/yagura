@@ -336,10 +336,11 @@ export function reopenOffer(state: NoticeSourceState): ReopenOffer | null {
 }
 
 /**
- * The body of the notice for a start-up that resolved no instance.
+ * Why a start-up that resolved no instance runs without a daemon, and what to
+ * do about it. The notice and the work area both say this sentence.
  * @param failure why start-up could not resolve the instance
  */
-function startupEnvFailureSentence(failure: StartupEnvFailure): UiText {
+export function startupEnvFailureSentence(failure: StartupEnvFailure): UiText {
   switch (failure) {
     case 'invalid_instance_id':
       return banners.invalidInstanceId;

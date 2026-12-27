@@ -570,6 +570,8 @@ export function describeActionBlock(messages: Messages, reason: ActionBlockReaso
       return messages.sidebar.canvasOnly;
     case 'no-windows':
       return messages.actionBlocks.noWindows;
+    case 'windows-unread':
+      return messages.actionBlocks.windowsUnread;
     case 'nowhere-to-go':
       return messages.actionBlocks.nowhereToGo;
     case 'nothing-needs-you':
@@ -630,6 +632,8 @@ export function describePickerEmpty(
   switch (empty.kind) {
     case 'no-windows':
       return { title: messages.picker.noWindows, hint: null };
+    case 'windows-unread':
+      return { title: messages.picker.windowsUnread, hint: null };
     case 'no-window-match':
       return {
         title: messages.picker.noWindowMatch(empty.query),

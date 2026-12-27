@@ -62,6 +62,89 @@ test("the application starts and shows its main window", () =>
     await page.find(button("Windows", part("navigation")));
   }));
 
+const NO_WINDOWS = part("heading", "No windows open");
+const CANNOT_START = part("heading", "Can't start the daemon");
+
+test("without its daemon the application says why and what to do, and works as usual once a retry reaches one", () =>
+  withApp(
+    "no-daemon",
+    async (app) => {
+      const { page } = app;
+      const reason = part("alert");
+      const retry = button("Retry");
+      const saysWhy = async () => {
+        await page.find(CANNOT_START);
+        await page.find(retry);
+        const words = [
+          ...(await page.contrasts(reason)),
+          ...(await page.contrasts(retry)),
+        ];
+        assert.ok(
+          words.some(({ text }) =>
+            /^yagura-daemon, .* is missing .* Reinstall yagura/.test(text),
+          ),
+          "the reason is not on screen",
+        );
+        assert.deepEqual(await page.shown(NO_WINDOWS), []);
+        return words;
+      };
+      await saysWhy();
+      for (const theme of ["Light", "Dark"]) {
+        await app.chooseTheme(theme);
+        const words = await saysWhy();
+        await app.capture(theme.toLowerCase());
+        assert.deepEqual(
+          words.filter(({ contrast }) => contrast < 4.5),
+          [],
+          `too faint in the ${theme} theme`,
+        );
+      }
+
+      await page.click(retry);
+      await saysWhy();
+
+      app.installDaemon();
+      await page.click(retry);
+      await page.find(NO_WINDOWS);
+      await app.connected();
+      assert.deepEqual(await page.shown(CANNOT_START), []);
+      assert.deepEqual(await page.shown(reason), []);
+      assert.deepEqual(await page.shown(retry), []);
+      await app.capture("reached");
+      const { command, starts } = recorder(app, "ready");
+      await app.openWindow({ command, folder: app.project, name: "late" });
+      await waitFor("the program", () => lines(starts).length === 1);
+    },
+    { ownPrograms: true },
+  ));
+
+test("while its daemon does not answer the application says it is connecting, not that no window is open", () =>
+  withApp(
+    "silent-daemon",
+    async (app) => {
+      for (const theme of ["Light", "Dark"]) {
+        await app.chooseTheme(theme);
+        await app.quitGui();
+        await app.start();
+        await app.page.find(part("heading", "Connecting to the daemon…"));
+        assert.deepEqual(await app.page.shown(NO_WINDOWS), []);
+        await app.capture(theme.toLowerCase());
+      }
+
+      await app.page.find(CANNOT_START);
+      const words = await app.page.contrasts(part("alert"));
+      assert.ok(words.some(({ text }) => /didn't answer/.test(text)));
+      await app.page.find(button("Retry"));
+      await app.capture("gave-up");
+    },
+    {
+      ownPrograms: true,
+      // A program that starts and ends without ever serving the application.
+      beforeStart: (app) =>
+        app.installDaemon(platform.DAEMON.replace("daemon", "mcp")),
+    },
+  ));
+
 test("a new window runs its command in the chosen folder and draws what it prints", () =>
   withApp("open", async (app) => {
     const { page } = app;
@@ -326,6 +409,7 @@ test("the quiet words and the warnings can be read in the light theme and in the
       };
 
       await app.chooseTheme(theme);
+      await page.click(button("Settings", rail));
       await page.click(button("Permissions", settings));
       await areReadable("permissions", settings, [
         /^An agent can run any command/,

@@ -343,6 +343,7 @@
     type DraftKey,
     type SettingsDrafts,
   } from '../settings/settings-drafts';
+  import { createFirstWindowList } from '../session/first-window-list';
   import { startLayoutSync } from '../session/layout-sync';
   import { confirmCopy, type ConfirmSubject } from '../session/confirm-target';
   import { pairPanes, type Pane } from '../session/pane-plan';
@@ -2472,6 +2473,9 @@
     }
   }
 
+  // Told where windows would be, until a list says which are open.
+  const firstWindowList = createFirstWindowList();
+
   // A notice taken before the first window list arrived waits for it: until then no window is
   // listed, so following it would drop it.
   let isWindowListHeard = false;
@@ -2496,12 +2500,27 @@
     );
   }
 
-  /** Marks the first window list as arrived and follows the notice that waited for it. */
+  /**
+   * Marks the first window list as arrived, shows a window of it in Focus and
+   * follows the notice that waited for it.
+   */
   function hearWindowList(): void {
     if (isWindowListHeard) {
       return;
     }
     isWindowListHeard = true;
+    // A list that came late may find a window the user has opened meanwhile, which stays in front.
+    if (isFocusMode() && walkOriginNow() === null) {
+      // Not the user's choice, so the keyboard stays where it is.
+      const first = firstWindowAtStartup(
+        windowsInDisplayOrder(sidebarGroups()),
+        currentWindowFor({ mode: 'canvas' }, get(registry).windows)
+      );
+      if (first !== null) {
+        selectWindow(first.windowId);
+      }
+    }
+    // After the start-up choice, so a clicked notice's window is the one left in front.
     const held = heldDesktopNotice;
     heldDesktopNotice = null;
     if (held !== null) {
@@ -3087,6 +3106,7 @@
   $: sendAttentionSummary(get(registry), approvals, false);
 
   const runnerDeps: ShortcutRunnerDeps<WindowEntry> = {
+    isWindowListRead: () => get(firstWindowList).kind === 'read',
     current: currentWindowNow,
     walkOrigin: walkOriginNow,
     workView: () => workViewOf(get(shell)),
@@ -3141,7 +3161,7 @@
   // so every source those deps read is listed here.
   let tileAvailability: ActionVerdict;
   $: {
-    void [$shell, $registry, $collapsedRooms, needsYouView];
+    void [$shell, $registry, $collapsedRooms, needsYouView, $firstWindowList];
     tileAvailability = availabilityOf('tile-windows');
   }
   // A room's Tile, Minimize all and Show all judge as the room operations themselves do.
@@ -3339,6 +3359,7 @@
     stopDefaultPaletteSync?.();
     stopLayoutSync();
     stopLaneTracking?.();
+    firstWindowList.dispose();
     unsubscribeSession?.();
     void framePull?.stop();
     unsubscribeWindowList?.();
@@ -3449,17 +3470,6 @@
     }
 
     const isListed = await refreshWindowList();
-    if (isFocusMode()) {
-      // Not the user's choice, so the keyboard stays where it is.
-      const first = firstWindowAtStartup(
-        windowsInDisplayOrder(sidebarGroups()),
-        currentWindowFor({ mode: 'canvas' }, get(registry).windows)
-      );
-      if (first !== null) {
-        selectWindow(first.windowId);
-      }
-    }
-    // After the start-up choice, so a clicked notice's window is the one left in front.
     if (isListed) {
       hearWindowList();
     }
@@ -3749,7 +3759,16 @@
       return true;
     } catch (error) {
       console.error('failed to list windows:', error);
+      firstWindowList.failed(commandFailureOf(error));
       return false;
+    }
+  }
+
+  /** Reads the first window list again at the user's request, which starts the daemon if none runs. */
+  async function retryFirstWindowList(): Promise<void> {
+    if (firstWindowList.retry() && (await refreshWindowList())) {
+      hearWindowList();
+      returnFocusIfLost();
     }
   }
 
@@ -3952,6 +3971,8 @@
         liveWindows.push(info);
       }
     }
+    // Along with its windows, so the work area never shows as empty in between.
+    firstWindowList.read();
     const livePaneIds = [...get(panes).keys()];
     const plan = await syncWindows(
       liveWindows.map((info) => info.window_id),
@@ -4695,6 +4716,7 @@
       bind:element={sidebarElement}
       width={sidebarWidth}
       entries={$registry.windows}
+      isWindowListRead={$firstWindowList.kind === 'read'}
       groups={sidebarGroupsNow}
       order={$registry.tabOrder}
       currentWindowId={current?.windowId ?? null}
@@ -4737,6 +4759,9 @@
           <WorkArea
             bind:element={mainContentElement}
             windows={$registry.windows}
+            firstWindowList={$firstWindowList}
+            startupEnvFailure={noticeState.startupEnvFailure}
+            onRetryFirstWindowList={() => void retryFirstWindowList()}
             rendered={renderedPanes}
             {workView}
             currentWindowId={current?.windowId ?? null}
@@ -4936,6 +4961,7 @@
   isOpen={pickerMode !== null}
   mode={pickerMode ?? 'windows'}
   windows={pickerWindows}
+  isWindowListRead={$firstWindowList.kind === 'read'}
   currentId={current?.windowId ?? null}
   awaitingPermission={permissionWaiters}
   keys={$keymapStore.keys}

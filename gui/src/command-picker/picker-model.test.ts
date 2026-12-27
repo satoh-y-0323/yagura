@@ -125,7 +125,7 @@ function source(
   currentId: string | null = null,
   actions: readonly PickerAction[] = actionsOf()
 ): PickerSource<PickerWindow> {
-  return { windows, currentId, actions };
+  return { windows, isWindowListRead: true, currentId, actions };
 }
 
 function rowsOf(state: PickerState<PickerWindow>): PickerRow<PickerWindow>[] {
@@ -576,6 +576,9 @@ describe('picker-model: when there is nothing to list', () => {
   it('offers New window when no window is open', () => {
     const state = openPicker('windows', source([]));
     expect(state.empty).toEqual({ kind: 'no-windows' });
+
+    const unread = openPicker('windows', { ...source([]), isWindowListRead: false });
+    expect(unread.empty).toEqual({ kind: 'windows-unread' });
     expect(idsOf(state)).toEqual(['open-window-form']);
     expect(state.selected).toBe(keyOf(state, 'open-window-form'));
     expect(chosenRow(state)?.key).toBe(keyOf(state, 'open-window-form'));

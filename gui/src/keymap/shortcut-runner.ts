@@ -49,6 +49,8 @@ export interface ShortcutRunnerDeps<T extends RoomMember> {
   displayOrder: () => readonly T[];
   /** The sidebar's rooms as they are currently rendered, top to bottom. */
   groups: () => readonly RoomGroup<T>[];
+  /** Whether a window list was read since the app started; until then no window is known. */
+  isWindowListRead: () => boolean;
   /** Opens a room without closing one that is already open. */
   expandRoom: (roomId: string) => void;
   actions: ShortcutWindowActions<T>;
@@ -110,7 +112,7 @@ export function availabilityContext<T extends RoomMember>(
     view: deps.workView(),
     hasNeighbor: { next: neighborOf(deps, 1) !== null, previous: neighborOf(deps, -1) !== null },
     hasAttentionTarget: deps.nextAttention() !== null,
-    windowCount: windowsInDisplayOrder(deps.groups()).length,
+    windowCount: deps.isWindowListRead() ? windowsInDisplayOrder(deps.groups()).length : null,
   };
 }
 

@@ -45,6 +45,8 @@ export interface PickerAction {
 export interface PickerSource<W extends PickerWindow, A extends PickerAction = PickerAction> {
   /** In sidebar order. */
   windows: readonly W[];
+  /** Whether a window list was read since the app started; until then no window is known. */
+  isWindowListRead: boolean;
   currentId: string | null;
   /** In any order: rows follow the action order. */
   actions: readonly A[];
@@ -91,6 +93,7 @@ export interface PickerSection<W extends PickerWindow, A extends PickerAction = 
 /** Why nothing, or only the New window offer, is listed. `query` is what was typed, prepared for display. */
 export type PickerEmpty =
   | { kind: 'no-windows' }
+  | { kind: 'windows-unread' }
   | { kind: 'no-window-match'; query: DisplayLine }
   | { kind: 'no-command-match'; query: DisplayLine }
   | null;
@@ -250,7 +253,7 @@ function emptyOf<W extends PickerWindow, A extends PickerAction>(
   rowCount: number
 ): PickerEmpty {
   if (mode === 'windows' && query.words.length === 0 && source.windows.length === 0) {
-    return { kind: 'no-windows' };
+    return { kind: source.isWindowListRead ? 'no-windows' : 'windows-unread' };
   }
   if (rowCount > 0) {
     return null;

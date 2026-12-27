@@ -6,13 +6,16 @@
    */
   import EmptyState from '../components/EmptyState.svelte';
   import ExitedCard from '../components/ExitedCard.svelte';
+  import FirstWindowListState from '../components/FirstWindowListState.svelte';
   import FloatWindow from '../components/FloatWindow.svelte';
   import type { KeyboardPlatform } from '../keymap/keyboard-platform';
   import type { Keys } from '../keymap/keymap-model';
   import type { Size } from '../layout/float-layout';
   import type { ReopenOffer } from '../notices/notice-model';
   import { isWindowVisibleFor, type WorkView } from '../session/current-window';
+  import type { FirstWindowListState as FirstWindowList } from '../session/first-window-list';
   import type { Pane } from '../session/pane-plan';
+  import type { StartupEnvFailure } from '../session/recovery-types';
   import type { ExitedCard as ExitedCardState } from '../session/shell-state';
   import type { WindowActions } from '../session/window-actions';
   import type { WindowEntry, WindowRegistry } from '../stores/window-registry';
@@ -23,6 +26,12 @@
   keepFocus();
 
   export let windows: readonly WindowEntry[];
+  /** How far reading the first window list has got; until it was read, no window is known. */
+  export let firstWindowList: FirstWindowList;
+  /** Why start-up resolved no instance, `null` when it did. */
+  export let startupEnvFailure: StartupEnvFailure | null;
+  /** Tries again to read the first window list, starting the daemon. */
+  export let onRetryFirstWindowList: () => void;
   /** The windows whose pane exists, in the order they render. */
   export let rendered: readonly { entry: WindowEntry; pane: Pane }[];
   export let workView: WorkView;
@@ -73,7 +82,15 @@
       </div>
     {:else if windows.length === 0}
       <div class="work-area-state">
-        <EmptyState {keys} {platform} {reopen} {onNewWindow} {onChooseWindows} />
+        {#if firstWindowList.kind === 'read'}
+          <EmptyState {keys} {platform} {reopen} {onNewWindow} {onChooseWindows} />
+        {:else}
+          <FirstWindowListState
+            state={firstWindowList}
+            {startupEnvFailure}
+            onRetry={onRetryFirstWindowList}
+          />
+        {/if}
       </div>
     {/if}
     {#each rendered as item (item.entry.windowId)}

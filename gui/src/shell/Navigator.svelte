@@ -55,6 +55,8 @@
   const FILTER_WORDS_MIN_WIDTH = 280;
 
   export let entries: readonly WindowEntry[];
+  /** Whether a window list was read since the app started; until then none is counted. */
+  export let isWindowListRead: boolean;
   /** The rooms as the sidebar renders them, top to bottom. */
   export let groups: readonly RoomGroup<WindowEntry>[];
   /** The window order the rooms are sorted by; a reorder hands back a position in it. */
@@ -521,7 +523,7 @@
   <div class="navigator__header">
     <h2 class="navigator__title">
       {sidebar.title}
-      <span class="navigator__count">{entries.length}</span>
+      {#if isWindowListRead}<span class="navigator__count">{entries.length}</span>{/if}
     </h2>
     <button
       type="button"
@@ -576,7 +578,7 @@
 
   <div class="navigator__list" bind:this={listElement} use:rowGestures>
     {#if entries.length === 0}
-      <p class="navigator__empty">{sidebar.empty}</p>
+      {#if isWindowListRead}<p class="navigator__empty">{sidebar.empty}</p>{/if}
     {:else if needsYouView !== null}
       {#if needsYouView.showsNothingNeedsYou}
         <div class="navigator__nothing">

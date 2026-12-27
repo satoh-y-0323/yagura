@@ -36,8 +36,8 @@ export interface AvailabilityContext<T> {
   hasNeighbor: { next: boolean; previous: boolean };
   /** Whether a window needing the user is there to jump to. */
   hasAttentionTarget: boolean;
-  /** How many windows are open, whatever the Needs you filter shows. */
-  windowCount: number;
+  /** How many windows are open, whatever the Needs you filter shows; `null` until a window list was read. */
+  windowCount: number | null;
 }
 
 /** Why an action does nothing right now. */
@@ -49,6 +49,8 @@ export type ActionBlockReason =
   | 'board-open'
   | 'canvas-only'
   | 'no-windows'
+  /** No window list was read yet, so whether a window is open is not known. */
+  | 'windows-unread'
   | 'nowhere-to-go'
   | 'nothing-needs-you'
   | InterruptBlockReason;
@@ -130,6 +132,9 @@ export function actionAvailability<T>(
       const arranging = arrangeAvailability(context.view);
       if (!arranging.ok) {
         return arranging;
+      }
+      if (context.windowCount === null) {
+        return refused('windows-unread');
       }
       return context.windowCount === 0 ? refused('no-windows') : ALLOWED;
     }
