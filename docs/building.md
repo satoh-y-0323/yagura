@@ -5,7 +5,8 @@ provided yet, or to work on yagura itself.
 
 ## Prerequisites
 
-- Rust 1.90 or later (`rust-toolchain.toml` selects the stable channel)
+- Rust through [rustup](https://rustup.rs), which installs the version `rust-toolchain.toml` names on
+  the first build; without rustup, Rust 1.90 or later
 - Node.js 24 or later, for the GUI
 - The system libraries Tauri 2 needs on your OS -- see
   [Tauri's prerequisites](https://v2.tauri.app/start/prerequisites/). On Windows this is the

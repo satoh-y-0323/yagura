@@ -70,7 +70,7 @@ jobs:
 
       - name: Prepare rustup toolchain
         shell: bash
-        run: rustup update stable
+        run: rustup toolchain install
 
       # Restore only: a measurement run must not publish its own cache entry over the one the gates use.
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

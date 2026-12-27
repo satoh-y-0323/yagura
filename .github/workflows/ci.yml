@@ -60,9 +60,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path gui/dist
           Set-Content -Path gui/dist/index.html -Value '<!doctype html><html><head><meta charset="utf-8"><title>ci placeholder</title></head><body></body></html>' -Encoding utf8
       - name: Prepare rustup toolchain
-        run: |
-          rustup update stable
-          rustup component add rustfmt clippy
+        run: rustup toolchain install
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -118,9 +116,7 @@ jobs:
         if: runner.os == 'Linux'
         run: uname -r
       - name: Prepare rustup toolchain
-        run: |
-          rustup update stable
-          rustup component add clippy
+        run: rustup toolchain install
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
