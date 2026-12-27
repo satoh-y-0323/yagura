@@ -5130,7 +5130,7 @@ index ab019a1..0000000
 - "winnow 0.7.15",
 -]
 diff --git a/Cargo.toml b/Cargo.toml
-index c217a70..f7a31c5 100644
+index c217a70..2b46c5e 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
 @@ -69,6 +69,7 @@ windows7-compat = []
@@ -5141,24 +5141,56 @@ index c217a70..f7a31c5 100644
  
  [dependencies.log]
  version = "0.4.21"
+@@ -115,7 +116,9 @@ version = "2.7.1"
+ features = ["build"]
+ 
+ [target.'cfg(any(target_os = "linux", target_os = "dragonfly", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))'.dependencies.zbus]
+-version = "5"
++version = "6.9"
++features = ["default-rt"]
++default-features = false
+ 
+ [target.'cfg(any(target_os = "macos", windows, target_os = "linux", target_os = "dragonfly", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))'.dependencies.notify-rust]
+ version = "4.18"
 diff --git a/src/desktop.rs b/src/desktop.rs
-index 1a47745..ca5b103 100644
+index 1a47745..3798498 100644
 --- a/src/desktop.rs
 +++ b/src/desktop.rs
-@@ -356,14 +356,24 @@ mod imp {
+@@ -294,10 +294,14 @@ mod imp {
+     #[cfg(all(unix, not(target_os = "macos")))]
+     use std::{
+         collections::HashMap,
+-        sync::{Mutex, OnceLock, Weak},
++        future::poll_fn,
++        pin::Pin,
++        sync::{Mutex, OnceLock, Weak, mpsc},
+     };
+ 
+     use serde_json::{Value, json};
++    #[cfg(all(unix, not(target_os = "macos")))]
++    use zbus::export::futures_core::Stream;
+ 
+     use super::Shared;
+     #[cfg(all(unix, not(target_os = "macos")))]
+@@ -350,20 +354,30 @@ mod imp {
+     #[derive(Default)]
+     pub(crate) struct Tracker {
+         /// The connection the signals arrive on; `None` when it could not be set up.
+-        connection: OnceLock<Option<zbus::blocking::Connection>>,
++        connection: OnceLock<Option<zbus::Connection>>,
+         /// The tracked notifications the server still shows, by server id: their identifier and
+         /// the payload their actions carry.
          pub(super) shown: Mutex<HashMap<u32, (i32, Value)>>,
          /// The `on_close` callbacks of the tracked notifications, by server id.
          pub(super) on_close: Mutex<HashMap<u32, crate::OnClose>>,
--    }
--
--    /// The payload of an `actionPerformed` event, as the mobile plugins send it.
--    pub(super) fn performed(action_id: &str, notification: &Value) -> Value {
 +        /// The activation tokens the server sent for tracked notifications, by server id. A
 +        /// token stays until the notification closes, since one click may be reported more than
 +        /// once.
 +        tokens: Mutex<HashMap<u32, String>>,
-+    }
-+
+     }
+ 
+-    /// The payload of an `actionPerformed` event, as the mobile plugins send it.
+-    pub(super) fn performed(action_id: &str, notification: &Value) -> Value {
 +    /// The payload of an `actionPerformed` event, as the mobile plugins send it, with the
 +    /// activation token the notification server sent with the action, if any.
 +    pub(super) fn performed(
@@ -5174,8 +5206,139 @@ index 1a47745..ca5b103 100644
          })
      }
  
-@@ -648,8 +658,9 @@ mod imp {
-         Some(connection)
+@@ -581,7 +595,7 @@ mod imp {
+     /// sent it. Returns the server id of the notification.
+     #[cfg(all(unix, not(target_os = "macos")))]
+     fn notify(
+-        connection: &zbus::blocking::Connection,
++        connection: &zbus::Connection,
+         notification: &notify_rust::Notification,
+     ) -> zbus::Result<u32> {
+         // the only hint the plugin sets
+@@ -590,54 +604,47 @@ mod imp {
+             .iter()
+             .filter_map(|hint| match hint {
+                 notify_rust::Hint::SoundName(name) => {
+-                    Some(("sound-name", zbus::zvariant::Value::from(name.as_str())))
++                    Some(("sound-name", zbus::Variant::from(name.as_str())))
+                 }
+                 _ => None,
+             })
+             .collect::<HashMap<_, _>>();
+         let (destination, path, interface) = BUS;
+-        connection
+-            .call_method(
+-                Some(destination),
+-                path,
+-                Some(interface),
+-                "Notify",
+-                &(
+-                    &notification.appname,
+-                    0u32,
+-                    &notification.icon,
+-                    &notification.summary,
+-                    &notification.body,
+-                    &notification.actions,
+-                    hints,
+-                    -1i32,
+-                ),
+-            )?
+-            .body()
+-            .deserialize()
++        zbus::block_on(connection.call_method(
++            Some(destination),
++            path,
++            Some(interface),
++            "Notify",
++            &(
++                &notification.appname,
++                0u32,
++                &notification.icon,
++                &notification.summary,
++                &notification.body,
++                &notification.actions,
++                hints,
++                -1i32,
++            ),
++        ))?
++        .body()
++        .deserialize()
+     }
+ 
+     /// Linux and the BSDs: connects to the session bus and subscribes to the signals of the
+     /// notification server, then handles them on a thread of its own until the plugin goes away.
+     /// The subscription is in place when this returns, so no signal of a later notification is
+     /// missed.
++    ///
++    /// The connection is made and kept running on a second thread, which never handles a signal
++    /// itself: handling one waits while a notification is sent, and the answer to that comes in
++    /// over this connection.
+     #[cfg(all(unix, not(target_os = "macos")))]
+-    fn listen(shared: Weak<Shared>) -> Option<zbus::blocking::Connection> {
+-        let (_, path, interface) = BUS;
+-        let connection = zbus::blocking::Connection::session().ok()?;
+-        let rule = zbus::MatchRule::builder()
+-            .msg_type(zbus::message::Type::Signal)
+-            .path(path)
+-            .ok()?
+-            .interface(interface)
+-            .ok()?
+-            .build();
+-        let signals =
+-            zbus::blocking::MessageIterator::for_match_rule(rule, &connection, None).ok()?;
++    fn listen(shared: Weak<Shared>) -> Option<zbus::Connection> {
++        let (signals, received) = mpsc::channel();
+         std::thread::Builder::new()
+             .name("notification-actions".into())
+             .spawn(move || {
+-                for signal in signals.flatten() {
++                for signal in received {
+                     let Some(shared) = shared.upgrade() else {
+                         return;
+                     };
+@@ -645,11 +652,49 @@ mod imp {
+                 }
+             })
+             .ok()?;
+-        Some(connection)
++        let (ready, connected) = mpsc::channel();
++        std::thread::Builder::new()
++            .name("notification-bus".into())
++            .spawn(move || {
++                zbus::block_on(async move {
++                    let Ok((connection, mut stream)) = subscribe().await else {
++                        return;
++                    };
++                    let _ = ready.send(connection);
++                    while let Some(signal) =
++                        poll_fn(|context| Pin::new(&mut stream).poll_next(context)).await
++                    {
++                        if let Ok(signal) = signal
++                            && signals.send(signal).is_err()
++                        {
++                            return;
++                        }
++                    }
++                });
++            })
++            .ok()?;
++        // Fails when the thread ended without a connection.
++        connected.recv().ok()
++    }
++
++    /// Linux and the BSDs: a session bus connection and the signals of the notification server
++    /// that arrive on it.
++    #[cfg(all(unix, not(target_os = "macos")))]
++    async fn subscribe() -> zbus::Result<(zbus::Connection, zbus::MessageStream)> {
++        let (_, path, interface) = BUS;
++        let connection = zbus::Connection::session().await?;
++        let rule = zbus::MatchRule::builder()
++            .msg_type(zbus::message::Type::Signal)
++            .path(path)
++            .interface(interface)
++            .build()?;
++        let signals = zbus::MessageStream::for_match_rule(rule, &connection, None).await?;
++        Ok((connection, signals))
      }
  
 -    /// Linux and the BSDs: reports an `ActionInvoked` signal of a tracked notification and forgets
@@ -5186,7 +5349,7 @@ index 1a47745..ca5b103 100644
      #[cfg(all(unix, not(target_os = "macos")))]
      pub(super) fn on_signal(shared: &Shared, signal: &zbus::message::Message) {
          let header = signal.header();
-@@ -659,9 +670,18 @@ mod imp {
+@@ -659,9 +704,18 @@ mod imp {
                  Ok((server_id, action)) => (server_id, action),
                  Err(_) => return,
              },
@@ -5205,7 +5368,7 @@ index 1a47745..ca5b103 100644
                      // Taken out first, so the callback runs without the lock held.
                      let on_close = lock(&shared.tracker.on_close).remove(&server_id);
                      if let Some(on_close) = on_close {
-@@ -680,7 +700,9 @@ mod imp {
+@@ -680,7 +734,9 @@ mod imp {
              .map(|(_, data)| data.clone());
          if let Some(data) = data {
              let action = if action == "default" { "tap" } else { &action };
@@ -5216,7 +5379,44 @@ index 1a47745..ca5b103 100644
          }
      }
  
-@@ -725,7 +747,7 @@ mod imp {
+@@ -697,15 +753,27 @@ mod imp {
+             .map(|(server_id, _)| *server_id)
+             .collect::<Vec<_>>();
+         let (destination, path, interface) = BUS;
+-        for server_id in server_ids {
+-            let _ = connection.call_method(
+-                Some(destination),
+-                path,
+-                Some(interface),
+-                "CloseNotification",
+-                &(server_id,),
+-            );
+-        }
++        // On a thread of its own, since `block_on` panics in an async task, where the
++        // `remove_active` command calls this.
++        std::thread::scope(|scope| {
++            let _ = std::thread::Builder::new()
++                .name("notification-close".into())
++                .spawn_scoped(scope, || {
++                    zbus::block_on(async {
++                        for server_id in server_ids {
++                            let _ = connection
++                                .call_method(
++                                    Some(destination),
++                                    path,
++                                    Some(interface),
++                                    "CloseNotification",
++                                    &(server_id,),
++                                )
++                                .await;
++                        }
++                    });
++                });
++        });
+     }
+ 
+     /// macOS and Windows: `notify-rust` cannot remove a shown notification.
+@@ -725,7 +793,7 @@ mod imp {
                  notify_rust::NotificationResponse::Action(action) => action.as_str(),
                  _ => return,
              };
@@ -5225,7 +5425,7 @@ index 1a47745..ca5b103 100644
          });
      }
  }
-@@ -760,8 +782,8 @@ mod tests {
+@@ -760,8 +828,8 @@ mod tests {
              ..Default::default()
          };
          let data = serde_json::to_value(&data).unwrap();
@@ -5236,7 +5436,7 @@ index 1a47745..ca5b103 100644
          assert_eq!(
              *seen.lock().unwrap(),
              [
-@@ -781,6 +803,8 @@ mod tests {
+@@ -781,6 +849,8 @@ mod tests {
          .unwrap();
          assert_eq!(performed.action_id(), "tap");
          assert!(performed.notification().is_none());
@@ -5245,7 +5445,20 @@ index 1a47745..ca5b103 100644
      }
  
      fn listener(webview: &str, window: &str) -> Listener {
-@@ -839,6 +863,88 @@ mod tests {
+@@ -805,11 +875,10 @@ mod tests {
+     #[cfg(all(unix, not(target_os = "macos")))]
+     fn signal(
+         member: &str,
+-        body: &(impl serde::Serialize + zbus::zvariant::DynamicType),
++        body: &(impl serde::Serialize + zbus::DynamicType),
+     ) -> zbus::message::Message {
+         let (_, path, interface) = imp::BUS;
+         zbus::message::Message::signal(path, interface, member)
+-            .unwrap()
+             .build(body)
+             .unwrap()
+     }
+@@ -839,6 +908,88 @@ mod tests {
          assert!(lock(&shared.tracker.shown).is_empty());
      }
  
@@ -5334,7 +5547,7 @@ index 1a47745..ca5b103 100644
      #[cfg(all(unix, not(target_os = "macos")))]
      #[test]
      fn on_close_runs_once_without_the_lock_held() {
-@@ -869,7 +975,7 @@ mod tests {
+@@ -869,7 +1020,7 @@ mod tests {
          lock(&shared.handlers).push(Arc::new(move |_: &ActionPerformed| {
              lock(&inner.handlers).push(Arc::new(|_: &ActionPerformed| {}));
          }));
