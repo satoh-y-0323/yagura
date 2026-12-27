@@ -7,6 +7,7 @@ and versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **In the approval dialog, Allow is red only when it ends a window's processes.** A request to close a window, or to use a tool this version of the GUI does not know, keeps the red button; every other request has the ordinary main button. The dialog still opens with the focus on **Deny**.
 - **Breaking: `send_report` takes `attachment_id` in place of `path`.** A long result is written with `write_attachment` and pointed to by its id. A call that still passes `path` is refused as `invalid_argument`. `wait_for_report` and `get_plan` report `attachment_id` in place of `path`, the Board shows a **Full report** button in place of the result file line, and a task's stored report path is dropped when the session store moves to schema version 31; yagura never opened that file and does not keep its location.
 - **Breaking: a window opened for a plan task no longer sees the other tasks' instructions and reports in `get_plan`.** Their ids, titles, dependencies and waves are still shown. The plan's owner and the GUI still see everything; the owner can pass a result on by pointing to its attachment.
 - **Breaking: the IPC protocol is now revision 44.** New are `write_attachment`, `read_attachment` and `delete_attachment` with their answers; `send_report` and a received or recorded report carry `attachment_id` in place of `path`; `send_handoff` and a plan task carry an attachment id.

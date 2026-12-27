@@ -335,3 +335,114 @@ test("the quiet words and the warnings can be read in the light theme and in the
       await areReadable("chat", chat, [/^\d+:\d+/, /^Write a message first$/]);
     }
   }));
+
+test("only a request that ends a window's program has an Allow button that warns", () =>
+  withApp("approval", async (app) => {
+    const { page } = app;
+    await app.connected();
+    const answers = join(app.home, "answers");
+    const bridge = join(process.env.E2E_BIN_DIR, "yagura-mcp");
+    await app.openWindow({
+      command: app.program("asker.mjs", bridge, "helper", answers),
+      folder: app.project,
+      name: "asker",
+    });
+    await page.find(row("helper"));
+    await page.click(row("asker"));
+
+    const settings = part("region", "Settings");
+    const fillOf = async (wanted) =>
+      page.run(
+        "return getComputedStyle(arguments[0]).backgroundColor",
+        await page.find(wanted),
+      );
+    /** The fill of the button `name` of the dialog `title`, which `open` opens. */
+    const fillInDialog = async (title, name, open) => {
+      const dialog = part("dialog", title);
+      await open();
+      const fill = await fillOf(button(name, dialog));
+      await page.click(button("Cancel", dialog));
+      await page.waitGone(dialog);
+      return fill;
+    };
+    /** Has the agent use `tool`, checks the dialog that asks for it, and answers it with `decision`. */
+    const decide = async (tool, headline, step, fill, decision) => {
+      const answered = lines(answers).length;
+      await app.clickTerminal("asker");
+      await page.type(tool + KEYS.enter);
+      const dialog = part("dialog", headline);
+      await page.find(dialog);
+      const shownAt = Date.now();
+      await app.capture(step);
+      assert.equal(await fillOf(button("Allow", dialog)), fill, step);
+      assert.ok(
+        await page.run(
+          "return arguments[0] === document.activeElement",
+          await page.find(button("Deny", dialog)),
+        ),
+        "the focus is not on Deny",
+      );
+      // The dialog itself takes no click until it has been up for half a second.
+      await waitFor(
+        "the dialog to take a click",
+        () => Date.now() - shownAt > 500,
+      );
+      await page.click(button(decision, dialog));
+      await page.waitGone(dialog);
+      await waitFor("the answer", () => lines(answers).length > answered);
+      return lines(answers).at(-1);
+    };
+
+    for (const theme of ["Light", "Dark"]) {
+      await page.click(button("Settings", part("navigation", "")));
+      await page.click(button("Appearance", settings));
+      await page.click(
+        part("radio", theme, part("radiogroup", "App theme", settings)),
+      );
+      await waitFor(
+        `a screen in the ${theme} theme`,
+        async () =>
+          (await page.look()).brightness > 0.5 === (theme === "Light"),
+      );
+      await page.click(button("Close", settings));
+      await page.waitGone(settings);
+
+      const ordinary = await fillInDialog(
+        "Rename window",
+        "Rename",
+        async () => {
+          await page.click(button("Window menu", frame("asker")));
+          await page.click(part("menuitem", "Rename…"));
+        },
+      );
+      const warning = await fillInDialog("Close “asker”?", "Close window", () =>
+        page.click(button("Close", frame("asker"))),
+      );
+      assert.notEqual(ordinary, warning);
+
+      const name = theme.toLowerCase();
+      assert.match(
+        await decide(
+          "broadcast_chat",
+          /^asker wants to post to everyone/,
+          `${name}-post`,
+          ordinary,
+          "Deny",
+        ),
+        /request was denied/,
+      );
+      const isLast = theme === "Dark";
+      const closing = await decide(
+        "close_window",
+        /^asker wants to close helper/,
+        `${name}-close`,
+        warning,
+        isLast ? "Allow" : "Deny",
+      );
+      if (isLast) await page.waitGone(row("helper"));
+      else {
+        assert.match(closing, /request was denied/);
+        await page.find(row("helper"));
+      }
+    }
+  }));

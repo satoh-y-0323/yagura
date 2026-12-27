@@ -1,5 +1,6 @@
 /**
- * Where the browser puts focus when a dialog opens, and what names the dialog.
+ * Where the browser puts focus when a dialog opens, what names the dialog, and which look the
+ * approval dialog's Allow button takes.
  * The rendered HTML is read with the HTML focus delegate steps: a focusable
  * descendant carrying `autofocus` wins over the first focusable element in
  * tree order.
@@ -156,6 +157,38 @@ describe('ApprovalDialog: where the dialog puts focus on opening', () => {
     expect(delegates[0]?.text).toBe(buttons.deny);
     // The request has no way to be dismissed, so the frame draws no close button.
     expect(closeButtonsOf(elements)).toHaveLength(0);
+  });
+});
+
+describe('ApprovalDialog: how the Allow button looks', () => {
+  function approveClassesOf(tool: string): string[] {
+    const elements = renderApproval({ ...WINDOW_REQUEST, tool }, 1);
+    const approve = elements.filter(
+      ({ tag, text }) => tag === 'button' && text === buttons.approve
+    );
+    expect(approve).toHaveLength(1);
+    return (attributeOf(approve[0]?.attributes ?? '', 'class') ?? '').split(' ');
+  }
+
+  it.each(['close_window', 'future_tool'])('%s: the danger button', (tool) => {
+    const classes = approveClassesOf(tool);
+
+    expect(classes).toContain('btn-danger');
+    expect(classes).not.toContain('btn-primary');
+  });
+
+  it.each([
+    'open_window',
+    'interrupt_window',
+    'send_message',
+    'send_handoff',
+    'send_chat',
+    'broadcast_chat',
+  ])('%s: the ordinary main button', (tool) => {
+    const classes = approveClassesOf(tool);
+
+    expect(classes).toContain('btn-primary');
+    expect(classes).not.toContain('btn-danger');
   });
 });
 
