@@ -4,7 +4,9 @@
 //!
 //! Positional argv, no parser: `screen_load_child <mode> [<text>]`.
 //! - `align`: floods `ESC # 8` (fill the screen).
-//! - `rep`: floods a character followed by `CSI 65535 b` (repeat it).
+//! - `rep`: floods a character followed by `CSI 100 b` (repeat it). The parser
+//!   walks a count to its end even once the model drops the characters, so a
+//!   large one costs seconds a read and shows nothing a small one does not.
 //! - `text <line>`: prints `<line>` once at start and stays alive.
 //!
 //! Every mode stays alive until its stdout closes, so the window under test
@@ -34,7 +36,7 @@ fn main() -> io::Result<()> {
     let args: Vec<String> = std::env::args().collect();
     match args.get(1).map(String::as_str) {
         Some("align") => flood(b"\x1b#8"),
-        Some("rep") => flood(b"x\x1b[65535b"),
+        Some("rep") => flood(b"x\x1b[100b"),
         Some("text") => {
             let line = args.get(2).map(String::as_str).unwrap_or_default();
             let mut stdout = io::stdout();
