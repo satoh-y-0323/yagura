@@ -232,6 +232,15 @@
       ],
       "unsupported": [
         "Cargo.toml"
+      ],
+      "commands": [
+        {
+          "command": "node e2e/run.mjs",
+          "stage": "e2e",
+          "evidence": [
+            "e2e/results/"
+          ]
+        }
       ]
     }
   ],
