@@ -1,0 +1,63 @@
+# Every action is pinned to a commit SHA; the comment after it names the release.
+name: Dependency audit
+
+# A newly published advisory fails this workflow without any change here, so it runs apart from CI: a
+# pull request meets it only when it changes the dependencies or the audit. The daily run and the one
+# before a release catch the rest.
+on:
+  pull_request:
+    paths:
+      - "**/Cargo.toml"
+      - "Cargo.lock"
+      - "**/package.json"
+      - "**/package-lock.json"
+      - "scripts/dep-audit/**"
+      - ".github/workflows/dep-audit.yml"
+  push:
+    branches: [main]
+  schedule:
+    - cron: "23 19 * * *"
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dep-audit-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  npm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: gui/package-lock.json
+      - run: npm ci
+        working-directory: gui
+      # The failure criteria live in the script, which is also run by hand before a push.
+      - run: python3 scripts/dep-audit/dep_audit.py --only npm
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+  cargo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CARGO_AUDIT_VERSION: "0.22.2"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/cargo-audit
+          key: ${{ runner.os }}-cargo-audit-${{ env.CARGO_AUDIT_VERSION }}
+      - name: Install cargo-audit if missing
+        run: test -x ~/.cargo/bin/cargo-audit || cargo install cargo-audit --version "$CARGO_AUDIT_VERSION" --locked
+      - run: python3 scripts/dep-audit/dep_audit.py --only cargo
+        env:
+          GITHUB_TOKEN: ${{ github.token }}

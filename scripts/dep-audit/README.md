@@ -7,8 +7,11 @@ followed by a look at the advisory databases those tools do not read (see §3). 
 and that the vendored crate under `vendor/tauri-plugin-notification/` is still its upstream
 crate with the recorded patch applied, with no advisory against it and no newer stable upstream.
 
-It exists because CI is not run on every push, so a check that only CI runs leaves a gap. Run this
-before every push; CI calls the same script, so the local check and CI fail on the same criteria.
+Run it before every push. `.github/workflows/dep-audit.yml` runs the `cargo` and
+`npm` checks with the same script, so they fail on the same criteria there: on a pull request that
+changes a dependency or this check, on every push to `main`, once a day, and before a release builds
+its installers. Other pull requests do not run it, so a newly published advisory does not fail a change
+that has nothing to do with it. No workflow runs `vendor`.
 
 This file is the single source for how to call the command and how to handle a failure; the
 `docs/building.md` only points here. **The failure criteria themselves are defined
@@ -39,7 +42,7 @@ All examples are run from anywhere - the repository root is derived from the scr
 location, not from the current directory.
 
 ```bash
-# (1) both checks; this is what to run before a push
+# (1) every check; this is what to run before a push
 python scripts/dep-audit/dep_audit.py
 
 # (2) one check only (CI runs each one in its own job)
