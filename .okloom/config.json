@@ -1,0 +1,65 @@
+{
+  "version": 1,
+  "setup": [
+    "npm --prefix gui ci",
+    "npm --prefix gui run build:web",
+    "cargo --config profile.dev.debug=0 build --workspace --locked"
+  ],
+  "check": {
+    "commands": [
+      "cargo fmt --all -- --check",
+      "npm --prefix gui run lint",
+      "npm --prefix gui run format:check",
+      "npm --prefix gui run check",
+      "npm --prefix gui run type-check",
+      "npm --prefix gui test",
+      "cargo --config profile.dev.debug=0 clippy --all-targets --locked -- -D warnings",
+      "cargo --config profile.dev.debug=0 test --workspace --locked"
+    ]
+  },
+  "tests": [
+    "crates/*/tests/",
+    "gui/src-tauri/tests/",
+    "gui/src/**/*.test.ts",
+    "gui/scripts/**/*.test.ts",
+    "scripts/**/test_*.py"
+  ],
+  "protectedPaths": [
+    ".github/",
+    "scripts/dep-audit/",
+    "rust-toolchain.toml",
+    "clippy.toml",
+    "gui/eslint.config.js",
+    "gui/eslint-plugin-yagura.js",
+    "gui/eslint-plugin-yagura-focus.js",
+    "gui/stylelint.config.js",
+    "gui/.prettierrc",
+    "gui/.prettierignore",
+    "gui/tsconfig.json"
+  ],
+  "issueLabels": ["okloom"],
+  "profile": "waterfall",
+  "maxFailures": 3,
+  "commandTimeoutSeconds": 3600,
+  "budget": { "maxCostUsd": 30, "maxMinutes": 480 },
+  "approval": {
+    "maxChangedFiles": 10,
+    "maxChangedLines": 300,
+    "escalatePaths": [
+      "AGENTS.md",
+      "playbook.toml",
+      "vendor/",
+      "crates/yagura-daemon/migrations/",
+      "crates/yagura-daemon/src/approval.rs",
+      "crates/yagura-daemon/src/control.rs",
+      "crates/yagura-daemon/src/plan_permit.rs",
+      "crates/yagura-daemon/src/token.rs",
+      "crates/yagura-daemon/src/ipc/approval_settings.rs",
+      "crates/yagura-daemon/src/ipc/permit.rs",
+      "crates/yagura-holder/src/peer.rs",
+      "crates/yagura-os/src/peer_capture.rs",
+      "gui/src-tauri/capabilities/",
+      "gui/src-tauri/tauri.conf.json"
+    ]
+  }
+}
