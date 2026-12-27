@@ -1,9 +1,10 @@
 # tauri-plugin-notification (vendored)
 
-A copy of the Tauri notification plugin with one change: on Linux and the BSDs, the
+A copy of the Tauri notification plugin with two changes. On Linux and the BSDs, the
 `ActivationToken` a notification server sends with a click rides on the `actionPerformed`
 event (`ActionPerformed::activation_token`), so the GUI can hand it to GTK and be let to the
-front. No upstream version carries it. Windows and macOS behave as upstream.
+front. And there it talks to the session bus through `zbus` 6 instead of 5, which has no fix for
+GHSA-pw6x-mf6v-82h4. No upstream version carries either. Windows and macOS behave as upstream.
 
 - Upstream version: `2.8.1`
 - Crate: `https://static.crates.io/crates/tauri-plugin-notification/tauri-plugin-notification-2.8.1.crate`
@@ -15,6 +16,8 @@ front. No upstream version carries it. Windows and macOS behave as upstream.
 The patch is the whole intended difference:
 
 - `src/desktop.rs` and `src/models.rs`: the activation token, and the tests of it
+- `src/desktop.rs` and `Cargo.toml`: `zbus` 6, which dropped the blocking API upstream uses, so a
+  thread of the plugin's own keeps the connection running
 - `Cargo.lock`: removed, so the copy resolves against the workspace lock
 - `Cargo.toml`: `doctest = false`. The crate ships without the upstream `test/` directory, and
   its doc examples only build in the upstream repository's layout; the copy's unit tests
@@ -46,7 +49,7 @@ fix upstream as well.
 
 ## Dropping the copy
 
-Once an upstream version carries the activation token, remove the `[patch.crates-io]` entry and
+Once an upstream version carries the activation token and a `zbus` past the advisory, remove the `[patch.crates-io]` entry and
 the workspace member from `Cargo.toml`, this record, the patch, the copy, and the check of the
 copy in `scripts/dep-audit/dep_audit.py`.
 
@@ -73,7 +76,7 @@ copy in `scripts/dep-audit/dep_audit.py`.
 | `android/src/test/java/ExampleUnitTest.kt` | `4ba3746d4f1397f94f0964f9985bc0f8f038ea3281877437b8cf974601048afc` |
 | `api-iife.js` | `e49db3a890dd327934fb91c4c38d7d2c23f8ab6f489d9e32ee10311136de7652` |
 | `build.rs` | `25936ea8beaebb25616b6caad3002955a45d0a65b51ba71092fd94b738c9b7dc` |
-| `Cargo.toml` | `bca15b50cb2a891c802021d9349e34f63736b9d05ebad1b02a3586a66b70d9e8` |
+| `Cargo.toml` | `ce6e4b9967f200f8dda4bf61de0eb60fdae68161ed98f146b37989f20468f90c` |
 | `Cargo.toml.orig` | `47982d1c6dec65122fda9e0f1cd949450c065f0008063782d7e29c5a3489288c` |
 | `CHANGELOG.md` | `b25641c2f68497999b3b869fc440b359953f3caac0f3d89a251ab1b6bbed0807` |
 | `ios/.gitignore` | `bc9466a4cd82cf38d2a4471c15c5c6b8153182f361a72c9926a9f422d966e3b0` |
@@ -111,7 +114,7 @@ copy in `scripts/dep-audit/dep_audit.py`.
 | `README.md` | `bfca50dbf3054907e72ee085ce691b6c92236f3d9fbbca8db17869b981a2a061` |
 | `SECURITY.md` | `400507bc36e47e71f99199e78b4f9eb11aedc32f2bd8a0269247d693359a7078` |
 | `src/commands.rs` | `0713539d6cf111c915b74ac0e826c52d43f2957d66c6d6fdfbbdf300df45da78` |
-| `src/desktop.rs` | `bcc4f7e0572287cb942a8d7e3fa2355e45c9a0aae3db8c9559f2bfa87ec121fb` |
+| `src/desktop.rs` | `af7dac7c29c084639599d76bb8a5b472c2f459419e4e69fb247c134fce08d186` |
 | `src/error.rs` | `3584dcb36d8f73dafc78137d09135c04b04875f923e6de222a62c8a29f4fe367` |
 | `src/init-iife.js` | `9867ce33aac437015504cd06030205eb119aeee9db94d2c3a90b09b8d1b69457` |
 | `src/lib.rs` | `02ba12780f76aa393dc8ffb629f776d5a8abb47264e5f18564d35f9c1f18a945` |

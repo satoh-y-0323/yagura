@@ -142,7 +142,7 @@ strip at the top. To update the ConPTY, follow `vendor/conpty/README.md` and cha
 
 **The GUI builds on a copy of the notification plugin, `vendor/tauri-plugin-notification/`.** It is
 `tauri-plugin-notification` with a patch that passes on the activation token a Linux notification
-server sends with a click; the root `Cargo.toml` takes the plugin from the copy
+server sends with a click, and that moves it to `zbus` 6; the root `Cargo.toml` takes the plugin from the copy
 (`[patch.crates-io]`) and lists it as a workspace member. The upstream version it is based on, the
 patch, how to reapply the patch on a newer version and when to drop the copy are in
 `vendor/tauri-plugin-notification.md`. Change the copy only through the patch: a `cargo fmt --all`

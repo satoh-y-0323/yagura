@@ -294,10 +294,14 @@ mod imp {
     #[cfg(all(unix, not(target_os = "macos")))]
     use std::{
         collections::HashMap,
-        sync::{Mutex, OnceLock, Weak},
+        future::poll_fn,
+        pin::Pin,
+        sync::{Mutex, OnceLock, Weak, mpsc},
     };
 
     use serde_json::{Value, json};
+    #[cfg(all(unix, not(target_os = "macos")))]
+    use zbus::export::futures_core::Stream;
 
     use super::Shared;
     #[cfg(all(unix, not(target_os = "macos")))]
@@ -350,7 +354,7 @@ mod imp {
     #[derive(Default)]
     pub(crate) struct Tracker {
         /// The connection the signals arrive on; `None` when it could not be set up.
-        connection: OnceLock<Option<zbus::blocking::Connection>>,
+        connection: OnceLock<Option<zbus::Connection>>,
         /// The tracked notifications the server still shows, by server id: their identifier and
         /// the payload their actions carry.
         pub(super) shown: Mutex<HashMap<u32, (i32, Value)>>,
@@ -591,7 +595,7 @@ mod imp {
     /// sent it. Returns the server id of the notification.
     #[cfg(all(unix, not(target_os = "macos")))]
     fn notify(
-        connection: &zbus::blocking::Connection,
+        connection: &zbus::Connection,
         notification: &notify_rust::Notification,
     ) -> zbus::Result<u32> {
         // the only hint the plugin sets
@@ -600,54 +604,47 @@ mod imp {
             .iter()
             .filter_map(|hint| match hint {
                 notify_rust::Hint::SoundName(name) => {
-                    Some(("sound-name", zbus::zvariant::Value::from(name.as_str())))
+                    Some(("sound-name", zbus::Variant::from(name.as_str())))
                 }
                 _ => None,
             })
             .collect::<HashMap<_, _>>();
         let (destination, path, interface) = BUS;
-        connection
-            .call_method(
-                Some(destination),
-                path,
-                Some(interface),
-                "Notify",
-                &(
-                    &notification.appname,
-                    0u32,
-                    &notification.icon,
-                    &notification.summary,
-                    &notification.body,
-                    &notification.actions,
-                    hints,
-                    -1i32,
-                ),
-            )?
-            .body()
-            .deserialize()
+        zbus::block_on(connection.call_method(
+            Some(destination),
+            path,
+            Some(interface),
+            "Notify",
+            &(
+                &notification.appname,
+                0u32,
+                &notification.icon,
+                &notification.summary,
+                &notification.body,
+                &notification.actions,
+                hints,
+                -1i32,
+            ),
+        ))?
+        .body()
+        .deserialize()
     }
 
     /// Linux and the BSDs: connects to the session bus and subscribes to the signals of the
     /// notification server, then handles them on a thread of its own until the plugin goes away.
     /// The subscription is in place when this returns, so no signal of a later notification is
     /// missed.
+    ///
+    /// The connection is made and kept running on a second thread, which never handles a signal
+    /// itself: handling one waits while a notification is sent, and the answer to that comes in
+    /// over this connection.
     #[cfg(all(unix, not(target_os = "macos")))]
-    fn listen(shared: Weak<Shared>) -> Option<zbus::blocking::Connection> {
-        let (_, path, interface) = BUS;
-        let connection = zbus::blocking::Connection::session().ok()?;
-        let rule = zbus::MatchRule::builder()
-            .msg_type(zbus::message::Type::Signal)
-            .path(path)
-            .ok()?
-            .interface(interface)
-            .ok()?
-            .build();
-        let signals =
-            zbus::blocking::MessageIterator::for_match_rule(rule, &connection, None).ok()?;
+    fn listen(shared: Weak<Shared>) -> Option<zbus::Connection> {
+        let (signals, received) = mpsc::channel();
         std::thread::Builder::new()
             .name("notification-actions".into())
             .spawn(move || {
-                for signal in signals.flatten() {
+                for signal in received {
                     let Some(shared) = shared.upgrade() else {
                         return;
                     };
@@ -655,7 +652,44 @@ mod imp {
                 }
             })
             .ok()?;
-        Some(connection)
+        let (ready, connected) = mpsc::channel();
+        std::thread::Builder::new()
+            .name("notification-bus".into())
+            .spawn(move || {
+                zbus::block_on(async move {
+                    let Ok((connection, mut stream)) = subscribe().await else {
+                        return;
+                    };
+                    let _ = ready.send(connection);
+                    while let Some(signal) =
+                        poll_fn(|context| Pin::new(&mut stream).poll_next(context)).await
+                    {
+                        if let Ok(signal) = signal
+                            && signals.send(signal).is_err()
+                        {
+                            return;
+                        }
+                    }
+                });
+            })
+            .ok()?;
+        // Fails when the thread ended without a connection.
+        connected.recv().ok()
+    }
+
+    /// Linux and the BSDs: a session bus connection and the signals of the notification server
+    /// that arrive on it.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    async fn subscribe() -> zbus::Result<(zbus::Connection, zbus::MessageStream)> {
+        let (_, path, interface) = BUS;
+        let connection = zbus::Connection::session().await?;
+        let rule = zbus::MatchRule::builder()
+            .msg_type(zbus::message::Type::Signal)
+            .path(path)
+            .interface(interface)
+            .build()?;
+        let signals = zbus::MessageStream::for_match_rule(rule, &connection, None).await?;
+        Ok((connection, signals))
     }
 
     /// Linux and the BSDs: reports an `ActionInvoked` signal of a tracked notification, with the
@@ -719,15 +753,27 @@ mod imp {
             .map(|(server_id, _)| *server_id)
             .collect::<Vec<_>>();
         let (destination, path, interface) = BUS;
-        for server_id in server_ids {
-            let _ = connection.call_method(
-                Some(destination),
-                path,
-                Some(interface),
-                "CloseNotification",
-                &(server_id,),
-            );
-        }
+        // On a thread of its own, since `block_on` panics in an async task, where the
+        // `remove_active` command calls this.
+        std::thread::scope(|scope| {
+            let _ = std::thread::Builder::new()
+                .name("notification-close".into())
+                .spawn_scoped(scope, || {
+                    zbus::block_on(async {
+                        for server_id in server_ids {
+                            let _ = connection
+                                .call_method(
+                                    Some(destination),
+                                    path,
+                                    Some(interface),
+                                    "CloseNotification",
+                                    &(server_id,),
+                                )
+                                .await;
+                        }
+                    });
+                });
+        });
     }
 
     /// macOS and Windows: `notify-rust` cannot remove a shown notification.
@@ -829,11 +875,10 @@ mod tests {
     #[cfg(all(unix, not(target_os = "macos")))]
     fn signal(
         member: &str,
-        body: &(impl serde::Serialize + zbus::zvariant::DynamicType),
+        body: &(impl serde::Serialize + zbus::DynamicType),
     ) -> zbus::message::Message {
         let (_, path, interface) = imp::BUS;
         zbus::message::Message::signal(path, interface, member)
-            .unwrap()
             .build(body)
             .unwrap()
     }
