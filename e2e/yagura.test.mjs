@@ -544,18 +544,7 @@ test("only a request that ends a window's program has an Allow button that warns
     };
 
     for (const theme of ["Light", "Dark"]) {
-      await page.click(button("Settings", part("navigation", "")));
-      await page.click(button("Appearance", settings));
-      await page.click(
-        part("radio", theme, part("radiogroup", "App theme", settings)),
-      );
-      await waitFor(
-        `a screen in the ${theme} theme`,
-        async () =>
-          (await page.look()).brightness > 0.5 === (theme === "Light"),
-      );
-      await page.click(button("Close", settings));
-      await page.waitGone(settings);
+      await app.chooseTheme(theme);
 
       const ordinary = await fillInDialog(
         "Rename window",
@@ -651,18 +640,7 @@ test("Chat opens on the room that needs the user, and stays on a room while it i
     await page.find(input("beta"));
     await shows("first question");
     for (const theme of ["Light", "Dark"]) {
-      await page.click(button("Settings", rail));
-      await page.click(button("Appearance", settings));
-      await page.click(
-        part("radio", theme, part("radiogroup", "App theme", settings)),
-      );
-      await waitFor(
-        `a screen in the ${theme} theme`,
-        async () =>
-          (await page.look()).brightness > 0.5 === (theme === "Light"),
-      );
-      await page.click(button("Close", settings));
-      await page.waitGone(settings);
+      await app.chooseTheme(theme);
       await shows("first question");
       await app.capture(`needing-${theme.toLowerCase()}`);
     }
@@ -848,18 +826,7 @@ test("with many windows side by side every header keeps its name and its close b
     await goInOrder("Worker 1", 116, 6);
 
     for (const theme of ["Light", "Dark"]) {
-      await page.click(button("Settings", rail));
-      await page.click(button("Appearance", settings));
-      await page.click(
-        part("radio", theme, part("radiogroup", "App theme", settings)),
-      );
-      await page.click(button("Close", settings));
-      await page.waitGone(settings);
-      await waitFor(
-        `a screen in the ${theme} theme`,
-        async () =>
-          (await page.look()).brightness > 0.5 === (theme === "Light"),
-      );
+      await app.chooseTheme(theme);
       await app.capture(`tiled-${theme.toLowerCase()}`);
       await areTiled();
     }
@@ -952,12 +919,7 @@ test("with Chat open on a small screen, the room, the posts and the waiting wind
 
     for (const theme of ["Light", "Dark"]) {
       await page.layOut(1200, 600);
-      await page.click(button("Settings", rail));
-      await page.click(button("Appearance", settings));
-      await page.click(
-        part("radio", theme, part("radiogroup", "App theme", settings)),
-      );
-      await page.click(button("Close", settings));
+      await app.chooseTheme(theme);
 
       for (const [width, height] of [
         [800, 600],
