@@ -125,6 +125,8 @@ Window states are fixed to seven: `Running`, `WaitingInput`, `WaitingApproval`, 
   e-mail addresses or user-specific paths (use placeholders such as `C:\Users\someone`). This applies
   to code, comments, tests, test messages, docs, commit messages and the CHANGELOG. Do not name a
   project you studied for ideas; use the principle.
+  One exception: Okloom, which runs unattended work on this repository, may be named in `.okloom/` (its
+  settings), in pull request bodies and in the verification trailers it adds to commits.
 - **State a fact in one place** and point to it from everywhere else.
 - **Log and error messages are English**; user-facing UI text comes from the i18n resources
   (`gui/src/i18n/messages-en.ts`).

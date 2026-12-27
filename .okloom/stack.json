@@ -1,0 +1,239 @@
+{
+  "version": 1,
+  "detectedAt": "2026-12-27T06:56:07.542Z",
+  "confirmedAt": "2026-12-27T06:57:05.779Z",
+  "projects": [
+    {
+      "path": ".",
+      "stacks": [
+        {
+          "ecosystem": "node",
+          "runtime": {
+            "name": "node",
+            "version": {
+              "status": "unknown"
+            },
+            "evidence": [
+              {
+                "file": "gui/package.json",
+                "detail": "present"
+              }
+            ]
+          },
+          "language": {
+            "name": "typescript",
+            "version": {
+              "status": "detected",
+              "value": "5.9.3",
+              "evidence": [
+                {
+                  "file": "gui/package.json",
+                  "detail": "devDependencies.typescript = \"^5.4\""
+                },
+                {
+                  "file": "gui/package-lock.json",
+                  "detail": "packages[\"node_modules/typescript\"].version = 5.9.3"
+                }
+              ]
+            },
+            "evidence": [
+              {
+                "file": "gui/package.json",
+                "detail": "devDependencies.typescript = \"^5.4\""
+              },
+              {
+                "file": "gui/tsconfig.json",
+                "detail": "present"
+              }
+            ]
+          },
+          "packageManager": {
+            "name": {
+              "status": "detected",
+              "value": "npm",
+              "evidence": [
+                {
+                  "file": "gui/package-lock.json",
+                  "detail": "lockfileVersion = 3"
+                }
+              ]
+            },
+            "version": {
+              "status": "unknown"
+            }
+          },
+          "frameworks": [
+            {
+              "name": "svelte",
+              "version": {
+                "status": "detected",
+                "value": "5.59.2",
+                "evidence": [
+                  {
+                    "file": "gui/package.json",
+                    "detail": "devDependencies.svelte = \"^5.0\""
+                  },
+                  {
+                    "file": "gui/package-lock.json",
+                    "detail": "packages[\"node_modules/svelte\"].version = 5.59.2"
+                  }
+                ]
+              },
+              "evidence": [
+                {
+                  "file": "gui/package.json",
+                  "detail": "devDependencies.svelte = \"^5.0\""
+                }
+              ]
+            }
+          ],
+          "tools": [
+            {
+              "name": "eslint",
+              "version": {
+                "status": "detected",
+                "value": "9.39.5",
+                "evidence": [
+                  {
+                    "file": "gui/package.json",
+                    "detail": "devDependencies.eslint = \"^9\""
+                  },
+                  {
+                    "file": "gui/package-lock.json",
+                    "detail": "packages[\"node_modules/eslint\"].version = 9.39.5"
+                  }
+                ]
+              },
+              "evidence": [
+                {
+                  "file": "gui/package.json",
+                  "detail": "devDependencies.eslint = \"^9\""
+                }
+              ]
+            },
+            {
+              "name": "prettier",
+              "version": {
+                "status": "detected",
+                "value": "3.10.1",
+                "evidence": [
+                  {
+                    "file": "gui/package.json",
+                    "detail": "devDependencies.prettier = \"^3.2\""
+                  },
+                  {
+                    "file": "gui/package-lock.json",
+                    "detail": "packages[\"node_modules/prettier\"].version = 3.10.1"
+                  }
+                ]
+              },
+              "evidence": [
+                {
+                  "file": "gui/package.json",
+                  "detail": "devDependencies.prettier = \"^3.2\""
+                }
+              ]
+            },
+            {
+              "name": "vite",
+              "version": {
+                "status": "detected",
+                "value": "8.3.7",
+                "evidence": [
+                  {
+                    "file": "gui/package.json",
+                    "detail": "devDependencies.vite = \"^8.2.4\""
+                  },
+                  {
+                    "file": "gui/package-lock.json",
+                    "detail": "packages[\"node_modules/vite\"].version = 8.3.7"
+                  }
+                ]
+              },
+              "evidence": [
+                {
+                  "file": "gui/package.json",
+                  "detail": "devDependencies.vite = \"^8.2.4\""
+                }
+              ]
+            },
+            {
+              "name": "vitest",
+              "version": {
+                "status": "detected",
+                "value": "4.1.12",
+                "evidence": [
+                  {
+                    "file": "gui/package.json",
+                    "detail": "devDependencies.vitest = \"^4.1\""
+                  },
+                  {
+                    "file": "gui/package-lock.json",
+                    "detail": "packages[\"node_modules/vitest\"].version = 4.1.12"
+                  }
+                ]
+              },
+              "evidence": [
+                {
+                  "file": "gui/package.json",
+                  "detail": "devDependencies.vitest = \"^4.1\""
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "databases": [],
+      "cloud": [],
+      "desktop": [
+        {
+          "name": "tauri",
+          "version": {
+            "status": "unknown"
+          },
+          "evidence": [
+            {
+              "file": "gui/src-tauri/tauri.conf.json",
+              "detail": "src-tauri/tauri.conf.json"
+            },
+            {
+              "file": "gui/package.json",
+              "detail": "dependencies.@tauri-apps/api"
+            },
+            {
+              "file": "gui/package.json",
+              "detail": "dependencies.@tauri-apps/plugin-clipboard-manager"
+            },
+            {
+              "file": "gui/package.json",
+              "detail": "dependencies.@tauri-apps/plugin-dialog"
+            },
+            {
+              "file": "gui/package.json",
+              "detail": "devDependencies.@tauri-apps/cli"
+            }
+          ]
+        }
+      ],
+      "mobile": [],
+      "workspaces": [
+        "crates/yagura-build-support",
+        "crates/yagura-daemon",
+        "crates/yagura-holder",
+        "crates/yagura-locale",
+        "crates/yagura-mcp",
+        "crates/yagura-os",
+        "crates/yagura-protocol",
+        "crates/yagura-term",
+        "crates/yagura-test-support",
+        "gui",
+        "gui/src-tauri",
+        "vendor/tauri-plugin-notification"
+      ],
+      "unsupported": [
+        "Cargo.toml"
+      ]
+    }
+  ],
+  "warnings": []
+}
