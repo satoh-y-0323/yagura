@@ -4,7 +4,6 @@
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { platform } from "./platform.mjs";
@@ -67,11 +66,14 @@ const metadata = spawnSync(
   },
 );
 const binDir = join(JSON.parse(metadata.stdout).target_directory, "debug");
+for (const command of platform.builds(binDir)) build(command, E2E_DIR);
 
 rmSync(RESULTS, { recursive: true, force: true });
 mkdirSync(RESULTS, { recursive: true });
 // Short, because the sockets below it must fit in a socket address.
-const runDir = realpathSync.native(mkdtempSync(join(tmpdir(), "yg-e2e-")));
+const runDir = realpathSync.native(
+  mkdtempSync(join(platform.TEMPORARY, "yg-e2e-")),
+);
 let tests;
 
 async function cleanUp() {

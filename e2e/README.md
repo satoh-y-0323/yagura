@@ -10,7 +10,10 @@ as a user does. How to run it, what it needs and what it leaves behind is in
 | `yagura.test.mjs` | The tests: what a user does and what must come of it |
 | `app.mjs` | One isolated yagura, and the steps several tests share |
 | `webdriver.mjs` | The WebDriver protocol, spoken directly, so the tests use no npm package |
-| `platform.mjs`, `linux.mjs`, `windows.mjs` | Everything that depends on the operating system |
+| `platform.mjs`, `linux.mjs`, `macos.mjs`, `windows.mjs` | Everything that depends on the operating system |
+| `unix.mjs` | What `linux.mjs` and `macos.mjs` share |
+| `page.mjs` | Answers WebDriver commands where there is no WebDriver server, for `devtools.mjs` and `inspector.mjs` |
+| `inspector.mjs`, `macos.m` | What `macos.mjs` is made of: the connection to WebKit's inspector, and the library it loads into the application |
 | `devtools.mjs`, `windows-screen.mjs`, `win32.mjs` | What `windows.mjs` is made of: the connection to WebView2, the screen, and the Windows functions |
 | `programs/` | What the windows run |
 
@@ -27,7 +30,26 @@ program does see your profile. It must not look for anything in it.
 
 **A test that copies takes `{ ownClipboard: true }`** as the last argument of `withApp`. On Windows its
 application is then apart from your clipboard; without it, the test overwrites what you copied. Such
-an application cannot be closed there, so it is for tests that do not quit it.
+an application cannot be closed there, so it is for tests that do not quit it. On macOS every
+application under test has a clipboard of its own.
+
+## How macOS is different
+
+Safari's WebDriver operates Safari only, so the tests load a small library of their own (`macos.m`,
+compiled at each run) into the debug build they start. It answers through a pair of descriptors that
+only the two processes hold: there is no port, and yagura itself contains nothing for tests, in a
+debug build or a release. Roles, names and scripts go through WebKit's own inspector.
+
+The library also keeps the windows invisible, reports them as in front and uncovered (a covered page
+stops drawing), and gives the application its own clipboard. So these tests **cannot tell** on macOS:
+
+- how the window behaves among others: coming to the front, losing the focus, its title bar, the Dock;
+- whether the system delivers a real key or click. A key goes to the page or the menus and a click to
+  the page as an event made in the application, and no input method takes part;
+- whether the application shares the clipboard with others.
+
+The library uses parts of WebKit that Apple does not document. When the tests stop working after a
+macOS update, look there first.
 
 ## Adding a test
 
@@ -49,6 +71,7 @@ window's program prints comes later, so wait for its bar with `painted` first.
 
 A test never asks which system it runs on. Write a module that exports what `linux.mjs` does -- a
 screen, an isolated environment, a connection to the application it starts that answers WebDriver
-commands, the processes of a directory, the clipboard keys -- and list it in `platform.mjs`. Before
+commands (`page.mjs` does most of that for a web view with developer tools), the processes of a
+directory, the clipboard keys -- and list it in `platform.mjs`. Before
 the first run there, confirm that `isolate` moves everything the application and its web view write
 away from your own data (see [instances.md](../docs/instances.md)).

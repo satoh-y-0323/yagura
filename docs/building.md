@@ -196,17 +196,21 @@ them, switches between them, closes them and changes the theme. The windows run 
 so no agent CLI, sign-in or network access is needed once the dependencies are downloaded. It exits
 non-zero when a test fails.
 
-**It runs on Linux and Windows.** macOS is not supported yet, and nothing here has been checked on it.
-Besides what the build needs (see [Prerequisites](#prerequisites)):
+**It runs on Linux, macOS and Windows.** Besides what the build needs (see
+[Prerequisites](#prerequisites)):
 
 - On Linux, install `xvfb-run`, which gives the tests a virtual screen, so they need no display
   (package `xvfb` on Debian and Ubuntu), and `WebKitWebDriver`, through which they operate the GUI
   (package `webkit2gtk-driver` on Debian and Ubuntu, called `webkitgtk-webdriver` on newer releases).
+- On macOS, be logged in to the screen as the user who runs the command. The screen may be locked, and
+  the command may come over SSH.
 - On Windows, use Node.js 26 or later. Run the command as yourself, not as an administrator: WebView2
   refuses to be operated in an elevated application.
 
-You can go on working meanwhile. On Windows too the tests run on a desktop of their own, so no window
-appears on your screen, and what they copy goes to a clipboard of their own.
+You can go on working meanwhile. No window appears on your screen -- on Windows the tests run on a
+desktop of their own, on macOS their windows are invisible -- and what they copy goes to a clipboard of
+their own. What the tests cannot tell on macOS because of that is in
+[`e2e/README.md`](../e2e/README.md#how-macos-is-different).
 
 **The results are in `e2e/results/`**, which git ignores and each run replaces: `junit.xml` (JUnit
 XML), a screenshot of each step named after the test and the step (`switch-first-chosen.png`), one
