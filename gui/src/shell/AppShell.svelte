@@ -4685,6 +4685,9 @@
       awaitingPermission={permissionWaiters}
       {needsYouView}
       {roomActions}
+      windowActions={actions}
+      ticketChips={windowTicketChips}
+      onOpenTicketChip={openPlanFromBadge}
       {themeStore}
       onToggleNeedsYou={toggleNeedsYouFilter}
       onSelectWindow={goToWindowByUser}

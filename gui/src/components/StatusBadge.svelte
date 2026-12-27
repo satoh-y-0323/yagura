@@ -5,13 +5,15 @@
    * `icon` is a bare icon that names the status as an image; `label` is a pill
    * with the status word beside it; `count` is the small pill a group of windows
    * wears: the mark of its highest-ranked status and how many windows need the
-   * user. `reason` follows the word (why an unknown status is unknown).
+   * user. Where a header is too narrow for the word, the pill's tooltip still says it.
+   * `reason` follows the word (why an unknown status is unknown).
    */
   import type { UiText } from '../display/ui-text';
   import type { WindowStatus } from '../ipc/session-boundary';
   import { STATUS_PRESENTATION } from '../status-presentation';
   import { describeAttentionBadge, describeStatusLabel } from '../ui-messages';
   import Icon from './Icon.svelte';
+  import { tooltip } from './tooltip';
   import { keepFocus } from './focus-keeper';
 
   keepFocus();
@@ -34,7 +36,11 @@
     </span>
   </span>
 {:else if variant === 'label'}
-  <span class="status-badge status-badge--label" data-role={presentation.role}>
+  <span
+    class="status-badge status-badge--label"
+    data-role={presentation.role}
+    use:tooltip={{ text, announcedElsewhere: true }}
+  >
     <span class="status-badge__icon" data-motion={presentation.motion}>
       <Icon name={presentation.icon} size="sm" />
     </span>
@@ -98,6 +104,8 @@
   }
 
   .status-badge__text {
+    overflow: hidden;
+    text-overflow: ellipsis;
     color: var(--fg-default);
     font-size: var(--text-xs);
     font-weight: var(--weight-medium);

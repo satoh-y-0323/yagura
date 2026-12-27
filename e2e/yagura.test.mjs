@@ -335,3 +335,203 @@ test("the quiet words and the warnings can be read in the light theme and in the
       await areReadable("chat", chat, [/^\d+:\d+/, /^Write a message first$/]);
     }
   }));
+
+/**
+ * What the headers of the windows show at each of `widths` (of the window, in CSS pixels; as they
+ * are when left out): how many whole letters of the name, and which other parts, by what each says
+ * or is called. A part counts when all of it is inside its window. The windows get their own widths back afterwards.
+ */
+function headers(page, windows, widths = [null]) {
+  return page.run(
+    `const [windows, widths] = arguments;
+     const shown = (window) => {
+       const frame = window.getBoundingClientRect();
+       const holds = (box) =>
+         box.width > 2 && box.left >= frame.left && box.right <= frame.right &&
+         box.top >= frame.top && box.bottom <= frame.bottom;
+       const title = window.querySelector("h2");
+       const header = title.closest('[role="group"]');
+       const text = title.firstChild.data.trim();
+       const range = document.createRange();
+       const start = title.firstChild.data.indexOf(text);
+       const cut = title.scrollWidth > title.clientWidth;
+       // The ellipsis covers the last letters of a name that is cut.
+       const ellipsis = cut && getComputedStyle(title).textOverflow === "ellipsis" ? 13 : 0;
+       const end = title.getBoundingClientRect().right - ellipsis + 0.5;
+       const letters = [...text].filter((_, index) => {
+         range.setStart(title.firstChild, start + index);
+         range.setEnd(title.firstChild, start + index + 1);
+         const box = range.getBoundingClientRect();
+         return box.right <= end && box.right <= frame.right;
+       }).length;
+       const parts = [];
+       for (const element of header.querySelectorAll("*")) {
+         if (element === title || !element.checkVisibility() || !holds(element.getBoundingClientRect())) continue;
+         const said = element.getAttribute("aria-label") ??
+           (element.childElementCount === 0 ? element.textContent.trim() : "");
+         if (said !== "") parts.push(said);
+       }
+       const status = title.nextElementSibling;
+       if (holds(status.querySelector("svg").getBoundingClientRect())) parts.push("status icon");
+       return { name: text, width: Math.round(frame.width), letters, parts };
+     };
+     return widths.map((width) => windows.map((window) => {
+       const own = window.style.width;
+       if (width !== null) window.style.width = width + "px";
+       const answer = shown(window);
+       window.style.width = own;
+       return answer;
+     }));`,
+    windows,
+    widths,
+  );
+}
+
+test("with many windows side by side every header keeps its name and its close button", () =>
+  withApp("many", async (app) => {
+    let { page } = app;
+    await app.connected();
+    const names = Array.from({ length: 21 }, (_, i) => `Worker ${i + 1}`);
+    for (const name of names) {
+      const { command } = recorder(app, "ready");
+      await app.openWindow({ command, folder: app.project, name });
+    }
+    const rail = part("navigation", "");
+    const settings = part("region", "Settings");
+    const sidebar = part("complementary", "");
+    const essentials = ({ parts }) =>
+      ["status icon", "Close"].every((kept) => parts.includes(kept));
+
+    // The order in which the parts go is the same in both views and on a magnified screen.
+    const order = [
+      /^w[0-9a-z]{8}$/,
+      /^project$/,
+      /^Window ID /,
+      /^(Idle|Running|Unknown.*)$/,
+      /^(Interrupt|Minimize|Maximize)$/,
+      /^Window menu$/,
+    ];
+    const goInOrder = async (name, narrowest, going) => {
+      const widths = [];
+      for (let width = 760; width >= narrowest; width -= 4) widths.push(width);
+      const looks = (
+        await headers(page, [await page.find(frame(name))], widths)
+      ).flat();
+      for (const look of looks) {
+        const seen = JSON.stringify(look);
+        assert.ok(look.letters >= 4, `the name is lost: ${seen}`);
+        assert.ok(essentials(look), `a part that stays is lost: ${seen}`);
+      }
+      const widthsWith = (wanted) =>
+        looks
+          .filter(({ parts }) => parts.some((said) => wanted.test(said)))
+          .map(({ width }) => width);
+      const goneBelow = order.map((wanted) => {
+        const shownAt = widthsWith(wanted);
+        assert.equal(shownAt[0], looks[0].width, `${wanted} is not shown`);
+        // Once gone, a part does not come back.
+        assert.deepEqual(
+          shownAt,
+          looks.slice(0, shownAt.length).map(({ width }) => width),
+        );
+        return shownAt.at(-1);
+      });
+      assert.deepEqual(
+        goneBelow.map((width) => width > narrowest),
+        order.map((_, i) => i < going),
+      );
+      const gone = goneBelow.slice(0, going);
+      assert.ok(
+        gone.every((width, i) => i === 0 || width < gone[i - 1]),
+        `not in order: ${gone}`,
+      );
+    };
+    const tile = async () => {
+      await page.click(button("View: Canvas", sidebar));
+      await page.click(part("menuitem", "Tile windows"));
+    };
+    const areTiled = async () => {
+      const [tiled] = await headers(page, await page.shown(part("article")));
+      assert.deepEqual(tiled.map(({ name }) => name).sort(), names.toSorted());
+      for (const look of tiled) {
+        const seen = JSON.stringify(look);
+        assert.ok(look.width < 206, `not narrow: ${seen}`);
+        assert.ok(look.letters >= 4 && essentials(look), seen);
+      }
+    };
+    await goInOrder("Worker 21", 320, 4);
+
+    await page.click(button("View: Focus", sidebar));
+    await page.click(part("menuitemradio", "Canvas"));
+    await tile();
+    // 116px is what 21 windows get in the smallest main window yagura allows.
+    await goInOrder("Worker 1", 116, 6);
+
+    for (const theme of ["Light", "Dark"]) {
+      await page.click(button("Settings", rail));
+      await page.click(button("Appearance", settings));
+      await page.click(
+        part("radio", theme, part("radiogroup", "App theme", settings)),
+      );
+      await page.click(button("Close", settings));
+      await page.waitGone(settings);
+      await waitFor(
+        `a screen in the ${theme} theme`,
+        async () =>
+          (await page.look()).brightness > 0.5 === (theme === "Light"),
+      );
+      await app.capture(`tiled-${theme.toLowerCase()}`);
+      await areTiled();
+    }
+
+    // What the header has no room for is in the window's menu, there and in the list.
+    const first = frame("Worker 1");
+    assert.deepEqual(await page.shown(button("Interrupt", first)), []);
+    await page.click(button("Window menu", first));
+    await page.find(part("menuitem", "Minimize"));
+    await app.capture("menu");
+    await page.click(part("menuitem", "Interrupt"));
+    const asked = part("dialog", "Interrupt “Worker 1”?");
+    await page.click(button("Cancel", asked));
+    await page.waitGone(asked);
+    await page.click(button("Window menu", first));
+    await page.click(part("menuitem", "Maximize"));
+    await page.click(button("Restore", first));
+    await page.click(button("Window menu", first));
+    await page.click(part("menuitem", "Minimize"));
+    await page.waitGone(first);
+
+    // The menu of its row in the list has them too, also where the header has no room for a menu.
+    const { x, y } = await page.run(
+      `const more = arguments[0].closest("li").querySelector('[aria-label="Window menu"]');
+       const { x, y, height } = more.getBoundingClientRect();
+       // Near its left edge: GTK's scroll bar of a long list takes the clicks near the right one.
+       return { x: x + 4, y: y + height / 2 };`,
+      await page.find(row("Worker 3")),
+    );
+    await page.clickAt(x, y);
+    await page.click(part("menuitem", "Minimize"));
+    await page.waitGone(frame("Worker 3"));
+
+    // Again on a screen at 200%. Only GTK reads this variable; elsewhere the application just
+    // restarts, which also brings the minimized windows back.
+    await app.quitGui();
+    app.isolated.env.GDK_SCALE = "2";
+    await app.start();
+    page = app.page;
+    await page.find(row("Worker 1"));
+    await tile();
+    await waitFor(
+      "every window to be on screen",
+      async () => (await page.shown(part("article"))).length === names.length,
+    );
+    await app.capture("tiled-200-percent");
+    await areTiled();
+    await goInOrder("Worker 1", 116, 6);
+
+    await page.click(button("Close", frame("Worker 2")));
+    await page.click(
+      button("Close window", part("dialog", "Close “Worker 2”?")),
+    );
+    await page.waitGone(row("Worker 2"));
+  }));

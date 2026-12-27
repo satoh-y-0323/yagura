@@ -17,12 +17,14 @@
   import { ariaKeyShortcutsOf, chordText } from '../keymap/key-chord';
   import type { KeyboardPlatform } from '../keymap/keyboard-platform';
   import type { WorkMode } from '../session/current-window';
+  import type { WindowTicketChip } from '../plans/owner-ticket-chip';
   import type { RoomActions } from '../session/room-actions';
   import {
     needsYouSections,
     visibleWindowOrder,
     type NeedsYouView,
   } from '../sidebar/needs-you-view';
+  import type { WindowActions } from '../session/window-actions';
   import { groupByRoom, type RoomGroup } from '../sidebar/room-groups';
   import {
     moveWithinRoom,
@@ -60,6 +62,11 @@
   /** What the Needs you filter lists; `null` while the filter is off. */
   export let needsYouView: NeedsYouView | null;
   export let roomActions: RoomActions;
+  /** The operations of the row menu. */
+  export let windowActions: WindowActions;
+  /** The reference badge of each owner window, by window id; the row menu opens its plan. */
+  export let ticketChips: ReadonlyMap<string, WindowTicketChip>;
+  export let onOpenTicketChip: (chip: WindowTicketChip) => void;
   /** The application theme store; the row menu reads and overrides it. */
   export let themeStore: ThemeStore;
   /** The width the user gave the sidebar, in pixels. */
@@ -71,7 +78,7 @@
   export let onChooseWorkMode: (mode: WorkMode) => void;
   /** Whether the view menu's Tile does anything now, judged as the shortcut runner judges it. */
   export let tileAvailability: ActionVerdict;
-  /** Whether a room's Tile, Minimize all and Show all can change the canvas now. */
+  /** Whether a room's Tile, Minimize all and Show all, and a row's Minimize and Maximize, can act now. */
   export let roomArrangeAvailability: ActionVerdict;
   export let onTileWindows: () => void;
   export let onNewWindow: () => void;
@@ -672,6 +679,12 @@
 
 {#if menuEntry !== undefined}
   <WindowMenu
+    entry={menuEntry}
+    actions={windowActions}
+    offersSizeControls={isCanvas && !menuEntry.display.isMinimized}
+    sizeBlock={roomTileBlock}
+    ticketChip={ticketChips.get(menuEntry.windowId) ?? null}
+    {onOpenTicketChip}
     isOpen={rowMenu !== null}
     anchor={rowMenu?.anchor}
     at={rowMenu?.at ?? null}

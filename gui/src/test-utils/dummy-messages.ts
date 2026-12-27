@@ -335,6 +335,7 @@ export const dummyMessages = {
     rename: 'DUMMY_menu_rename',
     moveUp: 'DUMMY_menu_moveUp',
     moveDown: 'DUMMY_menu_moveDown',
+    openPlan: 'DUMMY_menu_openPlan',
     sectionLabel: 'DUMMY_menu_sectionLabel',
     copy: 'DUMMY_menu_copy',
     paste: 'DUMMY_menu_paste',

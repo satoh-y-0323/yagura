@@ -3,6 +3,8 @@
    * The operation buttons of one window header -- interrupt, the `⋯` menu
    * anchor, minimize and maximize (Canvas only) and close -- with the menu
    * they open, so the menu has exactly one owner and no caller ever holds its anchor.
+   * A narrow header (`WindowHeader`) drops the `window-controls__extra` buttons, then
+   * `window-controls__menu`; close always stays.
    *
    * Each button carries `data-window-control`: focus left on one is not an
    * input target (`isInputTarget` in `focus-moves.ts`), because the window it
@@ -10,6 +12,7 @@
    */
   import { resolveConfirmTarget } from '../session/confirm-target';
   import type { WindowActions } from '../session/window-actions';
+  import type { WindowTicketChip } from '../plans/owner-ticket-chip';
   import type { ThemeStore } from '../theme/theme-store';
   import { windowThemeOptions } from '../theme/window-theme-options';
   import { buttons, describeInterruptHint, hints, nav } from '../ui-messages';
@@ -35,6 +38,9 @@
   export let offersSizeControls: boolean;
   /** Callback to open the rename dialog for this window. */
   export let onRename: (() => void) | undefined = undefined;
+  /** The header's reference badge and what pressing it does; the menu offers it too. */
+  export let ticketChip: WindowTicketChip | null = null;
+  export let onOpenTicketChip: ((chip: WindowTicketChip) => void) | undefined = undefined;
 
   let isMenuOpen = false;
   let menuAnchor: HTMLButtonElement | undefined;
@@ -56,7 +62,7 @@
 <div class="window-controls">
   <IconButton
     data-window-control
-    class="window-controls__button"
+    class="window-controls__button window-controls__extra"
     label={buttons.interrupt}
     hint={describeInterruptHint(interruptTarget)}
     disabledReason={interruptTarget.allowed ? undefined : describeInterruptHint(interruptTarget)}
@@ -68,7 +74,7 @@
   </IconButton>
   <IconButton
     data-window-control
-    class="window-controls__button"
+    class="window-controls__button window-controls__menu"
     label={nav.windowMenu}
     bind:element={menuAnchor}
     on:click={() => {
@@ -80,7 +86,7 @@
   {#if offersSizeControls}
     <IconButton
       data-window-control
-      class="window-controls__button"
+      class="window-controls__button window-controls__extra"
       label={buttons.minimize}
       hint={hints.minimizeWindow}
       on:click={() => actions.minimize(entry)}
@@ -89,7 +95,7 @@
     </IconButton>
     <IconButton
       data-window-control
-      class="window-controls__button"
+      class="window-controls__button window-controls__extra"
       label={maximizeLabel}
       hint={maximizeHint}
       on:click={() => actions.maximize(entry)}
@@ -110,6 +116,11 @@
   </IconButton>
 
   <WindowMenu
+    {entry}
+    {actions}
+    {offersSizeControls}
+    {ticketChip}
+    {onOpenTicketChip}
     isOpen={isMenuOpen}
     anchor={menuAnchor}
     onClose={() => {
