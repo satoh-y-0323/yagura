@@ -182,6 +182,37 @@ runs as a client from outside a window. After changing the bridge's source, clos
 session that runs it before running `npm run dev`: on Windows the session holds the executable, and
 the preparation cannot replace it.
 
+## Running the End-to-End Tests
+
+```bash
+cd gui && npm ci && cd ..   # once
+node e2e/run.mjs
+```
+
+The command builds the web frontend, the GUI, the daemon, the holder and the MCP bridge from the
+current sources, then operates the real application through its screen: it opens windows, types into
+them, switches between them, closes them and changes the theme. The windows run small test programs,
+so no agent CLI, sign-in or network access is needed once the dependencies are downloaded. It exits
+non-zero when a test fails.
+
+**It runs on Linux only.** Windows and macOS are not supported yet, and nothing here has been checked
+on them. Besides what the build needs (see [Prerequisites](#prerequisites)), install:
+
+- `xvfb-run`, which gives the tests a virtual screen, so they need no display: package `xvfb` on
+  Debian and Ubuntu;
+- `WebKitWebDriver`, through which they operate the GUI: package `webkit2gtk-driver` on Debian and
+  Ubuntu, called `webkitgtk-webdriver` on newer releases.
+
+**The results are in `e2e/results/`**, which git ignores and each run replaces: `junit.xml` (JUnit
+XML), a screenshot of each step named after the test and the step (`switch-first-chosen.png`), one
+of how each test ended (`switch-end.png`), and the daemon's logs.
+
+**It does not touch the yagura you use.** Each test runs a new instance (see
+[instances.md](instances.md)) whose home, configuration, data and runtime directories are in a
+temporary directory, and ends the GUI, the daemon and every window process of it, whether it passed
+or not. How the tests are written, and what to add for another OS, is in
+[`e2e/README.md`](../e2e/README.md).
+
 ## Building the Installers
 
 ```bash

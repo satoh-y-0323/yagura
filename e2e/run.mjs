@@ -7,6 +7,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { platform } from "./platform.mjs";
 import { endAtHome } from "./processes.mjs";
 import { waitFor } from "./webdriver.mjs";
 
@@ -15,9 +16,9 @@ const ROOT = join(E2E_DIR, "..");
 const GUI = join(ROOT, "gui");
 const RESULTS = join(E2E_DIR, "results");
 
-if (process.platform !== "linux") {
+if (platform === undefined) {
   console.error(
-    "e2e: only Linux is supported: the tests drive the GUI through WebKitWebDriver.",
+    `e2e: cannot run on ${process.platform} yet: platform.mjs has no module for it.`,
   );
   process.exit(1);
 }
@@ -73,23 +74,15 @@ mkdirSync(RESULTS, { recursive: true });
 const runDir = realpathSync(mkdtempSync(join(tmpdir(), "yg-e2e-")));
 let tests;
 
-/** Sends `signal` to the group of xvfb-run, its Xvfb and the tests; whether any of it is left. */
-function signalTests(signal) {
-  try {
-    if (tests?.pid === undefined) return false;
-    process.kill(-tests.pid, signal);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 async function cleanUp() {
   try {
-    signalTests("SIGTERM");
-    await waitFor("the tests to end", () => !signalTests(0), 10_000).catch(() =>
-      signalTests("SIGKILL"),
-    );
+    // The tests, and the screen they run on.
+    platform.signalAll(tests, "SIGTERM");
+    await waitFor(
+      "the tests to end",
+      () => !platform.signalAll(tests, 0),
+      10_000,
+    ).catch(() => platform.signalAll(tests, "SIGKILL"));
     await endAtHome(runDir);
   } finally {
     rmSync(runDir, {
@@ -112,17 +105,15 @@ try {
     `--test-reporter=${name}`,
     `--test-reporter-destination=${destination}`,
   ];
-  // Without -noreset the screen resets whenever its last client leaves, which the next start of
-  // the application can run into.
-  const screen = ["-a", "--server-args=-screen 0 1280x1024x24 -noreset"];
-  const args = [
+  const [command, ...args] = platform.onOwnScreen([
+    process.execPath,
     "--test",
     "--test-timeout=300000",
     ...reporter("spec", "stdout"),
     ...reporter("junit", join(RESULTS, "junit.xml")),
     join(E2E_DIR, "yagura.test.mjs"),
-  ];
-  tests = spawn("xvfb-run", [...screen, process.execPath, ...args], {
+  ]);
+  tests = spawn(command, args, {
     detached: true,
     env: {
       ...process.env,
