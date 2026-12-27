@@ -348,6 +348,14 @@ describe('approvalFactsOf: the heading', () => {
   );
 });
 
+describe('approvalFactsOf: whether allowing it ends a program', () => {
+  it.each(HEADED_FORMS)('%s: only closing a window, or a tool not known, does', (_label, form) => {
+    const isDestructive = form.tool === 'close_window' || form.tool === 'future_tool';
+
+    expect(approvalFactsOf(form, true).isDestructive).toBe(isDestructive);
+  });
+});
+
 describe('approvalFactsOf: the heading of the body', () => {
   function bodyHeadingOf(form: ApprovalRequest): unknown {
     return approvalFactsOf(form, true).bodyHeading;
