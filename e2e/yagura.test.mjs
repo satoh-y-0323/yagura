@@ -289,6 +289,11 @@ test("the quiet words and the warnings can be read in the light theme and in the
     await page.click(button("Chat", rail));
     await page.fill(part("textbox", undefined, chat), "A post");
     await page.click(button("Send", chat));
+    const closeChat = async () => {
+      await page.click(button("Chat", rail));
+      await page.waitGone(chat);
+    };
+    await closeChat();
 
     for (const theme of ["Light", "Dark"]) {
       const areReadable = async (place, where, expected) => {
@@ -331,8 +336,14 @@ test("the quiet words and the warnings can be read in the light theme and in the
       await areReadable("sidebar", part("complementary", ""), [
         /^claude-code$/,
       ]);
+      // Beside the chat its header may be too narrow for the ID.
       await areReadable("window", frame("helper"), [/^w[0-9a-z]{8}$/]);
+      await page.click(button("Chat", rail));
+      await waitFor("the post in Chat", async () =>
+        (await page.contrasts(chat)).some(({ text }) => text === "A post"),
+      );
       await areReadable("chat", chat, [/^\d+:\d+/, /^Write a message first$/]);
+      await closeChat();
     }
   }));
 
@@ -343,7 +354,7 @@ test("the quiet words and the warnings can be read in the light theme and in the
  */
 function headers(page, windows, widths = [null]) {
   return page.run(
-    `const [windows, widths] = arguments;
+    `const [widths, ...windows] = arguments;
      const shown = (window) => {
        const frame = window.getBoundingClientRect();
        const holds = (box) =>
@@ -382,8 +393,8 @@ function headers(page, windows, widths = [null]) {
        window.style.width = own;
        return answer;
      }));`,
-    windows,
     widths,
+    ...windows,
   );
 }
 
