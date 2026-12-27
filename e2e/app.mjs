@@ -99,6 +99,11 @@ export class App {
     );
   }
 
+  /** The command that posts each line added to the file `posts` to its window's chat room. */
+  poster(posts) {
+    return this.program("poster.mjs", join(E2E_BIN_DIR, "yagura-mcp"), posts);
+  }
+
   /** Opens a window from the New window form with a custom command. */
   async openWindow({ command, folder, name }) {
     const { page } = this;

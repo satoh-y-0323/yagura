@@ -49,6 +49,7 @@
   } from '../chat/chat-store';
   import { describeRoomRemovalFailure, readRefusedForRemovedRoom } from '../chat/room-actions';
   import { serializeRefresh } from '../chat/refresh-serializer';
+  import { roomNeedingUser } from '../chat/room-needing-user';
   import { daemonProblemNotices } from '../notices/daemon-health';
   import {
     appendEvent,
@@ -667,7 +668,7 @@
   // re-read whenever the panel is open); `chatRoomStates` holds what each
   // room's page reads have merged in, keyed by room id, so switching rooms
   // does not discard what an earlier one held. `currentRoomId` is which room
-  // the right-hand column shows, `''` until the user picks one.
+  // the drawer shows, `''` until it first opens.
   // `chatNeedsUser` is the aggregate badge, held apart from both maps
   // because it has to light up from a push while the panel is closed, which
   // is the one case where no page is read.
@@ -694,6 +695,9 @@
 
   let isChatOpen = false;
   let currentRoomId = '';
+  // Moves on every open, close and room selection, so an open still reading
+  // the rooms can tell that one of them has overtaken it.
+  let chatRoomSelections = 0;
   let chatRooms: Map<string, ChatRoomInfo> = new Map();
   let chatRoomStates: Map<string, ChatRoomState> = new Map();
   // Each room's generation; a page read under an older one predates a clear.
@@ -1200,30 +1204,43 @@
   function closeChat(): void {
     const shouldReturnFocus = panelHoldsFocus(PANEL_SELECTORS.chat) || isFocusOnBody();
     isChatOpen = false;
+    chatRoomSelections += 1;
     restoreFocusFrom('chat', shouldReturnFocus);
   }
 
   async function toggleChat(): Promise<void> {
-    isChatOpen = !isChatOpen;
-    // Re-reads the room the panel is about to show every time it opens, not
-    // only the first time ever: a push that arrived while
-    // the panel was closed only moved `chatRooms`, never `chatRoomStates`.
-    // Nothing to select from yet on the very first open before startup's
-    // room list has come back; the rail simply shows no rows.
     if (isChatOpen) {
-      panelOrigins.set('chat', panelOpening());
-      requestScreenView('chat');
-      // The list itself may be stale too: participant counts follow the window
-      // registry, which moves without any chat push. Awaited so
-      // the default-room pick below sees the refreshed list, not a snapshot
-      // still held from before this refresh fired.
-      await refreshChatRooms();
-      const roomId = currentRoomId === '' ? [...chatRooms.keys()][0] : currentRoomId;
-      if (roomId !== undefined) {
-        selectChatRoom(roomId);
-      }
-    } else {
       closeChat();
+    } else {
+      await openChat();
+    }
+  }
+
+  /**
+   * Opens the drawer on `chosenRoomId`; left out, on the room whose message to
+   * the user is the newest, else on the room shown last or the first listed.
+   * The room is decided here only: a message that arrives later moves nothing.
+   */
+  async function openChat(chosenRoomId?: string): Promise<void> {
+    chatRoomSelections += 1;
+    const selections = chatRoomSelections;
+    isChatOpen = true;
+    panelOrigins.set('chat', panelOpening());
+    requestScreenView('chat');
+    if (chosenRoomId !== undefined) {
+      currentRoomId = chosenRoomId;
+    }
+    // Read on every open: while the drawer is closed, pushes move only the
+    // attention flags of `chatRooms`, and participant counts follow the window
+    // registry without any push.
+    await refreshChatRooms();
+    const roomId =
+      chosenRoomId ??
+      (await roomNeedingUser(chatRooms.values(), (needing) => invokeReadChat(needing))) ??
+      (currentRoomId === '' ? [...chatRooms.keys()][0] : currentRoomId);
+    // Closed, or a room was chosen, while the rooms were read: that stands.
+    if (roomId !== undefined && selections === chatRoomSelections) {
+      selectChatRoom(roomId);
     }
   }
 
@@ -1301,6 +1318,7 @@
    * is read again from its own `nextAfterSeq`.
    */
   function selectChatRoom(roomId: string): void {
+    chatRoomSelections += 1;
     currentRoomId = roomId;
     void refreshChat(chatRoomStates.get(roomId)?.nextAfterSeq);
   }
@@ -2498,8 +2516,7 @@
       requestScreenView('chat');
       return;
     }
-    currentRoomId = roomId;
-    void toggleChat();
+    void openChat(roomId);
   }
 
   /**
