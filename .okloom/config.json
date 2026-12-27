@@ -17,6 +17,11 @@
       "cargo --config profile.dev.debug=0 test --workspace --locked"
     ]
   },
+  "e2e": {
+    "commands": ["node e2e/run.mjs"],
+    "evidence": ["e2e/results/"],
+    "tests": ["e2e/"]
+  },
   "tests": [
     "crates/*/tests/",
     "gui/src-tauri/tests/",
@@ -25,6 +30,7 @@
     "scripts/**/test_*.py"
   ],
   "protectedPaths": [
+    "e2e/",
     ".github/",
     "scripts/dep-audit/",
     "rust-toolchain.toml",
