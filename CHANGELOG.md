@@ -230,6 +230,7 @@ and versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **Chat opens on the room that needs you.** When the Chat button carries its mark, the drawer shows the room with the newest message addressed to you, whichever room you saw last; it used to open on that last room, or on `main`. **Open chat** on a room in the sidebar still opens that room, and a message that arrives while Chat is open does not switch rooms.
 - **Times, counts, window ids and vendors can be read in both built-in themes.** The faintest text keeps a contrast of at least 4.5:1 on every surface, in a hovered or selected row too, and a theme from `themes.toml` follows the same rule (see [`docs/themes.md`](docs/themes.md#contrast-and-color-validity)). The light theme's warning color is darker, so **Needs review** on the Board and the warnings under Settings > Permissions reach it as well, and the dark theme's secondary text is slightly lighter.
 - **On Windows, a screen reader is told which window a frame belongs to.** The frame around a window's terminal had no name of its own.
 - **On Linux, the first click on a profile in New window selects it.** With a window already open, the rows could move as the mouse was pressed, so the click landed beside the row and changed nothing.
