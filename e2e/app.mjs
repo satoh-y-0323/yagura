@@ -124,7 +124,10 @@ export class App {
     );
   }
 
-  /** Saves what the screen shows as evidence. */
+  /**
+   * Saves what the screen shows as evidence. What a window's program prints arrives on its own time:
+   * wait for it with `painted` first.
+   */
   async capture(step) {
     writeFileSync(
       join(E2E_RESULTS_DIR, `${this.name}-${step}.png`),

@@ -1,13 +1,13 @@
 // Drives the built yagura through its screen. Each test has an application and data of its own.
 import assert from "node:assert/strict";
-import { randomBytes, randomInt } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
 import { frame, row, withApp } from "./app.mjs";
 import { platform } from "./platform.mjs";
-import { KEYS, button, part, waitFor } from "./webdriver.mjs";
+import { KEYS, button, part, randomColour, waitFor } from "./webdriver.mjs";
 
 const { CLIPBOARD_KEYS, isRunning } = platform;
 
@@ -19,18 +19,23 @@ function lines(path) {
     : [];
 }
 
-/** The command of a window that runs `recorder.mjs` showing `text`, and the files it writes. */
+/**
+ * The command of a window that runs `recorder.mjs` showing `text`, the files it writes, and the
+ * colour of the bar it shows below each line it was sent.
+ */
 function recorder(app, text) {
   const id = token();
   const starts = join(app.home, `${id}-starts`);
   const received = join(app.home, `${id}-received`);
-  const command = app.program("recorder.mjs", starts, received, text);
-  return { command, starts, received };
-}
-
-/** A colour nothing else on the screen has. */
-function randomColour() {
-  return [randomInt(200, 256), randomInt(0, 40), randomInt(120, 256)];
+  const answer = randomColour();
+  const command = app.program(
+    "recorder.mjs",
+    starts,
+    received,
+    paint(answer),
+    text,
+  );
+  return { command, starts, received, answer };
 }
 
 const paint = (colour) => `paint ${colour.join(";")}`;
@@ -66,7 +71,7 @@ test("text typed into a window and text copied from it reach its program, and it
     await app.connected();
     const shownText = token();
     const typed = `typed ${token()}`;
-    const { command, starts, received } = recorder(app, shownText);
+    const { command, starts, received, answer } = recorder(app, shownText);
     await app.openWindow({ command, folder: app.project, name: "listener" });
     await waitFor("the program", () => lines(starts).length === 1);
 
@@ -74,6 +79,7 @@ test("text typed into a window and text copied from it reach its program, and it
     await page.type(typed + KEYS.enter);
     await waitFor("the typed line", () => lines(received).length === 1);
     assert.deepEqual(lines(received), [typed]);
+    await app.painted(answer);
 
     await app.clickTerminal("listener", 2);
     await app.capture("selected");
@@ -92,7 +98,7 @@ test("text typed into a window and text copied from it reach its program, and it
 test("a renamed window keeps its name and keeps running while the application is closed", () =>
   withApp("rename", async (app) => {
     await app.connected();
-    const { command, starts, received } = recorder(app, "ready");
+    const { command, starts, received, answer } = recorder(app, "ready");
     await app.openWindow({ command, folder: app.project, name: "before" });
     await waitFor("the program", () => lines(starts).length === 1);
 
@@ -123,6 +129,7 @@ test("a renamed window keeps its name and keeps running while the application is
     );
     assert.deepEqual(lines(received), [typed]);
     assert.equal(lines(starts).length, 1, "the program was started again");
+    await app.painted(answer);
   }));
 
 test("choosing a window in the list shows it, and typing goes to it alone", () =>
@@ -157,6 +164,7 @@ test("choosing a window in the list shows it, and typing goes to it alone", () =
       await page.type(`for ${chosen.name}${KEYS.enter}`);
       await waitFor("the line", () => lines(chosen.received).length === 1);
       assert.deepEqual(lines(chosen.received), [`for ${chosen.name}`]);
+      await app.painted(chosen.answer);
       await app.capture(`${chosen.name}-chosen`);
     }
     assert.deepEqual(lines(first.received), ["for first"]);

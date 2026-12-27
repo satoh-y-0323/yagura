@@ -26,7 +26,8 @@ or holds a file in it, and waits for them, whether it passed or not.
 Wrap it in `withApp`, act through the screen, and check a result outside the page too where there is
 one: what the window's program received, where it ran, whether it still runs. A window runs a program
 of `programs/`, never a real CLI. Wait with `waitFor` on a state, not for a time. Take a screenshot
-with `capture` after each step worth seeing.
+with `capture` after each step worth seeing: it shows at least what the page holds by then, but what a
+window's program prints comes later, so wait for its bar with `painted` first.
 
 - **Find a part by its role and name** with `part` or `button`. The driver answers with what assistive
   technology is told, so a change of looks, class names or layout fails no test. When a part cannot be

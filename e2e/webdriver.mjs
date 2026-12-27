@@ -1,11 +1,17 @@
 // The part of the W3C WebDriver protocol the tests use, spoken directly to the system's driver, so
 // the E2E needs no package of its own.
+import { randomInt } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 
 const ELEMENT = "element-6066-11e4-a52e-4f735466cecf";
 const POLL_MS = 100;
 
 export const KEYS = { enter: "\uE007", control: "\uE009", shift: "\uE008" };
+
+/** A colour nothing else on the screen has. */
+export function randomColour() {
+  return [randomInt(200, 256), randomInt(0, 40), randomInt(120, 256)];
+}
 
 /** Polls `probe` until it answers something truthy, and returns that; `what` names it on timeout. */
 export async function waitFor(what, probe, timeoutMs = 30_000) {
@@ -103,15 +109,49 @@ export class Session {
     return this.send("POST", "/execute/sync", { script, args });
   }
 
+  /**
+   * A screenshot, as PNG, that shows at least what the page holds now. The driver alone can answer
+   * with a frame from before the last change, so a mark goes on top of the page and off again: once
+   * a screenshot has shown it, the first one without it is of a later frame.
+   */
   async screenshot() {
-    return Buffer.from(await this.send("GET", "/screenshot"), "base64");
+    const colour = randomColour();
+    const mark = await this.run(
+      `const [colour] = arguments;
+       return (async () => {
+         const passing = document.getAnimations().filter(
+           ({ effect }) => effect.getComputedTiming().endTime !== Infinity,
+         );
+         await Promise.allSettled(passing.map(({ finished }) => finished));
+         const mark = document.createElement("div");
+         // Only a popover is drawn above an open dialog.
+         mark.popover = "manual";
+         mark.style.cssText =
+           "position: fixed; inset: 0 auto auto 0; width: 16px; height: 16px; margin: 0; padding: 0; border: 0;";
+         mark.style.backgroundColor = \`rgb(\${colour.join()})\`;
+         document.body.append(mark);
+         mark.showPopover();
+         return mark;
+       })();`,
+      colour,
+    );
+    await waitFor(
+      "the mark in a screenshot",
+      async () => (await this.look(colour)).pixels > 0,
+    );
+    await this.run("arguments[0].remove()", mark);
+    return waitFor("a screenshot without the mark", async () => {
+      const png = await this.send("GET", "/screenshot");
+      const { pixels } = await this.look(colour, png);
+      return pixels === 0 && Buffer.from(png, "base64");
+    });
   }
 
   /**
-   * What the screen shows, read from a screenshot: how many pixels have exactly the colour `rgb`,
+   * What the screen shows, read from the screenshot `png` or a new one: how many pixels have exactly the colour `rgb`,
    * and how bright all of them are on average, from 0 (black) to 1 (white).
    */
-  async look(rgb = []) {
+  async look(rgb = [], png = undefined) {
     // The page only decodes the image; none of its own elements is asked.
     return this.run(
       `const [png, rgb] = arguments;
@@ -134,7 +174,7 @@ export class Session {
          }
          return { pixels, brightness: sum / (data.length / 4) / 3 / 255 };
        })();`,
-      await this.send("GET", "/screenshot"),
+      png ?? (await this.send("GET", "/screenshot")),
       rgb,
     );
   }
