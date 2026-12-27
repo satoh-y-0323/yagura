@@ -268,3 +268,70 @@ test("the theme chosen in Settings changes how the application looks", () =>
     await page.waitGone(settings);
     assert.equal(await isBright(), false, "leaving Settings undid the theme");
   }));
+
+test("the quiet words and the warnings can be read in the light theme and in the dark one", () =>
+  withApp("contrast", async (app) => {
+    const { page } = app;
+    await app.connected();
+    const vendor = "claude-code";
+    const command = app.agent({
+      plan: "Readable plan",
+      window: "helper",
+      vendor,
+    });
+    await app.openWindow({ command, folder: app.project, name: "agent" });
+    await page.find(row("helper"));
+
+    const rail = part("navigation", "");
+    const settings = part("region", "Settings");
+    const board = part("region", "Board");
+    const chat = part("complementary", "Chat");
+    await page.click(button("Chat", rail));
+    await page.fill(part("textbox", undefined, chat), "A post");
+    await page.click(button("Send", chat));
+
+    for (const theme of ["Light", "Dark"]) {
+      const areReadable = async (place, where, expected) => {
+        await app.capture(`${theme.toLowerCase()}-${place}`);
+        const words = await page.contrasts(where);
+        for (const pattern of expected) {
+          assert.ok(
+            words.some(({ text }) => pattern.test(text)),
+            `${place} does not show ${pattern}`,
+          );
+        }
+        assert.deepEqual(
+          words.filter(({ contrast }) => contrast < 4.5),
+          [],
+          `too faint in the ${theme} theme`,
+        );
+      };
+
+      await page.click(button("Settings", rail));
+      await page.click(button("Appearance", settings));
+      await page.click(
+        part("radio", theme, part("radiogroup", "App theme", settings)),
+      );
+      await waitFor(
+        `a screen in the ${theme} theme`,
+        async () =>
+          (await page.look()).brightness > 0.5 === (theme === "Light"),
+      );
+      await page.click(button("Permissions", settings));
+      await areReadable("permissions", settings, [
+        /^An agent can run any command/,
+      ]);
+
+      await page.click(button(/^Board/, rail));
+      await page.find(button(/^Readable plan/, board));
+      await areReadable("board", board, [/^Needs review$/]);
+
+      await page.click(row("helper"));
+      await page.find(frame("helper"));
+      await areReadable("sidebar", part("complementary", ""), [
+        /^claude-code$/,
+      ]);
+      await areReadable("window", frame("helper"), [/^w[0-9a-z]{8}$/]);
+      await areReadable("chat", chat, [/^\d+:\d+/, /^Write a message first$/]);
+    }
+  }));

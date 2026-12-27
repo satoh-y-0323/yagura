@@ -66,6 +66,8 @@ window's program prints comes later, so wait for its bar with `painted` first.
   A test program paints a bar in a random colour (`paint r;g;b`), and `painted` looks for that colour
   in a screenshot. Text is checked by selecting and copying it. The application has no entry of its
   own for tests.
+- **Check that words can be read** with `contrasts`, which measures each word of a part against what the
+  screenshot shows behind it. It names no colour, so a new palette that can be read fails no test.
 
 ## Adding an operating system
 

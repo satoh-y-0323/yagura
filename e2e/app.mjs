@@ -74,6 +74,12 @@ export class App {
     ];
   }
 
+  /** The command that makes the plan `plan` and opens the window `window` of `vendor`, as an agent does. */
+  agent({ plan, window, vendor }) {
+    const bridge = join(E2E_BIN_DIR, "yagura-mcp");
+    return this.program("agent.mjs", bridge, plan, window, vendor);
+  }
+
   /** Opens a window from the New window form with a custom command. */
   async openWindow({ command, folder, name }) {
     const { page } = this;
