@@ -199,6 +199,7 @@
 
 <article
   class="float-window"
+  aria-label={entry.displayName}
   data-window-frame={entry.windowId}
   class:float-window--card={!fillsArea}
   class:float-window--current={!fillsArea && isCurrent}

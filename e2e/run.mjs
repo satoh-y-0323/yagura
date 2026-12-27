@@ -23,7 +23,7 @@ if (platform === undefined) {
   process.exit(1);
 }
 
-function build(command, args, cwd) {
+function build([command, ...args], cwd) {
   // The checks build without debug information too, so both share one set of artifacts.
   const env = { ...process.env, CARGO_PROFILE_DEV_DEBUG: "0" };
   const { status, error } = spawnSync(command, args, {
@@ -39,11 +39,11 @@ function build(command, args, cwd) {
   }
 }
 
-build("npm", ["run", "build:web"], GUI);
+build(platform.npm(["run", "build:web"]), GUI);
 const beside = ["yagura-daemon", "yagura-holder", "yagura-mcp"].flatMap(
   (name) => ["-p", name],
 );
-build("cargo", ["build", "--locked", ...beside], ROOT);
+build(["cargo", "build", "--locked", ...beside], ROOT);
 // The usual pre-build step type-checks and stages release sidecars, which only a bundle needs.
 const config = JSON.stringify({ build: { beforeBuildCommand: "" } });
 const tauri = join(GUI, "node_modules", "@tauri-apps", "cli", "tauri.js");
@@ -56,7 +56,7 @@ const tauriArgs = [
   "--",
   "--locked",
 ];
-build(process.execPath, [tauri, ...tauriArgs], GUI);
+build([process.execPath, tauri, ...tauriArgs], GUI);
 const metadata = spawnSync(
   "cargo",
   ["metadata", "--format-version", "1", "--no-deps"],
@@ -71,7 +71,7 @@ const binDir = join(JSON.parse(metadata.stdout).target_directory, "debug");
 rmSync(RESULTS, { recursive: true, force: true });
 mkdirSync(RESULTS, { recursive: true });
 // Short, because the sockets below it must fit in a socket address.
-const runDir = realpathSync(mkdtempSync(join(tmpdir(), "yg-e2e-")));
+const runDir = realpathSync.native(mkdtempSync(join(tmpdir(), "yg-e2e-")));
 let tests;
 
 async function cleanUp() {

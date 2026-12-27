@@ -1,9 +1,10 @@
-// The part of the W3C WebDriver protocol the tests use, spoken directly to the system's driver, so
-// the E2E needs no package of its own.
+// The part of the W3C WebDriver protocol the tests use, spoken directly, so the E2E needs no package
+// of its own.
 import { randomInt } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 
-const ELEMENT = "element-6066-11e4-a52e-4f735466cecf";
+/** The name under which the protocol passes an element. */
+export const ELEMENT = "element-6066-11e4-a52e-4f735466cecf";
 const POLL_MS = 100;
 
 export const KEYS = { enter: "\uE007", control: "\uE009", shift: "\uE008" };
@@ -32,7 +33,8 @@ export async function waitFor(what, probe, timeoutMs = 30_000) {
   }
 }
 
-async function request(base, method, path, body) {
+/** Sends one command to the WebDriver server at `base`, and returns its answer. */
+export async function request(base, method, path, body) {
   const response = await fetch(`${base}${path}`, {
     method,
     headers: { "content-type": "application/json" },
@@ -81,28 +83,19 @@ function describe({ role, name, within }) {
 }
 
 export class Session {
-  constructor(base, id) {
-    this.base = base;
-    this.path = `/session/${id}`;
+  /** `connection` is what the platform's `open` answered. */
+  constructor(connection) {
+    this.connection = connection;
   }
 
-  static async start(base, capabilities) {
-    const { sessionId } = await request(base, "POST", "/session", {
-      capabilities: { alwaysMatch: capabilities },
-    });
-    return new Session(base, sessionId);
-  }
-
-  static async isReady(base) {
-    return (await request(base, "GET", "/status")).ready;
-  }
-
+  /** Sends a command of the session. */
   send(method, path, body) {
-    return request(this.base, method, `${this.path}${path}`, body);
+    return this.connection.send(method, path, body);
   }
 
+  /** Closes the application. */
   end() {
-    return this.send("DELETE", "");
+    return this.connection.end();
   }
 
   run(script, ...args) {

@@ -9,7 +9,6 @@ import {
   mkdtempSync,
   writeFileSync,
 } from "node:fs";
-import { createServer } from "node:net";
 import { join } from "node:path";
 
 import { platform } from "./platform.mjs";
@@ -20,38 +19,29 @@ const { E2E_BIN_DIR, E2E_RUN_DIR, E2E_RESULTS_DIR } = process.env;
 const DIALOG = part("dialog");
 const SIDEBAR = part("complementary");
 
-async function freePort() {
-  const server = createServer();
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const { port } = server.address();
-  await new Promise((resolve) => server.close(resolve));
-  return port;
-}
-
 export class App {
-  constructor(name) {
+  constructor(name, options = {}) {
     this.name = name;
+    this.options = options;
     this.home = mkdtempSync(join(E2E_RUN_DIR, "t-"));
     this.project = join(this.home, "project");
     mkdirSync(this.project);
     // An instance of its own as well as a home of its own, so not even a name is shared.
-    const instance = `e2e-${randomBytes(4).toString("hex")}`;
-    Object.assign(this, platform.isolate(this.home, instance));
+    const instance = `tmp-e2e-${randomBytes(4).toString("hex")}`;
+    this.isolated = platform.isolate(this.home, instance);
   }
 
   /** Starts the GUI, which starts the daemon unless one of this home is running. */
   async start() {
-    const port = await freePort();
-    const base = `http://127.0.0.1:${port}`;
-    this.driver = platform.startDriver(port, this.env);
-    await waitFor("the WebDriver server", () => Session.isReady(base));
-    this.page = await Session.start(base, platform.capabilities(E2E_BIN_DIR));
+    this.page = new Session(
+      await platform.open(E2E_BIN_DIR, this.isolated, this.options),
+    );
     await this.page.find(part("navigation"));
   }
 
   /** Waits until the GUI is talking to a daemon, and that one is this test's own. */
   async connected() {
-    await waitFor("the daemon of this test", () => existsSync(this.endpoint));
+    await waitFor("the daemon of this test", this.isolated.hasDaemon);
   }
 
   /** Quits the GUI and leaves the daemon, as closing the application does. */
@@ -65,8 +55,6 @@ export class App {
           .processesAtHome(this.home)
           .some(({ name }) => name === platform.GUI),
     );
-    this.driver.kill();
-    this.driver = undefined;
   }
 
   /** Ends everything at once and unasked, as the machine going down does. */
@@ -149,13 +137,13 @@ export class App {
   async dispose() {
     try {
       if (this.page !== undefined) await this.capture("end").catch(() => {});
-      if (existsSync(this.logs)) {
-        cpSync(this.logs, join(E2E_RESULTS_DIR, `${this.name}-logs`), {
+      const { logs } = this.isolated;
+      if (existsSync(logs)) {
+        cpSync(logs, join(E2E_RESULTS_DIR, `${this.name}-logs`), {
           recursive: true,
         });
       }
     } finally {
-      this.driver?.kill();
       await endAtHome(this.home);
     }
   }
@@ -171,13 +159,17 @@ export function frame(name) {
   return part("article", name);
 }
 
-/** Runs `body` with an App of its own, and ends everything it started however that goes. */
-export async function withApp(name, body) {
+/**
+ * Runs `body` with an App of its own, and ends everything it started however that goes. A test that
+ * copies takes `{ ownClipboard: true }`, or it could write to the clipboard of the user; such an App
+ * cannot quit.
+ */
+export async function withApp(name, body, options) {
   assert.ok(
     E2E_BIN_DIR && E2E_RUN_DIR && E2E_RESULTS_DIR && platform?.hasScreen(),
     "start with e2e/run.mjs",
   );
-  const app = new App(name);
+  const app = new App(name, options);
   try {
     await app.start();
     await body(app);

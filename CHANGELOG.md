@@ -230,6 +230,7 @@ and versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **On Windows, a screen reader is told which window a frame belongs to.** The frame around a window's terminal had no name of its own.
 - **On Linux, the first click on a profile in New window selects it.** With a window already open, the rows could move as the mouse was pressed, so the click landed beside the row and changed nothing.
 - **The docs match what the daemon keeps across a restart.** They said a report waiting for its parent lived only in memory; it is kept in the session store until it is taken. They also said a restart cleared every plan's owner; it clears only the owners and task links of windows the restart did not find.
 - **The Role choice shows in New window without opening Settings or Board first, and an unreadable role table is said so.** When the role table cannot be read, New window hides the Role choice and shows a notice, and Settings > Roles shows only that notice and offers no row, **Add role**, default role or save, so a table that was never read cannot be saved over `roles.toml`. After one successful read, a later failed read keeps the last table and its editing and adds the notice.
