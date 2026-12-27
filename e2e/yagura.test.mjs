@@ -13,10 +13,13 @@ const { CLIPBOARD_KEYS, isRunning } = platform;
 
 const token = () => `t${randomBytes(6).toString("hex")}`;
 
+function contents(path) {
+  return existsSync(path) ? readFileSync(path, "utf8") : "";
+}
+
+/** The complete lines of a file. */
 function lines(path) {
-  return existsSync(path)
-    ? readFileSync(path, "utf8").split("\n").slice(0, -1)
-    : [];
+  return contents(path).split("\n").slice(0, -1);
 }
 
 /**
@@ -81,10 +84,18 @@ test("text typed into a window and text copied from it reach its program, and it
     assert.deepEqual(lines(received), [typed]);
     await app.painted(answer);
 
+    const unselected = await app.pictureOfFirstLine("listener");
+    const isSelected = async () =>
+      (await app.pictureOfFirstLine("listener")) !== unselected;
     await app.clickTerminal("listener", 2);
+    await waitFor("the selection", isSelected);
     await app.capture("selected");
+    // The clipboard is written and read in the background, so each key waits for the one before: a
+    // finished copy clears the selection, and a finished paste has reached the program.
     await page.chord(CLIPBOARD_KEYS, "c");
+    await waitFor("the copy", async () => !(await isSelected()));
     await page.chord(CLIPBOARD_KEYS, "v");
+    await waitFor("the paste", () => contents(received).endsWith(shownText));
     await page.type(KEYS.enter);
     await waitFor("the pasted line", () => lines(received).length === 2);
     assert.deepEqual(lines(received), [typed, shownText]);

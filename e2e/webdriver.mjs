@@ -147,6 +147,25 @@ export class Session {
     });
   }
 
+  /** The pixels of an area of the page as the screen shows them, to compare with another time's. */
+  async picture({ x, y, width, height }) {
+    return this.run(
+      `const [png, x, y, width, height] = arguments;
+       return (async () => {
+         const image = new Image();
+         image.src = "data:image/png;base64," + png;
+         await image.decode();
+         const canvas = document.createElement("canvas");
+         canvas.width = width;
+         canvas.height = height;
+         canvas.getContext("2d").drawImage(image, -x, -y);
+         return canvas.toDataURL();
+       })();`,
+      await this.send("GET", "/screenshot"),
+      ...[x, y, width, height].map(Math.round),
+    );
+  }
+
   /**
    * What the screen shows, read from the screenshot `png` or a new one: how many pixels have exactly the colour `rgb`,
    * and how bright all of them are on average, from 0 (black) to 1 (white).

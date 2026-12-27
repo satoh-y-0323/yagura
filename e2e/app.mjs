@@ -104,16 +104,27 @@ export class App {
     await page.find(row(name));
   }
 
-  /** Clicks in the first line of the terminal of the window called `name`, `count` times. */
-  async clickTerminal(name, count = 1) {
-    const { page } = this;
+  /** A spot in the first line of the terminal of the window called `name`. */
+  async firstLine(name) {
     // The terminal is a drawing, which has no role; its window has.
-    const { x, y } = await page.run(
+    const { x, y } = await this.page.run(
       `const { x, y } = arguments[0].querySelector("canvas").getBoundingClientRect();
        return { x, y };`,
-      await page.find(frame(name)),
+      await this.page.find(frame(name)),
     );
-    await page.clickAt(x + 30, y + 10, count);
+    return { x: x + 30, y: y + 10 };
+  }
+
+  /** Clicks in the first line of the terminal of the window called `name`, `count` times. */
+  async clickTerminal(name, count = 1) {
+    const { x, y } = await this.firstLine(name);
+    await this.page.clickAt(x, y, count);
+  }
+
+  /** The pixels of a piece of that line, which are others while its text is selected. */
+  async pictureOfFirstLine(name) {
+    const spot = await this.firstLine(name);
+    return this.page.picture({ ...spot, width: 40, height: 4 });
   }
 
   /** Waits until the screen shows a bar of the colour `rgb`, as the test programs paint one. */
