@@ -15,7 +15,12 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # An advisory may be newer than the last run on main, so nothing is built before this passes.
+  audit:
+    uses: ./.github/workflows/dep-audit.yml
+
   draft:
+    needs: audit
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

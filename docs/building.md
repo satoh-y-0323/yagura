@@ -252,8 +252,9 @@ anything is bundled, naming `npm run build:tauri`, and each distribution config 
 (with none, or on macOS with the icon step). Keep the hook in `tauri.conf.json`: without it, a
 bundle from `tauri.conf.json` alone succeeds and ships an app with none of its binaries beside it.
 
-Pushing a `v*` tag runs the same build on each OS in CI (`.github/workflows/release.yml`) and
-attaches the results to a draft release.
+Pushing a `v*` tag audits the dependencies, then runs the same build on each OS in CI
+(`.github/workflows/release.yml`) and attaches the results to a draft release. When the audit fails,
+nothing is built.
 
 **The Windows installer** installs per user
 (`nsis.installMode = "currentUser"`, no administrator rights), bundles `yagura-daemon.exe`,

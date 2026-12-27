@@ -39,10 +39,6 @@ jobs:
       - run: npm run type-check
       - run: npm test
       - run: npm run build:web
-      # The failure criteria live in the script, which is also run by hand before a push.
-      - run: python3 ../scripts/dep-audit/dep_audit.py --only npm
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
 
   rust:
     runs-on: windows-latest
@@ -66,8 +62,7 @@ jobs:
           path: |
             ~/.cargo/registry
             target
-            ~/.cargo/bin/cargo-audit.exe
-          key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock') }}
+          key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: |
             ${{ runner.os }}-cargo-
       - run: cargo fmt --all -- --check
@@ -79,15 +74,8 @@ jobs:
           path: |
             ~/.cargo/registry
             target
-            ~/.cargo/bin/cargo-audit.exe
-          key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock') }}
+          key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
       - run: cargo test --workspace --locked
-      - name: Install cargo-audit if missing
-        run: if (-not (Test-Path "$env:USERPROFILE\.cargo\bin\cargo-audit.exe")) { cargo install cargo-audit --version 0.22.2 --locked; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } }
-      # Same script as the gui job and the local check; it holds the failure criteria.
-      - run: python scripts/dep-audit/dep_audit.py --only cargo
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
 
   # Linux and macOS coverage for the Unix side of yagura-os and everything above it. The GUI crate
   # (gui/src-tauri) is left to the Windows `rust` job, so these jobs need no frontend dist
@@ -122,7 +110,7 @@ jobs:
           path: |
             ~/.cargo/registry
             target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock') }}
+          key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: |
             ${{ runner.os }}-cargo-
       - run: cargo clippy --all-targets -p yagura-protocol -p yagura-os -p yagura-locale -p yagura-holder -p yagura-term -p yagura-daemon -p yagura-mcp -p yagura-test-support -- -D warnings
@@ -132,5 +120,5 @@ jobs:
           path: |
             ~/.cargo/registry
             target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock') }}
+          key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
       - run: cargo test -p yagura-protocol -p yagura-os -p yagura-locale -p yagura-holder -p yagura-term -p yagura-daemon -p yagura-mcp -p yagura-test-support --locked
