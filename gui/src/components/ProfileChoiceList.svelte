@@ -119,13 +119,18 @@
     border: none;
   }
 
+  /* Floated, so it is laid out as an ordinary box. WebKitGTK can count a legend's own height
+     twice until the next layout, which then moves the rows from under a press. */
   .profile-choice-list__legend {
+    float: left;
+    width: 100%;
     padding: 0;
     margin-bottom: var(--space-1);
   }
 
   /* Six rows show at most; the rest scroll inside the frame. */
   .profile-choice-list__rows {
+    clear: both;
     display: flex;
     flex-direction: column;
     gap: var(--space-0_5);
