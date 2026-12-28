@@ -7,7 +7,14 @@ import { test } from "node:test";
 
 import { frame, row, withApp } from "./app.mjs";
 import { platform } from "./platform.mjs";
-import { KEYS, button, part, randomColour, waitFor } from "./webdriver.mjs";
+import {
+  KEYS,
+  PLACE_OF,
+  button,
+  part,
+  randomColour,
+  waitFor,
+} from "./webdriver.mjs";
 
 const { CLIPBOARD_KEYS, isRunning } = platform;
 
@@ -1996,11 +2003,12 @@ const order = (app, name, tool) =>
 /** What a request says of the time it is still open for. */
 const TIME_LEFT = /^Denied automatically in (\d+) s$/;
 
-/** Waits until a request takes a click, which it says of itself on its buttons. */
+/** Waits until what is asked takes a click, which its buttons, or a menu, say of themselves. */
 async function settled(page, asked) {
   await waitFor("the request to take a click", async () =>
     page.run(
-      `return arguments[0].querySelector("[data-takes-answer]") !== null;`,
+      `const takes = "[data-takes-answer]";
+       return arguments[0].matches(takes) || arguments[0].querySelector(takes) !== null;`,
       await page.find(asked),
     ),
   );
@@ -3225,21 +3233,23 @@ async function openPlanner(app, name = "planner") {
       });
       return made.plan_id ?? made.plan.plan_id;
     },
+    replan: (planId, title, tasks) =>
+      use("update_plan", { plan_id: planId, title, tasks: tasks.map(task) }),
   };
 }
 
 /** The columns of the Board: what each is headed, and its tasks with their places. */
 async function columns(page) {
   return page.run(
-    `const from = ({ left, top, right, bottom }) => ({ left, top, right, bottom });
+    `${PLACE_OF}
      return [...arguments[0].querySelectorAll("section")]
        .filter((section) => section.querySelector("h2") !== null && section.closest("aside") === null)
        .map((section) => ({
          title: section.querySelector("h2").innerText.trim().replaceAll(/\\s+/g, " "),
-         box: from(section.getBoundingClientRect()),
+         box: placeOf(section.getBoundingClientRect()),
          tasks: [...section.querySelectorAll("li")].map((task) => ({
            text: task.innerText.trim().replaceAll(/\\s+/g, " "),
-           box: from(task.getBoundingClientRect()),
+           box: placeOf(task.getBoundingClientRect()),
          })),
        }));`,
     await page.find(BOARD),
@@ -3284,6 +3294,11 @@ test("the Board opens on the plan that has waited longest for a review, and stay
 
     // The old plan is read and approved, and the user goes elsewhere.
     await openBoard();
+    await settled(page, BOARD);
+    assert.ok(
+      (await page.drawn(BOARD)).some(({ text }) => text === "tracker 7"),
+      "the reference is not on the page",
+    );
     await page.click(button("Approve plan", BOARD));
     await page.waitGone(button("Approve plan", BOARD));
     assert.equal(await reviewOf(old), "approved");
@@ -3337,9 +3352,25 @@ test("the Board opens on the plan that has waited longest for a review, and stay
     assert.equal(tasks[0].text, "First step Ready to start Unapplied");
     await app.capture("another-came");
 
-    // The way to the plan that waits longest, where it is approved.
+    // The way to the plan that waits longest. It was rewritten since the user looked at it, which
+    // is told until they look at the task that changed; then it is approved.
+    await planner.replan(first, "First new", [
+      { ...one, title: "First step, rewritten" },
+    ]);
     await page.click(button(/^3 other plans/, BOARD));
     await page.find(button(/^First new/, BOARD));
+    const says = (what) => async () =>
+      (await page.drawn(BOARD)).some(({ text }) => text.includes(what));
+    const rewritten = "1 task has changed since you looked at this plan.";
+    await waitFor("the word of the change", says(rewritten));
+    assert.equal(
+      (await columns(page))[1].tasks[0].text,
+      "First step, rewritten Starts once you approve the plan Changed",
+    );
+    await app.capture("rewritten");
+    await page.click(button(/^First step, rewritten/, BOARD));
+    await waitFor("the usual words", says("Waiting for your review."));
+    await settled(page, BOARD);
     await page.click(button("Approve plan", BOARD));
     await page.waitGone(button("Approve plan", BOARD));
     assert.equal(await reviewOf(first), "approved");
@@ -3363,6 +3394,16 @@ test("the Board opens on the plan that has waited longest for a review, and stay
     await page.waitGone(question);
     await page.find(button(/^Second new/, BOARD));
     assert.equal(await reviewOf(old), undefined);
+
+    // One that its owner deletes is not replaced by another under the user's eyes.
+    await page.find(button("Approve plan", BOARD));
+    await planner.use("delete_plan", { plan_id: second });
+    await page.find(part("heading", "“Second new” was deleted.", BOARD));
+    await page.waitGone(button("Approve plan", BOARD));
+    await app.capture("deleted");
+    await page.click(button(/^1 other plan/, BOARD));
+    await page.find(button(/^Third new/, BOARD));
+    await page.find(button("Approve plan", BOARD));
   }));
 
 /**
@@ -3402,6 +3443,7 @@ async function openBusyPlan(app, orders) {
   const waits = await columns(page);
   assert.deepEqual(titlesOf(waits), ["Now 0", "Next 30", "Done 0"]);
   assert.match(waits[1].tasks[0].text, /Starts once you approve the plan$/);
+  await settled(page, BOARD);
   await page.click(button("Approve plan", BOARD));
   await page.waitGone(button("Approve plan", BOARD));
 
@@ -3669,6 +3711,7 @@ test("everything on the Board can be done with the keyboard alone, and nothing m
       await toggleBoard();
       await focusIsOn(page, /^Another plan/);
       await tabTo(/^Approve plan$/);
+      await settled(page, BOARD);
       await press(KEYS.enter);
       await focusIsOn(page, /^Approved$/);
       await press(KEYS.escape);
@@ -3735,7 +3778,15 @@ test("everything on the Board can be done with the keyboard alone, and nothing m
       await focusIsOn(page, /^Review the checkout/);
 
       // A task under way: its details from the button beside it, its window from the card.
+      // Escape closes the details first, wherever on the page it is pressed.
       await tabTo(/^Details of “Build the API”$/, back);
+      await press(KEYS.enter);
+      await focusIsOn(page, /^Build the API$/);
+      await tabTo(/^A large plan/, back);
+      await press(KEYS.escape);
+      await page.waitGone(part("complementary", "Build the API"));
+      await focusIsOn(page, /^A large plan/);
+      await tabTo(/^Details of “Build the API”$/);
       await press(KEYS.enter);
       await focusIsOn(page, /^Build the API$/);
       await press(KEYS.escape);
@@ -3753,6 +3804,7 @@ test("everything on the Board can be done with the keyboard alone, and nothing m
       await tabTo(/^A large plan/, back);
       await choose(/^Plan menu$/, /^Change owner…$/);
       await arrowTo(/^build the api window$/);
+      await settled(page, part("menu"));
       await app.capture("owners");
       await press(KEYS.enter);
       await waitFor("the new owner", async () =>

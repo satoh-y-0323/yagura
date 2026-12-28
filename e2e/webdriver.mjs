@@ -81,7 +81,7 @@ const CANDIDATES = {
  * Page script: a function that tells the box of something from the corner of what is laid out. The
  * page itself scrolls on a screen lower than that, which moves nothing on it.
  */
-const PLACE_OF = `const placeOf = ({ left, top, right, bottom }) => {
+export const PLACE_OF = `const placeOf = ({ left, top, right, bottom }) => {
   const corner = document.querySelector("main").getBoundingClientRect();
   // Scrolling leaves fractions that differ beyond what is drawn.
   const from = (start, at) => Math.round((at - start) * 100) / 100;
