@@ -1,7 +1,7 @@
 <script lang="ts">
   import { buttons } from '../ui-messages';
   import ModalDialog from './ModalDialog.svelte';
-  import type { ConfirmOperation } from '../session/confirm-target';
+  import { CANNOT_BE_UNDONE, type ConfirmOperation } from '../session/confirm-target';
   import type { UiText } from '../display/ui-text';
   import type { DisplayLine } from '../display/untrusted-text';
   import { keepFocus } from './focus-keeper';
@@ -24,15 +24,15 @@
   <div class="dialog-content">
     <p class="dialog-message">{message}</p>
     <div class="dialog-actions">
-      <!-- Every operation behind this dialog is destructive, so the opening
-           focus is on Cancel and a reflexive Enter does not carry one out. -->
+      <!-- The opening focus is on Cancel, so a reflexive Enter does not carry the
+           operation out. -->
       <!-- svelte-ignore a11y_autofocus -->
       <button type="button" class="btn btn-secondary" autofocus on:click={() => onCancel()}>
         {buttons.cancel}
       </button>
       <button
         type="button"
-        class="btn btn-danger"
+        class="btn {CANNOT_BE_UNDONE[operation] ? 'btn-danger' : 'btn-primary'}"
         data-operation={operation}
         on:click={() => onConfirm()}
       >
