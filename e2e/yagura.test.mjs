@@ -51,6 +51,10 @@ function overlap(one, other) {
   );
 }
 
+function middleOf({ left, top, right, bottom }) {
+  return [(left + right) / 2, (top + bottom) / 2];
+}
+
 /** Whether nothing around what `drawn` found cuts it off sideways. */
 function isWhole({ box, width }) {
   return box.right - box.left > width - 1;
@@ -1522,13 +1526,11 @@ test("in a narrow application a strip keeps how many windows wait and the way to
     assert.deepEqual(await page.box(frame("second")), before);
     assert.equal(await page.sticksOut(), 0);
     // A row's menu and the dialog it opens are drawn outside the list, yet belong to it.
-    const { x, y } = await page.run(
-      `const more = arguments[0].closest("li").querySelector('[aria-label="Window menu"]');
-       const { x, y, width, height } = more.getBoundingClientRect();
-       return { x: x + width / 2, y: y + height / 2 };`,
+    const more = await page.run(
+      `return arguments[0].closest("li").querySelector('[aria-label="Window menu"]');`,
       await page.find(row("busy")),
     );
-    await page.clickAt(x, y);
+    await page.clickAt(...middleOf(await page.boxOf(more)));
     await page.click(part("menuitem", "Rename…"));
     const dialog = part("dialog", "Rename window");
     await page.click(button("Cancel", dialog));
@@ -1998,13 +2000,13 @@ const order = (app, name, tool) =>
 /** What a request says of the time it is still open for. */
 const TIME_LEFT = /^Denied automatically in (\d+) s$/;
 
-/** Waits until a request takes a click, half a second after it came up. */
+/** Waits until a request takes a click, which it says of itself on its buttons. */
 async function settled(page, asked) {
-  await page.find(asked);
-  const shownAt = Date.now();
-  await waitFor(
-    "the request to take a click",
-    () => Date.now() - shownAt > 500,
+  await waitFor("the request to take a click", async () =>
+    page.run(
+      `return arguments[0].querySelector("[data-takes-answer]") !== null;`,
+      await page.find(asked),
+    ),
   );
 }
 
@@ -2204,6 +2206,29 @@ async function endsInView(page, asked) {
   );
 }
 
+/** What a request says of who asks, of what and for how long that is not all in view. */
+async function cutOff(page, asked) {
+  return page.run(
+    `const [request] = arguments;
+     const around = request.getBoundingClientRect();
+     const parts = [...request.querySelectorAll("p, button")];
+     return parts.filter((part) => {
+       if (!part.checkVisibility({ visibilityProperty: true })) return false;
+       const range = document.createRange();
+       range.selectNodeContents(part);
+       return [...range.getClientRects()].some((line) => {
+         const [x, y] = [line.x + line.width / 2, line.y + line.height / 2];
+         return line.width > 0 && !(
+           line.left >= around.left && line.right <= around.right + 1 &&
+           line.top >= around.top && line.bottom <= around.bottom + 1 &&
+           request.contains(document.elementFromPoint(x, y))
+         );
+       });
+     }).map((part) => part.innerText);`,
+    await page.find(asked),
+  );
+}
+
 /** Has a window that writes down every key it is sent, shown and with the keyboard in it. */
 async function openTypist(app) {
   const typist = recorder(app, "ready");
@@ -2227,6 +2252,8 @@ async function openTypist(app) {
 }
 
 const DENIED = /request was denied/;
+/** What a request says while there is more to scroll to. */
+const MORE = "More below";
 
 test("what another window asks is answered on a card by the keyboard alone, which stays where the user types", () =>
   withApp(
@@ -2252,7 +2279,79 @@ test("what another window asks is answered on a card by the keyboard alone, whic
          look();`,
       );
 
-      let count = 0;
+      // It comes up while the user types, and none of the keys goes to it.
+      await page.layOut(1200, 600);
+      await app.clickTerminal("typist");
+      await typist.isTypedInto();
+      order(app, "asker", "broadcast_chat");
+      await page.type("typed while it comes up ");
+      await settled(page, asked);
+      await page.type(KEYS.enter);
+      await typist.isTypedInto();
+      assert.equal(lines(answersTo(app, "asker")).length, 0);
+
+      // It lies over the terminal, below the header, and leaves the rest of it to the user.
+      const card = await page.box(asked);
+      assert.ok(card.top >= (await page.box(header("typist"))).bottom - 1);
+      assert.ok(card.left > (await page.box(frame("typist"))).left + 100);
+      await app.clickTerminal("typist");
+      await typist.isTypedInto();
+
+      // By the keyboard to the card and back, then through it to the end of what would be posted.
+      await page.layOut(800, 400);
+      await settled(page, asked);
+      await toHeader(page);
+      await focusIsOn(page, /^Deny$/);
+      await app.capture("focus");
+      await toHeader(page);
+      await typist.isTypedInto();
+      await toHeader(page);
+      await focusIsOn(page, /^Deny$/);
+      await press(KEYS.tab);
+      await focusIsOn(page, /^Allow$/);
+      await press(KEYS.tab);
+      assert.deepEqual(await endsInView(page, asked), {
+        start: true,
+        end: false,
+      });
+      const tellsMore = async () =>
+        wordsOf(await page.drawn(asked)).includes(MORE);
+      assert.ok(await tellsMore(), "nothing tells of the rest of the post");
+      for (let presses = 0; (await tellsMore()) && presses < 100; presses += 1)
+        await page.hold(KEYS.down);
+      assert.ok(!(await tellsMore()), "the end of the post is not reached");
+      assert.ok((await endsInView(page, asked)).end, "yet it is not in view");
+      await app.capture("end");
+
+      await toHeader(page);
+      await typist.isTypedInto();
+      await toHeader(page);
+      await focusIsOn(page, /^Deny$/);
+      await press(KEYS.enter);
+      assert.match(await answer(0), DENIED);
+      await page.waitGone(asked);
+      await typist.isTypedInto();
+
+      // What is opened over the next one meanwhile does not become the place to go back to.
+      order(app, "asker", "broadcast_chat");
+      await settled(page, asked);
+      await toHeader(page);
+      await focusIsOn(page, /^Deny$/);
+      const box = part("dialog");
+      await page.chord([...new Set([...CLIPBOARD_KEYS, KEYS.shift])], "p");
+      await page.find(box);
+      await press(KEYS.escape);
+      await page.waitGone(box);
+      await focusIsOn(page, /^Deny$/);
+      await settled(page, asked);
+      await press(KEYS.tab);
+      await focusIsOn(page, /^Allow$/);
+      await press(KEYS.enter);
+      assert.ok(!DENIED.test(await answer(1)));
+      await page.waitGone(asked);
+      await typist.isTypedInto();
+
+      let count = 2;
       for (const theme of ["Light", "Dark"]) {
         await page.layOut(1200, 600);
         await app.chooseTheme(theme);
@@ -2262,16 +2361,8 @@ test("what another window asks is answered on a card by the keyboard alone, whic
         ]) {
           const step = `${theme.toLowerCase()}-${width}`;
           await page.layOut(width, height);
-          await app.clickTerminal("typist");
-          await typist.isTypedInto();
-
-          // It comes up while the user types, and none of the keys goes to it.
           order(app, "asker", "broadcast_chat");
-          await page.type("typed while it comes up ");
           await settled(page, asked);
-          await page.type(KEYS.enter);
-          await typist.isTypedInto();
-          assert.equal(lines(answersTo(app, "asker")).length, count);
           await app.capture(step);
 
           // Who asks whom for what, and for how long, whole beside the edge of the window.
@@ -2291,9 +2382,10 @@ test("what another window asks is answered on a card by the keyboard alone, whic
               said.some((text) => word.test(text)),
               `${step}: no ${word} in ${said}`,
             );
-          for (const one of drawn)
-            if (/^(Deny|Allow|Denied automatically.*)$/.test(one.text))
-              assert.ok(isWhole(one), `${step}: “${one.text}” is cut off`);
+          assert.deepEqual(await cutOff(page, asked), [], step);
+          const { start, end } = await endsInView(page, asked);
+          assert.ok(start, `${step}: the post does not begin in view`);
+          assert.equal(said.includes(MORE), !end, `${step}: is there more`);
           assert.equal(await page.sticksOut(), 0, step);
           await areReadable(page, asked, theme);
           assert.deepEqual(await page.shown(part("dialog")), []);
@@ -2301,49 +2393,10 @@ test("what another window asks is answered on a card by the keyboard alone, whic
           assert.ok(seconds > 0 && seconds <= 60, `${seconds} s are left`);
           await waitFor("less time", async () => (await timeLeft()) < seconds);
 
-          // It lies over the terminal, below the header, and leaves the rest of it to the user.
-          const card = await page.box(asked);
-          assert.ok(card.top >= (await page.box(header("typist"))).bottom - 1);
-          assert.ok(card.left > (await page.box(frame("typist"))).left + 100);
-          await app.clickTerminal("typist");
-          await typist.isTypedInto();
-
-          // To the card and back, then through it to the end of what would be posted.
-          await toHeader(page);
-          await focusIsOn(page, /^Deny$/);
-          await app.capture(`${step}-focus`);
-          await toHeader(page);
-          await typist.isTypedInto();
-          await toHeader(page);
-          await focusIsOn(page, /^Deny$/);
-          await press(KEYS.tab);
-          await focusIsOn(page, /^Allow$/);
-          await press(KEYS.tab);
-          const { start, end } = await endsInView(page, asked);
-          assert.ok(start, step);
-          assert.equal(end, height === 600, `${step}: is there more to scroll`);
-          for (let presses = 0; !end && presses < 40; presses += 1)
-            await press(KEYS.down);
-          await waitFor(
-            "the end of the post",
-            async () => (await endsInView(page, asked)).end,
-          );
-          await app.capture(`${step}-end`);
-
-          const isAllowed = width === 800;
-          await toHeader(page);
-          await typist.isTypedInto();
-          await toHeader(page);
-          await focusIsOn(page, /^Deny$/);
-          if (isAllowed) {
-            await press(KEYS.tab);
-            await focusIsOn(page, /^Allow$/);
-          }
-          await press(KEYS.enter);
-          assert.equal(DENIED.test(await answer(count)), !isAllowed, step);
+          await page.click(button("Deny", asked));
+          assert.match(await answer(count), DENIED, step);
           count += 1;
           await page.waitGone(asked);
-          await typist.isTypedInto();
         }
       }
       assert.equal(await page.run("return globalThis.moving"), 0);
@@ -2361,10 +2414,6 @@ test("requests that come together are answered one after the other, the oldest f
     const ofAsker = part("region", /^asker wants to post/);
     const ofRival = part("region", /^rival wants to post/);
     const answered = (name) => lines(answersTo(app, name)).length;
-    const middleOf = async (wanted) => {
-      const { left, top, right, bottom } = await page.box(wanted);
-      return [(left + right) / 2, (top + bottom) / 2];
-    };
     await page.layOut(1200, 600);
 
     // One at a time, and the second click of a double click answers nothing.
@@ -2377,21 +2426,25 @@ test("requests that come together are answered one after the other, the oldest f
     await settled(page, ofAsker);
     assert.deepEqual(await page.shown(ofRival), []);
     await app.capture("two");
-    await page.clickAt(...(await middleOf(button("Deny", ofAsker))), 2);
+    await page.clickAt(...middleOf(await page.box(button("Deny", ofAsker))), 2);
     assert.match(await first(0), DENIED);
     await settled(page, ofRival);
     assert.equal(answered("rival"), 0);
     await typist.isTypedInto();
 
     // An open dialog keeps the keyboard, and the card behind it takes nothing until it closes.
-    const deny = await middleOf(button("Deny", ofRival));
+    const card = await page.box(ofRival);
+    const deny = await page.box(button("Deny", ofRival));
     await page.click(button("New window", SIDEBAR));
     const form = part("dialog", "New window");
     await page.find(part("radio", "Shell", form));
     await app.capture("behind");
     await toHeader(page);
     assert.ok(await holdsFocus(page, form));
-    await page.clickAt(...deny);
+    // Beside the dialog, which lies over the buttons.
+    const beside = card.right - 8;
+    assert.ok(beside > (await page.box(form)).right, "the dialog is there too");
+    await page.clickAt(beside, middleOf(deny)[1]);
     await toHeader(page);
     if ((await page.shown(form)).length > 0) await page.type(KEYS.escape);
     await page.waitGone(form);
@@ -2402,7 +2455,7 @@ test("requests that come together are answered one after the other, the oldest f
     await page.click(button("Window menu", frame("typist")));
     await page.find(part("menu"));
     await app.capture("menu");
-    await page.clickAt(...(await middleOf(button("Deny", ofRival))));
+    await page.clickAt(...middleOf(await page.box(button("Deny", ofRival))));
     await page.waitGone(part("menu"));
     await settled(page, ofRival);
     assert.equal(answered("rival"), 0);
@@ -2457,7 +2510,8 @@ test("the notification bar tells no waiting window, and is there only as long as
     await works("waiter", "npm test");
     const end = await openEnding(app, "ending");
     await openTypist(app);
-    await page.layOut(1200, 600);
+    // Low enough for every screen, as what is seen of the last line is counted on it.
+    await page.layOut(1200, 500);
 
     // The line above the one that is typed on, at the very end of the terminal.
     await page.type(KEYS.enter.repeat(40));

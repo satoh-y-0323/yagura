@@ -192,12 +192,12 @@ export class App {
   /** A spot in the first line of the terminal of the window called `name`. */
   async firstLine(name) {
     // The terminal is a drawing, which has no role; its window has.
-    const { x, y } = await this.page.run(
-      `const { x, y } = arguments[0].querySelector("canvas").getBoundingClientRect();
-       return { x, y };`,
+    const terminal = await this.page.run(
+      `return arguments[0].querySelector("canvas");`,
       await this.page.find(frame(name)),
     );
-    return { x: x + 30, y: y + 10 };
+    const { left, top } = await this.page.boxOf(terminal);
+    return { x: left + 30, y: top + 10 };
   }
 
   /** Clicks in the first line of the terminal of the window called `name`, `count` times. */
