@@ -28,6 +28,7 @@ import {
   type DetectedStatusView,
   type ReportState,
   type StatusBoot,
+  type StatusDetail,
   type StatusPayload,
   type TaskReportMark,
 } from '../ipc/session-boundary';
@@ -123,6 +124,16 @@ export interface WindowEntry {
    * this boot; merged on its own key by {@link withTaskReport}.
    */
   taskReport?: TaskReportMark;
+  /**
+   * When the window entered the status in `detected`, in milliseconds since
+   * the Unix epoch; absent while the daemon has not told.
+   */
+  statusAtMs?: number;
+  /**
+   * What the window's CLI said about the status in `detected`, a CLI that
+   * said nothing included (`'none'`); absent while the daemon has not told.
+   */
+  statusDetail?: StatusDetail;
   /** Presentation attributes; see {@link WindowDisplay}. */
   display: WindowDisplay;
 }
@@ -184,13 +195,15 @@ export interface WindowRegistry extends Readable<WindowRegistryState> {
    * statusRev)` names an observation older than the one the entry already
    * holds. `taskReport` is merged on its own key, whatever the pair's
    * generation says; omitting it means the observation carries no mark.
+   * `facts` belong to the pair and are kept or discarded with it.
    */
   setStatus: (
     windowId: string,
     detected: DetectedStatusView,
     statusRev: number | null,
     statusBoot: StatusBoot | null,
-    taskReport?: TaskReportMark
+    taskReport?: TaskReportMark,
+    facts?: StatusFacts
   ) => void;
   /** Routes this window's events to `handlers`. */
   registerWindowHandlers: (windowId: string, handlers: WindowEventHandlers) => void;
@@ -351,7 +364,7 @@ export function createWindowRegistry(): WindowRegistry {
     },
     closeWindow: removeWindow,
     retireWindow,
-    setStatus: (windowId, detected, statusRev, statusBoot, taskReport) => {
+    setStatus: (windowId, detected, statusRev, statusBoot, taskReport, facts) => {
       update((state) => ({
         ...state,
         windows: state.windows.map((entry) =>
@@ -360,7 +373,8 @@ export function createWindowRegistry(): WindowRegistry {
                 withTaskReport(entry, statusBoot, taskReport),
                 detected,
                 statusRev,
-                statusBoot
+                statusBoot,
+                facts
               )
             : entry
         ),
@@ -478,7 +492,8 @@ export function applyStatusPush(registry: WindowRegistry, payload: StatusPayload
     payload.detected,
     payload.status_rev ?? null,
     payload.status_boot ?? null,
-    payload.task_report
+    payload.task_report,
+    statusFactsOf(payload)
   );
 }
 
@@ -560,6 +575,7 @@ function toEntry(info: WindowInfo, zOrder: number): WindowEntry {
     statusBoot: info.status_boot ?? null,
     mcpConnected: info.mcp_connected ?? null,
     statusReportsMissing: info.status_reports_missing ?? null,
+    ...statusFactsOf(info),
     display: {
       position: null,
       size: null,
@@ -576,6 +592,16 @@ function toEntry(info: WindowInfo, zOrder: number): WindowEntry {
   );
 }
 
+/** What an observation of a status tells beside the pair itself. */
+export type StatusFacts = Pick<WindowEntry, 'statusAtMs' | 'statusDetail'>;
+
+function statusFactsOf(wire: Pick<WindowInfo, 'status_at_ms' | 'status_detail'>): StatusFacts {
+  return {
+    ...(wire.status_at_ms === undefined ? {} : { statusAtMs: wire.status_at_ms }),
+    ...(wire.status_detail === undefined ? {} : { statusDetail: wire.status_detail }),
+  };
+}
+
 function withName(state: WindowRegistryState, windowId: string, name: string): WindowRegistryState {
   return {
     ...state,
@@ -588,10 +614,43 @@ function withName(state: WindowRegistryState, windowId: string, name: string): W
 }
 
 /**
+ * {@link withPair}, with the facts that belong to the pair: a discarded
+ * observation leaves the held ones, and one that is applied replaces them, an
+ * absent fact clearing the one held. Within one generation the CLI's words
+ * still change, so there a detail older than the held one is not taken.
+ */
+function withObservedPair(
+  entry: WindowEntry,
+  detected: DetectedStatusView,
+  statusRev: number | null,
+  statusBoot: StatusBoot | null,
+  facts: StatusFacts = {}
+): WindowEntry {
+  const applied = withPair(entry, detected, statusRev, statusBoot);
+  if (applied === entry) {
+    return entry;
+  }
+  const held = entry.statusDetail;
+  const sameGeneration =
+    applied.statusRev !== null &&
+    applied.statusRev === entry.statusRev &&
+    applied.statusBoot?.origin === entry.statusBoot?.origin &&
+    applied.statusBoot?.seq === entry.statusBoot?.seq;
+  const detail =
+    sameGeneration && held !== undefined && held.seq > (facts.statusDetail?.seq ?? -1)
+      ? held
+      : facts.statusDetail;
+  const cleared = { ...applied };
+  delete cleared.statusAtMs;
+  delete cleared.statusDetail;
+  return { ...cleared, ...facts, ...(detail === undefined ? {} : { statusDetail: detail }) };
+}
+
+/**
  * Applies an observation unless its key `(statusBoot, statusRev)` is older than the entry's.
  * A key it cannot be ordered against is taken whole: refusing could pin a gone daemon's pair.
  */
-function withObservedPair(
+function withPair(
   entry: WindowEntry,
   detected: DetectedStatusView,
   statusRev: number | null,
@@ -691,7 +750,8 @@ function withSnapshot(state: WindowRegistryState, info: WindowInfo): WindowRegis
                 withTaskReport(entry, info.status_boot ?? null, info.task_report),
                 info.detected,
                 info.status_rev ?? null,
-                info.status_boot ?? null
+                info.status_boot ?? null,
+                statusFactsOf(info)
               ),
               ...snapshotFields(info),
               mcpConnected: info.mcp_connected ?? null,

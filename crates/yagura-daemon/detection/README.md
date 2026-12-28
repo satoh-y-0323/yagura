@@ -668,7 +668,7 @@ yagura-daemon --hook <profile-id> <Event> [--for-instance <server>] [--credentia
 ```
 
 `--hook` names a profile and one of its events instead of a status. What the
-event does -- the status it reports, the session identifier it records, the
+event does -- the status it reports and what the CLI says with it, the session identifier it records, the
 inbox it prints or hands over as a block, a stop it answers -- and how a
 subagent's hook is told apart come from that profile's `[hook_events]` table
 and `subagent_pointer`, which the daemon reads each time the hook runs (see

@@ -21,8 +21,9 @@
 //! fail to compile.
 
 use yagura_protocol::{
-    DaemonMessage, ReportState, StatusBoot, TaskReportMark, WindowInfo, WindowStatus,
-    decode_daemon_message, encode_daemon_message,
+    DaemonMessage, ReportState, STATUS_DETAIL_MAX_CHARS, StatusBoot, StatusDetail,
+    StatusDetailKind, TaskReportMark, WindowInfo, WindowStatus, decode_daemon_message,
+    encode_daemon_message, status_detail_line,
 };
 
 fn sample_window_info(status_rev: Option<u64>) -> WindowInfo {
@@ -44,6 +45,8 @@ fn sample_window_info(status_rev: Option<u64>) -> WindowInfo {
         queued_count: None,
         task_report: None,
         mark: None,
+        status_at_ms: None,
+        status_detail: None,
     }
 }
 
@@ -77,6 +80,8 @@ fn status_changed(status_rev: Option<u64>) -> DaemonMessage {
         status_boot: None,
         task_report: None,
         exit_code: None,
+        status_at_ms: None,
+        status_detail: None,
     }
 }
 
@@ -179,6 +184,8 @@ fn status_changed_task_report_round_trips_when_present() {
         status_boot: None,
         task_report: Some(mark(1, ReportState::NoReader)),
         exit_code: None,
+        status_at_ms: None,
+        status_detail: None,
     };
     let body = encode_daemon_message(&msg);
     let value: serde_json::Value = serde_json::from_slice(&body).expect("valid json");
@@ -227,6 +234,77 @@ fn a_report_state_this_build_does_not_know_decodes_as_unknown() {
         }
         other => panic!("expected status_changed, got {other:?}"),
     }
+}
+
+// ---------------------------------------------------------------------
+// status_at_ms and status_detail: since when, and what the CLI said about it
+// ---------------------------------------------------------------------
+
+/// A daemon before revision 45 sends neither field, and a later one may send a kind this
+/// build does not know: both frames decode, and neither reads as something the CLI said.
+#[test]
+fn a_status_without_a_detail_or_with_a_kind_of_a_later_build_still_decodes() {
+    let detail = |fields: &str| {
+        let push = format!(
+            r#"{{"type":"status_changed","window_id":"w1","status":"waiting_approval"{fields}}}"#
+        );
+        match decode_daemon_message(push.as_bytes()).expect("the push decodes") {
+            DaemonMessage::StatusChanged {
+                status_at_ms,
+                status_detail,
+                ..
+            } => (status_at_ms, status_detail),
+            other => panic!("expected status_changed, got {other:?}"),
+        }
+    };
+    assert_eq!(detail(""), (None, None));
+    assert_eq!(
+        detail(r#","status_at_ms":5,"status_detail":{"seq":2,"kind":"sings","text":"la"}"#).1,
+        Some(StatusDetail {
+            seq: 2,
+            kind: StatusDetailKind::Unknown,
+            text: Some("la".to_string()),
+        })
+    );
+
+    // A client before revision 45 reads the record as before: the new keys are extra ones.
+    let mut info = sample_window_info(None);
+    let older = serde_json::to_value(&info).expect("must serialize");
+    assert!(older.get("status_at_ms").is_none() && older.get("status_detail").is_none());
+    info.status_at_ms = Some(5);
+    info.status_detail = Some(StatusDetail {
+        seq: 1,
+        kind: StatusDetailKind::None,
+        text: None,
+    });
+    let value = serde_json::to_value(&info).expect("must serialize");
+    assert_eq!(value["status_at_ms"], 5);
+    assert_eq!(
+        value["status_detail"],
+        serde_json::json!({ "seq": 1, "kind": "none" }),
+        "a CLI that said nothing is told as such, with no text"
+    );
+    assert_eq!(
+        serde_json::from_value::<WindowInfo>(value).expect("must deserialize"),
+        info
+    );
+}
+
+#[test]
+fn a_detail_line_is_one_line_of_at_most_the_limit() {
+    let line = |text: &str| status_detail_line(text);
+    assert_eq!(line("a\r\n\tb \u{1b}[31m c").as_deref(), Some("a b [31m c"));
+    assert_eq!(line(" \n\0 "), None);
+    let full = "é".repeat(STATUS_DETAIL_MAX_CHARS);
+    assert_eq!(line(&full).as_deref(), Some(full.as_str()));
+    let cut = line(&format!("{full}é")).expect("a line");
+    assert_eq!(cut.chars().count(), STATUS_DETAIL_MAX_CHARS);
+    assert!(cut.ends_with("é…"));
+    assert_eq!(
+        line(&cut).as_deref(),
+        Some(cut.as_str()),
+        "cutting twice changes nothing"
+    );
 }
 
 // ---------------------------------------------------------------------

@@ -23,7 +23,7 @@ use yagura_daemon::profile::{
     InjectedPaths, JsonFilter, ModelChoicesSpec, OutputFormat, Profile, ProfileCommand, ProfileOs,
     argv_for_os, parse_profile, prepare_hooks_injection, prepare_mcp_injection, render_hooks_args,
 };
-use yagura_daemon::profile_hook_events::{HookDeliver, HookEvent};
+use yagura_daemon::profile_hook_events::{HookDeliver, HookEvent, LineTemplate};
 use yagura_os::program::{HostOs, Platform};
 use yagura_protocol::WindowStatus;
 
@@ -656,6 +656,18 @@ fn event(
         deliver,
         session: session.map(str::to_string),
         when: std::collections::BTreeMap::new(),
+        says: Vec::new(),
+    }
+}
+
+/// An event that reports `status` and says the first of `lines` its input fills.
+fn saying(status: WindowStatus, lines: &[&str]) -> HookEvent {
+    HookEvent {
+        says: lines
+            .iter()
+            .map(|line| LineTemplate::parse(line).expect("a line template"))
+            .collect(),
+        ..event(Some(status), None, None)
     }
 }
 
@@ -697,7 +709,13 @@ fn expected_hook_events(id: &str) -> Vec<(&'static str, HookEvent)> {
             vec![
                 ("sessionStart", event(None, Some(Context), None)),
                 ("userPromptSubmitted", event(Some(Running), None, None)),
-                ("preToolUse", event(Some(Running), None, None)),
+                (
+                    "preToolUse",
+                    saying(
+                        Running,
+                        &["{/toolName}: {/toolArgs/command}", "{/toolName}"],
+                    ),
+                ),
                 ("postToolUse", event(Some(Running), Some(Take), None)),
                 ("postToolUseFailure", event(Some(Running), None, None)),
                 ("agentStop", blocking_stop(&[not_a_continuation])),
@@ -706,7 +724,13 @@ fn expected_hook_events(id: &str) -> Vec<(&'static str, HookEvent)> {
         "grok-build" | "wsl-grok-build" => {
             vec![
                 ("UserPromptSubmit", event(Some(Running), None, None)),
-                ("PreToolUse", event(Some(Running), None, None)),
+                (
+                    "PreToolUse",
+                    saying(
+                        Running,
+                        &["{/toolName}: {/toolInput/command}", "{/toolName}"],
+                    ),
+                ),
                 ("PostToolUse", event(Some(Running), Some(Take), None)),
                 ("PostToolUseFailure", event(Some(Running), Some(Take), None)),
                 ("Notification", event(Some(WaitingApproval), None, None)),
@@ -726,7 +750,10 @@ fn expected_hook_events(id: &str) -> Vec<(&'static str, HookEvent)> {
             ("UserPromptSubmit", event(Some(Running), Some(Take), None)),
             (
                 "PermissionRequest",
-                event(Some(WaitingApproval), None, None),
+                saying(
+                    WaitingApproval,
+                    &["{/tool_name}: {/tool_input/command}", "{/tool_name}"],
+                ),
             ),
             ("Stop", blocking_stop(&[not_a_continuation])),
             ("StopFailure", event(Some(WaitingInput), None, None)),
@@ -741,11 +768,24 @@ fn expected_hook_events(id: &str) -> Vec<(&'static str, HookEvent)> {
                 "UserPromptSubmit",
                 event(Some(Running), Some(Take), Some("/session_id")),
             ),
-            ("PreToolUse", event(Some(Running), None, None)),
+            (
+                "PreToolUse",
+                saying(
+                    Running,
+                    &["{/tool_name}: {/tool_input/command}", "{/tool_name}"],
+                ),
+            ),
             ("PostToolUse", event(Some(Running), None, None)),
             (
                 "PermissionRequest",
-                event(Some(WaitingApproval), None, None),
+                saying(
+                    WaitingApproval,
+                    &[
+                        "{/tool_name}: {/tool_input/command}",
+                        "{/tool_name}: {/tool_input/description}",
+                        "{/tool_name}",
+                    ],
+                ),
             ),
             ("Stop", event(Some(WaitingInput), None, None)),
             ("Interrupt", event(Some(WaitingInput), None, None)),
@@ -1001,7 +1041,7 @@ const HOOK_REGISTRATION_TEXT_SHA256: &[(&str, &str)] = &[
     ),
     (
         "wsl-muse-code",
-        "a584d593af635c51f028dceb4456c154ed5db904562e3d300a252fd24239a9a4",
+        "2c1a4714932569cb1c3e16f9cba4db2f920736de62eccb94deb401c294fd7579",
     ),
 ];
 

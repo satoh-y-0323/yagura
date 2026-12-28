@@ -101,7 +101,7 @@ your own that uses one -- for example `env` under `[model]` or `[effort]`,
 table, the `[hook_events]` table, `retired` under
 `[mcp_registration.toml_set.entries]`, `launch_only` under `[command]`, the
 top-level `subagent_pointer`, the `[hook_timeout]`, `[interrupt]` and
-`[launch_overlay]` tables, `when` or `deliver = "block"`
+`[launch_overlay]` tables, `says`, `when` or `deliver = "block"`
 in a `[hook_events]` event, `max_bytes` or a `block` output under
 `[delivery]`, `answers` under `[hooks]`, `state_base` or `home` under `[host_paths]`,
 `args_line` under `[mcp_registration.status]`, `deny` under `[mcp_registration]`,
@@ -1617,6 +1617,7 @@ subagent_pointer = "/agentId"   # top level, before the first table
 [hook_events]
 sessionStart = { deliver = "context" }
 userPromptSubmitted = { status = "running" }
+preToolUse = { status = "running", says = ["{/toolName}: {/toolArgs/command}", "{/toolName}"] }
 postToolUse = { status = "running", deliver = "take" }
 agentStop = { status = "waiting_input", deliver = "block", when = { "/stop_hook_active" = false } }
 ```
@@ -1631,6 +1632,7 @@ Each value is a table of these keys:
 | `deliver` | `"context"`: print the room's introduction and what waits in the inbox, as `--deliver-context` does. `"take"`: print what waits and take it out of the inbox, as `--deliver-take` does. `"block"`: hand everything waiting over in one block of the event's answer -- for a stop event whose block makes the CLI go on with it (see below) |
 | `session` | A JSON Pointer to the CLI's session identifier in the hook's input, recorded as `--report-session` records it |
 | `when` | A table of JSON Pointers to the values the hook's input must hold for `deliver` to hand anything over: a string, an integer or a boolean each. Only when every one is equal does the event deliver. A pointer the input has no value at counts as not equal. Needs `deliver` |
+| `says` | An array of line templates: what the CLI says with `status`, for the GUI (see [What a window asks or does](#what-a-window-asks-or-does)). Needs `status` to be `running`, `waiting_approval` or `waiting_input` |
 
 They run in a fixed order: `session`, then the window's turn (an
 [`[interrupt]`](#interrupt) hook form's start or end), then `status`, then a
@@ -1709,8 +1711,9 @@ reports for it.
 
 **What leaves the hook.** The door reads the hook's input itself and sends
 the daemon only what the event asks for: whether the `subagent_pointer` holds
-a value, whether each `when` pointer matched, and the session identifier when
-it has the shape of one. Nothing else of the input reaches the daemon. Like
+a value, whether each `when` pointer matched, the session identifier when
+it has the shape of one, and the strings `says` names, each cut to one line.
+Nothing else of the input reaches the daemon. Like
 the other doors, `--hook` does nothing outside a window and takes
 `--for-instance` and `--credentials`; it takes no `--skip-if`, since the
 pointers are the profile's.
@@ -1722,6 +1725,51 @@ release to release and a later release can change what it does without
 anyone writing the entry again. Every bundled profile's status hooks call
 it; Claude Code's start-up, wait and answer hooks call the other doors
 directly, since they are passed with every launch.
+
+### What a window asks or does
+
+The GUI is told since when each window has its current status, and one line
+about it: what the CLI asks for while it waits, or what it does while it runs.
+The line is only ever text the CLI put in its hook's input, picked by the
+event's `says`:
+
+```toml
+[hook_events]
+PermissionRequest = { status = "waiting_approval", says = ["{/tool_name}: {/tool_input/command}", "{/tool_name}"] }
+```
+
+- Each `{...}` holds a JSON Pointer to a string of the hook's input. The first
+  template whose values are all there gives the line; when none is complete,
+  there is no line. A template names at least one pointer, so a line is never
+  the profile's own words.
+- The line is folded into one and cut to 200 characters, ending in `…` when it
+  was longer. An event has at most 16 templates of at most 512 characters.
+- With `status = "running"` the line is what the CLI does; with
+  `waiting_approval` or `waiting_input` it is what the CLI asks.
+- It is shown only while the window has the status it was said with, and until
+  the CLI's next report: one without a line takes it away. A window without a
+  line is reported as having none, never with a guess read from the screen.
+- It can hold what the CLI was asked to run or read, so it goes to the GUI
+  only: the MCP tools do not hand it to other windows, and it is not logged or
+  stored.
+
+What the bundled profiles give, each with its `wsl-` variant:
+
+| Profile | What it asks | What it does | Read from |
+| --- | --- | --- | --- |
+| `claude-code` | the first question it puts to you, or the tool it wants to use with its command, file, pattern, URL, query or description | the tool it uses, with the same | [`PermissionRequest`, `PreToolUse`](https://code.claude.com/docs/en/hooks) |
+| `codex-cli` | the tool it wants to use, with its command or description | the tool it uses, with its command | [`PermissionRequest`, `PreToolUse`](https://learn.chatgpt.com/docs/hooks) |
+| `copilot-cli` | none: an approval is read from the screen | the tool it uses, with its command when the CLI hands the arguments over as an object | [`preToolUse`](https://docs.github.com/en/copilot/reference/hooks-configuration) |
+| `grok-build` | none: its notification does not name what it asks | the tool it uses, with its command | [`PreToolUse`](https://docs.grok.com/build/features/hooks) |
+| `muse-code` | the tool it wants to use, with its command, when the hook names them (its vendor does not document the hook's input) | none: no hook of the profile runs before a tool | `PermissionRequest` |
+
+There is no line in a shell window, in one opened from a raw command, or in
+any window between a tool's end and the next tool, or after a turn's end. A
+CLI's last message is not used: nothing in it says whether it is a question.
+
+The time is when the daemon saw the status begin. It stays the same when the
+GUI is closed and opened again; a daemon that takes a window back after a
+restart counts from then.
 
 ### Hook timeout
 

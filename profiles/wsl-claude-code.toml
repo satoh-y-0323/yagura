@@ -140,9 +140,26 @@ without_hooks = ["--settings", '{"deniedMcpServers":{denied_bridges}}']
 # for them.
 [hook_events]
 UserPromptSubmit = { status = "running", deliver = "take" }
-PreToolUse = { status = "running" }
+PreToolUse = { status = "running", says = [
+  "{/tool_name}: {/tool_input/command}",
+  "{/tool_name}: {/tool_input/file_path}",
+  "{/tool_name}: {/tool_input/pattern}",
+  "{/tool_name}: {/tool_input/url}",
+  "{/tool_name}: {/tool_input/query}",
+  "{/tool_name}: {/tool_input/description}",
+  "{/tool_name}",
+] }
 PostToolUse = { status = "running" }
-PermissionRequest = { status = "waiting_approval" }
+PermissionRequest = { status = "waiting_approval", says = [
+  "{/tool_input/questions/0/question}",
+  "{/tool_name}: {/tool_input/command}",
+  "{/tool_name}: {/tool_input/file_path}",
+  "{/tool_name}: {/tool_input/pattern}",
+  "{/tool_name}: {/tool_input/url}",
+  "{/tool_name}: {/tool_input/query}",
+  "{/tool_name}: {/tool_input/description}",
+  "{/tool_name}",
+] }
 Stop = { status = "waiting_input" }
 StopFailure = { status = "waiting_input" }
 

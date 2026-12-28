@@ -193,9 +193,9 @@ events = { Interrupt = 1 }
 [hook_events]
 SessionStart = { deliver = "context" }
 UserPromptSubmit = { status = "running", deliver = "take", session = "/session_id" }
-PreToolUse = { status = "running" }
+PreToolUse = { status = "running", says = ["{/tool_name}: {/tool_input/command}", "{/tool_name}"] }
 PostToolUse = { status = "running" }
-PermissionRequest = { status = "waiting_approval" }
+PermissionRequest = { status = "waiting_approval", says = ["{/tool_name}: {/tool_input/command}", "{/tool_name}: {/tool_input/description}", "{/tool_name}"] }
 Stop = { status = "waiting_input" }
 Interrupt = { status = "waiting_input" }
 

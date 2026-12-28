@@ -244,6 +244,8 @@ fn sample_window_info(layout_json: Option<&str>) -> WindowInfo {
         queued_count: None,
         task_report: None,
         mark: None,
+        status_at_ms: None,
+        status_detail: None,
     }
 }
 

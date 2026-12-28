@@ -756,6 +756,49 @@ describe('narrowStatusPayload: refuses a status change whose task report mark it
   );
 });
 
+describe('since when a window is in its status and what its CLI said about it', () => {
+  it('carries both on both routes, the words prepared for display, and adds none the wire omits', () => {
+    const facts = (wire: Record<string, unknown>): unknown[] =>
+      [narrowStatusPayload(statusPayloadWire(wire)), narrowWindowInfo(windowInfoWire(wire))].map(
+        ({ status_at_ms, status_detail }) => ({ status_at_ms, status_detail })
+      );
+    const twice = (value: unknown): unknown[] => [value, value];
+
+    expect(
+      facts({ status_at_ms: 5, status_detail: { seq: 2, kind: 'asks', text: 'rm \u202ex' } })
+    ).toEqual(
+      twice({
+        status_at_ms: 5,
+        status_detail: { seq: 2, kind: 'asks', text: sanitizeForDisplay('rm \u202ex') },
+      })
+    );
+    expect(facts({ status_detail: { seq: 0, kind: 'none' } })).toEqual(
+      twice({ status_at_ms: undefined, status_detail: { seq: 0, kind: 'none' } })
+    );
+    const absent = twice({ status_at_ms: undefined, status_detail: undefined });
+    expect(facts({})).toEqual(absent);
+    expect(facts({ status_detail: { seq: 1, kind: 'sings', text: 'la' } })).toEqual(absent);
+  });
+
+  it.each([
+    { status_at_ms: -1 },
+    { status_at_ms: '5' },
+    { status_detail: 'asks' },
+    { status_detail: { kind: 'none' } },
+    { status_detail: { seq: 1, kind: 'does' } },
+    { status_detail: { seq: 1, kind: 'does', text: 7 } },
+  ])('refuses the status change with %j, and drops that field alone from a window', (wire) => {
+    expect(() => narrowStatusPayload(statusPayloadWire(wire))).toThrow(BoundaryError);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      expect(narrowWindowInfo(windowInfoWire(wire))).toEqual(narrowWindowInfo(windowInfoWire()));
+      expect(warn).toHaveBeenCalledTimes(1);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+});
+
 describe('narrowStatusPayload: the exit code a status change carries', () => {
   it('reads an integer as that code and a missing or null code as null', () => {
     for (const code of [0, 3, -1]) {

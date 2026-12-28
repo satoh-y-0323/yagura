@@ -154,6 +154,10 @@ fn a_doors_read_names_the_door_and_the_printed_notice_carries_nothing() {
             "kind": "hook", "profile": "p", "name": "Stop",
             "input": ["absent", "present", { "session": "s-1" }]
         }),
+        json!({
+            "kind": "hook", "profile": "p", "name": "Stop",
+            "input": [{ "text": "cargo test" }], "reads_text": true
+        }),
     ];
     for door in reads {
         let wire = json!({ "type": "door_read", "window_id": "w-1", "token": "t", "door": door });

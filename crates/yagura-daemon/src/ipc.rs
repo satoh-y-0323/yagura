@@ -83,7 +83,8 @@ use crate::pty::{AttachGeneration, FrameSend, FrameSink, InputState, SendKey, Vi
 use crate::role_prompt::{BodyRoom, RoleLead, StartupText};
 use crate::store::{self, LostWindow, LostWindows, StoreError};
 use crate::token::StatusToken;
-use crate::waiter::{self, StatusAt, WaitOutcome};
+use crate::waiter::{self, WaitOutcome};
+use crate::window::StatusReport;
 use crate::window::{
     CliInjection, HooksRoute, InputOrigin, LaunchIdentity, McpConnectionClaim, NameRefusal,
     OpenWindowRequest, OpenedWindow, RejectedArgument, RequestedCwd, TaskOrigin, WakeCommand,
@@ -224,7 +225,7 @@ struct ConnectionState {
     /// Woken by the attached window when a frame could not be queued, so
     /// the loop sees the connection broken.
     frames_failed: Arc<Notify>,
-    status_rx: Option<broadcast::Receiver<StatusAt>>,
+    status_rx: Option<broadcast::Receiver<StatusReport>>,
     kick_rx: Option<oneshot::Receiver<()>>,
     /// Handles of this connection's outstanding `wait_for_status` tasks. Owned
     /// here so that the concurrency limit is per connection and every task is
@@ -1655,13 +1656,13 @@ impl IpcServer {
 
                 status = recv_status(&mut state.status_rx) => {
                     match status {
-                        Ok(at) => {
+                        Ok(report) => {
                             // The attachment defines which window a status change belongs to; a
                             // change delivered after it moved on is dropped, not mislabelled.
                             let Some(entry) = state.attached_entry() else {
                                 continue;
                             };
-                            let msg = entry.status_changed(&at);
+                            let msg = entry.status_changed(report);
                             // A status change dropped by back pressure is
                             // handled like a skipped one below: the next change
                             // republishes the current status.
@@ -2210,6 +2211,7 @@ impl IpcServer {
                     profile_id: &profile,
                     name: &name,
                     input,
+                    reads_text: false,
                     peer: state.peer.as_ref(),
                 };
                 self.handle_run_hook(outbound, request, hook::HookRead::Older)
@@ -2855,11 +2857,11 @@ impl IpcServer {
         // The current status follows as a separate `StatusChanged`, since
         // `Attached` carries none. Subscribing before reading the current value
         // re-delivers a racing change rather than losing it.
-        state.status_rx = Some(entry.subscribe_status());
+        state.status_rx = Some(entry.subscribe_reports());
         // One read of the published pair, so this snapshot's status, reason and
         // generation all describe the same transition.
-        let at = entry.status_snapshot();
-        outbound.connection().push(entry.status_changed(&at));
+        let report = entry.status_report();
+        outbound.connection().push(entry.status_changed(report));
     }
 
     /// Opens a new window through the registry, once the approval gate lets
@@ -4554,13 +4556,14 @@ impl IpcServer {
         else {
             return;
         };
-        if let Some(refusal) = self.apply_status_event(&entry, Some(source), status) {
+        if let Some(refusal) = self.apply_status_event(&entry, Some(source), status, None) {
             outbound.reply(&refusal);
         }
     }
 
     /// Charges the event budget, checks `source` (a request that carries none
-    /// passes `None`) and records `status` on the authenticated `entry`.
+    /// passes `None`) and records `status`, with the `line` the hook said about
+    /// it, on the authenticated `entry`.
     /// Returns the refusal to answer with, or `None` when the status was
     /// recorded.
     fn apply_status_event(
@@ -4568,6 +4571,7 @@ impl IpcServer {
         entry: &WindowEntry,
         source: Option<&str>,
         status: WindowStatus,
+        line: Option<String>,
     ) -> Option<DaemonMessage> {
         if !self.charge_status_event_budget() {
             return Some(error_msg(
@@ -4586,7 +4590,7 @@ impl IpcServer {
         }
         // The detector is torn down on `Exited`, so losing it is the same
         // condition as the state check above, observed one step later.
-        (!entry.record_status_event(status)).then(child_exited_msg)
+        (!entry.record_status_event_saying(status, line)).then(child_exited_msg)
     }
 
     /// Resolves the window a hook's request (`door` names it) speaks for,
@@ -5020,8 +5024,8 @@ fn is_exited_for_pty_write(entry: &WindowEntry) -> bool {
 /// Awaits the next confirmed status change if `rx` is `Some`; otherwise never
 /// resolves (which is how an unattached connection is excluded).
 async fn recv_status(
-    rx: &mut Option<broadcast::Receiver<StatusAt>>,
-) -> Result<StatusAt, broadcast::error::RecvError> {
+    rx: &mut Option<broadcast::Receiver<StatusReport>>,
+) -> Result<StatusReport, broadcast::error::RecvError> {
     match rx {
         Some(receiver) => receiver.recv().await,
         None => std::future::pending().await,
@@ -7843,13 +7847,13 @@ mod tests {
         entry
             .session()
             .observe_exit_unannounced(crate::pty::ChildExit { code: Some(0) });
-        let at = entry.status_snapshot();
-        assert_ne!(at.status.status(), WindowStatus::Exited);
+        let report = entry.status_report();
+        assert_ne!(report.at.status.status(), WindowStatus::Exited);
 
         assert_eq!(registry.list()[0].exit_code, None, "the window list");
         assert!(
             matches!(
-                entry.status_changed(&at),
+                entry.status_changed(report),
                 DaemonPush::StatusChanged {
                     exit_code: None,
                     ..

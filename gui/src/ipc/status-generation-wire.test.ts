@@ -256,6 +256,28 @@ describe('this boundary reads the generation under the key the Rust sources use'
     expect(record.task_report).toEqual({ seq: 1, state: 'standing' });
   });
 
+  it('reads the start of the status and the words of its CLI under the Rust field names', () => {
+    const at = 'status_at_ms';
+    const said = 'status_detail';
+    const shapes: [string, string][] = [
+      [protocolSource, 'pub struct WindowInfo {'],
+      [protocolSource, '    StatusChanged {'],
+      [desktopEventsSource, 'pub struct StatusPayload {'],
+    ];
+    for (const [source, item] of shapes) {
+      const payload = narrowStatusPayload({
+        status: 'running',
+        window_id: WINDOW_ID,
+        [generationFieldName(source, item, at, 'u64')]: 5,
+        [generationFieldName(source, item, said, 'StatusDetail')]: { seq: 1, kind: 'none' },
+      });
+      expect(payload, item).toMatchObject({
+        status_at_ms: 5,
+        status_detail: { seq: 1, kind: 'none' },
+      });
+    }
+  });
+
   it('finds the three report states the daemon writes in the Rust ReportState, its catch-all left out', () => {
     expect(rustReportStateSpellings()).toHaveLength(3);
   });

@@ -47,8 +47,13 @@ pub(super) enum HookRead<'a> {
 }
 
 /// The values `event` reads from a hook's input, in the order they are asked
-/// for and answered: the profile's `subagent` pointer first, on every event.
-fn wanted_pointers(subagent: Option<&str>, event: &HookEvent) -> Vec<HookPointer> {
+/// for and answered: the profile's `subagent` pointer first, on every event,
+/// and the strings of its line last, only from a door that `reads_text`.
+fn wanted_pointers(
+    subagent: Option<&str>,
+    event: &HookEvent,
+    reads_text: bool,
+) -> Vec<HookPointer> {
     let subagent = subagent.into_iter().map(|pointer| HookPointer {
         pointer: pointer.to_string(),
         kind: HookPointerKind::Presence,
@@ -64,7 +69,13 @@ fn wanted_pointers(subagent: Option<&str>, event: &HookEvent) -> Vec<HookPointer
         kind: HookPointerKind::Equals,
         value: Some(value.clone()),
     });
-    subagent.chain(session).chain(when).collect()
+    let texts = reads_text.then(|| event.says_pointers()).into_iter();
+    let texts = texts.flatten().map(|pointer| HookPointer {
+        pointer: pointer.to_string(),
+        kind: HookPointerKind::Text,
+        value: None,
+    });
+    subagent.chain(session).chain(when).chain(texts).collect()
 }
 
 fn warn_status_not_recorded(entry: &WindowEntry, profile_id: &str, name: &str) {
@@ -83,6 +94,8 @@ pub(super) struct HookRequest<'a> {
     pub(super) profile_id: &'a str,
     pub(super) name: &'a str,
     pub(super) input: Option<Vec<HookInputValue>>,
+    /// Whether the door can be asked for a string of its input.
+    pub(super) reads_text: bool,
     /// The process the request came from, as its connection captured it.
     pub(super) peer: Option<&'a PeerProcess>,
 }
@@ -103,6 +116,7 @@ impl IpcServer {
             profile_id,
             name,
             input,
+            reads_text,
             peer,
         } = request;
         let Some(entry) = self
@@ -159,7 +173,7 @@ impl IpcServer {
         let hook_timeout_sec = entry
             .hook_timeouts()
             .and_then(|timeouts| timeouts.for_event(name));
-        let pointers = wanted_pointers(subagent.as_deref(), &event);
+        let pointers = wanted_pointers(subagent.as_deref(), &event, reads_text);
         let values = match input {
             None if !pointers.is_empty() => {
                 outbound.reply(&DaemonMessage::HookInputWanted { pointers });
@@ -194,8 +208,19 @@ impl IpcServer {
         if stops.is_some() && HookEffect::Turn.applies_to(origin) {
             entry.turn().main_hook(role);
         }
-        // What is left answers `when`, one value per condition.
-        let met = values.all(|value| value == HookInputValue::Equal(true));
+        let conditions: Vec<_> = values.by_ref().take(event.when.len()).collect();
+        let met = conditions
+            .iter()
+            .all(|value| *value == HookInputValue::Equal(true));
+        // What is left are the strings of the event's line; a door that sends
+        // none leaves the line unsaid.
+        let texts: Vec<_> = event.says_pointers().into_iter().zip(values).collect();
+        let line = event.said_line(|pointer| {
+            texts.iter().find_map(|(at, value)| match value {
+                HookInputValue::Text(text) if *at == pointer => Some(text.as_str()),
+                _ => None,
+            })
+        });
         let spec = delivery
             .unwrap_or_else(|| entry.inbox().spec().clone())
             .for_event(name);
@@ -210,8 +235,9 @@ impl IpcServer {
             && HookEffect::Stop.applies_to(origin)
             && entry.turn().stops_now()
         {
+            // The CLI does not go on with what the hook names, so it is not said.
             if let Some(status) = records_status {
-                self.record_hook_status(&entry, status, profile_id, name);
+                self.record_hook_status(&entry, status, None, profile_id, name);
             }
             if answer.ends_turn() && HookEffect::Turn.applies_to(origin) {
                 entry.turn().stop_ended_turn();
@@ -236,7 +262,7 @@ impl IpcServer {
             }
         }
         if let Some(status) = records_status {
-            self.record_hook_status(&entry, status, profile_id, name);
+            self.record_hook_status(&entry, status, line, profile_id, name);
         }
         let taken = match event.deliver {
             Some(HookDeliver::Context) if reads => self.read_startup(&entry, Some(&spec)).await,
@@ -246,15 +272,16 @@ impl IpcServer {
         finish(taken, hook_timeout_sec);
     }
 
-    /// Records a hook event's `status` on `entry`.
+    /// Records a hook event's `status` on `entry`, with the `line` it says.
     fn record_hook_status(
         &self,
         entry: &WindowEntry,
         status: WindowStatus,
+        line: Option<String>,
         profile_id: &str,
         name: &str,
     ) {
-        if self.apply_status_event(entry, None, status).is_some() {
+        if self.apply_status_event(entry, None, status, line).is_some() {
             warn_status_not_recorded(entry, profile_id, name);
         }
     }

@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-//! The daemon reports `status_reports_missing`, `status_boot`, `task_report` and
-//! `mark` on its window records for the GUI; the MCP surface is an external
+//! The daemon reports `status_reports_missing`, `status_boot`, `task_report`,
+//! `mark`, `status_at_ms` and `status_detail` on its window records for the GUI; the MCP surface is an external
 //! contract that must not grow with them, so `list_windows` leaves them out
 //! whatever their value.
 
@@ -46,6 +46,8 @@ fn window(window_id: &str, status_reports_missing: Option<bool>, state: ReportSt
         "status_reports_missing": status_reports_missing,
         "task_report": TaskReportMark { seq: 2, state },
         "mark": { "cells": 12097, "hue": 6 },
+        "status_at_ms": 5,
+        "status_detail": { "seq": 1, "kind": "asks", "text": "Bash: ls" },
     }))
     .expect("a window record decodes")
 }
@@ -89,6 +91,10 @@ async fn list_windows_does_not_surface_status_reports_missing() {
         assert!(
             entry.get("task_report").is_none(),
             "the standing-report fact is for the GUI only and must not reach an agent, got: {entry}"
+        );
+        assert!(
+            entry.get("status_at_ms").is_none() && entry.get("status_detail").is_none(),
+            "what a CLI said to its user must not reach another agent, got: {entry}"
         );
         assert_eq!(
             entry.get("mcp_connected"),

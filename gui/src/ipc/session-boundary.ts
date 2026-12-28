@@ -282,6 +282,15 @@ export interface TaskReportMark {
   state: ReportState;
 }
 
+/**
+ * What a window's CLI said about its status (mirrors the Rust `StatusDetail`):
+ * what it asks the user, what it is doing, or that it said nothing. `text` is
+ * the CLI's own words prepared for display. For one generation of the status a
+ * larger `seq` is newer.
+ */
+export type StatusDetail =
+  { seq: number; kind: 'none' } | { seq: number; kind: 'asks' | 'does'; text: DisplayLine };
+
 /** Payload of `session://status`. */
 export interface StatusPayload {
   /** The window whose status changed (protocol v2). */
@@ -307,6 +316,16 @@ export interface StatusPayload {
    * status, when the code could not be determined, or when the core sent none.
    */
   exit_code: number | null;
+  /**
+   * When the window entered its status, in milliseconds since the Unix epoch.
+   * Omitted when the core has none to report.
+   */
+  status_at_ms?: number;
+  /**
+   * What the window's CLI said about the status. Omitted when the core does
+   * not tell, which is not the same as a CLI that said nothing (`'none'`).
+   */
+  status_detail?: StatusDetail;
 }
 
 const WINDOW_STATUS_VALUES: ReadonlySet<string> = new Set<WindowStatus>([
@@ -734,6 +753,10 @@ export interface WindowInfo {
   queued_count?: number;
   /** The window's report mark, as {@link StatusPayload.task_report}. */
   task_report?: TaskReportMark;
+  /** When the window entered its status, as {@link StatusPayload.status_at_ms}. */
+  status_at_ms?: number;
+  /** What the window's CLI said, as {@link StatusPayload.status_detail}. */
+  status_detail?: StatusDetail;
 }
 
 const DAEMON_RECOVERY_STATUS_VALUES: ReadonlySet<string> = new Set<DaemonRecoveryStatus>([
@@ -1206,7 +1229,8 @@ export function narrowStatusPayload(value: unknown): StatusPayload {
   const status_boot = readOptionalStatusBoot(record, context, 'refuse');
   const withBoot = status_boot === null ? withRev : { ...withRev, status_boot };
   const task_report = readOptionalTaskReport(record, context, 'refuse');
-  return task_report === null ? withBoot : { ...withBoot, task_report };
+  const withReport = task_report === null ? withBoot : { ...withBoot, task_report };
+  return { ...withReport, ...readStatusFacts(record, context, 'refuse') };
 }
 
 /**
@@ -1781,7 +1805,8 @@ export function narrowWindowInfo(value: unknown, context = 'window_info'): Windo
   const queued_count = readOptionalInteger(record, 'queued_count', context);
   const withQueued = queued_count === null ? withReports : { ...withReports, queued_count };
   const task_report = readOptionalTaskReport(record, context, 'drop');
-  return task_report === null ? withQueued : { ...withQueued, task_report };
+  const withReport = task_report === null ? withQueued : { ...withQueued, task_report };
+  return { ...withReport, ...readStatusFacts(record, context, 'drop') };
 }
 
 /**
@@ -2670,18 +2695,74 @@ function readOptionalTaskReport(
     return null;
   }
   const path = `${context}.task_report`;
-  try {
+  return readOrDrop(onMismatch, () => {
     const mark = requireRecord(value, path);
     return {
       seq: requireNonNegativeInteger(mark, 'seq', path),
       state: reportStateOf(requireString(mark, 'state', path)),
     };
+  });
+}
+
+/**
+ * Reads the optional `status_at_ms` and `status_detail` of a status, each left
+ * out when the core sent none. A malformed one follows `onMismatch`, as
+ * {@link readOptionalTaskReport}'s mark does. A detail of a kind this build
+ * does not know is left out: nothing is known of what it says.
+ *
+ * @throws {BoundaryError} when either is malformed and the policy is `'refuse'`.
+ */
+function readStatusFacts(
+  record: UntrustedRecord,
+  context: string,
+  onMismatch: FieldMismatchPolicy
+): Pick<StatusPayload, 'status_at_ms' | 'status_detail'> {
+  const status_at_ms = readOrDrop(onMismatch, () =>
+    isAbsent(record, 'status_at_ms')
+      ? null
+      : requireNonNegativeInteger(record, 'status_at_ms', context)
+  );
+  const status_detail = readOrDrop(onMismatch, () => narrowStatusDetail(record, context));
+  return {
+    ...(status_at_ms === null ? {} : { status_at_ms }),
+    ...(status_detail === null ? {} : { status_detail }),
+  };
+}
+
+function isAbsent(record: UntrustedRecord, key: string): boolean {
+  const value = readOwnField(record, key);
+  return value === null || value === undefined;
+}
+
+/** What `read` answers; a value it refuses reads as `null` where the policy drops it. */
+function readOrDrop<T>(onMismatch: FieldMismatchPolicy, read: () => T | null): T | null {
+  try {
+    return read();
   } catch (error) {
     if (onMismatch === 'refuse' || !(error instanceof BoundaryError)) {
       throw error;
     }
-    console.warn(`${path}: dropped a mark it cannot read (${error.message})`);
+    console.warn(`dropped a field it cannot read (${error.message})`);
     return null;
+  }
+}
+
+function narrowStatusDetail(record: UntrustedRecord, context: string): StatusDetail | null {
+  if (isAbsent(record, 'status_detail')) {
+    return null;
+  }
+  const path = `${context}.status_detail`;
+  const detail = requireRecord(readOwnField(record, 'status_detail'), path);
+  const seq = requireNonNegativeInteger(detail, 'seq', path);
+  const kind = requireString(detail, 'kind', path);
+  switch (kind) {
+    case 'none':
+      return { seq, kind };
+    case 'asks':
+    case 'does':
+      return { seq, kind, text: sanitizeForDisplay(requireString(detail, 'text', path)) };
+    default:
+      return null;
   }
 }
 

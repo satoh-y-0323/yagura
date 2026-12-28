@@ -1437,6 +1437,42 @@ fn enumeration_reads_the_directory_again_on_every_call() {
     );
 }
 
+/// What an event says is read from the hook's input and goes with a status that asks or
+/// does something; a table that breaks either rule is refused as a whole.
+#[test]
+fn an_events_says_names_values_of_the_input_and_needs_a_status_they_go_with() {
+    let parses = |event: &str| {
+        let source = format!(
+            "schema = 1\ndisplay_name = \"Says\"\n\n[command]\ndefault = ['x']\n\n\
+             [hook_events]\nTool = {{ {event} }}\n"
+        );
+        parse_profile("says", &source).is_ok()
+    };
+    let long = format!("status = 'running', says = ['{{/a}}{}']", "x".repeat(512));
+    let many = format!("status = 'running', says = [{}]", "'{/a}',".repeat(17));
+    for (event, accepted) in [
+        (
+            "status = 'running', says = ['{/a}: {/b/0/c}', 'on {/a}.']",
+            true,
+        ),
+        ("status = 'waiting_input', says = ['{/a}']", true),
+        ("status = 'running', says = []", true),
+        ("status = 'idle', says = ['{/a}']", false),
+        ("deliver = 'take', says = ['{/a}']", false),
+        ("status = 'running', says = '{/a}'", false),
+        ("status = 'running', says = [1]", false),
+        ("status = 'running', says = ['working']", false),
+        ("status = 'running', says = ['{a}']", false),
+        ("status = 'running', says = ['{/a']", false),
+        ("status = 'running', says = ['{/a} {']", false),
+        ("status = 'running', says = ['{/a}}']", false),
+        (long.as_str(), false),
+        (many.as_str(), false),
+    ] {
+        assert_eq!(parses(event), accepted, "{event}");
+    }
+}
+
 /// An older per-event `skip_if` is read as the profile's one subagent pointer when every
 /// event that writes it writes the same value, and reported naming the key to write
 /// instead. With values that differ it cannot be one pointer, so the profile is refused

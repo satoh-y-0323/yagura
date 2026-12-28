@@ -119,6 +119,8 @@ async fn a_status_change_carries_its_exit_code_to_the_webview_and_names_none_wit
         status_boot: None,
         task_report: None,
         exit_code,
+        status_at_ms: None,
+        status_detail: None,
     };
 
     let running = dispatch(
@@ -147,6 +149,26 @@ async fn a_status_change_carries_its_exit_code_to_the_webview_and_names_none_wit
         host.next_event(EVENT_STATUS).await,
         json!({ "window_id": "w1", "status": "exited", "exit_code": 3 })
     );
+}
+
+#[tokio::test]
+async fn a_status_change_carries_its_start_and_its_detail_to_the_webview() {
+    let host = FakeHost::new("dispatch-detail");
+    let (generation, _peer, _reader) = idle_generation();
+    let sent = json!({
+        "type": "status_changed",
+        "window_id": "w1",
+        "status": "waiting_approval",
+        "status_at_ms": 5,
+        "status_detail": { "seq": 1, "kind": "asks", "text": "Bash: ls" },
+    });
+    let message = serde_json::from_value(sent.clone()).expect("a status change decodes");
+
+    dispatch(&host, &generation, None, message, None).await;
+
+    let mut expected = sent;
+    expected.as_object_mut().expect("an object").remove("type");
+    assert_eq!(host.next_event(EVENT_STATUS).await, expected);
 }
 
 #[tokio::test]
@@ -472,6 +494,8 @@ fn followed_by_pushes(answer: SentFrame) -> Vec<SentFrame> {
             status_boot: None,
             task_report: None,
             exit_code: None,
+            status_at_ms: None,
+            status_detail: None,
         },
         DaemonMessage::ChatChanged {
             room_id: "r-1".to_owned(),
