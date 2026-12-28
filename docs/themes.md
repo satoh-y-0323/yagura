@@ -74,7 +74,8 @@ you write. Three keys carry a meaning of their own:
 - `color-error` marks what cannot be undone, and the message of a failure.
 - `color-primary` fills the main button.
 
-`color-surface` fills buttons, switches and selected rows. The [design guide](design.md#colors) lists which color comes
+`color-surface` fills buttons, switches and selected rows. Where it can hardly be told from `color-background`, yagura
+moves it a little lighter or darker, so that a button can still be seen. The [design guide](design.md#colors) lists which color comes
 from which key.
 
 ### Color Tokens (10 required)
@@ -220,7 +221,8 @@ The app shows a notice, on the notification bar at the foot of the work area and
 
 yagura checks the hex format (`#RRGGBB`) and that all 29 required keys are present. It does **not** reject a theme
 for its contrast: text and quiet text are drawn in the colors you give, so choose ones you can read on
-`color-background` and `color-surface`.
+`color-background` and `color-surface`. A selected row is a little stronger than `color-surface`, and the words on it can
+lose some contrast: with 5.5:1 or more on `color-surface` they stay readable there too.
 
 The colors yagura derives are kept readable for you. Text on the lamp, on the main button and on a red button has a
 contrast of at least 4.5:1 whatever colors you choose.

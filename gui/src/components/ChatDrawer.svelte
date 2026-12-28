@@ -1118,7 +1118,7 @@
   .composer__mention-anchor {
     position: relative;
     height: 0;
-    margin-bottom: calc(-1 * var(--space-1));
+    margin-bottom: calc(-1 * var(--space-2));
   }
 
   /* Six lines at most; past that the composer scrolls. */

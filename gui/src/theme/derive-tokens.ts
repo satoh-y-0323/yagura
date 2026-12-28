@@ -27,6 +27,16 @@ const LIGHT_BACKGROUND_LUMINANCE = 0.179;
 const TEXT_RATIO = 4.5;
 const NON_TEXT_RATIO = 3;
 
+// How far a fill stands out from what is around it: a control, one that is pointed at or chosen,
+// and the two from each other. The built-in palettes have a little more than each of these.
+const CONTROL_RATIO = 1.1;
+const CONTROL_STRONG_RATIO = 1.2;
+const POINTED_AT_RATIO = 1.1;
+/** How far, in lightness, a fill is moved from the color the palette gives. */
+const FILL_REACH = 0.15;
+/** The share of their contrast the words on a moved fill keep: all of it if that can be had. */
+const WORDS_KEPT = [1, 0.98, 0.96, 0.94, 0.92, 0.9, 0.88, 0.86, 0.84, 0.82, 0.8];
+
 /** A color made from another: a new lightness, its chroma scaled and its hue turned a little. */
 interface Shade {
   lightness: number;
@@ -89,6 +99,42 @@ function shaded(source: Rgb, shade: Shade, from = 0): Rgb {
   });
 }
 
+/**
+ * `fill`, moved in lightness only when it does not stand out from everything in `apart`, or when
+ * the `words` on it would be harder to read than on `base`; words that keep 4.5:1 are fine. Where
+ * no lightness nearby gives both, the words may lose a little.
+ */
+function standingOut(
+  fill: Rgb,
+  base: Rgb,
+  apart: readonly (readonly [Rgb, number])[],
+  words: readonly Rgb[]
+): Rgb {
+  const { l, c, h } = toLch(fill);
+  const nearby = [fill];
+  for (let step = 0.01; step <= FILL_REACH; step += 0.01) {
+    for (const lightness of [l - step, l + step]) {
+      if (lightness >= 0 && lightness <= 1) {
+        nearby.push(fromLch({ l: lightness, c, h }));
+      }
+    }
+  }
+  const distinct = nearby.filter((color) =>
+    apart.every(([other, ratio]) => contrast(color, other) >= ratio)
+  );
+  for (const kept of WORDS_KEPT) {
+    const found = distinct.find((color) =>
+      words.every(
+        (word) => contrast(word, color) >= Math.min(TEXT_RATIO, contrast(word, base) * kept)
+      )
+    );
+    if (found) {
+      return found;
+    }
+  }
+  return distinct[0] ?? fill;
+}
+
 /** The words on a filled button: the ground around it if that can be read on the fill. */
 function onFill(fill: Rgb, ground: Rgb): Rgb {
   return contrast(ground, fill) >= TEXT_RATIO ? ground : readableOn(fill, [fill], TEXT_RATIO);
@@ -105,7 +151,7 @@ function pointedAt(fill: Rgb, on: Rgb): Rgb {
  */
 export function deriveTokens(palette: Palette): DerivedTokens {
   const background = parseHex(palette['color-background']);
-  const control = parseHex(palette['color-surface']);
+  const surface = parseHex(palette['color-surface']);
   const primary = parseHex(palette['color-primary']);
   const lamp = parseHex(palette['color-warning']);
   const danger = parseHex(palette['color-error']);
@@ -115,8 +161,28 @@ export function deriveTokens(palette: Palette): DerivedTokens {
   const scheme = luminance(background) > LIGHT_BACKGROUND_LUMINANCE ? 'light' : 'dark';
   const recipe = RECIPES[scheme];
 
-  const chrome = mix(background, scheme === 'light' ? control : BLACK, recipe.chrome);
-  const controlStrong = shaded(control, recipe.controlStrong, toLch(control).l);
+  const chrome = mix(background, scheme === 'light' ? surface : BLACK, recipe.chrome);
+  const words = [text, muted];
+  // A button has no frame, so a surface that is the background over again would hide it.
+  const control = standingOut(
+    surface,
+    surface,
+    [
+      [background, CONTROL_RATIO],
+      [chrome, CONTROL_RATIO],
+    ],
+    words
+  );
+  const controlStrong = standingOut(
+    shaded(control, recipe.controlStrong, toLch(control).l),
+    control,
+    [
+      [background, CONTROL_STRONG_RATIO],
+      [chrome, CONTROL_STRONG_RATIO],
+      [control, POINTED_AT_RATIO],
+    ],
+    words
+  );
   const lineStrong = readableOn(
     shaded(muted, recipe.lineStrong, toLch(muted).l),
     [background, chrome, control],

@@ -212,6 +212,57 @@ describe('the fills of a user’s palette', () => {
   });
 });
 
+describe('the controls of a user’s palette', () => {
+  const themes: [string, string, string, string, string][] = [
+    // name, background, surface, text, quiet text
+    ['the example in docs/themes.md', '#0d0d0d', '#1a1a1a', '#f5f5f5', '#9ca3af'],
+    ['a gray dark one', '#1e1e1e', '#2d2d2d', '#ffffff', '#a0a0a0'],
+    ['a dark one with one ground', '#101010', '#101010', '#eeeeee', '#9a9a9a'],
+    ['a light one with one ground', '#ffffff', '#ffffff', '#222222', '#666666'],
+    ['a light one with a surface close to it', '#ffffff', '#f6f8fa', '#1f2328', '#656d76'],
+    ['a warm light one', '#fdf6e3', '#eee8d5', '#586e75', '#657b83'],
+    ['a blue dark one', '#002b36', '#073642', '#93a1a1', '#839496'],
+    ['one with quiet text that is hard to read', '#282a36', '#44475a', '#f8f8f2', '#6272a4'],
+  ];
+  const tokensOf = (background: string, surface: string, text: string, quiet: string) =>
+    written({
+      ...BUILT_IN_PALETTES.dark,
+      'color-background': background,
+      'color-surface': surface,
+      'color-text-primary': text,
+      'color-text-secondary': quiet,
+    });
+
+  it.each(themes)('stand out from the ground, and from each other: %s', (_name, ...colors) => {
+    const map = tokensOf(...colors);
+    const apart = (a: string, b: string): number => contrast(solid(map, a), solid(map, b));
+
+    for (const ground of ['--bg-canvas', '--bg-chrome']) {
+      expect(apart('--bg-control', ground), ground).toBeGreaterThanOrEqual(1.1);
+      expect(apart('--bg-control-strong', ground), ground).toBeGreaterThanOrEqual(1.2);
+    }
+    expect(apart('--bg-control-strong', '--bg-control')).toBeGreaterThanOrEqual(1.1);
+  });
+
+  it.each(themes)('keep the words on them readable: %s', (_name, ...colors) => {
+    const map = tokensOf(...colors);
+    const surface = parseColor(colors[1]);
+
+    for (const words of ['--fg-default', '--fg-muted']) {
+      // Four fifths of what the palette itself gives on its surface, and never asked for more than 4.5.
+      const given = contrast(parseColor(tokenOf(map, words)), surface);
+      const strong = ratioOnSurface(map, words, '--bg-control-strong');
+      expect(strong, words).toBeGreaterThanOrEqual(Math.min(4.5, given) * 0.8);
+    }
+  });
+
+  it('use the surface as it is when it can be told from the background', () => {
+    expect(tokenOf(tokensOf('#1e1e1e', '#2d2d2d', '#ffffff', '#a0a0a0'), '--bg-control')).toBe(
+      '#2d2d2d'
+    );
+  });
+});
+
 describe('the light palette’s terminal colors', () => {
   // White and bright white are the colors a terminal app uses as a ground, so a
   // ratio against the light ground is not asked of them.

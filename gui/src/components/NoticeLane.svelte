@@ -265,7 +265,8 @@
     row-gap: var(--space-1);
     height: auto;
     min-height: var(--notice-lane-height);
-    padding-block: 0;
+    /* Room for the focus ring of a card or a count, which the lane would clip. */
+    padding-block: var(--space-1);
   }
 
   /* Wraps the counts once they would leave it less than a card's minimum; alone on its line, it
@@ -319,7 +320,7 @@
 
   .notice-lane :global(.notice-lane__count:focus-visible) {
     outline: var(--ring-width) solid var(--ring);
-    outline-offset: var(--ring-offset);
+    outline-offset: 0;
   }
 
   .notice-lane__mark {
