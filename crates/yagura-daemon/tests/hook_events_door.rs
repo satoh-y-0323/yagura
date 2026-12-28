@@ -1092,6 +1092,14 @@ async fn a_shipped_profile_s_hooks_say_what_the_cli_asks_and_does_or_nothing() {
         ),
         (
             "claude-code",
+            "PermissionDenied",
+            bash,
+            Running,
+            Nothing,
+            "",
+        ),
+        (
+            "claude-code",
             "Stop",
             r#"{"last_assistant_message":"Done. More?"}"#,
             Unknown,

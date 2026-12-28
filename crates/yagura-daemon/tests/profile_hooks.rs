@@ -231,6 +231,7 @@ fn expected_commands(
         ("PreToolUse", vec![report("PreToolUse")]),
         ("PostToolUse", vec![report("PostToolUse")]),
         ("PostToolUseFailure", vec![report("PostToolUseFailure")]),
+        ("PermissionDenied", vec![report("PermissionDenied")]),
         ("PermissionRequest", vec![report("PermissionRequest")]),
         ("StopFailure", vec![report("StopFailure")]),
         ("UserPromptSubmit", vec![report("UserPromptSubmit")]),

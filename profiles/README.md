@@ -1464,7 +1464,7 @@ were checked with):
 
 | Profiles | `running` | `waiting_approval` | `waiting_input` |
 | --- | --- | --- | --- |
-| `claude-code`, `wsl-claude-code` (Claude Code 2.1.285; `PostToolUseFailure` from its documentation) | `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure` | `PermissionRequest` | `Stop`, `StopFailure` |
+| `claude-code`, `wsl-claude-code` (Claude Code 2.1.285; `PostToolUseFailure` and `PermissionDenied` from its documentation) | `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `PermissionDenied` | `PermissionRequest` | `Stop`, `StopFailure` |
 | `codex-cli` (Codex CLI 0.159.2), `wsl-codex-cli` (0.158.0) | `UserPromptSubmit`, `PreToolUse`, `PostToolUse` | `PermissionRequest` | `Stop`, `Interrupt` |
 | `copilot-cli`, `wsl-copilot-cli` (GitHub Copilot CLI 1.0.101) | `userPromptSubmitted`, `preToolUse`, `postToolUse`, `postToolUseFailure` | -- | `agentStop` |
 | `muse-code` (through `json_entry` on Windows), `wsl-muse-code` (Muse Code 1.4.12) | `UserPromptSubmit` | `PermissionRequest` | `Stop`, `StopFailure`, `Interrupt` |
