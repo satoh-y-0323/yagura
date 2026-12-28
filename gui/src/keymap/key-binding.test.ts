@@ -19,6 +19,7 @@ const EXPECTED_ORDER: readonly ActionId[] = [
   'rename-window',
   'minimize-window',
   'toggle-maximize-window',
+  'toggle-map',
   'toggle-work-mode',
   'tile-windows',
   'toggle-sidebar-focus',

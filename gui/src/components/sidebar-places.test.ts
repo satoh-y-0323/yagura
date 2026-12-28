@@ -113,6 +113,8 @@ describe('SidebarPlaces', () => {
       chat: ['pressed=false'],
       settings: [],
     });
+    // The map is another view of the windows.
+    expect(current({ surface: 'map' })).toEqual(current({ surface: 'windows' }));
     expect(current({ surface: 'board', isChatOpen: true })).toMatchObject({
       windows: [],
       board: ['current=page'],

@@ -72,8 +72,10 @@
   export let cliNames: ReadonlyMap<string, DisplayLine>;
   /** The time now, for how long each window's status has lasted. */
   export let nowMs: number;
-  /** Shows every window, or the one it is called for alone while every window is shown. */
-  export let onToggleView: (entry: WindowEntry) => void;
+  /** Shows every window on the map, which starts at the one it is called for. */
+  export let onSeeAll: (entry: WindowEntry) => void;
+  /** Shows the window it is called for alone. */
+  export let onShowOnly: (entry: WindowEntry) => void;
   /** What yagura asks, or would with room for it, in the band of a window; `null` if nothing. */
   export let band: AskedInBand | null;
   export let onRename: (entry: WindowEntry) => void;
@@ -138,9 +140,9 @@
         isVisible={isWindowVisibleFor(workView, item.entry, windows)}
         isCurrent={item.entry.windowId === currentWindowId}
         cliName={cliNameOf(item.entry, cliNames)}
-        {isAllShown}
         elapsed={waitAt(statusBeganAtMs(item.entry), nowMs)}
-        onToggleView={() => onToggleView(item.entry)}
+        onSeeAll={() => onSeeAll(item.entry)}
+        onShowOnly={isAllShown ? () => onShowOnly(item.entry) : null}
         onRename={() => onRename(item.entry)}
         ticketChip={ticketChips.get(item.entry.windowId) ?? null}
         {onOpenTicketChip}

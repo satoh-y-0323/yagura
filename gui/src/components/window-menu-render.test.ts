@@ -79,8 +79,8 @@ function menuProps(props: Record<string, unknown>) {
     onRename: noop,
     offersSizeControls: true,
     cliName: null,
-    isAllShown: false,
-    onToggleView: noop,
+    onSeeAll: noop,
+    onShowOnly: null,
     ...props,
   };
 }
@@ -134,9 +134,14 @@ describe('WindowMenu', () => {
     expect(operations({ entry: entryWith({}, true) })).toContain(buttons.restore);
   });
 
-  it('offers one window alone only while every window is shown', () => {
-    expect(operations({ isAllShown: true })).toContain(workArea.showOnlyThisWindow);
-    expect(operations({ isAllShown: true })).not.toContain(workArea.seeAllWindows);
+  it('offers one window alone beside every window, each only where it leads somewhere', () => {
+    const both = [workArea.seeAllWindows, workArea.showOnlyThisWindow];
+    const offered = (props: Record<string, unknown>): string[] =>
+      operations(props).filter((label) => (both as string[]).includes(label));
+
+    expect(offered({ onShowOnly: noop })).toEqual(both);
+    expect(offered({ onShowOnly: null })).toEqual([workArea.seeAllWindows]);
+    expect(offered({ onSeeAll: null })).toEqual([]);
   });
 
   it('says why the size cannot change now', () => {

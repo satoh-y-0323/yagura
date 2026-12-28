@@ -12,7 +12,7 @@ export interface PlacedWindow {
 }
 
 /** A page the work area can show in place of the windows, one at a time. */
-export type Page = 'settings' | 'board';
+export type Page = 'map' | 'settings' | 'board';
 
 /**
  * What the current window is derived from: the canvas placement, the one
@@ -105,8 +105,8 @@ export function isWindowVisibleFor<T extends PlacedWindow>(
 }
 
 /**
- * Whether the windows are shown together, as **See all** does: on the canvas, with no
- * maximized window hiding the others. A minimized window stays out of sight.
+ * Whether the canvas shows the windows together, with no maximized window hiding the
+ * others. A minimized window stays out of sight.
  */
 export function isEveryWindowShown(view: WorkView, windows: readonly PlacedWindow[]): boolean {
   return view.mode === 'canvas' && !windows.some((entry) => entry.display.isMaximized);

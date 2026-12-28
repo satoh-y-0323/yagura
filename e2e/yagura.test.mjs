@@ -62,6 +62,15 @@ async function chooseInMenu(page, name, item) {
   await page.click(part("menuitem", item));
 }
 
+/** Has the windows float side by side, where the user moves them. */
+async function arrangeFreely(page) {
+  await page.click(button("View: Focus", SIDEBAR));
+  await page.click(part("menuitemradio", "Arrange freely"));
+}
+
+/** Every window at once. */
+const MAP = part("region", "All windows");
+
 const paint = (colour) => `paint ${colour.join(";")}`;
 
 test("the application starts and shows its main window", () =>
@@ -1027,7 +1036,7 @@ test("with many windows side by side every header keeps its name and its menu", 
       );
     };
     const tile = async () => {
-      await page.click(button("View: Canvas", sidebar));
+      await page.click(button("View: Arrange freely", sidebar));
       await page.click(part("menuitem", "Tile windows"));
     };
     const areTiled = async () => {
@@ -1058,8 +1067,7 @@ test("with many windows side by side every header keeps its name and its menu", 
     }
     await app.capture("list");
 
-    await page.click(button("View: Focus", sidebar));
-    await page.click(part("menuitemradio", "Canvas"));
+    await arrangeFreely(page);
     await tile();
     // 116px is what 21 windows get in the smallest main window yagura allows.
     await goInOrder("Worker 1", 116, 5);
@@ -1251,10 +1259,10 @@ function speakers(app) {
   };
   const bash = (command) => ({ tool_name: "Bash", tool_input: { command } });
   return {
-    open: (name) =>
+    open: (name, folder = app.project) =>
       app.openWindow({
         command: app.program("hooked.mjs", orders(name)),
-        folder: app.project,
+        folder,
         name,
         detection: "claude-code",
       }),
@@ -1608,7 +1616,7 @@ test("everything in the list of windows can be done with the keyboard alone", ()
     await toggleSidebar();
     await tabTo(/^View: /, true);
     await press(KEYS.enter);
-    await page.find(part("menuitemradio", "Canvas"));
+    await page.find(part("menuitemradio", "Arrange freely"));
     await press(KEYS.escape);
     await isOn(/^View: /);
     await tabTo(/^Needs you$/, true);
@@ -1938,17 +1946,13 @@ test("the header of a window tells its name, where it runs, its state and since 
 
     // Every window, and this one alone again.
     await page.layOut(1200, 600);
-    const all = button("See all windows", frame(name));
-    await page.click(all);
-    await page.find(frame("other"));
-    assert.equal(
-      await page.run("return arguments[0].ariaPressed", await page.find(all)),
-      "true",
-    );
+    await page.click(button("See all windows", frame(name)));
+    await page.find(button(/^other, /, MAP));
     await app.capture("all");
-    await page.click(all);
-    await page.waitGone(frame("other"));
+    await page.click(button(/^Back to one/, MAP));
+    await page.waitGone(MAP);
     await page.find(frame(name));
+    assert.deepEqual(await page.shown(frame("other")), []);
   }));
 
 /** Opens a window that asks yagura for what each line typed into it names; answers go to a file. */
@@ -2022,10 +2026,10 @@ test("what yagura asks for the window in view is allowed or denied in a band ove
       }
     }
 
-    // On the Canvas, all that is asked can be read in a small window too: in the band as long as
+    // Arranged freely, all that is asked can be read in a small window too: in the band as long as
     // it fits with some of the terminal below, else in the dialog.
     await page.layOut(1200, 600);
-    await page.click(button("See all windows", frame("asker")));
+    await arrangeFreely(page);
     await page.find(frame("helper"));
     const inDialog = part("dialog", /^asker wants to post/);
     const sizeTo = async (width, height) => {
@@ -2113,8 +2117,18 @@ test("what yagura asks for the window in view is allowed or denied in a band ove
     await page.click(button("Settings", SIDEBAR));
     await isAnsweredAt(part("region", "Settings"));
     await page.click(row("asker"));
-    await page.click(button("See all windows", frame("asker")));
+    await chooseInMenu(page, "asker", "Show only this window");
     await page.waitGone(frame("helper"));
+
+    // The map shows no window whole, so what is asked is in the dialog there.
+    await ask();
+    await settled(post);
+    await page.click(button("See all windows", frame("asker")));
+    await isAnsweredAt(MAP);
+    await page.click(button(/^asker, /, MAP));
+    await page.waitGone(MAP);
+    // Once the window has grown to its place, a click finds its terminal.
+    await page.reach(header("asker"));
 
     // What cannot be undone says so, and names who asks and the window it is about by their IDs.
     await page.layOut(1200, 600);
@@ -2208,23 +2222,37 @@ test("everything in the header of a window can be done with the keyboard alone, 
       await press(KEYS.escape);
       await page.waitGone(rename);
       await choose(/^See all windows$/);
-      await page.find(frame("helper"));
-      await choose(/^Show only this window$/);
-      await page.waitGone(frame("helper"));
+      await page.find(MAP);
+      await focusIsOn(page, /^asker/);
+      await press(KEYS.escape);
+      await page.waitGone(MAP);
       await toHeader();
       await focusIsOn(page, /^Window menu$/);
       await press(KEYS.tab, [KEYS.shift]);
       await focusIsOn(page, /^See all windows$/);
       await press(KEYS.enter);
+      await page.find(MAP);
+      await focusIsOn(page, /^asker/);
+      await press(KEYS.enter);
+      await page.waitGone(MAP);
+      await arrangeFreely(page);
+      await page.find(frame("helper"));
+      await choose(/^Show only this window$/);
+      await page.waitGone(frame("helper"));
+      await arrangeFreely(page);
       await page.find(frame("helper"));
       await choose(/^Maximize$/);
       await page.waitGone(frame("helper"));
       await choose(/^Restore$/);
       await page.find(frame("helper"));
-      // A maximized window hides the others as Focus does, so what shows them all ends it.
+      // A maximized window hides the others as Focus does; the map has them all the same.
       await choose(/^Maximize$/);
       await page.waitGone(frame("helper"));
       await choose(/^See all windows$/);
+      await page.find(button(/^helper, /, MAP));
+      await press(KEYS.escape);
+      await page.waitGone(MAP);
+      await choose(/^Restore$/);
       await page.find(frame("helper"));
       await choose(/^Close…$/);
       const close = part("dialog", "Close “asker”?");
@@ -2237,3 +2265,492 @@ test("everything in the header of a window can be done with the keyboard alone, 
     },
     { reducedMotion: true },
   ));
+
+/**
+ * The sections of the map: what each is headed, and its windows with the place of their tiles. It is
+ * told from the corner of the map, as the page itself scrolls on a screen lower than what is laid out.
+ */
+async function mapped(page) {
+  return page.run(
+    `const [map] = arguments;
+     const corner = map.getBoundingClientRect();
+     // Scrolling leaves fractions that differ beyond what is drawn.
+     const from = (start, at) => Math.round((at - start) * 100) / 100;
+     return [...map.querySelectorAll("section")].map((section) => ({
+       title: section.querySelector("h2").innerText.trim().replaceAll(/\\s+/g, " "),
+       tiles: [...section.querySelectorAll("li button")].map((tile) => {
+         const box = tile.getBoundingClientRect();
+         const text = tile.innerText.trim();
+         return {
+           name: text.split("\\n")[0],
+           text,
+           left: from(corner.left, box.left),
+           top: from(corner.top, box.top),
+           right: from(corner.left, box.right),
+           bottom: from(corner.top, box.bottom),
+         };
+       }),
+     }));`,
+    await page.find(MAP),
+  );
+}
+
+/** Whether each window of `names` has a tile on the map that is called by its name and its state. */
+async function areTilesCalled(page, names) {
+  const labels = [];
+  for (const tile of await page.shown(button(/, /, MAP)))
+    labels.push((await page.ask(tile, "computedlabel")).trim());
+  const uncalled = names.filter(
+    (name) => !labels.some((label) => label.startsWith(`${name}, `)),
+  );
+  assert.deepEqual(uncalled, [], `the tiles are called ${labels.join("; ")}`);
+}
+
+const tilesOf = (sections) => sections.flatMap(({ tiles }) => tiles);
+const placesOf = (sections) =>
+  tilesOf(sections).map(({ name, left, top }) => ({ name, left, top }));
+const namesByFolder = (sections) =>
+  sections.map(({ title, tiles }) => [title, ...namesOf(tiles)]);
+
+/** Whether the name and the state of every window on the map can be read, scrolled to if need be. */
+async function areTilesWhole(page, step) {
+  assert.equal(await page.sticksOut(), 0, step);
+  const tiles = tilesOf(await mapped(page));
+  for (const [index, one] of tiles.entries())
+    for (const other of tiles.slice(index + 1))
+      assert.ok(!overlap(one, other), `${step}: ${one.name}, ${other.name}`);
+  const status = /^(Idle|Running|Unknown|Needs approval)$/;
+  const each = await page.drawnInEach(
+    await page.find(MAP),
+    "section li button",
+  );
+  assert.equal(each.length, tiles.length, step);
+  for (const [index, { box, drawn }] of each.entries()) {
+    const { name } = tiles[index];
+    for (const [what, wanted] of [
+      ["name", (text) => text === name],
+      ["state", (text) => status.test(text)],
+    ]) {
+      const said = drawn.filter(({ text }) => wanted(text));
+      const at = `${step}: the ${what} of ${name}`;
+      assert.ok(said.length > 0, `${at} is not shown`);
+      for (const line of said) {
+        assert.ok(isWhole(line), `${at} is cut off`);
+        assert.ok(line.box.bottom - line.box.top > 10, `${at} is too low`);
+        assert.ok(line.box.bottom <= box.bottom, `${at} sticks out`);
+      }
+    }
+  }
+}
+
+test("the map has every window by its folder in the order they were opened, and none moves when its state changes", () =>
+  withApp("map", async (app) => {
+    const { page } = app;
+    await app.connected();
+    const { open, works, asks } = speakers(app);
+    const [api, web] = ["api", "web"].map((name) => join(app.home, name));
+    for (const folder of [api, web]) mkdirSync(folder);
+    await page.layOut(1200, 600);
+    await open("Header", app.project);
+    await open("Orders", api);
+    await open("Cart badge", app.project);
+    await open("Search", web);
+
+    // The user's order of the list is the list's own.
+    for (const place of [1, 0]) {
+      const moved = await page.find(row("Cart badge"));
+      await page.run("arguments[0].focus()", moved);
+      await page.chord([KEYS.shift], KEYS.f10);
+      await page.click(part("menuitem", "Move up"));
+      await waitFor(
+        "the new order of the list",
+        async () => namesOf(await listed(page)).indexOf("Cart badge") === place,
+      );
+    }
+
+    await page.click(button("See all windows", frame("Search")));
+    await page.find(MAP);
+    const byFolder = [
+      ["project 2", "Header", "Cart badge"],
+      ["api 1", "Orders"],
+      ["web 1", "Search"],
+    ];
+    assert.deepEqual(namesByFolder(await mapped(page)), byFolder);
+    assert.deepEqual(await page.shown(part("article")), []);
+
+    // The sidebar is the strip, which can still open the list.
+    await page.click(button("Show the window list", SIDEBAR));
+    await page.find(row("Search"));
+    await page.click(button("Hide the window list", SIDEBAR));
+
+    const before = placesOf(await mapped(page));
+    // Beside Chat on the smallest screen, where what is above the tiles needs more than one line.
+    const chat = part("complementary", "Chat");
+    const besideChat = async () => {
+      const places = [];
+      for (const [name, block] of [
+        ["Search", "end"],
+        ["Header", "start"],
+      ]) {
+        const tile = button(new RegExp(`^${name}, `), MAP);
+        await page.reach(tile);
+        await page.run(
+          "arguments[0].closest('section').scrollIntoView({ block: arguments[1] })",
+          await page.find(tile),
+          block,
+        );
+        places.push(placesOf(await mapped(page)));
+      }
+      return places;
+    };
+    await page.click(button("Chat", SIDEBAR));
+    await page.find(chat);
+    await page.layOut(800, 600);
+    const narrowBefore = await besideChat();
+    await app.capture("beside-chat-before");
+    await works("Orders", "npm test");
+    assert.deepEqual(await besideChat(), narrowBefore, "a window moved");
+    await works("Cart badge", "npm run build");
+    await asks("Cart badge", "deploy");
+    await waitFor("what each does", async () => {
+      const texts = tilesOf(await mapped(page)).map(({ text }) => text);
+      return (
+        texts.some((text) => /^Orders\s+Bash: npm test\s+Running/.test(text)) &&
+        texts.some((text) => /^Cart badge\s+Bash: deploy\s+Needs/.test(text)) &&
+        // A window whose program said nothing has nothing in between.
+        texts.some((text) => /^Header\s+Unknown/.test(text))
+      );
+    });
+    assert.deepEqual(await besideChat(), narrowBefore, "a window moved");
+    await app.capture("beside-chat-after");
+    await areTilesWhole(page, "beside Chat");
+    await areTilesCalled(page, ["Header", "Cart badge", "Orders", "Search"]);
+    await page.click(button("Close chat", chat));
+    await page.waitGone(chat);
+    await page.layOut(1200, 600);
+    assert.deepEqual(placesOf(await mapped(page)), before, "a window moved");
+    const heading = wordsOf(await page.drawn(MAP)).slice(0, 6);
+    assert.deepEqual(heading, [
+      "4 windows",
+      "1 waiting for you",
+      "1 working",
+      "2 with unknown status",
+      "Back to one",
+      "Esc",
+    ]);
+
+    const { asked } = await app.told("Cart badge");
+    const isReadable = async (step, theme) => {
+      for (const width of [1200, 800]) {
+        await page.layOut(width, 600);
+        // The colours change no size.
+        if (theme === "Light")
+          await areTilesWhole(page, `${step}, ${width} wide`);
+        await page.run(
+          `arguments[0].querySelector("li button").scrollIntoView({ block: "nearest" })`,
+          await page.find(MAP),
+        );
+        await app.capture(`${step}-${width}`);
+        await areReadable(page, MAP, theme);
+      }
+      await page.layOut(1200, 600);
+    };
+    const seeAll = async () => {
+      await page.click(button("See all windows", frame("Search")));
+      // The window is over the other tiles until it is in its own place.
+      await page.reach(button(/^Search, /, MAP));
+    };
+    for (const theme of ["Light", "Dark"]) {
+      await app.chooseTheme(theme);
+      await seeAll();
+      // The longer it waits, the brighter its tile is lit.
+      const fills = [];
+      for (const minutes of [1, 5, 14]) {
+        await stopClock(page, asked + minutes * 60_000);
+        await waitFor("the time", async () =>
+          tilesOf(await mapped(page)).some(({ text }) =>
+            text.endsWith(`${minutes} min`),
+          ),
+        );
+        const { fill } = await lightOf(page, button(/^Cart badge, /, MAP));
+        fills.push(fill);
+        await areReadable(page, MAP, theme);
+      }
+      assert.equal(new Set(fills).size, 3, `${fills}`);
+      await isReadable(`${theme.toLowerCase()}-4`, theme);
+    }
+
+    // With 21 windows, 15 of them in one folder.
+    await page.click(button(/^Search, /, MAP));
+    await page.waitGone(MAP);
+    const added = [
+      ...Array.from({ length: 13 }, () => app.project),
+      api,
+      api,
+      api,
+      web,
+    ];
+    for (const [index, folder] of added.entries()) {
+      const { command } = recorder(app, "ready");
+      await app.openWindow({ command, folder, name: `Worker ${index + 1}` });
+    }
+    await page.click(row("Search"));
+    await seeAll();
+    const workers = added.map((folder, index) => [
+      folder,
+      `Worker ${index + 1}`,
+    ]);
+    const workersIn = (wanted) =>
+      workers.filter(([folder]) => folder === wanted).map(([, name]) => name);
+    assert.deepEqual(namesByFolder(await mapped(page)), [
+      ["project 15", "Header", "Cart badge", ...workersIn(app.project)],
+      ["api 4", "Orders", ...workersIn(api)],
+      ["web 2", "Search", ...workersIn(web)],
+    ]);
+    await areTilesCalled(page, [
+      ...["Header", "Cart badge", "Orders", "Search"],
+      ...workers.map(([, name]) => name),
+    ]);
+    for (const theme of ["Light", "Dark"]) {
+      await app.chooseTheme(theme);
+      await seeAll();
+      await isReadable(`${theme.toLowerCase()}-21`, theme);
+    }
+  }));
+
+test("everything on the map can be done with the keyboard alone, and Escape in a terminal stays with its program", () =>
+  withApp("map-keys", async (app) => {
+    const { page } = app;
+    await app.connected();
+    const api = join(app.home, "api");
+    mkdirSync(api);
+    const [one, two, three] = ["one", "two", "three"].map((name) => ({
+      name,
+      ...recorder(app, "ready"),
+    }));
+    for (const [{ name, command }, folder] of [
+      [one, app.project],
+      [two, api],
+      [three, app.project],
+    ])
+      await app.openWindow({ command, folder, name });
+    await page.layOut(1200, 600);
+
+    const press = (key, modifiers = []) => page.chord(modifiers, key);
+    const shortcut = (key) =>
+      press(key, [...new Set([...CLIPBOARD_KEYS, KEYS.shift])]);
+    /** What is typed now reaches the program of `window`, and with it the keyboard is there. */
+    const typesInto = async ({ name, received }) => {
+      const typed = token();
+      await page.type(typed);
+      await waitFor(`the typing in ${name}`, () =>
+        contents(received).endsWith(typed),
+      );
+    };
+
+    // An Escape typed into a program is the program's, before and after the map was open.
+    await app.clickTerminal("three");
+    await press(KEYS.escape);
+    await waitFor("the Escape", () => contents(three.received) === "\x1b");
+    await page.find(frame("three"));
+
+    await shortcut("g");
+    await page.find(MAP);
+    await focusIsOn(page, /^three/);
+    await app.capture("opened");
+    await press(KEYS.left);
+    await focusIsOn(page, /^one/);
+    await press(KEYS.right);
+    await focusIsOn(page, /^three/);
+    // On to the folder beside it, whose one window is its last as well.
+    await press(KEYS.right);
+    await focusIsOn(page, /^two/);
+    await press(KEYS.enter);
+    await page.waitGone(MAP);
+    await page.find(frame("two"));
+    await typesInto(two);
+
+    await shortcut("g");
+    await focusIsOn(page, /^two/);
+    await press(KEYS.left);
+    await focusIsOn(page, /^three/);
+    await press(KEYS.escape);
+    await page.waitGone(MAP);
+    // Where the keyboard went on the map changed nothing.
+    await page.find(frame("two"));
+    await typesInto(two);
+    assert.equal(contents(three.received), "\x1b");
+
+    // The tiles are one stop of the Tab key; around it are the ways back and to a new window.
+    await shortcut("g");
+    await focusIsOn(page, /^two/);
+    await press(KEYS.tab, [KEYS.shift]);
+    await focusIsOn(page, /^New window in api$/);
+    await press(KEYS.enter);
+    const form = part("dialog", "New window");
+    const folderOf = async () =>
+      page.run(
+        "return arguments[0].value",
+        await page.find(part("textbox", "Folder", form)),
+      );
+    // The profiles come from the daemon, and the folder outlasts them.
+    await page.find(part("radio", "Shell", form));
+    assert.equal(await folderOf(), api);
+    await app.capture("new-window");
+    await press(KEYS.escape);
+    await page.waitGone(form);
+    await page.find(MAP);
+    await focusIsOn(page, /^New window in api$/);
+    await press(KEYS.tab, [KEYS.shift]);
+    await focusIsOn(page, /^New window in project$/);
+    await press(KEYS.tab, [KEYS.shift]);
+    await focusIsOn(page, /^Back to one/);
+    await press(KEYS.enter);
+    await page.waitGone(MAP);
+    await typesInto(two);
+
+    // The strip beside the map is part of it: its buttons work, and Escape leads back.
+    await shortcut("g");
+    await focusIsOn(page, /^two/);
+    await shortcut("e");
+    await focusIsOn(page, /two/);
+    await press(KEYS.escape);
+    await focusIsOn(page, /^Show the window list$/);
+    await press(KEYS.escape);
+    await page.waitGone(MAP);
+    await page.find(row("one"));
+    await typesInto(two);
+
+    // The new window runs in the folder of its section.
+    await shortcut("g");
+    await page.click(button("New window in api", MAP));
+    await page.find(part("radio", "Shell", form));
+    await page.click(part("radio", "Custom command", form));
+    const four = recorder(app, "ready");
+    await page.fill(
+      part("textbox", /^Command/, form),
+      four.command.join(KEYS.enter),
+    );
+    await page.fill(part("textbox", /^Name/, form), "four");
+    await page.click(button("Open", form));
+    await page.waitGone(form);
+    await page.waitGone(MAP);
+    await page.find(frame("four"));
+    await waitFor("the program", () => lines(four.starts).length === 1);
+    assert.equal(lines(four.starts)[0].split(" ")[1], api);
+
+    // Arranged freely, the map leads back to that.
+    await arrangeFreely(page);
+    await page.find(frame("two"));
+    await shortcut("g");
+    await page.find(button(/^Back to the windows/, MAP));
+    await shortcut("g");
+    await page.waitGone(MAP);
+    await page.find(frame("two"));
+    await page.find(frame("four"));
+
+    // The window of the tile ends by itself: the keyboard goes on from the one in its place.
+    await shortcut("g");
+    await focusIsOn(page, /^four/);
+    await press(KEYS.left);
+    await focusIsOn(page, /^two/);
+    process.kill(Number(lines(two.starts)[0].split(" ")[0]));
+    await focusIsOn(page, /^four/);
+    await page.find(MAP);
+
+    // Pressed beside its controls a list leaves the focus on itself or on nothing, as the webview has
+    // it; either way Escape closes the list before the map.
+    const notifications = part("dialog", "Notifications");
+    await page.click(button(/^Notifications/, SIDEBAR));
+    await page.click(part("heading", "Notifications", notifications));
+    await waitFor("the focus off the controls", () =>
+      page.run('return document.activeElement.matches("body, dialog")'),
+    );
+    await press(KEYS.escape);
+    await page.waitGone(notifications);
+    await page.find(MAP);
+    await focusIsOn(page, /^Notifications/);
+    await press(KEYS.escape);
+    await page.waitGone(MAP);
+    await typesInto(four);
+
+    // Closing the map while typing in Chat sends none of it to a program.
+    await shortcut("g");
+    await focusIsOn(page, /^four/);
+    await page.click(button("Chat", SIDEBAR));
+    const input = part("textbox", /^Message to/, part("complementary", "Chat"));
+    await page.click(input);
+    const received = contents(four.received);
+    await shortcut("g");
+    await page.waitGone(MAP);
+    const typed = token();
+    await page.type(typed);
+    const draft = await page.find(input);
+    await waitFor("the typing in Chat", async () =>
+      (await page.run("return arguments[0].value", draft)).endsWith(typed),
+    );
+    assert.equal(contents(four.received), received);
+  }));
+
+test("a window turns into its tile on the map and back into the window", () =>
+  withApp("map-moving", async (app) => {
+    const { page } = app;
+    await app.connected();
+    for (const name of ["one", "two"]) {
+      const { command } = recorder(app, "ready");
+      await app.openWindow({ command, folder: app.project, name });
+    }
+    await page.layOut(1200, 600);
+    // How wide the window and its tile are drawn, frame by frame: a slower move than the
+    // user's, as a busy machine leaves out frames.
+    await page.run(
+      `document.documentElement.style.setProperty("--dur-move", "2000ms");
+       const seen = (globalThis.seen = []);
+       const look = () => {
+         const drawn = [...document.querySelectorAll("article, section li button")];
+         for (const element of drawn) {
+           const { width } = element.getBoundingClientRect();
+           const what = element.localName === "article" ? "window" : "tile";
+           const isOther = (element.ariaLabel ?? element.innerText).startsWith("one");
+           if (width === 0 || isOther) continue;
+           if (seen.at(-1)?.width !== width) seen.push({ what, width });
+         }
+         requestAnimationFrame(look);
+       };
+       look();`,
+    );
+    const widths = async (wanted) => {
+      const seen = await page.run("return globalThis.seen.splice(0)");
+      return seen
+        .filter(({ what }) => what === wanted)
+        .map(({ width }) => width);
+    };
+    const { width: whole } = await page.box(frame("two"));
+    await widths("window");
+
+    await page.click(button("See all windows", frame("two")));
+    await page.find(MAP);
+    // The screenshot waits for the end of what moves.
+    await app.capture("map");
+    const tile = (await page.box(button(/^two, /, MAP))).width;
+    const shrinking = await widths("tile");
+    assert.ok(shrinking.length > 2, `it was ${shrinking} wide only`);
+    assert.ok(shrinking[0] > whole / 2, `it began ${shrinking[0]} wide`);
+    assert.deepEqual(
+      shrinking,
+      shrinking.toSorted((a, b) => b - a),
+    );
+    assert.ok(Math.abs(shrinking.at(-1) - tile) < 1);
+
+    await page.click(button(/^two, /, MAP));
+    await page.waitGone(MAP);
+    await app.capture("window");
+    const growing = await widths("window");
+    assert.ok(growing.length > 2, `it was ${growing} wide only`);
+    assert.ok(growing[0] < whole / 2, `it began ${growing[0]} wide`);
+    assert.deepEqual(
+      growing,
+      growing.toSorted((a, b) => a - b),
+    );
+    assert.ok(Math.abs(growing.at(-1) - whole) < 1);
+  }));

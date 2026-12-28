@@ -60,6 +60,11 @@
   --icon-button-size: 28px;
   --icon-button-hit-min: 24px;
 
+  /* A window on the map: how narrow and how wide it gets, and room for two lines of each text */
+  --map-tile-min-width: 192px;
+  --map-tile-max-width: 340px;
+  --map-tile-height: 120px;
+
   /* The notice lane: the shell works out how many cards fit from these, so they stay in px */
   --notice-lane-height: 40px;
   --lane-card-width: 240px;

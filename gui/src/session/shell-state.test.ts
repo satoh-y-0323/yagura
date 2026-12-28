@@ -12,7 +12,7 @@ import type { DetectedStatusView, TaskReportMark, WindowStatus } from '../ipc/se
 
 type WorkMode = 'focus' | 'canvas';
 
-type Page = 'settings' | 'board';
+type Page = 'map' | 'settings' | 'board';
 
 type WorkView =
   | { mode: 'canvas' }
@@ -733,7 +733,7 @@ describe('the card of an ended window: Next window and Previous window start fro
   });
 });
 
-const PAGES: readonly Page[] = ['settings', 'board'];
+const PAGES: readonly Page[] = ['map', 'settings', 'board'];
 
 describe('reduceShell: the work area shows the windows or one page', () => {
   it('shows the windows to begin with, in either work mode', () => {

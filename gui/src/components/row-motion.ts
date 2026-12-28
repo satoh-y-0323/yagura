@@ -12,6 +12,15 @@ export function millisecondsOf(cssTime: string): number {
   return Number(match[1]) * (match[2] === 's' ? 1000 : 1);
 }
 
+/** How long a move takes and how it eases; the system's reduced motion setting makes it 0. */
+export function moveTiming(): { duration: number; easing: string } {
+  const root = getComputedStyle(document.documentElement);
+  return {
+    duration: millisecondsOf(root.getPropertyValue('--dur-move')),
+    easing: root.getPropertyValue('--ease-out').trim(),
+  };
+}
+
 /** Where each row of a list is, by the key it carries. */
 export type RowPlaces = ReadonlyMap<string, { left: number; top: number }>;
 
@@ -46,9 +55,7 @@ export function slideRows(
   keyOf: (row: HTMLElement) => string | null,
   before: RowPlaces
 ): void {
-  const root = getComputedStyle(document.documentElement);
-  const duration = millisecondsOf(root.getPropertyValue('--dur-move'));
-  const easing = root.getPropertyValue('--ease-out').trim();
+  const { duration, easing } = moveTiming();
   for (const row of list?.querySelectorAll<HTMLElement>(rowSelector) ?? []) {
     const key = keyOf(row);
     const from = key === null ? undefined : before.get(key);

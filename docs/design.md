@@ -16,6 +16,7 @@ The screen is otherwise calm, so that a lit lamp is the first thing you see.
 | Buttons, fields and selects | `gui/src/styles/components.css` |
 | The switch, the menu, the status mark | `SettingsSwitch.svelte`, `PopupMenu.svelte`, `StatusBadge.svelte` in `gui/src/components/` |
 | The header of a window, and the band that asks for permission | `WindowHeader.svelte`, `ApprovalBand.svelte` in `gui/src/components/` |
+| The map of every window, and one window on it | `gui/src/shell/MapPage.svelte`, `gui/src/components/MapTile.svelte` |
 | The icon and the look of each window status | `gui/src/status-presentation.ts` |
 
 A component names a token and never writes a color, a text size, a radius or a duration of its own.
@@ -53,8 +54,8 @@ From six waiting windows on, the three that have waited longest are cards and ea
 Only a permission that yagura itself asks for can be answered on a card; what an agent's CLI asks is
 answered in its window.
 
-The list of windows on the left and the header of a window tell these levels apart; the other screens do
-when their arrangement is rebuilt (see [Samples](#samples)).
+The list of windows on the left, the header of a window and the map tell these levels apart; the other
+screens do when their arrangement is rebuilt (see [Samples](#samples)).
 
 ### The Sidebar
 
@@ -84,13 +85,32 @@ the windows, which keep their size.
 The header says which window you are looking at and how it is doing, and nothing else: its name, the folder
 and the CLI under it, the status with how long it has lasted, **See all**, and `⋯`. The status is lit like the
 window's row in the list. Everything else there is to know or to do about the window is in the `⋯` menu,
-the same in Focus, on the Canvas and on the window's row; do not add a mark or a button to the header.
-
-**See all** shows the windows together on the Canvas. A maximized window gets its size back, as it hides the
-others; a minimized one stays out of sight.
+the same in Focus, in Arrange freely and on the window's row; do not add a mark or a button to the header.
 
 In a narrow window the header drops things in this order: the word on **See all**, the folder and the CLI, the
 time, the word of the status, and **See all** itself. The name, the icon of the status and `⋯` always stay.
+
+### The Map
+
+**See all** shows every window at once, however many there are, and is the way from one to another when you know
+where it is. So nothing moves there:
+
+- Each folder has a section, the same rooms with the same names and numbers as below the list on the left. The
+  sections stand in the order their folders first had a window, and one keeps its place until its last window is
+  gone. In a section the windows stand in the order they were opened. Neither a change of status nor the order you
+  gave the rows of the list moves one.
+- Every tile has the same height, and room for two lines of the name and two of what the window asks or does.
+  With many windows the page scrolls; the tiles do not shrink until nothing can be read.
+- A tile says the name, what the window asks or does in the words its row has (nothing when it has none), the
+  status and how long it has lasted. A window at work is filled, one that waits for you is lit in the three
+  strengths of the lamp, one whose status is unknown has a dashed edge, and the rest are an outline in quiet text.
+  The window you came from has an edge in the color of its text.
+
+Above the sections are how many windows there are, how many in each status, and the button back. That header is as
+high as its widest counts need, whatever they are now, so it does not push the tiles down. Everything else is in the strip, which takes the place of the list while the map is shown. Do not add a button there that the strip has.
+
+The window you leave shrinks into its tile, and the one you open grows out of it, so you see where it is. Only what
+is on screen at both ends moves.
 
 ### Where yagura Asks for Permission
 
@@ -152,8 +172,9 @@ white until it can be read. The outline of a control and the edge of the weak la
 ## Samples
 
 These pictures are the design yagura is moving toward, not screenshots of the app. The colors, sizes and
-controls in them are in place, and so are the list of windows on the left and the header of a window; the
-arrangement of the other screens follows one screen at a time.
+controls in them are in place, and so are the list of windows on the left, the header of a window and the map,
+which has the strip beside it in place of the places on top; the arrangement of the other screens follows one
+screen at a time.
 
 One window at work, two waiting:
 

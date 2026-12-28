@@ -98,10 +98,10 @@
   export let windowActions: WindowActions;
   /** What the CLI of each vendor is called, by vendor. */
   export let cliNames: ReadonlyMap<string, DisplayLine>;
-  /** Whether every window is on screen, rather than one alone or none. */
-  export let isAllShown: boolean;
-  /** Shows every window, or the one it is called for alone while every window is shown. */
-  export let onToggleView: (entry: WindowEntry) => void;
+  /** Shows every window on the map, which starts at the one it is called for; `null` while it is shown. */
+  export let onSeeAll: ((entry: WindowEntry) => void) | null;
+  /** Shows the window it is called for alone; `null` where the windows are not shown together. */
+  export let onShowOnly: ((entry: WindowEntry) => void) | null;
   /** The reference badge of each owner window, by window id; the row menu opens its plan. */
   export let ticketChips: ReadonlyMap<string, WindowTicketChip>;
   export let onOpenTicketChip: (chip: WindowTicketChip) => void;
@@ -405,6 +405,11 @@
         menu.anchor.focus();
       }
     });
+  }
+
+  /** {@link chooseFromRowMenu} as the handler of an item. */
+  function chooserFromRowMenu(action: (entry: WindowEntry) => void): () => void {
+    return () => chooseFromRowMenu(action);
   }
 
   function handleThemeChange(event: Event & { currentTarget: HTMLSelectElement }): void {
@@ -903,8 +908,8 @@
     themeOptions={menuThemeOptions}
     onThemeChange={handleThemeChange}
     cliName={cliNameOf(menuEntry, cliNames)}
-    {isAllShown}
-    onToggleView={() => chooseFromRowMenu(onToggleView)}
+    onSeeAll={onSeeAll === null ? null : chooserFromRowMenu(onSeeAll)}
+    onShowOnly={onShowOnly === null ? null : chooserFromRowMenu(onShowOnly)}
     onRename={() => chooseFromRowMenu(onRenameWindow)}
     onMove={menuMoves === null ? undefined : moveFromRowMenu}
     canMoveUp={menuMoves?.up ?? false}

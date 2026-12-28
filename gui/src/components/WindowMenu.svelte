@@ -50,10 +50,10 @@
   export let onRename: (() => void) | undefined;
   /** What the window's CLI is called, `null` when it has none. */
   export let cliName: DisplayLine | null;
-  /** Whether every window is on screen, rather than one alone. */
-  export let isAllShown: boolean;
-  /** Shows every window, or this one alone while every window is shown. */
-  export let onToggleView: () => void;
+  /** Shows every window on the map; `null` while the map is shown. */
+  export let onSeeAll: (() => void) | null;
+  /** Shows this window alone; `null` where the windows are not shown together. */
+  export let onShowOnly: (() => void) | null;
   /** Whether minimize and maximize are offered; Focus has no window size to change. */
   export let offersSizeControls: boolean;
   /** Why minimize and maximize cannot act now, `null` while they can. */
@@ -265,11 +265,16 @@
       >
     </button>
   {/if}
-  <button type="button" class="popup-menu__item" role="menuitem" on:click={onToggleView}>
-    <span class="popup-menu__label"
-      >{isAllShown ? workArea.showOnlyThisWindow : workArea.seeAllWindows}</span
-    >
-  </button>
+  {#if onSeeAll !== null}
+    <button type="button" class="popup-menu__item" role="menuitem" on:click={onSeeAll}>
+      <span class="popup-menu__label">{workArea.seeAllWindows}</span>
+    </button>
+  {/if}
+  {#if onShowOnly !== null}
+    <button type="button" class="popup-menu__item" role="menuitem" on:click={onShowOnly}>
+      <span class="popup-menu__label">{workArea.showOnlyThisWindow}</span>
+    </button>
+  {/if}
   <button
     type="button"
     class="popup-menu__item"

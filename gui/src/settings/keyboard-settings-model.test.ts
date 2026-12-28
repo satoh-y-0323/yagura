@@ -61,6 +61,7 @@ const EXPECTED_GROUPS: Readonly<Record<ActionId, 'find' | 'windows' | 'focus-and
   'rename-window': 'windows',
   'minimize-window': 'windows',
   'toggle-maximize-window': 'windows',
+  'toggle-map': 'windows',
   'toggle-work-mode': 'windows',
   'tile-windows': 'windows',
   'toggle-sidebar-focus': 'focus-and-panels',

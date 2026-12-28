@@ -7,7 +7,9 @@ import { describe, it, expect } from 'vitest';
 import { formatPathForDisplay, type DisplayLine } from '../display/untrusted-text';
 import type { DetectedStatusView, WindowStatus } from '../ipc/session-boundary';
 import {
+  folderOfRoom,
   groupByRoom,
+  keepRoomOrder,
   windowIdsOfRoom,
   roomIdsOf,
   pruneCollapsed,
@@ -219,6 +221,50 @@ describe('groupByRoom', () => {
     ]);
 
     expect(() => groupByRoom(entries, new Set(), ['w-a', 'w-b'])).not.toThrow();
+  });
+});
+
+describe('keepRoomOrder', () => {
+  /** The rooms after each list of windows, where a window is called by its room and a number. */
+  function roomsAfter(...lists: string[][]): string[] {
+    return lists.reduce<string[]>((before, windowIds) => {
+      const entries = windowIds.map((windowId) => {
+        const roomId = windowId.charAt(0);
+        return makeEntry({
+          windowId,
+          room: { roomId, displayName: formatPathForDisplay(roomId) },
+        });
+      });
+      return keepRoomOrder(before, groupByRoom(entries, new Set(), [])).map(({ roomId }) => roomId);
+    }, []);
+  }
+
+  it('keeps a room in place when its first window closes', () => {
+    expect(roomsAfter(['A1', 'B1', 'A2'], ['B1', 'A2'])).toEqual(['A', 'B']);
+  });
+
+  it('puts a room that was empty meanwhile last when it comes back', () => {
+    expect(roomsAfter(['A1', 'B1'], ['B1'], ['B1', 'A2'])).toEqual(['B', 'A']);
+    // Even where its window is listed before the others.
+    expect(roomsAfter(['A1', 'B1'], ['B1'], ['A1', 'B1'])).toEqual(['B', 'A']);
+  });
+
+  it('puts new rooms last, in the order they appear in', () => {
+    expect(roomsAfter(['B1'], ['C1', 'B1', 'A1'])).toEqual(['B', 'C', 'A']);
+  });
+});
+
+describe('folderOfRoom', () => {
+  const folderOf = (cwds: readonly string[]): string =>
+    folderOfRoom({ entries: cwds.map((cwd) => makeEntry({ cwd })) });
+
+  it('is the folder most windows of the room run in', () => {
+    expect(folderOf(['/repo'])).toBe('/repo');
+    expect(folderOf(['/repo/gui', '/repo', '/repo'])).toBe('/repo');
+  });
+
+  it('is the one opened in first when several hold as many', () => {
+    expect(folderOf(['/repo/gui', '/repo', '/repo', '/repo/gui'])).toBe('/repo/gui');
   });
 });
 

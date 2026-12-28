@@ -23,8 +23,9 @@ and Linux share a table; macOS has its own. On macOS `Cmd` is the `Meta` modifie
 | `rename-window`          | Rename the current window               | —                   | —             |
 | `minimize-window`        | Minimize the current window             | `Ctrl+Shift+m`      | `Shift+Meta+m` |
 | `toggle-maximize-window` | Maximize or restore the current window  | `Ctrl+Shift+Enter`  | `Shift+Meta+Enter` |
-| `toggle-work-mode`       | Switch between Focus and Canvas         | —                   | —             |
-| `tile-windows`           | Tile the windows (Canvas only)          | —                   | —             |
+| `toggle-map`             | See all windows / back to one           | `Ctrl+Shift+g`      | `Shift+Meta+g` |
+| `toggle-work-mode`       | Switch between Focus and Arrange freely | —                   | —             |
+| `tile-windows`           | Tile the windows (Arrange freely only)  | —                   | —             |
 | `toggle-sidebar-focus`   | Move to the sidebar / back to a window  | `Ctrl+Shift+e`      | `Shift+Meta+e` |
 | `toggle-header-focus`    | Move to the window header / back to the window | `Ctrl+Shift+h` | `Shift+Meta+h` |
 | `toggle-needs-you-filter` | Turn the Needs you filter on or off    | —                   | —             |
@@ -34,16 +35,17 @@ and Linux share a table; macOS has its own. On macOS `Cmd` is the `Meta` modifie
 | `toggle-notifications`   | Notifications list                      | —                   | —             |
 
 yagura has two work views. In **Focus** (the default) the current window fills the work area and
-the other windows keep running out of sight. In **Canvas** windows float and can be dragged,
-resized, minimized and maximized. **See all** in a window's header goes from Focus to Canvas, where it
-also gives a maximized window its size back, and from Canvas back to that window alone; the view menu
-in the sidebar header switches too. yagura remembers your choice. "The current window" is the window on
-screen in Focus and the front window in Canvas. A window's menu, under `⋯` in its header and on its
-row in the sidebar, has every operation on the window, and says its ID, CLI, folder and room. A header
-too narrow for **See all** drops it, and never the `⋯`. The row of an idle
-window has no `⋯`: a right click opens the menu there, as on every row. `minimize-window` and
-`toggle-maximize-window` work only in Canvas, and do nothing in Focus. With no window on screen, the
-operations on the current window do nothing.
+the other windows keep running out of sight. In **Arrange freely** windows float and can be dragged,
+resized, minimized and maximized. The view menu in the sidebar header switches between them, and
+yagura remembers your choice. **See all** in a window's header, and **See all windows** in its menu,
+open the [map](#while-the-map-is-shown), which shows every window at once in either view. In Arrange
+freely a window's menu also has **Show only this window**, which goes to Focus on it. "The current
+window" is the window on screen in Focus and the front window in Arrange freely. A window's menu,
+under `⋯` in its header and on its row in the sidebar, has every operation on the window, and says
+its ID, CLI, folder and room. A header too narrow for **See all** drops it, and never the `⋯`. The
+row of an idle window has no `⋯`: a right click opens the menu there, as on every row.
+`minimize-window` and `toggle-maximize-window` work only in Arrange freely, and do nothing in Focus.
+With no window on screen, the operations on the current window do nothing.
 
 Next and previous follow the order of the sidebar, top to bottom, and wrap around at both ends: the
 windows that wait for you, the ones at work, the ones whose status is unknown and the idle ones. A
@@ -130,7 +132,7 @@ another field). Within a group, the operations with fewer words found only outsi
 first, then those that can run before those that cannot.
 
 - An operation that would do nothing right now stays in the list, dimmed, with the reason beside it:
-  **No window on screen**, **Close Settings to arrange windows**, **Canvas only**,
+  **No window on screen**, **Close Settings to arrange windows**, **Only in Arrange freely**,
   **No windows open**, **No window to go to**, **Nothing needs you**, or why a window cannot be
   interrupted. `Enter` does nothing on it. The key of such an operation does nothing either, and
   **Tile windows** in the sidebar's view menu, and **Tile**, **Minimize all** and **Show all** in a
@@ -167,6 +169,35 @@ window still goes to the program running there.
   the page. Closing the new one then returns focus to where you were before you opened the first,
   not into the page that went away.
 
+### While the Map Is Shown
+
+The map shows every window at once, in place of the windows in the work area: a section for each
+folder, with a tile for each of its windows in the order they were opened. The sidebar is a strip
+meanwhile, however wide the application is, and gets its form back afterwards. `toggle-map`,
+**See all** in a window's header and **See all windows** in a window's menu open it, with focus on
+the tile of that window.
+
+| Key | What it does |
+|---|---|
+| `←` `→` `↑` `↓` | Moves to the tile on that side, on to the next section at the end of one |
+| `Home` `End` | Moves to the first or the last tile |
+| `Enter` or `Space` | Opens the window of the tile; the keyboard goes to its terminal |
+| `Tab` | Moves between the button back, the **＋** of each section and the tiles, which are one stop |
+| `Esc` | Goes back to the window you came from, also from the strip |
+
+- `toggle-map`, the button at the top right and **Windows** in the strip go back as `Esc` does. An
+  `Esc` typed inside a window goes to the program running there and never opens or closes the map.
+- Going back while you type in Chat leaves the keyboard there.
+- When a window ends by itself while the keyboard is on its tile or in its menu, the keyboard goes to
+  another tile.
+- With the notifications or the list of the strip open over the map, `Esc` closes that first.
+- **＋** beside the name of a section opens New window with the folder of that section filled in.
+- With no window open `toggle-map` does nothing, and says **No windows open**.
+- For the rest the map is a page like Settings, described next: the operations on the current window
+  do nothing and say **No window on screen**, those that arrange the windows say **Leave See all to
+  arrange windows**, choosing a window in any way listed there closes it, and a window that an AI
+  opens, or that ends, does not. yagura asks for your permission in the dialog.
+
 ### While the Settings Page Is Shown
 
 Settings is a page that takes the place of the windows in the work area. The sidebar, the
@@ -174,11 +205,11 @@ notification bar and the Chat drawer stay; the windows keep running but are not 
 no current window on screen.
 
 - The operations on the current window do nothing, and say **No window on screen**. Those that
-  arrange the canvas (minimize, maximize, **Tile windows**, and a room's **Tile**, **Minimize all**
+  arrange the windows (minimize, maximize, **Tile windows**, and a room's **Tile**, **Minimize all**
   and **Show all**) say **Close Settings to arrange windows**.
 - Choosing a window closes the page and goes to that window: a row in the sidebar, a window in Go
   to window, next or previous window, next window needing you, the body of a notification bar
-  card, a desktop notification, switching between Focus and Canvas, opening a new window, and the
+  card, a desktop notification, switching between Focus and Arrange freely, opening a new window, and the
   **Windows** button in the sidebar. Next and previous start from the window you were looking at
   before you opened the page.
 - `Esc` in the page, its **✕**, the **Settings** button in the sidebar and `toggle-settings` close it.
@@ -191,7 +222,7 @@ no current window on screen.
 The Board is a page like Settings, and the rules above hold for it with these differences.
 
 - The operations on the current window do nothing, and say **No window on screen**. Those that
-  arrange the canvas say **Close Board to arrange windows**.
+  arrange the windows say **Close Board to arrange windows**.
 - Choosing a window closes the page and goes to that window in every way listed for Settings,
   and so does a window's name on a task card.
 - `Esc` in the page, its **✕**, the **Board** button in the sidebar and `toggle-plans` close it.
@@ -258,7 +289,7 @@ while the app runs: quitting yagura loses them without asking.
 
 - When you pick a window yourself, what you type next goes to that window: its row in the sidebar
   (click, `Enter` or `Space`), a press on its frame (the title, the status or a resize edge in
-  Canvas), or **Maximize** in its menu. After you switch between Focus and Canvas, focus goes to the
+  Arrange freely), or **Maximize** in its menu. After you switch between Focus and Arrange freely, focus goes to the
   terminal of the window the new view shows. Pressing `⋯` in the header leaves focus to the menu it
   opens.
 - When you minimize or close a window, or reopen windows from the **Reopen windows** dialog, focus
@@ -298,13 +329,13 @@ while the app runs: quitting yagura loses them without asking.
   read, and focus follows the new choice when it was on the previous one. Focus that was in a field
   the new choice no longer shows, such as **Custom command**, or that had fallen to the page, goes
   to the new choice too; focus on a field that is still shown stays there.
-- A window an AI or another client opens joins the canvas behind your windows and does not become
+- A window an AI or another client opens joins Arrange freely behind your windows and does not become
   the current window, so keys you type, and shortcuts such as closing the current window, keep going
   to the window you were on. A window whose program exits by itself does not take focus either. A
   window that ends on its own, or that an agent closes, does not move you to another window: in
   Focus a card says which window ended and with what exit code, and offers **Go to** the next window
   or a new window. If focus was on that window, including on the menu of its frame or the **⋯** of
-  its sidebar row, it goes to the card in Focus and to the start of the sidebar in Canvas, never
+  its sidebar row, it goes to the card in Focus and to the start of the sidebar in Arrange freely, never
   into another window's program, so what you type does not reach another CLI; if it was anywhere
   else, it does not move. Only a window you close yourself moves you to the next one.
 - Pressing a card on the notification bar, at the foot of the work area, is your own choice of what it

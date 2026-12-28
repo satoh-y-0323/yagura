@@ -45,10 +45,10 @@
   export let cliName: DisplayLine | null;
   /** How long the status has lasted, and how bright its lamp is if it needs the user. */
   export let elapsed: Wait;
-  /** Whether every window is on screen, rather than this one alone. */
-  export let isAllShown: boolean;
-  /** Shows every window, or this one alone while every window is shown. */
-  export let onToggleView: () => void;
+  /** Shows every window on the map. */
+  export let onSeeAll: () => void;
+  /** Shows this window alone; `null` where the windows are not shown together. */
+  export let onShowOnly: (() => void) | null;
   /** Callback to open the rename dialog for this window. */
   export let onRename: (() => void) | undefined = undefined;
   /** The reference of a plan this window owns, `null` when it owns none with one. */
@@ -97,11 +97,11 @@
         {actions}
         {themeStore}
         {cliName}
-        {onToggleView}
+        {onSeeAll}
         {onRename}
         {ticketChip}
         {onOpenTicketChip}
-        {isAllShown}
+        {onShowOnly}
         offersSizeControls={variant === 'canvas'}
       />
     </span>

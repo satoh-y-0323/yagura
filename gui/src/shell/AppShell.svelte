@@ -32,7 +32,8 @@
   import { focusAsLastInput } from '../components/input-modality';
   import { modalPlaceOf } from '../components/modal-place';
   import { isMenuOpen } from '../components/open-menus';
-  import { bodyEscapePanel } from '../components/panel-focus';
+  import { bodyEscapePanel, closeOnEscape } from '../components/panel-focus';
+  import { moveWindows, windowBoxes, type WindowBoxes } from '../components/map-motion';
   import { pointerDrag, type PointerDragOptions } from '../components/pointer-drag';
   import { installUnavailableGuard } from '../components/unavailable-guard';
   import {
@@ -436,6 +437,7 @@
   import { createCollapsedRooms } from '../sidebar/collapsed-rooms';
   import {
     groupByRoom,
+    keepRoomOrder,
     roomIdsOf,
     roomNameOf,
     windowIdsOfRoom,
@@ -496,6 +498,7 @@
   } from '../ui-messages';
   import { shouldDropRememberedCwd } from '../window-open-failure-model';
   import Navigator from './Navigator.svelte';
+  import MapPage from './MapPage.svelte';
   import WorkArea from './WorkArea.svelte';
 
   // Add-window dialog state. The detection definition the dialog shows is
@@ -520,6 +523,8 @@
   // Whether the user changed a value the dialog sends, or started a
   // submission, in this opening: a late profile reload must not overwrite either.
   let addDialogTouched = false;
+  // The folder this opening of the dialog is for, `null` when it was opened for none.
+  let addDialogFolder: string | null = null;
   let addDialogSubmitted = false;
   let addWindowDialog: { followReplacedChoice: (previous: string) => Promise<void> } | undefined;
 
@@ -647,6 +652,8 @@
 
   // Measured size of the float area; every layout calculation is fed from it
   let area: Size = { width: 0, height: 0 };
+  /** Measures `area` at once, `null` while there is no float area. */
+  let measureFloatArea: (() => void) | null = null;
 
   // The work area element tiling measures; `area` tracks the float area inside it.
   let mainContentElement: HTMLElement | undefined;
@@ -691,8 +698,8 @@
 
   // Measured width of the shell's row, `null` until it is drawn.
   let layoutWidth: number | null = null;
-  // In a narrow application the sidebar is a strip, from which the list opens over the work area.
-  $: isStrip = isSidebarStrip(layoutWidth);
+  // In a narrow application, and beside the map, the sidebar is a strip, from which the list opens over the work area.
+  $: isStrip = isSidebarStrip(layoutWidth) || isMapOpen;
   let isListOpen = false;
   $: if (!isStrip) {
     isListOpen = false;
@@ -728,12 +735,11 @@
   // `chatNeedsUser` is the aggregate badge, held apart from both maps
   // because it has to light up from a push while the panel is closed, which
   // is the one case where no page is read.
-  type PanelId = 'chat' | 'board' | 'settings';
-  const PANEL_IDS: readonly PanelId[] = ['chat', 'board', 'settings'];
-  /** A page this shell draws in place of the windows; its focus root is the panel of the same name. */
-  type DrawnPage = Extract<Page, PanelId>;
+  type PanelId = 'chat' | Page;
+  const PANEL_IDS: readonly PanelId[] = ['chat', 'map', 'board', 'settings'];
   const PANEL_SELECTORS: Readonly<Record<PanelId, string>> = {
     chat: '.chat-drawer',
+    map: '.map-page',
     board: '.board-page',
     settings: '.settings-page',
   };
@@ -797,6 +803,7 @@
 
   // Any page covers the windows, so they stop drawing and take no input under it.
   $: isPageShown = $shell.surface !== 'windows';
+  $: isMapOpen = $shell.surface === 'map';
   $: isBoardOpen = $shell.surface === 'board';
   // The Settings page: whether the work area shows it is the shell's `surface`;
   // the section it shows is the last one viewed while the app runs.
@@ -971,8 +978,11 @@
     const modeBefore = get(shell).workMode;
     const surfaceBefore = get(shell).surface;
     const step = reduceShell(get(shell), event);
+    if (isMapTurn(surfaceBefore, step.state.surface)) {
+      void moveWindowsFrom(windowBoxes(document));
+    }
     shell.set(step.state);
-    if (step.state.surface !== surfaceBefore && isDrawnPage(surfaceBefore)) {
+    if (step.state.surface !== surfaceBefore && surfaceBefore !== 'windows') {
       pageClosed(surfaceBefore);
     }
     if (step.state.workMode !== modeBefore) {
@@ -998,6 +1008,29 @@
     return step;
   }
 
+  /** Whether the work area turns from the windows to the map or back, where a window stays in view. */
+  function isMapTurn(before: Surface, after: Surface): boolean {
+    return (before === 'windows' && after === 'map') || (before === 'map' && after === 'windows');
+  }
+
+  // Moves on every turn, so that one overtaken by the next starts nothing.
+  let mapTurns = 0;
+
+  /** Moves each window from where `before` has it to where the turn under way draws it. */
+  async function moveWindowsFrom(before: WindowBoxes): Promise<void> {
+    mapTurns += 1;
+    const turn = mapTurns;
+    await tick();
+    // The float area had no size while the map covered it, and its observer tells the new one late.
+    measureFloatArea?.();
+    await tick();
+    // Moving the keyboard scrolls to where the browser finds the tile, so that comes first.
+    await pendingFocus.settled();
+    if (turn === mapTurns) {
+      moveWindows(document, before);
+    }
+  }
+
   function selectWindow(windowId: string): void {
     dispatchShell({ type: 'select', windowId });
   }
@@ -1018,25 +1051,33 @@
     }
   }
 
-  /**
-   * **See all**: shows every window, or `entry` alone while every window is shown. Focus and a
-   * maximized window both hide the others, so both end.
-   */
-  function toggleAllShown(entry: WindowEntry): void {
-    const wasAllShown = isEveryWindowShown(workViewOf(get(shell)), get(registry).windows);
+  /** Shows `entry` alone where the canvas shows it among the others. */
+  function showOnly(entry: WindowEntry): void {
     isListOpen = false;
-    showWindows();
     actions.goTo(entry);
-    if (wasAllShown) {
-      chooseWorkMode('focus');
+    chooseWorkMode('focus');
+  }
+
+  // The window the map was opened from, `null` for none.
+  let mapStartWindowId: string | null = null;
+
+  /**
+   * **See all**: shows every window on the map, with the keyboard on the tile of `entry`, else
+   * of the window that was on screen. The work area keeps its window for the way back.
+   */
+  function openMap(entry: WindowEntry | null): void {
+    isListOpen = false;
+    mapStartWindowId = (entry ?? walkOriginNow())?.windowId ?? null;
+    openPage('map');
+    requestScreenView('map');
+  }
+
+  function toggleMap(): void {
+    if (get(shell).surface === 'map') {
+      closePage();
       return;
     }
-    for (const { windowId, display } of get(registry).windows) {
-      if (display.isMaximized) {
-        registry.setWindowMaximized(windowId, false);
-      }
-    }
-    chooseWorkMode('canvas');
+    openMap(null);
   }
 
   function isFocusMode(): boolean {
@@ -1221,6 +1262,8 @@
   $: workView = workViewOf($shell);
   // The window keyboard operations act on; derived so no second record of it can drift.
   $: current = currentWindowFor(workView, $registry.windows);
+  // The same as the current window, but for a page: then the one behind it.
+  $: walkOriginId = currentWindowFor(windowsViewOf($shell), $registry.windows)?.windowId ?? null;
   // A call goes once its window is the one being looked at, so moving the view re-steps it.
   $: needsYouToasts = stepCallToasts(needsYouToasts, $registry.windows, current);
 
@@ -1601,24 +1644,30 @@
     return get(shell).surface === 'board';
   }
 
-  function isDrawnPage(surface: Surface): surface is DrawnPage {
-    return (PANEL_IDS as readonly string[]).includes(surface);
-  }
-
   /** The page the work area shows now, or null while it shows the windows. */
-  function shownPage(): DrawnPage | null {
+  function shownPage(): Page | null {
     const { surface } = get(shell);
-    return isDrawnPage(surface) ? surface : null;
+    return surface === 'windows' ? null : surface;
   }
 
   /**
    * Closes the page that covers the windows at the user's word (Escape, its ✕,
    * its button in the sidebar or the shortcut). Focus goes back to where the page was opened
-   * from if the page held it or focus fell to the body.
+   * from if the page held it or focus fell to the body; from the map it goes to the window,
+   * unless the user is in Chat, whose words must not end up in the window's program.
    */
   function closePage(): void {
     const page = shownPage();
     if (page === null) {
+      return;
+    }
+    if (page === 'map') {
+      const staysInChat = panelHoldsFocus(PANEL_SELECTORS.chat);
+      isListOpen = false;
+      dispatchShell({ type: 'closePage' });
+      if (!staysInChat) {
+        returnFocusToSurfaceHome();
+      }
       return;
     }
     const shouldReturnFocus = panelHoldsFocus(PANEL_SELECTORS[page]) || isFocusOnBody();
@@ -1630,7 +1679,7 @@
    * What `page` held goes once the work area stops showing it, by any event; focus is
    * not moved here. Unapplied plan edits and unsaved Settings edits stay.
    */
-  function pageClosed(page: DrawnPage): void {
+  function pageClosed(page: Page): void {
     forgetPanel(page);
     switch (page) {
       case 'settings':
@@ -1647,6 +1696,8 @@
       case 'board':
         retainedMarks = {};
         ownerAssignmentFailure = null;
+        return;
+      case 'map':
         return;
     }
   }
@@ -1668,7 +1719,7 @@
    * closed. Null when the page was already shown. `profiles` is the Settings
    * page's profile read.
    */
-  function openPage(page: DrawnPage): { profiles?: Promise<unknown>; all: Promise<void> } | null {
+  function openPage(page: Page): { profiles?: Promise<unknown>; all: Promise<void> } | null {
     if (get(shell).surface === page) {
       return null;
     }
@@ -1687,6 +1738,9 @@
       }
       case 'board':
         return { all: readBoardSources() };
+      case 'map':
+        // Drawn from what is pushed at all times, so there is nothing to read.
+        return { all: Promise.resolve() };
     }
   }
 
@@ -2706,7 +2760,18 @@
 
   let sidebarElement: HTMLElement | null = null;
 
+  // The rooms in the order the map last had them, kept while it is closed as well.
+  let mapRoomIds: readonly string[] = [];
+
+  function groupedForMap(windows: readonly WindowEntry[]): RoomGroup<WindowEntry>[] {
+    const groups = keepRoomOrder(mapRoomIds, groupByRoom(windows, new Set<string>(), []));
+    mapRoomIds = groups.map(({ roomId }) => roomId);
+    return groups;
+  }
+
   $: sidebarGroupsNow = groupByRoom($registry.windows, $collapsedRooms, $registry.tabOrder);
+  // Without the user's order of the rows: on the map a window keeps the place it was opened in.
+  $: mapGroups = groupedForMap($registry.windows);
   $: hiddenWindows = new Set(
     sidebarGroupsNow
       .filter((group) => group.collapsed)
@@ -2927,7 +2992,12 @@
   type HeldFocusRequest = FocusRequest<PanelId, HTMLElement> | ViewContinuationRequest<PanelId>;
 
   // The newest view of each screen; a continuation of an older one does nothing.
-  const viewGenerations: Record<PanelId, number> = { chat: 0, board: 0, settings: 0 };
+  const viewGenerations: Record<PanelId, number> = {
+    chat: 0,
+    map: 0,
+    board: 0,
+    settings: 0,
+  };
 
   function resolveHeldFocus(request: HeldFocusRequest): FocusReturn {
     if (request.kind !== 'view-continuation') {
@@ -3308,6 +3378,7 @@
     openPicker: (mode) => {
       pickerMode = mode;
     },
+    toggleMap,
     toggleWorkMode: () => {
       chooseWorkMode(isFocusMode() ? 'canvas' : 'focus');
     },
@@ -3421,10 +3492,10 @@
     switch (panel) {
       case 'chat':
         return isChatOpen;
+      case 'map':
       case 'board':
-        return isBoardShown();
       case 'settings':
-        return isSettingsShown();
+        return get(shell).surface === panel;
     }
   }
 
@@ -3433,6 +3504,7 @@
       case 'chat':
         closeChat();
         return;
+      case 'map':
       case 'board':
       case 'settings':
         closePage();
@@ -3511,18 +3583,49 @@
     }
   }
 
+  function shownMap(): 'map' | null {
+    return get(shell).surface === 'map' ? 'map' : null;
+  }
+
+  /** The strip beside the map belongs to it, so an Escape pressed there closes the map as well. */
+  function closeMapFromSidebar(): void {
+    if (shownMap() !== null && sidebarElement?.contains(document.activeElement) === true) {
+      closePage();
+    }
+  }
+
+  /** The list open over the work area or a page, `null` for none. */
+  function listOnTop(): 'notifications' | 'windows' | null {
+    if (isNoticeCenterOpen) {
+      return 'notifications';
+    }
+    return isListOpen ? 'windows' : null;
+  }
+
   /** The window-level capture listener: shortcuts first, then the Escape no panel received. */
   function handleWindowKeydown(event: KeyboardEvent): void {
     shortcutDispatcher.handleKeydown(event);
-    const panel = bodyEscapePanel(event, {
+    const closing = bodyEscapePanel<PanelId | 'notifications' | 'windows'>(event, {
       focusOnBody: isFocusOnBody(),
       isModalOpen: hasOpenModal(),
-      lastFocusedPanel,
-      isOpen: isPanelOpen,
+      onTop: listOnTop(),
+      // The map has no window beside it that could want the key, whatever was pressed last.
+      lastFocusedPanel: lastFocusedPanel ?? shownMap(),
+      isOpen: (panel) => panel !== 'notifications' && panel !== 'windows' && isPanelOpen(panel),
     });
-    if (panel !== null) {
-      event.preventDefault();
-      closePanel(panel);
+    if (closing === null) {
+      return;
+    }
+    event.preventDefault();
+    switch (closing) {
+      case 'notifications':
+        closeNoticeCenter('escape');
+        return;
+      case 'windows':
+        void closeSidebarList('escape');
+        return;
+      default:
+        closePanel(closing);
     }
   }
 
@@ -4198,10 +4301,12 @@
       applyArea({ width: element.clientWidth, height: element.clientHeight });
     };
     measure();
+    measureFloatArea = measure;
     const observer = new ResizeObserver(measure);
     observer.observe(element);
     return {
       destroy: () => {
+        measureFloatArea = null;
         observer.disconnect();
       },
     };
@@ -4432,6 +4537,12 @@
    * edited nor submitted this opening, so opening never waits on the daemon.
    */
   function openAddDialog(): void {
+    openAddDialogIn(null);
+  }
+
+  /** {@link openAddDialog} with `folder` filled in, whatever the launch profile asks for. */
+  function openAddDialogIn(folder: string | null): void {
+    addDialogFolder = folder;
     addDialogOpening += 1;
     addDialogTouched = false;
     addDialogSubmitted = false;
@@ -4445,15 +4556,15 @@
   }
 
   /**
-   * Selects `profileId` (`''` for Custom) with the working directory that
-   * profile declares, else the one used last, else empty, and the model and
-   * effort last launched with it.
+   * Selects `profileId` (`''` for Custom) with the working directory the dialog
+   * was opened for, else the one that profile declares, else the one used last,
+   * else empty, and the model and effort last launched with it.
    */
   function applyLaunchChoice(offered: readonly ProfileOption[], profileId: string): void {
     const remembered = profileMemory.read();
     const profile = offered.find((entry) => entry.id === profileId);
     profileInput = profileId;
-    cwdInput = profile?.cwd ?? remembered.cwd ?? '';
+    cwdInput = addDialogFolder ?? profile?.cwd ?? remembered.cwd ?? '';
     // Custom has no id to look launch-option memory up by.
     const record = profile !== undefined ? remembered.options[profile.id] : undefined;
     modelInput = record?.model ?? '';
@@ -4877,6 +4988,7 @@
   <div
     class="layout"
     bind:clientWidth={layoutWidth}
+    use:closeOnEscape={closeMapFromSidebar}
     use:fitAppMinSize={isChatOpen ? CHAT_DRAWER_WIDTH : null}
   >
     <NoticeCenter
@@ -4916,8 +5028,8 @@
       {roomActions}
       windowActions={actions}
       {cliNames}
-      isAllShown={isEveryWindowShown(workView, $registry.windows)}
-      onToggleView={toggleAllShown}
+      onSeeAll={isMapOpen ? null : openMap}
+      onShowOnly={isEveryWindowShown(workView, $registry.windows) ? showOnly : null}
       ticketChips={windowTicketChips}
       onOpenTicketChip={openPlanFromBadge}
       {themeStore}
@@ -5016,7 +5128,8 @@
             trackArea={trackFloatArea}
             {cliNames}
             {nowMs}
-            onToggleView={toggleAllShown}
+            onSeeAll={openMap}
+            onShowOnly={showOnly}
             band={bandRequest === null || currentId === null
               ? null
               : {
@@ -5045,7 +5158,20 @@
             onExitedCardGoTo={() => dispatchShell({ type: 'exitedCardGoTo' })}
           />
         </div>
-        {#if isSettingsOpen}
+        {#if isMapOpen}
+          <MapPage
+            groups={mapGroups}
+            sections={sectionsNow}
+            {nowMs}
+            currentWindowId={walkOriginId}
+            startWindowId={mapStartWindowId}
+            workMode={$shell.workMode}
+            awaitingPermission={permissionWaiters}
+            onOpenWindow={goToWindowByUser}
+            onNewWindow={openAddDialogIn}
+            onClose={closePage}
+          />
+        {:else if isSettingsOpen}
           <SettingsPage
             section={settingsSection}
             onSelectSection={selectSettingsSection}

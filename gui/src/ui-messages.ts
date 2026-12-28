@@ -121,6 +121,9 @@ export const settings = messages.settings;
 /** The work area's text while it shows no window. */
 export const workArea = messages.workArea;
 
+/** The map of the windows. */
+export const map = messages.map;
+
 /** The go-to-window picker and the command palette. */
 export const picker = messages.picker;
 

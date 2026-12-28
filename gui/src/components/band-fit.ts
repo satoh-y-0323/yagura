@@ -32,15 +32,16 @@ export function bandFit({ window, above, band, line, isCutOff }: BandMeasure): B
   return { fits: !isCutOff && above + band + TERMINAL_LINES * line <= window, top: above };
 }
 
+/** Heights as laid out: a window on its way from the map is drawn smaller than it will be. */
 function measure(band: HTMLElement): BandFit {
   let above = 0;
   for (let part = band.previousElementSibling; part !== null; part = part.previousElementSibling) {
-    above += part.getBoundingClientRect().height;
+    above += part instanceof HTMLElement ? part.offsetHeight : 0;
   }
   return bandFit({
     window: band.closest('[data-window-frame]')?.clientHeight ?? 0,
     above,
-    band: band.getBoundingClientRect().height,
+    band: band.offsetHeight,
     line: Number.parseFloat(getComputedStyle(band).lineHeight),
     isCutOff: band.scrollWidth > band.clientWidth,
   });

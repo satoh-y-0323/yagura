@@ -8,6 +8,7 @@
   import type { UiText } from '../display/ui-text';
   import type { DisplayLine } from '../display/untrusted-text';
   import type { Wait } from '../sidebar/lamp';
+  import { saidBy } from '../sidebar/said';
   import type { WindowEntry } from '../stores/window-registry';
   import { STATUS_PRESENTATION } from '../status-presentation';
   import {
@@ -58,12 +59,7 @@
 
   let menuButton: HTMLButtonElement | undefined;
 
-  // What the window asks or does, in its CLI's own words.
-  let said: DisplayLine | null;
-  $: said =
-    entry.statusDetail === undefined || entry.statusDetail.kind === 'none'
-      ? null
-      : entry.statusDetail.text;
+  $: said = saidBy(entry);
   $: explanation = describeUnknownExplanation(entry.detected, entry.displayDetectionWarning);
   // The card repeats what the window's menu says -- where it runs and why its
   // status is unknown -- and shows whole what the row may cut short.

@@ -199,6 +199,10 @@ export function resolveFocusRequest<P, E>(
       if (!hasFallen(now.focus)) {
         return moveTo({ kind: 'none' });
       }
+      // The window was a tile there, and its neighbor is the map's home by now.
+      if (now.surface.kind === 'page' && now.surface.page === 'map') {
+        return surfaceHome(now);
+      }
       return now.exitedCardShown ? moveTo({ kind: 'exited-card' }) : windowsHome(null, now);
     case 'surface-home':
       return surfaceHome(now);

@@ -43,6 +43,8 @@ export interface AvailabilityContext<T> {
 /** Why an action does nothing right now. */
 export type ActionBlockReason =
   | 'no-window-on-screen'
+  /** The map of the windows is shown, so the canvas cannot be arranged until it closes. */
+  | 'map-open'
   /** The Settings page covers the windows, so the canvas cannot be arranged until it closes. */
   | 'settings-open'
   /** The Board page covers the windows, so the canvas cannot be arranged until it closes. */
@@ -70,6 +72,7 @@ function refused(reason: ActionBlockReason): { ok: false; reason: ActionBlockRea
 
 /** The reason that names each page, so the refusal says which page to close. */
 const PAGE_OPEN: Readonly<Record<Page, ActionBlockReason>> = {
+  map: 'map-open',
   settings: 'settings-open',
   board: 'board-open',
 };
@@ -118,6 +121,14 @@ export function windowActionAvailability<T>(
   return { ok: true, window: current.entry };
 }
 
+/** Judges an action over all the windows, which needs one to be open. */
+function someWindowAvailability(windowCount: number | null): ActionVerdict {
+  if (windowCount === null) {
+    return refused('windows-unread');
+  }
+  return windowCount === 0 ? refused('no-windows') : ALLOWED;
+}
+
 /** Judges any action; a window action is judged by {@link windowActionAvailability}. */
 export function actionAvailability<T>(
   action: ActionId,
@@ -130,14 +141,13 @@ export function actionAvailability<T>(
   switch (action) {
     case 'tile-windows': {
       const arranging = arrangeAvailability(context.view);
-      if (!arranging.ok) {
-        return arranging;
-      }
-      if (context.windowCount === null) {
-        return refused('windows-unread');
-      }
-      return context.windowCount === 0 ? refused('no-windows') : ALLOWED;
+      return arranging.ok ? someWindowAvailability(context.windowCount) : arranging;
     }
+    case 'toggle-map':
+      // The way back stays open, whatever became of the windows meanwhile.
+      return context.view.mode === 'page' && context.view.page === 'map'
+        ? ALLOWED
+        : someWindowAvailability(context.windowCount);
     case 'focus-next-window':
       return context.hasNeighbor.next ? ALLOWED : refused('nowhere-to-go');
     case 'focus-previous-window':
