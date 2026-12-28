@@ -1756,9 +1756,10 @@ PermissionRequest = { status = "waiting_approval", says = ["{/tool_name}: {/tool
   question takes its place, or you type and the screen then shows something
   else: a tool that runs beside it, or a subagent, reports on its own and does
   not end it. When one of those reports after the question's hook and before
-  its dialog shows, the question has no line. A
-  window without a line is reported as having none, never with a guess read
-  from the screen.
+  its dialog shows, the question has no line. A tool of Claude Code that a deny
+  rule or another `PreToolUse` hook stops has no hook at its end, so it is told
+  until the next report. A window without a line is reported as having none,
+  never with a guess read from the screen.
 - When several agents of one window ask at once, the line is the question asked
   last. Their hooks do not say which dialog shows.
 - It can hold what the CLI was asked to run or read, so it goes to the GUI

@@ -263,9 +263,15 @@ impl StatusGate {
         // question are said each time it is asked.
         let goes_on = status == current && same_line && !(is_question(status) && line.is_some());
         if !goes_on {
+            // Before the wait is seen, a question that another report followed
+            // was answered already, and a second one without words may be the
+            // same.
             let replaces = before
-                .filter(|_| status == current)
-                .map_or(0, |before| before.replaces.saturating_add(1));
+                .filter(|before| status == current || before.contradicted_at.is_none())
+                .map_or(0, |before| {
+                    let another = line.is_some() || !same_line;
+                    before.replaces.saturating_add(usize::from(another))
+                });
             section.take_told(status);
             section.told.push(Told {
                 status,
@@ -306,22 +312,27 @@ impl StatusGate {
     /// Takes back the question the window waited with until `gone_at`, when
     /// the screen was seen without it, although the window has not left the
     /// status: the next question may show before that is confirmed, with no
-    /// hook to name it. A question without words has none to take back, so its
-    /// time stays.
+    /// hook to name it. A dialog without words gives way to the next one too,
+    /// which began now; an input field without words stays the same one.
     pub(crate) fn question_gone(&self, gone_at: tokio::time::Instant) {
         let mut section = lock_recover(&self.section);
         let status = section.report.at.status.status();
         if !is_question(status) || section.report.at.changed_at > gone_at {
             return;
         }
-        let Some(told) = section.told.iter_mut().find(|told| told.status == status) else {
-            return;
-        };
-        if told.replaces > 0 {
-            told.replaces -= 1;
-            return;
+        let standing = section.told.iter_mut().find(|told| told.status == status);
+        let mut has_words = false;
+        if let Some(told) = standing {
+            if told.replaces > 0 {
+                told.replaces -= 1;
+                return;
+            }
+            if told.at > gone_at {
+                return;
+            }
+            has_words = told.line.is_some();
         }
-        if told.line.is_none() || told.at > gone_at {
+        if !has_words && status != WindowStatus::WaitingApproval {
             return;
         }
         section.take_told(status);
@@ -729,17 +740,28 @@ mod tests {
         assert!(!detail_is_aged(&probe.gate), "what shows next began since");
         assert_eq!(probe.gate.report().at_ms, LONG_AGO_MS);
 
-        // What has no words has none to take back, and its time stays.
-        for status in [
-            DetectedStatus::WaitingApproval,
-            DetectedStatus::WaitingInput,
+        // Without words a dialog still gives way to the next one, reported or
+        // not; an input field does not.
+        for (status, restarts) in [
+            (DetectedStatus::WaitingInput, false),
+            (DetectedStatus::WaitingApproval, true),
         ] {
-            probe.publish(status);
-            age(&probe.gate);
-            probe.gate.question_gone(now());
-            assert!(detail_is_aged(&probe.gate), "{status:?}");
+            for reports in 0..3 {
+                probe.publish(DetectedStatus::Running);
+                for _ in 0..reports {
+                    probe.gate.tell(status.status(), None);
+                }
+                probe.publish(status);
+                age(&probe.gate);
+                probe.gate.question_gone(now());
+                assert_eq!(
+                    detail_is_aged(&probe.gate),
+                    !restarts,
+                    "{status:?} after {reports} reports"
+                );
+                assert_eq!(probe.gate.report().at_ms, LONG_AGO_MS);
+            }
         }
-        probe.publish(DetectedStatus::WaitingApproval);
 
         // The next question's hook can come before the first is seen to go.
         for question in ["rm y", "rm yy", "rm z"] {
@@ -760,6 +782,40 @@ mod tests {
         probe.gate.question_gone(now());
         let does = (StatusDetailKind::Does, Some("make".to_string()));
         assert_eq!(detail(&probe.gate), does);
+    }
+
+    /// Both dialogs of two tools can be asked for before the first is confirmed.
+    #[test]
+    fn a_question_that_followed_another_before_the_wait_was_seen_outlasts_the_first() {
+        let tell = |probe: &Probe, question: &str| {
+            let line = Some(question.into());
+            probe.gate.tell(WindowStatus::WaitingApproval, line);
+        };
+        let gone = |probe: &Probe| {
+            let now = tokio::time::Instant::now();
+            probe.gate.question_gone(now);
+            detail(&probe.gate)
+        };
+        let evidence_since = tokio::time::Instant::now();
+        let probe = Probe::new(DetectedStatus::Running);
+        tell(&probe, "rm x");
+        tell(&probe, "rm y");
+        let confirmed = ConfirmedStatus {
+            status: DetectedStatus::WaitingApproval,
+            evidence_since,
+        };
+        probe.gate.publish("w-test", confirmed);
+        assert_eq!(gone(&probe), asks("rm y"), "the first one went");
+        assert_eq!(gone(&probe), NOTHING, "and then the last");
+
+        // One that another report followed was answered before it was seen.
+        let probe = Probe::new(DetectedStatus::Running);
+        tell(&probe, "rm x");
+        probe.gate.tell(WindowStatus::Running, None);
+        tell(&probe, "rm y");
+        probe.publish(DetectedStatus::WaitingApproval);
+        assert_eq!(detail(&probe.gate), asks("rm y"));
+        assert_eq!(gone(&probe), NOTHING);
     }
 
     /// A tool beside it can report between the question and the confirmation of its wait.
