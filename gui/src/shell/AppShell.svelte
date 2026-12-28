@@ -437,6 +437,7 @@
   import { createCollapsedRooms } from '../sidebar/collapsed-rooms';
   import {
     groupByRoom,
+    keepRoomOrder,
     roomIdsOf,
     roomNameOf,
     windowIdsOfRoom,
@@ -1652,7 +1653,8 @@
   /**
    * Closes the page that covers the windows at the user's word (Escape, its ✕,
    * its button in the sidebar or the shortcut). Focus goes back to where the page was opened
-   * from if the page held it or focus fell to the body; from the map it goes to the window.
+   * from if the page held it or focus fell to the body; from the map it goes to the window,
+   * unless the user is in Chat, whose words must not end up in the window's program.
    */
   function closePage(): void {
     const page = shownPage();
@@ -1660,9 +1662,12 @@
       return;
     }
     if (page === 'map') {
+      const staysInChat = panelHoldsFocus(PANEL_SELECTORS.chat);
       isListOpen = false;
       dispatchShell({ type: 'closePage' });
-      returnFocusToSurfaceHome();
+      if (!staysInChat) {
+        returnFocusToSurfaceHome();
+      }
       return;
     }
     const shouldReturnFocus = panelHoldsFocus(PANEL_SELECTORS[page]) || isFocusOnBody();
@@ -2755,9 +2760,18 @@
 
   let sidebarElement: HTMLElement | null = null;
 
+  // The rooms in the order the map last had them, kept while it is closed as well.
+  let mapRoomIds: readonly string[] = [];
+
+  function groupedForMap(windows: readonly WindowEntry[]): RoomGroup<WindowEntry>[] {
+    const groups = keepRoomOrder(mapRoomIds, groupByRoom(windows, new Set<string>(), []));
+    mapRoomIds = groups.map(({ roomId }) => roomId);
+    return groups;
+  }
+
   $: sidebarGroupsNow = groupByRoom($registry.windows, $collapsedRooms, $registry.tabOrder);
   // Without the user's order of the rows: on the map a window keeps the place it was opened in.
-  $: mapGroups = groupByRoom($registry.windows, new Set<string>(), []);
+  $: mapGroups = groupedForMap($registry.windows);
   $: hiddenWindows = new Set(
     sidebarGroupsNow
       .filter((group) => group.collapsed)
@@ -3580,19 +3594,38 @@
     }
   }
 
+  /** The list open over the work area or a page, `null` for none. */
+  function listOnTop(): 'notifications' | 'windows' | null {
+    if (isNoticeCenterOpen) {
+      return 'notifications';
+    }
+    return isListOpen ? 'windows' : null;
+  }
+
   /** The window-level capture listener: shortcuts first, then the Escape no panel received. */
   function handleWindowKeydown(event: KeyboardEvent): void {
     shortcutDispatcher.handleKeydown(event);
-    const panel = bodyEscapePanel(event, {
+    const closing = bodyEscapePanel<PanelId | 'notifications' | 'windows'>(event, {
       focusOnBody: isFocusOnBody(),
       isModalOpen: hasOpenModal(),
-      // Nothing else takes the key on the map, whatever was pressed last.
+      onTop: listOnTop(),
+      // The map has no window beside it that could want the key, whatever was pressed last.
       lastFocusedPanel: lastFocusedPanel ?? shownMap(),
-      isOpen: isPanelOpen,
+      isOpen: (panel) => panel !== 'notifications' && panel !== 'windows' && isPanelOpen(panel),
     });
-    if (panel !== null) {
-      event.preventDefault();
-      closePanel(panel);
+    if (closing === null) {
+      return;
+    }
+    event.preventDefault();
+    switch (closing) {
+      case 'notifications':
+        closeNoticeCenter('escape');
+        return;
+      case 'windows':
+        void closeSidebarList('escape');
+        return;
+      default:
+        closePanel(closing);
     }
   }
 

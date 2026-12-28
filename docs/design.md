@@ -95,9 +95,10 @@ time, the word of the status, and **See all** itself. The name, the icon of the 
 **See all** shows every window at once, however many there are, and is the way from one to another when you know
 where it is. So nothing moves there:
 
-- Each folder has a section, the same rooms with the same names and numbers as below the list on the left. In it
-  the windows stand in the order they were opened. Neither a change of status nor the order you gave the rows of
-  the list moves one.
+- Each folder has a section, the same rooms with the same names and numbers as below the list on the left. The
+  sections stand in the order their folders first had a window, and one keeps its place until its last window is
+  gone. In a section the windows stand in the order they were opened. Neither a change of status nor the order you
+  gave the rows of the list moves one.
 - Every tile has the same height, and room for two lines of the name and two of what the window asks or does.
   With many windows the page scrolls; the tiles do not shrink until nothing can be read.
 - A tile says the name, what the window asks or does in the words its row has (nothing when it has none), the

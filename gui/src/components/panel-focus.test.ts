@@ -185,12 +185,13 @@ describe('closeOnEscape', () => {
 });
 
 describe('bodyEscapePanel: which panel an Escape closes while focus is on the body', () => {
-  type Panel = 'chat' | 'plans' | 'settings';
+  type Panel = 'chat' | 'plans' | 'settings' | 'list';
 
   /** Focus fell to the body after last being in the Settings page, which is still open. */
   const ON_BODY: BodyEscapeContext<Panel> = {
     focusOnBody: true,
     isModalOpen: false,
+    onTop: null,
     lastFocusedPanel: 'settings',
     isOpen: (panel: Panel) => panel === 'settings' || panel === 'chat',
   };
@@ -198,6 +199,15 @@ describe('bodyEscapePanel: which panel an Escape closes while focus is on the bo
   it('closes the panel that last held focus when every condition holds', () => {
     expect(bodyEscapePanel(ESCAPE, ON_BODY)).toBe('settings');
     expect(bodyEscapePanel(ESCAPE, { ...ON_BODY, lastFocusedPanel: 'chat' })).toBe('chat');
+  });
+
+  it('closes what lies on top first, and the panel below with the next Escape', () => {
+    expect(bodyEscapePanel(ESCAPE, { ...ON_BODY, onTop: 'list' })).toBe('list');
+    expect(bodyEscapePanel(ESCAPE, { ...ON_BODY, onTop: 'list', lastFocusedPanel: null })).toBe(
+      'list'
+    );
+    expect(bodyEscapePanel(ESCAPE, { ...ON_BODY, onTop: 'list', isModalOpen: true })).toBeNull();
+    expect(bodyEscapePanel(ESCAPE, ON_BODY)).toBe('settings');
   });
 
   it.each<[string, Partial<KeyFields>]>([

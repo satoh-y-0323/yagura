@@ -2621,6 +2621,47 @@ test("everything on the map can be done with the keyboard alone, and Escape in a
     await page.waitGone(MAP);
     await page.find(frame("two"));
     await page.find(frame("four"));
+
+    // The window of the tile ends by itself: the keyboard goes on from the one in its place.
+    await shortcut("g");
+    await focusIsOn(page, /^four/);
+    await press(KEYS.left);
+    await focusIsOn(page, /^two/);
+    process.kill(Number(lines(two.starts)[0].split(" ")[0]));
+    await focusIsOn(page, /^four/);
+    await page.find(MAP);
+
+    // With the focus on nothing, Escape closes a list over the map before the map.
+    const notifications = part("dialog", "Notifications");
+    await page.click(button(/^Notifications/, SIDEBAR));
+    await page.click(part("heading", "Notifications", notifications));
+    await waitFor("the focus on nothing", () =>
+      page.run("return document.activeElement === document.body"),
+    );
+    await press(KEYS.escape);
+    await page.waitGone(notifications);
+    await page.find(MAP);
+    await focusIsOn(page, /^Notifications/);
+    await press(KEYS.escape);
+    await page.waitGone(MAP);
+    await typesInto(four);
+
+    // Closing the map while typing in Chat sends none of it to a program.
+    await shortcut("g");
+    await focusIsOn(page, /^four/);
+    await page.click(button("Chat", SIDEBAR));
+    const input = part("textbox", /^Message to/, part("complementary", "Chat"));
+    await page.click(input);
+    const received = contents(four.received);
+    await shortcut("g");
+    await page.waitGone(MAP);
+    const typed = token();
+    await page.type(typed);
+    const draft = await page.find(input);
+    await waitFor("the typing in Chat", async () =>
+      (await page.run("return arguments[0].value", draft)).endsWith(typed),
+    );
+    assert.equal(contents(four.received), received);
   }));
 
 test("a window turns into its tile on the map and back into the window", () =>

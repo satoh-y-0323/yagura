@@ -187,6 +187,8 @@ the tile of that window.
 
 - `toggle-map`, the button at the top right and **Windows** in the strip go back as `Esc` does. An
   `Esc` typed inside a window goes to the program running there and never opens or closes the map.
+- Going back while you type in Chat leaves the keyboard there.
+- With the notifications or the list of the strip open over the map, `Esc` closes that first.
 - **＋** beside the name of a section opens New window with the folder of that section filled in.
 - With no window open `toggle-map` does nothing, and says **No windows open**.
 - For the rest the map is a page like Settings, described next: the operations on the current window

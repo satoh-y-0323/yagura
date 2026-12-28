@@ -5,6 +5,7 @@
  */
 import { describe, it, expect, vi } from 'vitest';
 
+import type { Page } from './current-window';
 import {
   createPendingFocus,
   hasLostFocus,
@@ -1124,6 +1125,36 @@ describe('resolveFocusRequest: after-window-gone, a window vanished without this
     expect(decide(focus, true)).toEqual(NO_MOVE);
     expect(decide(focus, false)).toEqual(NO_MOVE);
   });
+
+  const endedTile = { id: 'tile of the ended window' };
+  const nextTile = { id: 'tile that took its place' };
+
+  function decideOnPage(page: Page, focus: FocusFacts): PanelReturn<never, { id: string }> {
+    return resolveFocusRequest<never, { id: string }>(
+      { kind: 'after-window-gone' },
+      focusNow<never, { id: string }>({
+        focus,
+        isUsable: (element) => element === nextTile,
+        surface: { kind: 'page', page, lastFocused: endedTile, home: nextTile },
+      })
+    );
+  }
+
+  it('stays on the map when the tile that held focus went, on the tile that took its place', () => {
+    expect(decideOnPage('map', { ...KEPT, connected: false })).toEqual({
+      kind: 'element',
+      element: nextTile,
+    });
+    expect(decideOnPage('map', KEPT)).toEqual(NO_MOVE);
+  });
+
+  it.each<Page>(['settings', 'board'])(
+    'goes to the start of the sidebar beside the %s page, which shows no window',
+    (page) => {
+      expect(decideOnPage(page, { ...KEPT, connected: false })).toEqual(TO_SIDEBAR_START);
+      expect(decideOnPage(page, KEPT)).toEqual(NO_MOVE);
+    }
+  );
 
   it('never sends focus to a terminal, whatever the facts', () => {
     const flags = [false, true];

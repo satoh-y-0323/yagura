@@ -108,6 +108,21 @@ export function groupByRoom<
 }
 
 /**
+ * `groups` with the rooms of `before` first, in the order they have there, and the others after
+ * them. {@link groupByRoom} moves a room when its first window closes; giving it the last order
+ * back keeps every room in place for as long as it holds a window.
+ *
+ * @param before the room ids in the order last shown.
+ */
+export function keepRoomOrder<T>(
+  before: readonly string[],
+  groups: readonly RoomGroup<T>[]
+): RoomGroup<T>[] {
+  const kept = before.flatMap((roomId) => groups.filter((group) => group.roomId === roomId));
+  return [...kept, ...groups.filter((group) => !kept.includes(group))];
+}
+
+/**
  * The folder a new window of a room opens in: the one most of its windows run in, and of
  * several such the one that was opened in first.
  */

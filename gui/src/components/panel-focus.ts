@@ -32,19 +32,24 @@ export interface BodyEscapeContext<P> {
   /** Whether focus sits on the body, where no panel receives the key. */
   focusOnBody: boolean;
   isModalOpen: boolean;
+  /** What lies over every panel, such as an open list, and so closes before them; `null` for nothing. */
+  onTop: P | null;
   /** The panel that last held focus, cleared once focus moved elsewhere. */
   lastFocusedPanel: P | null;
   isOpen: (panel: P) => boolean;
 }
 
 /**
- * The panel a panel-closing Escape closes while focus is on the body, `null`
- * for none. Pressing an empty part of a panel leaves focus on the body, so the
+ * What a panel-closing Escape closes while focus is on the body, `null`
+ * for nothing. Pressing an empty part of a panel leaves focus on the body, so the
  * panel no longer receives its Escape.
  */
 export function bodyEscapePanel<P>(event: PanelKeyLike, context: BodyEscapeContext<P>): P | null {
   if (!isPanelCloseKey(event) || !context.focusOnBody || context.isModalOpen) {
     return null;
+  }
+  if (context.onTop !== null) {
+    return context.onTop;
   }
   const panel = context.lastFocusedPanel;
   return panel !== null && context.isOpen(panel) ? panel : null;
