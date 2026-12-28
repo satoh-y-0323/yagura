@@ -247,6 +247,18 @@ The Board is a page like Settings, and the rules above hold for it with these di
   changed in a plan's assignments until you apply or discard it (see
   [Plans](plans.md#the-board-page)).
 
+### While Chat Is Open
+
+`Tab` goes through everything in Chat, from the divider on its left edge to the button beside **Send**.
+
+- On the divider, `←` and `→` set how wide Chat is.
+- **Participants** opens and closes with `Enter` or `Space`. The arrow keys scroll the open list.
+- The messages are a single `Tab` stop: the newest one, or the one you read when you have scrolled back.
+  `↑`, `↓`, `Home` and `End` move from message to message. The time of the one with the focus is shown.
+- From a message, `Tab` goes on to the code in it, which `←` and `→` scroll, and to **Show all** when the
+  message is long.
+- In the input, `Enter` sends and `Shift+Enter` starts a new line.
+
 ### Unsaved Changes in Settings
 
 An edit you have not saved in Settings -- the role table under **Roles** (the prompts you have typed

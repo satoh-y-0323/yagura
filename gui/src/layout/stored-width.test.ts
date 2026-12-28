@@ -5,10 +5,20 @@ import { keptSidebarWidth, shownSidebarWidth, SIDEBAR_WIDTH } from './sidebar-wi
 import {
   clampStoredWidth,
   createStoredWidth,
+  keptWidth,
   readStoredWidth,
   stepStoredWidth,
   storedWidthRange,
+  type StoredWidthSpec,
 } from './stored-width';
+
+/** A column of at most half of what it shares. */
+const HALF: StoredWidthSpec = {
+  key: 'half',
+  min: 300,
+  defaultWidth: 380,
+  max: { fraction: 0.5 },
+};
 
 const SIDEBAR_KEY = 'yagura.sidebar-width';
 const DRAWER_KEY = 'yagura.chat-drawer-width';
@@ -168,7 +178,7 @@ describe('stored width - degrades instead of throwing when storage is broken', (
   });
 });
 
-describe('drawer width - clamps to [300, floor(context / 2)], boundaries included', () => {
+describe('a fractional maximum - clamps to [300, floor(context / 2)], boundaries included', () => {
   it.each([
     // [px, contextWidth, expected]
     [299, 1000, 300],
@@ -185,16 +195,16 @@ describe('drawer width - clamps to [300, floor(context / 2)], boundaries include
     [701, 1400.9, 700],
     [700.5, 1401, 700],
   ])('clamps %j in a context of %j to %j', (px, contextWidth, expected) => {
-    expect(clampStoredWidth(DRAWER, px, contextWidth)).toBe(expected);
+    expect(clampStoredWidth(HALF, px, contextWidth)).toBe(expected);
   });
 
   it('the maximum follows the context width rather than a fixed number', () => {
-    expect(clampStoredWidth(DRAWER, 10000, 800)).toBe(400);
-    expect(clampStoredWidth(DRAWER, 10000, 1400)).toBe(700);
+    expect(clampStoredWidth(HALF, 10000, 800)).toBe(400);
+    expect(clampStoredWidth(HALF, 10000, 1400)).toBe(700);
   });
 });
 
-describe('drawer width - in a narrow context the half maximum wins over the minimum', () => {
+describe('a fractional maximum - in a narrow context the half maximum wins over the minimum', () => {
   it.each([
     [50, 400, 200],
     [300, 400, 200],
@@ -202,45 +212,82 @@ describe('drawer width - in a narrow context the half maximum wins over the mini
     [10000, 400, 200],
     [10, 599, 299],
   ])('clamps %j in a context of %j to %j', (px, contextWidth, expected) => {
-    expect(clampStoredWidth(DRAWER, px, contextWidth)).toBe(expected);
+    expect(clampStoredWidth(HALF, px, contextWidth)).toBe(expected);
   });
 
   it('when half the context equals the minimum, every width becomes the minimum', () => {
     for (const px of [0, 299, 300, 301, 1000]) {
-      expect(clampStoredWidth(DRAWER, px, 600)).toBe(300);
+      expect(clampStoredWidth(HALF, px, 600)).toBe(300);
     }
   });
 });
 
-describe('drawer width - a non-finite width is the default passed through the same range', () => {
+describe('a fractional maximum - a non-finite width is the default passed through the same range', () => {
   it.each([[NaN], [Infinity], [-Infinity]])('%j in a wide context gives the default 380', (px) => {
-    expect(clampStoredWidth(DRAWER, px, 1000)).toBe(380);
+    expect(clampStoredWidth(HALF, px, 1000)).toBe(380);
   });
 
   it.each([[NaN], [Infinity], [-Infinity]])(
     '%j in a context narrower than twice the default gives half the context',
     (px) => {
-      expect(clampStoredWidth(DRAWER, px, 700)).toBe(350);
+      expect(clampStoredWidth(HALF, px, 700)).toBe(350);
     }
   );
 
   it.each([[NaN], [Infinity], [-Infinity]])(
     '%j in a context narrower than twice the minimum still gives half the context',
     (px) => {
-      expect(clampStoredWidth(DRAWER, px, 400)).toBe(200);
+      expect(clampStoredWidth(HALF, px, 400)).toBe(200);
     }
   );
 });
 
-describe('drawer width - the range a separator reports', () => {
+describe('a fractional maximum - the range a separator reports', () => {
   it.each([
     [1000, { min: 300, max: 500 }],
     [1401, { min: 300, max: 700 }],
     // the maximum wins, so the reported minimum never exceeds the maximum
     [400, { min: 200, max: 200 }],
   ])('in a context of %j the range is %j', (contextWidth, expected) => {
+    expect(storedWidthRange(HALF, contextWidth)).toEqual(expected);
+  });
+});
+
+describe('drawer width - leaves the window beside it 420px, and is never below 300', () => {
+  it.each([
+    // [px, contextWidth, expected]: 723 is the row of an application 800px wide
+    [380, 723, 303],
+    [300, 723, 300],
+    [0, 723, 300],
+    [380, 799.9, 379],
+    [380, 800, 380],
+    [10000, 1200, 780],
+    // with no room for both the drawer keeps its minimum
+    [380, 600, 300],
+    [NaN, 1000, 380],
+  ])('clamps %j in a context of %j to %j', (px, contextWidth, expected) => {
+    expect(clampStoredWidth(DRAWER, px, contextWidth)).toBe(expected);
+  });
+
+  it.each([
+    [1000, { min: 300, max: 580 }],
+    [500, { min: 300, max: 300 }],
+    [undefined, { min: 300, max: Infinity }],
+  ])('in a context of %j a separator reports %j', (contextWidth, expected) => {
     expect(storedWidthRange(DRAWER, contextWidth)).toEqual(expected);
   });
+
+  it.each([
+    ['wider, for which there is no room', 500, 303, 319, 500],
+    ['back to where it was', 500, 303, 303, 500],
+    ['narrower, from where the edge is', 500, 303, 301, 301],
+    ['wider, with room', 303, 303, 303.5, 303],
+  ])(
+    'a drawer drawn narrower keeps its width when moved %s',
+    (_, kept, shown, wanted, expected) => {
+      expect(keptWidth(DRAWER, kept, shown, wanted, 723)).toBe(expected);
+    }
+  );
 });
 
 describe('drawer width - a stored value is raised to the minimum, with no context upper bound', () => {
@@ -313,9 +360,9 @@ describe('stepping by 16px from the keyboard goes through the same range', () =>
     [200, 'narrower', 400, 200],
     [200, 'wider', 400, 200],
   ] as const)(
-    'the drawer at %j stepped %s in a context of %j is %j',
+    'a column of at most half at %j stepped %s in a context of %j is %j',
     (px, direction, contextWidth, expected) => {
-      expect(stepStoredWidth(DRAWER, px, direction, contextWidth)).toBe(expected);
+      expect(stepStoredWidth(HALF, px, direction, contextWidth)).toBe(expected);
     }
   );
 });

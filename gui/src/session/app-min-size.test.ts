@@ -8,6 +8,7 @@ import {
   SIDEBAR_STRIP_WIDTH,
   SIDEBAR_WIDTH,
 } from '../layout/sidebar-width';
+import type { StoredWidthSpec } from '../layout/stored-width';
 import { appMinSize, workRowMinWidth } from './app-min-size';
 
 const DIVIDER = 5;
@@ -35,7 +36,7 @@ describe('appMinSize', () => {
 
 describe('workRowMinWidth', () => {
   it('leaves room for a window at its minimum beside the drawer at its widest', () => {
-    const widthWith = (min: number, max: number | { fraction: number }): number =>
+    const widthWith = (min: number, max: StoredWidthSpec['max']): number =>
       workRowMinWidth({ key: 'k', min, defaultWidth: min, max });
 
     expect(workRowMinWidth(null)).toBe(320);
@@ -45,7 +46,9 @@ describe('workRowMinWidth', () => {
     expect(widthWith(300, { fraction: 0.4 })).toBe(620);
     // A numeric maximum is added to the window as it is: 500 + 320.
     expect(widthWith(300, 500)).toBe(820);
-    expect(workRowMinWidth(CHAT_DRAWER_WIDTH)).toBe(640);
+    // What the drawer leaves is the window's, whatever its own minimum: 300 + 420.
+    expect(widthWith(300, { leaves: 420 })).toBe(720);
+    expect(workRowMinWidth(CHAT_DRAWER_WIDTH)).toBe(720);
   });
 });
 

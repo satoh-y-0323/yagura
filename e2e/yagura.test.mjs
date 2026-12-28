@@ -1,7 +1,13 @@
 // Drives the built yagura through its screen. Each test has an application and data of its own.
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
@@ -3833,3 +3839,533 @@ test("everything on the Board can be done with the keyboard alone, and nothing m
     },
   );
 });
+
+const CHAT = part("complementary", "Chat");
+const MESSAGES = part("feed", "Messages", CHAT);
+const COMPOSER = part("textbox", /^Message to /, CHAT);
+
+/** The messages Chat has, in order: how each is called, its ground, and what its text became. */
+async function messagesOf(page) {
+  return page.run(
+    `return [...arguments[0].querySelectorAll("article")].map((message) => {
+       const all = (selector) => [...message.querySelectorAll(selector)];
+       return {
+         label: message.getAttribute("aria-label"),
+         ground: getComputedStyle(message).backgroundColor,
+         text: message.innerText,
+         items: all("li").map(({ innerText }) => innerText.trim().replaceAll(/\\s+/g, " ")),
+         code: all("pre").map(({ innerText }) => innerText),
+         inline: all("code").map(({ innerText }) => innerText),
+         live: all("a, img, b, script, iframe, [style]").length,
+       };
+     });`,
+    await page.find(MESSAGES),
+  );
+}
+
+/** Opens Chat and goes to the room of the folder `app.project`, which is there once a window posted. */
+async function openChat({ page }) {
+  await page.click(button("Chat", SIDEBAR));
+  const switcher = part("heading", undefined, CHAT);
+  const room = part("menuitemradio", /^project/);
+  await page.click(button(undefined, switcher));
+  await page.click(room);
+  await page.find(part("textbox", "Message to project", CHAT));
+}
+
+/** Waits until Chat has a message with `text` in it, and returns that. */
+const messageWith = (page, text) =>
+  waitFor(`“${text}” in Chat`, async () =>
+    (await messagesOf(page)).find((message) => message.text.includes(text)),
+  );
+
+/** Scrolls the messages to `top` pixels from the first of them, as the user can. */
+const scrollMessages = async (page, top) =>
+  page.run(
+    `const [list, top] = arguments;
+     list.scrollTop = top;
+     return new Promise((resolve) =>
+       requestAnimationFrame(() => requestAnimationFrame(() => resolve(list.scrollTop))));`,
+    await page.find(MESSAGES),
+    top,
+  );
+
+test("Chat names who writes once, shows lists and code, and lights only what is asked of the user", () =>
+  withApp("chat-reading", async (app) => {
+    const { page } = app;
+    await app.connected();
+    const builder = await openPlanner(app, "builder");
+    const reviewer = await openPlanner(app, "reviewer");
+    const post = ({ use }, body) => use("send_chat", { body });
+    await post(builder, "The preview is ready.");
+    await openChat(app);
+
+    const hostile =
+      '<img src=x onerror="document.title=1"> <b>bold</b> [a link](https://example.invalid/) ![a picture](https://example.invalid/p.png)';
+    const wide = `const wide = "${"x".repeat(200)}";`;
+    await post(
+      builder,
+      [
+        "What is left:",
+        "- check `main.ts`",
+        "- write the notes",
+        "1. build",
+        "2. publish",
+        "```ts",
+        "if (ready) {",
+        `  ${wide}`,
+        "}",
+        "```",
+      ].join("\n"),
+    );
+    await post(builder, hostile);
+    await post(reviewer, "The user would like the notes, I think.");
+    await post(builder, "@user Which port should the preview use?");
+    await post(builder, "Back to the notes.");
+    await messageWith(page, "Back to the notes.");
+
+    // Its name is on the first of what one window writes on, and what each is called has it always.
+    const names = async () =>
+      (await page.drawnInEach(await page.find(MESSAGES), "article")).map(
+        ({ drawn }) =>
+          wordsOf(drawn).filter((word) =>
+            /^(builder|reviewer|You)$/.test(word),
+          ),
+      );
+    assert.deepEqual(await names(), [
+      ["builder"],
+      [],
+      [],
+      ["reviewer"],
+      ["builder"],
+      ["builder"],
+    ]);
+    const labels = (await messagesOf(page)).map(({ label }) => label);
+    for (const [index, name] of [
+      /^builder/,
+      /^builder/,
+      /^builder/,
+      /^reviewer/,
+      /^builder.*asks you/,
+      /^builder/,
+    ].entries())
+      assert.match(labels[index], name);
+
+    const formatted = await messageWith(page, "What is left:");
+    assert.deepEqual(formatted.items, [
+      "check main.ts",
+      "write the notes",
+      "1. build",
+      "2. publish",
+    ]);
+    assert.deepEqual(formatted.inline, ["main.ts"]);
+    assert.deepEqual(formatted.code, [`if (ready) {\n  ${wide}\n}`]);
+    assert.equal(await page.sticksOut(), 0);
+
+    // What looks like HTML, a link or an image is only text.
+    const literal = await messageWith(page, "bold");
+    assert.ok(literal.text.includes(hostile), literal.text);
+    for (const { live } of await messagesOf(page)) assert.equal(live, 0);
+
+    // One message is lit, and says so; the others have the ground of the rest.
+    const question = "Which port should the preview use?";
+    const lit = async () => {
+      const found = await messagesOf(page);
+      const rest = found[0].ground;
+      return found.filter(
+        ({ ground, label }) => ground !== rest && !/^You/.test(label),
+      );
+    };
+    const wholeIsReadable = async (theme) => {
+      const list = await page.find(MESSAGES);
+      const { height, seen } = await page.run(
+        "return { height: arguments[0].scrollHeight, seen: arguments[0].clientHeight };",
+        list,
+      );
+      for (let top = 0; top < height; top += seen) {
+        await scrollMessages(page, top);
+        await areReadable(page, CHAT, theme);
+      }
+      await scrollMessages(page, height);
+    };
+    for (const theme of ["Light", "Dark"]) {
+      await app.chooseTheme(theme);
+      await messageWith(page, question);
+      const [only, ...others] = await lit();
+      assert.ok(only.text.includes(question), only.text);
+      assert.match(only.text, /asks you/);
+      assert.deepEqual(others, [], `more is lit in the ${theme} theme`);
+      await wholeIsReadable(theme);
+      await app.capture(`asked-${theme.toLowerCase()}`);
+    }
+
+    // The answer puts the light out, and the words still tell whom it was to.
+    await page.fill(COMPOSER, "Use 8080.");
+    await page.click(button("Send", CHAT));
+    const answer = await messageWith(page, "Use 8080.");
+    assert.match(answer.label, /^You/);
+    await waitFor("no light", async () => (await lit()).length === 0);
+    assert.match((await messageWith(page, question)).text, /asked you/);
+    for (const theme of ["Light", "Dark"]) {
+      await app.chooseTheme(theme);
+      await messageWith(page, question);
+      await wholeIsReadable(theme);
+      await app.capture(`answered-${theme.toLowerCase()}`);
+    }
+  }));
+
+test("Chat leaves room for the terminal, its composer grows with the text, and what is read stays in its place", () =>
+  withApp("chat-room-to-read", async (app) => {
+    const { page } = app;
+    await app.connected();
+    const { use } = await openPlanner(app, "builder");
+    const post = (body) => use("send_chat", { body });
+    await post("The preview is ready.");
+    await openChat(app);
+
+    /** The lines of text the composer has room for, and whether it has more than that. */
+    const composer = async () =>
+      page.run(
+        `const [field] = arguments;
+         const { lineHeight, paddingTop, paddingBottom } = getComputedStyle(field);
+         const room = field.clientHeight - parseFloat(paddingTop) - parseFloat(paddingBottom);
+         return {
+           // Some web views draw a line on whole pixels, a little lower than it is set.
+           lines: Math.round(room / parseFloat(lineHeight)),
+           scrolls: field.scrollHeight > field.clientHeight + 1,
+         };`,
+        await page.find(COMPOSER),
+      );
+    const write = async (count) => {
+      await page.run(
+        "arguments[0].focus(); arguments[0].select();",
+        await page.find(COMPOSER),
+      );
+      for (let line = 1; line <= count; line += 1) {
+        if (line > 1) await page.chord([KEYS.shift], KEYS.enter);
+        await page.type(`l${line}`);
+      }
+    };
+    assert.deepEqual(await composer(), { lines: 3, scrolls: false });
+    await write(6);
+    assert.deepEqual(await composer(), { lines: 6, scrolls: false });
+    await app.capture("six-lines");
+    await write(11);
+    assert.deepEqual(await composer(), { lines: 8, scrolls: true });
+    await app.capture("eleven-lines");
+    await page.type(KEYS.enter);
+    const sent = await messageWith(page, "l11");
+    assert.match(sent.text, /l1\nl2\n/);
+    await waitFor(
+      "the composer as it was",
+      async () => (await composer()).lines === 3,
+    );
+
+    // As wide as it is dragged where there is room, and narrower where the terminal needs it.
+    const terminal = async () =>
+      page.boxOf(
+        await page.run(
+          `return arguments[0].querySelector("canvas");`,
+          await page.find(frame("builder")),
+        ),
+      );
+    const leavesRoom = async (step) => {
+      await app.capture(step);
+      const [{ width: chat }, { width: columns }] = [
+        await page.box(CHAT),
+        await terminal(),
+      ];
+      assert.ok(chat >= 300, `${step}: Chat is ${chat} wide`);
+      assert.ok(columns >= 400, `${step}: the terminal is ${columns} wide`);
+      assert.equal(await page.sticksOut(), 0, step);
+      return chat;
+    };
+    const tall = Array.from({ length: 12 }, (_, index) => `Line ${index + 1}`);
+    await post(tall.join("\n"));
+    await messageWith(page, "Line 12");
+    await page.layOut(1200, 600);
+    const usual = await leavesRoom("usual");
+    const { left } = await page.box(CHAT);
+    await page.drag({ x: left + 1, y: 300 }, -120);
+    const wide = await waitFor("a wider Chat", async () => {
+      const { width } = await page.box(CHAT);
+      return width > usual && width;
+    });
+    await page.layOut(800, 568);
+    await waitFor(
+      "a narrower Chat",
+      async () => (await page.box(CHAT)).width < wide,
+    );
+    assert.ok((await leavesRoom("smallest")) < wide);
+    // Lines are told apart by where they are; one cut off by the edge is lower than a whole one.
+    const whole = new Map();
+    for (const { text, box } of await page.drawn(MESSAGES))
+      if (/^Line/.test(text) && box.bottom - box.top > 12)
+        whole.set(box.top, box);
+    assert.ok(whole.size >= 4, `only ${whole.size} lines can be read`);
+    await page.layOut(1200, 600);
+    await waitFor(
+      "the width that was chosen",
+      async () => (await page.box(CHAT)).width === wide,
+    );
+
+    // Scrolled back, what is read stays where it is; at the end, the newest is shown.
+    for (let index = 1; index <= 8; index += 1)
+      await post(`Step ${index}: ${"words ".repeat(index * 9)}`);
+    await messageWith(page, "Step 8");
+    const placeOf = async (text) => {
+      const list = await page.find(MESSAGES);
+      return page.boxOf(
+        await page.run(
+          `const [list, text] = arguments;
+           return [...list.querySelectorAll("article")].find(({ innerText }) => innerText.includes(text));`,
+          list,
+          text,
+        ),
+      );
+    };
+    const { top, bottom } = await page.box(MESSAGES);
+    assert.ok((await placeOf("Step 8")).bottom <= bottom + 1);
+    const { top: third } = await placeOf("Step 3");
+    const { top: first } = await placeOf("l11");
+    await scrollMessages(page, third - first);
+    const before = await placeOf("Step 3");
+    assert.ok(before.top >= top - 30 && before.top < bottom, "it is in view");
+    await post("One more");
+    await post("And another");
+    await page.find(button(/^2 new/, CHAT));
+    const after = await placeOf("Step 3");
+    assert.ok(Math.abs(after.top - before.top) <= 1, "the message moved");
+    await app.capture("scrolled-back");
+    await page.click(button(/^2 new/, CHAT));
+    await waitFor("the newest message", async () => {
+      const newest = await placeOf("And another");
+      return newest.bottom <= bottom + 1;
+    });
+  }));
+
+test("everything in Chat can be done with the keyboard alone, and nothing moves when the system asks for less motion", () =>
+  withApp(
+    "chat-keyboard",
+    async (app) => {
+      const { page } = app;
+      await app.connected();
+      const { use } = await openPlanner(app, "builder");
+      const post = (body) => use("send_chat", { body });
+      const long = Array.from({ length: 40 }, (_, index) => `Row ${index + 1}`);
+      await post(long.join("\n"));
+      await post(`\`\`\`\nconst wide = "${"x".repeat(200)}";\n\`\`\``);
+      await post("Now the notes.");
+      await post("@user Shall I publish them?");
+      await page.run(
+        `globalThis.moving = 0;
+         const look = () => {
+           globalThis.moving = Math.max(globalThis.moving, document.getAnimations().length);
+           requestAnimationFrame(look);
+         };
+         look();`,
+      );
+      const press = (key, modifiers = []) => page.chord(modifiers, key);
+      const back = [KEYS.shift];
+      const tabTo = async (what, modifiers = []) => {
+        const passed = [];
+        for (let presses = 0; presses < 12; presses += 1) {
+          await press(KEYS.tab, modifiers);
+          passed.push(await focusedOn(page));
+          if (what.test(passed.at(-1))) return;
+        }
+        assert.fail(`${what} is not among ${passed.join(" | ")}`);
+      };
+      const isInComposer = () =>
+        waitFor("the focus in the composer", async () =>
+          page.run(
+            "return document.activeElement === arguments[0]",
+            await page.find(COMPOSER),
+          ),
+        );
+      const focused = (what) =>
+        page.run(`const at = document.activeElement; return ${what};`);
+
+      await page.run(
+        "arguments[0].focus()",
+        await page.find(button("Chat", SIDEBAR)),
+      );
+      await press(KEYS.enter);
+      await messageWith(page, "Shall I publish them?");
+      await isInComposer();
+
+      // One stop for all messages, and the arrow keys from there. The time of each is shown.
+      await tabTo(/^builder.*asks you/, back);
+      await press(KEYS.up);
+      await focusIsOn(page, /^builder/);
+      assert.match(await focused("at.innerText"), /Now the notes/);
+      const timeIsShown = async () => {
+        const [at] = await page.run("return [document.activeElement]");
+        const [{ drawn }] = await page.drawnInEach(
+          await page.run("return arguments[0].parentElement", at),
+          "article:focus",
+        );
+        return wordsOf(drawn).some((word) => /^\d+:\d+/.test(word));
+      };
+      assert.ok(await timeIsShown(), "no time on the message with the focus");
+      await app.capture("message");
+
+      // Into the code of the one before, which scrolls sideways.
+      await press(KEYS.up);
+      await press(KEYS.tab);
+      await focusIsOn(page, /^Code$/);
+      await waitFor("the code to scroll", async () => {
+        await page.hold(KEYS.right);
+        return (await focused("at.scrollLeft")) > 0;
+      });
+      await app.capture("code");
+
+      // All of a long message, and its start again.
+      await press(KEYS.tab, back);
+      await press(KEYS.up);
+      assert.doesNotMatch(await focused("at.innerText"), /Row 40/);
+      await press(KEYS.tab);
+      await focusIsOn(page, /^Show all$/);
+      await press(KEYS.enter);
+      await focusIsOn(page, /^Show less$/);
+      assert.match(await focused(`at.closest("article").innerText`), /Row 40/);
+      await press(KEYS.enter);
+      await focusIsOn(page, /^Show all$/);
+
+      // What is above the messages: the room, its menu, and the width.
+      await tabTo(/^Room actions/, back);
+      await press(KEYS.enter);
+      await page.find(part("menu"));
+      await press(KEYS.escape);
+      await page.waitGone(part("menu"));
+      await focusIsOn(page, /^Room actions/);
+      await tabTo(/^project$/, back);
+      await tabTo(/^Chat width$/, back);
+      const { width } = await page.box(CHAT);
+      await press(KEYS.right);
+      await waitFor(
+        "a narrower Chat",
+        async () => (await page.box(CHAT)).width < width,
+      );
+
+      // The answer, from the composer.
+      for (let presses = 0; presses < 12; presses += 1) {
+        if ((await focused("at.localName")) === "textarea") break;
+        await press(KEYS.tab);
+      }
+      await isInComposer();
+      await page.type("Yes.");
+      await press(KEYS.enter);
+      await messageWith(page, "Yes.");
+      await waitFor("the question answered", async () =>
+        /asked you/.test(
+          (await messageWith(page, "Shall I publish them?")).label,
+        ),
+      );
+      await page.type("To all");
+      await tabTo(/^Send$/);
+      await tabTo(/^More/);
+      await press(KEYS.enter);
+      await page.find(part("menu"));
+      await press(KEYS.escape);
+      await page.waitGone(part("menu"));
+      await press(KEYS.escape);
+      await page.waitGone(CHAT);
+      assert.equal(await page.run("return globalThis.moving"), 0);
+    },
+    { reducedMotion: true },
+  ));
+
+test("a room of twenty is one line in Chat that counts the rest, and opens to everyone", () =>
+  withApp(
+    "chat-crowd",
+    async (app) => {
+      const { page } = app;
+      await app.connected();
+      const { use } = await openPlanner(app, "host");
+      const names = Array.from({ length: 20 }, (_, index) => `member-${index}`);
+      for (const name of names)
+        await use("open_window", {
+          profile: "member",
+          name,
+          cwd: app.project,
+        });
+      await use("send_chat", { body: "@member-0 Welcome." });
+      await openChat(app);
+      const chat = await page.find(CHAT);
+      const summary = await waitFor("everyone in the room", async () => {
+        return page.run(
+          `const found = arguments[0].querySelector("summary");
+           return found?.textContent.includes("(20)") ? found : null;`,
+          chat,
+        );
+      });
+      for (const [width, height] of [
+        [1200, 600],
+        [800, 568],
+      ]) {
+        await page.layOut(width, height);
+        const step = `line-${width}`;
+        await app.capture(step);
+        const [{ drawn, box }] = await page.drawnInEach(chat, "summary");
+        assert.ok(box.bottom - box.top < 40, `${step}: more than one line`);
+        const told = wordsOf(drawn);
+        const named = names.filter((name) => told.includes(name));
+        assert.ok(named.length > 0, `${step}: nobody is named`);
+        assert.ok(
+          told.includes(`+${names.length - named.length}`),
+          `${step}: ${told.join(" ")}`,
+        );
+        assert.ok(drawn.every(isWhole), `${step}: something is cut off`);
+      }
+
+      // That a message is not delivered yet is told below it.
+      await page.layOut(1200, 600);
+      for (const theme of ["Light", "Dark"]) {
+        await app.chooseTheme(theme);
+        const { text } = await messageWith(page, "Welcome.");
+        assert.match(text, /member-0\s+Queued/);
+        await areReadable(page, CHAT, theme);
+        await app.capture(`queued-${theme.toLowerCase()}`);
+      }
+      await page.layOut(800, 568);
+
+      // Opened with the keyboard, it has everyone, and leaves room to write.
+      await page.run("arguments[0].focus()", summary);
+      await page.type(KEYS.enter);
+      await waitFor("the list of everyone", () =>
+        page.run("return arguments[0].parentElement.open", summary),
+      );
+      await page.type(KEYS.tab);
+      await focusIsOn(page, /^In this room$/);
+      const seen = new Set();
+      for (let presses = 0; presses < 60 && seen.size < 20; presses += 1) {
+        for (const text of wordsOf(await page.drawn(CHAT)))
+          if (names.includes(text)) seen.add(text);
+        await page.hold(KEYS.down);
+      }
+      assert.equal(seen.size, 20, [...seen].join(" "));
+      await app.capture("everyone");
+      assert.ok(
+        (await page.box(COMPOSER)).bottom <= (await page.box(CHAT)).bottom,
+        "no room to write",
+      );
+    },
+    {
+      beforeStart: (app) => {
+        app.offerWorker();
+        writeFileSync(
+          join(app.home, "profiles", "member.toml"),
+          [
+            "schema = 1",
+            'display_name = "Member"',
+            'detection = "claude-code"',
+            "[command]",
+            `default = ${JSON.stringify([process.execPath, "-e", "setInterval(() => {}, 1000)"])}`,
+            "[delivery]",
+            "",
+          ].join("\n"),
+        );
+      },
+    },
+  ));

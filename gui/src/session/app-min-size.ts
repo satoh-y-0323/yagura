@@ -22,9 +22,10 @@ const APP_MIN_WIDTH = 800;
 
 /**
  * The narrowest row the work area and an open `drawer` (`null` while none is
- * open) may share, so that the work area keeps a window at its minimum at
- * every width the drawer may take: the drawer at its widest, which for a
- * fraction of the row is that fraction of it.
+ * open) may share, so that the work area keeps its room at every width the
+ * drawer may take: a window at its minimum beside the drawer at its widest,
+ * which for a fraction of the row is that fraction of it, or what a drawer
+ * that leaves the work area so much leaves it.
  */
 export function workRowMinWidth(drawer: StoredWidthSpec | null): number {
   if (drawer === null) {
@@ -32,6 +33,9 @@ export function workRowMinWidth(drawer: StoredWidthSpec | null): number {
   }
   if (typeof drawer.max === 'number') {
     return MIN_WINDOW_SIZE.width + drawer.max;
+  }
+  if ('leaves' in drawer.max) {
+    return drawer.min + drawer.max.leaves;
   }
   return Math.max(
     MIN_WINDOW_SIZE.width + drawer.min,

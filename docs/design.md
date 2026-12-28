@@ -19,6 +19,7 @@ The screen is otherwise calm, so that a lit lamp is the first thing you see.
 | The band and the card that ask for permission | `gui/src/components/ApprovalDialog.svelte`; where the card is drawn: `gui/src/session/approval-card-place.ts` |
 | The map of every window, and one window on it | `gui/src/shell/MapPage.svelte`, `gui/src/components/MapTile.svelte` |
 | The Board, one task on it, and its details | `BoardPage.svelte`, `PlanBoard.svelte`, `TaskCard.svelte`, `TaskDetail.svelte` in `gui/src/components/`; the column of a task: `gui/src/plans/task-stages.ts` |
+| The Chat, who takes part, and its messages | `ChatDrawer.svelte`, `ChatParticipants.svelte`, `ChatMessageList.svelte` in `gui/src/components/`; what is formatted in a message: `gui/src/chat/message-format.ts`; what makes a group: `gui/src/chat/message-groups.ts` |
 | The icon and the look of each window status | `gui/src/status-presentation.ts` |
 
 A component names a token and never writes a color, a text size, a radius or a duration of its own.
@@ -56,8 +57,8 @@ From six waiting windows on, the three that have waited longest are cards and ea
 Only a permission that yagura itself asks for can be answered on a card; what an agent's CLI asks is
 answered in its window.
 
-The list of windows on the left, the header of a window, the map and the Board tell these levels apart; the other
-screens do when their arrangement is rebuilt (see [Samples](#samples)).
+The list of windows on the left, the header of a window, the map and the Board tell these levels apart. A
+message in the Chat is on the weak lamp however long it waits.
 
 ### The Sidebar
 
@@ -78,7 +79,7 @@ In the list, from top to bottom, what you may have to do something about comes f
 4. The windows with nothing to do, in quiet text. Only their names are shown, several to a line.
 
 A row says its name first and drops everything else before it cuts the name. In an application narrower than
-900px the list becomes a strip that keeps the number of waiting windows, lit like the longest wait, the
+925px the list becomes a strip that keeps the number of waiting windows, lit like the longest wait, the
 button to the next one, and the buttons above and below the list as icons. The strip opens the whole list over
 the windows, which keep their size.
 
@@ -143,6 +144,29 @@ a plan waits for your review, names too long to stand beside the button to the o
 line, and those go below them.
 Where three columns have no room, they follow one another in one that scrolls. A card slides to its new place when its
 task moves on.
+
+### The Chat
+
+The Chat is for following with the eye what agents say to each other, and for seeing which of it is for you.
+
+- What one sender writes within five minutes of the message before is one group, with the name once, on top. A message to
+  somebody else (to everyone, or to you) begins a new one. The first time is always shown, the others when a message is
+  pointed at or has the focus.
+- No word says what kind of sender it is: you are **You** and a window is its name. Windows with the same name have their
+  id beside it.
+- Only bullets, numbered lists, inline code and fenced code are formatted. Everything else stands as it was written: a
+  link cannot be pressed and an image or HTML is text. Do not add a format that loads or runs something.
+- Code scrolls sideways by itself. A long message shows its start and a button for the rest.
+- Only a message that asks you and that you have not answered in the room is lit, on the weak lamp, and says **asks you**.
+  Your next message puts the light out, and the words stay as **asked you**. What a text says lights nothing: the daemon
+  tells whom a message is to. The marks beside a name and in the line of participants are never lit.
+- That a message was delivered is small text. One that waits or was not delivered has a frame and says why.
+- What yagura itself says is small and in the middle, whole however long it is.
+- The participants are one line that ends in the number of the others, and it opens to all of them.
+
+The place you read does not move when messages arrive or older ones leave. The field to write in has three lines, grows
+to eight and then scrolls. The terminal beside the Chat keeps at least 400px and the Chat 300px; where the width
+you chose does not fit, the Chat is drawn narrower and is back at that width when there is room.
 
 ### Where yagura Asks for Permission
 
@@ -230,8 +254,8 @@ white until it can be read. The outline of a control and the edge of the weak la
 ## Samples
 
 These pictures are the design yagura is moving toward, not screenshots of the app. The colors, sizes and
-controls in them are in place, and so are the list of windows on the left, the header of a window, the Board and the
-map, which has the strip beside it in place of the places on top; the arrangement of the other screens follows one
+controls in them are in place, and so are the list of windows on the left, the header of a window, the Board, the
+Chat and the map, which has the strip beside it in place of the places on top; the arrangement of the other screens follows one
 screen at a time.
 
 One window at work, two waiting:

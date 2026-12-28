@@ -1,0 +1,202 @@
+import { describe, expect, it } from 'vitest';
+
+import { formatChatBody } from '../display/untrusted-text';
+import {
+  chatBodyPreview,
+  formatChatBlocks,
+  LONG_BODY_ROWS,
+  PREVIEW_ROWS,
+  type ChatBlock,
+  type ChatRun,
+} from './message-format';
+
+const blocksOf = (body: string): readonly ChatBlock[] => formatChatBlocks(formatChatBody(body));
+
+/** Runs as one string: `<code>` and `{mention}` set off from the text. */
+const line = (runs: readonly ChatRun[]): string =>
+  runs
+    .map(({ kind, text }) =>
+      kind === 'code' ? `<${text}>` : kind === 'mention' ? `{${text}}` : text
+    )
+    .join('');
+
+/** Blocks as short lines: `p:` text, `-` or a number an entry, one `>` for each level, `code:`. */
+function sketch(body: string): string[] {
+  return blocksOf(body).flatMap((block) => {
+    switch (block.kind) {
+      case 'text':
+        return [`p:${line(block.runs)}`];
+      case 'list':
+        return block.items.map(
+          ({ marker, depth, runs }) => `${'>'.repeat(depth)}${marker ?? '-'} ${line(runs)}`
+        );
+      case 'code':
+        return [`code${block.info === null ? '' : `(${block.info})`}:${block.text}`];
+    }
+  });
+}
+
+describe('text', () => {
+  it.each([
+    ['one line'],
+    ['several\nlines\n\nand a gap'],
+    ['# no heading, **no bold**, _none_, ~~none~~, > none, | none |'],
+    ['[a link](https://example.com) https://example.com <https://example.com>'],
+    ['![a picture](https://example.com/a.png) <b onclick="x()">html</b> &amp;'],
+    ['+ an added line\n-5 degrees\n*no* item\n1.no item\n01. no item\n1234567890. none\n---'],
+    ['an `open code and a `` pair'],
+    ['`code over\nlines`'],
+  ])('leaves %j as it was written', (body) => {
+    expect(sketch(body)).toEqual([`p:${body}`]);
+  });
+
+  it('sets mentions apart, bare or quoted, including one at the end', () => {
+    expect(sketch('hi @builder, and @"qa lead" please @reviewer')).toEqual([
+      'p:hi {@builder,} and {@"qa lead"} please {@reviewer}',
+    ]);
+    expect(sketch('@ alone, @"open')).toEqual(['p:@ alone, {@"open}']);
+  });
+});
+
+describe('code in the text', () => {
+  it.each([
+    ['run `npm test` now', 'run <npm test> now'],
+    ['``a ` b``', '<a ` b>'],
+    ['`` `a` ``', '<`a`>'],
+    ['` a`', '< a>'],
+    ['`  `', '<  >'],
+    ['`one``two`', '<one``two>'],
+    ['ask @bob`x`', 'ask {@bob}<x>'],
+    ['`@bob <b>`', '<@bob <b>>'],
+  ])('reads %j as %j', (body, expected) => {
+    expect(sketch(body)).toEqual([`p:${expected}`]);
+  });
+});
+
+describe('lists', () => {
+  it('has entries with the text around them, numbers as written', () => {
+    expect(sketch('Two things:\n- one `x`\n* two\n\n3. three\n3) four\nDone.')).toEqual([
+      'p:Two things:',
+      '- one <x>',
+      '- two',
+      '3. three',
+      '3) four',
+      'p:Done.',
+    ]);
+  });
+
+  it('nests by the indentation, as deep as it can be told apart', () => {
+    expect(sketch('- a\n  - b\n   - b2\n    1. c\n      - d\n        - e\n- f')).toEqual([
+      '- a',
+      '>- b',
+      '>- b2',
+      '>>1. c',
+      '>>>- d',
+      '>>>- e',
+      '- f',
+    ]);
+  });
+
+  it('takes an indented line into the entry above it, and nothing else', () => {
+    expect(sketch('- a\n  goes on\n\n  and on\nnot this')).toEqual([
+      '- a\ngoes on\nand on',
+      'p:not this',
+    ]);
+  });
+
+  it('is read the same with the line breaks of Windows', () => {
+    expect(sketch('a\r\n- b\r\n```\r\nc\r\n```')).toEqual(['p:a', '- b', 'code:c']);
+  });
+});
+
+describe('fenced code', () => {
+  it('keeps the code as it is and shows what was written after the fence', () => {
+    expect(sketch('See\n```ts title\n- no item\n\n  `no code` @nobody\n```\nthen')).toEqual([
+      'p:See',
+      'code(ts title):- no item\n\n  `no code` @nobody',
+      'p:then',
+    ]);
+  });
+
+  it('ends at a fence at least as long as the one that opened it', () => {
+    expect(sketch('````\n```\na\n```\n`````\nb')).toEqual(['code:```\na\n```', 'p:b']);
+  });
+
+  it('takes the indentation of its fence off its lines, and no more', () => {
+    expect(sketch('1. do\n   ```\n   a\n     b\n c\n   ```\n2. then')).toEqual([
+      '1. do',
+      'code:a\n  b\nc',
+      '2. then',
+    ]);
+  });
+
+  it('takes the rest of the message when it is never closed', () => {
+    expect(sketch('a\n```\nb\n- c')).toEqual(['p:a', 'code:b\n- c']);
+  });
+
+  it('is text when nothing comes after it, or when it is opened and closed on one line', () => {
+    expect(sketch('a\n```\n')).toEqual(['p:a\n```']);
+    expect(sketch('```a```')).toEqual(['p:<a>']);
+  });
+});
+
+describe('what the preparation wrote out', () => {
+  it('stays written out in every shape', () => {
+    expect(sketch('- a\u202Eb\n`c\u200Bd`\n```e\u2066\nf\u202E\n```')).toEqual([
+      '- a\\u{202E}b',
+      'p:<c\\u{200B}d>',
+      'code(e\\u{2066}):f\\u{202E}',
+    ]);
+  });
+
+  it('makes no marks: a hidden character before one keeps it text', () => {
+    expect(sketch('\u200B- a\n\u200B```\nb')).toEqual(['p:\\u{200B}- a\n\\u{200B}```\nb']);
+  });
+});
+
+describe('the start of a long message', () => {
+  const previewOf = (body: string): string | null => chatBodyPreview(formatChatBody(body));
+  const numbered = (count: number): string =>
+    Array.from({ length: count }, (_, at) => `row ${at + 1}`).join('\n');
+
+  it('is not needed up to the longest that is shown whole', () => {
+    expect(previewOf('short')).toBeNull();
+    expect(previewOf(numbered(LONG_BODY_ROWS))).toBeNull();
+    expect(previewOf('word '.repeat(LONG_BODY_ROWS * 8))).toBeNull();
+  });
+
+  it('is as many lines as fit', () => {
+    expect(previewOf(numbered(LONG_BODY_ROWS + 1))?.trimEnd()).toBe(numbered(PREVIEW_ROWS));
+  });
+
+  it('is cut between words in one long line, and anywhere in one without', () => {
+    const cut = previewOf('word '.repeat(400));
+    expect(cut).toMatch(/^(word )+word$/);
+    expect(cut?.length).toBeLessThanOrEqual(PREVIEW_ROWS * 40);
+    expect(previewOf('x'.repeat(2000))).toBe('x'.repeat(PREVIEW_ROWS * 40));
+    expect(previewOf(`a ${'x'.repeat(2000)}`)?.length).toBe(PREVIEW_ROWS * 40);
+  });
+
+  it('counts wide letters twice and cuts no written-out character in half', () => {
+    expect(previewOf('\u6f22'.repeat(LONG_BODY_ROWS * 20))).toBeNull();
+    expect(previewOf('\u6f22'.repeat(LONG_BODY_ROWS * 20 + 1))?.length).toBe(PREVIEW_ROWS * 20);
+    expect(previewOf('\u202E'.repeat(400))).toMatch(/^(\\u\{202E\})+$/);
+  });
+
+  it('leaves code that is cut in the preview code', () => {
+    const start = chatBodyPreview(formatChatBody(`\`\`\`\n${numbered(60)}\n\`\`\`\nend`));
+    expect(start === null ? [] : formatChatBlocks(start).map(({ kind }) => kind)).toEqual(['code']);
+  });
+});
+
+it('reads the longest bodies made to be slow in little time', () => {
+  const bodies = ['- \u200B\n', '`a``b```c', '```\n', '@', '` ', '  - a\n', ' ', '`'].map((part) =>
+    formatChatBody(part.repeat(Math.ceil(4096 / part.length)))
+  );
+  const started = performance.now();
+  for (const body of bodies) {
+    formatChatBlocks(body);
+    chatBodyPreview(body);
+  }
+  expect(performance.now() - started).toBeLessThan(2000);
+});

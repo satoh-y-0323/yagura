@@ -330,9 +330,10 @@
     white-space: nowrap;
   }
 
-  /* Room around the terminal's cells; the pane measures its own padding when it fits. */
+  /* Room around the terminal's cells; the pane measures its own padding when it fits. Less on the
+     right, where the part of a column that does not fit is left empty too. */
   .float-window :global(.terminal-pane) {
-    padding: var(--space-2) var(--space-3);
+    padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3);
   }
 
   .float-window__grip {

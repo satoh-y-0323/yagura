@@ -10,8 +10,6 @@
 import {
   formatPathForDisplay,
   sanitizeForDisplay,
-  sliceDisplayText,
-  type DisplayBlock,
   type DisplayLine,
 } from '../display/untrusted-text';
 import {
@@ -25,6 +23,8 @@ import {
   type ChatRoomInfo,
   type WindowStatus,
 } from '../ipc/session-boundary';
+import { chatBodyPreview, formatChatBlocks, type ChatBlock } from './message-format';
+import { placeMessages, sharedNames, type MessagePlace } from './message-groups';
 
 /** The most messages the panel holds for one room; older ones are dropped first. */
 export const CHAT_HELD_MAX = 5_000;
@@ -207,14 +207,6 @@ export function chatDisplayNames(state: ChatRoomState): (windowId: string) => Di
   return (windowId) => names.get(windowId) ?? sanitizeForDisplay(windowId);
 }
 
-/** One run of a message body: a mention, or the plain text around it. */
-export interface ChatBodyRun {
-  /** The run's text. */
-  readonly text: DisplayBlock;
-  /** Whether the run is a mention. */
-  readonly isMention: boolean;
-}
-
 /** One delivery of a message, with the name of the window it was addressed to. */
 export interface ChatDeliveryView {
   /** The delivery as the daemon reported it. */
@@ -224,78 +216,59 @@ export interface ChatDeliveryView {
 }
 
 /** Everything one message row draws, so the row reads nothing else. */
-export interface ChatRowView {
+export interface ChatRowView extends MessagePlace {
   /** The message the row draws. */
   readonly message: ChatMessage;
   /**
-   * The sending window's status, only on that sender's latest held message;
-   * `undefined` on older rows and for a sender that is not a known window.
+   * The sending window's status, only on the first row of that sender's latest
+   * group, where its name is; `undefined` on every other row and for a sender
+   * that is not a known window.
    */
   readonly status: WindowStatus | undefined;
-  /** The body split into mentions and the text around them. */
-  readonly runs: readonly ChatBodyRun[];
+  /** The sending window's id where its name alone does not tell it from another sender. */
+  readonly senderId: DisplayLine | null;
+  /** The body in the parts it is drawn in. */
+  readonly blocks: readonly ChatBlock[];
+  /** The parts of its start, for a body too long to be shown whole at first; else `null`. */
+  readonly preview: readonly ChatBlock[] | null;
   /** The message's deliveries, in order, each with its window's name. */
   readonly deliveries: readonly ChatDeliveryView[];
 }
 
-const MENTION_PATTERN = /@(?:"[^"]*"|[^\s]+)/g;
-
-/**
- * Splits a prepared body so its mentions can be drawn apart from the text.
- * No written-out character holds `@`, `"` or a space, so a mention never
- * starts or ends inside one.
- */
-function bodyRuns(body: DisplayBlock): ChatBodyRun[] {
-  const runs: ChatBodyRun[] = [];
-  let cursor = 0;
-  MENTION_PATTERN.lastIndex = 0;
-  let match: RegExpExecArray | null;
-  while ((match = MENTION_PATTERN.exec(body)) !== null) {
-    const end = match.index + match[0].length;
-    if (match.index > cursor) {
-      runs.push({ text: sliceDisplayText(body, cursor, match.index), isMention: false });
-    }
-    runs.push({ text: sliceDisplayText(body, match.index, end), isMention: true });
-    cursor = end;
-  }
-  if (cursor < body.length) {
-    runs.push({ text: sliceDisplayText(body, cursor), isMention: false });
-  }
-  return runs;
-}
-
 /**
  * Makes the row views of one message list. Each call returns a view per held
- * message (the sender's status is on its latest message only), and for a row
- * whose message, sender status and delivery names are
- * as they were, the same view object as the call before, so a keyed list
- * draws again only the rows that changed.
+ * message, and for a row that draws what it drew the same view object as the
+ * call before, so a keyed list draws again only the rows that changed.
  *
  * Only the views of the messages passed last are kept, and none across a
  * change of room.
+ *
+ * @param ownNames the names the drawer gives to senders that are no window; a
+ * window called like one of them is told apart by its id
  */
-export function createChatRowViews(): (
-  state: ChatRoomState,
-  statuses: ReadonlyMap<string, WindowStatus>
-) => readonly ChatRowView[] {
+export function createChatRowViews(
+  ownNames: readonly string[] = []
+): (state: ChatRoomState, statuses: ReadonlyMap<string, WindowStatus>) => readonly ChatRowView[] {
   let roomId: string | null = null;
   let bySeq = new Map<number, ChatRowView>();
   return (state, statuses) => {
     const previous = state.roomId === roomId ? bySeq : new Map<number, ChatRowView>();
     const nameOf = chatDisplayNames(state);
+    const isShared = sharedNames(state.messages, state.roster, ownNames);
     const next = new Map<number, ChatRowView>();
-    // The largest seq per sender is its latest row, whatever the order held.
-    const latestSeq = new Map<string, number>();
-    for (const message of state.messages) {
-      const sender = message.from_window_id;
-      if (sender !== null && message.seq > (latestSeq.get(sender) ?? Number.NEGATIVE_INFINITY)) {
-        latestSeq.set(sender, message.seq);
-      }
-    }
-    const views = state.messages.map((message) => {
-      const isLatest =
-        message.from_window_id !== null && latestSeq.get(message.from_window_id) === message.seq;
-      const view = rowView(message, isLatest, statuses, nameOf, previous.get(message.seq));
+    const views = placeMessages(state.messages).map(({ message, place, isLatestOfSender }) => {
+      const windowId = message.from_window_id;
+      // Only one row carries the sender's status, so one change renews one row.
+      const status = isLatestOfSender && windowId !== null ? statuses.get(windowId) : undefined;
+      const senderId =
+        place.startsGroup && windowId !== null && isShared(message.displayFromName)
+          ? sanitizeForDisplay(windowId)
+          : null;
+      const view = rowView(
+        { message, ...place, status, senderId },
+        nameOf,
+        previous.get(message.seq)
+      );
       next.set(message.seq, view);
       return view;
     });
@@ -368,17 +341,13 @@ function rowChunk(
   return { key, views };
 }
 
-/** The view of `message`, `before` itself while nothing it draws has changed. */
+/** The view of `row`, `before` itself while nothing it draws has changed. */
 function rowView(
-  message: ChatMessage,
-  isLatest: boolean,
-  statuses: ReadonlyMap<string, WindowStatus>,
+  row: Omit<ChatRowView, 'blocks' | 'preview' | 'deliveries'>,
   nameOf: (windowId: string) => DisplayLine,
   before: ChatRowView | undefined
 ): ChatRowView {
-  // Only the sender's latest row carries its status, so one change renews one row.
-  const status =
-    isLatest && message.from_window_id !== null ? statuses.get(message.from_window_id) : undefined;
+  const { message } = row;
   const deliveries = message.deliveries.map((delivery) => ({
     delivery,
     target: nameOf(delivery.window_id),
@@ -386,17 +355,27 @@ function rowView(
   if (
     before !== undefined &&
     before.message === message &&
-    before.status === status &&
+    before.status === row.status &&
+    before.senderId === row.senderId &&
+    before.startsGroup === row.startsGroup &&
+    before.endsGroup === row.endsGroup &&
+    before.toUser === row.toUser &&
     before.deliveries.every((entry, index) => entry.target === deliveries[index]?.target)
   ) {
     return before;
   }
-  // The body is a string, so an equal body splits into equal runs.
-  const runs =
-    before !== undefined && before.message.body === message.body
-      ? before.runs
-      : bodyRuns(message.body);
-  return { message, status, runs, deliveries };
+  // The body is a string, so an equal body is cut into equal parts.
+  if (before !== undefined && before.message.body === message.body) {
+    const { blocks, preview } = before;
+    return { ...row, blocks, preview, deliveries };
+  }
+  const start = chatBodyPreview(message.body);
+  return {
+    ...row,
+    blocks: formatChatBlocks(message.body),
+    preview: start === null ? null : formatChatBlocks(start),
+    deliveries,
+  };
 }
 
 /**

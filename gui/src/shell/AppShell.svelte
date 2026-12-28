@@ -492,7 +492,6 @@
     noteAttentionArrival,
     observeNeedsYouArrivals,
     settleAttentionSend,
-    windowsNeedingYou,
   } from '../status-tone';
   import { createWindowSessionStore } from '../stores/session-store';
   import {
@@ -2941,9 +2940,6 @@
   $: sidebarSections = shownSections(sectionsNow, { onlyNeedsYou, hidden: hiddenWindows });
   $: chatWindowStatuses = new Map<string, WindowStatus>(
     $registry.windows.map((entry) => [entry.windowId, entry.detected.status])
-  );
-  $: chatWindowsNeedingYou = new Set<string>(
-    windowsNeedingYou($registry.windows).map((entry) => entry.windowId)
   );
   $: chatRoomHasWindows = sidebarGroupsNow.some(
     (group) => group.roomId === currentRoomId && group.entries.length > 0
@@ -5494,7 +5490,6 @@
           onSend={(body: string) => postChat(body, false)}
           onBroadcast={broadcastChat}
           windowStatuses={chatWindowStatuses}
-          windowsNeedingYou={chatWindowsNeedingYou}
           roomHasWindows={chatRoomHasWindows}
           onShowWindows={showRoomWindows}
         />
@@ -5602,7 +5597,7 @@
     gap: 0;
   }
 
-  /* The work area and the Chat drawer side by side; the drawer's widest is half of this row. */
+  /* The work area and the Chat drawer side by side; the drawer leaves the work area its room. */
   .work-row {
     display: flex;
     flex: 1 1 auto;

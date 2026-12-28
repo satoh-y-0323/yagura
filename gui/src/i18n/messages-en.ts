@@ -850,6 +850,9 @@ export const messagesEn = {
     closePanel: 'Close chat',
     rosterLabel: 'In this room',
     participantsSummary: (count: number): string => `Participants (${count})`,
+    /** How many participants the line has no room for; pressing it lists them all. */
+    moreParticipants: (count: number): string => `+${count}`,
+    messagesLabel: 'Messages',
     emptyMessages: 'No messages in this room yet.',
     inputPlaceholder: 'Write to the room. Type @ to pick a participant.',
     /** The composer's name; the placeholder is not a name. */
@@ -870,10 +873,19 @@ export const messagesEn = {
     showWindows: 'Show windows',
     noWindowsInRoom: 'No windows in this room',
 
-    fromKindUser: 'You',
-    fromKindWindow: 'Window',
-    fromKindSystem: 'System',
-    fromKindExternal: 'External',
+    // The senders that are no window. A window called like one of them is shown with its ID.
+    senderYou: 'You',
+    senderExternal: 'External',
+    senderYagura: 'yagura',
+    // After the name of the sender of a message to the user: before and after the user wrote back.
+    asksYou: 'asks you',
+    askedYou: 'asked you',
+    /** What a reading tool calls a message: who wrote it, whether to the user, and when. */
+    messageLabel: (sender: UiText | DisplayLine, toUser: UiText | null, postedAt: UiText): string =>
+      `${toUser === null ? sender : `${sender} ${toUser}`}, ${postedAt}`,
+    showWholeMessage: 'Show all',
+    showStartOfMessage: 'Show less',
+    codeLabel: 'Code',
 
     haltedRepetition:
       'The room stopped: repeated exchange. The same message came back too many times. Write something to start it again.',
@@ -890,6 +902,8 @@ export const messagesEn = {
     /** The post waits in the window's inbox until its CLI takes it, which can be at its next turn. */
     deliveryPending: 'Queued',
     deliveryTaken: 'Delivered',
+    deliveredTo: (windows: readonly DisplayLine[]): string =>
+      `Delivered to ${englishList(windows)}`,
     deliveryUndeliveredUnknown: 'Not sent (status unknown)',
     /** The reason-aware variant, shown when the daemon reported why the addressed window's status is unknown. */
     deliveryUndeliveredUnknownReason: (word: UiText): string =>

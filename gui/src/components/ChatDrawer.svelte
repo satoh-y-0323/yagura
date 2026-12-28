@@ -3,7 +3,8 @@
    * The chat room as a drawer on the right of the work area: it narrows the
    * work area instead of covering windows. The header switches rooms; below
    * are who takes part, what has been said (following the newest message while
-   * the list is at its bottom), and the composer with its `@` completion.
+   * the list is at its bottom, and else staying where the user reads), and the
+   * composer with its `@` completion.
    *
    * It owns no IPC: the room state is handed in, and posting goes back out
    * through the callbacks the shell supplies. Only the drawer's width is kept
@@ -12,12 +13,22 @@
   import { afterUpdate, tick } from 'svelte';
 
   import ChatMessageList from './ChatMessageList.svelte';
+  import ChatParticipants from './ChatParticipants.svelte';
   import Icon from './Icon.svelte';
   import IconButton from './IconButton.svelte';
   import PopupMenu from './PopupMenu.svelte';
-  import StatusBadge from './StatusBadge.svelte';
   import type { Rect } from './menu-position';
   import { keepFocus, provideFocusRoot } from './focus-keeper';
+  import {
+    goToRow,
+    heldPlaceIn,
+    isRowKey,
+    restorePlace,
+    rowAround,
+    seqOf,
+    watchSize,
+    type HeldPlace,
+  } from './held-place';
   import { closeOnEscape } from './panel-focus';
   import { pointerDrag, type PointerDragOptions } from './pointer-drag';
   import { tooltip } from './tooltip';
@@ -56,6 +67,7 @@
   import {
     clampStoredWidth,
     createStoredWidth,
+    keptWidth,
     stepStoredWidth,
     storedWidthRange,
   } from '../layout/stored-width';
@@ -89,8 +101,6 @@
   export let onDeleteRoom: (room: NamedChatRoom) => void;
   /** Each window's status, for the mark beside a window's name. */
   export let windowStatuses: ReadonlyMap<string, WindowStatus>;
-  /** The windows that need the user, by id. */
-  export let windowsNeedingYou: ReadonlySet<string>;
   /** Whether the sidebar lists a window of the room shown. */
   export let roomHasWindows: boolean;
   /** Shows the room's windows in the sidebar. */
@@ -116,6 +126,7 @@
   let isPosting = false;
   let inputElement: HTMLTextAreaElement | undefined;
   let fittedDraft: string | null = null;
+  let fittedWidth = 0;
   let mention: MentionQuery | null = null;
   /** The mention last closed with Escape, kept closed until the text or the caret leaves it. */
   let dismissed: DismissedMention | null = null;
@@ -134,11 +145,20 @@
   let sendMenuButton: HTMLButtonElement | undefined;
 
   let listElement: HTMLElement | undefined;
+  let mentionMenu: HTMLElement | undefined;
   let follow: ChatFollow = followShown([]).follow;
   let unread = 0;
+  /** Where the user reads while the list is not at its bottom. */
+  let place: HeldPlace | null = null;
+  /** Where the list was last scrolled to from here; a scroll event there is no move of the user. */
+  let settledTop: number | null = null;
+  /** The seq of the message the focus is on or in, `null` while it is outside the list. */
+  let focusedSeq: number | null = null;
+  /** The seqs of the long messages shown whole. */
+  let expanded: ReadonlySet<number> = new Set();
   let shownRoomId: string | null = null;
   let shownMessages: readonly ChatMessage[] | null = null;
-  const rowViewsOf = createChatRowViews();
+  const rowViewsOf = createChatRowViews([chat.senderYou, chat.senderExternal, chat.senderYagura]);
   const rowChunksOf = createChatRowChunks();
 
   $: shownWidth = clampStoredWidth(CHAT_DRAWER_WIDTH, storedWidth, contextWidth ?? undefined);
@@ -166,6 +186,7 @@
   $: showWindowsBlock = roomHasWindows ? null : chat.noWindowsInRoom;
   $: trackMessages(room);
   $: rowChunks = rowChunksOf(rowViewsOf(room, windowStatuses));
+  $: tabStop = tabStopOf(room.messages, focusedSeq, follow, place);
 
   afterUpdate(() => {
     if (draft !== fittedDraft) {
@@ -191,13 +212,13 @@
   }
 
   // The handle is on the drawer's left edge, so moving left widens it.
-  const widthDrag: PointerDragOptions<number> = {
+  const widthDrag: PointerDragOptions<{ kept: number; shown: number }> = {
     start: () => {
       isResizing = true;
-      return shownWidth;
+      return { kept: storedWidth, shown: shownWidth };
     },
-    move: (startWidth, { dx }) => {
-      storedWidth = clampStoredWidth(CHAT_DRAWER_WIDTH, startWidth - dx, contextWidth ?? undefined);
+    move: ({ kept, shown }, { dx }) => {
+      storedWidth = widthToKeep(kept, shown, shown - dx);
     },
     end: () => {
       isResizing = false;
@@ -205,33 +226,28 @@
     },
   };
 
+  function widthToKeep(kept: number, shown: number, wanted: number): number {
+    return keptWidth(CHAT_DRAWER_WIDTH, kept, shown, wanted, contextWidth ?? undefined);
+  }
+
   function handleHandleKeydown(event: KeyboardEvent): void {
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') {
       return;
     }
     event.preventDefault();
-    storedWidth = stepStoredWidth(
+    const wanted = stepStoredWidth(
       CHAT_DRAWER_WIDTH,
       shownWidth,
       event.key === 'ArrowLeft' ? 'wider' : 'narrower',
       contextWidth ?? undefined
     );
+    storedWidth = widthToKeep(storedWidth, shownWidth, wanted);
     widthStorage.save(storedWidth);
   }
 
   function applyFollow(step: FollowStep): void {
     follow = step.follow;
     unread = step.unread;
-    if (step.scrollToLatest) {
-      void showLatestOnceDrawn();
-    }
-  }
-
-  // The rows can be drawn in a later batch of the flush than this component's
-  // `afterUpdate`; `tick` resolves once every pending change is in the DOM.
-  async function showLatestOnceDrawn(): Promise<void> {
-    await tick();
-    showLatest();
   }
 
   /** A room switched to shows its latest message; messages arriving in the room shown are followed. */
@@ -239,24 +255,135 @@
     if (next.roomId !== shownRoomId) {
       shownRoomId = next.roomId;
       shownMessages = next.messages;
+      expanded = new Set();
+      place = null;
       applyFollow(followShown(next.messages));
+      void settleOnceDrawn();
       return;
     }
     if (next.messages !== shownMessages) {
+      // The rows are still the ones before: a move of the user not heard of yet counts.
+      noteScroll();
       shownMessages = next.messages;
       applyFollow(followArrived(follow, next.messages));
+      void settleOnceDrawn();
     }
   }
 
-  function handleListScroll(): void {
-    if (listElement !== undefined) {
-      applyFollow(followScrolled(follow, isAtBottom(listElement), room.messages));
+  // The rows can be drawn in a later batch of the flush than this component's
+  // `afterUpdate`; `tick` resolves once every pending change is in the DOM.
+  async function settleOnceDrawn(): Promise<void> {
+    await tick();
+    settle();
+  }
+
+  /**
+   * Puts the list back where it was after its rows or its size changed: at its
+   * bottom, or at the row the user reads.
+   */
+  function settle(): void {
+    if (listElement === undefined) {
+      return;
     }
+    if (follow.atBottom) {
+      listElement.scrollTop = listElement.scrollHeight;
+    } else if (place !== null) {
+      restorePlace(listElement, place);
+    }
+    settledTop = listElement.scrollTop;
+  }
+
+  /** Takes note of where the user scrolled to, if they did. */
+  function noteScroll(): void {
+    if (listElement === undefined || listElement.scrollTop === settledTop) {
+      return;
+    }
+    noteWhereListIs(listElement);
+  }
+
+  function noteWhereListIs(list: HTMLElement): void {
+    settledTop = null;
+    place = heldPlaceIn(list);
+    applyFollow(followScrolled(follow, isAtBottom(list), shownMessages ?? []));
   }
 
   // Scrolling only: focus stays where it is.
   function showLatest(): void {
-    listElement?.lastElementChild?.scrollIntoView({ block: 'end', inline: 'nearest' });
+    applyFollow(followScrolled(follow, true, room.messages));
+    settle();
+  }
+
+  /** Where Tab enters the list: where the focus was, else the newest message, or the one read. */
+  function tabStopOf(
+    messages: readonly ChatMessage[],
+    focused: number | null,
+    { atBottom }: ChatFollow,
+    read: HeldPlace | null
+  ): number | null {
+    const wanted = focused ?? (atBottom ? null : (read?.seq ?? null));
+    if (wanted !== null && messages.some((message) => message.seq === wanted)) {
+      return wanted;
+    }
+    return messages[messages.length - 1]?.seq ?? null;
+  }
+
+  function handleListFocusIn(event: FocusEvent): void {
+    const row = rowAround(event.target);
+    focusedSeq = row === null ? null : seqOf(row);
+  }
+
+  function handleListFocusOut(event: FocusEvent): void {
+    if (rowAround(event.relatedTarget) === null) {
+      focusedSeq = null;
+    }
+  }
+
+  function handleListKeydown(event: KeyboardEvent): void {
+    const row = rowAround(event.target);
+    const isPlain = !event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey;
+    // Inside a message the keys are those of what has the focus: code scrolls with them.
+    if (
+      row === null ||
+      row !== event.target ||
+      listElement === undefined ||
+      !isPlain ||
+      !isRowKey(event.key)
+    ) {
+      return;
+    }
+    event.preventDefault();
+    goToRow(listElement, row, event.key);
+  }
+
+  /** Shows a long message whole, or only its start with its button where it was. */
+  async function toggleMessage(seq: number, button: HTMLElement): Promise<void> {
+    const isWhole = expanded.has(seq);
+    const before = button.getBoundingClientRect().top;
+    const next = new Set(expanded);
+    if (isWhole) {
+      next.delete(seq);
+    } else {
+      next.add(seq);
+    }
+    expanded = next;
+    await tick();
+    if (listElement === undefined) {
+      return;
+    }
+    if (isWhole) {
+      listElement.scrollTop += button.getBoundingClientRect().top - before;
+    }
+    noteWhereListIs(listElement);
+  }
+
+  /** What follows from another size of the list, or of what is in it. */
+  function handleListResize(): void {
+    settle();
+    const width = inputElement?.offsetWidth ?? 0;
+    if (width !== fittedWidth) {
+      fittedWidth = width;
+      fitInputHeight();
+    }
   }
 
   /** Grows the composer with its text, up to the height its style allows. */
@@ -356,6 +483,13 @@
     );
     mention = found;
     candidates = nextCandidates;
+    void showActiveCandidate();
+  }
+
+  /** The list of names scrolls when it is long; the one Enter would take stays in view. */
+  async function showActiveCandidate(): Promise<void> {
+    await tick();
+    mentionMenu?.querySelector('[data-selected="true"]')?.scrollIntoView({ block: 'nearest' });
   }
 
   /** A roster that changed under an open mention changes what it offers. */
@@ -417,6 +551,7 @@
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         const step = event.key === 'ArrowDown' ? 1 : candidates.length - 1;
         activeCandidate = (activeCandidate + step) % candidates.length;
+        void showActiveCandidate();
         event.preventDefault();
         return;
       }
@@ -588,46 +723,44 @@
     {/if}
   </PopupMenu>
 
-  {#if halt !== null}
-    <p class="chat-notice" role="status">
-      <span class="chat-notice__text">{describeHaltReason(halt.reason)}</span>
-    </p>
-  {/if}
-
-  {#if room.roster.length > 0}
-    <details class="participants">
-      <summary class="participants__summary">
-        <span>{chat.participantsSummary(room.roster.length)}</span>
-        {#each room.roster as participant (participant.window_id)}
-          {@const status = windowStatuses.get(participant.window_id)}
-          <span class="participant-chip">
-            {#if status !== undefined}<StatusBadge
-                {status}
-                variant="icon"
-                needsYou={windowsNeedingYou.has(participant.window_id)}
-              />{/if}
-            <span class="participant-chip__name">{participant.displayName}</span>
-          </span>
-        {/each}
-      </summary>
-      <ul class="participants__list">
-        {#each room.roster as participant (participant.window_id)}
-          <li>
-            <span class="participants__name">{participant.displayName}</span>
-            <span class="participants__id">{participant.displayWindowId}</span>
-          </li>
-        {/each}
-      </ul>
-    </details>
+  {#if halt !== null || room.roster.length > 0}
+    <div class="chat-drawer__above">
+      {#if halt !== null}
+        <p class="chat-notice" role="status">
+          <span class="chat-notice__text">{describeHaltReason(halt.reason)}</span>
+        </p>
+      {/if}
+      {#if room.roster.length > 0}
+        <ChatParticipants roster={room.roster} {windowStatuses} />
+      {/if}
+    </div>
   {/if}
 
   <div class="chat-drawer__list-frame">
-    <div class="chat-drawer__list" bind:this={listElement} on:scroll={handleListScroll}>
-      {#if room.messages.length === 0}
-        <p class="chat-drawer__empty">{chat.emptyMessages}</p>
-      {/if}
-
-      <ChatMessageList chunks={rowChunks} {windowsNeedingYou} />
+    <!-- The arrow keys go from message to message; each message takes the focus. -->
+    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+    <div
+      class="chat-drawer__list"
+      role="feed"
+      aria-label={chat.messagesLabel}
+      bind:this={listElement}
+      use:watchSize={handleListResize}
+      on:scroll={noteScroll}
+      on:focusin={handleListFocusIn}
+      on:focusout={handleListFocusOut}
+      on:keydown={handleListKeydown}
+    >
+      <div use:watchSize={handleListResize}>
+        {#if room.messages.length === 0}
+          <p class="chat-drawer__empty">{chat.emptyMessages}</p>
+        {/if}
+        <ChatMessageList
+          chunks={rowChunks}
+          {tabStop}
+          {expanded}
+          onToggle={(seq: number, button: HTMLElement) => void toggleMessage(seq, button)}
+        />
+      </div>
     </div>
 
     {#if unread > 0}
@@ -660,7 +793,7 @@
   <div class="composer">
     <div class="composer__mention-anchor">
       {#if isMentionOpen}
-        <div class="mention-menu" aria-label={chat.rosterLabel}>
+        <div class="mention-menu" bind:this={mentionMenu} aria-label={chat.rosterLabel}>
           <ul class="mention-menu__list">
             {#each candidates as candidate, index (candidate.windowId ?? candidate.name)}
               <li>
@@ -685,7 +818,7 @@
       class="chat-input"
       data-focus-home
       {...{ [ENTER_ACTS_ATTRIBUTE]: '' }}
-      rows="1"
+      rows="3"
       bind:this={inputElement}
       bind:value={draft}
       placeholder={chat.inputPlaceholder}
@@ -813,32 +946,6 @@
     gap: var(--space-1);
   }
 
-  /* Half of a small window is less than the drawer's minimum: Show windows takes a row of its own,
-     so the room's name keeps the first one. */
-  @container (inline-size < 300px) {
-    .chat-drawer__head {
-      flex-wrap: wrap;
-      gap: var(--space-1);
-    }
-
-    /* Narrower still, beside a very wide sidebar: the buttons go below the name, not over it. */
-    .chat-drawer__heading {
-      flex-basis: 0;
-      min-width: min(96px, 100%);
-    }
-
-    .chat-drawer__head-actions {
-      display: contents;
-    }
-
-    .chat-drawer__show-windows {
-      flex: 1 0 100%;
-      order: 1;
-      padding-inline: var(--space-2);
-      text-align: start;
-    }
-  }
-
   .chat-drawer__head-actions :global(.chat-drawer__icon) {
     display: inline-flex;
     align-items: center;
@@ -958,7 +1065,6 @@
   }
 
   .chat-notice {
-    flex: 0 0 auto;
     display: flex;
     align-items: flex-start;
     gap: var(--space-2);
@@ -970,85 +1076,28 @@
     font-size: var(--text-xs);
   }
 
+  .chat-drawer > .chat-notice {
+    flex: 0 1000 auto;
+    min-height: calc(2 * var(--row-height));
+    overflow-y: auto;
+  }
+
   .chat-notice__text {
     flex: 1 1 auto;
     min-width: 0;
   }
 
-  .participants {
-    flex: 0 0 auto;
-    border-bottom: var(--line-width) solid var(--line);
-    color: var(--fg-muted);
-    font-size: var(--text-xs);
-  }
-
-  .participants__summary {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-2);
-    padding: var(--space-1) var(--space-3);
-    cursor: pointer;
-  }
-
-  .participants__summary:focus-visible {
-    outline: var(--ring-width) solid var(--ring);
-    outline-offset: calc(-1 * var(--ring-width));
-  }
-
-  .participant-chip {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-1);
-    box-sizing: border-box;
-    max-width: 100%;
-    padding: 0 var(--space-2);
-    border: var(--line-width) solid var(--line);
-    border-radius: var(--radius-full);
-    color: var(--fg-default);
-  }
-
-  .participant-chip__name {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .participants__list {
-    list-style: none;
-    margin: 0;
-    padding: 0 var(--space-3) var(--space-2);
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-1);
-  }
-
-  .participants__list li {
-    display: flex;
-    align-items: baseline;
-    gap: var(--space-2);
-  }
-
-  .participants__name {
-    flex: 1 1 auto;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    color: var(--fg-default);
-    font-weight: var(--weight-semibold);
-  }
-
-  .participants__id {
-    flex: 0 0 auto;
-    font-family: var(--font-mono);
-    font-size: var(--text-xs);
+  /* What there is above and below the messages gives way to them when the drawer is low. */
+  .chat-drawer__above {
+    flex: 0 1000 auto;
+    min-height: var(--row-height);
+    overflow-y: auto;
   }
 
   .chat-drawer__list-frame {
     position: relative;
-    flex: 1 1 auto;
+    /* Six lines and the room around them, before anything else gets more. */
+    flex: 1 1 calc(6 * var(--leading-long) * var(--text-sm) + 2 * var(--space-2));
     min-height: 0;
     display: flex;
     flex-direction: column;
@@ -1061,13 +1110,15 @@
     /* Contained so adding a message does not lay out every message again.
        Its size comes from the drawer's flex layout, which `contain: strict` relies on. */
     contain: strict;
-    padding: var(--space-2) var(--space-3);
-    /* The newest message is shown with the padding below it, so the list counts as at its bottom. */
-    scroll-padding-block-end: var(--space-2);
+    padding: var(--space-2) var(--space-1);
+    scroll-padding-block: var(--space-2);
+    /* `settle` keeps the place in every web view; the browser's own way would do it twice. */
+    overflow-anchor: none;
   }
 
   .chat-drawer__empty {
     margin: 0;
+    padding: 0 var(--space-2);
     color: var(--fg-muted);
   }
 
@@ -1121,10 +1172,10 @@
     margin-bottom: calc(-1 * var(--space-2));
   }
 
-  /* Six lines at most; past that the composer scrolls. */
+  /* Three lines at first and eight at most, fewer in a low application; past that it scrolls. */
   .chat-input {
     width: 100%;
-    max-height: calc(6 * 1lh + 2 * var(--space-1) + 2 * var(--line-width));
+    max-height: min(40vh, calc(8 * 1lh + 2 * var(--space-1) + 2 * var(--line-width)));
     resize: none;
     overflow-y: auto;
     padding: var(--space-1) var(--space-2);
