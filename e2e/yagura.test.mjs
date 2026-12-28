@@ -1480,7 +1480,7 @@ test("everything in the list of windows can be done with the keyboard alone", ()
     await asks("two", "publish");
     await isOn(/^two, Needs approval/);
 
-    // The strip: the list opens over the windows and closes again.
+    // The strip takes the focus over from the row, opens the list over the windows and closes it.
     await page.layOut(800, 600);
     await app.clickTerminal("asker");
     await toggleSidebar();
@@ -1493,6 +1493,7 @@ test("everything in the list of windows can be done with the keyboard alone", ()
     await page.find(frame("two"));
     await toggleSidebar();
     await isOn(/^two, /);
+    await isOn(/^Show the window list$/);
     await press(KEYS.enter);
     await waitFor(
       "the list to close",

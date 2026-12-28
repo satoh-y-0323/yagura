@@ -146,7 +146,12 @@
   };
 
   let listElement: HTMLElement | undefined;
+  /** The list with its header, rooms and buttons: all that the strip stands in for. */
+  let bodyElement: HTMLElement | undefined;
   let bodyWidth: number | null = null;
+  let listOpener: HTMLButtonElement | undefined;
+  /** What `isStrip` was at the last update. */
+  let wasStrip = isStrip;
   let rowMenu: RowMenu | null = null;
   let drag: RowDrag | null = null;
   /** The row a drag just ended on, whose trailing click must not select it. */
@@ -517,16 +522,25 @@
     item.querySelector<HTMLElement>(ROW)?.dataset.windowId ?? null;
 
   // A window that changes its part of the list slides there from where it was. Moving a focused row
-  // in the page drops its focus, so the row takes it back.
+  // in the page drops its focus, so the row takes it back. When the strip takes the list's place, its
+  // way back to the list takes the focus that was in it.
   beforeUpdate(
     compareAfterFlush(
-      (): { tops: RowTops; focused: string | undefined } => ({
+      (): { tops: RowTops; focused: string | undefined; wasInList: boolean } => ({
         tops: rowTops(listElement, ITEM, keyOfItem),
         focused: rowButtonOf(document.activeElement)?.dataset.windowId,
+        wasInList: bodyElement?.contains(document.activeElement) ?? false,
       }),
-      ({ tops, focused }) => {
+      ({ tops, focused, wasInList }) => {
         slideRows(listElement, ITEM, keyOfItem, tops);
-        if (focused !== undefined && document.activeElement === document.body) {
+        const isNewStrip = isStrip && !wasStrip;
+        wasStrip = isStrip;
+        if (document.activeElement !== document.body) {
+          return;
+        }
+        if (isNewStrip && wasInList) {
+          listOpener?.focus();
+        } else if (focused !== undefined) {
           (rowButton(focused) ?? (tabStopId === null ? null : rowButton(tabStopId)))?.focus();
         }
       }
@@ -600,6 +614,7 @@
         class="btn btn-ghost navigator__tool"
         label={sidebar.showList}
         aria-expanded={false}
+        bind:element={listOpener}
         on:click={onOpenList}
       >
         <Icon name="panel-left-open" size="md" />
@@ -647,6 +662,7 @@
       class="navigator__body"
       class:navigator__body--over={isStrip}
       style:width={isStrip ? `${width}px` : undefined}
+      bind:this={bodyElement}
       bind:clientWidth={bodyWidth}
       use:closesWithKeyboard
       use:dismissOnOutside={{
