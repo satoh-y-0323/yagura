@@ -395,13 +395,13 @@ export class Session {
     );
   }
 
-  /** Presses at one spot of the page, moves by `dx` and lets go. */
-  async drag({ x, y }, dx) {
-    const move = (to) => ({
+  /** Presses at one spot of the page, moves by `dx` and `dy` and lets go. */
+  async drag({ x, y }, dx, dy = 0) {
+    const move = (toX, toY) => ({
       type: "pointerMove",
       duration: 0,
-      x: Math.round(to),
-      y: Math.round(y),
+      x: Math.round(toX),
+      y: Math.round(toY),
     });
     await this.send("POST", "/actions", {
       actions: [
@@ -410,9 +410,9 @@ export class Session {
           id: "mouse",
           parameters: { pointerType: "mouse" },
           actions: [
-            move(x),
+            move(x, y),
             { type: "pointerDown", button: 0 },
-            move(x + dx),
+            move(x + dx, y + dy),
             { type: "pointerUp", button: 0 },
           ],
         },

@@ -5,19 +5,23 @@
 <script lang="ts">
   /**
    * The band over a window's terminal in which yagura asks whether the window may do
-   * what it asked for. It says what the approval dialog says, except who asks, as that
-   * is the window it stands in. It never takes the focus, so a key meant for the
-   * terminal answers nothing.
+   * what it asked for. It says what the approval dialog says. It never takes the focus,
+   * so a key meant for the terminal answers nothing.
+   *
+   * It is drawn hidden while the window has no room for all of it, so that it can tell
+   * when there is room again.
    */
   import type { UiText } from '../display/ui-text';
   import type { DisplayLine } from '../display/untrusted-text';
   import type { ApprovalRequest } from '../ipc/session-boundary';
   import { isWithinGuard } from '../session/approval-queue';
   import { approvalFactsOf } from '../session/approval-target';
+  import type { ApprovalParty } from '../session/approval-types';
   import { buttons, dialogs } from '../ui-messages';
   import ApprovalHeadline from './ApprovalHeadline.svelte';
   import Icon from './Icon.svelte';
   import WindowMark from './WindowMark.svelte';
+  import { reportsFit, type BandFit } from './band-fit';
   import { keepFocus } from './focus-keeper';
 
   keepFocus();
@@ -30,6 +34,10 @@
   export let onDecide: (requestId: string, approved: boolean) => void;
   /** The line for the decision on this request that could not be sent, `null` when it did not fail. */
   export let decisionFailure: UiText | DisplayLine | null;
+  /** Whether the user sees the band; it is only measured while they do not. */
+  export let isShown: boolean;
+  /** Told whether the band fits its window, at once and whenever that changes. */
+  export let onFit: (requestId: string, fit: BandFit) => void;
 
   const instance = instanceCount++;
   const headlineId = `approval-band-headline-${instance}`;
@@ -38,6 +46,11 @@
   const bodyId = `approval-band-body-${instance}`;
 
   $: facts = approvalFactsOf(request, true);
+  let parties: readonly { heading: UiText; party: ApprovalParty }[];
+  $: parties = [
+    { heading: dialogs.approvalFrom, party: facts.from },
+    { heading: dialogs.approvalTo, party: facts.to },
+  ];
   $: hasBody = request.text !== null && request.text !== '';
   // The body comes last, as in the dialog, so a long one does not bury the rest.
   $: describedBy = [
@@ -54,7 +67,12 @@
   }
 </script>
 
-<section class="approval-band" aria-labelledby={headlineId}>
+<section
+  class="approval-band"
+  class:approval-band--hidden={!isShown}
+  aria-labelledby={headlineId}
+  use:reportsFit={(fit) => onFit(request.request_id, fit)}
+>
   <div class="approval-band__row">
     <span class="approval-band__icon"><Icon name="shield-exclamation-point" size="md" /></span>
     <div class="approval-band__said">
@@ -65,11 +83,16 @@
         </p>
       </div>
       <p class="approval-band__facts" id={factsId}>
-        {#if facts.to.kind === 'window'}
-          <WindowMark mark={facts.to.window.mark} windowId={facts.to.window.id} size="header" />
-          {#if facts.to.profile !== null}<span>{facts.to.profile}</span>{/if}
-          {#if facts.to.status !== null}<span>{facts.to.status}</span>{/if}
-        {/if}
+        {#each parties as { heading, party } (heading)}
+          {#if party.kind === 'window'}
+            <span class="approval-band__party">
+              <span>{heading}</span>
+              <WindowMark mark={party.window.mark} windowId={party.window.id} size="header" />
+              {#if party.profile !== null}<span>{party.profile}</span>{/if}
+              {#if party.status !== null}<span>{party.status}</span>{/if}
+            </span>
+          {/if}
+        {/each}
         <span
           >{dialogs.approvalToolLabel} <code class="approval-band__tool">{facts.tool}</code></span
         >
@@ -80,7 +103,7 @@
       <button
         type="button"
         class="btn btn-secondary"
-        data-band-first
+        data-band-first={isShown ? '' : undefined}
         aria-describedby={describedBy}
         on:click={() => decide(false)}
       >
@@ -96,6 +119,12 @@
       </button>
     </div>
   </div>
+  {#if decisionFailure !== null}
+    <p class="approval-band__failure" id={failureId} role="alert">
+      <Icon name="circle-exclamation-point" size="sm" />
+      {decisionFailure}
+    </p>
+  {/if}
   {#if hasBody}
     <!-- A stop for Tab, so that a long one can be scrolled with the keys. -->
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
@@ -111,12 +140,6 @@
       <pre class="approval-band__text" id={bodyId}>{request.text}</pre>
     </div>
   {/if}
-  {#if decisionFailure !== null}
-    <p class="approval-band__failure" id={failureId} role="alert">
-      <Icon name="circle-exclamation-point" size="sm" />
-      {decisionFailure}
-    </p>
-  {/if}
 </section>
 
 <style>
@@ -128,10 +151,19 @@
     container-type: inline-size;
     min-width: 0;
     padding: var(--space-3) var(--space-4);
-    border-bottom: var(--line-width) solid var(--lamp-weak-line);
+    /* Heavier than any divider: what the terminal draws under it must not pass for a part of it. */
+    border-bottom: var(--line-width-strong) solid var(--on-lamp-weak);
     background-color: var(--lamp-weak);
     color: var(--on-lamp-weak);
     font-size: var(--text-sm);
+    line-height: var(--leading);
+  }
+
+  /* As wide as when it is shown, so that it measures the same, but it takes no room. */
+  .approval-band--hidden {
+    position: absolute;
+    inset-inline: 0;
+    visibility: hidden;
   }
 
   .approval-band p {
@@ -165,6 +197,14 @@
     font-size: var(--text-xs);
     line-height: var(--leading-long);
     overflow-wrap: anywhere;
+  }
+
+  .approval-band__party {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 0 var(--space-2);
+    align-items: center;
+    min-width: 0;
   }
 
   .approval-band__tool {

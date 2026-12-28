@@ -33,8 +33,10 @@ const opened = await use("open_window", {
   name: window,
 });
 const { window_id } = JSON.parse(opened.result.content[0].text);
+// Longer than what asks for it shows at once.
+const post = ["A post to everyone", ..."123456789", "The end of the post"];
 const argumentsOf = {
-  broadcast_chat: { body: "A post to everyone" },
+  broadcast_chat: { body: post.join("\n") },
   close_window: { window_id },
 };
 for await (const tool of createInterface({ input: process.stdin })) {

@@ -95,8 +95,10 @@ time, the word of the status, and **See all** itself. The name, the icon of the 
 ### Where yagura Asks for Permission
 
 When the window you are looking at asks, yagura asks you in a band on the weak lamp between its header and its
-terminal, so that you can read what led to it. The band never takes the focus. Every other request is asked in a
-dialog.
+terminal, so that you can read what led to it. The band never takes the focus. All it says can be read and some of the
+terminal stays in view; where the window has no room for that, and for every other request, yagura asks in a
+dialog. The band ends in a line heavier than any divider, so that nothing the terminal draws under it passes
+for a part of it.
 
 ## Colors
 

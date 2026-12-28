@@ -266,7 +266,8 @@ while the app runs: quitting yagura loses them without asking.
   nowhere to type into: it was on the window that went away, on a window's own buttons, or on nothing. A button in
   the sidebar that is still there keeps focus.
 - The band in which yagura asks for your permission never takes the focus. When its request is
-  answered or withdrawn while focus was in the band, focus goes to the window's terminal.
+  answered or withdrawn while focus was in the band, focus goes to the window's terminal, unless you
+  have moved it elsewhere.
 - When a dialog closes, whether you confirmed or cancelled it, focus goes back to where you were if
   you can still type there. Otherwise, for a dialog about the current window (interrupt, close or
   rename), focus goes to that window while it is still the current one. Failing that, focus goes to

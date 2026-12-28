@@ -2022,17 +2022,109 @@ test("what yagura asks for the window in view is allowed or denied in a band ove
       }
     }
 
-    // What cannot be undone says so, and names the window it is about by its ID as well.
+    // On the Canvas, all that is asked can be read in a small window too: in the band as long as
+    // it fits with some of the terminal below, else in the dialog.
+    await page.layOut(1200, 600);
+    await page.click(button("See all windows", frame("asker")));
+    await page.find(frame("helper"));
+    const inDialog = part("dialog", /^asker wants to post/);
+    const sizeTo = async (width, height) => {
+      const { right, bottom, left, top } = await page.box(frame("asker"));
+      const corner = { x: right - 4, y: bottom - 4 };
+      await page.drag(corner, width - (right - left), height - (bottom - top));
+      await waitFor("the window's new size", async () => {
+        const now = await page.box(frame("asker"));
+        return (
+          Math.abs(now.right - now.left - width) < 2 &&
+          Math.abs(now.bottom - now.top - height) < 2
+        );
+      });
+    };
+    const ask = async () => {
+      await app.clickTerminal("asker");
+      await page.type(`broadcast_chat${KEYS.enter}`);
+    };
+    await sizeTo(320, 260);
+    await ask();
+    await settled(inDialog);
+    assert.deepEqual(await page.shown(post), []);
+    await app.capture("small");
+    await page.click(button("Deny", inDialog));
+    await answer(count);
+    count += 1;
+    await page.waitGone(inDialog);
+
+    await sizeTo(500, 400);
+    await ask();
+    await settled(post);
+    assert.deepEqual(await page.shown(inDialog), []);
+    const { hidden, lines: linesInView } = await page.run(
+      `const [band] = arguments;
+       const frame = band.closest("[data-window-frame]").getBoundingClientRect();
+       const text = band.querySelector("pre");
+       const body = text.parentElement;
+       body.scrollTop = body.scrollHeight;
+       const end = document.createRange();
+       end.setStart(text.firstChild, text.firstChild.data.length - 1);
+       end.setEnd(text.firstChild, text.firstChild.data.length);
+       const inside = (part, outer) => {
+         const [a, b] = [part.getBoundingClientRect(), outer];
+         return a.top >= b.top && a.bottom <= b.bottom && a.left >= b.left && a.right <= b.right;
+       };
+       const { paddingTop, paddingBottom } = getComputedStyle(body);
+       const line = parseFloat(getComputedStyle(text).lineHeight);
+       return {
+         hidden: [
+           ...[...band.querySelectorAll("button, p")].map((each) => [each.innerText, each, frame]),
+           ["the end of the body", end, body.getBoundingClientRect()],
+           ["the body", body, frame],
+         ].filter(([, part, outer]) => !inside(part, outer)).map(([what]) => what),
+         lines: (body.clientHeight - parseFloat(paddingTop) - parseFloat(paddingBottom)) / line,
+       };`,
+      await page.find(post),
+    );
+    assert.deepEqual(hidden, []);
+    assert.ok(linesInView >= 3, `${linesInView} lines of the body`);
+    const under = (await page.box(frame("asker"))).bottom;
+    assert.ok(under - (await page.box(post)).bottom > 50, "no terminal left");
+    await app.capture("fits");
+
+    // Where the user went meanwhile keeps the keyboard once the question is answered.
+    const holdsFocus = async (wanted) =>
+      page.run(
+        "return arguments[0].contains(document.activeElement);",
+        await page.find(wanted),
+      );
+    const isAnsweredAt = async (place) => {
+      await settled(inDialog);
+      await page.click(button("Deny", inDialog));
+      await answer(count);
+      count += 1;
+      await page.waitGone(inDialog);
+      await waitFor("the keyboard where the user went", () =>
+        holdsFocus(place),
+      );
+    };
+    await page.click(row("helper"));
+    await isAnsweredAt(frame("helper"));
+    await page.click(row("asker"));
+    await ask();
+    await settled(post);
+    await page.click(button("Settings", SIDEBAR));
+    await isAnsweredAt(part("region", "Settings"));
+    await page.click(row("asker"));
+    await page.click(button("See all windows", frame("asker")));
+    await page.waitGone(frame("helper"));
+
+    // What cannot be undone says so, and names who asks and the window it is about by their IDs.
     await page.layOut(1200, 600);
     await app.clickTerminal("asker");
     await page.type(`close_window${KEYS.enter}`);
     await settled(closing);
-    assert.ok(
-      wordsOf(await page.drawn(closing)).some((word) =>
-        /^w[0-9a-z]{8}$/.test(word),
-      ),
-      "the ID of the window to close is not shown",
+    const ids = wordsOf(await page.drawn(closing)).filter((word) =>
+      /^w[0-9a-z]{8}$/.test(word),
     );
+    assert.equal(new Set(ids).size, 2, `the IDs are ${ids}`);
     await app.capture("close");
     await page.click(button("Allow", closing));
     await page.waitGone(row("helper"));

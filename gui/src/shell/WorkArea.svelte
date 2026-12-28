@@ -5,6 +5,7 @@
    * hides a terminal instead of attaching it again.
    */
   import ApprovalBand from '../components/ApprovalBand.svelte';
+  import type { BandFit } from '../components/band-fit';
   import EmptyState from '../components/EmptyState.svelte';
   import ExitedCard from '../components/ExitedCard.svelte';
   import FirstWindowListState from '../components/FirstWindowListState.svelte';
@@ -43,6 +44,8 @@
     openedAt: number;
     decisionFailure: UiText | DisplayLine | null;
     onDecide: (requestId: string, approved: boolean) => void;
+    isShown: boolean;
+    onFit: (requestId: string, fit: BandFit) => void;
   }
 
   export let windows: readonly WindowEntry[];
@@ -71,7 +74,7 @@
   export let nowMs: number;
   /** Shows every window, or the one it is called for alone while every window is shown. */
   export let onToggleView: (entry: WindowEntry) => void;
-  /** What yagura asks in the band of a window, `null` while no band is in view. */
+  /** What yagura asks, or would with room for it, in the band of a window; `null` if nothing. */
   export let band: AskedInBand | null;
   export let onRename: (entry: WindowEntry) => void;
   /** The reference of a plan each owner window's menu opens, by window id. */
@@ -153,6 +156,8 @@
                 openedAt={band.openedAt}
                 decisionFailure={band.decisionFailure}
                 onDecide={band.onDecide}
+                isShown={band.isShown}
+                onFit={band.onFit}
               />
             {/key}
           {/if}

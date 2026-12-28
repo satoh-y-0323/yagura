@@ -40,14 +40,6 @@ export const MIN_WINDOW_SIZE: Size = {
   height: 180,
 };
 
-/** The least height of a window that keeps some of its terminal in view under a permission band. */
-const BAND_MIN_WINDOW_HEIGHT = 260;
-
-/** Whether a window of `size` is large enough for a permission to be asked for in it. */
-export function hasRoomForBand(size: Size): boolean {
-  return size.width >= MIN_WINDOW_SIZE.width && size.height >= BAND_MIN_WINDOW_HEIGHT;
-}
-
 const CASCADE_OFFSET = 40;
 
 /**

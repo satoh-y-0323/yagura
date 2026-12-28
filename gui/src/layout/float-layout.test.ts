@@ -4,7 +4,6 @@ import {
   MIN_WINDOW_SIZE,
   bringToFront,
   cascadeRect,
-  hasRoomForBand,
   maximizedRect,
   moveRect,
   placedRect,
@@ -364,14 +363,5 @@ describe('placedRect', () => {
     expect(placedRect({ position, size, isMaximized: true }, ROOMY_AREA)).toEqual(
       maximizedRect(ROOMY_AREA)
     );
-  });
-});
-
-describe('hasRoomForBand', () => {
-  it('asks for the least width and for more than the least height of a window', () => {
-    expect(hasRoomForBand({ width: 320, height: 260 })).toBe(true);
-    expect(hasRoomForBand({ width: 319, height: 260 })).toBe(false);
-    expect(hasRoomForBand({ width: 320, height: 259 })).toBe(false);
-    expect(hasRoomForBand(MIN_WINDOW_SIZE)).toBe(false);
   });
 });

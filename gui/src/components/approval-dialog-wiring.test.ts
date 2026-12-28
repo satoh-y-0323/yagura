@@ -125,11 +125,14 @@ describe('ApprovalDialog.svelte: decide_approval invocation', () => {
 });
 
 describe('AppShell.svelte: the approval gate goes through isApprovalDialogAllowed', () => {
-  it('the isOpen expression passed to <ApprovalDialog> calls isApprovalDialogAllowed(', () => {
+  it('the isOpen expression passed to <ApprovalDialog> asks isApprovalDialogAllowed(', () => {
     const tag = openingTag(appSource, '<ApprovalDialog');
     expect(tag).not.toBe('');
     const expression = boundExpression(tag, 'isOpen');
     expect(expression).not.toBe('');
-    expect(resolveConditionExpression(appSource, expression)).toContain('isApprovalDialogAllowed(');
+    expect(resolveConditionExpression(appSource, expression)).toContain('&& isApprovalAllowed');
+    expect(resolveConditionExpression(appSource, 'isApprovalAllowed')).toContain(
+      'isApprovalDialogAllowed('
+    );
   });
 });

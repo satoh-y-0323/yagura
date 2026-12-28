@@ -30,6 +30,7 @@
   import { dismissOnOutside } from './dismiss-on-outside';
   import { handleMenuKey, openingEntry, type MenuEntry } from './menu-navigation';
   import { placeMenu, type Rect } from './menu-position';
+  import { countsAsOpenMenu } from './open-menus';
   import { overlayPortal } from './overlay-host';
   import { isUnavailableTarget } from './unavailable-guard';
   import { keepFocus } from './focus-keeper';
@@ -193,6 +194,7 @@
     anchor === null
       ? 'visible'
       : 'hidden'};"
+    use:countsAsOpenMenu
     use:overlayPortal={{ origin: originMarker ?? null, returnTo: keepOpenWithin }}
     use:dismissOnOutside={{ keepOpenWithin, onDismiss: handleDismiss }}
     on:keydown={handleKeyDown}
