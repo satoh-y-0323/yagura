@@ -163,6 +163,14 @@ describe('narrowPlanInfo', () => {
     expect(info.tasks[0]?.window_id).toBeNull();
   });
 
+  it('reads whether a task ever had a window, and none from a core that does not tell', () => {
+    const [told, untold] = [{ window_opened: true }, {}].map((task) =>
+      narrowPlanInfo(planInfoWire({ tasks: [planTaskInfoWire(task)] }))
+    );
+    expect(told?.tasks[0]?.window_opened).toBe(true);
+    expect(untold?.tasks[0]?.window_opened).toBe(false);
+  });
+
   it('reads whether a task carries an instruction, which the core omits when it has none', () => {
     const withOne = narrowPlanInfo(
       planInfoWire({ tasks: [planTaskInfoWire({ instruction: 'Say\u202e hello.' })] })

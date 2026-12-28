@@ -128,6 +128,8 @@ export interface PlanTaskInfo {
   resolved: ResolvedAssignment;
   /** The window last opened for the task, kept even after it closes. */
   window_id: string | null;
+  /** Whether a window was ever opened for the task; kept when the daemon clears `window_id`. */
+  window_opened: boolean;
   /** The latest report recorded against the task, `null` when there is none. */
   report: TaskReport | null;
   /** Why the task needs another look since the last approval, `null` when it does not. */
@@ -437,6 +439,7 @@ function narrowPlanTaskInfo(value: unknown, context: string): PlanTaskInfo {
     user: readOptionalAssignment(record, 'user', context),
     resolved: narrowResolvedAssignment(readOwnField(record, 'resolved'), `${context}.resolved`),
     window_id: readOptionalString(record, 'window_id', context),
+    window_opened: readFlag(record, 'window_opened', context),
     report: readOptionalReport(record, context),
     review_mark: readOptionalClosed(record, 'review_mark', context, REVIEW_MARK_VALUES),
     has_instruction: instruction !== null || attachmentId !== null,

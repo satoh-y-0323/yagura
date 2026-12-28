@@ -7,7 +7,7 @@
    * It owns no IPC: the plan, the windows and the unapplied edits are handed in, and every
    * change goes back out. Which task the pane shows is its only state of its own.
    */
-  import { beforeUpdate, tick } from 'svelte';
+  import { afterUpdate, beforeUpdate, tick } from 'svelte';
 
   import type { UiText } from '../display/ui-text';
   import type { AttachmentPart, PlanInfo, PlanTaskInfo } from '../ipc/plan-boundary';
@@ -17,6 +17,7 @@
     planOwner,
     planScope,
     reviewBannerKind,
+    taskOpenRefusal,
     unappliedTaskIds,
     type BoardWindow,
     type EditorFields,
@@ -27,6 +28,7 @@
     type ReadingKind,
     type ReadingSource,
   } from '../plans/reading-pane-model';
+  import type { PlanRewrite } from '../plans/seen-plans';
   import {
     TASK_STAGES,
     dependenciesOf,
@@ -44,8 +46,8 @@
   import ReadingPane from './ReadingPane.svelte';
   import TaskCard from './TaskCard.svelte';
   import TaskDetail from './TaskDetail.svelte';
+  import { createButtonGuard } from './answer-guard';
   import { compareAfterFlush, keepFocus } from './focus-keeper';
-  import { claimEscape } from './panel-focus';
   import { rowPlaces, slideRows, type RowPlaces } from './row-motion';
 
   keepFocus();
@@ -53,6 +55,8 @@
   type AssignmentView = ReturnType<typeof assignmentFromEditor>;
 
   export let plan: PlanInfo;
+  /** How the plan differs from what the user has seen of it, while it waits for approval. */
+  export let rewrite: PlanRewrite;
   /** The tasks of `plan` by column. */
   export let stages: StagedTasks;
   export let windows: readonly BoardWindow[];
@@ -62,6 +66,8 @@
   export let drafts: Readonly<Record<string, EditorFields>>;
   /** Why naming the plan's owner failed, `null` when it did not. */
   export let ownerAssignmentFailure: UiText | null;
+  /** Tells that the user opened the details of a task. */
+  export let onLookAtTask: (planId: string, taskId: string) => void;
   export let onPutDraft: (planId: string, task: PlanTaskInfo, fields: EditorFields) => void;
   export let onDiscardDraft: (planId: string, taskId: string) => void;
   /** Applies `assignment`; `sent` is the editor text it came from, which a success ends. */
@@ -107,12 +113,19 @@
     returnedFrom: ReadingKind | null;
   }
 
+  const approveGuard = createButtonGuard();
+  // The page above may have moved the button as well.
+  afterUpdate(approveGuard.look);
+
   let opened: OpenedTask | null = null;
   let workElement: HTMLElement | undefined;
   /** The width the columns and the pane share, `null` until measured. */
   let workWidth: number | null = null;
 
   $: review = reviewBannerKind(plan);
+  $: markedCount = Object.keys(rewrite.marks).length;
+  $: rewrittenCount = markedCount + rewrite.removed.length;
+  $: firstRemoved = rewrite.removed[0] ?? null;
   $: unapplied = unappliedTaskIds(plan, drafts);
   $: shownTask = openedEntry(opened, plan, stages);
   // Another plan, or a task no longer in it, leaves nothing to show beside the columns.
@@ -160,16 +173,44 @@
     onSetTaskAssignment(plan.plan_id, task.task_id, assignment, fields);
   }
 
+  function approve(event: MouseEvent): void {
+    if (approveGuard.accepts(event)) {
+      onApprovePlan();
+    }
+  }
+
   function lampOf(entry: StagedTask, now: number): LampLevel | null {
     return waitsForYou(entry) ? waitAt(entry.waitBeganAt, now).lamp : null;
   }
 
-  function toggleDetails(taskId: string): void {
+  function startsLineOf(
+    { task }: StagedTask,
+    staged: StagedTasks,
+    isPending: boolean,
+    profiles: ProfileOption[]
+  ): UiText {
+    return startsLine(task, staged, {
+      isPending,
+      isRefused: taskOpenRefusal(task, profiles) !== null,
+    });
+  }
+
+  function cardOf(taskId: string): HTMLElement | null {
+    return (
+      workElement?.querySelector<HTMLElement>(`[data-task-card="${CSS.escape(taskId)}"]`) ?? null
+    );
+  }
+
+  async function toggleDetails(taskId: string): Promise<void> {
     if (shownTask?.task.task_id === taskId) {
-      void closePane();
-    } else {
-      opened = { planId: plan.plan_id, taskId, reading: null, returnedFrom: null };
+      await closePane();
+      return;
     }
+    opened = { planId: plan.plan_id, taskId, reading: null, returnedFrom: null };
+    onLookAtTask(plan.plan_id, taskId);
+    // Beside the pane the columns may follow one another, which takes the card elsewhere.
+    await tick();
+    cardOf(taskId)?.scrollIntoView({ block: 'nearest' });
   }
 
   function readText(kind: ReadingKind): void {
@@ -179,26 +220,32 @@
     }
   }
 
-  /** One step back: from a text to the details, from the details to the columns. */
-  function stepBack(): void {
-    if (opened !== null && opened.reading !== null) {
-      opened = { ...opened, reading: null, returnedFrom: opened.reading.kind };
-    } else {
-      void closePane();
+  /** One step back: from a text to the details, from the details to the columns; `false` in the columns. */
+  export function stepBack(): boolean {
+    if (opened === null) {
+      return false;
     }
+    if (opened.reading === null) {
+      void closePane();
+    } else {
+      opened = { ...opened, reading: null, returnedFrom: opened.reading.kind };
+    }
+    return true;
   }
 
   async function closePane(): Promise<void> {
     const taskId = opened?.taskId;
+    const { activeElement } = document;
+    // Focus that is elsewhere on the page, such as on the plan's name, stays there.
+    const isFocusOurs =
+      activeElement === null ||
+      activeElement === document.body ||
+      workElement?.contains(activeElement) === true;
     opened = null;
     // The columns the pane lay over take focus again only once it is gone.
     await tick();
-    if (taskId !== undefined) {
-      workElement
-        ?.querySelector<HTMLElement>(
-          `[data-task-card="${CSS.escape(taskId)}"] [data-opens-details]`
-        )
-        ?.focus();
+    if (taskId !== undefined && isFocusOurs) {
+      cardOf(taskId)?.querySelector<HTMLElement>('[data-opens-details]')?.focus();
     }
   }
 
@@ -238,21 +285,31 @@
   );
 </script>
 
-<div class="plan-board" use:claimEscape={shownTask === null ? null : stepBack}>
+<div class="plan-board">
   {#if review === 'pending'}
     <div class="plan-board__review">
-      <p class="plan-board__review-text">
-        <span class="plan-board__review-title">{plans.reviewPendingTitle}</span>
-        {plans.reviewPendingDetail}
+      <p class="plan-board__review-text" role="status">
+        {#if rewrittenCount > 0}
+          <span class="plan-board__review-title">{plans.reviewRewrittenTitle(rewrittenCount)}</span>
+          {#if markedCount > 0}{plans.reviewRewrittenDetail}{/if}
+          {#if firstRemoved !== null}
+            {plans.reviewRewrittenRemoved(firstRemoved, rewrite.removed.length - 1)}
+          {/if}
+        {:else}
+          <span class="plan-board__review-title">{plans.reviewPendingTitle}</span>
+          {plans.reviewPendingDetail}
+        {/if}
       </p>
-      <!-- The word for an approved plan beside its name has the same part, so focus follows to it. -->
+      <!-- The word for an approved plan beside its name has the same part, so focus follows to it.
+           A press meant for what was here before, another plan or another version, does not approve. -->
       <button
         type="button"
         class="btn btn-primary"
         data-focus-part="approve"
         aria-disabled={unapplied.length > 0 ? 'true' : undefined}
         aria-describedby={unapplied.length > 0 ? APPROVE_BLOCK_ID : undefined}
-        on:click={() => onApprovePlan()}>{plans.approvePlanButton}</button
+        use:approveGuard.watch={`${plan.plan_id} ${plan.version}`}
+        on:click={approve}>{plans.approvePlanButton}</button
       >
       {#if unapplied.length > 0}
         <p id={APPROVE_BLOCK_ID} class="plan-board__review-hint">{plans.approvePlanBlockedHint}</p>
@@ -298,14 +355,14 @@
                   <TaskCard
                     {entry}
                     startsLine={entry.stage === 'next'
-                      ? startsLine(entry.task, stages, review === 'pending')
+                      ? startsLineOf(entry, stages, review === 'pending', profileOptions)
                       : null}
                     lamp={lampOf(entry, nowMs)}
                     isUnapplied={unapplied.includes(entry.task.task_id)}
                     isOpen={shownTask?.task.task_id === entry.task.task_id}
                     paneId={PANE_ID}
                     {onGoToWindow}
-                    onToggleDetails={toggleDetails}
+                    onToggleDetails={(taskId: string) => void toggleDetails(taskId)}
                   />
                 {/each}
               </ul>
@@ -326,7 +383,7 @@
               headingId={PANE_HEADING_ID}
               onRead={onReadAttachment}
               onCopy={onCopyText}
-              onClose={stepBack}
+              onClose={() => void stepBack()}
             />
           {:else}
             <TaskDetail

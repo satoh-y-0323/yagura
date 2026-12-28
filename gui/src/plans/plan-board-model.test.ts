@@ -11,16 +11,16 @@ import { describe, expect, it } from 'vitest';
 import { get } from 'svelte/store';
 
 import type { AssignmentSource, PlanTaskInfo } from '../ipc/plan-boundary';
-import { foldExternalText, formatCommandLine, sanitizeForDisplay } from '../display/untrusted-text';
 import { CommandFailureError } from '../ipc/session-boundary';
-import type { ProfileEntry, ProfileLimit, WindowInfo } from '../ipc/session-client';
+import type { WindowInfo } from '../ipc/session-client';
 import { plans } from '../ui-messages';
-import { listed, plan, planSummary, task, unknownWindow } from '../test-utils/plans';
+import { launchProfile, listed, plan, planSummary, task, unknownWindow } from '../test-utils/plans';
 import { createWindowRegistry, type WindowEntry } from '../stores/window-registry';
 
 import {
   assignmentFromEditor,
   assignmentSourceKey,
+  isSelectedPlanGone,
   isWindowLive,
   ownerCandidates,
   planOwner,
@@ -29,7 +29,6 @@ import {
   resolveBoardWindow,
   reviewBannerKind,
   reviewMarksOf,
-  selectionAfterPlanReadFailure,
   shouldMarkPlanSeen,
   taskOpenRefusal,
   unappliedTaskIds,
@@ -529,7 +528,7 @@ describe('reading again after a push', () => {
   });
 });
 
-describe('dropping a selection after a failed read', () => {
+describe('a selected plan that is gone', () => {
   /** A read the daemon refused with `code`, the way the plan client rejects it. */
   const rejected = (code: string, reason = ''): CommandFailureError =>
     new CommandFailureError({
@@ -540,11 +539,9 @@ describe('dropping a selection after a failed read', () => {
       text: `the daemon rejected the request: ${code}${reason === '' ? '' : `: ${reason}`}`,
     });
 
-  it('drops it when the daemon refused the shown plan as not found, with or without a reason', () => {
-    expect(selectionAfterPlanReadFailure('p', 'p', rejected('plan_not_found'))).toBeNull();
-    expect(
-      selectionAfterPlanReadFailure('p', 'p', rejected('plan_not_found', 'no such plan'))
-    ).toBeNull();
+  it('is told by the daemon refusing it as not found, with or without a reason', () => {
+    expect(isSelectedPlanGone('p', 'p', rejected('plan_not_found'))).toBe(true);
+    expect(isSelectedPlanGone('p', 'p', rejected('plan_not_found', 'no such plan'))).toBe(true);
   });
 
   it.each<[string, () => unknown]>([
@@ -567,18 +564,13 @@ describe('dropping a selection after a failed read', () => {
     ['a number', () => 42],
     ['null', () => null],
     ['an object', () => ({ code: 'plan_not_found' })],
-  ])('keeps it for %s', (_label, error) => {
-    expect(selectionAfterPlanReadFailure('p', 'p', error())).toBe('p');
+  ])('is not told by %s', (_label, error) => {
+    expect(isSelectedPlanGone('p', 'p', error())).toBe(false);
   });
 
-  it('keeps a selection made after the failed read was sent', () => {
-    expect(selectionAfterPlanReadFailure('plan-b', 'plan-a', rejected('plan_not_found'))).toBe(
-      'plan-b'
-    );
-  });
-
-  it('keeps no selection when there was none', () => {
-    expect(selectionAfterPlanReadFailure(null, 'p', rejected('plan_not_found'))).toBeNull();
+  it('is not another one selected after the failed read was sent, nor none', () => {
+    expect(isSelectedPlanGone('plan-b', 'plan-a', rejected('plan_not_found'))).toBe(false);
+    expect(isSelectedPlanGone(null, 'p', rejected('plan_not_found'))).toBe(false);
   });
 });
 
@@ -621,37 +613,6 @@ describe('retained marks', () => {
     expect(withRetainedMarks(current, {})).toBe(current);
   });
 });
-
-function launchProfile(id: string, limits: ProfileLimit['capability'][]): ProfileEntry {
-  return {
-    id,
-    displayId: sanitizeForDisplay(id),
-    displayName: sanitizeForDisplay(`${id} name`),
-    displayDetection: null,
-    displayDetectionWarning: null,
-    cwd: null,
-    displayCommand: formatCommandLine([id]),
-    available: true,
-    reason: null,
-    unavailableKind: null,
-    guidance: null,
-    model: null,
-    effort: null,
-    enabled: true,
-    takesRole: true,
-    limits: limits.map((capability) => ({
-      capability,
-      reason: foldExternalText(`the ${capability} cannot pass a .cmd file unchanged`),
-      guidance: {
-        text: foldExternalText('Use the WSL profile.'),
-        command: null,
-        displayCommand: null,
-        url: null,
-        displayUrl: null,
-      },
-    })),
-  };
-}
 
 describe('taskOpenRefusal', () => {
   const profiles = [

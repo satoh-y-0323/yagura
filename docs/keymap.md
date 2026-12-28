@@ -237,6 +237,8 @@ The Board is a page like Settings, and the rules above hold for it with these di
   task's details are open, `Esc` in the page closes them first, and over a report or an instruction it goes back to the
   details. Closing a notification bar card and `toggle-sidebar-focus` leave the page open and bring focus back
   into it, to the place in the page you were last in.
+- `Enter` on **Approve plan** acts once the plan has been on the page for half a second, and so does choosing a window in
+  the menu of **Change owner…**.
 - `Tab` goes through the plan's name, which opens the list of plans, the button to another plan that waits for your
   review, the `⋯` menu, **Approve plan**, and the cards of **Now**, **Next** and **Done** from top to bottom. Beside the
   card of a task with an open window, the next `Tab` is the button for its details. On the divider beside the details,
@@ -290,7 +292,7 @@ while the app runs: quitting yagura loses them without asking.
 - Choosing a plan in the list of plans leaves focus on the plan's name. After **Approve plan**, focus is on
   **Approved** below the name.
 - Opening a task's details puts focus on their heading, and closing them puts it back on the card or the button that
-  opened them. Going back from a report or an instruction puts it on the button that opened that.
+  opened them, unless it is on another part of the page, where it stays. Going back from a report or an instruction puts it on the button that opened that.
 - When the place focus is going to is drawn only after yagura has read it (the profile row, the
   card you go back to), focus lands on the heading first and moves on once the place is
   drawn. If you have moved focus in the meantime, it stays where you put it. Nothing happens if you

@@ -53,7 +53,8 @@ export type StagedTasks = Readonly<Record<TaskStage, readonly StagedTask[]>>;
 /**
  * Whether the window works on the task again after its report. A new instruction
  * says so by itself. Otherwise only a turn that began later than the report does:
- * a task reports from inside a turn, which goes on for a moment after it.
+ * a task reports from inside a turn, which goes on for a moment after it. The
+ * report is dated to the second, so a turn is later only from the next one on.
  */
 function hasGoneOnSince(reportedAtS: number, window: BoardWindow): boolean {
   if (window.taskReport?.state === 'instruction') {
@@ -63,7 +64,7 @@ function hasGoneOnSince(reportedAtS: number, window: BoardWindow): boolean {
     case 'waiting_approval':
       return true;
     case 'running':
-      return window.statusAtMs === undefined || window.statusAtMs >= reportedAtS * 1000;
+      return window.statusAtMs === undefined || window.statusAtMs >= (reportedAtS + 1) * 1000;
     default:
       return false;
   }
@@ -77,7 +78,8 @@ function stateOf(task: PlanTaskInfo, window: BoardWindow | null): TaskState {
   if (window !== null) {
     return { kind: 'window', detected: window.detected, needsYou: needsYou(window) };
   }
-  return { kind: task.window_id === null ? 'unstarted' : 'closed' };
+  // The daemon forgets the id of a window that is gone when it starts, not that there was one.
+  return { kind: task.window_id !== null || task.window_opened ? 'closed' : 'unstarted' };
 }
 
 function stageOf(state: TaskState): TaskStage {
@@ -183,10 +185,18 @@ export function taskStateFace(state: TaskState): TaskStateFace | null {
 }
 
 /**
- * What an unstarted task waits for: the first task that is not done yet and how many more,
- * else the approval of the plan, else nothing but its owner.
+ * What an unstarted task waits for: a profile that can take it when `isRefused` tells that its
+ * window would not open, else the first task that is not done yet and how many more, else the
+ * approval of the plan, else nothing but its owner.
  */
-export function startsLine(task: PlanTaskInfo, stages: StagedTasks, isPending: boolean): UiText {
+export function startsLine(
+  task: PlanTaskInfo,
+  stages: StagedTasks,
+  { isPending, isRefused }: { isPending: boolean; isRefused: boolean }
+): UiText {
+  if (isRefused) {
+    return plans.startsRefused;
+  }
   const [first, ...more] = dependenciesOf(task, stages).filter(({ isDone }) => !isDone);
   if (first !== undefined) {
     return plans.startsAfter(first.task.title, more.length);
@@ -221,6 +231,11 @@ export interface ProgressPiece {
 /** Up to this many tasks each has a piece of its own that can still be told from the next. */
 const MOST_SINGLE_PIECES = 40;
 
+/** Whether a piece of the progress bar stands for all tasks of its kind, as wide as their share. */
+export function isProgressGrouped({ total }: PlanProgress): boolean {
+  return total > MOST_SINGLE_PIECES;
+}
+
 /** The pieces of the progress bar, left to right; one for each kind where the tasks are too many. */
 export function progressPieces(progress: PlanProgress): ProgressPiece[] {
   const { total, done, underWay, waiting } = progress;
@@ -230,7 +245,7 @@ export function progressPieces(progress: PlanProgress): ProgressPiece[] {
     { kind: 'working', count: underWay - waiting },
     { kind: 'next', count: total - done - underWay },
   ];
-  return total > MOST_SINGLE_PIECES
+  return isProgressGrouped(progress)
     ? kinds.filter(({ count }) => count > 0)
     : kinds.flatMap(({ kind, count }) => Array.from({ length: count }, () => ({ kind, count: 1 })));
 }

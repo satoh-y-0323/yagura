@@ -27,6 +27,7 @@
   import { afterUpdate, tick } from 'svelte';
 
   import { isImeKey } from '../keymap/key-chord';
+  import { createButtonGuard } from './answer-guard';
   import { dismissOnOutside } from './dismiss-on-outside';
   import { handleMenuKey, openingEntry, type MenuEntry } from './menu-navigation';
   import { placeMenu, type Rect } from './menu-position';
@@ -46,7 +47,15 @@
   export let anchor: Rect | null;
   /** The button that opens the menu: a press on it is not outside, and Tab leaves from it. */
   export let keepOpenWithin: HTMLElement | undefined = undefined;
+  /**
+   * What the items are, for a menu that opens where the user has just pressed: until it has been
+   * before them for a moment, and again when this changes, an item is not chosen. `null` for a
+   * menu that takes a choice at once.
+   */
+  export let guardedAs: string | null = null;
   export let onClose: (reason: CloseReason) => void;
+
+  const guard = createButtonGuard();
 
   let originMarker: HTMLSpanElement | undefined;
   let menuElement: HTMLDivElement | undefined;
@@ -65,6 +74,7 @@
     if (!isOpen || menuElement === undefined) {
       return;
     }
+    guard.look();
     if (anchor !== null) {
       const menuRect = menuElement.getBoundingClientRect();
       const next = placeMenu(
@@ -151,10 +161,16 @@
   // Capture runs before the item's handler, so an action that opens a dialog
   // records the opener as where focus returns, not the closing menu.
   function handleItemClickCapture(event: MouseEvent): void {
-    if (chosenItem(event) !== null) {
-      chosenClicks.add(event);
-      keepOpenWithin?.focus();
+    if (chosenItem(event) === null) {
+      return;
     }
+    if (guardedAs !== null && !guard.accepts(event)) {
+      event.stopPropagation();
+      event.preventDefault();
+      return;
+    }
+    chosenClicks.add(event);
+    keepOpenWithin?.focus();
   }
 
   // Not judged again here: the item's handler may already have made the item unavailable.
@@ -194,6 +210,7 @@
     anchor === null
       ? 'visible'
       : 'hidden'};"
+    use:guard.watch={isPlaced ? guardedAs : null}
     use:countsAsOpenMenu
     use:overlayPortal={{ origin: originMarker ?? null, returnTo: keepOpenWithin }}
     use:dismissOnOutside={{ keepOpenWithin, onDismiss: handleDismiss }}

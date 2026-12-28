@@ -990,6 +990,8 @@ export const messagesEn = {
       `Starts after “${title}”${more === 0 ? '' : ` and ${more} more`}`,
     startsOnApproval: 'Starts once you approve the plan',
     startsAnyTime: 'Ready to start',
+    /** Its window would not open; the details say why. */
+    startsRefused: "Can't start with its profile",
     taskDetails: (title: DisplayLine): string => `Details of “${title}”`,
     taskPaneWidth: 'Details width',
     taskPaneRegion: 'Details',
@@ -1041,7 +1043,15 @@ export const messagesEn = {
     // tags on tasks added or changed after approval.
     reviewPendingTitle: 'Waiting for your review.',
     reviewPendingDetail:
-      'Open each task to check what it runs with. No task window can open until you approve this plan.',
+      'Open each task to check what it runs with. No task window can open until you approve this plan. Tasks added or changed after that open without another approval.',
+    // In their place while the plan is not what the user looked at.
+    reviewRewrittenTitle: (count: number): string =>
+      `${count === 1 ? '1 task has' : `${count} tasks have`} changed since you looked at this plan.`,
+    reviewRewrittenDetail: 'Open the tasks marked New or Changed to check them before you approve.',
+    reviewRewrittenRemoved: (title: DisplayLine, more: number): string =>
+      `Taken out: “${title}”${more === 0 ? '' : ` and ${more} more`}.`,
+    planGoneTitle: (title: DisplayLine): string => `“${title}” was deleted.`,
+    planGoneDetail: 'Choose another plan from the name above.',
     planApproved: 'Approved',
     reviewChangedTitle: 'Changed since you approved it.',
     reviewChangedDetail:

@@ -1,7 +1,8 @@
 /** Plans, their tasks and the windows they name, as the daemon's answers are read. */
 import type { PlanInfo, PlanSummary, PlanTaskInfo, TaskAssignment } from '../ipc/plan-boundary';
-import { sanitizeForDisplay } from '../display/untrusted-text';
+import { foldExternalText, formatCommandLine, sanitizeForDisplay } from '../display/untrusted-text';
 import type { WindowStatus } from '../ipc/session-boundary';
+import type { ProfileEntry, ProfileLimit } from '../ipc/session-client';
 import type { BoardWindow } from '../plans/plan-board-model';
 
 export function listed(
@@ -38,6 +39,7 @@ export function task(
     user: null,
     resolved: { source: 'parent', assignment: CLAUDE },
     window_id: null,
+    window_opened: false,
     report: null,
     review_mark: null,
     has_instruction: false,
@@ -72,5 +74,37 @@ export function planSummary(planId: string, overrides: Partial<PlanSummary> = {}
     unseen_changes: false,
     ticket_ref: null,
     ...overrides,
+  };
+}
+
+/** A launch profile that cannot take what `limits` names. */
+export function launchProfile(id: string, limits: ProfileLimit['capability'][]): ProfileEntry {
+  return {
+    id,
+    displayId: sanitizeForDisplay(id),
+    displayName: sanitizeForDisplay(`${id} name`),
+    displayDetection: null,
+    displayDetectionWarning: null,
+    cwd: null,
+    displayCommand: formatCommandLine([id]),
+    available: true,
+    reason: null,
+    unavailableKind: null,
+    guidance: null,
+    model: null,
+    effort: null,
+    enabled: true,
+    takesRole: true,
+    limits: limits.map((capability) => ({
+      capability,
+      reason: foldExternalText(`the ${capability} cannot pass a .cmd file unchanged`),
+      guidance: {
+        text: foldExternalText('Use the WSL profile.'),
+        command: null,
+        displayCommand: null,
+        url: null,
+        displayUrl: null,
+      },
+    })),
   };
 }

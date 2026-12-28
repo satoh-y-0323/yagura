@@ -71,6 +71,20 @@ describe('the column of a task', () => {
       'closed',
     ],
     [
+      'lost its window before a daemon start without a report',
+      { window_id: null, window_opened: true },
+      [],
+      'now',
+      'closed',
+    ],
+    [
+      'was given a new window after a daemon start',
+      { window_id: 'w-task', window_opened: true },
+      live,
+      'now',
+      'window',
+    ],
+    [
       'failed and lost its window',
       { window_id: 'w-task', report: report('failed') },
       [],
@@ -99,6 +113,13 @@ describe('the column of a task', () => {
     ['stays done as its last turn runs out', 'running', 900, 'standing', 'done'],
     ['stays done while it rests on its report', 'waiting_input', 1_001, 'standing', 'done'],
     ['stays done when nobody reads the report', 'waiting_input', 1_001, 'no_reader', 'done'],
+    [
+      'stays done when its last turn began in the second it reported',
+      'running',
+      1_000.9,
+      'standing',
+      'done',
+    ],
     ['goes back when a later turn runs', 'running', 1_001, 'standing', 'now'],
     ['goes back when it asks for permission', 'waiting_approval', 1_001, 'standing', 'now'],
     ['goes back when it got a new instruction', 'waiting_input', 900, 'instruction', 'now'],
@@ -204,7 +225,7 @@ describe('what a card says', () => {
     });
     const stages = stageTasks(detail, []);
 
-    expect(startsLine(last, stages, true)).toBe(
+    expect(startsLine(last, stages, { isPending: true, isRefused: false })).toBe(
       plans.startsAfter(sanitizeForDisplay('Task first'), 1)
     );
     expect(dependenciesOf(last, stages).map(({ isDone }) => isDone)).toEqual([true, false, false]);
@@ -214,8 +235,14 @@ describe('what a card says', () => {
     const free = task('free', 0);
     const stages = stageTasks(plan({ waves: [['free']], tasks: [free] }), []);
 
-    expect(startsLine(free, stages, true)).toBe(plans.startsOnApproval);
-    expect(startsLine(free, stages, false)).toBe(plans.startsAnyTime);
+    const says = (isPending: boolean, isRefused: boolean): string =>
+      startsLine(free, stages, { isPending, isRefused });
+    expect(says(true, false)).toBe(plans.startsOnApproval);
+    expect(says(false, false)).toBe(plans.startsAnyTime);
+    expect([says(true, true), says(false, true)]).toEqual([
+      plans.startsRefused,
+      plans.startsRefused,
+    ]);
   });
 });
 

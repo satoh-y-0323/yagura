@@ -44,6 +44,7 @@ function task(taskId: string, assignment: TaskAssignment | null = SHOWN): PlanTa
         ? { source: 'unassigned', assignment: null }
         : { source: 'parent', assignment },
     window_id: null,
+    window_opened: false,
     report: null,
     review_mark: null,
     has_instruction: false,

@@ -4,8 +4,9 @@ import type { ComponentProps } from 'svelte';
 import { describe, expect, it } from 'vitest';
 
 import { sanitizeForDisplay } from '../display/untrusted-text';
+import { NO_REWRITE } from '../plans/seen-plans';
 import type { PlanInfo } from '../ipc/plan-boundary';
-import { listed, plan, planSummary, task } from '../test-utils/plans';
+import { CLAUDE, launchProfile, listed, plan, planSummary, task } from '../test-utils/plans';
 import { plans } from '../ui-messages';
 
 import BoardPage from './BoardPage.svelte';
@@ -27,6 +28,8 @@ function draw(shown: PlanInfo, props: Partial<ComponentProps<typeof BoardPage>> 
       ],
       selectedPlanId: shown.plan_id,
       plan: shown,
+      gonePlanTitle: null,
+      rewrite: NO_REWRITE,
       knownPlans: new Map(),
       windows: [],
       nowMs: NOW_MS,
@@ -34,6 +37,7 @@ function draw(shown: PlanInfo, props: Partial<ComponentProps<typeof BoardPage>> 
       unappliedPlanIds: new Set<string>(),
       ownerAssignmentFailure: null,
       onSelectPlan: nothing,
+      onLookAtTask: nothing,
       onDeletePlan: nothing,
       onPutDraft: nothing,
       onDiscardDraft: nothing,
@@ -116,6 +120,61 @@ describe('the Board page', () => {
     const approved = draw(plan({ review: 'approved' }));
     expect(approveButton(approved)).toBeUndefined();
     expect(wordsOf(approved)).toContain(plans.planApproved);
+  });
+
+  it('tells in place of the usual words how a waiting plan differs from what was looked at', () => {
+    const waiting = plan({ review: 'pending' });
+    expect(wordsOf(draw(waiting))).toContain(plans.reviewPendingDetail);
+
+    const gone = sanitizeForDisplay('Old step');
+    const words = wordsOf(
+      draw(waiting, { rewrite: { marks: { alpha: 'changed' }, removed: [gone] } })
+    );
+    expect(words).toContain(plans.reviewRewrittenTitle(2));
+    expect(words).toContain(plans.reviewRewrittenDetail);
+    expect(words).toContain(plans.reviewRewrittenRemoved(gone, 0));
+    expect(words).not.toContain(plans.reviewPendingDetail);
+  });
+
+  it('says that the plan on it was deleted and leaves the choice of another to the user', () => {
+    const waiting = planSummary('plan-b', { review: 'pending' });
+    const gone = { plan: null, gonePlanTitle: sanitizeForDisplay('Ship the ledger') };
+    const html = draw(plan(), { ...gone, planList: [waiting] });
+
+    expect(wordsOf(html)).toContain(plans.planGoneTitle(gone.gonePlanTitle));
+    expect(wordsOf(html)).toContain(plans.planGoneDetail);
+    expect(wordsOf(html)).toContain(plans.otherPending(1));
+    expect(html).toContain('data-focus-part="plans"');
+    expect(wordsOf(draw(plan(), { ...gone, planList: [] }))).toContain(plans.noPlansDetail);
+  });
+
+  it('names a plan as the plan itself does, whole while it waits, with its ticket', () => {
+    const renamed = plan({ review: 'pending', title: sanitizeForDisplay('New name') });
+    const listedAs = planSummary(renamed.plan_id, {
+      title: sanitizeForDisplay('Old name'),
+      review: 'pending',
+      ticket_ref: sanitizeForDisplay('tracker 7'),
+    });
+    const html = draw(renamed, { planList: [listedAs] });
+
+    expect(wordsOf(html)).toContain('New name');
+    expect(wordsOf(html)).not.toContain('Old name');
+    expect(wordsOf(html)).toContain('tracker 7');
+    expect(html).toContain('board-page__title--whole');
+    expect(draw(plan())).not.toContain('board-page__title--whole');
+  });
+
+  it('does not call a task ready whose profile cannot take it', () => {
+    const [alpha] = plan().tasks.map((entry) => ({ ...entry, has_instruction: true }));
+    if (alpha === undefined) {
+      throw new Error('the plan should have a task');
+    }
+    const html = draw(plan({ waves: [['alpha']], tasks: [alpha] }), {
+      profileOptions: [launchProfile(CLAUDE.profile, ['launch_prompt'])],
+    });
+
+    expect(cardsOf(html).get('alpha')?.words).toContain(plans.startsRefused);
+    expect(wordsOf(html)).not.toContain(plans.startsAnyTime);
   });
 
   it('offers the oldest other plan to approve, and none when only this one waits', () => {

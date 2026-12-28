@@ -110,7 +110,8 @@ default instead of being an error.
 - **A daemon restart clears the owner and the task links only of windows it did not find.** A
   window the next daemon takes back keeps its id, and with it the plans it owns and the task it is
   bound to; a plan never keeps pointing at a window that no longer exists. The plans themselves,
-  their tasks and the operator's overrides are kept. A plan left without an owner stays read-only
+  their tasks and the operator's overrides are kept, and so is whether a task ever had a window
+  (`window_opened`). A plan left without an owner stays read-only
   to agents until the operator names a new one.
 - **The GUI** can also set or clear a task's override, delete any plan, and edit the role table.
   Agents cannot do any of these.
@@ -174,7 +175,7 @@ only ever looks at the tasks on the Board page.
 ### The Board page
 
 The Board shows one plan at a time. Its name is at the top, with how far it is ("2 of 7 done, 3 under
-way"), whether you approved it and who owns it below it, and a small bar with a piece for each task. Pressing the
+way"), whether you approved it, who owns it and its ticket reference below it, and a small bar with a piece for each task. Pressing the
 name opens the list of plans: the ones that wait for your review first, the oldest on top, then the others, the newest on
 top. A row says how many of its tasks are done, or how many it has while yagura has not read it, the plan's
 ticket reference as it was given (an invisible character in it is written out), and, in words, **Needs review**,
@@ -184,7 +185,8 @@ sidebar, says how many plans need your review or, when none does, how many chang
 **Which plan it opens on.** The one that has waited longest for your review; when none waits, the one you looked at
 last, else the newest. **Open plan in the Board** in an owner window's menu opens the plan it names. While the
 Board is open it stays on the plan you look at, whatever arrives: **1 other plan is waiting for your review** appears
-beside the name, and pressing it opens the one that has waited longest.
+beside the name, and pressing it opens the one that has waited longest. When the plan you look at is deleted by anyone
+but you, the page says so and you choose the next one from the list or with that button.
 
 **The three columns.** Each task is a card with its name, its state and its window.
 
@@ -196,10 +198,24 @@ beside the name, and pressing it opens the one that has waited longest.
 
 Pressing a card under **Now** goes to the task's window and closes the page; the small button beside its name opens its
 details. Pressing any other card opens its details: what it starts after, its report, what it runs with and the fields to
-change that, its role, the files it writes and its instruction. The details are beside the columns, and over them when
+change that, its role, the files it writes and its instruction. A card under **Next** says **Can't start with its
+profile** when the profile cannot take the task's instruction at launch, and the details say what to do about it. The details are beside the columns, and over them when
 the page is narrow. Each column scrolls by itself; on a narrow page, or beside the details, the columns follow one another.
 
-While a plan waits for your review, a band above the columns says so and has **Approve plan**. **Change owner…** and
+While a plan waits for your review, a band above the columns says so and has **Approve plan**. Tasks added or changed
+after the approval open without another one (see [above](#confirming-a-plan)).
+
+Its owner may still rewrite a plan that waits. When it is no longer what you looked at, also when it changed while the
+Board was closed, the band says how many tasks changed since, and the ones added or changed are tagged **New** or
+**Changed**. A tag goes when you open that task's details, and once all are gone the band says what it did before.
+Tasks that were taken out have no card, so the band names them until you approve the plan or they are back. Counted are changes of a task's name, role,
+write targets, dependencies, instruction and the assignment its owner proposes, not what you change yourself.
+yagura remembers what you looked at until it quits.
+
+For half a second after a plan comes up, or after it was rewritten, **Approve plan** does not act, so that a press
+meant for what was there before approves nothing. The menu of windows below waits the same way.
+
+**Change owner…** and
 **Delete plan…** are in the `⋯` menu beside the progress bar. The first opens a menu of the open windows, and choosing
 one hands the plan to it; the page says so when no open window owns the plan. The second asks first, and then the Board
 shows the plan it would open on. With no plan the page says **No plans yet**. A plan's new and changed task marks are

@@ -119,7 +119,7 @@ is on screen at both ends moves.
 The Board answers how far a plan is and whether it needs you, before anything else. It shows one plan; its name opens
 the list of the others.
 
-- The heading has the plan's name, how far it is in words, and one small piece for each task: filled when it is done,
+- The heading has the plan's name, whole while you are asked to approve it, how far it is in words, and one small piece for each task: filled when it is done,
   gray while it is under way, amber while it waits for you, an outline when it is still to come. Whatever is done
   seldom and cannot be undone is behind `⋯`.
 - The tasks stand under **Now**, **Next** and **Done**, not by wave. A card has the task's
@@ -130,7 +130,10 @@ the list of the others.
   the plan's owner first.
 - A task that cannot start yet says what it starts after by the name of that task. No id is shown.
 - A plan that waits for your review has a band on the weak lamp above the columns, with the one main button of the page.
-  Once it is approved a small word below the name says so.
+  Once it is approved a small word below the name says so. When the plan is rewritten after you looked at it, the band
+  says so in the same place and the cards that changed are tagged, until you have opened them.
+- A plan that is deleted while you look at it leaves its name and the word that it was deleted. Never put another plan in
+  its place: you would act on that one for the first.
 
 However many tasks there are, the heading and the names of the columns stay in view and each column scrolls by itself.
 Where three columns have no room, they follow one another in one that scrolls. A card slides to its new place when its

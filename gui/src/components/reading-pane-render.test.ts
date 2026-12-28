@@ -28,6 +28,7 @@ const TASK: PlanTaskInfo = {
   user: null,
   resolved: { source: 'unassigned', assignment: null },
   window_id: null,
+  window_opened: false,
   report: null,
   review_mark: null,
   has_instruction: true,

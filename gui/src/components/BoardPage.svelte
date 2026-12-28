@@ -8,6 +8,7 @@
   import type { ComponentProps } from 'svelte';
 
   import type { UiText } from '../display/ui-text';
+  import type { DisplayLine } from '../display/untrusted-text';
   import type { PlanInfo, PlanSummary } from '../ipc/plan-boundary';
   import {
     ownerCandidates,
@@ -27,7 +28,7 @@
   import PopupMenu from './PopupMenu.svelte';
   import { keepFocus, provideFocusRoot } from './focus-keeper';
   import type { Rect } from './menu-position';
-  import { closeOnEscape } from './panel-focus';
+  import { claimEscape } from './panel-focus';
   import { tooltip } from './tooltip';
 
   type BoardProps = ComponentProps<typeof PlanBoard>;
@@ -40,6 +41,9 @@
   export let selectedPlanId: string | null;
   /** The plan selected, `null` until it is read. */
   export let plan: PlanInfo | null;
+  /** The name of the plan selected once it was deleted while it was shown, `null` otherwise. */
+  export let gonePlanTitle: DisplayLine | null;
+  export let rewrite: BoardProps['rewrite'];
   /** The plans read so far, for how far each is in the list. */
   export let knownPlans: ReadonlyMap<string, PlanInfo>;
   export let windows: readonly BoardWindow[];
@@ -49,6 +53,7 @@
   export let unappliedPlanIds: ReadonlySet<string>;
   export let ownerAssignmentFailure: BoardProps['ownerAssignmentFailure'];
   export let onSelectPlan: (planId: string) => void;
+  export let onLookAtTask: BoardProps['onLookAtTask'];
   export let onDeletePlan: (planId: string) => void;
   export let onPutDraft: BoardProps['onPutDraft'];
   export let onDiscardDraft: BoardProps['onDiscardDraft'];
@@ -65,10 +70,14 @@
 
   let titleButton: HTMLButtonElement | undefined;
   let actionsButton: HTMLButtonElement | undefined;
+  let board: { stepBack: () => boolean } | undefined;
   let menu: { kind: MenuKind; anchor: Rect; planId: string | null } | null = null;
 
   $: summary = planList.find((entry) => entry.plan_id === selectedPlanId) ?? null;
-  $: title = summary?.title ?? plan?.title ?? null;
+  // The plan read comes before the list, which is read apart from it.
+  $: title = plan?.title ?? summary?.title ?? (planList.length === 0 ? null : gonePlanTitle);
+  $: isTitleWhole = (plan?.review ?? summary?.review) === 'pending';
+  $: ticket = summary?.ticket_ref ?? null;
   $: stages = plan === null ? null : stageTasks(plan, windows);
   $: progress = stages === null ? null : progressOf(stages);
   $: review = plan === null ? null : reviewBannerKind(plan);
@@ -129,6 +138,18 @@
     return plans.doneOfTotal(done, total);
   }
 
+  /** Closes the innermost part open over the columns; `false` when there is none. */
+  export function stepBack(): boolean {
+    return board?.stepBack() ?? false;
+  }
+
+  /** Escape, wherever on the page: one step back, and off the page from the columns. */
+  function leave(): void {
+    if (!stepBack()) {
+      onClose();
+    }
+  }
+
   function deleteShownPlan(): void {
     if (plan !== null) {
       onDeletePlan(plan.plan_id);
@@ -139,12 +160,7 @@
   keepFocus();
 </script>
 
-<section
-  class="board-page"
-  data-focus-root="board"
-  use:closeOnEscape={onClose}
-  aria-label={nav.board}
->
+<section class="board-page" data-focus-root="board" use:claimEscape={leave} aria-label={nav.board}>
   <header class="board-page__header">
     <div class="board-page__titles">
       <div class="board-page__name">
@@ -156,6 +172,7 @@
               bind:this={titleButton}
               type="button"
               class="board-page__title"
+              class:board-page__title--whole={isTitleWhole}
               data-focus-part="plans"
               aria-haspopup="menu"
               aria-expanded={menu?.kind === 'plans'}
@@ -186,6 +203,9 @@
           {/if}
           {#if owner !== null && owner.kind === 'live'}
             <span>{plans.ownerLine(owner.displayName)}</span>
+          {/if}
+          {#if ticket !== null}
+            <span>{ticket}</span>
           {/if}
         </p>
       {/if}
@@ -281,8 +301,10 @@
       <span class="popup-menu__label">{plans.deletePlanItem}</span>
     </button>
   </PopupMenu>
+  <!-- It opens under the press that chose it, so the second of two presses must not choose a window. -->
   <PopupMenu
     isOpen={menu?.kind === 'owner'}
+    guardedAs={candidates.map(({ windowId }) => windowId).join(' ')}
     anchor={menu?.anchor ?? null}
     keepOpenWithin={actionsButton}
     onClose={() => closeMenu('owner')}
@@ -303,7 +325,15 @@
     {/each}
   </PopupMenu>
 
-  {#if planList.length === 0}
+  {#if gonePlanTitle !== null}
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+    <div class="board-page__panel board-page__panel--empty" tabindex="0" role="status">
+      <h2 class="board-page__empty-title">{plans.planGoneTitle(gonePlanTitle)}</h2>
+      <p class="board-page__empty-detail">
+        {planList.length === 0 ? plans.noPlansDetail : plans.planGoneDetail}
+      </p>
+    </div>
+  {:else if planList.length === 0}
     <!-- Nothing here takes focus, so the panel does and keyboard users reach its text. -->
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
     <div class="board-page__panel board-page__panel--empty" tabindex="0">
@@ -314,12 +344,15 @@
     <div class="board-page__panel">
       {#if plan !== null && stages !== null}
         <PlanBoard
+          bind:this={board}
           {plan}
+          {rewrite}
           {stages}
           {windows}
           {nowMs}
           {drafts}
           {ownerAssignmentFailure}
+          {onLookAtTask}
           {onPutDraft}
           {onDiscardDraft}
           {onSetTaskAssignment}
@@ -409,6 +442,15 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  /* The user approves it by this name, so all of it is in view; one that would push the tasks and
+     the button that approves them out of view scrolls instead. */
+  .board-page__title--whole .board-page__title-text {
+    max-height: 40vh;
+    overflow-y: auto;
+    overflow-wrap: anywhere;
+    white-space: normal;
   }
 
   .board-page__heading:focus-visible,
@@ -501,6 +543,11 @@
   @container (inline-size < 720px) {
     .board-page__header {
       flex-wrap: wrap;
+    }
+
+    /* Room that the rest does not take from it. */
+    .board-page__titles {
+      min-width: 60%;
     }
 
     .board-page__others,

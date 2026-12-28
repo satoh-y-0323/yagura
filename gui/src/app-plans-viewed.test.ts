@@ -27,6 +27,7 @@ function task(taskId: string, overrides: Partial<PlanTaskInfo> = {}): PlanTaskIn
       assignment: { profile: 'claude', model: null, effort: null },
     },
     window_id: null,
+    window_opened: false,
     report: null,
     review_mark: null,
     has_instruction: false,

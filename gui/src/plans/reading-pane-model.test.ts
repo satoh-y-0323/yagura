@@ -48,6 +48,7 @@ function task(overrides: Partial<PlanTaskInfo> = {}): PlanTaskInfo {
     user: null,
     resolved: { source: 'unassigned', assignment: null },
     window_id: null,
+    window_opened: false,
     report: REPORT,
     review_mark: null,
     has_instruction: false,

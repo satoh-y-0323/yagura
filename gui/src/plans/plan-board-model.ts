@@ -150,19 +150,16 @@ export function planReloadFor(event: PlanBoardEvent, selectedPlanId: string | nu
 }
 
 /**
- * Drops the selection only when the read that failed named the plan still
- * selected and was refused as `plan_not_found`; a selection made after the
- * failed read was sent no longer matches `failedPlanId` and is kept.
+ * Whether a failed read tells that the selected plan is gone: only when the read named the plan
+ * still selected and was refused as `plan_not_found`. A selection made after the read was sent
+ * no longer matches `failedPlanId`.
  */
-export function selectionAfterPlanReadFailure(
+export function isSelectedPlanGone(
   selectedPlanId: string | null,
   failedPlanId: string,
   error: unknown
-): string | null {
-  if (selectedPlanId !== failedPlanId) {
-    return selectedPlanId;
-  }
-  return isPlanNotFound(error) ? null : selectedPlanId;
+): boolean {
+  return selectedPlanId === failedPlanId && isPlanNotFound(error);
 }
 
 /** Whether a plan command was refused because the daemon no longer has the plan. */
