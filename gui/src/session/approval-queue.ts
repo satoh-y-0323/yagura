@@ -226,6 +226,11 @@ export function head(state: ApprovalQueueState): ApprovalRequest | null {
   return state.items.find((entry) => !state.inFlightIds.has(entry.request_id)) ?? null;
 }
 
+/** Whether the request still needs the user's answer; one that is on its way does not. */
+export function isAwaitingAnswer(state: ApprovalQueueState, requestId: string): boolean {
+  return holds(state, requestId) && !state.inFlightIds.has(requestId);
+}
+
 /** The queue as its two places read it: each with its own requests, the oldest first. */
 export interface AskedIn {
   /** The requests of the window that is asked about in its own band. */
@@ -246,6 +251,39 @@ export function askedIn(state: ApprovalQueueState, bandWindowId: string | null):
   return {
     band: { ...state, items: state.items.filter(isInBand) },
     card: { ...state, items: state.items.filter((request) => !isInBand(request)) },
+  };
+}
+
+/** One of the two places: whether its request is in view, and how many it says there are. */
+export interface AskedPlace {
+  isShown: boolean;
+  awaitingCount: number;
+}
+
+/**
+ * Which of the two places has its request in view. Where they have no room beside each other, the
+ * older request is asked and the other waits behind it, so that none that comes later takes the
+ * place of one the user is reading. The one in view then counts both places.
+ * @param state the current queue
+ * @param asked the same queue by place
+ * @param now which of the two are measured and have a place, and whether both fit at once
+ */
+export function askedAtOnce(
+  state: ApprovalQueueState,
+  asked: AskedIn,
+  now: { isBandReady: boolean; isCardReady: boolean; haveRoom: boolean }
+): Record<keyof AskedIn, AskedPlace> {
+  const [band, card] = [head(asked.band), head(asked.card)];
+  const areBothAsked = band !== null && card !== null;
+  const areBothShown = areBothAsked && now.isBandReady && now.isCardReady && now.haveRoom;
+  const oldest = head(state);
+  const place = (request: ApprovalRequest | null, isReady: boolean, own: ApprovalQueueState) => ({
+    isShown: request !== null && isReady && (areBothShown || request === oldest),
+    awaitingCount: awaitingAnswerCount(areBothShown ? own : state),
+  });
+  return {
+    band: place(band, now.isBandReady, asked.band),
+    card: place(card, now.isCardReady, asked.card),
   };
 }
 

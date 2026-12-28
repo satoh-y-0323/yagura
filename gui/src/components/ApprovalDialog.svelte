@@ -9,8 +9,7 @@
    * right of the work area for all that is not asked in a band. It never takes the focus, so a key
    * meant for a terminal answers nothing.
    *
-   * A band is drawn hidden while its window has no room for all of it, or the card needs its room,
-   * so that it can tell when there is room again.
+   * One that waits for room is drawn hidden, so that it can tell when there is room again.
    */
   import { afterUpdate } from 'svelte';
 
@@ -39,8 +38,13 @@
   export let card: ApprovalCardPlace | null = null;
   /** Whether the requesting window is still in the window list. */
   export let isRequesterOpen: boolean = true;
-  /** How many requests await the user's answer in this place, this one included. */
+  /** How many requests this one stands for: those that come up here in turn, itself included. */
   export let awaitingCount: number;
+  /**
+   * How many await an answer in all. It keeps the room for this count, so that what is counted
+   * here does not change how high it is.
+   */
+  export let totalCount: number;
   /** How long until the request is denied by itself, `null` when the daemon did not say. */
   export let remainingMs: number | null;
   /** What the user sees here and where, for the guard of the buttons; see `ApprovalDisplay`. */
@@ -50,7 +54,7 @@
   export let decisionFailure: UiText | DisplayLine | null;
   /** Whether a modal dialog is open, which nothing outside it is read out through. */
   export let isBehindModal: boolean;
-  /** Whether the user sees it; a band is only measured while they do not. */
+  /** Whether the user sees it; it is only measured while they do not. */
   export let isShown: boolean = true;
   /** Told whether a band fits its window, at once and whenever that changes. */
   export let onFit: ((requestId: string, fit: BandFit) => void) | null = null;
@@ -123,10 +127,11 @@
     : { widths: cardWidths, onNeeds: (needs) => onNeeds?.(request.request_id, needs) }}
   use:entersAtDeny
   on:mousedown={keepKeyboard}
+  on:scroll={guard.look}
 >
   <div class="approval__row">
     <span class="approval__icon"><Icon name="shield-exclamation-point" size="md" /></span>
-    <div class="approval__said" data-approval-scrolls>
+    <div class="approval__said">
       <!-- Read out when it comes, as nothing else tells a screen reader that it is there; one that
            came behind a modal dialog, once that closes. -->
       <div role="alert">
@@ -150,7 +155,16 @@
           </span>
         {/each}
         <span>{dialogs.approvalToolLabel} <code class="approval__tool">{facts.tool}</code></span>
-        {#if awaitingCount > 1}<span>{dialogs.approvalQueuePosition(awaitingCount)}</span>{/if}
+        {#if totalCount > 1}
+          <span class="approval__count">
+            <span class="approval__count-room" aria-hidden="true"
+              >{dialogs.approvalQueuePosition(totalCount)}</span
+            >
+            {#if awaitingCount > 1}
+              <span>{dialogs.approvalQueuePosition(awaitingCount)}</span>
+            {/if}
+          </span>
+        {/if}
       </p>
     </div>
     <div class="approval__actions">
@@ -254,6 +268,7 @@
   .approval--card {
     position: absolute;
     right: var(--space-4);
+    left: auto;
     z-index: var(--z-popover);
     box-sizing: border-box;
     border: var(--line-width) solid var(--lamp-weak-line);
@@ -305,6 +320,18 @@
 
   .approval__tool {
     font-family: var(--font-mono);
+  }
+
+  .approval__count {
+    display: inline-grid;
+  }
+
+  .approval__count > span {
+    grid-area: 1 / 1;
+  }
+
+  .approval__count-room {
+    visibility: hidden;
   }
 
   /* On the lamp every text takes the one color that is read on it; a name's chip has its own ground. */
@@ -422,20 +449,23 @@
     max-height: none;
   }
 
-  /* With too little room for what has to be read, only the buttons stay whole. */
-  .approval--cramped .approval__row {
-    flex: 0 1 auto;
-    grid-template-rows: minmax(0, 1fr) auto;
-    min-height: 0;
-  }
-
-  .approval--cramped .approval__said {
-    max-height: 100%;
+  /* With too little room for what has to be read, all of it scrolls, from the buttons down. */
+  .approval--cramped {
     overflow: auto;
   }
 
-  .approval--cramped .approval__sent {
-    flex-shrink: 1000;
+  .approval--cramped .approval__actions {
+    grid-row: 1;
+  }
+
+  .approval--cramped .approval__said {
+    grid-column: 2;
+    grid-row: 2;
+  }
+
+  .approval--cramped .approval__sent,
+  .approval--cramped .approval__body {
+    flex-shrink: 0;
   }
 
   .approval__no-room {

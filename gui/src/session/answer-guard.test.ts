@@ -45,10 +45,10 @@ describe('acceptsPress', () => {
     expect(acceptsPress(after(frames(1000, 1500)), 1_510, 1_510)).toBe(false);
   });
 
-  it('goes by when the press was made, however late it comes in', () => {
+  it('goes by when the click came, however late the page gets to it', () => {
     expect(acceptsPress(settled, 1_549, 4_000)).toBe(false);
     expect(acceptsPress(settled, 1_550, 4_000)).toBe(true);
-    // Made before the buttons were there at all.
+    // It came before the buttons were there at all.
     expect(acceptsPress(settled, 900, 4_000)).toBe(false);
   });
 
@@ -56,9 +56,9 @@ describe('acceptsPress', () => {
     ['a clock that started long before the page', 80_000_000],
     ['a clock that started long after it', -80_000_000],
     ['no time', 0],
-  ])('goes by the frames alone for a press timed by %s', (_, pressedAt) => {
+  ])('goes by the frames alone for a click timed by %s', (_, clickedAt) => {
     const later = 60_000;
-    expect(acceptsPress(settled, pressedAt, later)).toBe(true);
-    expect(acceptsPress(after(frames(1000, 1500)), pressedAt, later)).toBe(false);
+    expect(acceptsPress(settled, clickedAt, later)).toBe(true);
+    expect(acceptsPress(after(frames(1000, 1500)), clickedAt, later)).toBe(false);
   });
 });

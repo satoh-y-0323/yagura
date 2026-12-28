@@ -41,6 +41,7 @@
     windowId: string;
     request: ApprovalRequest;
     awaitingCount: number;
+    totalCount: number;
     remainingMs: number | null;
     seenAs: string | null;
     isBehindModal: boolean;
@@ -157,6 +158,7 @@
               <ApprovalDialog
                 request={band.request}
                 awaitingCount={band.awaitingCount}
+                totalCount={band.totalCount}
                 remainingMs={band.remainingMs}
                 seenAs={band.seenAs}
                 isBehindModal={band.isBehindModal}

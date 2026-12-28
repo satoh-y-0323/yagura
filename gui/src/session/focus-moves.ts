@@ -99,8 +99,11 @@ export type FocusRequest<P, E> =
   | { kind: 'kept'; snapshot: KeptFocusSnapshot<E> }
   /** A modal dialog about `subject` closed. */
   | { kind: 'after-modal'; subject: string | null; origin: ModalOrigin<P, E> }
-  /** What yagura asked permission for is no longer asked where the focus was. */
-  | { kind: 'after-approval'; origin: ModalOrigin<P, E> }
+  /**
+   * What yagura asked permission for is no longer in view where the focus was: it is settled, or
+   * `isStillAsked` in the other place or behind the request there.
+   */
+  | { kind: 'after-approval'; origin: ModalOrigin<P, E>; isStillAsked: boolean }
   /** The panel `closing` closed; `currentWindowId` was current when it opened. */
   | {
       kind: 'after-panel';
@@ -136,6 +139,8 @@ export interface FocusNow<P, E> {
   /** Whether an element is still an input target ({@link isInputTarget}). */
   isUsable: (element: E) => boolean;
   isOpen: (panel: P) => boolean;
+  /** The Deny button of the oldest request in view, or null. */
+  deny: E | null;
   /** The open panels, most recently focused first. */
   recentPanels: readonly P[];
   exitedCardShown: boolean;
@@ -192,9 +197,13 @@ export function resolveFocusRequest<P, E>(
     case 'after-modal':
       return afterModal(request.subject, request.origin, now);
     case 'after-approval':
-      return hasFallen(now.focus)
-        ? afterModal(null, request.origin, now)
-        : moveTo({ kind: 'none' });
+      if (!hasFallen(now.focus)) {
+        return moveTo({ kind: 'none' });
+      }
+      // The user was answering, so what they press next is not for a terminal.
+      return request.isStillAsked && now.deny !== null
+        ? { kind: 'element', element: now.deny }
+        : afterModal(null, request.origin, now);
     case 'after-panel':
       return afterPanel(request.closing, request.origin, request.currentWindowId, now);
     case 'return-if-lost':

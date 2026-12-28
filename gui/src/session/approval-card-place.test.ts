@@ -28,6 +28,10 @@ describe('approvalCardPlace', () => {
     expect(approvalCardPlace(AREA, null, null)).toMatchObject({ width: 440, showsAll: false });
   });
 
+  it('is not said to cover a band before it is measured', () => {
+    expect(approvalCardPlace(AREA, band(0, 50, 1000, 400), null).coversBand).toBe(false);
+  });
+
   it('stays where it is while the band is beside it', () => {
     expect(approvalCardPlace(AREA, band(0, 50, 544, 150), NEEDS)).toEqual(
       approvalCardPlace(AREA, null, NEEDS)

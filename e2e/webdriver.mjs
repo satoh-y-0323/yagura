@@ -426,8 +426,8 @@ export class Session {
        const beyond = (at, size) => Math.min(at, Math.max(0, at - size + 1));
        const { x: left, y: top } = spot();
        scrollBy({
-         left: beyond(left, innerWidth),
-         top: beyond(top, innerHeight),
+         left: beyond(left, document.documentElement.clientWidth),
+         top: beyond(top, document.documentElement.clientHeight),
          behavior: "instant",
        });
        return spot();`,

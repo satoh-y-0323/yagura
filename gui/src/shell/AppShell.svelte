@@ -1278,6 +1278,8 @@
         ? placedRect(current.display, area)
         : maximizedRect(area);
   $: cardWidths = approvalCardWidths(workSurface.width);
+  $: measuredNeeds =
+    cardNeeds?.requestId === cardRequest?.request_id ? (cardNeeds?.needs ?? null) : null;
   $: cardPlace = approvalCardPlace(
     workSurface,
     measuredFit?.fits === true && currentRect !== null
@@ -1289,11 +1291,14 @@
           size: { width: currentRect.size.width, height: measuredFit.height },
         }
       : null,
-    cardNeeds !== null && cardNeeds.requestId === cardRequest?.request_id ? cardNeeds.needs : null
+    measuredNeeds
   );
-  // Where the card needs the room of the band, the band waits until the card is answered, like the
-  // requests behind it: under the card it could be seen only in part, and not be answered.
-  $: isBandShown = measuredFit?.fits === true && !(cardRequest !== null && cardPlace.coversBand);
+  $: askedNow = approvalQueue.askedAtOnce(approvals, asked, {
+    isBandReady: measuredFit?.fits === true,
+    isCardReady: measuredNeeds !== null,
+    haveRoom: !cardPlace.coversBand,
+  });
+  $: totalAsked = approvalQueue.awaitingAnswerCount(approvals);
   $: isCovered = isAskCovered({
     openDialogs: openModalCount,
     isPaletteRunning: isPickerRunPending,
@@ -1302,13 +1307,13 @@
     isWindowListOpen: isListOpen,
   });
   $: syncBandDisplay({
-    requestId: isBandShown ? (bandRequest?.request_id ?? null) : null,
+    requestId: askedNow.band.isShown ? (bandRequest?.request_id ?? null) : null,
     isCovered,
     // The size of the area too, as what changes it can also move the area.
     place: JSON.stringify([area, currentRect, measuredFit?.top]),
   });
   $: syncCardDisplay({
-    requestId: cardRequest?.request_id ?? null,
+    requestId: askedNow.card.isShown ? (cardRequest?.request_id ?? null) : null,
     isCovered,
     // What the work area shows under it does not move it.
     place: JSON.stringify([workSurface, cardPlace.top, cardPlace.width]),
@@ -2531,16 +2536,18 @@
   /**
    * Follows one place from one step to the next. The buttons go with the request they were
    * about, however that ended, so the keyboard goes back to where it came from if it was on one
-   * of them, unless the user has already sent it elsewhere or to the other request. A request
-   * the user has seen is recorded as such.
+   * of them, unless the user has already sent it elsewhere or to the other request. While that
+   * request only waits out of view, the keyboard stays with what is asked. A request the user has
+   * seen is recorded as such.
    */
   function noteAsked(before: ApprovalDisplay, after: ApprovalDisplay): void {
     const isGone = before.drawnId !== null && before.drawnId !== after.drawnId;
     if (isGone && approvalOrigin !== null) {
       const at = document.activeElement?.closest<HTMLElement>('[data-approval]') ?? null;
       if (at === null || at.dataset['approval'] === before.drawnId) {
-        pendingFocus.offer({ kind: 'after-approval', origin: approvalOrigin });
-        approvalOrigin = null;
+        const isStillAsked = approvalQueue.isAwaitingAnswer(approvals, before.drawnId);
+        pendingFocus.offer({ kind: 'after-approval', origin: approvalOrigin, isStillAsked });
+        approvalOrigin = isStillAsked ? approvalOrigin : null;
       }
     }
     const { drawnId, seenAs } = after;
@@ -2953,6 +2960,7 @@
       hasTerminal,
       isUsable: isUsableElement,
       isOpen: isPanelOpen,
+      deny: drawnDenyButtons()[0] ?? null,
       recentPanels,
       exitedCardShown: card !== null && isUsableElement(card),
       emptyStateShown: emptyState !== null && isUsableElement(emptyState),
@@ -5151,13 +5159,15 @@
                 request={cardRequest}
                 card={cardPlace}
                 isRequesterOpen={isRequesterWindowOpen(cardRequest, $registry.windows)}
-                awaitingCount={approvalQueue.awaitingAnswerCount(asked.card)}
+                awaitingCount={askedNow.card.awaitingCount}
+                totalCount={totalAsked}
                 remainingMs={approvalQueue.remainingMs(
                   approvals,
                   cardRequest.request_id,
                   approvalNowMs
                 )}
                 seenAs={cardDisplay.seenAs}
+                isShown={askedNow.card.isShown}
                 {cardWidths}
                 onNeeds={(requestId: string, needs: CardNeeds) => {
                   cardNeeds = { requestId, needs };
@@ -5197,7 +5207,8 @@
                 : {
                     windowId: currentId,
                     request: bandRequest,
-                    awaitingCount: approvalQueue.awaitingAnswerCount(askedInPlace.band),
+                    awaitingCount: askedNow.band.awaitingCount,
+                    totalCount: totalAsked,
                     remainingMs: approvalQueue.remainingMs(
                       approvals,
                       bandRequest.request_id,
@@ -5210,7 +5221,7 @@
                       bandRequest.request_id
                     ),
                     onDecide: decideApproval,
-                    isShown: isBandShown,
+                    isShown: askedNow.band.isShown,
                     onFit: (requestId: string, fit: BandFit) => {
                       bandFit = { requestId, fit };
                     },

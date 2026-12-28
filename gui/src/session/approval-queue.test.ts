@@ -23,6 +23,7 @@ import {
   head,
   holds,
   size,
+  askedAtOnce,
   askedIn,
   awaitingAnswerCount,
   remainingMs,
@@ -877,6 +878,67 @@ describe('askedIn', () => {
 
     const failed = failDecision(sent, 'shown-1', LINE);
     expect(head(askedIn(failed, 'w-shown').band)?.request_id).toBe('shown-1');
+  });
+});
+
+describe('askedAtOnce', () => {
+  const inBand = requesterWindow('w-shown');
+  const elsewhere = requesterWindow('w-other');
+  const queueOf = (...places: ('band' | 'card')[]): ApprovalQueueState =>
+    places
+      .map((place, index) =>
+        makeRequest(`${index}`, { requester: place === 'band' ? inBand : elsewhere })
+      )
+      .reduce(enqueue, emptyQueue());
+  const READY = { isBandReady: true, isCardReady: true, haveRoom: true };
+  const at = (isShown: boolean, awaitingCount: number) => ({ isShown, awaitingCount });
+
+  it.each([
+    ['the band alone', ['band', 'band'], {}, at(true, 2), at(false, 2)],
+    ['the card alone', ['card'], {}, at(false, 1), at(true, 1)],
+    ['both where there is room', ['card', 'band', 'card'], {}, at(true, 1), at(true, 2)],
+    [
+      'the band, when its request is older',
+      ['band', 'card', 'card'],
+      { haveRoom: false },
+      at(true, 3),
+      at(false, 3),
+    ],
+    [
+      'the card, when its request is older',
+      ['card', 'band', 'band'],
+      { haveRoom: false },
+      at(false, 3),
+      at(true, 3),
+    ],
+    [
+      'the older band while the card is not measured',
+      ['band', 'card'],
+      { isCardReady: false },
+      at(true, 2),
+      at(false, 2),
+    ],
+    [
+      'nothing in place of an older one that is not measured',
+      ['card', 'band'],
+      { isCardReady: false },
+      at(false, 2),
+      at(false, 2),
+    ],
+  ] as const)('shows %s', (_, places, now, band, card) => {
+    const state = queueOf(...places);
+    expect(askedAtOnce(state, askedIn(state, 'w-shown'), { ...READY, ...now })).toEqual({
+      band,
+      card,
+    });
+  });
+
+  it('goes on to the other place once the older request is answered', () => {
+    const sent = markInFlight(queueOf('band', 'card'), '0');
+    expect(askedAtOnce(sent, askedIn(sent, 'w-shown'), { ...READY, haveRoom: false })).toEqual({
+      band: at(false, 1),
+      card: at(true, 1),
+    });
   });
 });
 

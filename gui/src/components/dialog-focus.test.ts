@@ -97,6 +97,7 @@ function drawApproval(
       card: { top: 60, width: 440, maxHeight: 500, coversBand: false, showsAll },
       isRequesterOpen: true,
       awaitingCount: 3,
+      totalCount: 3,
       remainingMs,
       seenAs: null,
       decisionFailure: null,

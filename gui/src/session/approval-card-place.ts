@@ -92,7 +92,8 @@ export function approvalCardPlace(
     ...wholeHeight,
   ];
   if (needs === null) {
-    return between(narrow, HEADER_ROOM, area.height - MARGIN);
+    // Nothing to go by yet, so it is not said to take the band's room.
+    return { ...between(narrow, HEADER_ROOM, area.height - MARGIN), coversBand: false };
   }
   return places.find(({ showsAll }) => showsAll) ?? between(wide, EDGE, area.height - EDGE);
 }

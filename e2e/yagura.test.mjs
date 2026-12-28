@@ -773,7 +773,6 @@ test("only a request that ends a window's program has an Allow button that warns
       await page.waitGone(part("region", headline, frame("asker")));
       const card = part("region", headline);
       await page.find(card);
-      const shownAt = Date.now();
       await app.capture(step);
       assert.equal(await fillOf(button("Allow", card)), fill, step);
       assert.ok(!(await holdsFocus(page, card)), "it took the focus");
@@ -784,11 +783,7 @@ test("only a request that ends a window's program has an Allow button that warns
           await page.find(button("Deny", card)),
         ),
       );
-      // The card itself takes no click until it has been up for half a second.
-      await waitFor(
-        "the card to take a click",
-        () => Date.now() - shownAt > 500,
-      );
+      await settled(page, card);
       await page.click(button(decision, card));
       await page.waitGone(card);
       await waitFor("the answer", () => lines(answers).length > answered);
@@ -2433,23 +2428,41 @@ test("requests that come together are answered one after the other, the oldest f
     await typist.isTypedInto();
 
     // An open dialog keeps the keyboard, and the card behind it takes nothing until it closes.
-    const card = await page.box(ofRival);
-    const deny = await page.box(button("Deny", ofRival));
+    // The page is laid out so wide that the card is beside the dialog.
+    await page.layOut(1800, 600);
+    await settled(page, ofRival);
+    const deny = await page.find(button("Deny", ofRival));
+    const spot = middleOf(await page.boxOf(deny));
     await page.click(button("New window", SIDEBAR));
     const form = part("dialog", "New window");
     await page.find(part("radio", "Shell", form));
     await app.capture("behind");
     await toHeader(page);
     assert.ok(await holdsFocus(page, form));
-    // Beside the dialog, which lies over the buttons.
-    const beside = card.right - 8;
-    assert.ok(beside > (await page.box(form)).right, "the dialog is there too");
-    await page.clickAt(beside, middleOf(deny)[1]);
+    const { x, y } = await page.onScreen({ x: spot[0], y: spot[1] });
+    assert.ok(
+      await page.run(
+        `const [form, deny, x, y] = arguments;
+         const isAt = (part) => {
+           const { left, top, right, bottom } = part.getBoundingClientRect();
+           return left <= x && x <= right && top <= y && y <= bottom;
+         };
+         return isAt(deny) && !isAt(form);`,
+        await page.find(form),
+        deny,
+        x,
+        y,
+      ),
+      "Deny is not beside the dialog",
+    );
+    await page.clickAt(...spot);
     await toHeader(page);
     if ((await page.shown(form)).length > 0) await page.type(KEYS.escape);
     await page.waitGone(form);
     await settled(page, ofRival);
     assert.equal(answered("rival"), 0);
+    await page.layOut(1200, 600);
+    await settled(page, ofRival);
 
     // So does an open menu, which the click only closes.
     await page.click(button("Window menu", frame("typist")));
@@ -2492,12 +2505,23 @@ test("requests that come together are answered one after the other, the oldest f
     await page.waitGone(ofRival);
     await toHeader(page);
     await waitFor("the focus in the band", () => holdsFocus(page, ofAsker));
+    // One that comes up elsewhere meanwhile leaves the keyboard on the button it is on.
+    order(app, "rival", "broadcast_chat");
+    await settled(page, ofRival);
+    await focusIsOn(page, /^Deny$/);
+    assert.ok(await holdsFocus(page, ofAsker), "not on the button it was on");
     await page.type(KEYS.enter);
     assert.match(await first(1), DENIED);
     await page.waitGone(ofAsker);
-    await waitFor("the focus back in the terminal", () =>
-      holdsFocus(page, frame("asker")),
+    await waitFor(
+      "the focus back in the terminal",
+      async () =>
+        !(await holdsFocus(page, ofRival)) &&
+        (await holdsFocus(page, frame("asker"))),
     );
+    await settled(page, ofRival);
+    await page.click(button("Deny", ofRival));
+    assert.match(await second(1), DENIED);
   }));
 
 test("the notification bar tells no waiting window, and is there only as long as it holds a notice", () =>
@@ -2600,11 +2624,10 @@ test("everything in the header of a window can be done with the keyboard alone, 
       await page.type(`broadcast_chat${KEYS.enter}`);
       const band = part("region", /^asker wants to post/, frame("asker"));
       await page.find(band);
-      const shownAt = Date.now();
       await toHeader(page);
       await focusIsOn(page, /^Deny$/);
       await app.capture("on-the-band");
-      await waitFor("the band to take a key", () => Date.now() - shownAt > 500);
+      await settled(page, band);
       await press(KEYS.enter);
       assert.match(await answer(0), /request was denied/);
       await page.waitGone(band);
@@ -2612,12 +2635,11 @@ test("everything in the header of a window can be done with the keyboard alone, 
       // The answer sent the keyboard back to the terminal, where the next question is asked.
       await page.type(`broadcast_chat${KEYS.enter}`);
       await page.find(band);
-      const againAt = Date.now();
       await toHeader(page);
       await focusIsOn(page, /^Deny$/);
       await press(KEYS.tab);
       await focusIsOn(page, /^Allow$/);
-      await waitFor("the band to take a key", () => Date.now() - againAt > 500);
+      await settled(page, band);
       await press(KEYS.enter);
       assert.doesNotMatch(await answer(1), /request was denied/);
       await page.waitGone(band);

@@ -34,7 +34,7 @@ function measure(card: HTMLElement, widths: CardWidths): CardNeeds {
   const noRoom = card.querySelector<HTMLElement>('[data-approval-no-room]');
   const { width, maxHeight } = card.style;
   const wasHidden = more?.hidden;
-  const scrolled = [...card.querySelectorAll('[data-approval-scrolls]')].map(
+  const scrolled = [card, ...card.querySelectorAll('[data-approval-scrolls]')].map(
     (part) => [part, part.scrollTop] as const
   );
 

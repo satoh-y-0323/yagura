@@ -1,7 +1,8 @@
 /**
  * When a press on Deny or Allow counts: only once the user has had the buttons before them, in
  * one place, for half a second, so that one that comes up under the pointer is not pressed by
- * reflex. Pure: the caller tells each frame, and where the buttons are in it.
+ * reflex. A press is told by its click, which comes when it is let go. Pure: the caller tells each
+ * frame, and where the buttons are in it.
  */
 
 const GUARD_MS = 500;
@@ -10,7 +11,7 @@ const GUARD_MS = 500;
  * the user nothing new, and what they pressed meanwhile comes in all at once afterwards.
  */
 const FRAME_MS = 100;
-/** A press said to be older than this, or yet to come, was timed by a clock other than the page's. */
+/** A click said to be older than this, or yet to come, was timed by a clock other than the page's. */
 const OLDEST_PRESS_MS = 10_000;
 
 export interface AnswerGuard {
@@ -44,14 +45,15 @@ export function isSettled({ seenMs }: AnswerGuard): boolean {
 /**
  * Whether a press counts. Its own time is asked as well as the frames, as it may have waited for
  * the page; it is left out where it cannot be from the page's clock.
- * @param pressedAt the `timeStamp` of the event
+ * @param clickedAt the `timeStamp` of the click: when the button of the mouse or the key was let go,
+ *   or for Enter when it was pressed
  * @param nowMs the time now, on the page's clock
  */
-export function acceptsPress(guard: AnswerGuard, pressedAt: number, nowMs: number): boolean {
+export function acceptsPress(guard: AnswerGuard, clickedAt: number, nowMs: number): boolean {
   if (!isSettled(guard) || guard.drawnAt === null) {
     return false;
   }
-  const age = nowMs - pressedAt;
+  const age = nowMs - clickedAt;
   const isOnPageClock = age >= 0 && age <= OLDEST_PRESS_MS;
-  return !isOnPageClock || pressedAt - guard.drawnAt >= GUARD_MS;
+  return !isOnPageClock || clickedAt - guard.drawnAt >= GUARD_MS;
 }
