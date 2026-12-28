@@ -1504,7 +1504,8 @@ impl DetectorHandle {
     }
 
     /// When the screen was last first seen without the wait on the user that
-    /// was still the confirmed status, after an answer was typed; the channel closes with the driver task.
+    /// was still the confirmed status, after an answer was typed; the channel
+    /// closes with the driver task.
     #[must_use]
     pub fn question_gone(&self) -> watch::Receiver<Option<Instant>> {
         self.question_gone.clone()
