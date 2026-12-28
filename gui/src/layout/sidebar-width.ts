@@ -32,6 +32,9 @@ export function keptSidebarWidth(kept: number, shown: number, wanted: number): n
 /** Width of the strip the sidebar is in a narrow application, in CSS pixels. */
 export const SIDEBAR_STRIP_WIDTH = 72;
 
+/** Height at which all the strip holds is in view, however long the longest wait, in CSS pixels. */
+export const SIDEBAR_STRIP_HEIGHT = 424;
+
 /**
  * The narrowest application, in CSS pixels, that shows the list itself. From
  * here on the sidebar at its narrowest fits beside a window at its minimum and

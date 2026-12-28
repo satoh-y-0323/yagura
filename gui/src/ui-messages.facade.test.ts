@@ -164,11 +164,6 @@ const CASES: ReadonlyArray<[string, () => unknown, () => unknown]> = [
     () => render.describeThemeIssues(messages, 2),
   ],
   [
-    'describeAttentionBadge',
-    () => facade.describeAttentionBadge(4),
-    () => render.describeAttentionBadge(messages, 4),
-  ],
-  [
     'describeReopenNotice',
     () => facade.describeReopenNotice(3, SAVED_AT_EPOCH_S),
     () => render.describeReopenNotice(messages, 3, SAVED_AT_EPOCH_S),

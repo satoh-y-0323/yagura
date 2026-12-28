@@ -5,7 +5,7 @@
  * are called (read from the GUI's window list rather than from the plan),
  * when to read the plan again, what the assignment editor and the owner
  * picker offer, and the review gate: which banner a plan shows, which edits
- * are still unapplied, when the rail flags the plans, and when the board
+ * are still unapplied, when the sidebar flags the plans, and when the board
  * tells the daemon a plan was seen.
  */
 import { describe, expect, it } from 'vitest';
@@ -586,7 +586,7 @@ describe('unapplied assignment edits', () => {
   });
 });
 
-describe('the plans flag on the rail', () => {
+describe('the plans flag in the sidebar', () => {
   function summary(planId: string, overrides: Partial<PlanSummary> = {}): PlanSummary {
     return {
       plan_id: planId,

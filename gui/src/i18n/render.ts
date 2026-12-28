@@ -330,14 +330,6 @@ export function describeThemeIssues(messages: Messages, count: number): UiText {
   return messages.banners.themeIssues(count);
 }
 
-/**
- * Describes the count shown at every "needs you" display location:
- * the row indicator, the badges and the rail all read this same rendering.
- */
-export function describeAttentionBadge(messages: Messages, count: number): UiText {
-  return messages.formats.attentionBadge(count);
-}
-
 /** Describes a room heading together with how many windows it holds. */
 export function describeRoomTitle(messages: Messages, name: DisplayLine, count: number): UiText {
   return messages.formats.windowListTitle(name, count);

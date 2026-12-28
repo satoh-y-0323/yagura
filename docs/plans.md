@@ -178,7 +178,7 @@ only ever looks at the cards on the Board page.
 The Board page lists every plan on the left: its title, on a second line the plan's ticket
 reference as it was given (an invisible character in it is written out), and, in words,
 **Needs review**, **Changed** and **Unapplied** when they hold. A mark beside the page's heading,
-and on the **Board** button in the rail, says how many plans need your review or, when none does, how
+and on the **Board** button in the sidebar, says how many plans need your review or, when none does, how
 many changed since you approved them. The plan you choose is shown on the
 right with its review notice, **Approve plan**, its owner, and its tasks by wave. The owner is
 one **Owner** button; pressing it opens a menu of the open windows, and choosing one hands the plan
@@ -201,7 +201,7 @@ the pane before it closes the page.
 **Unapplied assignments.** What you change in a task's assignment (profile, model, effort or launch
 options) stays a draft until you choose **Apply** or **Discard**. The draft is kept when you close
 the page, choose a window, switch to Settings, or look at another plan, the plan's row says **Unapplied**, and the
-**Board** button in the rail shows a dot and reads "unapplied changes" to a screen reader. It ends when it is applied or discarded, when it
+**Board** button in the sidebar shows a dot and reads "unapplied changes" to a screen reader. It ends when it is applied or discarded, when it
 reads the same as the plan's value again, when **Reset to default** succeeds for that task, when its
 task or plan is gone, and when the app quits. **While a plan has any draft, Approve plan does not
 act and says why**: the plan is approved only with the assignments you can see on it.

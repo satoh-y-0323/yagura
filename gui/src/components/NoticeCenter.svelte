@@ -32,11 +32,11 @@
   type CloseReason = 'escape' | 'tab' | 'close-button' | OutsideDismissReason;
 
   const FOCUSABLE = 'button:not(:disabled), [href], [tabindex]:not([tabindex="-1"])';
-  // Space between the bell and the list.
+  // Space between the anchor and the list.
   const ANCHOR_GAP = 8;
 
   export let isOpen = false;
-  /** The bell's viewport-relative box; the list opens to its right. */
+  /** The viewport-relative box, as high as the bell, that the list opens to the right of. */
   export let anchor: Rect | null;
   /** The bell: a press on it is not outside, and Tab leaves from it. */
   export let keepOpenWithin: HTMLElement | undefined = undefined;
@@ -78,11 +78,14 @@
     }
     if (anchor !== null) {
       const rect = dialog.getBoundingClientRect();
-      // Anchored at the bell's bottom right, so the list grows upwards from the bell's foot.
+      // Anchored at the box's bottom right, so the list grows upwards from the bell's foot. Beside a
+      // sidebar too wide to leave room for it, it goes above the bell rather than over it.
+      const beside = anchor.left + anchor.width + ANCHOR_GAP;
+      const widest = window.innerWidth - rect.width;
       const next = placeMenu(
         {
-          left: anchor.left + anchor.width + ANCHOR_GAP,
-          top: anchor.top + anchor.height,
+          left: Math.min(beside, widest),
+          top: beside > widest ? anchor.top - ANCHOR_GAP : anchor.top + anchor.height,
           width: 0,
           height: 0,
         },
@@ -180,7 +183,7 @@
     style="left: {position.left}px; top: {position.top}px; visibility: {isPlaced || anchor === null
       ? 'visible'
       : 'hidden'};"
-    use:overlayPortal={{ origin: originMarker ?? null }}
+    use:overlayPortal={{ origin: originMarker ?? null, returnTo: keepOpenWithin }}
     use:dismissOnOutside={{ keepOpenWithin, onDismiss: onClose }}
     on:keydown={handleKeyDown}
   >
@@ -299,7 +302,7 @@
   .notice-center {
     position: fixed;
     inset: auto;
-    width: min(360px, calc(100vw - var(--rail-width) - 16px));
+    width: min(360px, calc(100vw - 16px));
     max-height: 70vh;
     margin: 0;
     padding: 0;

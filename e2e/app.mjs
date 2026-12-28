@@ -120,7 +120,7 @@ export class App {
   async chooseTheme(theme) {
     const { page } = this;
     const settings = part("region", "Settings");
-    await page.click(button("Settings", part("navigation", "")));
+    await page.click(button(/^Settings/, SIDEBAR));
     await page.click(button("Appearance", settings));
     await page.click(
       part("radio", theme, part("radiogroup", "App theme", settings)),

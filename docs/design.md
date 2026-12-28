@@ -55,9 +55,18 @@ answered in its window.
 The list of windows on the left tells these levels apart; the other screens do when their arrangement is
 rebuilt (see [Samples](#samples)).
 
-### The List of Windows
+### The Sidebar
 
-From top to bottom, what you may have to do something about comes first:
+There is one column on the left. On top it says where you can go -- **Windows**, **Board** and **Chat** -- with
+a bar under the place you are at; Chat opens beside that place, so its button is filled instead. The list of
+windows is below, and at the bottom are the search, the button for a new window, the notifications and
+Settings. The list stays while the Board or Settings is shown, so who waits is always in view, and how many
+wait is told in one place only.
+
+A place says that something waits there with a mark of its own: an amber dot or number when it is your turn,
+one in the color of the text for the rest.
+
+In the list, from top to bottom, what you may have to do something about comes first:
 
 1. The windows that wait for you, the longest wait first.
 2. The windows at work.
@@ -65,8 +74,9 @@ From top to bottom, what you may have to do something about comes first:
 4. The windows with nothing to do, in quiet text. Only their names are shown, several to a line.
 
 A row says its name first and drops everything else before it cuts the name. In an application narrower than
-900px the list becomes a strip that keeps the number of waiting windows, lit like the longest wait, and the
-button to the next one. The strip opens the whole list over the windows, which keep their size.
+900px the list becomes a strip that keeps the number of waiting windows, lit like the longest wait, the
+button to the next one, and the buttons above and below the list as icons. The strip opens the whole list over
+the windows, which keep their size.
 
 ## Colors
 

@@ -19,7 +19,7 @@
   type BoardProps = ComponentProps<typeof PlanBoard>;
 
   export let onClose: () => void;
-  /** What the plans flag, the same mark the rail's Board button shows. */
+  /** What the plans flag, the same mark the sidebar's Board button shows. */
   export let plansAttention: PlansAttention;
   export let planList: PlanSummary[];
   export let selectedPlanId: BoardProps['selectedPlanId'];

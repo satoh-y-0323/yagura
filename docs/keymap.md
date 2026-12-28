@@ -74,21 +74,22 @@ window when pressed again from inside the sidebar. While the Settings page or th
 goes to the row of the window behind the page, moves back into the page instead of to a window, and
 the page stays open.
 
-In a narrow application the sidebar is a strip: how many windows wait for you, **Next**, which goes to
-the next of them, and buttons for the list, for finding a window and for a new one. There
-`toggle-sidebar-focus` opens the list over the windows first. `Esc`, choosing a window, or moving the
-focus or clicking outside it closes the list.
+In a narrow application the sidebar is a strip: how many windows wait for you, **Next**, which goes
+to the next of them, a button for the list, and the sidebar's other buttons as icons. There
+`toggle-sidebar-focus` opens the list over the windows first. `Esc`, choosing a window, or moving
+the focus or clicking outside it closes the list.
 
 The window list in the sidebar is a single `Tab` stop: `Tab` lands on the current window's row (or
 the first row shown), the arrow keys, `Home` and `End` move between the rows and stop at the ends,
 `Enter` or `Space` goes to the window, and the next `Tab` leaves the list. `Shift+F10` or the
 context menu key opens the row's menu, whose **Move up** and **Move down** reorder a window within
 its part of the list. The windows that wait for you stand in the order they began to wait, and cannot
-be moved. Below the list, a room's button hides its working and idle windows from the list or shows
-them again, and the `⋯` beside it opens the room's menu. On the divider beside the sidebar, `←` and
-`→` set how wide the sidebar is. The **Windows** button in
-the rail closes the Settings page or the Board if one is shown and sends the keyboard to the current window's
-terminal.
+be moved. Above the list are **Windows**, **Board** and **Chat**, and at the bottom of the sidebar
+the search, **New window**, **Notifications** and **Settings**; each is a `Tab` stop. Below the
+list, a room's button hides its working and idle windows from the list or shows them again, and the
+`⋯` beside it opens the room's menu. On the divider beside the sidebar, `←` and `→` set how wide the
+sidebar is. The **Windows** button closes the Settings page or the Board if one is shown and sends
+the keyboard to the current window's terminal.
 
 ### Go to Window and Commands
 
@@ -149,11 +150,11 @@ window still goes to the program running there.
   stays closed until you edit the text or move the caret out of that mention.
 - If focus has left all of them without landing anywhere (for example, after you press an empty
   part of one), `Esc` closes the one you were last in.
-- When one of them closes while it held focus, focus goes back to where you opened it from:
-  another of them that is still open (the Chat drawer can stay open beside a page), or the window
-  or sidebar row. One opened from the rail returns focus to the open one you used most recently;
-  with no other one open, focus goes to the current window if it is still the one you opened from,
-  else to **New window** when no window is open, else to the start of the sidebar.
+- When one of them closes while it held focus, focus goes back to where you opened it from: another
+  of them that is still open (the Chat drawer can stay open beside a page), or the window or sidebar
+  row. One opened from its button in the sidebar returns focus to the open one you used most
+  recently; with no other one open, focus goes to the current window if it is still the one you
+  opened from, else to **New window** when no window is open, else to the start of the sidebar.
 - Opening the Board while the Settings page is shown, or Settings while the Board is shown, replaces
   the page. Closing the new one then returns focus to where you were before you opened the first,
   not into the page that went away.
@@ -170,9 +171,9 @@ no current window on screen.
 - Choosing a window closes the page and goes to that window: a row in the sidebar, a window in Go
   to window, next or previous window, next window needing you, the body of a notification bar
   card, a desktop notification, switching between Focus and Canvas, opening a new window, and the
-  **Windows** button in the rail. Next and previous start from the window you were looking at
+  **Windows** button in the sidebar. Next and previous start from the window you were looking at
   before you opened the page.
-- `Esc` in the page, its **✕**, the **Settings** button in the rail and `toggle-settings` close it.
+- `Esc` in the page, its **✕**, the **Settings** button in the sidebar and `toggle-settings` close it.
 - Closing a notification bar card (as described under the notification bar below) and
   `toggle-sidebar-focus` leave the page open and bring focus back into it, to the place in the page you were last in, else to the selected section in its nav.
 - A window that an AI opens, or that ends, does not close the page.
@@ -185,7 +186,7 @@ The Board is a page like Settings, and the rules above hold for it with these di
   arrange the canvas say **Close Board to arrange windows**.
 - Choosing a window closes the page and goes to that window in every way listed for Settings,
   and so does a window's name on a task card.
-- `Esc` in the page, its **✕**, the **Board** button in the rail and `toggle-plans` close it.
+- `Esc` in the page, its **✕**, the **Board** button in the sidebar and `toggle-plans` close it.
   Closing a notification bar card and `toggle-sidebar-focus` leave it open and bring focus back
   into it, to the place in the page you were last in.
 - A window that an AI opens, or that ends, does not close the page. The page keeps what you
@@ -198,7 +199,7 @@ An edit you have not saved in Settings -- the role table under **Roles** (the pr
 under its rows included), and a profile's arguments
 or **Model aliases** in its details under **Profiles** -- is kept as a draft until you choose
 **Save** or **Discard**. Closing the page in any of the ways above keeps it, and opening the page
-again shows it as you left it. While a draft is kept, the **Settings** button in the rail shows a
+again shows it as you left it. While a draft is kept, the **Settings** button in the sidebar shows a
 dot, and the section's item in the nav and the profile's row show **Unsaved**. The role table says
 so above its rows, next to the one **Save** and **Discard** of the roles; in a profile's details,
 the command and the **Model aliases** each keep their own **Save** and **Discard**. A change that arrives from elsewhere, such as an AI
@@ -226,14 +227,14 @@ while the app runs: quitting yagura loses them without asking.
   title.
 - When rows change order because of a change made elsewhere (a card moves to another column, the
   role table is read again), focus stays on the same control of the same thing.
-- Opening Settings from the rail or `toggle-settings` puts focus on the selected section in its
+- Opening Settings from the sidebar or `toggle-settings` puts focus on the selected section in its
   nav (**Appearance** the first time; after that, the section last shown while the app runs).
   Choosing a section in the nav leaves focus on it. Opening Chat puts focus in its input.
 - **Notification settings** in the Notifications list opens Settings at the heading of the
   **Notifications** section. **How to install** on a notice opens the **Profiles** section at its
   heading, and then the row of that profile with its details open.
-- Opening the Board from the rail or `toggle-plans` puts focus on the page's heading. The Board has
-  no tabs: the plan list and the chosen plan are shown together.
+- Opening the Board from the sidebar or `toggle-plans` puts focus on the page's heading. The Board
+  has no tabs: the plan list and the chosen plan are shown together.
 - A badge in an owner window's header opens the Board with that plan chosen and puts focus on the
   plan's heading.
 - Choosing a plan in the plan list leaves focus on its row. When you delete a plan, focus goes to

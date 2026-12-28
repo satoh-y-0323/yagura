@@ -1,7 +1,6 @@
 /**
- * `status-tone.ts` is the single place that counts the windows needing attention and
- * gathers a group of windows into one Rail mark; every display location reads these
- * functions rather than re-deriving the classification. `windowsNeedingYou` /
+ * `status-tone.ts` is the single place that counts the windows needing attention;
+ * every display location reads these functions rather than re-deriving the classification. `windowsNeedingYou` /
  * `attentionCount` take a minimal structural shape rather than `WindowEntry`, so the
  * module stays independent of the store.
  */
@@ -24,7 +23,6 @@ import {
   noteAttentionArrival,
   observeNeedsYouArrivals,
   settleAttentionSend,
-  summarizeWindowStatuses,
   windowsNeedingYou,
 } from './status-tone';
 import type { AttentionSend, AttentionSendState, AttentionTotals } from './status-tone';
@@ -124,7 +122,7 @@ describe('needsYou: a task window waiting on its owner after its report is not t
     expect(needsYou(reportedEntryOf('unknown', 'w', 'standing'))).toBe(false);
   });
 
-  it('narrows windowsNeedingYou, attentionCount and the group summary the same way', () => {
+  it('narrows windowsNeedingYou and attentionCount the same way', () => {
     const entries: Entry[] = [
       reportedEntryOf('waiting_input', 'standing', 'standing'),
       reportedEntryOf('waiting_input', 'instruction', 'instruction'),
@@ -143,17 +141,12 @@ describe('needsYou: a task window waiting on its owner after its report is not t
       'approval',
     ]);
     expect(attentionCount(entries)).toBe(5);
-    expect(summarizeWindowStatuses(entries).count).toBe(5);
 
     const onlyStanding = [
       reportedEntryOf('waiting_input', 'standing', 'standing'),
       entryOf('idle', 'i'),
     ];
-    expect(summarizeWindowStatuses(onlyStanding)).toEqual({
-      count: 0,
-      mark: 'waiting_input',
-      unknownOnly: false,
-    });
+    expect(attentionCount(onlyStanding)).toBe(0);
   });
 });
 
@@ -193,49 +186,6 @@ describe('status presentation table', () => {
 
   it('gives unknown an icon of its own, apart from idle', () => {
     expect(table.unknown.icon).not.toBe(table.idle.icon);
-  });
-});
-
-interface RailSummary {
-  count: number;
-  mark: WindowStatus | null;
-  unknownOnly: boolean;
-}
-
-function summarize(statuses: WindowStatus[]): { summary: RailSummary; entries: Entry[] } {
-  const entries = statuses.map((status, i) => entryOf(status, `e${i}`));
-  return { summary: summarizeWindowStatuses(entries), entries };
-}
-
-describe('Rail summary of a group of windows', () => {
-  it('marks the group with the highest-ranked status present', () => {
-    const cases: [WindowStatus[], WindowStatus][] = [
-      [['idle', 'running'], 'running'],
-      [['exited', 'idle', 'interrupted'], 'interrupted'],
-      [['running', 'unknown', 'idle'], 'unknown'],
-      [['running', 'waiting_input', 'unknown'], 'waiting_input'],
-      [['waiting_input', 'waiting_approval', 'running'], 'waiting_approval'],
-    ];
-    for (const [statuses, expected] of cases) {
-      const { summary } = summarize(statuses);
-      expect(summary.mark, statuses.join(',')).toBe(expected);
-    }
-  });
-
-  it('reports count 0 and unknownOnly when no window needs you but one is unknown', () => {
-    const { summary } = summarize(['unknown', 'idle', 'running']);
-    expect(summary.count).toBe(0);
-    expect(summary.unknownOnly).toBe(true);
-  });
-
-  it('does not report unknownOnly while a needs-you window exists, nor without an unknown window', () => {
-    expect(summarize(['unknown', 'waiting_input']).summary.unknownOnly).toBe(false);
-    expect(summarize(['running', 'idle']).summary.unknownOnly).toBe(false);
-  });
-
-  it('has count 0, no mark and no unknownOnly for an empty group', () => {
-    const { summary } = summarize([]);
-    expect(summary).toEqual({ count: 0, mark: null, unknownOnly: false });
   });
 });
 

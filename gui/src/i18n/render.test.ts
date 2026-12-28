@@ -32,7 +32,6 @@ import {
   describeDiscardedKeymapEntries,
   describeThemeIssues,
   describeThemeName,
-  describeAttentionBadge,
   describeRecordedTime,
   describeReopenNotice,
   describeRestoreSelectionCount,
@@ -106,12 +105,6 @@ describe('render.ts: output is driven by the given locale (dummy-locale swap)', 
     const result = describeThemeName(dummyMessages, 'dark');
     expect(result).toBe(dummyMessages.builtInThemeLabels.dark);
     expect(result).not.toBe(english.builtInThemeLabels.dark);
-  });
-
-  it('describeAttentionBadge: renders from the dummy formats.attentionBadge template', () => {
-    const result = describeAttentionBadge(dummyMessages, 4);
-    expect(result).toBe(dummyMessages.formats.attentionBadge(4));
-    expect(result).not.toBe(english.formats.attentionBadge(4));
   });
 
   it('describeReopenNotice: renders from the dummy banners.restoreAvailable template', () => {

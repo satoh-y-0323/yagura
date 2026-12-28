@@ -274,7 +274,6 @@ export const dummyMessages = {
   },
   formats: {
     windowListTitle: (label, count) => `DUMMY_windowListTitle(${label}, ${count})`,
-    attentionBadge: (count: number) => `DUMMY_attentionBadge(${count})`,
     restoreSelectionCount: (selected: number, total: number) =>
       `DUMMY_restoreSelectionCount(${selected}, ${total})`,
     // Leaves out the parts the English locale leaves out, so a caller reads `null` alike.
@@ -357,7 +356,6 @@ export const dummyMessages = {
     chord: (parts) => `DUMMY_keyNames_chord(${parts.join(',')})`,
   },
 
-  /** Accessible names for the rail's icons and the `⋯` window-menu button. */
   settings: {
     panelTitle: 'DUMMY_settings_panelTitle',
     sectionsNav: 'DUMMY_settings_sectionsNav',

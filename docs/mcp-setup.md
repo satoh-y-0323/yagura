@@ -239,7 +239,7 @@ bridge only when it starts; after changing the bridge, restart the daemon as
 
 ## Registering from the GUI
 
-The GUI's Settings page (the gear button in the navigation rail) has an **Integrations** section
+The GUI's Settings page (the gear button at the bottom of the sidebar) has an **Integrations** section
 that registers the bridge beside the running daemon with each CLI, so a session you start yourself can
 reach yagura. It lists one row for every launch profile with a `[mcp_registration]` table (see
 [profiles/README.md](../profiles/README.md#mcp-registration)): the bundled `claude-code`,
@@ -2136,7 +2136,7 @@ exclude_detections = ["generic-shell"]                # detection definition nam
 
 ### Changing approvals from the GUI
 
-The GUI's Settings page (the gear button in the navigation rail) has a **Permissions** section: a switch for each of the seven gated tools' `auto_approve` entry, and one more for `[plans].require_approval`. These two settings are the only ones this section -- or anything else -- can change while the daemon keeps running; every other playbook setting is still read only at startup, as above. There is no MCP tool for this: only a registered approver, from the GUI, can switch either setting.
+The GUI's Settings page (the gear button at the bottom of the sidebar) has a **Permissions** section: a switch for each of the seven gated tools' `auto_approve` entry, and one more for `[plans].require_approval`. These two settings are the only ones this section -- or anything else -- can change while the daemon keeps running; every other playbook setting is still read only at startup, as above. There is no MCP tool for this: only a registered approver, from the GUI, can switch either setting.
 
 - **It takes effect immediately, for what happens next.** A tool switched to auto-approve stops raising the approval dialog for the very next request that needs it; switching `require_approval` off means the very next `create_plan` is not gated. Neither is retroactive: a request already waiting for a human decision when a tool is switched on stays waiting, and a plan already in the ledger keeps the review state it had when it was created (see [Confirming a plan](plans.md#confirming-a-plan)).
 - **The file and the daemon's running decision are judged separately.** Pressing a switch rewrites the file only when the file's own current value disagrees with it, and changes (and logs) the daemon's running decision only when *that* disagrees with it -- the two checks do not depend on each other. A hand edit of the file is never picked up by a switch itself, and is only read the next time the daemon starts, so the file and the daemon's decision can drift apart in the meantime (and the section can disagree with the file on disk) until either a switch or a restart brings them back together. Because the two checks are independent, a switch that only needs to catch the daemon's decision up to a file already hand-edited to match it changes the daemon's decision (and logs it) without writing the file again; one that only needs to catch the file up to a daemon decision a hand edit had not touched rewrites the file without the daemon's decision changing (and logs nothing, since nothing about the running decision changed).

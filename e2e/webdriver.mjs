@@ -271,14 +271,18 @@ export class Session {
   }
 
   /**
-   * The marks the button `wanted` shows beside its icon, which it draws first: the `text` of each,
-   * whether it `hides` a piece of the icon, and whether all of it `fits` -- its text inside the mark
-   * and the mark inside the page.
+   * The marks the button `wanted` shows beside its icon or its word, which it draws first: the
+   * `text` of each, whether it `hides` a piece of the icon or of the word, and whether all of it
+   * `fits` -- its text inside the mark and the mark inside the page.
    */
   async marks(wanted) {
     return this.run(
-      `const [icon, ...others] = arguments[0].children;
-       const strokes = [...icon.children].map((stroke) => stroke.getBoundingClientRect());
+      `const [face, ...others] = arguments[0].children;
+       const icon = face.localName === "svg" ? face : face.querySelector("svg");
+       const pieces = icon === null ? [face] : [...icon.children];
+       const strokes = pieces.map((piece) => piece.getBoundingClientRect());
+       // The page can be laid out larger than the application's window.
+       const laidOut = document.querySelector("main").getBoundingClientRect();
        return others.filter((other) => other.checkVisibility()).map((mark) => {
          const box = mark.getBoundingClientRect();
          const range = document.createRange();
@@ -291,7 +295,7 @@ export class Session {
            hides: strokes.some((stroke) =>
              stroke.left < box.right && stroke.right > box.left &&
              stroke.top < box.bottom && stroke.bottom > box.top),
-           fits: inside(box, new DOMRect(0, 0, innerWidth, innerHeight)) &&
+           fits: inside(box, laidOut) &&
              [...range.getClientRects()].every((piece) => inside(piece, box)),
          };
        });`,
@@ -476,9 +480,13 @@ export class Session {
   /** Finds the one element that is `wanted` and scrolls it into view, to act on it. */
   async reach(wanted) {
     const element = await this.find(wanted);
-    // The driver scrolls the page only, not a list or a dialog that scrolls inside it.
+    // The driver scrolls the page only, not a list or a dialog that scrolls inside it. What slides
+    // to its place can pass under something else, so that is over first.
     await this.run(
-      "arguments[0].scrollIntoView({ block: 'nearest' })",
+      `const [element] = arguments;
+       element.scrollIntoView({ block: "nearest" });
+       const sliding = document.getAnimations().map(({ finished }) => finished);
+       return Promise.allSettled(sliding).then(() => true);`,
       element,
     );
     return `/element/${element[ELEMENT]}`;

@@ -66,7 +66,7 @@ export type PanelOrigin<P, E> =
   | { kind: 'panel'; panel: P; element: E }
   /** A window's terminal or a sidebar row: places yagura carries focus to itself. */
   | { kind: 'carried' }
-  /** Anywhere else, such as a rail button or the body. */
+  /** Anywhere else, such as a button of the sidebar or the body. */
   | { kind: 'other' };
 
 /** Where focus goes once a held request is resolved. */
