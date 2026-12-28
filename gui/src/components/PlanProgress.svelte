@@ -3,7 +3,7 @@
    * How far a plan is, drawn: a small piece for each task, the done ones first. Drawing
    * only: the sentence under the plan's name says the same in words.
    */
-  import { progressPieces, type PlanProgress } from '../plans/task-stages';
+  import { isProgressGrouped, progressPieces, type PlanProgress } from '../plans/task-stages';
   import { keepFocus } from './focus-keeper';
 
   keepFocus();
@@ -11,7 +11,11 @@
   export let progress: PlanProgress;
 </script>
 
-<div class="plan-progress" aria-hidden="true">
+<div
+  class="plan-progress"
+  class:plan-progress--grouped={isProgressGrouped(progress)}
+  aria-hidden="true"
+>
   {#each progressPieces(progress) as { kind, count }, index (index)}
     <span class="plan-progress__piece" data-kind={kind} style:flex-grow={count}></span>
   {/each}
@@ -36,6 +40,11 @@
     transition:
       background-color var(--dur-color) var(--ease-out),
       border-color var(--dur-color) var(--ease-out);
+  }
+
+  /* As wide as its share of the tasks, however wide that is. */
+  .plan-progress--grouped .plan-progress__piece {
+    max-width: none;
   }
 
   .plan-progress__piece[data-kind='done'] {
