@@ -330,7 +330,7 @@
 //! CLI said about it. [`WindowInfo`] and `status_changed` carry an optional
 //! `status_at_ms`, the wall-clock time the status began, and an optional
 //! `status_detail` ([`StatusDetail`]): one line of what the CLI asks the user
-//! or is doing, or that it said nothing. A `status_changed` may now repeat the
+//! or is doing, or that it said nothing, and since when. A `status_changed` may now repeat the
 //! pair it last reported when only the detail changed. A hook door says it can
 //! read text with `reads_text` in [`Door::Hook`], and only such a door is sent
 //! the new [`HookPointerKind::Text`], answered with [`HookInputValue::Text`]:
@@ -2171,6 +2171,25 @@ pub struct StatusDetail {
     /// treats it as untrusted. Present exactly when `kind` is `asks` or `does`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
+    /// When what the detail tells began, in milliseconds since the Unix epoch
+    /// by the daemon's clock: when the CLI asked this question, named this
+    /// work, or was last known to say nothing. It moves while the status stays
+    /// when one question follows another, so while the window waits it is this
+    /// time, not `status_at_ms`, that says since when. A hook's words can come
+    /// a moment before the status they were said with is confirmed.
+    ///
+    /// When several agents of one window ask at once, the detail is the
+    /// question asked last: the hooks do not say which dialog shows. A
+    /// question is not carried over an interruption the daemon cannot see
+    /// across: a window that is `unknown` in between (a lost screen, for one),
+    /// or a daemon that restarts, has no words and a new time until the CLI
+    /// says something again.
+    ///
+    /// The clock can be set back, so a reader takes a time after its own as no
+    /// time passed. `None` when the clock could not be read. Omitted from the
+    /// wire when `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at_ms: Option<u64>,
 }
 
 /// What a [`StatusDetail`] tells.
@@ -2383,7 +2402,8 @@ pub struct WindowInfo {
     pub mark: Option<WindowMark>,
     /// When the window entered `status`, in milliseconds since the Unix epoch
     /// by the daemon's clock: the same value for as long as the status lasts,
-    /// whoever asks. A daemon that takes a window back after a restart counts
+    /// whoever asks. A window that is `unknown` for a moment enters `status`
+    /// anew, and a daemon that takes a window back after a restart counts
     /// from when it judged the window itself. `None` when the clock could not
     /// be read or the daemon predates this field. The daemon leaves it out of
     /// the MCP `list_windows` answer. Omitted from the wire when `None`.

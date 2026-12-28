@@ -1464,10 +1464,16 @@ impl WindowEntry {
     }
 
     /// [`WindowEntry::record_status_event`] with `line`, what the CLI's hook
-    /// said about the status; any status recorded without one withdraws what
-    /// was said before.
+    /// said about the status; one recorded without it withdraws what was said
+    /// with that status before.
     pub fn record_status_event_saying(&self, status: WindowStatus, line: Option<String>) -> bool {
         self.record_status_event_if(status, line, |_| true)
+    }
+
+    /// Takes back what the CLI said with `status`, for a report of it that is
+    /// not recorded: the words before it may no longer hold.
+    pub(crate) fn withdraw_said(&self, status: WindowStatus) {
+        self.status_gate.tell(status, None);
     }
 
     /// How many reported statuses this window's detector has been given; see
@@ -3067,7 +3073,11 @@ impl WindowRegistry {
             detector_handle.clone(),
             Arc::downgrade(&entry),
         );
-        spawn_status_forwarder(Arc::downgrade(&entry), detected_rx);
+        spawn_status_forwarder(
+            Arc::downgrade(&entry),
+            detected_rx,
+            detector_handle.question_gone(),
+        );
         drop(detector_handle);
 
         {
@@ -3480,12 +3490,13 @@ impl WindowRegistry {
             }
             *slot = Arc::clone(&entry);
         }
+        let question_gone = detector_handle.question_gone();
         spawn_exit_watcher(
             Arc::clone(&placeholder.session),
             detector_handle,
             Arc::downgrade(&entry),
         );
-        spawn_status_forwarder(Arc::downgrade(&entry), detected_rx);
+        spawn_status_forwarder(Arc::downgrade(&entry), detected_rx, question_gone);
         self.participation.raise();
         true
     }
@@ -4829,7 +4840,8 @@ pub(crate) fn spawn_exit_watcher(
 }
 
 /// Consumes one window's confirmed-status stream and publishes each status
-/// through [`WindowEntry::publish_confirmed`]. Once the stream ends -- the
+/// through [`WindowEntry::publish_confirmed`], and tells the window of each
+/// question `question_gone` reports gone. Once the stream ends -- the
 /// driver task finished or died -- it fails a window that has not exited
 /// back to `Unknown(DetectorStopped)`.
 ///
@@ -4838,13 +4850,27 @@ pub(crate) fn spawn_exit_watcher(
 pub(crate) fn spawn_status_forwarder(
     entry: Weak<WindowEntry>,
     mut detected_rx: mpsc::UnboundedReceiver<ConfirmedStatus>,
+    mut question_gone: watch::Receiver<Option<tokio::time::Instant>>,
 ) {
     tokio::spawn(async move {
-        while let Some(confirmed) = detected_rx.recv().await {
+        loop {
+            // Whatever order the two are taken in, the instants say which
+            // question is meant.
+            let step = tokio::select! {
+                confirmed = detected_rx.recv() => match confirmed {
+                    Some(confirmed) => Ok(confirmed),
+                    None => break,
+                },
+                Ok(()) = question_gone.changed() => Err(*question_gone.borrow_and_update()),
+            };
             let Some(entry) = entry.upgrade() else {
                 break;
             };
-            entry.publish_confirmed(confirmed);
+            match step {
+                Ok(confirmed) => entry.publish_confirmed(confirmed),
+                Err(Some(gone_at)) => entry.status_gate.question_gone(gone_at),
+                Err(None) => {}
+            }
         }
         if let Some(entry) = entry.upgrade() {
             entry.publish_detector_loss();

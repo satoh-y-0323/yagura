@@ -264,6 +264,7 @@ fn a_status_without_a_detail_or_with_a_kind_of_a_later_build_still_decodes() {
             seq: 2,
             kind: StatusDetailKind::Unknown,
             text: Some("la".to_string()),
+            at_ms: None,
         })
     );
 
@@ -276,12 +277,13 @@ fn a_status_without_a_detail_or_with_a_kind_of_a_later_build_still_decodes() {
         seq: 1,
         kind: StatusDetailKind::None,
         text: None,
+        at_ms: Some(7),
     });
     let value = serde_json::to_value(&info).expect("must serialize");
     assert_eq!(value["status_at_ms"], 5);
     assert_eq!(
         value["status_detail"],
-        serde_json::json!({ "seq": 1, "kind": "none" }),
+        serde_json::json!({ "seq": 1, "kind": "none", "at_ms": 7 }),
         "a CLI that said nothing is told as such, with no text"
     );
     assert_eq!(

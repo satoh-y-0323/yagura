@@ -4565,7 +4565,8 @@ impl IpcServer {
     /// passes `None`) and records `status`, with the `line` the hook said about
     /// it, on the authenticated `entry`.
     /// Returns the refusal to answer with, or `None` when the status was
-    /// recorded.
+    /// recorded. A report over the budget still takes back the words the
+    /// window has for its status, since it may name a newer question.
     fn apply_status_event(
         &self,
         entry: &WindowEntry,
@@ -4574,6 +4575,7 @@ impl IpcServer {
         line: Option<String>,
     ) -> Option<DaemonMessage> {
         if !self.charge_status_event_budget() {
+            entry.withdraw_said(status);
             return Some(error_msg(
                 "rate_limited",
                 "status_event rate limit exceeded; the event was discarded",

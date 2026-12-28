@@ -35,22 +35,43 @@ pub(crate) struct StatusReport {
     pub(crate) detail: StatusDetail,
 }
 
-/// One line a CLI's hook said with the status it reported.
+/// The last thing a CLI's hooks said with one status.
 #[derive(Debug)]
 struct Told {
     status: WindowStatus,
-    line: String,
+    /// `None` when the hook named nothing.
+    line: Option<String>,
     at: tokio::time::Instant,
+    at_ms: Option<u64>,
+    /// When another status was first reported after this question and before
+    /// the window was seen to wait with it.
+    contradicted_at: Option<tokio::time::Instant>,
+    /// The question took the place of one that had not been seen to go, so
+    /// the next one seen to go is that one.
+    replaces: bool,
 }
 
 /// What the critical section guards besides the order of the writes.
 struct Section {
-    /// The last thing the CLI said, until its status is left.
-    told: Option<Told>,
+    /// At most one for each status.
+    told: Vec<Told>,
+    /// When the time nothing has been told about began.
+    untold_since_ms: Option<u64>,
     report: StatusReport,
 }
 
 impl Section {
+    fn told_with(&self, status: WindowStatus) -> Option<&Told> {
+        self.told.iter().find(|told| told.status == status)
+    }
+
+    /// Drops what was told with `status`; returns whether there was any.
+    fn take_told(&mut self, status: WindowStatus) -> bool {
+        let count = self.told.len();
+        self.told.retain(|told| told.status != status);
+        self.told.len() != count
+    }
+
     /// Brings the report's detail in line with what was told and the current
     /// status; returns whether it changed.
     ///
@@ -58,22 +79,28 @@ impl Section {
     /// other they would be a guess.
     fn refresh_detail(&mut self) -> bool {
         let status = self.report.at.status.status();
-        let shown = self
-            .told
-            .as_ref()
-            .filter(|told| told.status == status)
-            .and_then(|told| Some((detail_kind(told.status)?, told.line.as_str())));
-        let kind = shown.map_or(StatusDetailKind::None, |(kind, _)| kind);
-        let text = shown.map(|(_, line)| line);
+        let told = detail_kind(status).zip(self.told_with(status));
+        let (kind, text) = match told {
+            Some((kind, told)) if told.line.is_some() => (kind, told.line.clone()),
+            _ => (StatusDetailKind::None, None),
+        };
+        let at_ms = told.map_or(self.untold_since_ms, |(_, told)| told.at_ms);
         let detail = &mut self.report.detail;
-        if detail.kind == kind && detail.text.as_deref() == text {
+        if detail.kind == kind && detail.text == text && detail.at_ms == at_ms {
             return false;
         }
-        detail.kind = kind;
-        detail.text = text.map(str::to_string);
-        detail.seq = detail.seq.saturating_add(1);
+        *detail = StatusDetail {
+            seq: detail.seq.saturating_add(1),
+            kind,
+            text,
+            at_ms,
+        };
         true
     }
+}
+
+fn is_question(status: WindowStatus) -> bool {
+    detail_kind(status) == Some(StatusDetailKind::Asks)
 }
 
 /// What a line said with `status` tells; `None` for a status a hook has
@@ -134,20 +161,23 @@ impl StatusGate {
         let (current, _) = watch::channel(initial);
         let (changes, _) = broadcast::channel(STATUS_BROADCAST_CAPACITY);
         let (reports, _) = broadcast::channel(STATUS_BROADCAST_CAPACITY);
+        let now_ms = unix_now_ms();
         Self {
             current,
             changes,
             reports,
             task_report,
             section: Mutex::new(Section {
-                told: None,
+                told: Vec::new(),
+                untold_since_ms: now_ms,
                 report: StatusReport {
                     at: initial,
-                    at_ms: unix_now_ms(),
+                    at_ms: now_ms,
                     detail: StatusDetail {
                         seq: 0,
                         kind: StatusDetailKind::None,
                         text: None,
+                        at_ms: now_ms,
                     },
                 },
             }),
@@ -196,18 +226,70 @@ impl StatusGate {
     }
 
     /// Keeps `line`, what the CLI said with the `status` its hook reported, in
-    /// place of what it said before; `None` when it said nothing. The report
-    /// goes out when what it shows changed.
+    /// place of what it said with that status before; `None` when it said
+    /// nothing. The report goes out when what it shows changed.
+    ///
+    /// A report of another status does not take back the question the window
+    /// waits with: a tool that runs beside it, or a subagent, reports on its
+    /// own. The question ends when the window leaves the status, when another
+    /// takes its place, or when it is seen to go ([`Self::question_gone`]).
     ///
     /// Called before the detector is given the same report, so the words are
     /// never newer than the evidence of the status they came with.
     pub(crate) fn tell(&self, status: WindowStatus, line: Option<String>) {
+        let now = tokio::time::Instant::now();
+        let now_ms = unix_now_ms();
         let mut section = lock_recover(&self.section);
-        section.told = line.map(|line| Told {
-            status,
-            line,
-            at: tokio::time::Instant::now(),
-        });
+        let current = section.report.at.status.status();
+        for told in &mut section.told {
+            if is_question(told.status) && told.status != status && told.status != current {
+                told.contradicted_at.get_or_insert(now);
+            }
+        }
+        if status != WindowStatus::Running && section.take_told(WindowStatus::Running) {
+            section.untold_since_ms = now_ms;
+        }
+        let before = section.told_with(status);
+        let same_line = before.and_then(|told| told.line.as_ref()) == line.as_ref();
+        // The same words again are the same work, and a second question
+        // without words cannot be told from the first; the words of a
+        // question are said each time it is asked.
+        let goes_on = status == current && same_line && !(is_question(status) && line.is_some());
+        if !goes_on {
+            let replaces = status == current && before.is_some();
+            section.take_told(status);
+            section.told.push(Told {
+                status,
+                line,
+                at: now,
+                at_ms: now_ms,
+                contradicted_at: None,
+                replaces,
+            });
+        }
+        if section.refresh_detail() {
+            let _ = self.reports.send(section.report.clone());
+        }
+    }
+
+    /// Takes back the question the window waited with until `gone_at`, when
+    /// the screen was seen without it, although the window has not left the
+    /// status: the next question may show before that is confirmed, with no
+    /// hook to name it.
+    pub(crate) fn question_gone(&self, gone_at: tokio::time::Instant) {
+        let mut section = lock_recover(&self.section);
+        let status = section.report.at.status.status();
+        if !is_question(status) || section.report.at.changed_at > gone_at {
+            return;
+        }
+        let standing = section.told.iter_mut().find(|told| told.status == status);
+        if let Some(told) = standing
+            && (std::mem::take(&mut told.replaces) || told.at > gone_at)
+        {
+            return;
+        }
+        section.take_told(status);
+        section.untold_since_ms = unix_now_ms();
         if section.refresh_detail() {
             let _ = self.reports.send(section.report.clone());
         }
@@ -249,13 +331,21 @@ impl StatusGate {
         // Unknown for another reason is still the same status.
         if section.report.at.status.status() != status.status() {
             section.report.at_ms = unix_now_ms();
+            section.untold_since_ms = section.report.at_ms;
         }
         section.report.at = at;
         // Leaving a status ends what was said with it. A status whose evidence
         // is older than the words was only confirmed late, so they stay.
-        section
-            .told
-            .take_if(|told| told.status != status.status() && evidence_since >= told.at);
+        section.told.retain_mut(|told| {
+            if told.status != status.status() {
+                return evidence_since < told.at;
+            }
+            // A wait first seen after the CLI reported something else may be
+            // for a question no hook named.
+            told.contradicted_at
+                .take()
+                .is_none_or(|contradicted_at| evidence_since <= contradicted_at)
+        });
         section.refresh_detail();
         let _ = self.reports.send(section.report.clone());
         let wire_status = window_status_wire(status.status());
@@ -463,21 +553,190 @@ mod tests {
         (kind, text)
     }
 
+    /// A time no clock gives, so that a renewed one is told apart at once.
+    const LONG_AGO_MS: Option<u64> = Some(1);
+
+    /// Makes every time the gate holds [`LONG_AGO_MS`].
+    fn age(gate: &StatusGate) {
+        let mut section = lock_recover(&gate.section);
+        section.report.at_ms = LONG_AGO_MS;
+        section.report.detail.at_ms = LONG_AGO_MS;
+        section.untold_since_ms = LONG_AGO_MS;
+        for told in &mut section.told {
+            told.at_ms = LONG_AGO_MS;
+        }
+    }
+
+    /// Whether the time what is told began is still the aged one.
+    fn detail_is_aged(gate: &StatusGate) -> bool {
+        gate.report().detail.at_ms == LONG_AGO_MS
+    }
+
+    fn asks(text: &str) -> (StatusDetailKind, Option<String>) {
+        (StatusDetailKind::Asks, Some(text.into()))
+    }
+
+    const NOTHING: (StatusDetailKind, Option<String>) = (StatusDetailKind::None, None);
+
+    /// A gate waiting for approval, whose CLI asked `question`.
+    fn asked(question: &str) -> Probe {
+        let probe = Probe::new(DetectedStatus::Running);
+        let line = Some(question.into());
+        probe.gate.tell(WindowStatus::WaitingApproval, line);
+        probe.publish(DetectedStatus::WaitingApproval);
+        assert_eq!(detail(&probe.gate), asks(question));
+        probe
+    }
+
     #[test]
     fn a_status_keeps_the_time_it_began_until_the_window_leaves_it() {
-        let reason = DetectedStatus::Unknown;
-        let probe = Probe::new(reason(UnknownReason::NotYetJudged));
-        // A time no clock gives, so that a renewed one is told apart at once.
-        lock_recover(&probe.gate.section).report.at_ms = Some(1);
+        let probe = Probe::new(DetectedStatus::Unknown(UnknownReason::NotYetJudged));
+        age(&probe.gate);
 
-        probe.publish(reason(UnknownReason::ScreenLost));
+        probe.publish(DetectedStatus::Unknown(UnknownReason::ScreenLost));
         probe.gate.tell(WindowStatus::Running, Some("x".into()));
-        assert_eq!(probe.gate.report().at_ms, Some(1), "still unknown");
+        assert_eq!(probe.gate.report().at_ms, LONG_AGO_MS, "still unknown");
+        assert!(detail_is_aged(&probe.gate));
 
-        probe.publish(DetectedStatus::Running);
-        let began = probe.gate.report().at_ms;
-        assert!(began > Some(1));
-        assert_eq!(probe.gate.report().at_ms, began);
+        probe.publish(DetectedStatus::WaitingApproval);
+        let report = probe.gate.report();
+        assert!(report.at_ms > LONG_AGO_MS);
+        assert_eq!(report.detail.at_ms, report.at_ms, "nothing told since then");
+
+        age(&probe.gate);
+        for tool in ["one", "two"] {
+            let line = Some(tool.into());
+            probe.gate.tell(WindowStatus::WaitingApproval, line);
+        }
+        assert_eq!(
+            probe.gate.report().at_ms,
+            LONG_AGO_MS,
+            "the questions of one status do not begin it anew"
+        );
+    }
+
+    #[test]
+    fn the_time_of_a_question_is_its_own_while_the_status_stays() {
+        let probe = asked("rm x");
+        age(&probe.gate);
+        let tell = |line: Option<&str>| {
+            probe
+                .gate
+                .tell(WindowStatus::WaitingApproval, line.map(str::to_string));
+        };
+        tell(Some("rm y"));
+        assert_eq!(detail(&probe.gate), asks("rm y"));
+        assert!(!detail_is_aged(&probe.gate), "another question");
+
+        age(&probe.gate);
+        tell(Some("rm y"));
+        assert!(!detail_is_aged(&probe.gate), "the same words asked again");
+
+        age(&probe.gate);
+        tell(None);
+        assert_eq!(detail(&probe.gate), NOTHING);
+        assert!(!detail_is_aged(&probe.gate), "a question without words");
+
+        age(&probe.gate);
+        tell(None);
+        assert!(detail_is_aged(&probe.gate), "nothing says it is another");
+        assert_eq!(probe.gate.report().at_ms, LONG_AGO_MS);
+    }
+
+    #[test]
+    fn a_question_stays_while_other_tools_report_and_ends_with_its_wait() {
+        for (line, next) in [
+            (None, NOTHING),
+            (
+                Some("make"),
+                (StatusDetailKind::Does, Some("make".to_string())),
+            ),
+        ] {
+            let probe = asked("rm x");
+            age(&probe.gate);
+            probe
+                .gate
+                .tell(WindowStatus::Running, line.map(str::to_string));
+            probe.gate.tell(WindowStatus::WaitingInput, None);
+            probe
+                .gate
+                .tell(WindowStatus::Running, line.map(str::to_string));
+            assert_eq!(detail(&probe.gate), asks("rm x"));
+            assert!(detail_is_aged(&probe.gate));
+
+            probe.publish(DetectedStatus::Running);
+            assert_eq!(detail(&probe.gate), next, "what runs is told at once");
+            probe.publish(DetectedStatus::WaitingApproval);
+            assert_eq!(detail(&probe.gate), NOTHING, "the question was answered");
+        }
+    }
+
+    /// The next dialog can show before leaving the status is confirmed.
+    #[test]
+    fn a_question_seen_to_go_is_not_told_for_the_next_dialog() {
+        let now = tokio::time::Instant::now;
+        let probe = asked("rm x");
+        let before = now()
+            .checked_sub(Duration::from_secs(1))
+            .expect("the test clock supports a 1s offset");
+        probe.gate.question_gone(before);
+        assert_eq!(
+            detail(&probe.gate),
+            asks("rm x"),
+            "an earlier question went"
+        );
+
+        age(&probe.gate);
+        probe.gate.tell(WindowStatus::Running, None);
+        probe.gate.question_gone(now());
+        assert_eq!(detail(&probe.gate), NOTHING);
+        assert!(!detail_is_aged(&probe.gate), "what shows next began since");
+        assert_eq!(probe.gate.report().at_ms, LONG_AGO_MS);
+
+        // The next question's hook can come before the first is seen to go.
+        for question in ["rm y", "rm z"] {
+            let line = Some(question.into());
+            probe.gate.tell(WindowStatus::WaitingApproval, line);
+        }
+        probe.gate.question_gone(now());
+        assert_eq!(detail(&probe.gate), asks("rm z"), "the first one went");
+        probe.gate.question_gone(now());
+        assert_eq!(detail(&probe.gate), NOTHING, "and then the second");
+
+        // Nothing but a question goes this way.
+        let probe = Probe::new(DetectedStatus::Running);
+        let line = Some("make".into());
+        probe.gate.tell(WindowStatus::Running, line);
+        probe.gate.question_gone(now());
+        let does = (StatusDetailKind::Does, Some("make".to_string()));
+        assert_eq!(detail(&probe.gate), does);
+    }
+
+    /// A tool beside it can report between the question and the confirmation of its wait.
+    #[tokio::test(start_paused = true)]
+    async fn a_wait_seen_only_after_another_report_is_not_given_the_question_before_it() {
+        for (seen_first, told) in [(true, asks("rm x")), (false, NOTHING)] {
+            let probe = Probe::new(DetectedStatus::Running);
+            let line = Some("rm x".into());
+            probe.gate.tell(WindowStatus::WaitingApproval, line);
+            let seen = tokio::time::Instant::now();
+            tokio::time::advance(Duration::from_millis(1)).await;
+            probe.gate.tell(WindowStatus::Running, None);
+            tokio::time::advance(Duration::from_millis(1)).await;
+            let evidence_since = if seen_first {
+                seen
+            } else {
+                tokio::time::Instant::now()
+            };
+            probe.gate.publish(
+                "w-test",
+                ConfirmedStatus {
+                    status: DetectedStatus::WaitingApproval,
+                    evidence_since,
+                },
+            );
+            assert_eq!(detail(&probe.gate), told, "seen first: {seen_first}");
+        }
     }
 
     #[test]
@@ -520,6 +779,12 @@ mod tests {
         // A hook that says nothing withdraws what the one before it said.
         ask("rm y");
         probe.gate.tell(WindowStatus::WaitingApproval, None);
+        assert_eq!(detail(&probe.gate), none);
+
+        // Nor does it come back over a window that was unknown in between.
+        ask("rm y");
+        probe.publish(DetectedStatus::Unknown(UnknownReason::ScreenLost));
+        probe.publish(DetectedStatus::WaitingApproval);
         assert_eq!(detail(&probe.gate), none);
 
         ask("rm z");

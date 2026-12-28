@@ -1372,6 +1372,7 @@
           "seq": "number"
         },
         "status_detail": {
+          "at_ms": "number",
           "kind": "string",
           "seq": "number",
           "text": "string"
@@ -1452,6 +1453,7 @@
               "seq": "number"
             },
             "status_detail": {
+              "at_ms": "number",
               "kind": "string",
               "seq": "number",
               "text": "string"

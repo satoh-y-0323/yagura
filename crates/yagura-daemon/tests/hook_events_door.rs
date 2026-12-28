@@ -63,6 +63,25 @@ rules = []
 [debounce]
 confirm_ms = 0
 ";
+const ASKING_DETECTION: &str = "hook-door-asking";
+const ASKING_DEFINITION: &str = "schema_version = 1
+name = \"hook-door-asking\"
+
+[debounce]
+confirm_ms = 30
+
+[[rules]]
+status = \"running\"
+pattern = 'REACT'
+priority = 20
+region = \"bottom\"
+
+[[rules]]
+status = \"waiting_approval\"
+pattern = 'ASKS-NOW'
+priority = 10
+region = \"bottom\"
+";
 const LARGE_INPUT_BYTES: usize = 1024 * 1024;
 const EVENT_FORM_PROFILE_ID: &str = "hook-door-event-form";
 /// A screen the definition reads as waiting for input, so a window shows `waiting_input`
@@ -130,6 +149,8 @@ enum Screen {
     NoRulesAtOnce,
     /// [`READY_SCREEN`]: `waiting_input` unless a reported turn is open.
     Ready,
+    /// A question a rule reads as `waiting_approval`, until a `REACT` line follows it.
+    Asking,
 }
 
 impl Setup {
@@ -199,6 +220,20 @@ impl Setup {
                     None,
                 )
                 .await
+            }
+            Screen::Asking => {
+                std::fs::write(
+                    detection_dir.join(format!("{ASKING_DETECTION}.toml")),
+                    ASKING_DEFINITION,
+                )
+                .expect("write the asking detection definition");
+                let window_id = h
+                    .open_delivering(bins::echo_child_command(), Some(ASKING_DETECTION))
+                    .await;
+                h.write_input(&window_id, b"ASKS-NOW\r").await;
+                let mut client = h.connect().await;
+                wait_until_status(&mut client, &window_id, WindowStatus::WaitingApproval).await;
+                window_id
             }
             Screen::Idle => {
                 let mut client = h.connect().await;
@@ -998,6 +1033,8 @@ async fn a_shipped_profile_s_hooks_say_what_the_cli_asks_and_does_or_nothing() {
     let bash = r#"{"tool_name":"Bash","tool_input":{"command":"cargo test\n  --locked","description":"Run tests"}}"#;
     let edit = r#"{"tool_name":"Edit","tool_input":{"file_path":"/p/a.rs","old_string":"x"}}"#;
     let question = r#"{"tool_name":"AskUserQuestion","tool_input":{"questions":[{"question":"Which one?"},{"question":"And then?"}]}}"#;
+    let lone_question =
+        r#"{"tool_name":"AskUserQuestion","tool_input":{"questions":[{"question":"Which one?"}]}}"#;
     let copilot = r#"{"toolName":"bash","toolArgs":{"command":"ls"}}"#;
     // The same arguments as an encoded string, which is not read into.
     let copilot_text = r#"{"toolName":"bash","toolArgs":"{\"command\":\"ls\"}"}"#;
@@ -1023,10 +1060,35 @@ async fn a_shipped_profile_s_hooks_say_what_the_cli_asks_and_does_or_nothing() {
         (
             "claude-code",
             "PermissionRequest",
-            question,
+            lone_question,
             WaitingApproval,
             Asks,
             "Which one?",
+        ),
+        // Which of the two shows is not known.
+        (
+            "claude-code",
+            "PermissionRequest",
+            question,
+            WaitingApproval,
+            Asks,
+            "AskUserQuestion",
+        ),
+        (
+            "claude-code",
+            "PreToolUse",
+            bash,
+            Running,
+            Does,
+            "Bash: cargo test --locked",
+        ),
+        (
+            "claude-code",
+            "PostToolUseFailure",
+            bash,
+            Running,
+            Nothing,
+            "",
         ),
         (
             "claude-code",
@@ -1119,6 +1181,58 @@ async fn a_shipped_profile_s_hooks_say_what_the_cli_asks_and_does_or_nothing() {
             "{profile} {event} {input}"
         );
     }
+}
+
+/// While the screen shows a question, the hooks of other tools and of subagents leave it
+/// as it is; the next question takes its place, a question over the event budget takes its
+/// words back, and leaving the status ends it.
+#[tokio::test]
+async fn a_question_is_told_for_as_long_as_the_window_waits_with_it() {
+    use StatusDetailKind::{Asks, Does, None as Nothing};
+    let ask = |command: &str| {
+        let input = format!(r#"{{"tool_name":"Bash","tool_input":{{"command":"{command}"}}}}"#);
+        ("PermissionRequest", input)
+    };
+    let sub_tool = r#"{"agent_id":"sub-1","tool_name":"Read"}"#.to_string();
+    let steps = [
+        (ask("one"), Asks, Some("Bash: one")),
+        (("PostToolUse", "{}".to_string()), Asks, Some("Bash: one")),
+        (("PreToolUse", sub_tool), Asks, Some("Bash: one")),
+        (ask("two"), Asks, Some("Bash: two")),
+        (("PermissionRequest", "{}".to_string()), Nothing, None),
+        (ask("three"), Asks, Some("Bash: three")),
+        // The budget below is spent.
+        (("PostToolUse", "{}".to_string()), Asks, Some("Bash: three")),
+        (ask("four"), Nothing, None),
+    ];
+    let setup = Setup::start_with_config(Screen::Asking, true, |config| {
+        config.status_event_burst = 6;
+        config.status_event_per_sec = 0;
+    })
+    .await;
+    let mut client = setup.h.connect().await;
+    for ((event, input), kind, text) in steps {
+        let args = ["--hook", "claude-code", event];
+        let (output, _) = setup.run(&args, input.clone().into_bytes()).await;
+        assert!(output.status.success(), "{event}: {}", describe(&output));
+        assert_eq!(
+            setup.detail().await,
+            (kind, text.map(str::to_string)),
+            "{event} {input}"
+        );
+        assert_eq!(setup.status().await, WindowStatus::WaitingApproval);
+    }
+
+    let entry = setup.entry();
+    let line = Some("Bash: five".to_string());
+    assert!(entry.record_status_event_saying(WindowStatus::WaitingApproval, line));
+    assert_eq!(setup.detail().await.0, Asks);
+    let line = Some("Read".to_string());
+    assert!(entry.record_status_event_saying(WindowStatus::Running, line));
+    assert_eq!(setup.detail().await.0, Asks);
+    setup.h.write_input(&setup.window_id, b"REACT\r").await;
+    wait_until_status(&mut client, &setup.window_id, WindowStatus::Running).await;
+    assert_eq!(setup.detail().await, (Does, Some("Read".to_string())));
 }
 
 /// An attached client is told when the words alone change, and one that attaches later is

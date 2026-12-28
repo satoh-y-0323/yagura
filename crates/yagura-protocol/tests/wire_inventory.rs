@@ -362,7 +362,7 @@ wire_sample!(struct WindowInfo {
     status_at_ms,
     status_detail,
 });
-wire_sample!(struct StatusDetail { seq, kind, text });
+wire_sample!(struct StatusDetail { seq, kind, text, at_ms });
 wire_sample!(struct WindowMark { cells, hue });
 wire_sample!(struct TaskReportMark { seq, state });
 wire_sample!(struct RestoreCandidate {
