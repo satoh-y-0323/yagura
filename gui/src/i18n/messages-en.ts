@@ -806,6 +806,7 @@ export const messagesEn = {
     rename: 'Rename…',
     moveUp: 'Move up',
     moveDown: 'Move down',
+    openPlan: 'Open plan in the Board',
     sectionLabel: 'This window',
     copy: 'Copy',
     paste: 'Paste',

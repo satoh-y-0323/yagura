@@ -46,7 +46,8 @@ The header of a plan's owner window shows a badge with the reference and the pla
 plan that waits for your approval, else the first one the daemon lists, and adds `+N` for the
 other references. When the header is narrow the title gives way first; a reference longer than 18
 characters is cut to its start and ends in an ellipsis. Pressing the badge opens the Board at that
-plan. No badge is shown for a window that owns no plan with a reference.
+plan. A header too narrow for the badge leaves it out; **Open plan in the Board** in the window's
+menu does the same. No badge is shown for a window that owns no plan with a reference.
 
 ## Waves
 
