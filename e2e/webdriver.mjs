@@ -344,7 +344,8 @@ export class Session {
 
   /**
    * The words and icons in the part `wanted`, each with the `box` that is left of it where a part
-   * around it cuts it off, and the `width` it would have whole. An icon's `text` is empty.
+   * around it cuts it off, and the `width` it would have whole. An icon's `text` is empty. Words that
+   * only a screen reader reads, clipped to nothing, are left out.
    */
   async drawn(wanted) {
     return this.run(
@@ -353,7 +354,9 @@ export class Session {
        const add = (node, text, { left, top, right, bottom, width }) => {
          const box = { left, top, right, bottom };
          for (let outer = node; outer !== null; outer = outer.parentElement) {
-           if (getComputedStyle(outer).overflowX === "visible") continue;
+           const { clipPath, overflowX } = getComputedStyle(outer);
+           if (clipPath === "inset(50%)") return;
+           if (overflowX === "visible") continue;
            const edge = outer.getBoundingClientRect();
            box.left = Math.max(box.left, edge.left);
            box.top = Math.max(box.top, edge.top);

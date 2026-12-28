@@ -134,7 +134,8 @@ function mainWindow(pid) {
 /**
  * Starts the application in `binDir`, isolated as `isolate` answered, and connects to its page.
  * With `ownClipboard` it has one apart from the user's, and cannot be closed but only killed. With
- * `reducedMotion` the page is told that the system asks for less motion.
+ * `reducedMotion` the page is told that the system asks for less motion, else that it does not,
+ * whatever this computer is set to.
  */
 export async function open(
   binDir,
@@ -154,10 +155,10 @@ export async function open(
   const page = await waitFor("the web view", () =>
     DevTools.connect(readFileSync(portFile, "utf8").split("\n")[0]),
   );
-  if (reducedMotion) {
-    const features = [{ name: "prefers-reduced-motion", value: "reduce" }];
-    await page.call("Emulation.setEmulatedMedia", { features });
-  }
+  const value = reducedMotion ? "reduce" : "no-preference";
+  await page.call("Emulation.setEmulatedMedia", {
+    features: [{ name: "prefers-reduced-motion", value }],
+  });
   return {
     send: (method, path, body) => page.send(method, path, body),
     /** Closes the application's window, as its close button does. */
