@@ -32,7 +32,14 @@
     type RowBounds,
     type RowKey,
   } from '../sidebar/row-order';
-  import { cardCount, listedWindows, type WindowSections } from '../sidebar/window-sections';
+  import {
+    cardCount,
+    listedWindows,
+    listLines,
+    type ListLine,
+    type QuietPart,
+    type WindowSections,
+  } from '../sidebar/window-sections';
   import { SIDEBAR_STRIP_WIDTH } from '../layout/sidebar-width';
   import { waitBeganAtMs, type WindowEntry } from '../stores/window-registry';
   import type { ThemeStore } from '../theme/theme-store';
@@ -130,6 +137,12 @@
   const ROW_KEYS: readonly string[] = ['ArrowUp', 'ArrowDown', 'Home', 'End'] satisfies RowKey[];
   const ROW = 'button[data-window-id]';
 
+  const QUIET_TITLES: Readonly<Record<QuietPart, UiText>> = {
+    working: sidebar.working,
+    unknown: sidebar.statusUnknown,
+    idle: sidebar.idle,
+  };
+
   let listElement: HTMLElement | undefined;
   let rowMenu: RowMenu | null = null;
   let drag: RowDrag | null = null;
@@ -161,17 +174,8 @@
     nextWaitingChord === null
       ? undefined
       : sidebar.withKey(sidebar.nextWaiting, chordText(nextWaitingChord, platform));
-  let quietSections: readonly Readonly<{
-    title: UiText;
-    entries: readonly WindowEntry[];
-    isQuiet: boolean;
-  }>[];
-  $: quietSections = [
-    { title: sidebar.working, entries: sections.working, isQuiet: false },
-    { title: sidebar.statusUnknown, entries: sections.unknown, isQuiet: false },
-    { title: sidebar.idle, entries: sections.idle, isQuiet: true },
-  ].filter((section) => section.entries.length > 0);
-  $: isNothingListed = waitingCount === 0 && quietSections.length === 0;
+  let lines: readonly ListLine<WindowEntry>[];
+  $: lines = listLines(sections);
   // The room menu goes when its room, or the list that draws it, does.
   $: menuGroup = onlyNeedsYou ? undefined : groups.find((group) => group.roomId === menuRoomId);
   $: if (menuRoomId !== null && menuGroup === undefined) {
@@ -447,6 +451,11 @@
 
   function handleRowPointerMove(event: PointerEvent): void {
     if (drag !== null && drag.pointerId === event.pointerId) {
+      // A held row that changes its part of the list loses the pointer, and may miss its release.
+      if (event.buttons === 0) {
+        drag = null;
+        return;
+      }
       drag = { ...drag, slot: dropSlotOf(drag, event.clientY) };
     }
   }
@@ -491,8 +500,8 @@
   const keyOfItem = (item: HTMLElement): string | null =>
     item.querySelector<HTMLElement>(ROW)?.dataset.windowId ?? null;
 
-  // A window that changes its part of the list is drawn anew there: its row slides from where it
-  // was, and takes back the focus the old row had.
+  // A window that changes its part of the list slides there from where it was. Moving a focused row
+  // in the page drops its focus, so the row takes it back.
   beforeUpdate(
     compareAfterFlush(
       (): { tops: RowTops; focused: string | undefined } => ({
@@ -673,7 +682,7 @@
       <div class="navigator__list" bind:this={listElement} use:rowGestures>
         {#if entries.length === 0}
           {#if isWindowListRead}<p class="navigator__empty">{sidebar.empty}</p>{/if}
-        {:else if onlyNeedsYou && isNothingListed}
+        {:else if onlyNeedsYou && lines.length === 0}
           <div class="navigator__nothing">
             <Icon name="check" size="md" />
             <p>{sidebar.nothingNeedsYou}</p>
@@ -682,40 +691,42 @@
             >
           </div>
         {/if}
-        {#if waitingCount > 0}
-          <div class="navigator__waiting-head">
-            <h3 class="navigator__waiting">{sidebar.waitingForYou(waitingCount)}</h3>
-            <IconButton
-              class="btn btn-ghost navigator__tool"
-              label={sidebar.nextWaiting}
-              hint={nextWaitingHint}
-              on:click={onNextWaiting}
-            >
-              {sidebar.next}
-              <Icon name="arrow-right" size="xs" />
-            </IconButton>
-          </div>
-          <ul class="navigator__rows navigator__rows--waiting">
-            {#each sections.waiting as entry, index (entry.windowId)}
-              <NavigatorRow
-                {...rowProps(entry, rowContext)}
-                wait={waitOf(entry, nowMs)}
-                isCard={index < cards}
-              />
+        {#if lines.length > 0}
+          <!-- One list for all its parts: a row that goes to another part stays the same element, so a
+            press on it, its menu and its tooltip outlast the move. -->
+          <ul class="navigator__rows">
+            {#each lines as line (line.key)}
+              {#if line.kind === 'row'}
+                <NavigatorRow
+                  {...rowProps(line.entry, rowContext)}
+                  wait={line.part === 'waiting' ? waitOf(line.entry, nowMs) : null}
+                  isCard={line.part === 'waiting' && line.index < cards}
+                  isQuiet={line.part === 'idle'}
+                />
+              {:else if line.kind === 'heading' && line.part === 'waiting'}
+                <li class="navigator__waiting-head">
+                  <h3 class="navigator__waiting">{sidebar.waitingForYou(line.count)}</h3>
+                  <IconButton
+                    class="btn btn-ghost navigator__tool"
+                    label={sidebar.nextWaiting}
+                    hint={nextWaitingHint}
+                    on:click={onNextWaiting}
+                  >
+                    {sidebar.next}
+                    <Icon name="arrow-right" size="xs" />
+                  </IconButton>
+                </li>
+              {:else if line.kind === 'heading' && line.part !== 'waiting'}
+                <li class="navigator__section-head">
+                  <h3 class="navigator__section">
+                    {QUIET_TITLES[line.part]}
+                    <span class="navigator__count">{line.count}</span>
+                  </h3>
+                </li>
+              {/if}
             {/each}
           </ul>
         {/if}
-        {#each quietSections as section (section.title)}
-          <h3 class="navigator__section">
-            {section.title}
-            <span class="navigator__count">{section.entries.length}</span>
-          </h3>
-          <ul class="navigator__rows">
-            {#each section.entries as entry (entry.windowId)}
-              <NavigatorRow {...rowProps(entry, rowContext)} isQuiet={section.isQuiet} />
-            {/each}
-          </ul>
-        {/each}
       </div>
 
       <!-- Below the list and not in it, so that a room stays in place while its rows come and go. -->
@@ -1152,20 +1163,18 @@
     padding: 0;
   }
 
-  .navigator__rows--waiting {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-2);
-    /* Room for the focus frame of the first and the last one, which is drawn outside them. */
-    padding: var(--space-1) 0 var(--space-2);
-  }
-
   .navigator__waiting-head {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: var(--space-2);
-    padding: 0 0 0 var(--space-1);
+    /* Below it, room for the focus frame of the first card, which is drawn outside the card. */
+    padding: 0 0 var(--space-1) var(--space-1);
+  }
+
+  /* Keeps the heading's space above it apart from the space below the last waiting row. */
+  .navigator__section-head {
+    display: flow-root;
   }
 
   .navigator__waiting {

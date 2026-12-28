@@ -1522,8 +1522,13 @@ for (const reducedMotion of [false, true]) {
            };
            look();`,
         );
+        const drawn = await page.find(row("lower"));
         await asks("lower", "deploy");
         await page.find(part("heading", "1 waiting for you", SIDEBAR));
+        assert.ok(
+          await page.run("return arguments[0].isConnected", drawn),
+          "the row was drawn anew, so a press on it as it moves is lost",
+        );
         // The screenshot waits for the end of what moves.
         await app.capture("moved");
         const seen = await page.run("return globalThis.seen");

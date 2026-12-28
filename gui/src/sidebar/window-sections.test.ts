@@ -5,6 +5,7 @@ import type { StatusDetail, TaskReportMark, WindowStatus } from '../ipc/session-
 import {
   cardCount,
   listedWindows,
+  listLines,
   shownSections,
   windowSections,
   type ListedWindow,
@@ -141,6 +142,30 @@ describe('shownSections', () => {
       unknown: ['unknown'],
       idle: [],
     });
+  });
+});
+
+describe('listLines', () => {
+  it('heads each part that has a window, and keeps the key of a window that goes to another', () => {
+    const linesOf = (status: WindowStatus) =>
+      listLines(windowSections([win('a', status), win('b', 'idle'), win('c', 'idle')], []));
+    const drawn = linesOf('waiting_input').map((line) =>
+      line.kind === 'row'
+        ? [line.part, line.entry.windowId, line.index]
+        : [line.part, 'heading', line.count]
+    );
+
+    expect(drawn).toEqual([
+      ['waiting', 'heading', 1],
+      ['waiting', 'a', 0],
+      ['idle', 'heading', 2],
+      ['idle', 'b', 0],
+      ['idle', 'c', 1],
+    ]);
+    const keyOfA = (status: WindowStatus) =>
+      linesOf(status).find((line) => line.kind === 'row' && line.entry.windowId === 'a')?.key;
+    expect(keyOfA('waiting_input')).toBeDefined();
+    expect(keyOfA('running')).toBe(keyOfA('waiting_input'));
   });
 });
 

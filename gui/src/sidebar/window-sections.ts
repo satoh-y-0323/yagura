@@ -77,6 +77,44 @@ export function listedWindows<T>(sections: WindowSections<T>): T[] {
   return [...sections.waiting, ...sections.working, ...sections.unknown, ...sections.idle];
 }
 
+/** A part of the list below the windows that wait. */
+export type QuietPart = Exclude<keyof WindowSections<unknown>, 'waiting'>;
+
+/**
+ * One line of the drawn list: the heading of a part, or a window. The `key` of a
+ * window is the same in every part, so its row outlasts a move to another one.
+ */
+export type ListLine<T> = Readonly<
+  { key: string; part: 'waiting' | QuietPart } & (
+    | { kind: 'heading'; count: number }
+    /** `index` counts the rows of its part from the top. */
+    | { kind: 'row'; entry: T; index: number }
+  )
+>;
+
+/** The lines of the list, top to bottom; a part without a window has no heading either. */
+export function listLines<T extends Pick<ListedWindow, 'windowId'>>(
+  sections: WindowSections<T>
+): ListLine<T>[] {
+  const parts = ['waiting', 'working', 'unknown', 'idle'] as const;
+  return parts.flatMap((part): ListLine<T>[] => {
+    const entries = sections[part];
+    if (entries.length === 0) {
+      return [];
+    }
+    return [
+      { key: `heading:${part}`, part, kind: 'heading', count: entries.length },
+      ...entries.map((entry, index): ListLine<T> => ({
+        key: `window:${entry.windowId}`,
+        part,
+        kind: 'row',
+        entry,
+        index,
+      })),
+    ];
+  });
+}
+
 /** From this many waiting windows on, only the longest waits are cards. */
 const MANY_WAITING = 6;
 const CARDS_OF_MANY = 3;

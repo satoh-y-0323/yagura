@@ -1,7 +1,6 @@
 /**
  * Lets the rows of a list slide to their new places. Where each row was is
- * read before an update and where it is after it, so it also works for a row
- * that is drawn anew in another part of the list.
+ * read before an update and where it is after it, by the key it carries.
  */
 
 /** The milliseconds of a CSS time such as `320ms` or `.32s`; 0 for anything else. */

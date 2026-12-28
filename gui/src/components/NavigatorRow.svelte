@@ -80,7 +80,11 @@
       .join(' ') || undefined;
 </script>
 
-<li class="navigator-row__item" data-drop-edge={dropEdge ?? undefined}>
+<li
+  class="navigator-row__item"
+  class:navigator-row__item--waiting={wait !== null}
+  data-drop-edge={dropEdge ?? undefined}
+>
   <button
     type="button"
     class="navigator-row"
@@ -174,6 +178,11 @@
   .navigator-row__item {
     position: relative;
     list-style: none;
+  }
+
+  /* Room for the focus frame of a lit row, which is drawn outside it. */
+  .navigator-row__item--waiting {
+    margin-bottom: var(--space-2);
   }
 
   .navigator-row__item[data-drop-edge='before'] {
