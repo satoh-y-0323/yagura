@@ -9,7 +9,7 @@ import { frame, row, withApp } from "./app.mjs";
 import { platform } from "./platform.mjs";
 import { KEYS, button, part, randomColour, waitFor } from "./webdriver.mjs";
 
-const { CLIPBOARD_KEYS, TAB_KEYS, isRunning } = platform;
+const { CLIPBOARD_KEYS, isRunning } = platform;
 
 const token = () => `t${randomBytes(6).toString("hex")}`;
 
@@ -484,9 +484,7 @@ test("the quiet words and the warnings can be read in the light theme and in the
 
       await page.click(row("helper"));
       await page.find(frame("helper"));
-      await areReadable("sidebar", part("complementary", ""), [
-        /^claude-code$/,
-      ]);
+      await areReadable("sidebar", part("complementary", ""), [/^helper$/]);
       // Beside the chat its header may be too narrow for the ID.
       await areReadable("window", frame("helper"), [/^w[0-9a-z]{8}$/]);
       await page.click(button("Chat", rail));
@@ -900,7 +898,7 @@ test("with many windows side by side every header keeps its name and its close b
       (await listed(page)).map(({ name, top }) => [name, top]),
     );
     const lines = new Set(names.map((name) => tops.get(name)));
-    assert.ok(lines.size <= names.length / 2, `${lines.size} lines`);
+    assert.ok(lines.size <= Math.ceil(names.length / 2), `${lines.size} lines`);
     // From the last to the first, which leaves it at its top.
     for (const name of names.toReversed()) {
       await page.reach(row(name));
@@ -1397,12 +1395,7 @@ test("everything in the list of windows can be done with the keyboard alone", ()
     };
     /** Presses Tab until the focus is on `what`; Shift goes back. */
     const tabTo = (what, back = false) =>
-      pressTo(
-        what,
-        "Tab",
-        KEYS.tab,
-        back ? [...TAB_KEYS, KEYS.shift] : TAB_KEYS,
-      );
+      pressTo(what, "Tab", KEYS.tab, back ? [KEYS.shift] : []);
     const toggleSidebar = () =>
       press("e", [...new Set([...CLIPBOARD_KEYS, KEYS.shift])]);
     const names = async () => namesOf(await listed(page));

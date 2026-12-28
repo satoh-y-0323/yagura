@@ -12,7 +12,6 @@ const SPECIAL = {
   [KEYS.shift]: { code: 56, flags: 0x20002 },
   [KEYS.control]: { code: 59, flags: 0x40001 },
   [KEYS.meta]: { code: 55, flags: 0x100008 },
-  [KEYS.alt]: { code: 58, flags: 0x80020 },
   [KEYS.tab]: { code: 48, characters: "\t" },
   [KEYS.escape]: { code: 53, characters: "\u001B" },
   [KEYS.up]: { code: 126, characters: "\uF700" },

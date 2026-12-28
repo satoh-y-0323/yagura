@@ -25,9 +25,6 @@ export const DAEMON = "yagura-daemon";
 /** The keys held for copy (`c`) and paste (`v`) in a window. */
 export const CLIPBOARD_KEYS = [KEYS.control, KEYS.shift];
 
-/** The keys held for Tab to stop at every control. */
-export const TAB_KEYS = [];
-
 /** Where the tests keep their files. */
 export const TEMPORARY = tmpdir();
 

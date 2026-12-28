@@ -12,7 +12,6 @@ export const KEYS = {
   control: "\uE009",
   shift: "\uE008",
   meta: "\uE03D",
-  alt: "\uE00A",
   tab: "\uE004",
   escape: "\uE00C",
   up: "\uE013",

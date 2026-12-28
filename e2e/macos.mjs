@@ -19,9 +19,6 @@ const LIBRARY = "yagura-e2e.dylib";
 /** The keys held for copy (`c`) and paste (`v`) in a window. */
 export const CLIPBOARD_KEYS = [KEYS.meta];
 
-/** The keys held for Tab to stop at every control: without Option it leaves the buttons out. */
-export const TAB_KEYS = [KEYS.alt];
-
 /** Where the tests keep their files: the user's own temporary directory is too long for a socket. */
 export const TEMPORARY = "/private/tmp";
 

@@ -24,9 +24,6 @@ export const DAEMON = "yagura-daemon.exe";
 /** The keys held for copy (`c`) and paste (`v`) in a window. */
 export const CLIPBOARD_KEYS = [KEYS.control, KEYS.shift];
 
-/** The keys held for Tab to stop at every control. */
-export const TAB_KEYS = [];
-
 const SYSTEM = join(process.env.SystemRoot ?? "C:\\Windows", "System32");
 const PIPES = "\\\\.\\pipe\\";
 
