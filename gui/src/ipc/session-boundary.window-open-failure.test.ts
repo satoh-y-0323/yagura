@@ -114,6 +114,15 @@ describe('narrowCommandFailure: the kinds of value it accepts', () => {
     });
   });
 
+  it.each(['not_found', 'spawn_failed', 'no_answer'] as const)(
+    'accepts a daemon that could not be brought up: %s',
+    (reason) => {
+      const failure = { kind: 'daemon_unavailable', reason, text: LOCAL_TEXT };
+
+      expect(narrowCommandFailure(failure)).toEqual(failure);
+    }
+  );
+
   it.each([['open_window_from_profile'], ['send_handoff']])(
     'accepts a gate refusal of %s, reading the wire tag under requestType',
     (requestType) => {
@@ -192,6 +201,16 @@ describe('narrowCommandFailure: a value that claims the tag is held to it', () =
     [
       'a gate refusal has no text',
       { kind: 'unsupported', request_type: 'open_window_from_profile' },
+      /\.text: /,
+    ],
+    [
+      'an unavailable daemon names a reason this side does not know',
+      { kind: 'daemon_unavailable', reason: 'toString', text: LOCAL_TEXT },
+      /reason/,
+    ],
+    [
+      'an unavailable daemon has no text',
+      { kind: 'daemon_unavailable', reason: 'not_found' },
       /\.text: /,
     ],
     ['the tag names a kind this side does not know', { kind: 'exploded', text: 'x' }, /"exploded"/],

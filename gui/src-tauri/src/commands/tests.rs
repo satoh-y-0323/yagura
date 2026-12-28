@@ -249,6 +249,25 @@ fn refused_here(reason: impl std::fmt::Display) -> (serde_json::Value, serde_jso
 }
 
 #[test]
+fn a_daemon_that_cannot_be_brought_up_reaches_the_webview_with_its_reason() {
+    for (error, reason) in [
+        (IpcError::DaemonNotFound, "not_found"),
+        (IpcError::DaemonSpawn, "spawn_failed"),
+        (IpcError::ConnectTimeout, "no_answer"),
+    ] {
+        let text = error.to_string();
+        assert_eq!(
+            serde_json::to_value(CommandFailure::from(error)).expect("a failure serializes"),
+            serde_json::json!({ "kind": "daemon_unavailable", "reason": reason, "text": text })
+        );
+    }
+    assert_eq!(
+        kind_and_text(IpcError::NotConnected.into()),
+        refused_here(IpcError::NotConnected)
+    );
+}
+
+#[test]
 fn open_window_arguments_accept_a_bare_command() {
     assert_eq!(
         check_open_window_arguments(&command_line(), None, None, None, None, None, None, None),

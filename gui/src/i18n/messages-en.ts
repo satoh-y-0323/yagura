@@ -326,6 +326,8 @@ export const messagesEn = {
     howToInstall: 'How to install',
     /** Tries a read that failed again. */
     retry: 'Retry',
+    /** Stands on that button while the read it started is under way. */
+    retrying: 'Retrying…',
   },
 
   dialogs: {
@@ -1467,7 +1469,7 @@ export const messagesEn = {
     awaitingPermission: 'Waiting for your permission',
   },
 
-  /** The work area when it shows no window: no window is open, or the shown one ended. */
+  /** The work area when it shows no window: none is open, the shown one ended, or no window list was read yet. */
   workArea: {
     /** Names a window's mark; the same sentence is its tooltip, so it says the ID is not the window's choice. */
     windowMark: (id: DisplayLine): string => `Window ID ${id}, assigned by yagura`,
@@ -1490,6 +1492,19 @@ export const messagesEn = {
     exitedBody:
       "yagura didn't switch to another window, so nothing you type goes to a different CLI.",
     goToWindow: (name: DisplayLine): string => `Go to ${name}`,
+    connectingTitle: 'Connecting to the daemon…',
+    connectingBody: 'Your windows appear here once yagura is connected.',
+    daemonStartFailedTitle: "Can't start the daemon",
+    /** Why the daemon could not be started, and what to do about it. */
+    daemonStartFailures: {
+      not_found:
+        'yagura-daemon, the program that runs your windows, is missing from the folder yagura runs from. Reinstall yagura, then press Retry.',
+      spawn_failed:
+        "Your system didn't start yagura-daemon, the program that runs your windows. Check that you are allowed to run it and that no security software blocks it, then press Retry.",
+      no_answer:
+        "yagura-daemon, the program that runs your windows, was started but didn't answer. Press Retry. If this keeps happening, look in the daemon's log for the reason.",
+    },
+    windowListFailed: 'Could not read the list of windows from the daemon',
   },
 
   /** Why an action does nothing right now, shown beside it in the palette and the menus. */
@@ -1499,6 +1514,7 @@ export const messagesEn = {
     boardOpen: 'Close Board to arrange windows',
     nowhereToGo: 'No window to go to',
     noWindows: 'No windows open',
+    windowsUnread: 'Not connected to the daemon',
     nothingNeedsYou: 'Nothing needs you',
   },
 
@@ -1513,6 +1529,7 @@ export const messagesEn = {
     otherWindowsHeading: 'Other windows',
     current: 'Current',
     noWindows: 'No windows open',
+    windowsUnread: 'Not connected to the daemon',
     noWindowMatch: (query: DisplayLine): string => `No windows match “${query}”.`,
     noWindowMatchHint: 'Type > to search commands.',
     noCommandMatch: (query: DisplayLine): string => `No commands match “${query}”.`,

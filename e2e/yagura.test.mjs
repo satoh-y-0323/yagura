@@ -62,6 +62,89 @@ test("the application starts and shows its main window", () =>
     await page.find(button("Windows", part("navigation")));
   }));
 
+const NO_WINDOWS = part("heading", "No windows open");
+const CANNOT_START = part("heading", "Can't start the daemon");
+
+test("without its daemon the application says why and what to do, and works as usual once a retry reaches one", () =>
+  withApp(
+    "no-daemon",
+    async (app) => {
+      const { page } = app;
+      const reason = part("alert");
+      const retry = button("Retry");
+      const saysWhy = async () => {
+        await page.find(CANNOT_START);
+        await page.find(retry);
+        const words = [
+          ...(await page.contrasts(reason)),
+          ...(await page.contrasts(retry)),
+        ];
+        assert.ok(
+          words.some(({ text }) =>
+            /^yagura-daemon, .* is missing .* Reinstall yagura/.test(text),
+          ),
+          "the reason is not on screen",
+        );
+        assert.deepEqual(await page.shown(NO_WINDOWS), []);
+        return words;
+      };
+      await saysWhy();
+      for (const theme of ["Light", "Dark"]) {
+        await app.chooseTheme(theme);
+        const words = await saysWhy();
+        await app.capture(theme.toLowerCase());
+        assert.deepEqual(
+          words.filter(({ contrast }) => contrast < 4.5),
+          [],
+          `too faint in the ${theme} theme`,
+        );
+      }
+
+      await page.click(retry);
+      await saysWhy();
+
+      app.installDaemon();
+      await page.click(retry);
+      await page.find(NO_WINDOWS);
+      await app.connected();
+      assert.deepEqual(await page.shown(CANNOT_START), []);
+      assert.deepEqual(await page.shown(reason), []);
+      assert.deepEqual(await page.shown(retry), []);
+      await app.capture("reached");
+      const { command, starts } = recorder(app, "ready");
+      await app.openWindow({ command, folder: app.project, name: "late" });
+      await waitFor("the program", () => lines(starts).length === 1);
+    },
+    { ownPrograms: true },
+  ));
+
+test("while its daemon does not answer the application says it is connecting, not that no window is open", () =>
+  withApp(
+    "silent-daemon",
+    async (app) => {
+      for (const theme of ["Light", "Dark"]) {
+        await app.chooseTheme(theme);
+        await app.quitGui();
+        await app.start();
+        await app.page.find(part("heading", "Connecting to the daemon…"));
+        assert.deepEqual(await app.page.shown(NO_WINDOWS), []);
+        await app.capture(theme.toLowerCase());
+      }
+
+      await app.page.find(CANNOT_START);
+      const words = await app.page.contrasts(part("alert"));
+      assert.ok(words.some(({ text }) => /didn't answer/.test(text)));
+      await app.page.find(button("Retry"));
+      await app.capture("gave-up");
+    },
+    {
+      ownPrograms: true,
+      // A program that starts and ends without ever serving the application.
+      beforeStart: (app) =>
+        app.installDaemon(platform.DAEMON.replace("daemon", "mcp")),
+    },
+  ));
+
 test("a new window runs its command in the chosen folder and draws what it prints", () =>
   withApp("open", async (app) => {
     const { page } = app;
@@ -326,6 +409,7 @@ test("the quiet words and the warnings can be read in the light theme and in the
       };
 
       await app.chooseTheme(theme);
+      await page.click(button("Settings", rail));
       await page.click(button("Permissions", settings));
       await areReadable("permissions", settings, [
         /^An agent can run any command/,
@@ -460,18 +544,7 @@ test("only a request that ends a window's program has an Allow button that warns
     };
 
     for (const theme of ["Light", "Dark"]) {
-      await page.click(button("Settings", part("navigation", "")));
-      await page.click(button("Appearance", settings));
-      await page.click(
-        part("radio", theme, part("radiogroup", "App theme", settings)),
-      );
-      await waitFor(
-        `a screen in the ${theme} theme`,
-        async () =>
-          (await page.look()).brightness > 0.5 === (theme === "Light"),
-      );
-      await page.click(button("Close", settings));
-      await page.waitGone(settings);
+      await app.chooseTheme(theme);
 
       const ordinary = await fillInDialog(
         "Rename window",
@@ -567,18 +640,7 @@ test("Chat opens on the room that needs the user, and stays on a room while it i
     await page.find(input("beta"));
     await shows("first question");
     for (const theme of ["Light", "Dark"]) {
-      await page.click(button("Settings", rail));
-      await page.click(button("Appearance", settings));
-      await page.click(
-        part("radio", theme, part("radiogroup", "App theme", settings)),
-      );
-      await waitFor(
-        `a screen in the ${theme} theme`,
-        async () =>
-          (await page.look()).brightness > 0.5 === (theme === "Light"),
-      );
-      await page.click(button("Close", settings));
-      await page.waitGone(settings);
+      await app.chooseTheme(theme);
       await shows("first question");
       await app.capture(`needing-${theme.toLowerCase()}`);
     }
@@ -764,18 +826,7 @@ test("with many windows side by side every header keeps its name and its close b
     await goInOrder("Worker 1", 116, 6);
 
     for (const theme of ["Light", "Dark"]) {
-      await page.click(button("Settings", rail));
-      await page.click(button("Appearance", settings));
-      await page.click(
-        part("radio", theme, part("radiogroup", "App theme", settings)),
-      );
-      await page.click(button("Close", settings));
-      await page.waitGone(settings);
-      await waitFor(
-        `a screen in the ${theme} theme`,
-        async () =>
-          (await page.look()).brightness > 0.5 === (theme === "Light"),
-      );
+      await app.chooseTheme(theme);
       await app.capture(`tiled-${theme.toLowerCase()}`);
       await areTiled();
     }
@@ -868,12 +919,7 @@ test("with Chat open on a small screen, the room, the posts and the waiting wind
 
     for (const theme of ["Light", "Dark"]) {
       await page.layOut(1200, 600);
-      await page.click(button("Settings", rail));
-      await page.click(button("Appearance", settings));
-      await page.click(
-        part("radio", theme, part("radiogroup", "App theme", settings)),
-      );
-      await page.click(button("Close", settings));
+      await app.chooseTheme(theme);
 
       for (const [width, height] of [
         [800, 600],

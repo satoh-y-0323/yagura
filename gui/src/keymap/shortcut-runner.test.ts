@@ -59,6 +59,8 @@ interface Setup {
   page?: 'settings' | 'board';
   /** The window shown once the windows are back; defaults to `current`. */
   walkOrigin?: Win | null;
+  /** Defaults to true. */
+  isWindowListRead?: boolean;
 }
 
 interface Harness {
@@ -124,6 +126,7 @@ function harness(setup: Setup): Harness {
     displayOrder: (): readonly Win[] => order.filter((entry) => live.includes(entry)),
     groups: (): readonly RoomGroup<Win>[] =>
       groupsOf(sidebar.filter((entry) => live.includes(entry))),
+    isWindowListRead: (): boolean => setup.isWindowListRead ?? true,
     expandRoom: (roomId: string): void => {
       calls.push(`expand:${roomId}`);
     },
@@ -359,6 +362,12 @@ const REFUSALS: readonly Refusal[] = [
     action: 'tile-windows',
     setup: { windows: [] },
     reason: 'no-windows',
+  },
+  {
+    when: 'no window list was read yet',
+    action: 'tile-windows',
+    setup: { windows: [], isWindowListRead: false },
+    reason: 'windows-unread',
   },
   {
     when: 'the Needs you filter shows no rows',
