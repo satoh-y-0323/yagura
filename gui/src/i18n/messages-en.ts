@@ -720,10 +720,6 @@ export const messagesEn = {
     recordedTime,
     windowListTitle: (label: DisplayLine, count: number): string => `${label} (${count})`,
 
-    /** Plural form policy lives with the resource, not the machinery. */
-    attentionBadge: (count: number): string =>
-      count === 1 ? '1 window needs you' : `${count} windows need you`,
-
     restoreSelectionCount: (selected: number, total: number): string =>
       `${selected} of ${total} selected`,
 
@@ -1445,9 +1441,9 @@ export const messagesEn = {
     plans: 'Plans',
     chat: 'Chat',
     settings: 'Settings',
-    /** The rail's Settings while an edit in it is not saved: its name and its tooltip alike. */
+    /** The sidebar's Settings while an edit in it is not saved: its name and its tooltip alike. */
     settingsUnsaved: 'Settings, unsaved changes',
-    /** The rail's Board while a plan holds an assignment edit not applied yet. */
+    /** The sidebar's Board while a plan holds an assignment edit not applied yet. */
     boardUnapplied: 'Board, unapplied changes',
     windowMenu: 'Window menu',
   },

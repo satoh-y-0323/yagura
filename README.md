@@ -26,7 +26,7 @@ allow it.
 
 - Each window is `running`, `waiting_input`, `waiting_approval`, `interrupted`, `idle`, `exited` or
   `unknown`, read from the screen by detection definitions for each CLI.
-- A badge counts the windows waiting for you; one key jumps to the next.
+- The sidebar counts the windows waiting for you, whatever else is on screen; one key jumps to the next.
 - While yagura is in the background, a window that comes to need you, and a permission request,
   also appear as your system's notification: the window's name and what it waits for, nothing from
   the terminal. Clicking one brings yagura to the front on that window. They are on by default;

@@ -8,7 +8,6 @@ import {
   describeAnnouncement as renderDescribeAnnouncement,
   describeApprovalHeadline as renderDescribeApprovalHeadline,
   describeApprovalRoomParts as renderDescribeApprovalRoomParts,
-  describeAttentionBadge as renderDescribeAttentionBadge,
   describeChatPostedAt as renderDescribeChatPostedAt,
   describeDeliveryState as renderDescribeDeliveryState,
   describeDetectionWarning as renderDescribeDetectionWarning,
@@ -105,7 +104,7 @@ export const hints = messages.hints;
 /** The `⋯` window menu's item labels. */
 export const menus = messages.menus;
 
-/** Accessible names for the navigation rail's icons. */
+/** The names of the places the sidebar leads to, and of a window's menu. */
 export const nav = messages.nav;
 
 /** The sidebar: the window list with its headings, rows and rooms, and the strip. */
@@ -418,14 +417,6 @@ export function describeDiscardedKeymapEntries(count: number): UiText {
  */
 export function describeThemeIssues(count: number): UiText {
   return renderDescribeThemeIssues(messages, count);
-}
-
-/**
- * Describes the count shown at every "needs you" display location.
- * @param count the number of windows that need the user's attention
- */
-export function describeAttentionBadge(count: number): UiText {
-  return renderDescribeAttentionBadge(messages, count);
 }
 
 /**

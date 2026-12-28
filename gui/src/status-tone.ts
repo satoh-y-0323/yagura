@@ -52,35 +52,6 @@ export function attentionCount<T extends NeedsYouInput>(entries: readonly T[]): 
   return windowsNeedingYou(entries).length;
 }
 
-/** What a group of windows shows as one mark (a room heading, the Rail). */
-export interface WindowStatusSummary {
-  /** Windows that need the user. */
-  count: number;
-  /** The highest-ranked status in the group, `null` for an empty group. */
-  mark: WindowStatus | null;
-  /** Nothing needs the user, but a window is unknown: show the unknown mark alone, no count. */
-  unknownOnly: boolean;
-}
-
-/** Gathers a group of windows into the one mark and count a collapsed display shows. */
-export function summarizeWindowStatuses<T extends NeedsYouInput>(
-  entries: readonly T[]
-): WindowStatusSummary {
-  let mark: WindowStatus | null = null;
-  let hasUnknown = false;
-  for (const { detected } of entries) {
-    if (
-      mark === null ||
-      STATUS_PRESENTATION[detected.status].rank < STATUS_PRESENTATION[mark].rank
-    ) {
-      mark = detected.status;
-    }
-    hasUnknown ||= detected.status === 'unknown';
-  }
-  const count = attentionCount(entries);
-  return { count, mark, unknownOnly: count === 0 && hasUnknown };
-}
-
 /**
  * What {@link observeNeedsYouArrivals} reads from an entry: the "needs you"
  * input, the window it belongs to, and the daemon boot its report mark was

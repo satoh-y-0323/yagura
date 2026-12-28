@@ -11,6 +11,8 @@ import { KEYS, button, part, randomColour, waitFor } from "./webdriver.mjs";
 
 const { CLIPBOARD_KEYS, isRunning } = platform;
 
+const SIDEBAR = part("complementary", "");
+
 const token = () => `t${randomBytes(6).toString("hex")}`;
 
 function contents(path) {
@@ -404,7 +406,7 @@ test("the theme chosen in Settings changes how the application looks", () =>
     const settings = part("region", "Settings");
     const isBright = async () => (await page.look()).brightness > 0.5;
 
-    await page.click(button("Settings", part("navigation")));
+    await page.click(button("Settings", SIDEBAR));
     await page.find(part("heading", "Appearance", settings));
     await app.capture("settings");
     // Back again as well: whichever theme it starts with, one of the choices changes it.
@@ -472,7 +474,7 @@ test("the quiet words and the warnings can be read in the light theme and in the
       };
 
       await app.chooseTheme(theme);
-      await page.click(button("Settings", rail));
+      await page.click(button("Settings", SIDEBAR));
       await page.click(button("Permissions", settings));
       await areReadable("permissions", settings, [
         /^An agent can run any command/,
@@ -496,7 +498,17 @@ test("the quiet words and the warnings can be read in the light theme and in the
     }
   }));
 
-test("the marks that ask for the user say how many wait and leave the icons in view", () =>
+/** Drags the edge of the list of windows until the list is `width` wide. */
+async function setListWidth(page, width) {
+  const { right, width: before } = await page.box(SIDEBAR);
+  await page.drag({ x: right + 2, y: 300 }, width - before);
+  await waitFor(
+    `a list ${width} wide`,
+    async () => (await page.box(SIDEBAR)).width === width,
+  );
+}
+
+test("the marks that ask for the user are whole and leave the words and icons in view, in the list and in the strip", () =>
   withApp("marks", async (app) => {
     const { page } = app;
     await app.connected();
@@ -508,47 +520,150 @@ test("the marks that ask for the user say how many wait and leave the icons in v
       plans: 12,
     });
     await app.openWindow({ command, folder: app.project, name: "agent" });
+    // One that ends by itself, which the notifications tell.
+    const ending = [
+      process.execPath,
+      "-e",
+      "process.stdin.once('data', () => process.exit(3))",
+    ];
+    await app.openWindow({
+      command: ending,
+      folder: app.project,
+      name: "ending",
+    });
 
-    const rail = part("navigation", "");
     const board = part("region", "Board");
-    const shown = (text) => [{ text, hides: false, fits: true }];
-    for (const theme of ["Light", "Dark"]) {
-      await app.chooseTheme(theme);
-      await page.click(button("Board", rail));
-      await page.find(
-        part("img", "12 plans are waiting for your review", board),
-      );
-      // A window just opened shows a "?" until its state is known, so any mark is not enough.
-      for (const [name, text] of [
-        ["Windows", "1"],
-        ["Board", "12"],
-        ["Chat", ""],
-      ]) {
-        await waitFor(`the mark of ${name}`, async () =>
-          (await page.marks(button(name, rail))).some(
-            (mark) => mark.text === text,
-          ),
-        );
-      }
-      await app.capture(theme.toLowerCase());
+    const settings = part("region", "Settings");
+    const places = {
+      windows: button("Windows", SIDEBAR),
+      board: button(/^Board/, SIDEBAR),
+      chat: button("Chat", SIDEBAR),
+      notifications: button(/^Notifications/, SIDEBAR),
+      settings: button(/^Settings/, SIDEBAR),
+    };
+    const marked = (...texts) =>
+      texts.map((text) => ({ text, hides: false, fits: true }));
 
-      assert.deepEqual(await page.marks(button("Windows", rail)), shown("1"));
-      assert.deepEqual(await page.marks(button("Board", rail)), shown("12"));
-      assert.deepEqual(await page.marks(button("Chat", rail)), shown(""));
-      for (const [where, numbers] of [
-        [button("Windows", rail), ["1"]],
-        [button("Board", rail), ["12"]],
-        [part("img", undefined, board), ["12"]],
-      ]) {
-        const words = await page.contrasts(where);
-        assert.deepEqual(
-          words.map(({ text }) => text),
-          numbers,
+    // Nothing is unsaved and no notification came yet.
+    await page.find(button("Board", SIDEBAR));
+    await page.find(button("Settings", SIDEBAR));
+    assert.deepEqual(await page.marks(places.notifications), []);
+    assert.deepEqual(await page.marks(places.settings), []);
+
+    // An edit not saved in Settings, one not applied on the Board, and a window that ended.
+    await page.click(places.settings);
+    await page.click(button("Roles", settings));
+    await page.click(button("Add role", settings));
+    await page.type("tester");
+    await page.find(button("Settings, unsaved changes", SIDEBAR));
+    await page.click(places.board);
+    await page.find(part("img", "12 plans are waiting for your review", board));
+    await waitFor("a profile to choose for the task", async () =>
+      page.run(
+        `const select = arguments[0].querySelector(".plan-card__editor select");
+         const other = [...(select?.options ?? [])].find(({ value }) => value !== select.value);
+         if (other === undefined) return false;
+         select.value = other.value;
+         select.dispatchEvent(new Event("change", { bubbles: true }));
+         return true;`,
+        await page.find(board),
+      ),
+    );
+    await page.find(button("Board, unapplied changes", SIDEBAR));
+    await page.click(row("ending"));
+    await app.clickTerminal("ending");
+    await page.type(KEYS.enter);
+    await page.waitGone(row("ending"));
+    await page.find(button("Notifications, 1 new", SIDEBAR));
+
+    /** Which of the places says that it is where the user is. */
+    const current = async () => {
+      const found = [];
+      for (const [name, place] of Object.entries(places)) {
+        const said = await page.run(
+          "return arguments[0].ariaCurrent",
+          await page.find(place),
         );
-        assert.ok(
-          words.every(({ contrast }) => contrast >= 4.5),
-          `too faint in the ${theme} theme`,
+        if (said === "page") found.push(name);
+      }
+      return found;
+    };
+    const { since } = await app.told("asker");
+    await page.click(row("asker"));
+
+    for (const theme of ["Light", "Dark"]) {
+      await page.layOut(1200, 600);
+      await app.chooseTheme(theme);
+      for (const shape of ["list", "narrowest", "strip"]) {
+        if (shape === "strip") {
+          // The smallest the application can be made, with a wait that takes long to tell.
+          await stopClock(page, since + (12 * 60 + 48) * 60_000);
+          await page.layOut(800, 420);
+          await page.find(button("Show the window list", SIDEBAR));
+        } else await setListWidth(page, shape === "list" ? 288 : 200);
+        const step = `${theme.toLowerCase()}-${shape}`;
+
+        for (const [where, inPlace] of [
+          ["board", part("img", "12 plans are waiting for your review", board)],
+          ["settings", settings],
+          ["windows", frame("asker")],
+        ]) {
+          await page.click(places[where]);
+          await page.find(inPlace);
+          assert.deepEqual(await current(), [where], step);
+          // How many wait is told once, whatever the user is looking at.
+          assert.deepEqual(await page.marks(places.windows), [], step);
+          if (shape === "strip") {
+            const said = (await page.drawn(SIDEBAR)).map(({ text }) => text);
+            // The other number counts the notification.
+            assert.equal(said.filter((text) => text === "1").length, 2, step);
+          } else await page.find(part("heading", "1 waiting for you", SIDEBAR));
+          if (where !== "board") continue;
+          const words = await page.contrasts(inPlace);
+          assert.deepEqual(
+            words.map(({ text }) => text),
+            ["12"],
+          );
+          assert.ok(
+            words.every(({ contrast }) => contrast >= 4.5),
+            `too faint in the ${theme} theme`,
+          );
+        }
+
+        // A window just opened shows a "?" until its state is known, so any mark is not enough.
+        await waitFor("the mark of Chat", async () =>
+          (await page.marks(places.chat)).some(({ text }) => text === ""),
         );
+        await app.capture(step);
+        assert.deepEqual(await page.marks(places.board), marked("12", ""));
+        assert.deepEqual(await page.marks(places.chat), marked(""));
+        assert.deepEqual(await page.marks(places.notifications), marked("1"));
+        assert.deepEqual(await page.marks(places.settings), marked(""));
+
+        const { right, bottom } = await page.box(SIDEBAR);
+        const drawn = await page.drawn(SIDEBAR);
+        for (const [index, one] of drawn.entries()) {
+          assert.ok(isWhole(one), `${step}: “${one.text}” is cut off`);
+          assert.ok(
+            one.box.right <= right && one.box.bottom <= bottom,
+            `${step}: “${one.text}” leaves the sidebar`,
+          );
+          for (const other of drawn.slice(index + 1)) {
+            assert.ok(
+              !overlap(one.box, other.box),
+              `${step}: “${one.text}” and “${other.text}” overlap`,
+            );
+          }
+        }
+        for (const place of Object.values(places)) {
+          const box = await page.box(place);
+          assert.ok(box.right <= right && box.bottom <= bottom, step);
+        }
+        const words = drawn.map(({ text }) => text);
+        for (const word of ["Windows", "Board", "Chat"])
+          assert.equal(words.includes(word), shape !== "strip", step);
+        assert.equal(await page.sticksOut(), 0, step);
+        await areReadable(page, SIDEBAR, theme);
       }
     }
   }));
@@ -1056,7 +1171,7 @@ test("with Chat open on a small screen, the room, the posts and the waiting wind
         await page.click(button(/^Board/, rail));
         await page.find(button(/^A plan/, board));
         await nothingSticksOut("board");
-        await page.click(button("Settings", rail));
+        await page.click(button("Settings", SIDEBAR));
         await page.find(settings);
         await nothingSticksOut("settings");
         await page.click(button("Close", settings));
@@ -1075,12 +1190,7 @@ test("the list of windows is as wide as it was dragged, and its header fits at e
     await app.openWindow({ command, folder: app.project, name });
 
     for (const width of [360, 200]) {
-      const { right, width: before } = await page.box(sidebar);
-      await page.drag({ x: right + 2, y: 300 }, width - before);
-      await waitFor(
-        `a list ${width} wide`,
-        async () => (await page.box(sidebar)).width === width,
-      );
+      await setListWidth(page, width);
       await app.capture(`dragged-to-${width}`);
       const list = await page.box(sidebar);
       const drawn = await page.drawn(sidebar);
@@ -1137,7 +1247,6 @@ function speakers(app) {
   };
 }
 
-const SIDEBAR = part("complementary", "");
 const NEXT = button("Next window needing you", SIDEBAR);
 
 /** The rows of the list, top to bottom, each with the name and the status it is called by. */
@@ -1389,6 +1498,13 @@ test("everything in the list of windows can be done with the keyboard alone", ()
         if (what.test(now)) return true;
         throw new Error(`it is on ${now}`);
       });
+    const isInside = (where) =>
+      waitFor("the focus in what was opened", async () =>
+        page.run(
+          "return arguments[0].contains(document.activeElement)",
+          await page.find(where),
+        ),
+      );
     const press = (key, modifiers = []) => page.chord(modifiers, key);
     /** Presses a key, called `name`, until the focus is on `what`. */
     const pressTo = async (what, name, ...pressed) => {
@@ -1434,7 +1550,26 @@ test("everything in the list of windows can be done with the keyboard alone", ()
     );
     await isOn(/^one, /);
 
-    // The buttons above the rows.
+    // Above the rows: where to go, and what the list shows.
+    await tabTo(/^Chat$/, true);
+    await press(KEYS.enter);
+    const chat = part("complementary", "Chat");
+    await page.find(chat);
+    await isInside(chat);
+    await press(KEYS.escape);
+    await page.waitGone(chat);
+    await toggleSidebar();
+    await tabTo(/^Board$/, true);
+    await press(KEYS.enter);
+    await page.find(part("region", "Board"));
+    await isOn(/^Board$/);
+    await toggleSidebar();
+    await tabTo(/^Windows$/, true);
+    await press(KEYS.enter);
+    await page.waitGone(part("region", "Board"));
+    await isInside(frame("asker"));
+    await toggleSidebar();
+    await isOn(/^asker, /);
     await tabTo(/^Next window needing you$/, true);
     await press(KEYS.enter);
     await page.find(frame("asker"));
@@ -1474,6 +1609,25 @@ test("everything in the list of windows can be done with the keyboard alone", ()
     await page.find(part("dialog", "New window"));
     await press(KEYS.escape);
     await page.waitGone(part("dialog"));
+    await tabTo(/^Notifications/);
+    await press(KEYS.enter);
+    const notifications = part("dialog", "Notifications");
+    const besideSidebar = (await page.box(SIDEBAR)).right;
+    await waitFor(
+      "the notifications beside the sidebar",
+      async () => (await page.box(notifications)).left >= besideSidebar,
+    );
+    await app.capture("notifications");
+    await press(KEYS.escape);
+    await page.waitGone(notifications);
+    await isOn(/^Notifications/);
+    await tabTo(/^Settings$/);
+    await press(KEYS.enter);
+    const settings = part("region", "Settings");
+    await page.find(settings);
+    await press(KEYS.escape);
+    await page.waitGone(settings);
+    await toggleSidebar();
 
     // The divider beside the list, whose arrow keys set how wide the list is.
     await tabTo(/^Window list width$/);
@@ -1497,9 +1651,38 @@ test("everything in the list of windows can be done with the keyboard alone", ()
     await asks("two", "publish");
     await isOn(/^two, Needs approval/);
 
-    // The strip takes the focus over from the row, opens the list over the windows and closes it.
+    // A button that the strip has too keeps the focus, and the strip's own takes it over from a row.
+    await tabTo(/^Board$/, true);
+    await page.layOut(800, 600);
+    await page.find(button("Show the window list", SIDEBAR));
+    await isOn(/^Board$/);
+    await page.layOut(1200, 600);
+    await page.find(row("two"));
+    await isOn(/^Board$/);
+    await tabTo(/^two, /);
     await page.layOut(800, 600);
     await isOn(/^Show the window list$/);
+    // Its buttons work as those of the list do, also with the list open over the windows.
+    await tabTo(/^Settings$/);
+    await press(KEYS.enter);
+    await page.find(settings);
+    await toggleSidebar();
+    await tabTo(/^Notifications/);
+    await press(KEYS.enter);
+    await page.find(notifications);
+    assert.equal((await names()).length, 3, "the list closed under them");
+    await press(KEYS.escape);
+    await page.waitGone(notifications);
+    await isOn(/^Notifications/);
+    await tabTo(/^Windows$/, true);
+    await press(KEYS.enter);
+    await page.waitGone(settings);
+    await waitFor(
+      "the list to close",
+      async () => (await names()).length === 0,
+    );
+
+    // It opens the list over the windows and closes it.
     await app.clickTerminal("asker");
     await toggleSidebar();
     await isOn(/^asker, /);
@@ -1559,6 +1742,16 @@ for (const reducedMotion of [false, true]) {
         const seen = await page.run("return globalThis.seen");
         assert.deepEqual(namesOf(await listed(page)), ["lower", "upper"]);
         if (reducedMotion) {
+          // So do the pages, and the strip and the list.
+          await page.click(button("Board", SIDEBAR));
+          await page.find(part("region", "Board"));
+          await page.layOut(800, 600);
+          await page.click(button("Windows", SIDEBAR));
+          await page.waitGone(part("region", "Board"));
+          await page.click(button("Show the window list", SIDEBAR));
+          await page.find(row("lower"));
+          const { moving } = await page.run("return globalThis.seen");
+          assert.equal(moving, 0, "something moved with the place");
           assert.equal(seen.moving, 0, "something moved");
           assert.equal(seen.tops.length, 2, `it was at ${seen.tops}`);
         } else {

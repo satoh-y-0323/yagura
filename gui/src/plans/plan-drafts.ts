@@ -137,7 +137,7 @@ export function planDraftsOf(
   return Object.fromEntries(tasksOf(drafts, planId));
 }
 
-/** The plans holding an unapplied edit, for the plan list's rows and the Rail's mark. */
+/** The plans holding an unapplied edit, for the plan list's rows and the Board button's mark. */
 export function plansWithUnapplied(drafts: PlanDrafts): ReadonlySet<string> {
   return new Set(drafts.byPlan.keys());
 }

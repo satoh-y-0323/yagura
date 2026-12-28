@@ -131,6 +131,18 @@ export const ICON_SHAPES = {
     { tag: 'path', attrs: { d: 'M18 6 6 18' } },
     { tag: 'path', attrs: { d: 'm6 6 12 12' } },
   ],
+  'message-square': [
+    {
+      tag: 'path',
+      attrs: {
+        d: 'M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z',
+      },
+    },
+  ],
+  'panel-top': [
+    { tag: 'rect', attrs: { x: '3', y: '3', width: '18', height: '18', rx: '2' } },
+    { tag: 'path', attrs: { d: 'M3 9h18' } },
+  ],
   square: [{ tag: 'rect', attrs: { x: '3', y: '3', width: '18', height: '18', rx: '2' } }],
   minus: [{ tag: 'path', attrs: { d: 'M5 12h14' } }],
   'maximize-2': [

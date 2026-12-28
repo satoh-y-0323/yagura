@@ -271,14 +271,16 @@ export class Session {
   }
 
   /**
-   * The marks the button `wanted` shows beside its icon, which it draws first: the `text` of each,
-   * whether it `hides` a piece of the icon, and whether all of it `fits` -- its text inside the mark
-   * and the mark inside the page.
+   * The marks the button `wanted` shows beside its icon or its word, which it draws first: the
+   * `text` of each, whether it `hides` a piece of the icon or of the word, and whether all of it
+   * `fits` -- its text inside the mark and the mark inside the page.
    */
   async marks(wanted) {
     return this.run(
-      `const [icon, ...others] = arguments[0].children;
-       const strokes = [...icon.children].map((stroke) => stroke.getBoundingClientRect());
+      `const [face, ...others] = arguments[0].children;
+       const icon = face.localName === "svg" ? face : face.querySelector("svg");
+       const pieces = icon === null ? [face] : [...icon.children];
+       const strokes = pieces.map((piece) => piece.getBoundingClientRect());
        return others.filter((other) => other.checkVisibility()).map((mark) => {
          const box = mark.getBoundingClientRect();
          const range = document.createRange();

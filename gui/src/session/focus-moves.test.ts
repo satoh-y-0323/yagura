@@ -724,7 +724,7 @@ describe('resolveFocusRequest: after-panel, where focus goes when a panel closes
     });
   });
 
-  describe('the panel was opened from anywhere else (a rail button, the body)', () => {
+  describe('the panel was opened from anywhere else (a button of the sidebar, the body)', () => {
     it('goes to the first panel of the focus order other than the closing one', () => {
       expect(
         decide({

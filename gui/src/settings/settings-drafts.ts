@@ -68,7 +68,7 @@ export type PutDraft = <T>(key: DraftKey<T>, value: T, saved: T) => void;
 /** How an editor asks the shell to end the draft of a thing. */
 export type DiscardDraft = <T>(key: DraftKey<T>) => void;
 
-/** What the Rail and the Settings nav tell of the drafts. */
+/** What the sidebar and the Settings nav tell of the drafts. */
 export interface UnsavedSummary {
   /** Whether any thing has a draft. */
   any: boolean;

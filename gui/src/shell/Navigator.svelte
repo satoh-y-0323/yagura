@@ -1,9 +1,13 @@
 <script lang="ts">
   /**
-   * The sidebar: the window list, the windows that wait for the user on top, with
-   * its rooms below. In a narrow application it is a strip that keeps how many wait
-   * and the way to the next one, and opens the list over the work area. It draws
+   * The sidebar, the one column on the left: where to go on top, then the window
+   * list, the windows that wait for the user first, with its rooms below. In a narrow
+   * application it is a strip that keeps the same buttons as icons, how many windows
+   * wait and the way to the next one, and opens the list over the work area. It draws
    * what the shell derived and calls back.
+   *
+   * The shell fills the slot `places` (the windows, the Board and Chat) and the slot
+   * `tools` (the notifications and Settings), which are drawn in the list and in the strip alike.
    */
   import { beforeUpdate, tick } from 'svelte';
 
@@ -14,6 +18,8 @@
   import WindowMenu from '../components/WindowMenu.svelte';
   import { tooltip } from '../components/tooltip';
   import type { Rect } from '../components/menu-position';
+  // The small-size glyph the .ico also uses at 16-32px; the master icon blurs at this size.
+  import appMark from '../../src-tauri/icons/icon-small.svg';
   import type { UiText } from '../display/ui-text';
   import type { ActionVerdict } from '../keymap/action-availability';
   import { ariaKeyShortcutsOf, chordText, isImeKey } from '../keymap/key-chord';
@@ -50,6 +56,7 @@
     describeRoomTitle,
     describeWaited,
     hints,
+    picker,
     sidebar,
   } from '../ui-messages';
   import { compareAfterFlush, keepFocus } from '../components/focus-keeper';
@@ -58,8 +65,8 @@
 
   keepFocus();
 
-  /** The narrowest sidebar whose header has room for the filter's words beside the title and the buttons. */
-  const FILTER_WORDS_MIN_WIDTH = 280;
+  /** The narrowest list with room for the application's mark and for the filter's words. */
+  const ROOMY_MIN_WIDTH = 280;
 
   export let entries: readonly WindowEntry[];
   /** Whether a window list was read since the app started; until then none is counted. */
@@ -181,11 +188,15 @@
   $: longestWait = waitingCount === 0 ? null : waitOf(sections.waiting[0], nowMs);
   $: shownWidth = shownSidebarWidth(width, bodyWidth);
   $: onShownWidth(shownWidth);
-  $: isFilterIconOnly = shownWidth < FILTER_WORDS_MIN_WIDTH;
+  $: isRoomy = shownWidth >= ROOMY_MIN_WIDTH;
+  // The list has a part for these; the strip has no other place that tells them.
+  $: hasUntoldUnknown = isStrip && !isListOpen && waitingCount === 0 && sections.unknown.length > 0;
   $: isCanvas = workMode === 'canvas';
   $: goToWindowKey = goToWindowChord === null ? null : chordText(goToWindowChord, platform);
   $: goToWindowHint =
-    goToWindowKey === null ? undefined : sidebar.withKey(sidebar.goToWindow, goToWindowKey);
+    goToWindowKey === null
+      ? sidebar.goToWindow
+      : sidebar.withKey(sidebar.goToWindow, goToWindowKey);
   $: nextWaitingHint =
     nextWaitingChord === null
       ? undefined
@@ -529,23 +540,44 @@
     return last === undefined ? null : { windowId: last, edge: 'after' };
   }
 
+  const PLACE = 'button[data-place]';
+
+  function placeButtons(): HTMLButtonElement[] {
+    return Array.from(element?.querySelectorAll<HTMLButtonElement>(PLACE) ?? []);
+  }
+
+  function placeButtonOf(target: Element | null): HTMLButtonElement | null {
+    return target?.closest<HTMLButtonElement>(PLACE) ?? null;
+  }
+
   const ITEM = 'li';
   const keyOfItem = (item: HTMLElement): string | null =>
     item.querySelector<HTMLElement>(ROW)?.dataset.windowId ?? null;
 
   // A window that changes its part of the list slides there from where it was. Moving a focused row
   // in the page drops its focus, so the row takes it back. When the strip takes the list's place, or
-  // the list the strip's, the way into the new one takes the focus that was in the other.
+  // the list the strip's, a button that both have keeps the focus, else the way into the new one takes it.
   beforeUpdate(
     compareAfterFlush(
-      (): { places: RowPlaces; focused: string | undefined; wasInside: boolean } => ({
+      (): {
+        places: RowPlaces;
+        focused: string | undefined;
+        place: string | undefined;
+        wasInside: boolean;
+      } => ({
         places: rowPlaces(listElement, ITEM, keyOfItem),
         focused: rowButtonOf(document.activeElement)?.dataset.windowId,
+        place: placeButtonOf(document.activeElement)?.dataset.place,
         wasInside: element?.contains(document.activeElement) ?? false,
       }),
-      ({ places, focused, wasInside }) => {
+      ({ places, focused, place, wasInside }) => {
         slideRows(listElement, ITEM, keyOfItem, places);
         if (!wasInside || document.activeElement !== document.body) {
+          return;
+        }
+        const samePlace = placeButtons().find((button) => button.dataset.place === place);
+        if (samePlace !== undefined) {
+          samePlace.focus();
           return;
         }
         const row = [focused, tabStopId].flatMap((id) => rowButton(id ?? '') ?? [])[0];
@@ -618,7 +650,7 @@
   {#if isStrip && !isListOpen}
     <div class="navigator__strip">
       <IconButton
-        class="btn btn-ghost navigator__tool"
+        class="btn btn-ghost navigator__tool navigator__tool--large"
         label={sidebar.showList}
         aria-expanded={false}
         bind:element={listOpener}
@@ -626,6 +658,7 @@
       >
         <Icon name="panel-left-open" size="md" />
       </IconButton>
+      <slot name="places" isIconOnly={true} {hasUntoldUnknown} />
       <!-- Lit as the longest wait is, and not at all while nobody waits. -->
       <p class="navigator__strip-count" data-lamp={longestWait?.lamp}>
         <span class="navigator__strip-number" aria-hidden="true">{waitingCount}</span>
@@ -648,7 +681,7 @@
       <div class="navigator__strip-spacer"></div>
       {#if entries.length > 0}
         <IconButton
-          class="btn btn-ghost navigator__tool"
+          class="btn btn-ghost navigator__tool navigator__tool--large"
           label={sidebar.goToWindow}
           hint={goToWindowHint}
           on:click={onGoToWindow}
@@ -657,12 +690,13 @@
         </IconButton>
       {/if}
       <IconButton
-        class="btn btn-ghost navigator__tool"
+        class="btn btn-ghost navigator__tool navigator__tool--large"
         label={sidebar.newWindow}
         on:click={onNewWindow}
       >
         <Icon name="plus" size="md" />
       </IconButton>
+      <slot name="tools" />
     </div>
   {:else}
     <div
@@ -681,22 +715,23 @@
         },
       }}
     >
+      <div class="navigator__places" class:navigator__places--tight={!isRoomy}>
+        {#if isRoomy}<img class="navigator__mark" src={appMark} alt="" aria-hidden="true" />{/if}
+        <slot name="places" isIconOnly={false} {hasUntoldUnknown} />
+      </div>
       <div class="navigator__header">
         <h2 class="navigator__title">
-          {sidebar.title}
-          {#if isWindowListRead}<span class="navigator__count">{entries.length}</span>{/if}
+          {isWindowListRead ? picker.windowCount(entries.length) : sidebar.title}
         </h2>
         <button
           type="button"
           class="btn btn-ghost navigator__tool navigator__filter"
           aria-pressed={onlyNeedsYou}
-          use:tooltip={isFilterIconOnly
-            ? { text: sidebar.needsYou, announcedElsewhere: true }
-            : undefined}
+          use:tooltip={isRoomy ? undefined : { text: sidebar.needsYou, announcedElsewhere: true }}
           on:click={onToggleNeedsYou}
         >
           <Icon name="funnel" size="xs" />
-          <span class:navigator__unseen={isFilterIconOnly}>{sidebar.needsYou}</span>
+          <span class:navigator__unseen={!isRoomy}>{sidebar.needsYou}</span>
         </button>
         <IconButton
           class="btn btn-ghost navigator__tool"
@@ -822,9 +857,10 @@
             aria-keyshortcuts={goToWindowChord === null
               ? undefined
               : ariaKeyShortcutsOf(goToWindowChord)}
+            use:tooltip={{ text: goToWindowHint, announcedElsewhere: true }}
             on:click={onGoToWindow}
           >
-            <Icon name="search" size="sm" />
+            <span class="navigator__go-to-icon"><Icon name="search" size="sm" /></span>
             <span class="navigator__go-to-label">{sidebar.goToWindow}</span>
             {#if goToWindowKey !== null}<kbd class="key-hint" aria-hidden="true"
                 >{goToWindowKey}</kbd
@@ -832,12 +868,13 @@
           </button>
         {/if}
         <IconButton
-          class="btn btn-ghost navigator__tool navigator__new"
+          class="btn btn-ghost navigator__tool navigator__tool--large navigator__new"
           label={sidebar.newWindow}
           on:click={onNewWindow}
         >
-          <Icon name="plus" size="sm" />
+          <Icon name="plus" size="md" />
         </IconButton>
+        <slot name="tools" />
       </div>
     </div>
   {/if}
@@ -1005,6 +1042,28 @@
     z-index: var(--z-drawer);
   }
 
+  /* The buttons' own insets line the first of them up with what is below. */
+  .navigator__places {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: var(--space-1);
+    min-height: var(--navigator-header-height);
+    padding: var(--space-1) var(--space-1) 0;
+  }
+
+  .navigator__places--tight {
+    --place-button-padding: var(--space-1);
+    padding: var(--space-1) var(--space-2) 0;
+  }
+
+  .navigator__mark {
+    flex: 0 0 auto;
+    width: 24px;
+    height: 24px;
+    margin-left: var(--space-2);
+  }
+
   .navigator__header {
     display: flex;
     flex: 0 0 auto;
@@ -1048,6 +1107,12 @@
     white-space: nowrap;
   }
 
+  /* As large as the buttons that go somewhere, which stand beside it. */
+  .navigator :global(.navigator__tool--large) {
+    min-width: var(--place-button-size);
+    min-height: var(--place-button-size);
+  }
+
   .navigator :global(.navigator__tool:hover) {
     color: var(--fg-default);
   }
@@ -1089,10 +1154,12 @@
     flex: 1 1 auto;
     flex-direction: column;
     align-items: center;
-    gap: var(--space-2);
+    gap: var(--space-1);
     min-height: 0;
     padding: var(--space-2) 0;
-    overflow: hidden;
+    /* The application is never lower than this needs, unless the screen is. */
+    overflow: hidden auto;
+    scrollbar-width: none;
   }
 
   .navigator__strip-count {
@@ -1100,7 +1167,7 @@
     flex-direction: column;
     align-items: center;
     align-self: stretch;
-    margin: 0 var(--space-1);
+    margin: var(--space-1);
     padding: var(--space-1) 0;
     border: var(--line-width) solid transparent;
     border-radius: var(--radius-md);
@@ -1161,11 +1228,14 @@
   /* Drawn as a search field, since it opens the search by name, yet it is a button. */
   .navigator__go-to {
     display: flex;
-    flex: 1 1 auto;
-    align-items: center;
-    gap: var(--space-2);
+    flex: 1 1 0;
+    /* The key and then the words go to a line of their own, which is cut off, when they do not fit. */
+    flex-wrap: wrap;
+    align-content: flex-start;
+    column-gap: var(--space-2);
     min-width: 0;
     height: var(--button-height);
+    overflow: hidden;
     padding: 0 var(--space-2);
     border: var(--line-width) solid var(--line);
     border-radius: var(--radius-sm);
@@ -1186,12 +1256,17 @@
     outline-offset: var(--ring-offset);
   }
 
-  .navigator__go-to-label {
-    flex: 1 1 auto;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
+  .navigator__go-to > * {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    /* A whole line each, so that nothing of a line that is cut off shows. */
+    height: 100%;
     white-space: nowrap;
+  }
+
+  .navigator__go-to-label {
+    margin-right: auto;
   }
 
   .navigator__list {

@@ -482,7 +482,7 @@ export function applyRoomsList(rooms: ChatRoomInfo[]): Map<string, ChatRoomInfo>
 
 /**
  * Whether any room in `rooms` currently needs the user's attention -- the
- * value the app rail's aggregate chat badge is driven from.
+ * value the sidebar's aggregate chat badge is driven from.
  *
  * @param rooms the room map held now
  */

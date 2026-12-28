@@ -11,6 +11,9 @@
    * Other attributes (`aria-pressed`, `data-*`) fall through to the `<button>`,
    * and `click` is forwarded.
    *
+   * With `isLabelShown` the face is the label itself, so the tooltip has nothing to
+   * add unless there is a hint or a reason.
+   *
    * With `disabledReason` the button cannot act now but stays focusable
    * (`aria-disabled`, not `disabled`): the reason is tied to it by
    * `aria-describedby`, and the document's guard (`unavailable-guard`) keeps a
@@ -41,6 +44,7 @@
   interface $$Props extends ButtonStateAttributes {
     label: UiText | DisplayLine;
     hint?: UiText | DisplayLine | undefined;
+    isLabelShown?: boolean;
     disabledReason?: UiText | DisplayLine | undefined;
     toggletip?: UiText | DisplayLine | undefined;
     element?: HTMLButtonElement | undefined;
@@ -49,6 +53,8 @@
 
   export let label: UiText | DisplayLine;
   export let hint: UiText | DisplayLine | undefined = undefined;
+  /** Whether the button's face is the label in words. */
+  export let isLabelShown = false;
   /** Why the button cannot act now; the button keeps its focus and says why. */
   export let disabledReason: UiText | DisplayLine | undefined = undefined;
   /** Text of a press-to-open chip; replaces the hover tooltip. */
@@ -71,7 +77,9 @@
   $: tooltipOptions =
     toggletip !== undefined
       ? { text: toggletip, mode: 'toggle' as const }
-      : { text: disabledReason ?? hint ?? label, announcedElsewhere: true };
+      : isLabelShown && disabledReason === undefined && hint === undefined
+        ? undefined
+        : { text: disabledReason ?? hint ?? label, announcedElsewhere: true };
 </script>
 
 <!-- eslint-disable-next-line no-restricted-syntax -- the one place a button carries aria-label itself -->

@@ -77,7 +77,7 @@ export interface EditorFields {
 /** The banner a plan shows about its review, `null` for none. */
 export type ReviewBannerKind = 'pending' | 'approved' | 'changed' | null;
 
-/** What the rail flags about the plans, and for how many of them; `null` for nothing. */
+/** What the sidebar flags about the plans, and for how many of them; `null` for nothing. */
 export type PlansAttention = { kind: 'pending' | 'changed'; count: number } | null;
 
 /** What made the board read the selected plan in full: the user opening it, or a push. */
@@ -332,7 +332,7 @@ export function unappliedTaskIds(
 }
 
 /**
- * What the rail flags about the plans. Plans waiting for approval come first,
+ * What the sidebar flags about the plans. Plans waiting for approval come first,
  * since nothing runs from them until the user acts; unseen changes otherwise.
  */
 export function plansAttention(summaries: readonly PlanSummary[]): PlansAttention {

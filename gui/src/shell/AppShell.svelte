@@ -11,7 +11,6 @@
   } from '../components/add-window-dialog-types';
   import AddWindowDialog from '../components/AddWindowDialog.svelte';
   import AlertStrip from '../components/AlertStrip.svelte';
-  import AppRail from '../components/AppRail.svelte';
   import ApprovalDialog from '../components/ApprovalDialog.svelte';
   import BoardPage from '../components/BoardPage.svelte';
   import ChatDrawer from '../components/ChatDrawer.svelte';
@@ -23,6 +22,8 @@
   import RenameDialog from '../components/RenameDialog.svelte';
   import RestoreDialog from '../components/RestoreDialog.svelte';
   import SettingsPage from '../components/SettingsPage.svelte';
+  import SidebarPlaces from '../components/SidebarPlaces.svelte';
+  import SidebarTools from '../components/SidebarTools.svelte';
   import Tooltip from '../components/Tooltip.svelte';
   import type { OutsideDismissReason } from '../components/dismiss-on-outside';
   import type { Rect } from '../components/menu-position';
@@ -453,7 +454,6 @@
     noteAttentionArrival,
     observeNeedsYouArrivals,
     settleAttentionSend,
-    summarizeWindowStatuses,
     windowsNeedingYou,
   } from '../status-tone';
   import { createWindowSessionStore } from '../stores/session-store';
@@ -1514,7 +1514,7 @@
   /** Serialized so concurrent pushes cannot pile up `list_plans` reads. */
   const refreshPlanList = serializeRefresh(refreshPlanListOnce);
 
-  /** The rail's Board and its shortcut: opens the page at its home, or closes it. */
+  /** The sidebar's Board and its shortcut: opens the page at its home, or closes it. */
   async function toggleBoard(): Promise<void> {
     if (isBoardShown()) {
       closePage();
@@ -1559,7 +1559,7 @@
 
   /**
    * Closes the page that covers the windows at the user's word (Escape, its ✕,
-   * the rail or the shortcut). Focus goes back to where the page was opened
+   * its button in the sidebar or the shortcut). Focus goes back to where the page was opened
    * from if the page held it or focus fell to the body.
    */
   function closePage(): void {
@@ -1597,7 +1597,7 @@
     }
   }
 
-  /** The rail's Settings and its shortcut: opens the page at its home, or closes it. */
+  /** The sidebar's Settings and its shortcut: opens the page at its home, or closes it. */
   async function toggleSettings(): Promise<void> {
     if (isSettingsShown()) {
       closePage();
@@ -2911,7 +2911,7 @@
       });
   }
 
-  // A screen opened from the rail or a shortcut: its home (the chat input), else
+  // A screen opened from its button or a shortcut: its home (the chat input), else
   // its heading.
   function requestScreenView(screen: PanelId): void {
     requestView(screen, { kind: 'heading', scopes: [] }, { kind: 'home', scopes: [] });
@@ -2950,8 +2950,9 @@
     }
   }
 
-  /** The rail's Windows item names the windows: the work area shows them, and the keyboard follows. */
+  /** The sidebar's Windows names the windows: the work area shows them, and the keyboard follows. */
   function showWindowsByUser(): void {
+    isListOpen = false;
     showWindows();
     focusCurrentTerminal();
   }
@@ -4571,12 +4572,24 @@
     void openSidebarList(windowsBySection().waiting[0]?.windowId);
   }
 
+  /** The bell's height at the edge of the sidebar, so that the list opens beside it and covers none of its buttons. */
+  function noticeCenterPlace(): Rect | null {
+    const bell = notificationsButton?.getBoundingClientRect();
+    if (bell === undefined) {
+      return null;
+    }
+    // The list opened from the strip is wider than the strip's own box.
+    const drawn = sidebarElement?.getBoundingClientRect().right ?? bell.right;
+    const edge = isListOpen ? Math.max(drawn, sidebarShownWidth) : drawn;
+    return { left: bell.left, top: bell.top, width: edge - bell.left, height: bell.height };
+  }
+
   /**
    * Opens the Notifications list on the row of `initialSeq` (`null` for the list's own first
    * focus); opening marks everything listed so far as seen.
    */
   function openNoticeCenterAt(initialSeq: number | null): void {
-    noticeCenterAnchor = notificationsButton?.getBoundingClientRect() ?? null;
+    noticeCenterAnchor = noticeCenterPlace();
     noticeCenterNewerThan = seenThrough;
     noticeCenterInitialSeq = initialSeq;
     seenThrough = Math.max(seenThrough, ...feed.center.map((notice) => notice.seq));
@@ -4765,24 +4778,6 @@
     bind:clientWidth={layoutWidth}
     use:fitAppMinSize={isChatOpen ? CHAT_DRAWER_WIDTH : null}
   >
-    <AppRail
-      windowsSummary={summarizeWindowStatuses($registry.windows)}
-      onWindowsSelect={showWindowsByUser}
-      {chatNeedsUser}
-      onChatToggle={toggleChat}
-      onPlansToggle={toggleBoard}
-      {isChatOpen}
-      surface={$shell.surface}
-      hasUnappliedPlans={unappliedPlanIds.size > 0}
-      plansAttention={plansAttention(planList)}
-      onSettingsToggle={toggleSettings}
-      {hasUnsavedSettings}
-      notificationsUnseen={feed.unseen}
-      isNotificationsOpen={isNoticeCenterOpen}
-      onNotificationsToggle={toggleNoticeCenter}
-      onNotificationsButton={holdNotificationsButton}
-    />
-
     <NoticeCenter
       isOpen={isNoticeCenterOpen}
       anchor={noticeCenterAnchor}
@@ -4837,7 +4832,33 @@
       onOpenChat={openChatForRoom}
       onRenameWindow={handleRenameWindow}
       onMoveWindow={registry.moveTab}
-    />
+    >
+      <SidebarPlaces
+        slot="places"
+        let:isIconOnly
+        let:hasUntoldUnknown
+        {isIconOnly}
+        {hasUntoldUnknown}
+        surface={$shell.surface}
+        onWindowsSelect={showWindowsByUser}
+        plansAttention={plansAttention(planList)}
+        hasUnappliedPlans={unappliedPlanIds.size > 0}
+        onBoardToggle={() => void toggleBoard()}
+        {chatNeedsUser}
+        {isChatOpen}
+        onChatToggle={() => void toggleChat()}
+      />
+      <SidebarTools
+        slot="tools"
+        surface={$shell.surface}
+        notificationsUnseen={feed.unseen}
+        isNotificationsOpen={isNoticeCenterOpen}
+        onNotificationsToggle={toggleNoticeCenter}
+        onNotificationsButton={holdNotificationsButton}
+        {hasUnsavedSettings}
+        onSettingsToggle={() => void toggleSettings()}
+      />
+    </Navigator>
 
     <div class="sidebar-resize">
       <!-- The strip has one width, so there is nothing to set beside it. -->

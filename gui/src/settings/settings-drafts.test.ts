@@ -1,6 +1,6 @@
 /**
  * Unsaved Settings edits held outside the page: what each thing shows, which
- * arriving value or save ends a draft, and what the Rail and the nav read.
+ * arriving value or save ends a draft, and what the sidebar and the nav read.
  */
 import { describe, expect, it } from 'vitest';
 
