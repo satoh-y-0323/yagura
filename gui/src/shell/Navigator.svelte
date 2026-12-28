@@ -40,7 +40,7 @@
     type QuietPart,
     type WindowSections,
   } from '../sidebar/window-sections';
-  import { SIDEBAR_STRIP_WIDTH } from '../layout/sidebar-width';
+  import { shownSidebarWidth, SIDEBAR_STRIP_WIDTH } from '../layout/sidebar-width';
   import { waitBeganAtMs, type WindowEntry } from '../stores/window-registry';
   import type { ThemeStore } from '../theme/theme-store';
   import { windowThemeOptions } from '../theme/window-theme-options';
@@ -94,6 +94,8 @@
   export let themeStore: ThemeStore;
   /** The width the user gave the sidebar, in pixels. */
   export let width: number;
+  /** Told the width the list is drawn in, for the shell's divider; see `shownSidebarWidth`. */
+  export let onShownWidth: (shownWidth: number) => void;
   /** The sidebar element, for the shell's focus moves. */
   export let element: HTMLElement | null = null;
   export let onToggleNeedsYou: () => void;
@@ -144,6 +146,7 @@
   };
 
   let listElement: HTMLElement | undefined;
+  let bodyWidth: number | null = null;
   let rowMenu: RowMenu | null = null;
   let drag: RowDrag | null = null;
   /** The row a drag just ended on, whose trailing click must not select it. */
@@ -165,7 +168,9 @@
   $: cards = cardCount(waitingCount);
   // The first has waited longest, so its lamp is the brightest.
   $: longestWait = waitingCount === 0 ? null : waitOf(sections.waiting[0], nowMs);
-  $: isFilterIconOnly = width < FILTER_WORDS_MIN_WIDTH;
+  $: shownWidth = shownSidebarWidth(width, bodyWidth);
+  $: onShownWidth(shownWidth);
+  $: isFilterIconOnly = shownWidth < FILTER_WORDS_MIN_WIDTH;
   $: isCanvas = workMode === 'canvas';
   $: goToWindowKey = goToWindowChord === null ? null : chordText(goToWindowChord, platform);
   $: goToWindowHint =
@@ -628,6 +633,7 @@
       class="navigator__body"
       class:navigator__body--over={isStrip}
       style:width={isStrip ? `${width}px` : undefined}
+      bind:clientWidth={bodyWidth}
       use:closesWithKeyboard
       use:dismissOnOutside={{
         keepOpenWithin: undefined,

@@ -246,13 +246,13 @@
     type ShortcutRunnerDeps,
   } from '../keymap/shortcut-runner';
   import { cascadeRect, type Size } from '../layout/float-layout';
-  import { isSidebarStrip, SIDEBAR_WIDTH } from '../layout/sidebar-width';
   import {
-    clampStoredWidth,
-    createStoredWidth,
-    stepStoredWidth,
-    storedWidthRange,
-  } from '../layout/stored-width';
+    isSidebarStrip,
+    keptSidebarWidth,
+    shownSidebarWidth,
+    SIDEBAR_WIDTH,
+  } from '../layout/sidebar-width';
+  import { createStoredWidth, stepStoredWidth, storedWidthRange } from '../layout/stored-width';
   import { CHAT_DRAWER_WIDTH } from '../chat/chat-drawer-width';
   import {
     initialLaunchChoice,
@@ -647,11 +647,19 @@
   // so the range, the rounding and the persistence all live in ./layout/stored-width.
   const sidebarWidthStorage = createStoredWidth(SIDEBAR_WIDTH);
   let sidebarWidth = sidebarWidthStorage.load();
-  // The drag carries the width it started from.
-  const sidebarDrag: PointerDragOptions<number> = {
-    start: () => sidebarWidth,
-    move: (startWidth, { dx }) => {
-      sidebarWidth = clampStoredWidth(SIDEBAR_WIDTH, startWidth + dx);
+  // Narrower than `sidebarWidth` while the windows beside the list need the room.
+  let sidebarShownWidth = sidebarWidth;
+
+  /** The shown width as it is laid out now, which an input can ask for before it is drawn. */
+  function sidebarShownWidthNow(): number {
+    return shownSidebarWidth(sidebarWidth, sidebarElement?.getBoundingClientRect().width ?? null);
+  }
+
+  // The drag carries the widths it started from.
+  const sidebarDrag: PointerDragOptions<{ kept: number; shown: number }> = {
+    start: () => ({ kept: sidebarWidth, shown: sidebarShownWidthNow() }),
+    move: ({ kept, shown }, { dx }) => {
+      sidebarWidth = keptSidebarWidth(kept, shown, shown + dx);
     },
     end: () => {
       sidebarWidthStorage.save(sidebarWidth);
@@ -664,10 +672,11 @@
       return;
     }
     event.preventDefault();
-    sidebarWidth = stepStoredWidth(
-      SIDEBAR_WIDTH,
+    const shown = sidebarShownWidthNow();
+    sidebarWidth = keptSidebarWidth(
       sidebarWidth,
-      event.key === 'ArrowRight' ? 'wider' : 'narrower'
+      shown,
+      stepStoredWidth(SIDEBAR_WIDTH, shown, event.key === 'ArrowRight' ? 'wider' : 'narrower')
     );
     sidebarWidthStorage.save(sidebarWidth);
   }
@@ -2500,8 +2509,9 @@
   async function openSidebarList(windowId: string | undefined): Promise<void> {
     if (isStrip) {
       isListOpen = true;
-      await tick();
     }
+    // The list may just have been opened, or the row's room shown in it: the row is drawn by then.
+    await tick();
     moveFocus(
       windowId !== undefined && sidebarRow(windowId) !== null
         ? { kind: 'sidebar-row', windowId }
@@ -2510,10 +2520,9 @@
   }
 
   async function closeSidebarList(reason: 'escape' | 'away'): Promise<void> {
-    // The list may just have been opened, or the row's room shown in it: the row is drawn by then.
-    await tick();
     isListOpen = false;
     if (reason === 'escape') {
+      await tick();
       moveFocus({ kind: 'sidebar-start' });
     }
   }
@@ -4791,6 +4800,9 @@
     <Navigator
       bind:element={sidebarElement}
       width={sidebarWidth}
+      onShownWidth={(shown: number) => {
+        sidebarShownWidth = shown;
+      }}
       entries={$registry.windows}
       isWindowListRead={$firstWindowList.kind === 'read'}
       sections={sidebarSections}
@@ -4838,7 +4850,7 @@
           role="separator"
           aria-orientation="vertical"
           aria-label={sidebar.width}
-          aria-valuenow={sidebarWidth}
+          aria-valuenow={sidebarShownWidth}
           aria-valuemin={sidebarWidthRange.min}
           aria-valuemax={sidebarWidthRange.max}
           tabindex="0"
