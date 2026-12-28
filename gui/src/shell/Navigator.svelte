@@ -482,6 +482,17 @@
     drag = null;
   }
 
+  function handleLostPointerCapture(event: PointerEvent): void {
+    // Another element can hand its capture over to the row, which then has it.
+    if (
+      drag !== null &&
+      drag.pointerId === event.pointerId &&
+      rowButton(drag.windowId)?.hasPointerCapture(event.pointerId) !== true
+    ) {
+      drag = null;
+    }
+  }
+
   /** Where the held row would land: before the row now in its slot, or after the last row. */
   function dropMarkOf(
     started: RowDrag,
@@ -558,8 +569,11 @@
     for (const [type, listener] of listeners) {
       node.addEventListener(type, listener);
     }
+    // On the document, which is told when the row that had the pointer has left the page.
+    document.addEventListener('lostpointercapture', handleLostPointerCapture, true);
     return {
       destroy: () => {
+        document.removeEventListener('lostpointercapture', handleLostPointerCapture, true);
         for (const [type, listener] of listeners) {
           node.removeEventListener(type, listener);
         }
