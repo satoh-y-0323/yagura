@@ -12,23 +12,24 @@ export function millisecondsOf(cssTime: string): number {
   return Number(match[1]) * (match[2] === 's' ? 1000 : 1);
 }
 
-/** The top edge of each row of a list, by the key it carries. */
-export type RowTops = ReadonlyMap<string, number>;
+/** Where each row of a list is, by the key it carries. */
+export type RowPlaces = ReadonlyMap<string, { left: number; top: number }>;
 
 /** Reads where the rows of `list` are; `keyOf` answers `null` for what is no row. */
-export function rowTops(
+export function rowPlaces(
   list: Element | undefined,
   rowSelector: string,
   keyOf: (row: HTMLElement) => string | null
-): RowTops {
-  const tops = new Map<string, number>();
+): RowPlaces {
+  const places = new Map<string, { left: number; top: number }>();
   for (const row of list?.querySelectorAll<HTMLElement>(rowSelector) ?? []) {
     const key = keyOf(row);
     if (key !== null) {
-      tops.set(key, row.getBoundingClientRect().top);
+      const { left, top } = row.getBoundingClientRect();
+      places.set(key, { left, top });
     }
   }
-  return tops;
+  return places;
 }
 
 /** The slides {@link slideRows} started, by row, so that a new one takes over from the last. */
@@ -43,7 +44,7 @@ export function slideRows(
   list: Element | undefined,
   rowSelector: string,
   keyOf: (row: HTMLElement) => string | null,
-  before: RowTops
+  before: RowPlaces
 ): void {
   const root = getComputedStyle(document.documentElement);
   const duration = millisecondsOf(root.getPropertyValue('--dur-move'));
@@ -51,15 +52,24 @@ export function slideRows(
   for (const row of list?.querySelectorAll<HTMLElement>(rowSelector) ?? []) {
     const key = keyOf(row);
     const from = key === null ? undefined : before.get(key);
-    if (from === undefined || row.getBoundingClientRect().top === from) {
+    if (from === undefined) {
+      continue;
+    }
+    /** How far the row is from where it was. */
+    const offset = (): { x: number; y: number } => {
+      const { left, top } = row.getBoundingClientRect();
+      return { x: from.left - left, y: from.top - top };
+    };
+    const shown = offset();
+    if (shown.x === 0 && shown.y === 0) {
       continue;
     }
     slides.get(row)?.cancel();
-    const distance = from - row.getBoundingClientRect().top;
-    if (duration > 0 && distance !== 0) {
+    const { x, y } = offset();
+    if (duration > 0 && (x !== 0 || y !== 0)) {
       slides.set(
         row,
-        row.animate([{ transform: `translateY(${distance}px)` }, { transform: 'none' }], {
+        row.animate([{ transform: `translate(${x}px, ${y}px)` }, { transform: 'none' }], {
           duration,
           easing,
         })

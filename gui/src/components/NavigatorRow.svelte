@@ -2,7 +2,8 @@
   /**
    * One window in the sidebar. Display only: which part of the list it is in and
    * how bright its lamp is are decided upstream. A window that waits for the user
-   * is a card or, among many, one lit line; any other is one plain line.
+   * is a card or, among many, one lit line; one at work is a plain line, and one
+   * with nothing to do is its name, which shares its line with others.
    */
   import type { UiText } from '../display/ui-text';
   import type { DisplayLine } from '../display/untrusted-text';
@@ -38,7 +39,7 @@
   export let wait: Wait | null = null;
   /** Whether a waiting window is a card rather than one line. */
   export let isCard = false;
-  /** Whether the window has nothing to do, so its name is drawn in the quiet color. */
+  /** Whether the window has nothing to do: only its name is drawn, in the quiet color. */
   export let isQuiet = false;
   /** A permission request from this window waits for the user. */
   export let isAwaitingPermission: boolean;
@@ -83,6 +84,7 @@
 <li
   class="navigator-row__item"
   class:navigator-row__item--waiting={wait !== null}
+  class:navigator-row__item--quiet={isQuiet}
   data-drop-edge={dropEdge ?? undefined}
 >
   <button
@@ -114,7 +116,9 @@
       <span id={minimizedId} hidden>{sidebar.minimized}</span>
     {/if}
     <span class="navigator-row__line">
-      {#if wait === null}
+      {#if isQuiet && entry.detected.status === 'idle'}
+        <!-- The heading above says it; the others there have an icon to tell them apart. -->
+      {:else if wait === null}
         <StatusBadge status={entry.detected.status} variant="icon" needsYou={false} />
       {:else}
         <!-- The whole row is lit, so its icon is not lit once more. -->
@@ -123,7 +127,7 @@
         </span>
       {/if}
       <span class="navigator-row__name">{entry.displayName}</span>
-      {#if !(wait !== null && isCard)}
+      {#if !isQuiet && !(wait !== null && isCard)}
         {#if said !== null}
           <span class="navigator-row__said">{said}</span>
         {:else if wait === null && entry.displayVendor !== null}
@@ -177,7 +181,14 @@
 <style>
   .navigator-row__item {
     position: relative;
+    flex: 0 0 100%;
+    min-width: 0;
     list-style: none;
+  }
+
+  .navigator-row__item--quiet {
+    flex: 0 1 auto;
+    max-width: 100%;
   }
 
   /* Room for the focus frame of a lit row, which is drawn outside it. */
@@ -191,6 +202,15 @@
 
   .navigator-row__item[data-drop-edge='after'] {
     box-shadow: inset 0 calc(-1 * var(--line-width-strong)) 0 var(--accent);
+  }
+
+  /* On a shared line the edges to land on are the left and the right one. */
+  .navigator-row__item--quiet[data-drop-edge='before'] {
+    box-shadow: inset var(--line-width-strong) 0 0 var(--accent);
+  }
+
+  .navigator-row__item--quiet[data-drop-edge='after'] {
+    box-shadow: inset calc(-1 * var(--line-width-strong)) 0 0 var(--accent);
   }
 
   .navigator-row {
@@ -412,6 +432,13 @@
     transform: none;
   }
 
+  /* It would lie on the name. A right click opens the same menu, as does the window's header. */
+  @media (hover: hover) {
+    .navigator-row__item--quiet :global(.navigator-row__more) {
+      display: none;
+    }
+  }
+
   .navigator-row__item:hover :global(.navigator-row__more),
   .navigator-row__item:focus-within :global(.navigator-row__more),
   .navigator-row__item :global(.navigator-row__more[aria-expanded='true']) {
@@ -419,6 +446,10 @@
   }
 
   @media (hover: none) {
+    .navigator-row__item--quiet .navigator-row {
+      padding-right: calc(var(--icon-button-hit-min) + var(--space-2));
+    }
+
     .navigator-row__item :global(.navigator-row__more) {
       opacity: 1;
     }

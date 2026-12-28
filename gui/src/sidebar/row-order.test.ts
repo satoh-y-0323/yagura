@@ -13,10 +13,13 @@ async function rowOrder() {
 
 /** Three 100px-tall rows stacked edge to edge; centres are 50 / 150 / 250. */
 const THREE_ROWS = [
-  { windowId: 'w-a', top: 0, height: 100 },
-  { windowId: 'w-b', top: 100, height: 100 },
-  { windowId: 'w-c', top: 200, height: 100 },
+  { windowId: 'w-a', left: 0, top: 0, width: 300, height: 100 },
+  { windowId: 'w-b', left: 0, top: 100, width: 300, height: 100 },
+  { windowId: 'w-c', left: 0, top: 200, width: 300, height: 100 },
 ];
+
+/** A pointer position on {@link THREE_ROWS}. */
+const at = (y: number, x = 10) => ({ x, y });
 
 describe('reorderTabs: moves one row within the order', () => {
   it('moves a row to the front', async () => {
@@ -78,66 +81,102 @@ describe('resolveDropIndex: the drag threshold separates a click from a drag', (
   it('returns no drop slot while the pointer is still inside the threshold', async () => {
     const { resolveDropIndex } = await rowOrder();
     expect(
-      resolveDropIndex({ rows: THREE_ROWS, windowId: 'w-a', originY: 10, pointerY: 15 })
+      resolveDropIndex({ rows: THREE_ROWS, windowId: 'w-a', origin: at(10), pointer: at(15) })
     ).toBeNull();
   });
 
   it('returns a drop slot once the pointer moves outside the threshold', async () => {
     const { resolveDropIndex } = await rowOrder();
     expect(
-      resolveDropIndex({ rows: THREE_ROWS, windowId: 'w-a', originY: 10, pointerY: 16 })
+      resolveDropIndex({ rows: THREE_ROWS, windowId: 'w-a', origin: at(10), pointer: at(16) })
     ).not.toBeNull();
   });
 
   it('applies the threshold to upward movement as well', async () => {
     const { resolveDropIndex } = await rowOrder();
     expect(
-      resolveDropIndex({ rows: THREE_ROWS, windowId: 'w-b', originY: 150, pointerY: 144 })
+      resolveDropIndex({ rows: THREE_ROWS, windowId: 'w-b', origin: at(150), pointer: at(144) })
     ).not.toBeNull();
+  });
+});
+
+describe('resolveDropIndex: rows that share a line', () => {
+  // w-a and w-b on one line, w-c on the next.
+  const LINES = [
+    { windowId: 'w-a', left: 0, top: 0, width: 80, height: 20 },
+    { windowId: 'w-b', left: 80, top: 0, width: 80, height: 20 },
+    { windowId: 'w-c', left: 0, top: 20, width: 80, height: 20 },
+    { windowId: 'w-d', left: 80, top: 20, width: 80, height: 20 },
+  ];
+
+  it.each([
+    ['a sideways move inside the threshold is a click', 'w-a', at(10, 10), at(10, 15), null],
+    ['before the centre of the next one', 'w-a', at(10, 10), at(10, 119), 0],
+    ['past the centre of the next one', 'w-a', at(10, 10), at(10, 121), 1],
+    ['to the start of its line', 'w-d', at(30, 100), at(30, 5), 2],
+    ['on the line below, past its first', 'w-a', at(10, 10), at(30, 60), 2],
+    ['on the line above, before its last', 'w-c', at(30, 10), at(10, 100), 1],
+    ['below every line', 'w-a', at(10, 10), at(90, 0), 3],
+  ])('%s', async (_, windowId, origin, pointer, slot) => {
+    const { resolveDropIndex } = await rowOrder();
+    expect(resolveDropIndex({ rows: LINES, windowId, origin, pointer })).toBe(slot);
+  });
+
+  it('leaves a sideways move on a row with a line of its own a click', async () => {
+    const { resolveDropIndex } = await rowOrder();
+    const query = { rows: THREE_ROWS, windowId: 'w-b', origin: at(150), pointer: at(150, 200) };
+    expect(resolveDropIndex(query)).toBeNull();
   });
 });
 
 describe('resolveDropIndex: maps a pointer position to a drop slot', () => {
   it('drops before every other row when the pointer is above all their centres', async () => {
     const { resolveDropIndex } = await rowOrder();
-    expect(resolveDropIndex({ rows: THREE_ROWS, windowId: 'w-c', originY: 250, pointerY: 4 })).toBe(
-      0
-    );
+    expect(
+      resolveDropIndex({ rows: THREE_ROWS, windowId: 'w-c', origin: at(250), pointer: at(4) })
+    ).toBe(0);
   });
 
   it('drops after every other row when the pointer is below all their centres', async () => {
     const { resolveDropIndex } = await rowOrder();
     expect(
-      resolveDropIndex({ rows: THREE_ROWS, windowId: 'w-a', originY: 50, pointerY: 290 })
+      resolveDropIndex({ rows: THREE_ROWS, windowId: 'w-a', origin: at(50), pointer: at(290) })
     ).toBe(2);
   });
 
   it('moves one slot when the pointer has passed exactly one neighbour centre', async () => {
     const { resolveDropIndex } = await rowOrder();
     expect(
-      resolveDropIndex({ rows: THREE_ROWS, windowId: 'w-a', originY: 50, pointerY: 160 })
+      resolveDropIndex({ rows: THREE_ROWS, windowId: 'w-a', origin: at(50), pointer: at(160) })
     ).toBe(1);
   });
 
   it('returns no drop slot for a window id that has no row', async () => {
     const { resolveDropIndex } = await rowOrder();
     expect(
-      resolveDropIndex({ rows: THREE_ROWS, windowId: 'w-missing', originY: 10, pointerY: 290 })
+      resolveDropIndex({
+        rows: THREE_ROWS,
+        windowId: 'w-missing',
+        origin: at(10),
+        pointer: at(290),
+      })
     ).toBeNull();
   });
 
   it('returns no drop slot when there are no rows', async () => {
     const { resolveDropIndex } = await rowOrder();
-    expect(resolveDropIndex({ rows: [], windowId: 'w-a', originY: 10, pointerY: 290 })).toBeNull();
+    expect(
+      resolveDropIndex({ rows: [], windowId: 'w-a', origin: at(10), pointer: at(290) })
+    ).toBeNull();
   });
 
   it('has not passed a row centre while the pointer is exactly on it', async () => {
     const { resolveDropIndex } = await rowOrder();
     expect(
-      resolveDropIndex({ rows: THREE_ROWS, windowId: 'w-a', originY: 10, pointerY: 150 })
+      resolveDropIndex({ rows: THREE_ROWS, windowId: 'w-a', origin: at(10), pointer: at(150) })
     ).toBe(0);
     expect(
-      resolveDropIndex({ rows: THREE_ROWS, windowId: 'w-a', originY: 10, pointerY: 151 })
+      resolveDropIndex({ rows: THREE_ROWS, windowId: 'w-a', origin: at(10), pointer: at(151) })
     ).toBe(1);
   });
 });

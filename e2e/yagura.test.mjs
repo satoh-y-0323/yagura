@@ -895,7 +895,13 @@ test("with many windows side by side every header keeps its name and its close b
     };
     await goInOrder("Worker 21", 320, 4);
 
-    // The list has room for whole names too. From the last to the first, which leaves it at its top.
+    // The list has room for whole names too, several to a line as none of them has anything to do.
+    const tops = new Map(
+      (await listed(page)).map(({ name, top }) => [name, top]),
+    );
+    const lines = new Set(names.map((name) => tops.get(name)));
+    assert.ok(lines.size <= names.length / 2, `${lines.size} lines`);
+    // From the last to the first, which leaves it at its top.
     for (const name of names.toReversed()) {
       await page.reach(row(name));
       const drawn = await page.drawn(row(name));
@@ -936,14 +942,8 @@ test("with many windows side by side every header keeps its name and its close b
     await page.waitGone(first);
 
     // The menu of its row in the list has them too, also where the header has no room for a menu.
-    const { x, y } = await page.run(
-      `const more = arguments[0].closest("li").querySelector('[aria-label="Window menu"]');
-       const { x, y, height } = more.getBoundingClientRect();
-       // Near its left edge: GTK's scroll bar of a long list takes the clicks near the right one.
-       return { x: x + 4, y: y + height / 2 };`,
-      await page.find(row("Worker 3")),
-    );
-    await page.clickAt(x, y);
+    await page.run("arguments[0].focus()", await page.find(row("Worker 3")));
+    await page.chord([KEYS.shift], KEYS.f10);
     await page.click(part("menuitem", "Minimize"));
     await page.waitGone(frame("Worker 3"));
 
@@ -1143,10 +1143,10 @@ const NEXT = button("Next window needing you", SIDEBAR);
 function listed(page) {
   return page.run(
     `return [...document.querySelectorAll("aside li button[aria-labelledby]")].map((row) => {
-       const { height } = row.getBoundingClientRect();
+       const { top, height } = row.getBoundingClientRect();
        const said = document.getElementById(row.getAttribute("aria-labelledby")).textContent.trim();
        const [name, status] = said.split(", ");
-       return { name, status, height, text: row.innerText };
+       return { name, status, top, height, text: row.innerText };
      });`,
   );
 }
@@ -1339,7 +1339,13 @@ test("in a narrow application a strip keeps how many windows wait and the way to
     assert.deepEqual(await across(), before);
     assert.equal(await page.sticksOut(), 0);
     // A row's menu and the dialog it opens are drawn outside the list, yet belong to it.
-    await page.chord([KEYS.shift], KEYS.f10);
+    const { x, y } = await page.run(
+      `const more = arguments[0].closest("li").querySelector('[aria-label="Window menu"]');
+       const { x, y, width, height } = more.getBoundingClientRect();
+       return { x: x + width / 2, y: y + height / 2 };`,
+      await page.find(row("busy")),
+    );
+    await page.clickAt(x, y);
     await page.click(part("menuitem", "Rename…"));
     const dialog = part("dialog", "Rename window");
     await page.click(button("Cancel", dialog));

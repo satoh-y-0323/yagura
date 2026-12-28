@@ -29,6 +29,7 @@
     resolveDropIndex,
     rowKeyTarget,
     rowTabStop,
+    type Point,
     type RowBounds,
     type RowKey,
   } from '../sidebar/row-order';
@@ -53,7 +54,7 @@
   } from '../ui-messages';
   import { compareAfterFlush, keepFocus } from '../components/focus-keeper';
   import { dismissOnOutside, isOutside } from '../components/dismiss-on-outside';
-  import { rowTops, slideRows, type RowTops } from '../components/row-motion';
+  import { rowPlaces, slideRows, type RowPlaces } from '../components/row-motion';
 
   keepFocus();
 
@@ -132,11 +133,18 @@
   interface RowDrag {
     pointerId: number;
     windowId: string;
-    originY: number;
+    origin: Point;
     slot: number | null;
   }
 
-  const ROW_KEYS: readonly string[] = ['ArrowUp', 'ArrowDown', 'Home', 'End'] satisfies RowKey[];
+  const ROW_KEYS: readonly string[] = [
+    'ArrowUp',
+    'ArrowLeft',
+    'ArrowDown',
+    'ArrowRight',
+    'Home',
+    'End',
+  ] satisfies RowKey[];
   const ROW = 'button[data-window-id]';
 
   const QUIET_TITLES: Readonly<Record<QuietPart, UiText>> = {
@@ -429,10 +437,16 @@
     openRowMenu(windowId, row, { left: event.clientX, top: event.clientY, width: 0, height: 0 });
   }
 
+  function pointOf(event: PointerEvent): Point {
+    return { x: event.clientX, y: event.clientY };
+  }
+
   function boundsOf(rows: readonly string[]): RowBounds[] {
     return rows.flatMap((windowId) => {
       const rect = rowButton(windowId)?.getBoundingClientRect();
-      return rect === undefined ? [] : [{ windowId, top: rect.top, height: rect.height }];
+      return rect === undefined
+        ? []
+        : [{ windowId, left: rect.left, top: rect.top, width: rect.width, height: rect.height }];
     });
   }
 
@@ -447,15 +461,15 @@
       return;
     }
     row.setPointerCapture(event.pointerId);
-    drag = { pointerId: event.pointerId, windowId, originY: event.clientY, slot: null };
+    drag = { pointerId: event.pointerId, windowId, origin: pointOf(event), slot: null };
   }
 
-  function dropSlotOf(started: RowDrag, pointerY: number): number | null {
+  function dropSlotOf(started: RowDrag, pointer: Point): number | null {
     return resolveDropIndex({
       rows: boundsOf(movableRows(started.windowId, sections) ?? []),
       windowId: started.windowId,
-      originY: started.originY,
-      pointerY,
+      origin: started.origin,
+      pointer,
     });
   }
 
@@ -466,7 +480,7 @@
         drag = null;
         return;
       }
-      drag = { ...drag, slot: dropSlotOf(drag, event.clientY) };
+      drag = { ...drag, slot: dropSlotOf(drag, pointOf(event)) };
     }
   }
 
@@ -476,7 +490,7 @@
       return;
     }
     drag = null;
-    const slot = dropSlotOf(started, event.clientY);
+    const slot = dropSlotOf(started, pointOf(event));
     if (slot !== null) {
       draggedRowId = started.windowId;
       moveRow(started.windowId, movableRows(started.windowId, sections) ?? [], slot);
@@ -526,13 +540,13 @@
   // way back to the list takes the focus that was in it.
   beforeUpdate(
     compareAfterFlush(
-      (): { tops: RowTops; focused: string | undefined; wasInList: boolean } => ({
-        tops: rowTops(listElement, ITEM, keyOfItem),
+      (): { places: RowPlaces; focused: string | undefined; wasInList: boolean } => ({
+        places: rowPlaces(listElement, ITEM, keyOfItem),
         focused: rowButtonOf(document.activeElement)?.dataset.windowId,
         wasInList: bodyElement?.contains(document.activeElement) ?? false,
       }),
-      ({ tops, focused, wasInList }) => {
-        slideRows(listElement, ITEM, keyOfItem, tops);
+      ({ places, focused, wasInList }) => {
+        slideRows(listElement, ITEM, keyOfItem, places);
         const isNewStrip = isStrip && !wasStrip;
         wasStrip = isStrip;
         if (document.activeElement !== document.body) {
@@ -1191,16 +1205,21 @@
     flex: 1 1 auto;
     min-height: 0;
     overflow-y: auto;
+    scrollbar-color: var(--line-strong) transparent;
+    scrollbar-width: thin;
     padding: 0 var(--space-2) var(--space-2);
   }
 
   .navigator__rows {
+    display: flex;
+    flex-wrap: wrap;
     margin: 0;
     padding: 0;
   }
 
   .navigator__waiting-head {
     display: flex;
+    flex: 0 0 100%;
     align-items: center;
     justify-content: space-between;
     gap: var(--space-2);
@@ -1211,6 +1230,7 @@
   /* Keeps the heading's space above it apart from the space below the last waiting row. */
   .navigator__section-head {
     display: flow-root;
+    flex: 0 0 100%;
   }
 
   .navigator__waiting {
@@ -1226,6 +1246,8 @@
        out of the list. */
     max-height: min(calc(5 * var(--row-height)), 30%);
     overflow-y: auto;
+    scrollbar-color: var(--line-strong) transparent;
+    scrollbar-width: thin;
     padding: 0 var(--space-2);
     border-top: var(--line-width) solid var(--line);
   }

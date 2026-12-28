@@ -62,7 +62,7 @@ From top to bottom, what you may have to do something about comes first:
 1. The windows that wait for you, the longest wait first.
 2. The windows at work.
 3. The windows whose status is unknown.
-4. The windows with nothing to do, in quiet text.
+4. The windows with nothing to do, in quiet text. Only their names are shown, several to a line.
 
 A row says its name first and drops everything else before it cuts the name. In an application narrower than
 900px the list becomes a strip that keeps the number of waiting windows, lit like the longest wait, and the

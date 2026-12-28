@@ -9,14 +9,19 @@
 /** Pointer travel, in pixels, that separates a row click from a row drag. */
 export const ROW_DRAG_THRESHOLD_PX = 5;
 
-/** Vertical extent of one rendered row. */
+/** Where one rendered row is, in the same coordinate space as the pointer. */
 export interface RowBounds {
   /** Id of the window this row stands for. */
   windowId: string;
-  /** Top edge of the row, in the same coordinate space as the pointer. */
+  left: number;
   top: number;
-  /** Rendered height of the row. */
+  width: number;
   height: number;
+}
+
+export interface Point {
+  x: number;
+  y: number;
 }
 
 /** A drag in progress: the rows on screen, the held row, and the pointer travel. */
@@ -26,9 +31,9 @@ export interface RowDropQuery {
   /** Id of the held row. */
   windowId: string;
   /** Pointer position where the drag started. */
-  originY: number;
+  origin: Point;
   /** Current pointer position. */
-  pointerY: number;
+  pointer: Point;
 }
 
 /**
@@ -55,18 +60,33 @@ export function reorderTabs(
  * has no row (which also covers a list with no rows at all).
  *
  * The slot is the number of *other* row centres the pointer has passed, so a
- * row dropped where it was picked up keeps its position.
+ * row dropped where it was picked up keeps its position. Rows that share a line
+ * are passed from left to right, and the pointer's sideways travel counts too.
  */
 export function resolveDropIndex(query: RowDropQuery): number | null {
-  const { rows, windowId, originY, pointerY } = query;
-  if (!rows.some((row) => row.windowId === windowId)) {
+  const { rows, windowId, origin, pointer } = query;
+  const held = rows.find((row) => row.windowId === windowId);
+  if (held === undefined) {
     return null;
   }
-  if (Math.abs(pointerY - originY) <= ROW_DRAG_THRESHOLD_PX) {
+  const sharesLine = (row: RowBounds): boolean =>
+    rows.some((other) => other !== row && other.top === row.top);
+  const travel = Math.max(
+    Math.abs(pointer.y - origin.y),
+    sharesLine(held) ? Math.abs(pointer.x - origin.x) : 0
+  );
+  if (travel <= ROW_DRAG_THRESHOLD_PX) {
     return null;
   }
   const others = rows.filter((row) => row.windowId !== windowId);
-  return others.filter((row) => row.top + row.height / 2 < pointerY).length;
+  const isPassed = (row: RowBounds): boolean => {
+    if (!sharesLine(row)) {
+      return row.top + row.height / 2 < pointer.y;
+    }
+    const isOnLine = row.top <= pointer.y && pointer.y < row.top + row.height;
+    return isOnLine ? row.left + row.width / 2 < pointer.x : row.top < pointer.y;
+  };
+  return others.filter(isPassed).length;
 }
 
 /**
@@ -100,10 +120,10 @@ export function orderIndexAtSlot(
 }
 
 /** Keys that move between rows. */
-export type RowKey = 'ArrowUp' | 'ArrowDown' | 'Home' | 'End';
+export type RowKey = 'ArrowUp' | 'ArrowLeft' | 'ArrowDown' | 'ArrowRight' | 'Home' | 'End';
 
 /**
- * The row a row key goes to. The ends stop the move instead of wrapping. An
+ * The row a row key goes to; left and right are for the rows that share a line. The ends stop the move instead of wrapping. An
  * unknown `currentId` is treated as sitting just outside the list, so a key
  * enters it from the nearer end.
  */
@@ -118,7 +138,7 @@ export function rowKeyTarget(ids: readonly string[], currentId: string, key: Row
       ? 0
       : key === 'End'
         ? last
-        : key === 'ArrowDown'
+        : key === 'ArrowDown' || key === 'ArrowRight'
           ? Math.min(index + 1, last)
           : index === -1
             ? last
