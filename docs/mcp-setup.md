@@ -226,9 +226,8 @@ shows when its reports stop arriving, are in
 **Delivery comes with the same profiles.** A bundled profile also tells the daemon how its CLI takes the text other windows and the daemon send it -- messages, handoffs, chat and notices -- which is never typed into the CLI's input. How that works, and which windows take part, is in [How the daemon delivers text](#how-the-daemon-delivers-text).
 
 **Whether it worked** shows in [`list_windows`](#list_windows) and
-[`get_window_status`](#get_window_status) as `mcp_connected: true`, and in the GUI as a plug icon
-beside the window's name, in the status panel and the title bar, with the tooltip
-"Connected to yagura". The bridge identifies itself to the daemon as soon as the CLI starts it,
+[`get_window_status`](#get_window_status) as `mcp_connected: true`, and in the GUI as
+"Connected to yagura" beside a plug icon in the window's `⋯` menu. The bridge identifies itself to the daemon as soon as the CLI starts it,
 before its first tool call.
 
 **Building from source on a development machine**: run yagura with `npm run dev`, which builds the
@@ -933,7 +932,7 @@ Returns a list of all active and exited windows managed by the daemon.
 
 `queued_count` is how many envelopes and notices wait in the window's inbox (see [How the daemon delivers text](#how-the-daemon-delivers-text)), whoever sent them. It is omitted when the daemon does not report it.
 
-The GUI shows the count as an envelope mark with the number, on the window's sidebar row and in its header, with the tooltip "N queued message(s) — delivered on its next turn". No mark is shown when the count is 0 or when the daemon does not report it.
+The GUI shows the count as an envelope mark with the number, on the window's sidebar row, with the tooltip "N queued message(s) — delivered on its next turn", and says the same in the window's `⋯` menu. No mark is shown when the count is 0 or when the daemon does not report it.
 
 ### get_window_status
 
@@ -2053,7 +2052,9 @@ Reconnecting as an approver (the GUI does this on every fresh control connection
 
 **Concurrency from an MCP client's point of view**: `yagura-mcp` carries each tool call over a daemon connection of its own, at most four at once (see [`wait_for_status`](#wait_for_status)'s blocking semantics), so a gated call that is pending -- or a `send_message` / `send_handoff` waiting on a wait its receiver left registered -- does not hold up the same MCP client's other tool calls unless four calls are already outstanding; a call beyond that waits for one of them to end. The daemon counts the limits on pending approvals and outstanding handoffs per caller, across all of one MCP session's calls; the limit on pending waits (`wait_for_status`, `wait_for_report`) applies to each of those connections separately.
 
-**GUI presentation**: the approval dialog cannot be dismissed -- Escape and clicking outside it do nothing, only Allow or Deny close it, and the request stays pending regardless. Allow is red only for `close_window`, which ends the window's processes, and for a tool the GUI does not know; for every other tool it looks like any main button. If another dialog (New window, confirm, rename, restore) is already open, the approval dialog waits behind it and opens once that one closes, rather than stacking. A request that expires or is withdrawn without ever having been shown (queued behind another dialog, for instance) is instead surfaced afterward as a notice, which you can close, summarizing how many requests expired unseen.
+**GUI presentation**: a request from the window you are looking at is asked in a band over that window's terminal, with **Deny** and **Allow**; it does not take the focus, and the terminal stays usable. Any other request -- from a window that is not in view, from an external client, or from a window drawn too small for the band -- is asked in the approval dialog, and a request moves from one to the other as you change the window you look at. The band says what the dialog says about the request, and what follows about red buttons and written-out characters holds for both.
+
+The approval dialog cannot be dismissed -- Escape and clicking outside it do nothing, only Allow or Deny close it, and the request stays pending regardless. Allow is red only for `close_window`, which ends the window's processes, and for a tool the GUI does not know; for every other tool it looks like any main button. If another dialog (New window, confirm, rename, restore) is already open, the approval dialog waits behind it and opens once that one closes, rather than stacking. A request that expires or is withdrawn without ever having been shown (queued behind another dialog, for instance) is instead surfaced afterward as a notice, which you can close, summarizing how many requests expired unseen.
 
 **What the approval dialog cannot guarantee about marks**: the dialog writes out invisible characters, bidirectional controls, U+FFFC, a combining mark with no base, and a combining mark that follows a character it wrote out. In the heading, a window's name and a chat room's name are each shown in a name chip, without quotation marks; on the cards, a window's name stands on its own and a room's name keeps its chip. A room's name is written out like a path, a space it starts or ends with included. One case is not covered: a combining mark that no installed font can draw. It sits after an ordinary base character, so the dialog cannot tell it from a mark the font draws, and what the person sees depends on how the platform renders it. This was observed in some environments only:
 
@@ -2364,16 +2365,15 @@ When the daemon restarts:
 - The ID of a window whose holder has ended is rejected with `window_not_found`
 - Callers should call `list_windows` after reconnection to discover active windows
 
-yagura draws a mark derived from the window ID in each window's header in the
+yagura draws a mark derived from the window ID in each window's `⋯` menu in the
 GUI and on the approval dialog, so a request can be matched to its window by
 something the window cannot choose. The mapping from an ID to its mark does not
 change between versions, and the daemon does not hand out an ID whose mark is
 close to the mark of a window it holds: the new mark differs from each of
 theirs in at least three of its cells. Only when it holds so many windows that
 no such ID is left does it hand out one whose mark merely differs, and it logs a
-warning when it does. A window's header leaves the mark out while the window is
-drawn narrow, and a window that is not on screen shows no header at all; to match
-a request to such a window, bring the window forward and compare the marks.
+warning when it does. The menu opens from the window's header and from its row in
+the sidebar, so a window that is not on screen can be compared too.
 
 A `window_id` can also stop resolving without a daemon restart: an unattached, already-`exited` window may be evicted from the registry once the daemon needs the slot back (to stay within its total-entry limit). Any tool call against an evicted `window_id`, including one already blocked inside `wait_for_status`, resolves as `window_not_found`.
 

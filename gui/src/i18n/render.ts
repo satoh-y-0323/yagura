@@ -231,9 +231,10 @@ export function describeWindowRow(
 }
 
 /**
- * Describes how long a window has waited, as its row shows it.
+ * Describes how long a window has waited, as its row shows it, or been in its
+ * status, as its header does.
  *
- * @param minutes whole minutes since the wait began
+ * @param minutes whole minutes since then
  */
 export function describeWaited(messages: Messages, minutes: number): UiText {
   return messages.formats.waitedFor(minutes);
@@ -260,53 +261,22 @@ export function describeWait(
   return parts.length === 0 ? null : formats.sentences(parts);
 }
 
-/** What a window header says beyond what it shows as text; see {@link describeWindowHeader}. */
-export interface WindowHeaderFacts {
-  /** The window's vendor; `null` when it has none. */
+/** What says where a window runs. */
+export interface WindowLocationFacts {
+  /** What the window's CLI is called; `null` when it has none. */
   vendor: DisplayLine | null;
   /** The window's working directory. */
   cwd: DisplayLine;
-  /** Whether the header shows the MCP connection mark. */
-  showsMcpMark: boolean;
-  /** Whether the header shows the mark that status reports are not arriving. */
-  showsStatusReportMark: boolean;
-  /** The inbox count the header shows, `undefined` while it shows none. */
-  queuedCount: number | undefined;
 }
 
-function windowLocationSentence(
-  messages: Messages,
-  facts: Pick<WindowHeaderFacts, 'vendor' | 'cwd'>
-): UiText {
-  return facts.vendor === null
-    ? messages.formats.windowHeaderCwd(facts.cwd)
-    : messages.formats.windowHeaderVendorCwd(facts.vendor, facts.cwd);
-}
-
-/** Describes where a window runs: the sentence a header and a hover card both open with. */
-export function describeWindowLocation(
-  messages: Messages,
-  facts: Pick<WindowHeaderFacts, 'vendor' | 'cwd'>
-): UiText {
-  return messages.formats.sentences([windowLocationSentence(messages, facts)]);
-}
-
-/**
- * Describes a window header as its accessible description: where the window
- * runs, then what each mark it shows means, so the marks are not icon-only.
- */
-export function describeWindowHeader(messages: Messages, facts: WindowHeaderFacts): UiText {
-  const sentences = [windowLocationSentence(messages, facts)];
-  if (facts.showsMcpMark) {
-    sentences.push(messages.hints.mcpConnected);
-  }
-  if (facts.showsStatusReportMark) {
-    sentences.push(messages.hints.statusReportsMissing);
-  }
-  if (facts.queuedCount !== undefined) {
-    sentences.push(messages.formats.queuedMessages(facts.queuedCount));
-  }
-  return messages.formats.sentences(sentences);
+/** Describes where a window runs: what its header is described by and a hover card opens with. */
+export function describeWindowLocation(messages: Messages, facts: WindowLocationFacts): UiText {
+  const { formats } = messages;
+  return formats.sentences([
+    facts.vendor === null
+      ? formats.windowHeaderCwd(facts.cwd)
+      : formats.windowHeaderVendorCwd(facts.vendor, facts.cwd),
+  ]);
 }
 
 /** Describes what is wrong with one window's connection, `null` while nothing is. */

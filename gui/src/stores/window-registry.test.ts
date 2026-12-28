@@ -12,6 +12,7 @@ import {
   createWindowRegistry,
   retirementFromList,
   retirementFromStatus,
+  statusBeganAtMs,
   waitBeganAtMs,
 } from './window-registry';
 import { MAX_DISPLAY_FIELD_CHARS, sanitizeForDisplay } from '../display/untrusted-text';
@@ -1338,6 +1339,19 @@ describe('since when a window is in its status and what its CLI said about it', 
       expect(began({ status })).toBeNull();
     }
     expect(began({ status: 'running' }, 50, asks)).toBeNull();
+  });
+
+  it('says since when any status has lasted, a wait from its newest question on', () => {
+    const asks: StatusDetail = {
+      seq: 2,
+      kind: 'asks',
+      text: sanitizeForDisplay('go on?'),
+      at_ms: 70,
+    };
+    const waiting: DetectedStatusView = { status: 'waiting_approval' };
+    expect(statusBeganAtMs({ detected: waiting, statusAtMs: 50, statusDetail: asks })).toBe(70);
+    expect(statusBeganAtMs({ detected: { status: 'idle' }, statusAtMs: 50 })).toBe(50);
+    expect(statusBeganAtMs({ detected: { status: 'idle' } })).toBeNull();
   });
 
   it('takes the words of another daemon boot whatever their number', () => {

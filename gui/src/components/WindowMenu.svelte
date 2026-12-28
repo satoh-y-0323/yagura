@@ -3,7 +3,12 @@
 </script>
 
 <script lang="ts">
+  /**
+   * The `⋯` menu of one window, the same in its header and on its row of the
+   * sidebar: every operation on the window, then what is worth knowing of it.
+   */
   import type { UiText } from '../display/ui-text';
+  import type { DisplayLine } from '../display/untrusted-text';
   import type { WindowTicketChip } from '../plans/owner-ticket-chip';
   import { resolveConfirmTarget } from '../session/confirm-target';
   import type { WindowActions } from '../session/window-actions';
@@ -11,12 +16,21 @@
   import {
     buttons,
     describeInterruptHint,
+    describeQueuedMessages,
     describeUnknownExplanation,
     hints,
     menus,
+    plans,
     themes,
+    workArea,
   } from '../ui-messages';
+  import { badgeReference } from '../plans/owner-ticket-chip';
+  import type { IconName } from '../icons/icon-paths';
+  import Icon from './Icon.svelte';
+  import { mcpMarkOf } from './mcp-mark';
   import PopupMenu, { type CloseReason } from './PopupMenu.svelte';
+  import { statusReportMarkOf } from './status-report-mark';
+  import WindowMark from './WindowMark.svelte';
   import type { Rect } from './menu-position';
   import { keepFocus } from './focus-keeper';
 
@@ -34,6 +48,10 @@
   export let themeOptions: readonly ThemeOption[];
   export let onThemeChange: (event: Event & { currentTarget: HTMLSelectElement }) => void;
   export let onRename: (() => void) | undefined;
+  /** What the window's CLI is called; left out, its vendor names it. */
+  export let cliName: DisplayLine | null = null;
+  /** Shows every window, or this one alone on the Canvas; offered only when set. */
+  export let onToggleView: (() => void) | undefined = undefined;
   /** Whether minimize and maximize are offered; Focus has no window size to change. */
   export let offersSizeControls: boolean;
   /** Why minimize and maximize cannot act now, `null` while they can. */
@@ -52,11 +70,72 @@
   const lastId = `window-menu-${instance}-last`;
   const interruptBlockId = `window-menu-${instance}-interrupt-block`;
   const sizeBlockId = `window-menu-${instance}-size-block`;
-  const whyId = `window-menu-${instance}-why`;
+  const planId = `window-menu-${instance}-plan`;
+  const factId = `window-menu-${instance}-fact`;
 
   $: anchorRect = isOpen && anchor ? (at ?? anchor.getBoundingClientRect()) : null;
   $: interruptTarget = resolveConfirmTarget(entry.detected.status, 'interrupt');
   $: unknownExplanation = describeUnknownExplanation(entry.detected, entry.displayDetectionWarning);
+
+  /** One thing the menu only tells: `value` is what `label` names, `null` when the label says it all. */
+  interface Fact {
+    key: string;
+    icon: IconName | null;
+    label: UiText;
+    value: UiText | DisplayLine | null;
+  }
+
+  $: cli = cliName ?? entry.displayVendor;
+  $: mcpMark = mcpMarkOf(entry.mcpConnected);
+  $: reportMark = statusReportMarkOf(entry.statusReportsMissing);
+  let facts: readonly Fact[];
+  $: facts = [
+    ...(cli === null ? [] : [{ key: 'cli', icon: null, label: menus.cli, value: cli }]),
+    { key: 'folder', icon: 'folder' as const, label: menus.folder, value: entry.displayCwd },
+    ...(entry.room === null
+      ? []
+      : [
+          {
+            key: 'room',
+            icon: 'messages-square' as const,
+            label: menus.room,
+            value: entry.room.displayName,
+          },
+        ]),
+    ...(entry.queuedCount === undefined
+      ? []
+      : [
+          {
+            key: 'queued',
+            icon: 'mail' as const,
+            label: describeQueuedMessages(entry.queuedCount),
+            value: null,
+          },
+        ]),
+    ...(mcpMark === null
+      ? []
+      : [{ key: 'mcp', icon: 'plug' as const, label: hints[mcpMark.tooltipKey], value: null }]),
+    ...(reportMark === null
+      ? []
+      : [
+          {
+            key: 'reports',
+            icon: 'scan-text' as const,
+            label: hints[reportMark.tooltipKey],
+            value: null,
+          },
+        ]),
+    ...(unknownExplanation === null
+      ? []
+      : [
+          {
+            key: 'why',
+            icon: 'info' as const,
+            label: hints.whyUnknown,
+            value: unknownExplanation,
+          },
+        ]),
+  ];
 </script>
 
 <PopupMenu {isOpen} anchor={anchorRect} keepOpenWithin={anchor} {onClose}>
@@ -117,7 +196,6 @@
         >{/if}
     </button>
   {/if}
-  <!-- Every operation a narrow header drops is here, so none is lost with its button. -->
   <hr class="popup-menu__divider" />
   <button
     type="button"
@@ -168,25 +246,77 @@
   {#if ticketChip !== null && onOpenTicketChip !== undefined}
     {@const chip = ticketChip}
     {@const open = onOpenTicketChip}
-    <button type="button" class="popup-menu__item" role="menuitem" on:click={() => open(chip)}>
-      <span class="popup-menu__label">{menus.openPlan}</span>
-    </button>
-  {/if}
-  {#if unknownExplanation !== null}
-    <!-- Nothing to choose: the item is a stop for the arrows, so its text can be read. -->
+    {@const ref = badgeReference(chip.ref)}
     <button
       type="button"
       class="popup-menu__item"
       role="menuitem"
-      aria-disabled="true"
-      aria-describedby={whyId}
+      aria-describedby={planId}
+      on:click={() => open(chip)}
     >
-      <span class="popup-menu__label">{hints.whyUnknown}</span>
-      <span id={whyId} class="popup-menu__badge window-menu__explanation" aria-hidden="true"
-        >{unknownExplanation}</span
+      <span class="popup-menu__label">{menus.openPlan}</span>
+      <span id={planId} class="popup-menu__badge window-menu__plan" aria-hidden="true"
+        ><span
+          >{ref.text}{#if ref.cut}…{/if}{plans.windowBadgeTitle(chip.planTitle)}</span
+        >{#if chip.others > 0}<span class="window-menu__plan-others"
+            >{plans.windowBadgeOthers(chip.others)}</span
+          >{/if}</span
       >
     </button>
   {/if}
+  {#if onToggleView !== undefined}
+    <button type="button" class="popup-menu__item" role="menuitem" on:click={onToggleView}>
+      <span class="popup-menu__label"
+        >{offersSizeControls ? workArea.showOnlyThisWindow : workArea.seeAllWindows}</span
+      >
+    </button>
+  {/if}
+  <button
+    type="button"
+    class="popup-menu__item"
+    role="menuitem"
+    on:click={() => {
+      void actions.close(entry);
+    }}
+  >
+    <span class="popup-menu__label">{menus.closeWindow}</span>
+  </button>
+  <hr class="popup-menu__divider" />
+  <!-- Nothing to choose from here on: each item is a stop for the arrows, so its text can be read. -->
+  <button
+    type="button"
+    class="popup-menu__item window-menu__fact"
+    role="menuitem"
+    aria-disabled="true"
+    aria-describedby={`${factId}-id`}
+  >
+    <span class="popup-menu__label">{menus.windowId}</span>
+    <span id={`${factId}-id`} class="popup-menu__badge window-menu__value" aria-hidden="true">
+      <WindowMark mark={entry.mark} windowId={entry.displayWindowId} size="header" />
+    </span>
+  </button>
+  {#each facts as fact (fact.key)}
+    <button
+      type="button"
+      class="popup-menu__item window-menu__fact"
+      class:window-menu__fact--whole={fact.value === null || fact.key === 'why'}
+      role="menuitem"
+      aria-disabled="true"
+      aria-describedby={fact.value === null ? undefined : `${factId}-${fact.key}`}
+    >
+      {#if fact.icon !== null}
+        <span class="popup-menu__icon"><Icon name={fact.icon} size="sm" /></span>
+      {/if}
+      <span class="popup-menu__label">{fact.label}</span>
+      {#if fact.value !== null}
+        <span
+          id={`${factId}-${fact.key}`}
+          class="popup-menu__badge window-menu__value"
+          aria-hidden="true">{fact.value}</span
+        >
+      {/if}
+    </button>
+  {/each}
 </PopupMenu>
 
 <style>
@@ -208,7 +338,37 @@
     font-size: var(--text-md);
   }
 
-  .popup-menu__badge.window-menu__explanation {
+  .window-menu__plan {
+    display: flex;
+    max-width: 240px;
+  }
+
+  /* The plan's title gives way; "+N" stays whole. */
+  .window-menu__plan > :first-child {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .window-menu__plan-others {
+    flex: 0 0 auto;
+    margin-inline-start: var(--space-1);
+  }
+
+  .popup-menu__item.window-menu__fact {
+    cursor: default;
+  }
+
+  .popup-menu__badge.window-menu__value {
+    max-width: 240px;
+    color: var(--fg-default);
+    overflow-wrap: anywhere;
+  }
+
+  /* A sentence takes the width of the menu. */
+  .window-menu__fact--whole .popup-menu__label,
+  .window-menu__fact--whole .window-menu__value {
     grid-column: 2 / -1;
     max-width: 320px;
   }

@@ -15,7 +15,7 @@
 
   export let mark: WindowMark;
   export let windowId: DisplayLine;
-  /** `card` for the approval dialog's cards, `header` for a window's header. */
+  /** `card` for the approval dialog's cards, `header` for a line of text. */
   export let size: 'card' | 'header';
   /** Whether the ID is drawn beside the mark; a card draws it in a row of its own. */
   export let showsId = true;
@@ -87,7 +87,7 @@
     background-color: var(--bg-canvas);
   }
 
-  /* Sized so each cell is whole pixels: 5px on a card, 3px in a header. */
+  /* Sized so each cell is whole pixels: 5px on a card, 3px in a line of text. */
   .window-mark--card .window-mark__frame {
     width: 27px;
     height: 27px;

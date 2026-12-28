@@ -7,7 +7,7 @@ const MINUTE_MS = 60_000;
 const WEAK_FROM_MINUTES = 4;
 const STRONG_FROM_MINUTES = 10;
 
-/** One wait as a row shows it. */
+/** One wait as a row shows it, or how long any status has lasted as a header does. */
 export interface Wait {
   /** Whole minutes since the wait began, `null` when nothing told when that was. */
   minutes: number | null;

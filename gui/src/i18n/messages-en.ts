@@ -206,6 +206,7 @@ const KEYBOARD_ACTION_NAMES = {
   toggleWorkMode: 'Switch Focus / Canvas',
   tileWindows: 'Tile windows',
   toggleSidebarFocus: 'Move to sidebar / back to window',
+  toggleHeaderFocus: 'Move to window header / back to window',
   toggleNeedsYouFilter: 'Needs you filter',
   toggleChat: 'Chat',
   togglePlans: 'Board',
@@ -233,6 +234,7 @@ const PICKER_ACTION_KEYWORDS: Readonly<Record<keyof typeof KEYBOARD_ACTION_NAMES
   toggleWorkMode: 'focus canvas view layout',
   tileWindows: 'arrange grid layout',
   toggleSidebarFocus: 'navigator list',
+  toggleHeaderFocus: 'menu permission request allow deny',
   toggleNeedsYouFilter: 'waiting attention',
   toggleChat: 'room messages',
   togglePlans: 'plans',
@@ -682,10 +684,6 @@ export const messagesEn = {
   hints: {
     noWindows: 'No windows are open yet',
     interruptWindow: 'Interrupt the process',
-    closeWindow: 'Close the window',
-    minimizeWindow: 'Minimize the window',
-    maximizeWindow: 'Maximize the window',
-    restoreWindow: 'Restore the window to its previous size',
     whyUnknown: 'Why is the status unknown?',
     dismissNotice: 'Dismiss this notice',
     tileWindows: 'Tile windows',
@@ -701,11 +699,11 @@ export const messagesEn = {
     interruptUnavailableExited: 'Cannot interrupt: the process has already exited',
     interruptUnavailableUnknown: "Cannot interrupt: this window's state is unknown",
 
-    // The mark shown next to a window whose child is connected to
+    // Told in the menu of a window whose child is connected to
     // yagura over MCP.
     mcpConnected: 'Connected to yagura',
 
-    // The mark shown next to a window whose CLI was given hooks but whose
+    // Told in the menu of a window whose CLI was given hooks but whose
     // status reports are not arriving.
     statusReportsMissing:
       "Status reports from this CLI aren't arriving. yagura is reading the screen only.",
@@ -737,7 +735,7 @@ export const messagesEn = {
     queuedMessages: (count: number): string =>
       `${count} queued ${count === 1 ? 'message' : 'messages'} — delivered on its next turn`,
 
-    /** How long a window has waited, in whole minutes; short, for the end of a row. */
+    /** How long a window has waited or been in its status, in whole minutes; short, for the end of a row. */
     waitedFor: (minutes: number): string => {
       if (minutes < 1) {
         return 'Just now';
@@ -753,7 +751,7 @@ export const messagesEn = {
     /** A sidebar row's accessible name when the window waits for the user's permission. */
     windowRowAwaitingPermission: (label: UiText): string => `${label}, waiting for your permission`,
 
-    /** Where a window runs, opening its header's description. */
+    /** Where a window runs. */
     windowHeaderVendorCwd: (vendor: DisplayLine, cwd: DisplayLine): string => `${vendor} in ${cwd}`,
     windowHeaderCwd: (cwd: DisplayLine): string => `In ${cwd}`,
     /** A status word followed by the short reason the status is unknown. */
@@ -819,10 +817,16 @@ export const messagesEn = {
   menus: {
     theme: 'Theme',
     rename: 'Rename…',
+    closeWindow: 'Close…',
     moveUp: 'Move up',
     moveDown: 'Move down',
     openPlan: 'Open plan in the Board',
     sectionLabel: 'This window',
+    // Names what the menu only tells about the window.
+    cli: 'CLI',
+    folder: 'Folder',
+    room: 'Room',
+    windowId: 'Window ID',
     copy: 'Copy',
     paste: 'Paste',
     // Why a menu item cannot act now.
@@ -1008,15 +1012,11 @@ export const messagesEn = {
     approvePlanBlockedHint: 'Apply or discard your assignment changes before approving the plan.',
     discardAssignmentButton: 'Discard',
 
-    // The plan list: the marks told in words beside a title, and the badge in an owner window's header.
-    /** The badge's title part, drawn after the reference: the part that gives way first when the header is narrow. */
+    // The plan list: the marks told in words beside a title, and what an owner window's menu names.
+    /** The title of the plan the menu opens, drawn after its reference: the part that is cut short first. */
     windowBadgeTitle: (planTitle: DisplayLine): string => `${PART_SEPARATOR}${planTitle}`,
-    windowBadgeOthers: (count: number): string => `+${count}`,
-    /** The badge's description: what pressing it does, and the other references the "+N" counts. */
-    windowBadgeDescription: (others: number): string =>
-      others === 0
-        ? 'Opens this plan in the Board.'
-        : `Opens this plan in the Board. This window also owns plans of ${others === 1 ? '1 other reference' : `${others} other references`}.`,
+    /** How many other references the window's plans carry. */
+    windowBadgeOthers: (count: number): string => `+${count} more`,
     planPendingTag: 'Needs review',
     planUnseenTag: 'Changed',
     planUnappliedTag: 'Unapplied',
@@ -1499,6 +1499,14 @@ export const messagesEn = {
   workArea: {
     /** Names a window's mark; the same sentence is its tooltip, so it says the ID is not the window's choice. */
     windowMark: (id: DisplayLine): string => `Window ID ${id}, assigned by yagura`,
+    /** The line under a window's name: its folder's name and its CLI. */
+    windowPlace: (folder: DisplayLine, cli: DisplayLine | null): string =>
+      cli === null ? folder : `${folder}${PART_SEPARATOR}${cli}`,
+    /** The word on the button of a window's header, and the button's whole name. */
+    seeAll: 'See all',
+    seeAllWindows: 'See all windows',
+    /** What the same button does while every window is shown. */
+    showOnlyThisWindow: 'Show only this window',
     noWindowsTitle: 'No windows open',
     noWindowsBody: 'Open a CLI in a project folder to get started.',
     newWindow: 'New window',

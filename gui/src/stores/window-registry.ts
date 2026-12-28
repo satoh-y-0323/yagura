@@ -612,6 +612,17 @@ export function waitBeganAtMs(
   return entry.statusDetail?.at_ms ?? entry.statusAtMs ?? null;
 }
 
+/**
+ * Since when `entry`'s window is as its header says, in milliseconds since the
+ * Unix epoch: the beginning of its wait, else of its status; `null` when the
+ * daemon has not told.
+ */
+export function statusBeganAtMs(
+  entry: Pick<WindowEntry, 'detected' | 'statusAtMs' | 'statusDetail'>
+): number | null {
+  return waitBeganAtMs(entry) ?? entry.statusAtMs ?? null;
+}
+
 /** What an observation of a status tells beside the pair itself. */
 export type StatusFacts = Pick<WindowEntry, 'statusAtMs' | 'statusDetail'>;
 

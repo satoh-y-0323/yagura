@@ -4,8 +4,10 @@ import {
   MIN_WINDOW_SIZE,
   bringToFront,
   cascadeRect,
+  hasRoomForBand,
   maximizedRect,
   moveRect,
+  placedRect,
   reclampRect,
   resizeRect,
   sendToBack,
@@ -343,5 +345,33 @@ describe('reclampRect', () => {
       expectInside(reclamped, shrunk);
       expectAtLeastMinimum(reclamped);
     }
+  });
+});
+
+describe('placedRect', () => {
+  const position = { x: 40, y: 60 };
+  const size = { width: 500, height: 300 };
+
+  it('is the placement, the default until there is one, and the area while maximized', () => {
+    expect(placedRect({ position, size, isMaximized: false }, ROOMY_AREA)).toEqual({
+      position,
+      size,
+    });
+    expect(placedRect({ position: null, size: null, isMaximized: false }, ROOMY_AREA)).toEqual({
+      position: { x: 0, y: 0 },
+      size: DEFAULT_WINDOW_SIZE,
+    });
+    expect(placedRect({ position, size, isMaximized: true }, ROOMY_AREA)).toEqual(
+      maximizedRect(ROOMY_AREA)
+    );
+  });
+});
+
+describe('hasRoomForBand', () => {
+  it('asks for the least width and for more than the least height of a window', () => {
+    expect(hasRoomForBand({ width: 320, height: 260 })).toBe(true);
+    expect(hasRoomForBand({ width: 319, height: 260 })).toBe(false);
+    expect(hasRoomForBand({ width: 320, height: 259 })).toBe(false);
+    expect(hasRoomForBand(MIN_WINDOW_SIZE)).toBe(false);
   });
 });

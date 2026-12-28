@@ -142,6 +142,8 @@ export function actionAvailability<T>(
       return context.hasNeighbor.next ? ALLOWED : refused('nowhere-to-go');
     case 'focus-previous-window':
       return context.hasNeighbor.previous ? ALLOWED : refused('nowhere-to-go');
+    case 'toggle-header-focus':
+      return context.current === null ? refused('no-window-on-screen') : ALLOWED;
     case 'focus-next-attention':
       return context.hasAttentionTarget ? ALLOWED : refused('nothing-needs-you');
     default:

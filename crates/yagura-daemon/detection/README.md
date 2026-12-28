@@ -875,8 +875,7 @@ were in place when it opened, and a `wsl-muse-code` window. If such a window's s
 running turn and 10 seconds later no report has arrived at all, the window is
 marked:
 
-- In the GUI, a yellow signal icon with a slash appears beside the plug icon,
-  in the sidebar row and in the window's title bar, with the tooltip
+- In the GUI, the window's `⋯` menu says, beside an icon of its own,
   "Status reports from this CLI aren't arriving. yagura is reading the screen
   only."
 - The daemon logs one warning: `the screen shows a running turn but no status

@@ -211,7 +211,9 @@
     flex-direction: column;
     gap: var(--space-1);
     min-width: 200px;
+    max-height: 100vh;
     padding: var(--space-1);
+    overflow-y: auto;
     cursor: auto;
     user-select: text;
     background-color: var(--bg-canvas);

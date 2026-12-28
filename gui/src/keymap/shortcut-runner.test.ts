@@ -179,6 +179,9 @@ function harness(setup: Setup): Harness {
     toggleSidebarFocus: (): void => {
       calls.push('sidebar');
     },
+    toggleHeaderFocus: (): void => {
+      calls.push('header');
+    },
     openPicker: (mode: 'windows' | 'commands'): void => {
       calls.push(`picker:${mode}`);
     },
@@ -220,6 +223,7 @@ const EXPECTED_CALLS: Readonly<Record<ActionId, readonly string[]>> = {
   'toggle-work-mode': ['work-mode'],
   'tile-windows': ['tile'],
   'toggle-sidebar-focus': ['sidebar'],
+  'toggle-header-focus': ['header'],
   'toggle-needs-you-filter': ['needs-you-filter'],
   'toggle-chat': ['chat'],
   'toggle-plans': ['plans'],
@@ -297,6 +301,12 @@ const LONE_CARD: Setup = {
 };
 
 const REFUSALS: readonly Refusal[] = [
+  {
+    when: 'no current window',
+    action: 'toggle-header-focus',
+    setup: { windows: [A, B, C] },
+    reason: 'no-window-on-screen',
+  },
   {
     when: 'no current window',
     action: 'close-window',

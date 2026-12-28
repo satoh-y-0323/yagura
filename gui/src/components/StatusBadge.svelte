@@ -3,14 +3,15 @@
    * The mark of one window status. Display only: the icon and the
    * look come from `STATUS_PRESENTATION`, and the badge never takes focus. It is
    * lit in the lamp's colour only while the window needs the user.
-   * `icon` is a bare icon that names the status as an image; `label` is a pill
-   * with the status word beside it. Where a header is too narrow for the word, the pill's tooltip still says it.
-   * `reason` follows the word (why an unknown status is unknown).
+   * `icon` is a bare icon that names the status as an image; `label` has the status
+   * word beside it and how long the status has lasted. Where a header is too narrow for
+   * them the tooltip still says them, with `reason` (why an unknown status is unknown).
    */
   import type { UiText } from '../display/ui-text';
   import type { WindowStatus } from '../ipc/session-boundary';
+  import type { LampLevel } from '../sidebar/lamp';
   import { STATUS_PRESENTATION } from '../status-presentation';
-  import { describeStatusLabel } from '../ui-messages';
+  import { describeStatus, describeStatusLabel } from '../ui-messages';
   import Icon from './Icon.svelte';
   import { tooltip } from './tooltip';
   import { keepFocus } from './focus-keeper';
@@ -19,8 +20,12 @@
 
   export let status: WindowStatus;
   export let variant: 'icon' | 'label';
-  /** The short reason the word is followed by, `null` for none. */
+  /** The short reason the tooltip gives after the word, `null` for none. */
   export let reason: UiText | null = null;
+  /** How long the status has lasted, for `label`; `null` when nothing told. */
+  export let lasted: UiText | null = null;
+  /** How bright a `label` that needs the user is lit. */
+  export let lamp: LampLevel = 'strong';
   /**
    * Whether the window needs the user; left out, the status alone decides. A place that
    * knows the window passes `needsYou(entry)`, as one waiting on its owner does not.
@@ -42,18 +47,21 @@
   <span
     class="status-badge status-badge--label"
     data-look={look}
-    use:tooltip={{ text, announcedElsewhere: true }}
+    data-lamp={look === 'lit' ? lamp : undefined}
+    use:tooltip={{ text, details: lasted === null ? [] : [lasted], announcedElsewhere: true }}
   >
     <span class="status-badge__icon">
       <Icon name={presentation.icon} size="sm" />
     </span>
-    <span class="status-badge__text">{text}</span>
+    <span class="status-badge__text">{describeStatus(status)}</span>
+    {#if lasted !== null}
+      <span class="status-badge__lasted">{lasted}</span>
+    {/if}
   </span>
 {/if}
 
 <style>
   .status-badge {
-    --badge-frame: var(--line-strong);
     display: inline-flex;
     align-items: center;
     flex: 0 0 auto;
@@ -61,17 +69,11 @@
     color: var(--fg-default);
   }
 
-  .status-badge[data-look='working'] {
-    --badge-frame: transparent;
-  }
-
   .status-badge[data-look='quiet'] {
-    --badge-frame: var(--line);
     color: var(--fg-muted);
   }
 
   .status-badge[data-look='lit'] {
-    --badge-frame: var(--lamp-weak-line);
     background-color: var(--lamp);
     color: var(--on-lamp);
   }
@@ -83,22 +85,37 @@
 
   .status-badge--label {
     gap: var(--space-1);
-    height: 22px;
-    padding: 0 var(--space-2) 0 var(--space-1);
-    box-shadow: inset 0 0 0 var(--line-width) var(--badge-frame);
+    font-size: var(--text-xs);
+    line-height: var(--leading);
+    white-space: nowrap;
   }
 
-  .status-badge--label[data-look='working'] {
-    background-color: var(--bg-control-strong);
+  /* The same three strengths as the rows of the sidebar. */
+  .status-badge--label[data-lamp] {
+    padding: 0 var(--space-2) 0 var(--space-1);
+    border: var(--line-width) solid var(--lamp-weak-line);
+    background-color: transparent;
+    color: var(--fg-default);
+  }
+
+  .status-badge--label[data-lamp='weak'] {
+    background-color: var(--lamp-weak);
+    color: var(--on-lamp-weak);
+  }
+
+  .status-badge--label[data-lamp='strong'] {
+    border-color: var(--lamp);
+    background-color: var(--lamp);
+    box-shadow: var(--lamp-glow);
+    color: var(--on-lamp);
   }
 
   .status-badge__text {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    font-size: var(--text-xs);
     font-weight: var(--weight-medium);
-    line-height: var(--leading);
-    white-space: nowrap;
+  }
+
+  .status-badge__lasted {
+    font-variant-numeric: tabular-nums;
   }
 
   .status-badge__icon {

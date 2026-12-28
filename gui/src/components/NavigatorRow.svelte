@@ -65,7 +65,7 @@
       ? null
       : entry.statusDetail.text;
   $: explanation = describeUnknownExplanation(entry.detected, entry.displayDetectionWarning);
-  // The card repeats what the window's header says -- where it runs and why its
+  // The card repeats what the window's menu says -- where it runs and why its
   // status is unknown -- and shows whole what the row may cut short.
   $: location = describeWindowLocation({ vendor: entry.displayVendor, cwd: entry.displayCwd });
   let cardDetails: readonly (UiText | DisplayLine)[];

@@ -56,6 +56,12 @@ function isWhole({ box, width }) {
   return box.right - box.left > width - 1;
 }
 
+/** Chooses `item` in the menu that the header of the window called `name` opens. */
+async function chooseInMenu(page, name, item) {
+  await page.click(button("Window menu", frame(name)));
+  await page.click(part("menuitem", item));
+}
+
 const paint = (colour) => `paint ${colour.join(";")}`;
 
 test("the application starts and shows its main window", () =>
@@ -360,7 +366,7 @@ test("closing a window asks first, then ends the window and every process it sta
     const family = lines(pids).map(Number);
     const dialog = part("dialog", "Close “family”?");
 
-    await page.click(button("Close", frame("family")));
+    await chooseInMenu(page, "family", "Close…");
     await page.find(dialog);
     await app.capture("asked");
     await page.click(button("Cancel", dialog));
@@ -368,7 +374,7 @@ test("closing a window asks first, then ends the window and every process it sta
     assert.deepEqual(family.map(isRunning), [true, true]);
     await page.find(row("family"));
 
-    await page.click(button("Close", frame("family")));
+    await chooseInMenu(page, "family", "Close…");
     await page.click(button("Close window", dialog));
     await page.waitGone(row("family"));
     await page.find(part("heading", "No windows open"));
@@ -457,9 +463,9 @@ test("the quiet words and the warnings can be read in the light theme and in the
     await closeChat();
 
     for (const theme of ["Light", "Dark"]) {
-      const areReadable = async (place, where, expected) => {
+      const areReadable = async (place, where, expected, options) => {
         await app.capture(`${theme.toLowerCase()}-${place}`);
-        const words = await page.contrasts(where);
+        const words = await page.contrasts(where, options);
         for (const pattern of expected) {
           assert.ok(
             words.some(({ text }) => pattern.test(text)),
@@ -487,8 +493,20 @@ test("the quiet words and the warnings can be read in the light theme and in the
       await page.click(row("helper"));
       await page.find(frame("helper"));
       await areReadable("sidebar", part("complementary", ""), [/^helper$/]);
-      // Beside the chat its header may be too narrow for the ID.
-      await areReadable("window", frame("helper"), [/^w[0-9a-z]{8}$/]);
+      await areReadable("window", frame("helper"), [
+        /^project · Claude Code$/,
+        /^See all$/,
+      ]);
+      await page.click(button("Window menu", frame("helper")));
+      // What the menu only tells is in items that do nothing.
+      await areReadable(
+        "menu",
+        part("menu"),
+        [/^w[0-9a-z]{8}$/, /^Close…$/, /^Room$/],
+        { withUnavailable: true },
+      );
+      await page.type(KEYS.escape);
+      await page.waitGone(part("menu"));
       await page.click(button("Chat", rail));
       await waitFor("the post in Chat", async () =>
         (await page.contrasts(chat)).some(({ text }) => text === "A post"),
@@ -705,11 +723,18 @@ test("only a request that ends a window's program has an Allow button that warns
       await page.waitGone(dialog);
       return fill;
     };
-    /** Has the agent use `tool`, checks the dialog that asks for it, and answers it with `decision`. */
+    /**
+     * Has the agent use `tool`, checks the dialog that asks for it once another window is shown, and
+     * answers it with `decision`.
+     */
     const decide = async (tool, headline, step, fill, decision) => {
       const answered = lines(answers).length;
       await app.clickTerminal("asker");
       await page.type(tool + KEYS.enter);
+      // While the window that asks is shown, it asks in place.
+      await page.find(part("region", headline, frame("asker")));
+      assert.deepEqual(await page.shown(part("dialog")), []);
+      await page.click(row("helper"));
       const dialog = part("dialog", headline);
       await page.find(dialog);
       const shownAt = Date.now();
@@ -730,6 +755,8 @@ test("only a request that ends a window's program has an Allow button that warns
       await page.click(button(decision, dialog));
       await page.waitGone(dialog);
       await waitFor("the answer", () => lines(answers).length > answered);
+      await page.click(row("asker"));
+      await page.find(frame("asker"));
       return lines(answers).at(-1);
     };
 
@@ -745,7 +772,7 @@ test("only a request that ends a window's program has an Allow button that warns
         },
       );
       const warning = await fillInDialog("Close “asker”?", "Close window", () =>
-        page.click(button("Close", frame("asker"))),
+        chooseInMenu(page, "asker", "Close…"),
       );
       assert.notEqual(ordinary, warning);
 
@@ -926,8 +953,7 @@ function headers(page, windows, widths = [null]) {
            (element.childElementCount === 0 ? element.textContent.trim() : "");
          if (said !== "") parts.push(said);
        }
-       const status = title.nextElementSibling;
-       if (holds(status.querySelector("svg").getBoundingClientRect())) parts.push("status icon");
+       if (holds(header.querySelector("svg").getBoundingClientRect())) parts.push("status icon");
        return { name: text, width: Math.round(frame.width), letters, parts };
      };
      return widths.map((width) => windows.map((window) => {
@@ -942,7 +968,7 @@ function headers(page, windows, widths = [null]) {
   );
 }
 
-test("with many windows side by side every header keeps its name and its close button", () =>
+test("with many windows side by side every header keeps its name and its menu", () =>
   withApp("many", async (app) => {
     let { page } = app;
     await app.connected();
@@ -955,16 +981,15 @@ test("with many windows side by side every header keeps its name and its close b
     const settings = part("region", "Settings");
     const sidebar = part("complementary", "");
     const essentials = ({ parts }) =>
-      ["status icon", "Close"].every((kept) => parts.includes(kept));
+      ["status icon", "Window menu"].every((kept) => parts.includes(kept));
 
     // The order in which the parts go is the same in both views and on a magnified screen.
     const order = [
-      /^w[0-9a-z]{8}$/,
+      /^See all$/,
       /^project$/,
-      /^Window ID /,
-      /^(Idle|Running|Unknown.*)$/,
-      /^(Interrupt|Minimize|Maximize)$/,
-      /^Window menu$/,
+      /^(Just now|\d+ min)$/,
+      /^(Idle|Running|Unknown)$/,
+      /^See all windows$/,
     ];
     const goInOrder = async (name, narrowest, going) => {
       const widths = [];
@@ -1014,7 +1039,7 @@ test("with many windows side by side every header keeps its name and its close b
         assert.ok(look.letters >= 4 && essentials(look), seen);
       }
     };
-    await goInOrder("Worker 21", 320, 4);
+    await goInOrder("Worker 21", 320, 1);
 
     // The list has room for whole names too, several to a line as none of them has anything to do.
     await waitFor("the names to share lines", async () => {
@@ -1037,7 +1062,7 @@ test("with many windows side by side every header keeps its name and its close b
     await page.click(part("menuitemradio", "Canvas"));
     await tile();
     // 116px is what 21 windows get in the smallest main window yagura allows.
-    await goInOrder("Worker 1", 116, 6);
+    await goInOrder("Worker 1", 116, 5);
 
     for (const theme of ["Light", "Dark"]) {
       await app.chooseTheme(theme);
@@ -1045,7 +1070,7 @@ test("with many windows side by side every header keeps its name and its close b
       await areTiled();
     }
 
-    // What the header has no room for is in the window's menu, there and in the list.
+    // Every operation is in the window's menu, there and in the list.
     const first = frame("Worker 1");
     assert.deepEqual(await page.shown(button("Interrupt", first)), []);
     await page.click(button("Window menu", first));
@@ -1057,12 +1082,11 @@ test("with many windows side by side every header keeps its name and its close b
     await page.waitGone(asked);
     await page.click(button("Window menu", first));
     await page.click(part("menuitem", "Maximize"));
-    await page.click(button("Restore", first));
-    await page.click(button("Window menu", first));
-    await page.click(part("menuitem", "Minimize"));
+    await chooseInMenu(page, "Worker 1", "Restore");
+    await chooseInMenu(page, "Worker 1", "Minimize");
     await page.waitGone(first);
 
-    // The menu of its row in the list has them too, also where the header has no room for a menu.
+    // The menu of its row in the list has them too.
     await page.run("arguments[0].focus()", await page.find(row("Worker 3")));
     await page.chord([KEYS.shift], KEYS.f10);
     await page.click(part("menuitem", "Minimize"));
@@ -1082,9 +1106,9 @@ test("with many windows side by side every header keeps its name and its close b
     );
     await app.capture("tiled-200-percent");
     await areTiled();
-    await goInOrder("Worker 1", 116, 6);
+    await goInOrder("Worker 1", 116, 5);
 
-    await page.click(button("Close", frame("Worker 2")));
+    await chooseInMenu(page, "Worker 2", "Close…");
     await page.click(
       button("Close window", part("dialog", "Close “Worker 2”?")),
     );
@@ -1299,9 +1323,11 @@ async function litPixels(page) {
   return pixels;
 }
 
-async function areReadable(page, where, theme) {
+async function areReadable(page, where, theme, options) {
   assert.deepEqual(
-    (await page.contrasts(where)).filter(({ contrast }) => contrast < 4.5),
+    (await page.contrasts(where, options)).filter(
+      ({ contrast }) => contrast < 4.5,
+    ),
     [],
     `too faint in the ${theme} theme`,
   );
@@ -1767,3 +1793,349 @@ for (const reducedMotion of [false, true]) {
       { reducedMotion },
     ));
 }
+
+/** What the header of the window called `name` is. */
+const header = (name) => part("group", name, frame(name));
+
+const wordsOf = (drawn) =>
+  drawn.map(({ text }) => text).filter((text) => text !== "");
+
+/** What the focus is on, by what it is called. */
+function focusedOn(page) {
+  return page.run(
+    `const at = document.activeElement;
+     const label = at.querySelector(".popup-menu__label");
+     return (at.getAttribute("aria-label") ?? label?.innerText ?? at.innerText).trim();`,
+  );
+}
+
+/** Waits until the focus is on what is called `what`. */
+function focusIsOn(page, what) {
+  return waitFor(`the focus on ${what}`, async () => {
+    const now = await focusedOn(page);
+    if (what.test(now)) return true;
+    throw new Error(`it is on ${now}`);
+  });
+}
+
+test("the header of a window tells its name, where it runs, its state and since when, and its menu the rest", () =>
+  withApp("header", async (app) => {
+    const { page } = app;
+    await app.connected();
+    const { open, works, asks } = speakers(app);
+    const name = "release-notes-writer";
+    await open("other");
+    await open(name);
+    await works(name, "npm test");
+    const menu = button("Window menu", frame(name));
+    const chat = part("complementary", "Chat");
+    const isInView = async (step) => {
+      const drawn = await page.drawn(header(name));
+      const [said] = drawn.filter(({ text }) => text === name);
+      assert.ok(said !== undefined && isWhole(said), `${step}: no whole name`);
+      const frameBox = await page.box(frame(name));
+      const menuBox = await page.box(menu);
+      assert.ok(menuBox.right <= frameBox.right, `${step}: “⋯” is cut off`);
+      assert.equal(await page.sticksOut(), 0, step);
+      for (const [index, one] of drawn.entries())
+        for (const other of drawn.slice(index + 1))
+          assert.ok(
+            !overlap(one.box, other.box),
+            `${step}: “${one.text}” and “${other.text}” overlap`,
+          );
+      return drawn;
+    };
+
+    await page.layOut(1200, 600);
+    const { since } = await app.told(name);
+    await stopClock(page, since + 12 * 60_000);
+    await waitFor("the time", async () =>
+      wordsOf(await page.drawn(header(name))).includes("12 min"),
+    );
+    const drawn = await isInView("wide");
+    assert.deepEqual(wordsOf(drawn), [
+      name,
+      "project",
+      "Running",
+      "12 min",
+      "See all",
+    ]);
+    // The icons of the state, of the button and of the menu.
+    assert.equal(drawn.length, 5 + 3);
+    await app.capture("running");
+
+    // What went from the header, and every operation there is.
+    await page.click(menu);
+    const items = wordsOf(await page.drawn(part("menu")));
+    for (const item of [
+      "Theme",
+      "Rename…",
+      "Interrupt",
+      "See all windows",
+      "Close…",
+      "Window ID",
+      "Folder",
+      "Room",
+      app.project,
+    ])
+      assert.ok(items.includes(item), `no ${item} in ${items}`);
+    assert.ok(items.some((item) => /^w[0-9a-z]{8}$/.test(item)));
+    await app.capture("menu");
+    await page.type(KEYS.escape);
+    await page.waitGone(part("menu"));
+
+    // The longer it waits, the brighter its state is lit.
+    await asks(name, "deploy");
+    const wait = await app.told(name);
+    const lit = async () =>
+      page.run(
+        `return [...arguments[0].querySelectorAll("*")].map((each) => getComputedStyle(each))
+           .filter(({ backgroundColor, boxShadow }) => boxShadow !== "none").length;`,
+        await page.find(header(name)),
+      );
+    for (const theme of ["Light", "Dark"]) {
+      await page.layOut(1200, 600);
+      await app.chooseTheme(theme);
+      for (const [minutes, glowing] of [
+        [1, 0],
+        [5, 0],
+        [14, 1],
+      ]) {
+        await stopClock(page, wait.asked + minutes * 60_000);
+        await waitFor("the time", async () =>
+          wordsOf(await page.drawn(header(name))).includes(`${minutes} min`),
+        );
+        await areReadable(page, header(name), theme);
+        assert.equal(await lit(), glowing, `after ${minutes} minutes`);
+        await app.capture(`${theme.toLowerCase()}-${minutes}`);
+      }
+      await page.click(menu);
+      await page.find(part("menu"));
+      await areReadable(page, part("menu"), theme, { withUnavailable: true });
+      await page.type(KEYS.escape);
+      await page.waitGone(part("menu"));
+
+      // On the smallest screen, with Chat beside the window.
+      await page.click(button("Chat", SIDEBAR));
+      await page.find(chat);
+      for (const width of [1200, 800]) {
+        await page.layOut(width, 600);
+        const step = `${theme.toLowerCase()}-chat-${width}`;
+        await isInView(step);
+        await app.capture(step);
+        await areReadable(page, header(name), theme);
+        const chatBox = await page.box(chat);
+        assert.ok((await page.box(menu)).right <= chatBox.left, step);
+        await page.click(menu);
+        await page.find(part("menuitem", "Close…"));
+        await page.type(KEYS.escape);
+        await page.waitGone(part("menu"));
+      }
+      await page.click(button("Close chat", chat));
+      await page.waitGone(chat);
+    }
+
+    // Every window, and this one alone again.
+    await page.layOut(1200, 600);
+    const all = button("See all windows", frame(name));
+    await page.click(all);
+    await page.find(frame("other"));
+    assert.equal(
+      await page.run("return arguments[0].ariaPressed", await page.find(all)),
+      "true",
+    );
+    await app.capture("all");
+    await page.click(all);
+    await page.waitGone(frame("other"));
+    await page.find(frame(name));
+  }));
+
+/** Opens a window that asks yagura for what each line typed into it names; answers go to a file. */
+async function openAsker(app) {
+  const answers = join(app.home, "answers");
+  const bridge = join(process.env.E2E_BIN_DIR, "yagura-mcp");
+  await app.openWindow({
+    command: app.program("asker.mjs", bridge, "helper", answers),
+    folder: app.project,
+    name: "asker",
+  });
+  await app.page.find(row("helper"));
+  await app.page.click(row("asker"));
+  await app.page.find(frame("asker"));
+  /** Waits for the answer after the first `count` and returns it. */
+  return async (count) => {
+    await waitFor("the answer", () => lines(answers).length > count);
+    return lines(answers)[count];
+  };
+}
+
+test("what yagura asks for the window in view is allowed or denied in a band over it", () =>
+  withApp("band", async (app) => {
+    const { page } = app;
+    await app.connected();
+    const answer = await openAsker(app);
+    const post = part("region", /^asker wants to post/, frame("asker"));
+    const closing = part("region", /^asker wants to close/, frame("asker"));
+    // A band takes no click until it has been up for half a second.
+    const settled = async (band) => {
+      await page.find(band);
+      const shownAt = Date.now();
+      await waitFor(
+        "the band to take a click",
+        () => Date.now() - shownAt > 500,
+      );
+    };
+
+    let count = 0;
+    for (const theme of ["Light", "Dark"]) {
+      await page.layOut(1200, 600);
+      await app.chooseTheme(theme);
+      for (const width of [1200, 800]) {
+        await page.layOut(width, 600);
+        await app.clickTerminal("asker");
+        await page.type(`broadcast_chat${KEYS.enter}`);
+        await settled(post);
+        const said = wordsOf(await page.drawn(post));
+        for (const word of ["A post to everyone", "Deny", "Allow"])
+          assert.ok(
+            said.some((text) => text.includes(word)),
+            `no ${word} in ${said}`,
+          );
+        assert.deepEqual(await page.shown(part("dialog")), []);
+        await app.capture(`${theme.toLowerCase()}-${width}`);
+        await areReadable(page, post, theme);
+        assert.equal(await page.sticksOut(), 0);
+        // It lies over the terminal's top, not over the header.
+        const { bottom } = await page.box(header("asker"));
+        assert.ok((await page.box(post)).top >= bottom - 1);
+
+        const isDenied = width === 800;
+        await page.click(button(isDenied ? "Deny" : "Allow", post));
+        assert.equal(
+          /request was denied/.test(await answer(count)),
+          isDenied,
+          theme,
+        );
+        count += 1;
+        await page.waitGone(post);
+      }
+    }
+
+    // What cannot be undone says so, and names the window it is about by its ID as well.
+    await page.layOut(1200, 600);
+    await app.clickTerminal("asker");
+    await page.type(`close_window${KEYS.enter}`);
+    await settled(closing);
+    assert.ok(
+      wordsOf(await page.drawn(closing)).some((word) =>
+        /^w[0-9a-z]{8}$/.test(word),
+      ),
+      "the ID of the window to close is not shown",
+    );
+    await app.capture("close");
+    await page.click(button("Allow", closing));
+    await page.waitGone(row("helper"));
+    await answer(count);
+  }));
+
+test("everything in the header of a window can be done with the keyboard alone, and nothing moves where the system asks for less motion", () =>
+  withApp(
+    "header-keys",
+    async (app) => {
+      const { page } = app;
+      await app.connected();
+      const answer = await openAsker(app);
+      const press = (key, modifiers = []) => page.chord(modifiers, key);
+      const toHeader = () =>
+        press("h", [...new Set([...CLIPBOARD_KEYS, KEYS.shift])]);
+      const choose = async (item) => {
+        await toHeader();
+        await focusIsOn(page, /^Window menu$/);
+        await press(KEYS.enter);
+        const menu = await page.find(part("menu"));
+        await waitFor("the focus in the menu", () =>
+          page.run(
+            "return arguments[0].contains(document.activeElement)",
+            menu,
+          ),
+        );
+        for (let presses = 0; presses < 20; presses += 1) {
+          if (item.test(await focusedOn(page))) break;
+          await press(KEYS.down);
+        }
+        await focusIsOn(page, item);
+        await press(KEYS.enter);
+      };
+      await page.run(
+        `globalThis.moving = 0;
+         const look = () => {
+           globalThis.moving = Math.max(globalThis.moving, document.getAnimations().length);
+           requestAnimationFrame(look);
+         };
+         look();`,
+      );
+
+      // From the terminal to the header and back.
+      await app.clickTerminal("asker");
+      await toHeader();
+      await focusIsOn(page, /^Window menu$/);
+      await app.capture("on-the-menu");
+      await toHeader();
+
+      // The band, without the focus having left the terminal by itself.
+      await page.type(`broadcast_chat${KEYS.enter}`);
+      const band = part("region", /^asker wants to post/, frame("asker"));
+      await page.find(band);
+      const shownAt = Date.now();
+      await toHeader();
+      await focusIsOn(page, /^Deny$/);
+      await app.capture("on-the-band");
+      await waitFor("the band to take a key", () => Date.now() - shownAt > 500);
+      await press(KEYS.enter);
+      assert.match(await answer(0), /request was denied/);
+      await page.waitGone(band);
+
+      // The answer sent the keyboard back to the terminal, where the next question is asked.
+      await page.type(`broadcast_chat${KEYS.enter}`);
+      await page.find(band);
+      const againAt = Date.now();
+      await toHeader();
+      await focusIsOn(page, /^Deny$/);
+      await press(KEYS.tab);
+      await focusIsOn(page, /^Allow$/);
+      await waitFor("the band to take a key", () => Date.now() - againAt > 500);
+      await press(KEYS.enter);
+      assert.doesNotMatch(await answer(1), /request was denied/);
+      await page.waitGone(band);
+
+      // The operations of the menu.
+      await choose(/^Rename…$/);
+      const rename = part("dialog", "Rename window");
+      await page.find(rename);
+      await press(KEYS.escape);
+      await page.waitGone(rename);
+      await choose(/^See all windows$/);
+      await page.find(frame("helper"));
+      await choose(/^Show only this window$/);
+      await page.waitGone(frame("helper"));
+      await toHeader();
+      await focusIsOn(page, /^Window menu$/);
+      await press(KEYS.tab, [KEYS.shift]);
+      await focusIsOn(page, /^See all windows$/);
+      await press(KEYS.enter);
+      await page.find(frame("helper"));
+      await choose(/^Maximize$/);
+      await page.waitGone(frame("helper"));
+      await choose(/^Restore$/);
+      await page.find(frame("helper"));
+      await choose(/^Close…$/);
+      const close = part("dialog", "Close “asker”?");
+      await page.find(close);
+      await app.capture("close");
+      await press(KEYS.escape);
+      await page.waitGone(close);
+
+      assert.equal(await page.run("return globalThis.moving"), 0);
+    },
+    { reducedMotion: true },
+  ));

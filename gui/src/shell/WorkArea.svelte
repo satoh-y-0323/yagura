@@ -4,10 +4,14 @@
    * window on screen. Every pane stays mounted in both modes, so switching
    * hides a terminal instead of attaching it again.
    */
+  import ApprovalBand from '../components/ApprovalBand.svelte';
   import EmptyState from '../components/EmptyState.svelte';
   import ExitedCard from '../components/ExitedCard.svelte';
   import FirstWindowListState from '../components/FirstWindowListState.svelte';
   import FloatWindow from '../components/FloatWindow.svelte';
+  import type { UiText } from '../display/ui-text';
+  import type { DisplayLine } from '../display/untrusted-text';
+  import type { ApprovalRequest } from '../ipc/session-boundary';
   import type { KeyboardPlatform } from '../keymap/keyboard-platform';
   import type { Keys } from '../keymap/keymap-model';
   import type { Size } from '../layout/float-layout';
@@ -18,12 +22,27 @@
   import type { StartupEnvFailure } from '../session/recovery-types';
   import type { ExitedCard as ExitedCardState } from '../session/shell-state';
   import type { WindowActions } from '../session/window-actions';
-  import type { WindowEntry, WindowRegistry } from '../stores/window-registry';
+  import { waitAt } from '../sidebar/lamp';
+  import {
+    statusBeganAtMs,
+    type WindowEntry,
+    type WindowRegistry,
+  } from '../stores/window-registry';
   import type { ThemeStore } from '../theme/theme-store';
   import type { WindowTicketChip } from '../plans/owner-ticket-chip';
   import { keepFocus } from '../components/focus-keeper';
 
   keepFocus();
+
+  /** What the band of the window `windowId` asks; see `ApprovalBand`. */
+  interface AskedInBand {
+    windowId: string;
+    request: ApprovalRequest;
+    awaitingCount: number;
+    openedAt: number;
+    decisionFailure: UiText | DisplayLine | null;
+    onDecide: (requestId: string, approved: boolean) => void;
+  }
 
   export let windows: readonly WindowEntry[];
   /** How far reading the first window list has got; until it was read, no window is known. */
@@ -45,10 +64,18 @@
   export let trackArea: (element: HTMLElement) => { destroy: () => void };
   /** The work area element, for tiling's measurement. */
   export let element: HTMLElement | undefined = undefined;
+  /** What the CLI of each vendor is called, by vendor. */
+  export let cliNames: ReadonlyMap<string, DisplayLine>;
+  /** The time now, for how long each window's status has lasted. */
+  export let nowMs: number;
+  /** Shows every window, or the one it is called for alone while every window is shown. */
+  export let onToggleView: (entry: WindowEntry) => void;
+  /** What yagura asks in the band of a window, `null` while no band is in view. */
+  export let band: AskedInBand | null;
   export let onRename: (entry: WindowEntry) => void;
-  /** The reference badge of each owner window's header, by window id. */
+  /** The reference of a plan each owner window's menu opens, by window id. */
   export let ticketChips: ReadonlyMap<string, WindowTicketChip>;
-  /** Opens a badge's plan in the Board. */
+  /** Opens the plan of a reference in the Board. */
   export let onOpenTicketChip: (chip: WindowTicketChip) => void;
   /** Called once a press on a window has been released; see `FloatWindow`. */
   export let onPressed: (entry: WindowEntry, pressOnControl: boolean) => void;
@@ -105,11 +132,31 @@
         sessionStore={item.pane.sessionStore}
         isVisible={isWindowVisibleFor(workView, item.entry, windows)}
         isCurrent={item.entry.windowId === currentWindowId}
+        cliName={item.entry.vendor === null
+          ? null
+          : (cliNames.get(item.entry.vendor) ?? item.entry.displayVendor)}
+        elapsed={waitAt(statusBeganAtMs(item.entry), nowMs)}
+        onToggleView={() => onToggleView(item.entry)}
         onRename={() => onRename(item.entry)}
         ticketChip={ticketChips.get(item.entry.windowId) ?? null}
         {onOpenTicketChip}
         onPressed={(pressOnControl: boolean) => onPressed(item.entry, pressOnControl)}
-      />
+      >
+        <svelte:fragment slot="band">
+          {#if band !== null && band.windowId === item.entry.windowId}
+            <!-- Drawn anew for the next request, so that no press on the last one answers it. -->
+            {#key band.request.request_id}
+              <ApprovalBand
+                request={band.request}
+                awaitingCount={band.awaitingCount}
+                openedAt={band.openedAt}
+                decisionFailure={band.decisionFailure}
+                onDecide={band.onDecide}
+              />
+            {/key}
+          {/if}
+        </svelte:fragment>
+      </FloatWindow>
     {/each}
   </div>
 </section>

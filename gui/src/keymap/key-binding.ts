@@ -18,6 +18,7 @@ export type ActionId =
   | 'toggle-work-mode'
   | 'tile-windows'
   | 'toggle-sidebar-focus'
+  | 'toggle-header-focus'
   | 'toggle-needs-you-filter'
   | 'toggle-chat'
   | 'toggle-plans'
@@ -45,6 +46,7 @@ export const ACTION_IDS: readonly ActionId[] = [
   'toggle-work-mode',
   'tile-windows',
   'toggle-sidebar-focus',
+  'toggle-header-focus',
   'toggle-needs-you-filter',
   'toggle-chat',
   'toggle-plans',

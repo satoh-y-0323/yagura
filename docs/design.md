@@ -15,6 +15,7 @@ The screen is otherwise calm, so that a lit lamp is the first thing you see.
 | Text sizes, spacing, radii, lines and durations | `gui/src/styles/tokens.css` |
 | Buttons, fields and selects | `gui/src/styles/components.css` |
 | The switch, the menu, the status mark | `SettingsSwitch.svelte`, `PopupMenu.svelte`, `StatusBadge.svelte` in `gui/src/components/` |
+| The header of a window, and the band that asks for permission | `WindowHeader.svelte`, `ApprovalBand.svelte` in `gui/src/components/` |
 | The icon and the look of each window status | `gui/src/status-presentation.ts` |
 
 A component names a token and never writes a color, a text size, a radius or a duration of its own.
@@ -52,8 +53,8 @@ From six waiting windows on, the three that have waited longest are cards and ea
 Only a permission that yagura itself asks for can be answered on a card; what an agent's CLI asks is
 answered in its window.
 
-The list of windows on the left tells these levels apart; the other screens do when their arrangement is
-rebuilt (see [Samples](#samples)).
+The list of windows on the left and the header of a window tell these levels apart; the other screens do
+when their arrangement is rebuilt (see [Samples](#samples)).
 
 ### The Sidebar
 
@@ -77,6 +78,22 @@ A row says its name first and drops everything else before it cuts the name. In 
 900px the list becomes a strip that keeps the number of waiting windows, lit like the longest wait, the
 button to the next one, and the buttons above and below the list as icons. The strip opens the whole list over
 the windows, which keep their size.
+
+### The Header of a Window
+
+The header says which window you are looking at and how it is doing, and nothing else: its name, the folder
+and the CLI under it, the status with how long it has lasted, **See all**, and `⋯`. The status is lit like the
+window's row in the list. Everything else there is to know or to do about the window is in the `⋯` menu,
+the same in Focus, on the Canvas and on the window's row; do not add a mark or a button to the header.
+
+In a narrow window the header drops things in this order: the word on **See all**, the folder and the CLI, the
+time, the word of the status, and **See all** itself. The name, the icon of the status and `⋯` always stay.
+
+### Where yagura Asks for Permission
+
+When the window you are looking at asks, yagura asks you in a band on the weak lamp between its header and its
+terminal, so that you can read what led to it. The band never takes the focus. Every other request is asked in a
+dialog.
 
 ## Colors
 
@@ -123,14 +140,15 @@ white until it can be read. The outline of a control and the edge of the weak la
 - **Fields and selects** share one frame, drawn in the outline color so that it can be seen on every ground.
 - **A switch** shows its state by the side its knob is on as well as by its fill.
 - **A menu** marks the row that is pointed at or has the focus with the same fill as a selected control.
+  A row that cannot be chosen is in quiet text, not faded.
 - **A status mark** has three looks: a lit lamp when it is your turn, ordinary text while the window works, quiet
   text for the rest.
 
 ## Samples
 
 These pictures are the design yagura is moving toward, not screenshots of the app. The colors, sizes and
-controls in them are in place, and so is the list of windows on the left; the arrangement of the other
-screens follows one screen at a time.
+controls in them are in place, and so are the list of windows on the left and the header of a window; the
+arrangement of the other screens follows one screen at a time.
 
 One window at work, two waiting:
 
