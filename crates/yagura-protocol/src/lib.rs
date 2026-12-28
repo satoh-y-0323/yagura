@@ -346,6 +346,11 @@
 //! handed over: when it is pushed, and again in the pending list a newly
 //! registered approver is given. An approver that ignores it decides as before
 //! (R1).
+//!
+//! Revision 47 gives [`DaemonMessage::PlanList`] an order: the plans come as
+//! they were made, the oldest first, where they came in the order of their
+//! random ids. No field changed, but a client may now tell the oldest plan
+//! from the list.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -370,7 +375,7 @@ pub use screen_copy::{
 /// anything a peer can observe on the wire. It is what a peer reports when
 /// asked which wire it speaks, and what the GUI compares against before it
 /// uses a daemon at all.
-pub const PROTOCOL_REVISION: u32 = 46;
+pub const PROTOCOL_REVISION: u32 = 47;
 
 /// The largest column count, and the largest row count, a window takes.
 ///
@@ -4584,7 +4589,8 @@ pub enum DaemonMessage {
     },
     /// Response to [`ClientMessage::ListPlans`].
     PlanList {
-        /// Every plan the caller may see.
+        /// Every plan the caller may see, in the order they were made, the
+        /// oldest first.
         plans: Vec<PlanSummary>,
     },
     /// Response to [`ClientMessage::DeletePlan`].

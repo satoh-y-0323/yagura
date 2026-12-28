@@ -1675,7 +1675,7 @@ Lists every plan visible to the caller.
 }
 ```
 
-A plan appears here when the calling window owns it, or holds a task the calling window is bound to (opened for with [open_task_window](#open_task_window)); a plan outside both sets is left out entirely rather than appearing with any code.
+A plan appears here when the calling window owns it, or holds a task the calling window is bound to (opened for with [open_task_window](#open_task_window)); a plan outside both sets is left out entirely rather than appearing with any code. The plans come in the order they were made, the oldest first.
 
 `review` mirrors [get_plan](#get_plan)'s field of the same name and is left out entirely under the same condition. `unseen_changes` is `true` while any of the plan's tasks carries a `review_mark` that `mark_plan_seen` has not yet cleared (see [Confirming a plan](plans.md#confirming-a-plan)); it is always present. `ticket_ref` is the reference the plan was made with (see [Plans made from a ticket](plans.md#plans-made-from-a-ticket)), as given; the key is left out for a plan made without one.
 

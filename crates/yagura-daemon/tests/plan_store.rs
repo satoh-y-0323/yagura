@@ -674,7 +674,7 @@ async fn reopening_the_same_file_without_a_new_boot_preserves_owner_and_window_b
 // once reached.
 
 #[tokio::test]
-async fn plan_creation_is_bounded_overall_and_per_owner_window() {
+async fn plan_creation_is_bounded_overall_and_per_owner_window_and_plans_list_oldest_first() {
     let path = db_path("plan-store-limits");
     let mut store = PlanStore::open(&path).expect("PlanStore::open must succeed");
     let registry = WindowRegistry::new(bins::default_config_with_holder());
@@ -686,16 +686,18 @@ async fn plan_creation_is_bounded_overall_and_per_owner_window() {
         owners.push(open_window(&registry).await);
     }
 
+    let mut created = Vec::new();
     for owner in &owners {
         for i in 0..16 {
             let permit =
                 plan_permit::issue_create(&RequestOrigin::Window(owner.clone()), &registry)
                     .expect("the owner must be alive for every one of these creations");
-            store
+            let plan_id = store
                 .create_plan(&permit, &one_task_plan(&format!("t{i}")), None)
                 .unwrap_or_else(|err| {
                     panic!("plan {i} for {owner} must succeed under the per-owner cap: {err:?}")
                 });
+            created.push(plan_id);
         }
         let permit = plan_permit::issue_create(&RequestOrigin::Window(owner.clone()), &registry)
             .expect("the owner must still be alive for the overflow attempt");
@@ -728,4 +730,13 @@ async fn plan_creation_is_bounded_overall_and_per_owner_window() {
         "a window with zero plans of its own must still be refused once the overall 64-plan \
          cap is reached, got {overflow_total:?}"
     );
+
+    // Many of them were created within one second, so their times alone do not order them.
+    let listed: Vec<String> = store
+        .list_plans()
+        .expect("list_plans must not error")
+        .into_iter()
+        .map(|summary| summary.plan_id)
+        .collect();
+    assert_eq!(listed, created, "plans must be listed as they were created");
 }

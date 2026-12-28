@@ -1127,7 +1127,9 @@ impl PlanStore {
         read_plan(&self.conn, plan_id)
     }
 
-    /// Every plan's summary, ordered by `plan_id`.
+    /// Every plan's summary, in the order the plans were made, the oldest
+    /// first. Plans made within one second keep it too: a later row has the
+    /// larger `rowid`.
     ///
     /// # Errors
     ///
@@ -1140,7 +1142,7 @@ impl PlanStore {
              EXISTS (SELECT 1 FROM plan_task WHERE plan_task.plan_id = plan.plan_id \
              AND review_mark IS NOT NULL), \
              ticket_ref \
-             FROM plan ORDER BY plan_id ASC",
+             FROM plan ORDER BY created_at ASC, rowid ASC",
         )?;
         let rows = stmt.query_map([], |row| {
             Ok(PlanSummary {
