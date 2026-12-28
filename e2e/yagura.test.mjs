@@ -457,10 +457,16 @@ test("the marks that ask for the user say how many wait and leave the icons in v
       await page.find(
         part("img", "12 plans are waiting for your review", board),
       );
-      for (const name of ["Windows", "Board", "Chat"]) {
-        await waitFor(
-          `the mark of ${name}`,
-          async () => (await page.marks(button(name, rail))).length > 0,
+      // A window just opened shows a "?" until its state is known, so any mark is not enough.
+      for (const [name, text] of [
+        ["Windows", "1"],
+        ["Board", "12"],
+        ["Chat", ""],
+      ]) {
+        await waitFor(`the mark of ${name}`, async () =>
+          (await page.marks(button(name, rail))).some(
+            (mark) => mark.text === text,
+          ),
         );
       }
       await app.capture(theme.toLowerCase());
