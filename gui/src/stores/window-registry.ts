@@ -126,7 +126,8 @@ export interface WindowEntry {
   taskReport?: TaskReportMark;
   /**
    * When the window entered the status in `detected`, in milliseconds since
-   * the Unix epoch; absent while the daemon has not told.
+   * the Unix epoch; absent while the daemon has not told. Since when it waits
+   * is {@link waitBeganAtMs}'s to say.
    */
   statusAtMs?: number;
   /**
@@ -590,6 +591,25 @@ function toEntry(info: WindowInfo, zOrder: number): WindowEntry {
     entry.statusBoot,
     info.task_report
   );
+}
+
+/**
+ * When the wait `entry`'s window is in began, in milliseconds since the Unix
+ * epoch; `null` while it does not wait on the user, or when the daemon has not
+ * told. The one place that says since when a window waits: a question that
+ * followed another in the same status began later than the status did.
+ *
+ * The time is the daemon's clock's, which can be set back while a window
+ * waits, so a time after the reader's own means that no time has passed.
+ */
+export function waitBeganAtMs(
+  entry: Pick<WindowEntry, 'detected' | 'statusAtMs' | 'statusDetail'>
+): number | null {
+  const { status } = entry.detected;
+  if (status !== 'waiting_approval' && status !== 'waiting_input') {
+    return null;
+  }
+  return entry.statusDetail?.at_ms ?? entry.statusAtMs ?? null;
 }
 
 /** What an observation of a status tells beside the pair itself. */

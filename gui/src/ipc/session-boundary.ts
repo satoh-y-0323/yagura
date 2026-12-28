@@ -286,10 +286,13 @@ export interface TaskReportMark {
  * What a window's CLI said about its status (mirrors the Rust `StatusDetail`):
  * what it asks the user, what it is doing, or that it said nothing. `text` is
  * the CLI's own words prepared for display. For one generation of the status a
- * larger `seq` is newer.
+ * larger `seq` is newer. `at_ms` is when what it tells began, in milliseconds
+ * since the Unix epoch by the daemon's clock, omitted when the core has none
+ * to report: one question can follow another while the status stays.
  */
-export type StatusDetail =
-  { seq: number; kind: 'none' } | { seq: number; kind: 'asks' | 'does'; text: DisplayLine };
+export type StatusDetail = { seq: number; at_ms?: number } & (
+  { kind: 'none' } | { kind: 'asks' | 'does'; text: DisplayLine }
+);
 
 /** Payload of `session://status`. */
 export interface StatusPayload {
@@ -2718,15 +2721,21 @@ function readStatusFacts(
   onMismatch: FieldMismatchPolicy
 ): Pick<StatusPayload, 'status_at_ms' | 'status_detail'> {
   const status_at_ms = readOrDrop(onMismatch, () =>
-    isAbsent(record, 'status_at_ms')
-      ? null
-      : requireNonNegativeInteger(record, 'status_at_ms', context)
+    optionalNonNegativeInteger(record, 'status_at_ms', context)
   );
   const status_detail = readOrDrop(onMismatch, () => narrowStatusDetail(record, context));
   return {
     ...(status_at_ms === null ? {} : { status_at_ms }),
     ...(status_detail === null ? {} : { status_detail }),
   };
+}
+
+function optionalNonNegativeInteger(
+  record: UntrustedRecord,
+  key: string,
+  context: string
+): number | null {
+  return isAbsent(record, key) ? null : requireNonNegativeInteger(record, key, context);
 }
 
 function isAbsent(record: UntrustedRecord, key: string): boolean {
@@ -2754,13 +2763,15 @@ function narrowStatusDetail(record: UntrustedRecord, context: string): StatusDet
   const path = `${context}.status_detail`;
   const detail = requireRecord(readOwnField(record, 'status_detail'), path);
   const seq = requireNonNegativeInteger(detail, 'seq', path);
+  const at_ms = optionalNonNegativeInteger(detail, 'at_ms', path);
+  const known = at_ms === null ? { seq } : { seq, at_ms };
   const kind = requireString(detail, 'kind', path);
   switch (kind) {
     case 'none':
-      return { seq, kind };
+      return { ...known, kind };
     case 'asks':
     case 'does':
-      return { seq, kind, text: sanitizeForDisplay(requireString(detail, 'text', path)) };
+      return { ...known, kind, text: sanitizeForDisplay(requireString(detail, 'text', path)) };
     default:
       return null;
   }

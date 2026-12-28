@@ -12,6 +12,7 @@ import {
   createWindowRegistry,
   retirementFromList,
   retirementFromStatus,
+  waitBeganAtMs,
 } from './window-registry';
 import { MAX_DISPLAY_FIELD_CHARS, sanitizeForDisplay } from '../display/untrusted-text';
 import { resolveMessages } from '../i18n/messages';
@@ -1309,6 +1310,34 @@ describe('since when a window is in its status and what its CLI said about it', 
     const entry = entryOf(registry, 'w-a');
     expect(entry?.statusAtMs).toBeUndefined();
     expect(entry?.statusDetail).toBeUndefined();
+  });
+
+  it('says since when a window waits by the question it waits with, and nothing of one that does not', () => {
+    const asks: StatusDetail = {
+      seq: 2,
+      kind: 'asks',
+      text: sanitizeForDisplay('rm x'),
+      at_ms: 70,
+    };
+    const began = (
+      status: DetectedStatusView,
+      statusAtMs?: number,
+      statusDetail?: StatusDetail
+    ): number | null =>
+      waitBeganAtMs({
+        detected: status,
+        ...(statusAtMs === undefined ? {} : { statusAtMs }),
+        ...(statusDetail === undefined ? {} : { statusDetail }),
+      });
+
+    for (const status of ['waiting_approval', 'waiting_input'] as const) {
+      expect(began({ status }, 50, asks)).toBe(70);
+      expect(began({ status }, 50, { seq: 3, kind: 'none', at_ms: 80 })).toBe(80);
+      expect(began({ status }, 50, { seq: 3, kind: 'none' })).toBe(50);
+      expect(began({ status }, 50)).toBe(50);
+      expect(began({ status })).toBeNull();
+    }
+    expect(began({ status: 'running' }, 50, asks)).toBeNull();
   });
 
   it('takes the words of another daemon boot whatever their number', () => {

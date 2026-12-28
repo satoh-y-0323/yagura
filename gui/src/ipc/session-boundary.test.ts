@@ -765,11 +765,14 @@ describe('since when a window is in its status and what its CLI said about it', 
     const twice = (value: unknown): unknown[] => [value, value];
 
     expect(
-      facts({ status_at_ms: 5, status_detail: { seq: 2, kind: 'asks', text: 'rm \u202ex' } })
+      facts({
+        status_at_ms: 5,
+        status_detail: { seq: 2, kind: 'asks', text: 'rm \u202ex', at_ms: 7 },
+      })
     ).toEqual(
       twice({
         status_at_ms: 5,
-        status_detail: { seq: 2, kind: 'asks', text: sanitizeForDisplay('rm \u202ex') },
+        status_detail: { seq: 2, kind: 'asks', text: sanitizeForDisplay('rm \u202ex'), at_ms: 7 },
       })
     );
     expect(facts({ status_detail: { seq: 0, kind: 'none' } })).toEqual(
@@ -787,6 +790,7 @@ describe('since when a window is in its status and what its CLI said about it', 
     { status_detail: { kind: 'none' } },
     { status_detail: { seq: 1, kind: 'does' } },
     { status_detail: { seq: 1, kind: 'does', text: 7 } },
+    { status_detail: { seq: 1, kind: 'none', at_ms: -1 } },
   ])('refuses the status change with %j, and drops that field alone from a window', (wire) => {
     expect(() => narrowStatusPayload(statusPayloadWire(wire))).toThrow(BoundaryError);
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
