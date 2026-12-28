@@ -55,6 +55,10 @@
 </script>
 
 <li class="map-tile__item">
+  <!-- Beside the button: WebKitGTK names a button by its content once a hidden label in it changes. -->
+  <span id={labelId} hidden
+    >{describeWindowRow(entry.displayName, status, isAwaitingPermission)}</span
+  >
   <button
     type="button"
     class="map-tile"
@@ -72,9 +76,6 @@
     on:focus={lookForCut}
     on:click={() => onOpen(entry)}
   >
-    <span id={labelId} hidden
-      >{describeWindowRow(entry.displayName, status, isAwaitingPermission)}</span
-    >
     <span class="map-tile__name" bind:this={nameElement}>{entry.displayName}</span>
     {#if said !== null}
       <span id={saidId} class="map-tile__said" bind:this={saidElement}>{said}</span>
