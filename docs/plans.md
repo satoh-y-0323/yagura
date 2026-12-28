@@ -43,8 +43,7 @@ The GUI writes out each invisible character it is given, as `\u{200D}`, instead 
 
 The `⋯` menu of a plan's owner window has **Open plan in the Board**, which names the reference and
 the plan's title, `<reference> · <title>`, and opens the Board at that plan. When the window owns
-plans with several references, it is the plan that waits for your approval, else the first one the
-daemon lists, and `+N more` counts the other references. A long title is cut first; a reference
+plans with several references, it is the plan that waits for your approval, else the oldest one, and `+N more` counts the other references. A long title is cut first; a reference
 longer than 18 characters is cut to its start and ends in an ellipsis. A window that owns no plan with
 a reference does not have the row.
 
@@ -170,36 +169,54 @@ does the gate defend against a parent window that deliberately works around it, 
 operator rewriting the playbook or the session database directly: both already run with the
 operator's own privilege, which the gate was never meant to constrain. Unsaved edits to the role
 table in Settings are unrelated too -- they have their own Save action, and a plan's confirmation
-only ever looks at the cards on the Board page.
+only ever looks at the tasks on the Board page.
 
 ### The Board page
 
-The Board page lists every plan on the left: its title, on a second line the plan's ticket
-reference as it was given (an invisible character in it is written out), and, in words,
-**Needs review**, **Changed** and **Unapplied** when they hold. A mark beside the page's heading,
-and on the **Board** button in the sidebar, says how many plans need your review or, when none does, how
-many changed since you approved them. The plan you choose is shown on the
-right with its review notice, **Approve plan**, its owner, and its tasks by wave. The owner is
-one **Owner** button; pressing it opens a menu of the open windows, and choosing one hands the plan
-to it. **Delete plan**
-sits next to the plan's heading and asks for confirmation; afterwards the keyboard goes to the next
-plan in the list, else the one before it, else to the empty state. A task's window is shown by its
-status and name; pressing the name goes to the window and closes the page. With no plan the page
-says **No plans yet**. A plan's new and changed task marks are cleared when its board is shown:
-when you open the Board page, or choose **Open plan in the Board** in an owner window's menu and that
-plan carries marks.
+The Board shows one plan at a time. Its name is at the top, with how far it is ("2 of 7 done, 3 under
+way"), whether you approved it and who owns it below it, and a small bar with a piece for each task. Pressing the
+name opens the list of plans: the ones that wait for your review first, the oldest on top, then the others, the newest on
+top. A row says how many of its tasks are done, or how many it has while yagura has not read it, the plan's
+ticket reference as it was given (an invisible character in it is written out), and, in words, **Needs review**,
+**Changed** and **Unapplied** when they hold. A mark beside the plan's name, and on the **Board** button in the
+sidebar, says how many plans need your review or, when none does, how many changed since you approved them.
+
+**Which plan it opens on.** The one that has waited longest for your review; when none waits, the one you looked at
+last, else the newest. **Open plan in the Board** in an owner window's menu opens the plan it names. While the
+Board is open it stays on the plan you look at, whatever arrives: **1 other plan is waiting for your review** appears
+beside the name, and pressing it opens the one that has waited longest.
+
+**The three columns.** Each task is a card with its name, its state and its window.
+
+| Column | Its tasks |
+| ------ | --------- |
+| **Now** | The task's window is open, or the task needs a look: it reported that it failed, or its window closed without a report. The ones whose window waits for you are on top, the longest wait first, and only they are lit |
+| **Next** | No window was opened for it yet. The cards are in the order the tasks start in, and each says what has to be done first, by the names of those tasks |
+| **Done** | It reported that it succeeded. A task whose window goes on working after that is back under **Now** |
+
+Pressing a card under **Now** goes to the task's window and closes the page; the small button beside its name opens its
+details. Pressing any other card opens its details: what it starts after, its report, what it runs with and the fields to
+change that, its role, the files it writes and its instruction. The details are beside the columns, and over them when
+the page is narrow. Each column scrolls by itself; on a narrow page, or beside the details, the columns follow one another.
+
+While a plan waits for your review, a band above the columns says so and has **Approve plan**. **Change owner…** and
+**Delete plan…** are in the `⋯` menu beside the progress bar. The first opens a menu of the open windows, and choosing
+one hands the plan to it; the page says so when no open window owns the plan. The second asks first, and then the Board
+shows the plan it would open on. With no plan the page says **No plans yet**. A plan's new and changed task marks are
+cleared when it is shown: when the Board opens on it, when you choose it, or when you choose **Open plan in the Board**
+in an owner window's menu.
 
 **Reading a report or an instruction.** A report that points to an attachment has a **Full report**
-button on its card, and a task with an instruction has an **Instruction** button. Either opens a
-reading pane beside the waves (over them when the page is narrow; the plan list stays in view). The
-pane shows the text as text, never as markup, and reads an attachment a part at a time with **Load
+button in the task's details, and a task with an instruction has an **Instruction** button. The text
+takes the place of the details, and the arrow at its top goes back to them. It is shown as text, never as markup, and an attachment is read a part at a time with **Load
 more**. **Copy** works once the whole text is read. If the task gets a newer report or instruction
-while the pane is open, the pane says so and shows it when you press **Show newer**. `Esc` closes
-the pane before it closes the page.
+meanwhile, the page says so and shows it when you press **Show newer**. `Esc` goes back to the details,
+then closes them, then the page.
 
 **Unapplied assignments.** What you change in a task's assignment (profile, model, effort or launch
 options) stays a draft until you choose **Apply** or **Discard**. The draft is kept when you close
-the page, choose a window, switch to Settings, or look at another plan, the plan's row says **Unapplied**, and the
+the page, choose a window, switch to Settings, or look at another plan. The task's card and the plan's row in the list
+say **Unapplied**, and the
 **Board** button in the sidebar shows a dot and reads "unapplied changes" to a screen reader. It ends when it is applied or discarded, when it
 reads the same as the plan's value again, when **Reset to default** succeeds for that task, when its
 task or plan is gone, and when the app quits. **While a plan has any draft, Approve plan does not

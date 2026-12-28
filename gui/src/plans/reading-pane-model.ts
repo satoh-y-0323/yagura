@@ -1,16 +1,16 @@
 /**
- * The state of the Board's reading pane: one task's report or instruction, read
+ * The state of what is read in the Board's pane: one task's report or instruction, read
  * part by part. Pure: the pane makes the reads and hands their outcomes back.
  */
 import { commandRejectionCode } from '../command-failure-model';
 import type { AgentText, AttachmentPart, PlanTaskInfo, ReportOutcome } from '../ipc/plan-boundary';
 import type { StoredWidthSpec } from '../layout/stored-width';
 
-/** Below this width of the waves and the pane together, the pane lies over the waves. */
-export const READER_OVERLAY_BELOW = 800;
+/** Below this width of the columns and the pane together, the pane lies over the columns. */
+export const PANE_OVERLAY_BELOW = 800;
 
-/** How the pane keeps its width beside the waves. */
-export const READING_PANE_WIDTH: StoredWidthSpec = {
+/** How the pane keeps its width beside the columns. */
+export const BOARD_PANE_WIDTH: StoredWidthSpec = {
   key: 'yagura.reading-pane-width',
   min: 300,
   defaultWidth: 420,

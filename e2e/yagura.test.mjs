@@ -611,9 +611,10 @@ test("the marks that ask for the user are whole and leave the words and icons in
     await page.find(button("Settings, unsaved changes", SIDEBAR));
     await page.click(places.board);
     await page.find(part("img", "12 plans are waiting for your review", board));
+    await page.click(button(/^A task/, board));
     await waitFor("a profile to choose for the task", async () =>
       page.run(
-        `const select = arguments[0].querySelector(".plan-card__editor select");
+        `const select = arguments[0].querySelector("aside select");
          const other = [...(select?.options ?? [])].find(({ value }) => value !== select.value);
          if (other === undefined) return false;
          select.value = other.value;
@@ -3183,3 +3184,600 @@ test("a window turns into its tile on the map and back into the window", () =>
     );
     assert.ok(Math.abs(growing.at(-1) - whole) < 1);
   }));
+
+const BOARD = part("region", "Board");
+
+/** Opens a window called `name` whose program makes and changes plans. */
+async function openPlanner(app, name = "planner") {
+  const calls = join(app.home, `${name}-calls`);
+  await app.openWindow({
+    command: app.caller(calls),
+    folder: app.project,
+    name,
+  });
+  let asked = 0;
+  /** Uses `tool` and returns its answer once it is there. */
+  const use = async (tool, args) => {
+    appendFileSync(calls, `${JSON.stringify([tool, args])}\n`);
+    const at = asked;
+    asked += 1;
+    const answers = `${calls}-answers`;
+    await waitFor(`the answer of ${tool}`, () => lines(answers).length > at);
+    const { result } = JSON.parse(lines(answers)[at]);
+    const [{ text }] = result.content;
+    assert.ok(!result.isError, `${tool}: ${text}`);
+    return JSON.parse(text);
+  };
+  const task = ({ id, after = [], ...rest }) => ({
+    task_id: id,
+    depends_on: after,
+    writes: [],
+    ...rest,
+  });
+  return {
+    use,
+    plan: async (title, tasks, ticket) => {
+      const ticketRef = ticket === undefined ? {} : { ticket_ref: ticket };
+      const made = await use("create_plan", {
+        title,
+        tasks: tasks.map(task),
+        ...ticketRef,
+      });
+      return made.plan_id ?? made.plan.plan_id;
+    },
+  };
+}
+
+/** The columns of the Board: what each is headed, and its tasks with their places. */
+async function columns(page) {
+  return page.run(
+    `const from = ({ left, top, right, bottom }) => ({ left, top, right, bottom });
+     return [...arguments[0].querySelectorAll("section")]
+       .filter((section) => section.querySelector("h2") !== null && section.closest("aside") === null)
+       .map((section) => ({
+         title: section.querySelector("h2").innerText.trim().replaceAll(/\\s+/g, " "),
+         box: from(section.getBoundingClientRect()),
+         tasks: [...section.querySelectorAll("li")].map((task) => ({
+           text: task.innerText.trim().replaceAll(/\\s+/g, " "),
+           box: from(task.getBoundingClientRect()),
+         })),
+       }));`,
+    await page.find(BOARD),
+  );
+}
+
+const titlesOf = (found) => found.map(({ title }) => title);
+
+/** Opens the list of plans on the Board and returns what each says, top to bottom. */
+async function listPlans(page, shown) {
+  await page.click(button(shown, BOARD));
+  await page.find(part("menu"));
+  const said = [];
+  for (const plan of await page.shown(part("menuitemradio")))
+    said.push(
+      await page.run(
+        "return arguments[0].innerText.trim().replaceAll(/\\s+/g, ' ');",
+        plan,
+      ),
+    );
+  return said;
+}
+
+test("the Board opens on the plan that has waited longest for a review, and stays on a plan while it is open", () =>
+  withApp("board-choice", async (app) => {
+    const { page } = app;
+    await app.connected();
+    const planner = await openPlanner(app);
+    const rail = part("navigation", "");
+    const openBoard = () => page.click(button(/^Board/, rail));
+    const closeBoard = async () => {
+      await page.click(button("Close", BOARD));
+      await page.waitGone(BOARD);
+    };
+    const one = { id: "one", title: "First step" };
+    const two = { id: "two", title: "Second step", after: ["one"] };
+    const old = await planner.plan("Old plan", [one, two], "tracker 7");
+    const reviewOf = async (planId) => {
+      const { plans } = await planner.use("list_plans", {});
+      return plans.find(({ plan_id }) => plan_id === planId)?.review;
+    };
+
+    // The old plan is read and approved, and the user goes elsewhere.
+    await openBoard();
+    await page.click(button("Approve plan", BOARD));
+    await page.waitGone(button("Approve plan", BOARD));
+    assert.equal(await reviewOf(old), "approved");
+    await app.capture("approved");
+    await closeBoard();
+
+    // Of the plans that came meanwhile, the Board shows the one that waits longest.
+    const first = await planner.plan("First new", [one]);
+    const second = await planner.plan("Second new", [one, two]);
+    await openBoard();
+    await page.find(button(/^First new/, BOARD));
+    await page.find(button("1 other plan is waiting for your review", BOARD));
+    const listed = await listPlans(page, /^First new/);
+    await app.capture("list");
+    assert.deepEqual(
+      listed.map((text) => /^(First|Second|Old) \w+/.exec(text)?.[0]),
+      ["First new", "Second new", "Old plan"],
+    );
+    assert.deepEqual(
+      listed.map((text) => /Needs review/.test(text)),
+      [true, true, false],
+    );
+    // How far a plan is that the user has read, else how large it is.
+    assert.match(listed[1], /2 tasks/);
+    assert.match(listed[2], /0 of 2 done/);
+
+    // While the old plan is changed, another one comes: nothing on the screen gives way to it.
+    await page.click(part("menuitemradio", /^Old plan/));
+    await page.click(button(/^First step/, BOARD));
+    const model = part("textbox", /^Model/, BOARD);
+    await waitFor("a profile to choose", async () =>
+      page.run(
+        `const select = arguments[0].querySelector("aside select");
+         if (![...(select?.options ?? [])].some(({ value }) => value === "claude-code")) return false;
+         select.value = "claude-code";
+         select.dispatchEvent(new Event("change", { bubbles: true }));
+         return true;`,
+        await page.find(BOARD),
+      ),
+    );
+    await page.fill(model, "not applied yet");
+    const third = await planner.plan("Third new", [one]);
+    await page.find(button("3 other plans are waiting for your review", BOARD));
+    await page.find(button(/^Old plan/, BOARD));
+    const typed = () =>
+      page
+        .find(model)
+        .then((field) => page.run("return arguments[0].value;", field));
+    assert.equal(await typed(), "not applied yet");
+    const [, { tasks }] = await columns(page);
+    assert.equal(tasks[0].text, "First step Ready to start Unapplied");
+    await app.capture("another-came");
+
+    // The way to the plan that waits longest, where it is approved.
+    await page.click(button(/^3 other plans/, BOARD));
+    await page.find(button(/^First new/, BOARD));
+    await page.click(button("Approve plan", BOARD));
+    await page.waitGone(button("Approve plan", BOARD));
+    assert.equal(await reviewOf(first), "approved");
+    assert.equal(await reviewOf(second), "pending");
+    assert.equal(await reviewOf(third), "pending");
+
+    // The edit is still there, and the menu of a window opens its own plan whatever else waits.
+    await closeBoard();
+    await page.click(row("planner"));
+    await chooseInMenu(page, "planner", /^Open plan in the Board/);
+    await page.find(button(/^Old plan/, BOARD));
+    await page.click(button(/^First step/, BOARD));
+    assert.equal(await typed(), "not applied yet");
+    await app.capture("from-the-menu");
+
+    // Deleting is in the menu of the plan, and asks first.
+    await page.click(button("Plan menu", BOARD));
+    await page.click(part("menuitem", "Delete plan…"));
+    const question = part("dialog", "Delete the plan “Old plan”?");
+    await page.click(button("Delete plan", question));
+    await page.waitGone(question);
+    await page.find(button(/^Second new/, BOARD));
+    assert.equal(await reviewOf(old), undefined);
+  }));
+
+/**
+ * Makes a plan of 30 tasks, has the user approve it, and opens a window for five of them: one works,
+ * two ask, one failed and one succeeded. Returns what the test goes on with.
+ */
+async function openBusyPlan(app, orders) {
+  const { page } = app;
+  const planner = await openPlanner(app);
+  const started = [
+    { id: "id-api", title: "Build the API" },
+    { id: "id-form", title: "Draw the form" },
+    { id: "id-mail", title: "Send the mail" },
+    { id: "id-lint", title: "Clean the old code" },
+    { id: "id-types", title: "Write the types" },
+  ];
+  const rest = Array.from({ length: 23 }, (_, index) => ({
+    id: `id-later-${index}`,
+    title: `Later step ${index + 1}`,
+    after: ["id-types", "id-api"],
+  }));
+  const planId = await planner.plan("A large plan", [
+    ...started.map((task) => ({ ...task, profile: "worker" })),
+    {
+      id: "id-review",
+      title: "Review the checkout",
+      after: ["id-types", "id-api", "id-form", "id-mail"],
+      writes: ["docs/review.md"],
+      instruction: "Read every change once more.",
+    },
+    ...rest,
+    { id: "id-notes", title: "Write the notes", after: ["id-review"] },
+  ]);
+  await page.click(button(/^Board/, SIDEBAR));
+  await page.find(button(/^A large plan/, BOARD));
+  await app.capture("before-the-approval");
+  const waits = await columns(page);
+  assert.deepEqual(titlesOf(waits), ["Now 0", "Next 30", "Done 0"]);
+  assert.match(waits[1].tasks[0].text, /Starts once you approve the plan$/);
+  await page.click(button("Approve plan", BOARD));
+  await page.waitGone(button("Approve plan", BOARD));
+
+  const windows = new Map();
+  for (const { id, title } of started) {
+    const { window_id } = await planner.use("open_task_window", {
+      plan_id: planId,
+      task_id: id,
+      name: `${title.toLowerCase()} window`,
+    });
+    windows.set(title, window_id);
+  }
+  const add = (title, file, line) =>
+    appendFileSync(
+      join(orders, `${windows.get(title)}-${file}`),
+      `${JSON.stringify(line)}\n`,
+    );
+  const say = async (title, status, ...said) => {
+    add(title, "orders", said);
+    await waitFor(`${title} to be ${status}`, async () => {
+      const now = await app.told(`${title.toLowerCase()} window`);
+      return now.status === status;
+    });
+  };
+  const bash = { tool_name: "Bash", tool_input: { command: "npm test" } };
+  const works = (title) =>
+    say(
+      title,
+      "running",
+      "Working\u2026 (esc to interrupt)",
+      "PreToolUse",
+      bash,
+    );
+  const asks = (title) =>
+    say(
+      title,
+      "waiting_approval",
+      "Do you want to go on?",
+      "PermissionRequest",
+      bash,
+    );
+  const reports = async (title, outcome, summary) => {
+    add(title, "calls", ["send_report", { outcome, summary }]);
+    await waitFor(
+      `the report on ${title}`,
+      () =>
+        lines(join(orders, `${windows.get(title)}-calls-answers`)).length > 0,
+    );
+    await say(title, "waiting_input", "\u276f\u00a0", "Stop", {});
+  };
+  for (const { title } of started) await works(title);
+  await reports("Clean the old code", "failed", "The old code is still used.");
+  await reports("Write the types", "succeeded", "All types are in place.");
+  await asks("Send the mail");
+  await asks("Draw the form");
+  return { works, asks, planId, planner };
+}
+
+const textsOf = ({ tasks }) => tasks.map(({ text }) => text);
+
+test("the Board tells what is under way, what comes after it and what is done, and only what waits for the user is lit", () => {
+  let orders;
+  return withApp(
+    "board-columns",
+    async (app) => {
+      const { page } = app;
+      await app.connected();
+      const { works } = await openBusyPlan(app, orders);
+      const now = part("region", /^Now/, BOARD);
+      const mail = button(/^Send the mail/, now);
+
+      const progress = /^1 of 30 done, 4 under way, 2 waiting for you$/;
+      await waitFor("how far the plan is", async () =>
+        (await page.drawn(BOARD)).some(({ text }) => progress.test(text)),
+      );
+      const [under, next, done] = await columns(page);
+      assert.deepEqual(titlesOf([under, next, done]), [
+        "Now 4",
+        "Next 25",
+        "Done 1",
+      ]);
+      // What waits is on top, the longest wait first; what went wrong is told in words.
+      const asked = "Needs approval";
+      assert.deepEqual(textsOf(under), [
+        `Send the mail ${asked} · send the mail window`,
+        `Draw the form ${asked} · draw the form window`,
+        "Build the API Running · build the api window",
+        "Clean the old code Failed · clean the old code window",
+      ]);
+      // In the order the tasks start in, with the names of what is not done yet.
+      assert.equal(
+        next.tasks[0].text,
+        "Review the checkout Starts after “Build the API” and 2 more",
+      );
+      assert.equal(
+        next.tasks[1].text,
+        "Later step 1 Starts after “Build the API”",
+      );
+      assert.equal(
+        next.tasks.at(-1).text,
+        "Write the notes Starts after “Review the checkout”",
+      );
+      assert.deepEqual(textsOf(done), [
+        "Write the types Succeeded · write the types window",
+      ]);
+      assert.ok(!/id-/.test(JSON.stringify([under, next, done])), "an id");
+
+      // Lit are the two that wait, the more the longer, and nothing else.
+      const { since } = await app.told("send the mail window");
+      for (const theme of ["Light", "Dark"]) {
+        await page.click(button("Close", BOARD));
+        await page.waitGone(BOARD);
+        await app.chooseTheme(theme);
+        await page.click(button(/^Board/, SIDEBAR));
+        for (const [minutes, glows] of [
+          [0, false],
+          [5, false],
+          [12, true],
+        ]) {
+          await stopClock(page, since + minutes * 60_000 + 1_000);
+          await waitFor(
+            `the light after ${minutes} minutes`,
+            async () => (await lightOf(page, mail)).glows === glows,
+          );
+        }
+        await page.layOut(1200, 700);
+        await app.capture(`${theme.toLowerCase()}-lit`);
+        await areReadable(page, BOARD, theme);
+        const lit = await lightOf(page, mail);
+        for (const other of [/^Build the API/, /^Clean the old code/])
+          assert.notEqual(
+            (await lightOf(page, button(other, now))).fill,
+            lit.fill,
+          );
+
+        // All 30 are within reach: each column scrolls below its name, which stays.
+        const { bottom } = await page.box(BOARD);
+        for (const { title, box } of await columns(page))
+          assert.ok(box.bottom <= bottom, `${title} ends below the page`);
+        await page.reach(button(/^Write the notes/, BOARD));
+        const scrolled = (await columns(page))[1];
+        const last = scrolled.tasks.at(-1).box;
+        assert.ok(last.bottom <= scrolled.box.bottom, "the last is not whole");
+        await page.find(part("heading", "Next 25", BOARD));
+        await app.capture(`${theme.toLowerCase()}-scrolled`);
+
+        // The details of a task, beside the columns and over them on a small screen.
+        await page.click(button(/^Review the checkout/, BOARD));
+        await page.find(part("heading", "Review the checkout", BOARD));
+        await app.capture(`${theme.toLowerCase()}-details`);
+        await areReadable(page, BOARD, theme);
+        await page.layOut(800, 600);
+        const details = part("dialog", "Review the checkout");
+        await page.find(details);
+        assert.equal(await page.sticksOut(), 0, "the details stick out");
+        await app.capture(`${theme.toLowerCase()}-details-small`);
+        await areReadable(page, details, theme);
+        await page.click(button("Close", details));
+        await page.waitGone(details);
+        assert.equal(await page.sticksOut(), 0, "the columns stick out");
+        for (const word of ["Send the mail", "Draw the form"])
+          assert.ok(
+            (await page.drawn(BOARD)).some(
+              (one) => one.text === word && isWhole(one),
+            ),
+            `“${word}” is cut off`,
+          );
+        await app.capture(`${theme.toLowerCase()}-small`);
+        await areReadable(page, BOARD, theme);
+        await page.layOut(1200, 700);
+      }
+
+      // One that goes on after its report is under way again, and slides there.
+      await page.run(
+        `globalThis.slid = [];
+         const look = () => {
+           for (const { effect } of document.getAnimations())
+             if (effect.getKeyframes().some(({ transform }) => /translate/.test(transform)))
+               globalThis.slid.push(effect.target.innerText.trim());
+           requestAnimationFrame(look);
+         };
+         look();`,
+      );
+      await works("Write the types");
+      await waitFor(
+        "the task back under way",
+        async () => (await columns(page))[2].title === "Done 0",
+      );
+      const slid = await page.run("return globalThis.slid;");
+      assert.ok(
+        slid.some((text) => text.startsWith("Write the types")),
+        `slid: ${[...new Set(slid)]}`,
+      );
+      // The lit card leads to the window that asks.
+      await page.click(mail);
+      await page.find(frame("send the mail window"));
+      await page.waitGone(BOARD);
+    },
+    {
+      beforeStart: (app) => {
+        orders = app.offerWorker();
+      },
+    },
+  );
+});
+
+test("everything on the Board can be done with the keyboard alone, and nothing moves where the system asks for less motion", () => {
+  let orders;
+  return withApp(
+    "board-keys",
+    async (app) => {
+      const { page } = app;
+      await app.connected();
+      const { works, asks, planId, planner } = await openBusyPlan(app, orders);
+      await planner.plan("Another plan", [
+        { id: "id-only", title: "Only one" },
+      ]);
+      const press = (key, modifiers = []) => page.chord(modifiers, key);
+      const back = () => press(KEYS.tab, [KEYS.shift]);
+      const toggleBoard = () =>
+        press("t", [...new Set([...CLIPBOARD_KEYS, KEYS.shift])]);
+      /** Presses Tab until the focus is on what is called `what`. */
+      const tabTo = async (what, step = () => press(KEYS.tab)) => {
+        for (let presses = 0; presses < 80; presses += 1) {
+          if (what.test(await focusedOn(page))) return;
+          await step();
+        }
+        assert.fail(`no Tab reaches ${what}`);
+      };
+      /** Opens the menu of the button called `opener` and chooses `item`. */
+      const choose = async (opener, item) => {
+        await tabTo(opener);
+        await press(KEYS.enter);
+        await arrowTo(item);
+        await press(KEYS.enter);
+      };
+      const arrowTo = async (item) => {
+        await page.find(part("menu"));
+        await waitFor("the focus in the menu", () =>
+          holdsFocus(page, part("menu")),
+        );
+        for (let presses = 0; presses < 20; presses += 1) {
+          if (item.test(await focusedOn(page))) break;
+          await press(KEYS.down);
+        }
+        await focusIsOn(page, item);
+      };
+      const task = async () => {
+        const { tasks } = await planner.use("get_plan", { plan_id: planId });
+        return tasks.find(({ task_id }) => task_id === "id-review");
+      };
+      await page.layOut(1200, 700);
+      await page.run(
+        `globalThis.moving = 0;
+         const look = () => {
+           globalThis.moving = Math.max(globalThis.moving, document.getAnimations().length);
+           requestAnimationFrame(look);
+         };
+         look();`,
+      );
+      if ((await page.shown(BOARD)).length > 0) await toggleBoard();
+      await page.waitGone(BOARD);
+
+      // The name of the plan is the heading; the list of plans opens from it.
+      await toggleBoard();
+      await focusIsOn(page, /^Another plan/);
+      await tabTo(/^Approve plan$/);
+      await press(KEYS.enter);
+      await focusIsOn(page, /^Approved$/);
+      await press(KEYS.escape);
+      await page.waitGone(BOARD);
+      await toggleBoard();
+      await press(KEYS.tab);
+      await choose(/^Another plan/, /^A large plan/);
+      await page.find(button(/^A large plan/, BOARD));
+
+      // The details of a task that waits for others, with everything there is to do in them.
+      const details = part("complementary", "Review the checkout");
+      await tabTo(/^Review the checkout/);
+      await press(KEYS.enter);
+      await focusIsOn(page, /^Review the checkout$/);
+      await page.find(details);
+      const profile = () =>
+        page.run(
+          `const at = document.activeElement;
+           return at.tagName === "SELECT" ? at.value : null;`,
+        );
+      // The keys that choose from a list belong to the system and reach it through no driver.
+      const chooseWorker = () =>
+        page.run(
+          `const list = document.activeElement;
+           list.value = "worker";
+           list.dispatchEvent(new Event("change", { bubbles: true }));`,
+        );
+      for (let presses = 0; (await profile()) === null; presses += 1) {
+        assert.ok(presses < 20, "no Tab reaches the profile");
+        await press(KEYS.tab);
+      }
+      await app.capture("on-the-profile");
+      await chooseWorker();
+      await tabTo(/^Discard$/);
+      await press(KEYS.enter);
+      await back();
+      for (let presses = 0; (await profile()) === null; presses += 1) {
+        assert.ok(presses < 20, "no Tab goes back to the profile");
+        await back();
+      }
+      assert.equal(await profile(), "", "the edit was not discarded");
+      await chooseWorker();
+      await tabTo(/^Apply$/);
+      await press(KEYS.enter);
+      await waitFor(
+        "the assignment",
+        async () => (await task()).user?.profile === "worker",
+      );
+      await tabTo(/^Reset to default$/);
+      await press(KEYS.enter);
+      await waitFor("no assignment", async () => !(await task()).user);
+
+      // The instruction takes the place of the details and gives it back.
+      await tabTo(/^Instruction$/);
+      await press(KEYS.enter);
+      await focusIsOn(page, /^Instruction$/);
+      await page.find(button("Back to the details", BOARD));
+      await app.capture("on-the-instruction");
+      await press(KEYS.escape);
+      await page.waitGone(button("Back to the details", BOARD));
+      await focusIsOn(page, /^Instruction$/);
+      await press(KEYS.escape);
+      await page.waitGone(details);
+      await focusIsOn(page, /^Review the checkout/);
+
+      // A task under way: its details from the button beside it, its window from the card.
+      await tabTo(/^Details of “Build the API”$/, back);
+      await press(KEYS.enter);
+      await focusIsOn(page, /^Build the API$/);
+      await press(KEYS.escape);
+      await focusIsOn(page, /^Details of “Build the API”$/);
+
+      // Cards change their places at once.
+      await works("Draw the form");
+      await asks("Build the API");
+      await waitFor("the new order", async () =>
+        /^Build the API Needs/.test((await columns(page))[0].tasks[1].text),
+      );
+      await focusIsOn(page, /^Details of “Build the API”$/);
+
+      // What the plan's own menu does.
+      await tabTo(/^A large plan/, back);
+      await choose(/^Plan menu$/, /^Change owner…$/);
+      await arrowTo(/^build the api window$/);
+      await app.capture("owners");
+      await press(KEYS.enter);
+      await waitFor("the new owner", async () =>
+        (await page.drawn(BOARD)).some(
+          ({ text }) => text === "Owner: build the api window",
+        ),
+      );
+      await choose(/^Plan menu$/, /^Delete plan…$/);
+      const question = part("dialog", "Delete the plan “A large plan”?");
+      await page.find(question);
+      await press(KEYS.escape);
+      await page.waitGone(question);
+      await focusIsOn(page, /^Plan menu$/);
+
+      await tabTo(/^Build the API/);
+      await press(KEYS.enter);
+      await page.find(frame("build the api window"));
+      await page.waitGone(BOARD);
+      assert.equal(await page.run("return globalThis.moving"), 0);
+    },
+    {
+      reducedMotion: true,
+      beforeStart: (app) => {
+        orders = app.offerWorker();
+      },
+    },
+  );
+});

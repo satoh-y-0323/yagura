@@ -303,12 +303,9 @@
   import { approvalFactsOf } from '../session/approval-target';
   import type { WithdrawReason } from '../session/approval-types';
   import {
-    PLAN_LIST_SCOPE,
     plansAttention,
     boardOpeningCountsAsLook,
     planReloadFor,
-    planRowScope,
-    planScope,
     selectionAfterPlanReadFailure,
     reviewMarksOf,
     shouldMarkPlanSeen,
@@ -317,6 +314,7 @@
     type EditorFields,
     type PlanReload,
   } from '../plans/plan-board-model';
+  import { planToOpen } from '../plans/plan-choice';
   import { ownerTicketChip, type WindowTicketChip } from '../plans/owner-ticket-chip';
   import { createRequestLanes } from '../plans/plan-request-lane';
   import {
@@ -799,6 +797,9 @@
   let planList: PlanSummary[] = [];
   let selectedPlanId: string | null = null;
   let plan: PlanInfo | null = null;
+  // Each plan as last read, for how far it is in the list of plans. One that changed since is
+  // not kept: the list then has only its size.
+  let knownPlans: ReadonlyMap<string, PlanInfo> = new Map();
   // Unapplied assignment edits, keyed by plan and held here so that neither closing the
   // page nor switching plans loses them or opens the approval gate they hold shut.
   let planDrafts: PlanDrafts = emptyPlanDrafts();
@@ -1672,11 +1673,18 @@
   /** Serialized so concurrent pushes cannot pile up `list_plans` reads. */
   const refreshPlanList = serializeRefresh(refreshPlanListOnce);
 
-  /** The sidebar's Board and its shortcut: opens the page at its home, or closes it. */
+  /**
+   * The sidebar's Board and its shortcut: opens the page at its heading, on the plan
+   * `planToOpen` chooses, or closes it.
+   */
   async function toggleBoard(): Promise<void> {
     if (isBoardShown()) {
       closePage();
       return;
+    }
+    const planId = planToOpen(planList, selectedPlanId);
+    if (planId !== null && planId !== selectedPlanId) {
+      selectPlanToRead(planId);
     }
     const reads = openPage('board');
     requestScreenView('board');
@@ -1684,13 +1692,22 @@
   }
 
   /**
-   * Reads what the Board page shows: pushes are not read while it is closed.
+   * Reads what the Board page shows: pushes are not read while it is closed. The list in hand
+   * when the page opened may have missed a plan, so the plan is chosen once more from the new
+   * one; from then on only the user changes it.
    * The page opening is a look at the plan shown, except when a badge opens it:
    * the badge counts its own plan once that is read.
    */
   async function readBoardSources(): Promise<void> {
-    await applyPlanReload({ list: true, roles: true, planId: selectedPlanId });
-    if (boardOpeningCountsAsLook(badgeOpeningPlanId, isBoardShown())) {
+    const opened = selectedPlanId;
+    await applyPlanReload({ list: true, roles: true, planId: opened });
+    if (!boardOpeningCountsAsLook(badgeOpeningPlanId, isBoardShown())) {
+      return;
+    }
+    const planId = planToOpen(planList, opened);
+    if (opened !== null && selectedPlanId === opened && planId !== null && planId !== opened) {
+      await showPlan(planId);
+    } else {
       notePlanViewed();
     }
   }
@@ -1918,6 +1935,7 @@
    * only carries a plan id, not the summary fields the badge reads.
    */
   function applyPlanChanged(payload: PlanChanged): void {
+    knownPlans = new Map([...knownPlans].filter(([planId]) => planId !== payload.plan_id));
     void refreshPlanList();
     // Issued in this same turn as the board's reads, so the lane folds them into one.
     void readPlansToSettle(
@@ -2278,12 +2296,12 @@
     await Promise.all([loadProfiles(), loadProfileDetail(id)]);
   }
 
-  // The Board page's heading: where a move between its views lands first.
+  // The Board page's heading, which is the name of the plan it shows.
   const BOARD_HEADING: FocusPlace = { kind: 'heading', scopes: [] };
 
   /**
    * An owner window's reference badge: the Board opens on the plan the badge
-   * names, with focus on its heading once the plan is read. The plan is
+   * names, with focus on the page's heading, which is that plan's name. The plan is
    * selected and read first, so opening the Board is never counted as a look at
    * the plan shown before; only the badge's plan is counted, once it is read.
    */
@@ -2292,7 +2310,7 @@
     badgeOpeningPlanId = planId;
     selectPlanToRead(planId);
     const opened = isBoardShown() ? null : openPage('board');
-    const read = Promise.all([readPlan(planId), opened?.all]).then(() => {
+    void Promise.all([readPlan(planId), opened?.all]).then(() => {
       if (badgeOpeningPlanId === planId) {
         badgeOpeningPlanId = null;
       }
@@ -2307,7 +2325,7 @@
         void markPlanSeen();
       }
     });
-    requestView('board', BOARD_HEADING, { kind: 'heading', scopes: [planScope(planId)] }, read);
+    requestView('board', BOARD_HEADING, null);
   }
 
   // Each owner window's ticket badge, from the plan list alone.
@@ -2354,16 +2372,18 @@
       reportOperationFailure(nav.plans, error);
       return;
     }
-    const first = planList[0];
-    if (selectedPlanId === null && first !== undefined) {
-      selectPlan(first.plan_id);
+    const planId = selectedPlanId === null ? planToOpen(planList, null) : null;
+    if (planId !== null) {
+      selectPlan(planId);
     }
   }
 
   /** A plan list read: the edits of a plan no longer listed end with it. */
   function takePlanList(list: PlanSummary[]): void {
     planList = list;
-    planDrafts = prunePlanDrafts(planDrafts, new Set(list.map((entry) => entry.plan_id)));
+    const listed = new Set(list.map((entry) => entry.plan_id));
+    planDrafts = prunePlanDrafts(planDrafts, listed);
+    knownPlans = new Map([...knownPlans].filter(([planId]) => listed.has(planId)));
   }
 
   /**
@@ -2372,8 +2392,21 @@
    */
   function takePlan(next: PlanInfo): void {
     planDrafts = settleReadPlan(planDrafts, next);
+    knownPlans = new Map(knownPlans).set(next.plan_id, next);
     if (selectedPlanId === next.plan_id) {
       plan = next;
+      refreshForPlanWindows(next);
+    }
+  }
+
+  /**
+   * A plan can name a window before the next look at the window list finds it; until then the
+   * board would say that window had closed.
+   */
+  function refreshForPlanWindows(shown: PlanInfo): void {
+    const listed = new Set(get(registry).windows.map(({ windowId }) => windowId));
+    if (shown.tasks.some(({ window_id: id }) => id !== null && !listed.has(id))) {
+      void refreshWindowList();
     }
   }
 
@@ -2411,34 +2444,26 @@
     if (!(await requestConfirmation({ operation: 'delete_plan', planTitle }))) {
       return;
     }
-    const order = planList.map((entry) => entry.plan_id);
     try {
       await invokeDeletePlan(planId);
     } catch (error) {
       reportOperationFailure(nav.plans, error);
       return;
     }
-    // Focus goes to the row after the deleted one, else the one before, else
-    // the empty list's heading; the board shows the plan of that row.
-    const at = order.indexOf(planId);
-    const neighbour = at < 0 ? null : (order[at + 1] ?? order[at - 1] ?? null);
     if (selectedPlanId === planId) {
-      if (neighbour === null) {
+      const next = planToOpen(
+        planList.filter((entry) => entry.plan_id !== planId),
+        null
+      );
+      if (next === null) {
         selectedPlanId = null;
         plan = null;
       } else {
-        void showPlan(neighbour);
+        void showPlan(next);
       }
     }
     const read = readPlanList();
-    requestView(
-      'board',
-      BOARD_HEADING,
-      neighbour === null
-        ? { kind: 'heading', scopes: [PLAN_LIST_SCOPE] }
-        : { kind: 'home', scopes: [PLAN_LIST_SCOPE, planRowScope(neighbour)] },
-      read
-    );
+    requestView('board', BOARD_HEADING, null);
     await read;
   }
 
@@ -4218,6 +4243,7 @@
    * daemon start or another, was never pushed here.
    */
   async function rereadPushedFactsOnce(): Promise<void> {
+    knownPlans = new Map();
     await refreshPlanList();
     const shownPlanId = isBoardShown() ? selectedPlanId : null;
     await Promise.all([
@@ -5331,7 +5357,9 @@
               {planList}
               {selectedPlanId}
               plan={displayedPlan}
+              {knownPlans}
               windows={$registry.windows}
+              {nowMs}
               drafts={shownPlanDrafts}
               {unappliedPlanIds}
               {ownerAssignmentFailure}

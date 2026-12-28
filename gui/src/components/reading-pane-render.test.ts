@@ -41,12 +41,10 @@ function draw(task: PlanTaskInfo, source: ReadingSource): string {
       task,
       kind: 'instruction',
       source,
-      isOverlaid: false,
-      workWidth: null,
+      headingId: 'pane-heading',
       onRead: () => Promise.reject(new Error('nothing is read on the server')),
       onCopy: () => Promise.resolve(),
       onClose: () => undefined,
-      onGoneChange: () => undefined,
     },
   }).body;
 }

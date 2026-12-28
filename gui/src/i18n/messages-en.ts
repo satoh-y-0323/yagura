@@ -929,16 +929,18 @@ export const messagesEn = {
   },
 
   /**
-   * The Board page's Plans: its tabs, the list and the board, the owner banner, the
-   * role table editor, and one label per assignment source. The source keys
-   * are the ones `assignmentSourceKey` returns, looked up by that value.
+   * The Board page: its heading with the list of plans, the columns, the details of
+   * a task and what it is read in; the role table editor; and one label per assignment
+   * source. The source keys are the ones `assignmentSourceKey` returns, looked up by that value.
    */
   plans: {
     noOwnerBanner:
       'No open window owns this plan, so no agent can update it. Assign a window to take it over.',
-    // The button that names the plan's owner and opens the windows that can take it over.
-    ownerButton: (name: DisplayLine): string => `Owner: ${name}`,
-    ownerButtonNone: 'Owner: None',
+    // Under the plan's name, and the menu item that opens the windows that can take it over.
+    ownerLine: (name: DisplayLine): string => `Owner: ${name}`,
+    changeOwner: 'Change owner…',
+    planMenu: 'Plan menu',
+    choosePlan: 'Choose a plan',
     assignOwnerFailed: 'Could not assign that window as the owner. It may have closed.',
     applyAssignmentButton: 'Apply',
     clearAssignmentButton: 'Reset to default',
@@ -946,6 +948,7 @@ export const messagesEn = {
     applyNeedsProfile: 'Choose a profile first',
     nothingToReset: 'This task already uses its default',
     nothingToDiscard: 'No assignment changes to discard',
+    deletePlanItem: 'Delete plan…',
     deletePlanButton: 'Delete plan',
     deletePlanConfirmTitle: (title: DisplayLine): string => `Delete the plan “${title}”?`,
     deletePlanConfirmMessage:
@@ -960,17 +963,51 @@ export const messagesEn = {
     reportSucceeded: 'Succeeded',
     reportFailed: 'Failed',
 
-    // The reading pane beside the waves: a task's full report or instruction.
+    // How far the plan is, and the columns.
+    /** `underWay` counts the ones that wait too, so what waits is told as a part of it. */
+    progress: (done: number, total: number, underWay: number, waiting: number): string =>
+      `${done} of ${total} done${underWay === 0 ? '' : `, ${underWay} under way`}${
+        waiting === 0 ? '' : `, ${waiting} waiting for you`
+      }`,
+    /** The same in the list of plans, where a plan that was not read yet has only its size. */
+    doneOfTotal: (done: number, total: number): string => `${done} of ${total} done`,
+    taskCount: (count: number): string => (count === 1 ? '1 task' : `${count} tasks`),
+    otherPending: (count: number): string =>
+      count === 1
+        ? '1 other plan is waiting for your review'
+        : `${count} other plans are waiting for your review`,
+    stageNow: 'Now',
+    stageNext: 'Next',
+    stageDone: 'Done',
+    stageNowEmpty: 'No task is under way.',
+    stageNextEmpty: 'No task is left to start.',
+    stageDoneEmpty: 'No task is done yet.',
+
+    // A card, and the details of its task.
+    taskWindowClosed: 'Window closed',
+    /** What an unstarted task waits for: the first task by its title, and how many more. */
+    startsAfter: (title: DisplayLine, more: number): string =>
+      `Starts after “${title}”${more === 0 ? '' : ` and ${more} more`}`,
+    startsOnApproval: 'Starts once you approve the plan',
+    startsAnyTime: 'Ready to start',
+    taskDetails: (title: DisplayLine): string => `Details of “${title}”`,
+    taskPaneWidth: 'Details width',
+    taskPaneRegion: 'Details',
+    detailStartsAfter: 'Starts after',
+    detailStartsAfterNone: 'No other task',
+    detailRole: 'Role',
+    detailAssignment: 'Runs with',
+    detailWrites: 'Writes',
+    detailReport: 'Report',
+
+    // The full report or the instruction of a task, read in the place of its details.
     openReportButton: 'Full report',
-    openReportHint: 'Read the whole report beside the board',
     openInstructionButton: 'Instruction',
-    openInstructionHint: "Read this task's instruction beside the board",
-    textGoneHint: 'No longer available',
+    readerBack: 'Back to the details',
     readerReportHeading: 'Report',
     readerInstructionHeading: 'Instruction',
     readerReportRegion: 'Report text',
     readerInstructionRegion: 'Instruction text',
-    readerWidth: 'Reading pane width',
     readingReport: 'Reading the report…',
     readingInstruction: 'Reading the instruction…',
     loadMoreButton: 'Load more',
@@ -982,7 +1019,7 @@ export const messagesEn = {
     reportEnd: 'End of report',
     instructionEnd: 'End of instruction',
     reportGoneTitle: 'The full report is no longer available.',
-    reportGoneDetail: 'The summary on the card is all that remains.',
+    reportGoneDetail: 'The summary beside the task is all that remains.',
     instructionGoneTitle: 'This instruction is no longer available.',
     instructionGoneDetail: "The plan's owner can give the task a new one.",
     reportReadFailed: "Couldn't read the report.",
@@ -999,25 +1036,21 @@ export const messagesEn = {
     showNewerInstruction: 'Show newer instruction',
     showingNewerReport: 'Showing the newer report.',
     showingNewerInstruction: 'Showing the newer instruction.',
-    taskWritesLine: (paths: readonly DisplayLine[]): string => paths.join(', '),
-    taskDependsOnLine: (taskIds: readonly DisplayLine[]): string => `← ${taskIds.join(', ')}`,
 
-    // The review banner under the plan picker and the tags on tasks added or
-    // changed after approval.
+    // The review notices above the columns, the word for it beside the plan's name, and the
+    // tags on tasks added or changed after approval.
     reviewPendingTitle: 'Waiting for your review.',
     reviewPendingDetail:
-      "Check each task's assignment. No task window can open until you approve this plan.",
-    reviewApprovedTitle: 'Approved.',
-    reviewApprovedDetail:
-      "Task windows can open. If the plan's owner adds or changes tasks later, they still open and you are notified here.",
+      'Open each task to check what it runs with. No task window can open until you approve this plan.',
+    planApproved: 'Approved',
     reviewChangedTitle: 'Changed since you approved it.',
     reviewChangedDetail:
-      "The highlighted tasks were added or changed by the plan's owner. They open as planned; change an assignment here before its task opens if you want a different one.",
+      "The tasks marked New or Changed were added or changed by the plan's owner. They open as planned; open a task to change what it runs with before its window opens.",
     approvePlanButton: 'Approve plan',
     approvePlanBlockedHint: 'Apply or discard your assignment changes before approving the plan.',
     discardAssignmentButton: 'Discard',
 
-    // The plan list: the marks told in words beside a title, and what an owner window's menu names.
+    // The list of plans: the marks told in words beside a title, and what an owner window's menu names.
     /** The title of the plan the menu opens, drawn after its reference: the part that is cut short first. */
     windowBadgeTitle: (planTitle: DisplayLine): string => `${PART_SEPARATOR}${planTitle}`,
     /** How many other references the window's plans carry. */

@@ -115,8 +115,8 @@ export interface PlanTaskInfo {
   title: DisplayLine;
   /** The role the task names, for display; `null` when it names none. */
   role: DisplayLine | null;
-  /** The task ids this task waits for, for display. */
-  depends_on: readonly DisplayLine[];
+  /** The task ids this task waits for; never drawn, as a task is shown by its title. */
+  depends_on: readonly string[];
   /** The paths the task writes, for display. */
   writes: readonly DisplayLine[];
   /** The index of the wave the task belongs to, counted from zero. */
@@ -430,7 +430,7 @@ function narrowPlanTaskInfo(value: unknown, context: string): PlanTaskInfo {
     task_id: requireString(record, 'task_id', context),
     title: sanitizeForDisplay(requireString(record, 'title', context)),
     role,
-    depends_on: requireStringArray(record, 'depends_on', context).map(sanitizeForDisplay),
+    depends_on: requireStringArray(record, 'depends_on', context),
     writes: requireStringArray(record, 'writes', context).map(formatPathForDisplay),
     wave: requireNonNegativeInteger(record, 'wave', context),
     parent: readOptionalAssignment(record, 'parent', context),
