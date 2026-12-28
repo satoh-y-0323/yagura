@@ -79,11 +79,13 @@
     if (anchor !== null) {
       const rect = dialog.getBoundingClientRect();
       // Anchored at the box's bottom right, so the list grows upwards from the bell's foot. Beside a
-      // wide sidebar it reaches over its edge rather than flip to the other side and cover the bell.
+      // sidebar too wide to leave room for it, it goes above the bell rather than over it.
+      const beside = anchor.left + anchor.width + ANCHOR_GAP;
+      const widest = window.innerWidth - rect.width;
       const next = placeMenu(
         {
-          left: Math.min(anchor.left + anchor.width + ANCHOR_GAP, window.innerWidth - rect.width),
-          top: anchor.top + anchor.height,
+          left: Math.min(beside, widest),
+          top: beside > widest ? anchor.top - ANCHOR_GAP : anchor.top + anchor.height,
           width: 0,
           height: 0,
         },

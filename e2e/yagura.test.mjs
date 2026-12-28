@@ -588,7 +588,13 @@ test("the marks that ask for the user are whole and leave the words and icons in
       }
       return found;
     };
+    await page.find(part("heading", "1 waiting for you", SIDEBAR));
+    // A wait that takes long to tell, and whose words do not change while they are measured.
     const { since } = await app.told("asker");
+    await stopClock(page, since + (12 * 60 + 48) * 60_000);
+    await waitFor("the long wait in the list", async () =>
+      (await listed(page))[0].text.includes("12 h 48 min"),
+    );
     await page.click(row("asker"));
 
     for (const theme of ["Light", "Dark"]) {
@@ -596,9 +602,8 @@ test("the marks that ask for the user are whole and leave the words and icons in
       await app.chooseTheme(theme);
       for (const shape of ["list", "narrowest", "strip"]) {
         if (shape === "strip") {
-          // The smallest the application can be made, with a wait that takes long to tell.
-          await stopClock(page, since + (12 * 60 + 48) * 60_000);
-          await page.layOut(800, 420);
+          // The smallest the application can be made.
+          await page.layOut(800, 424);
           await page.find(button("Show the window list", SIDEBAR));
         } else await setListWidth(page, shape === "list" ? 288 : 200);
         const step = `${theme.toLowerCase()}-${shape}`;
