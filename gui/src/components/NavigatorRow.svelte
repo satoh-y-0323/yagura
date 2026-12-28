@@ -52,6 +52,10 @@
   /** The held row would land on this edge of the row. */
   export let dropEdge: 'before' | 'after' | null = null;
 
+  // Left out when empty, as its gap would keep the names that share a line apart.
+  $: hasTail =
+    wait !== null || isAwaitingPermission || entry.queuedCount !== undefined || isMinimized;
+
   let menuButton: HTMLButtonElement | undefined;
 
   // What the window asks or does, in its CLI's own words.
@@ -134,23 +138,25 @@
           <span class="navigator-row__said">{entry.displayVendor}</span>
         {/if}
       {/if}
-      <span class="navigator-row__tail">
-        {#if isAwaitingPermission}
-          <span
-            class="navigator-row__permission"
-            use:tooltip={{ text: sidebar.awaitingPermission, announcedElsewhere: true }}
-          >
-            <Icon name="shield-exclamation-point" size="xs" />
-          </span>
-        {/if}
-        <QueuedMark count={entry.queuedCount} />
-        {#if isMinimized}
-          <Icon name="minus" size="xs" />
-        {/if}
-        {#if wait !== null && wait.minutes !== null}
-          <span class="navigator-row__waited">{describeWaited(wait.minutes)}</span>
-        {/if}
-      </span>
+      {#if hasTail}
+        <span class="navigator-row__tail">
+          {#if isAwaitingPermission}
+            <span
+              class="navigator-row__permission"
+              use:tooltip={{ text: sidebar.awaitingPermission, announcedElsewhere: true }}
+            >
+              <Icon name="shield-exclamation-point" size="xs" />
+            </span>
+          {/if}
+          <QueuedMark count={entry.queuedCount} />
+          {#if isMinimized}
+            <Icon name="minus" size="xs" />
+          {/if}
+          {#if wait !== null && wait.minutes !== null}
+            <span class="navigator-row__waited">{describeWaited(wait.minutes)}</span>
+          {/if}
+        </span>
+      {/if}
     </span>
     {#if wait !== null && isCard}
       <!-- The words tell a permission from an answer; the icon alone would not. -->
