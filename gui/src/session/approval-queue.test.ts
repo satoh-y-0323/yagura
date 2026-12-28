@@ -890,7 +890,7 @@ describe('askedAtOnce', () => {
         makeRequest(`${index}`, { requester: place === 'band' ? inBand : elsewhere })
       )
       .reduce(enqueue, emptyQueue());
-  const READY = { isBandReady: true, isCardReady: true, haveRoom: true };
+  const READY = { isBandReady: true, isCardReady: true, haveRoom: true, inView: [] };
   const at = (isShown: boolean, awaitingCount: number) => ({ isShown, awaitingCount });
 
   it.each([
@@ -919,11 +919,32 @@ describe('askedAtOnce', () => {
       at(false, 2),
     ],
     [
-      'nothing in place of an older one that is not measured',
+      'nothing yet while the older card is not measured',
       ['card', 'band'],
       { isCardReady: false },
       at(false, 2),
       at(false, 2),
+    ],
+    [
+      'the band that is in view until the older card is measured',
+      ['card', 'band'],
+      { isCardReady: false, inView: ['1', null] },
+      at(true, 2),
+      at(false, 2),
+    ],
+    [
+      'the card that is in view until the older band is measured',
+      ['band', 'card'],
+      { isBandReady: false, inView: [null, '1'] },
+      at(false, 2),
+      at(true, 2),
+    ],
+    [
+      'only the older card once it is measured, whatever was in view',
+      ['card', 'band'],
+      { haveRoom: false, inView: ['1', null] },
+      at(false, 2),
+      at(true, 2),
     ],
   ] as const)('shows %s', (_, places, now, band, card) => {
     const state = queueOf(...places);

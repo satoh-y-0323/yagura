@@ -263,22 +263,35 @@ export interface AskedPlace {
 /**
  * Which of the two places has its request in view. Where they have no room beside each other, the
  * older request is asked and the other waits behind it, so that none that comes later takes the
- * place of one the user is reading. The one in view then counts both places.
+ * place of one the user is reading. The one in view then counts both places. Until the older one
+ * is measured, one that is in view already stays there, and none comes into view before it.
  * @param state the current queue
  * @param asked the same queue by place
- * @param now which of the two are measured and have a place, and whether both fit at once
+ * @param now which of the two are measured and have a place, whether both fit at once, and the ids
+ *   of the requests in view until now
  */
 export function askedAtOnce(
   state: ApprovalQueueState,
   asked: AskedIn,
-  now: { isBandReady: boolean; isCardReady: boolean; haveRoom: boolean }
+  now: {
+    isBandReady: boolean;
+    isCardReady: boolean;
+    haveRoom: boolean;
+    inView: readonly (string | null)[];
+  }
 ): Record<keyof AskedIn, AskedPlace> {
   const [band, card] = [head(asked.band), head(asked.card)];
   const areBothAsked = band !== null && card !== null;
-  const areBothShown = areBothAsked && now.isBandReady && now.isCardReady && now.haveRoom;
+  const areBothReady = now.isBandReady && now.isCardReady;
+  const areBothShown = areBothAsked && areBothReady && now.haveRoom;
   const oldest = head(state);
   const place = (request: ApprovalRequest | null, isReady: boolean, own: ApprovalQueueState) => ({
-    isShown: request !== null && isReady && (areBothShown || request === oldest),
+    isShown:
+      request !== null &&
+      isReady &&
+      (areBothShown ||
+        request === oldest ||
+        (!areBothReady && now.inView.includes(request.request_id))),
     awaitingCount: awaitingAnswerCount(areBothShown ? own : state),
   });
   return {

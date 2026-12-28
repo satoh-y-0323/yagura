@@ -1297,6 +1297,7 @@
     isBandReady: measuredFit?.fits === true,
     isCardReady: measuredNeeds !== null,
     haveRoom: !cardPlace.coversBand,
+    inView: drawnRequestIds(),
   });
   $: totalAsked = approvalQueue.awaitingAnswerCount(approvals);
   $: isCovered = isAskCovered({
@@ -2521,6 +2522,11 @@
     return requesterId !== null && windows.some((entry) => entry.windowId === requesterId);
   }
 
+  /** What each place shows; a function, as the statement that asks for it also decides it. */
+  function drawnRequestIds(): readonly (string | null)[] {
+    return [bandDisplay.drawnId, cardDisplay.drawnId];
+  }
+
   function syncBandDisplay(now: ApprovalDisplayNow): void {
     const before = bandDisplay;
     bandDisplay = stepApprovalDisplay(before, now);
@@ -3227,7 +3233,7 @@
 
   /** The Deny button of each request that is drawn, the oldest request first. */
   function drawnDenyButtons(): HTMLElement[] {
-    const drawn = [bandDisplay.drawnId, cardDisplay.drawnId];
+    const drawn = drawnRequestIds();
     return approvals.items.flatMap(({ request_id }) => {
       const button = drawn.includes(request_id)
         ? document.querySelector<HTMLElement>(
