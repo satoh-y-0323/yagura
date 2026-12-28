@@ -27,8 +27,6 @@ const COUNT = new Intl.NumberFormat('en-US');
 export interface TitleWords {
   before: string;
   after: string;
-  /** Words at the end that an icon beside the sentence says too, so a card may leave them out. */
-  state?: string;
 }
 
 /** The words of an approval heading, which the maker joins with the names. */
@@ -343,8 +341,8 @@ export const messagesEn = {
     renameTitle: 'Rename window',
     approvalTitle: PERMISSION_REQUEST,
     /**
-     * Shown beside the approval dialog's title while more than one request awaits an answer. The
-     * shown request is always the oldest of them, so its position is always 1.
+     * Shown while more than one request awaits an answer where this one is asked. The shown request
+     * is always the oldest of them, so its position is always 1.
      */
     approvalQueuePosition: (count: number): string => `1 of ${count}`,
     approvalRequesterExternal: 'External client',
@@ -361,7 +359,13 @@ export const messagesEn = {
     /** Heads the card of what a request would act on. */
     approvalTo: 'To',
 
-    /** Introduces the gated tool's name beside the decision buttons. */
+    /** How long until the request is denied by itself; the exact second matters only near the end. */
+    approvalTimeLeft: (seconds: number): string =>
+      seconds < 120
+        ? `Denied automatically in ${seconds} s`
+        : `Denied automatically in ${Math.floor(seconds / 60)} min ${seconds % 60} s`,
+
+    /** Introduces the gated tool's name beside what it would do. */
     approvalToolLabel: 'Tool',
 
     /** Stands in for a target window when the request names no room either. */
@@ -648,15 +652,8 @@ export const messagesEn = {
     /** A card that later events of its kind were folded into: the latest event's sentence first. */
     noticeAndMore: (sentence: UiText | DisplayLine, count: number): string =>
       `${sentence} and ${count} more`,
-    windowNeedsApprovalWords: {
-      before: '“',
-      after: '”',
-      state: ' needs approval',
-    } satisfies TitleWords,
-    windowNeedsInputWords: { before: '“', after: '”', state: ' needs input' } satisfies TitleWords,
-    // A card's go-to sentence; the arrow beside it is drawn, not said.
-    goToCallingWindowWords: { before: 'Go to “', after: '”' } satisfies TitleWords,
-    waitingForYouMore: (count: number): string => `+${count} waiting for you`,
+    windowNeedsApproval: (name: DisplayLine): string => `“${name}” needs approval`,
+    windowNeedsInput: (name: DisplayLine): string => `“${name}” needs input`,
     notificationsMore: (count: number): string => `+${count} more in Notifications`,
     // Read out, so the count is said as a number rather than the "+N" the chip shows.
     waitingForYouMoreAnnouncement: (count: number): string => `${count} more waiting for you`,
@@ -1411,8 +1408,9 @@ export const messagesEn = {
     notificationsInAppNote:
       'In app shows a pop-up on the notification bar. One you turn off is not read aloud ' +
       'either, and stays in the Notifications list. A window that ends while Focus shows it is ' +
-      'still read aloud, since its card says so. Windows that need you are not listed there; ' +
-      'their rows in the sidebar stay marked.',
+      'still read aloud, since its card says so. Windows that need you have no pop-up and are ' +
+      'not listed there; their rows in the sidebar stay marked, and In app only says whether ' +
+      'they are read aloud.',
     notificationsDesktopNote:
       "Desktop uses your system's notifications, only while yagura is in the background or the " +
       'screen is locked. Until you come back, each window notifies you at most once that it ' +
@@ -1428,7 +1426,7 @@ export const messagesEn = {
     notificationsRowName: (row: NotificationTableRow): string => NOTIFICATION_ROWS[row].name,
     notificationsRowDescription: (row: NotificationTableRow): string =>
       NOTIFICATION_ROWS[row].description,
-    // The permission requests' In app cell: the dialog always appears, so there is no switch.
+    // The permission requests' In app cell: they are always asked, so there is no switch.
     notificationsInAppAlways: 'Always',
     // Read in place of the dash a row shows when its kind never reaches the desktop.
     notificationsNotSentToDesktop: 'Not sent to the desktop',

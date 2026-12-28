@@ -15,7 +15,8 @@ The screen is otherwise calm, so that a lit lamp is the first thing you see.
 | Text sizes, spacing, radii, lines and durations | `gui/src/styles/tokens.css` |
 | Buttons, fields and selects | `gui/src/styles/components.css` |
 | The switch, the menu, the status mark | `SettingsSwitch.svelte`, `PopupMenu.svelte`, `StatusBadge.svelte` in `gui/src/components/` |
-| The header of a window, and the band that asks for permission | `WindowHeader.svelte`, `ApprovalBand.svelte` in `gui/src/components/` |
+| The header of a window | `gui/src/components/WindowHeader.svelte` |
+| The band and the card that ask for permission | `gui/src/components/ApprovalDialog.svelte`; where the card is drawn: `gui/src/session/approval-card-place.ts` |
 | The map of every window, and one window on it | `gui/src/shell/MapPage.svelte`, `gui/src/components/MapTile.svelte` |
 | The icon and the look of each window status | `gui/src/status-presentation.ts` |
 
@@ -115,10 +116,23 @@ is on screen at both ends moves.
 ### Where yagura Asks for Permission
 
 When the window you are looking at asks, yagura asks you in a band on the weak lamp between its header and its
-terminal, so that you can read what led to it. The band never takes the focus. All it says can be read and some of the
-terminal stays in view; where the window has no room for that, and for every other request, yagura asks in a
-dialog. The band ends in a line heavier than any divider, so that nothing the terminal draws under it passes
-for a part of it.
+terminal, so that you can read what led to it. All it says can be read and some of the terminal stays in view. The
+band ends in a line heavier than any divider, so that nothing the terminal draws under it passes for a part of it.
+
+Every other request, and one whose window has no room for the band, is asked on a card at the top right of the work
+area, over whatever page is there. It is lit like the band and says the same: who asks, whom it is about, what would be
+done, and how long until it is denied by itself. The name of who asks is always there, as the card does not stand in
+that window. It lies on top, so it has a shadow. It leaves the header under it free, and the band when both are there. A
+long text scrolls inside it; the buttons and the time are always in view.
+
+Neither takes the focus when it comes up, so a key typed into a terminal never answers. `toggle-header-focus` goes to
+**Deny**, the older request first, and once it is answered the focus is back where it was. The buttons do nothing for
+the first half second, so that a click or a key meant for something else, or for the request before, does not answer.
+
+### The Notification Bar
+
+The bar at the foot of the work area holds notices, such as settings that could not be read, and is only there while it
+has one. It tells no window that waits: the sidebar does, and the band or the card asks.
 
 ## Colors
 
@@ -197,12 +211,6 @@ The chat:
 Settings:
 
 ![The permissions page, a list of switches](images/design/settings-light.png)
-
-A request that can be undone, and one that cannot:
-
-![A dialog that asks whether to send a message, with an ordinary main button](images/design/permission-dark.png)
-
-![A dialog that asks whether to close a window, with a red button](images/design/close-window-light.png)
 
 The first screen:
 

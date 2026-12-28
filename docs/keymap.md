@@ -61,10 +61,10 @@ A shortcut does nothing while a modal dialog is open or while an input method is
 Holding a shortcut down runs it once.
 
 A key you hold down acts only where you pressed it. If focus moves while you hold it, for example
-because a dialog or panel closed or a dialog opened, or the dialog moves on to the next request, the
+because a dialog or panel closed, a dialog opened or a request for your permission was answered, the
 key does nothing more until you release it or press it again. The arrow keys, `Tab`, `Home`, `End`,
-`PageUp` and `PageDown` keep moving focus while you hold them, but stop when a dialog opens, closes
-or moves on to the next request, and never carry on into a window's program.
+`PageUp` and `PageDown` keep moving focus while you hold them, but stop when a dialog opens or
+closes, and never carry on into a window's program.
 
 A held `Enter` or `Space` acts only once per press where it starts something: on a button, a
 switch, a menu item, a row in the sidebar, and in a field whose `Enter` sends
@@ -80,9 +80,13 @@ goes to the row of the window behind the page, moves back into the page instead 
 the page stays open.
 
 `toggle-header-focus` moves focus onto the `⋯` of the current window's header, from where `Shift+Tab`
-goes to **See all**, and back to the window's terminal when pressed again. While yagura asks for your
-permission in a band over the window, it moves onto **Deny** in the band instead; `Tab` goes on to
-**Allow**.
+goes to **See all**, and back to the window's terminal when pressed again.
+
+While yagura asks for your permission, in the band over the window or on the card at the top right of
+the work area, it moves onto **Deny** there instead, whatever page is shown; `Tab` goes on to
+**Allow** and to the text that would be sent, which the arrow keys scroll. When both the band and the
+card are there it goes to the older request first and to the other when pressed again. Pressed once
+more, or once you have answered, focus is back where it was.
 
 In a narrow application the sidebar is a strip: how many windows wait for you, **Next**, which goes
 to the next of them, a button for the list, and the sidebar's other buttons as icons. There
@@ -141,8 +145,8 @@ first, then those that can run before those that cannot.
 
 **Choosing.** `↑` and `↓` move, `PageUp` and `PageDown` move by a page, `Enter` or a click chooses,
 and `Esc` closes. The box closes first, and the window or the operation you chose starts after that,
-from where the focus was before you opened the box. An approval dialog never opens on top of the
-box: it waits until the box has closed and the chosen row has started.
+from where the focus was before you opened the box. A request for your permission cannot be answered
+until the box has closed and the chosen row has started.
 
 **While it is open.** The key that opens the other mode switches to that mode; the key of the mode
 you are in does nothing. The other shortcuts do nothing, as they do in any dialog. The list follows
@@ -196,7 +200,7 @@ the tile of that window.
 - For the rest the map is a page like Settings, described next: the operations on the current window
   do nothing and say **No window on screen**, those that arrange the windows say **Leave See all to
   arrange windows**, choosing a window in any way listed there closes it, and a window that an AI
-  opens, or that ends, does not. yagura asks for your permission in the dialog.
+  opens, or that ends, does not. yagura asks for your permission on the card.
 
 ### While the Settings Page Is Shown
 
@@ -296,9 +300,10 @@ while the app runs: quitting yagura loses them without asking.
   moves to the current window (or the start of the sidebar when none is left) only if it has
   nowhere to type into: it was on the window that went away, on a window's own buttons, or on nothing. A button in
   the sidebar that is still there keeps focus.
-- The band in which yagura asks for your permission never takes the focus. When its request is
-  answered or withdrawn while focus was in the band, focus goes to the window's terminal, unless you
-  have moved it elsewhere.
+- The band and the card on which yagura asks for your permission never take the focus, and a click on
+  their buttons leaves it where it is. When a request is answered or withdrawn while focus was on it,
+  focus goes back to where it was before, else to the current window's terminal or the page shown.
+  The next request does not take it either.
 - When a dialog closes, whether you confirmed or cancelled it, focus goes back to where you were if
   you can still type there. Otherwise, for a dialog about the current window (interrupt, close or
   rename), focus goes to that window while it is still the current one. Failing that, focus goes to
@@ -339,14 +344,14 @@ while the app runs: quitting yagura loses them without asking.
   into another window's program, so what you type does not reach another CLI; if it was anywhere
   else, it does not move. Only a window you close yourself moves you to the next one.
 - Pressing a card on the notification bar, at the foot of the work area, is your own choice of what it
-  offers. The whole card is one button, with no separate **Go to window** button: for a window that
-  needs you, the window comes on screen and what you type next goes to its terminal; for a notice,
-  its action runs or the Notifications list opens on it. A card that arrives, is replaced or times
-  out does not move focus, and a card's time stands still while the keyboard is in it.
+  offers. The whole card is one button: the notice's action runs, or the Notifications list opens on
+  it. A card that arrives, is replaced or times out does not move focus, and a card's time stands
+  still while the keyboard is in it. The bar is there only while it holds a notice, and it does not
+  tell which windows wait for you.
 - When a card that holds the keyboard leaves the bar, focus moves off it. After you close it with
   the pointer, focus goes back to the work area: the current window's terminal, or, while the
   Settings page is shown, the place in the page you were last in. After you close it from the
-  keyboard, or when it leaves for any other reason (its window no longer needs you, or it no longer
+  keyboard, or when it leaves for any other reason (its time is over, or it no longer
   fits), focus goes to the **✕** of the next card, else of the card before it, and back to the work
   area in the same way when no card is left. Focus never lands on a card's body, where the next key
   would act.

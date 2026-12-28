@@ -79,7 +79,9 @@ export interface ShortcutRunnerDeps<T extends RoomMember> {
   toggleSettings: () => Promise<void>;
   toggleNotifications: () => void;
   toggleSidebarFocus: () => void;
-  /** Moves focus into the current window's header, or back into its terminal. */
+  /** Whether a request for permission is drawn now. */
+  isAsked: () => boolean;
+  /** Moves focus to what is asked, else into the current window's header, or back. */
   toggleHeaderFocus: () => void;
 }
 
@@ -116,6 +118,7 @@ export function availabilityContext<T extends RoomMember>(
     view: deps.workView(),
     hasNeighbor: { next: neighborOf(deps, 1) !== null, previous: neighborOf(deps, -1) !== null },
     hasAttentionTarget: deps.nextAttention() !== null,
+    isAsked: deps.isAsked(),
     windowCount: deps.isWindowListRead() ? windowsInDisplayOrder(deps.groups()).length : null,
   };
 }

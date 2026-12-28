@@ -245,21 +245,11 @@
                   <ApprovalHeadline headline={facts.headline} />
                 </p>
                 <div class="notice-center__parties">
-                  <ApprovalParty
-                    size="compact"
-                    party={facts.from}
-                    heading={dialogs.approvalFrom}
-                    id="notice-{notice.seq}-from"
-                  />
+                  <ApprovalParty party={facts.from} heading={dialogs.approvalFrom} />
                   <span class="notice-center__arrow" aria-hidden="true">
                     <Icon name="chevron-right" size="sm" />
                   </span>
-                  <ApprovalParty
-                    size="compact"
-                    party={facts.to}
-                    heading={dialogs.approvalTo}
-                    id="notice-{notice.seq}-to"
-                  />
+                  <ApprovalParty party={facts.to} heading={dialogs.approvalTo} />
                 </div>
               {/if}
               {#if notice.at !== null}

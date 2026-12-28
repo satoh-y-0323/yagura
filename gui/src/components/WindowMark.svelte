@@ -15,9 +15,7 @@
 
   export let mark: WindowMark;
   export let windowId: DisplayLine;
-  /** `card` for the approval dialog's cards, `header` for a line of text. */
-  export let size: 'card' | 'header';
-  /** Whether the ID is drawn beside the mark; a card draws it in a row of its own. */
+  /** Whether the ID is drawn beside the mark; a chip leaves it to its hidden words. */
   export let showsId = true;
 
   const ROWS = 5;
@@ -45,7 +43,7 @@
   $: label = workArea.windowMark(windowId);
 </script>
 
-<span class="window-mark window-mark--{size}">
+<span class="window-mark">
   <span
     class="window-mark__frame"
     role="img"
@@ -83,23 +81,13 @@
     display: inline-flex;
     flex: 0 0 auto;
     box-sizing: border-box;
-    border: var(--line-width) solid var(--line);
-    background-color: var(--bg-canvas);
-  }
-
-  /* Sized so each cell is whole pixels: 5px on a card, 3px in a line of text. */
-  .window-mark--card .window-mark__frame {
-    width: 27px;
-    height: 27px;
-    padding: 1px;
-    border-radius: var(--radius-sm);
-  }
-
-  .window-mark--header .window-mark__frame {
+    /* Each cell is 3 whole pixels. */
     width: 17px;
     height: 17px;
     padding: 0;
+    border: var(--line-width) solid var(--line);
     border-radius: var(--radius-sm);
+    background-color: var(--bg-canvas);
   }
 
   .window-mark__cells {

@@ -75,13 +75,13 @@ export type PanelReturn<P, E> =
   | { kind: 'panel'; panel: P }
   | { kind: 'move'; move: ResolvedFocusMove };
 
-/** Where focus was when a modal dialog opened. */
+/** Where focus was when a modal dialog opened, or when it moved to a permission request. */
 export interface ModalOrigin<P, E> {
   /** The focused element, or null when focus was on the body. */
   element: E | null;
   /** The panel holding focus then; the last focused one when focus was on the body. */
   panel: P | null;
-  /** The current window when the dialog opened, or null. */
+  /** The current window then, or null. */
   currentWindowId: string | null;
 }
 
@@ -99,6 +99,8 @@ export type FocusRequest<P, E> =
   | { kind: 'kept'; snapshot: KeptFocusSnapshot<E> }
   /** A modal dialog about `subject` closed. */
   | { kind: 'after-modal'; subject: string | null; origin: ModalOrigin<P, E> }
+  /** What yagura asked permission for is no longer asked where the focus was. */
+  | { kind: 'after-approval'; origin: ModalOrigin<P, E> }
   /** The panel `closing` closed; `currentWindowId` was current when it opened. */
   | {
       kind: 'after-panel';
@@ -189,6 +191,10 @@ export function resolveFocusRequest<P, E>(
     }
     case 'after-modal':
       return afterModal(request.subject, request.origin, now);
+    case 'after-approval':
+      return hasFallen(now.focus)
+        ? afterModal(null, request.origin, now)
+        : moveTo({ kind: 'none' });
     case 'after-panel':
       return afterPanel(request.closing, request.origin, request.currentWindowId, now);
     case 'return-if-lost':

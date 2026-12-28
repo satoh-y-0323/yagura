@@ -74,15 +74,6 @@ export function describeGoToWindow(messages: Messages, name: DisplayLine): UiTex
 }
 
 /**
- * A lane card's go-to sentence for a calling window, split around its name.
- *
- * @param name the window's display name
- */
-export function describeGoToCallingWindowParts(messages: Messages, name: DisplayLine): TitleParts {
-  return titleParts(messages.banners.goToCallingWindowWords, name);
-}
-
-/**
  * The chat room an approval request names, split around the room's name.
  *
  * @param name the room's name, prepared for display
@@ -92,7 +83,7 @@ export function describeApprovalRoomParts(messages: Messages, name: DisplayLine)
 }
 
 /**
- * Describes a window that calls the user, as its lane card says it.
+ * Describes a window that started waiting for the user, as it is read out.
  *
  * @param name the window's display name
  */
@@ -101,25 +92,9 @@ export function describeWindowCall(
   name: DisplayLine,
   status: Extract<WindowStatus, 'waiting_approval' | 'waiting_input'>
 ): UiText {
-  return describeWindowCallParts(messages, name, status).sentence;
-}
-
-/**
- * A calling window's sentence split around its name, for a card that cuts only the name short.
- *
- * @param name the window's display name
- */
-export function describeWindowCallParts(
-  messages: Messages,
-  name: DisplayLine,
-  status: Extract<WindowStatus, 'waiting_approval' | 'waiting_input'>
-): TitleParts {
-  return titleParts(
-    status === 'waiting_approval'
-      ? messages.banners.windowNeedsApprovalWords
-      : messages.banners.windowNeedsInputWords,
-    name
-  );
+  return status === 'waiting_approval'
+    ? messages.banners.windowNeedsApproval(name)
+    : messages.banners.windowNeedsInput(name);
 }
 
 /**

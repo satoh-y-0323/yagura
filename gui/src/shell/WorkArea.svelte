@@ -4,7 +4,7 @@
    * window on screen. Every pane stays mounted in both modes, so switching
    * hides a terminal instead of attaching it again.
    */
-  import ApprovalBand from '../components/ApprovalBand.svelte';
+  import ApprovalDialog from '../components/ApprovalDialog.svelte';
   import type { BandFit } from '../components/band-fit';
   import EmptyState from '../components/EmptyState.svelte';
   import ExitedCard from '../components/ExitedCard.svelte';
@@ -36,12 +36,14 @@
 
   keepFocus();
 
-  /** What the band of the window `windowId` asks; see `ApprovalBand`. */
+  /** What the band of the window `windowId` asks; see `ApprovalDialog`. */
   interface AskedInBand {
     windowId: string;
     request: ApprovalRequest;
     awaitingCount: number;
+    remainingMs: number | null;
     openedAt: number;
+    isBehindModal: boolean;
     decisionFailure: UiText | DisplayLine | null;
     onDecide: (requestId: string, approved: boolean) => void;
     isShown: boolean;
@@ -152,10 +154,12 @@
           {#if band !== null && band.windowId === item.entry.windowId}
             <!-- Drawn anew for the next request, so that no press on the last one answers it. -->
             {#key band.request.request_id}
-              <ApprovalBand
+              <ApprovalDialog
                 request={band.request}
                 awaitingCount={band.awaitingCount}
+                remainingMs={band.remainingMs}
                 openedAt={band.openedAt}
+                isBehindModal={band.isBehindModal}
                 decisionFailure={band.decisionFailure}
                 onDecide={band.onDecide}
                 isShown={band.isShown}

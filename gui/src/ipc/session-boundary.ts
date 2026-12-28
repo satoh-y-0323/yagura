@@ -391,8 +391,8 @@ export interface ApprovalTarget {
 
 /**
  * One approval request awaiting a decision (mirrors the Rust
- * `ApprovalRequest`). It carries no expiry: the daemon owns the deadline and
- * withdraws the request when it passes.
+ * `ApprovalRequest`). The daemon owns the deadline and withdraws the request
+ * when it passes; `remaining_ms` only says how far off that is.
  */
 export interface ApprovalRequest {
   /** Identifies the request in a decision; unique within this daemon boot. */
@@ -423,6 +423,11 @@ export interface ApprovalRequest {
    * discipline `target` follows.
    */
   room?: RoomRef;
+  /**
+   * How long the request still waited when the daemon handed it over; absent
+   * from a daemon that does not say.
+   */
+  remaining_ms?: number;
 }
 
 /**
@@ -1450,15 +1455,17 @@ export function narrowApprovalRequest(
     rawRoom === null || rawRoom === undefined ? null : narrowRoomRef(rawRoom, `${context}.room`);
   // An approver must see everything that will run, so the body's hidden characters are written out.
   const text = readOptionalPrepared(record, 'text', context, formatApprovalBody);
-  const base: ApprovalRequest = {
+  const remaining_ms = optionalNonNegativeInteger(record, 'remaining_ms', context);
+  return {
     request_id,
     tool,
     displayTool: sanitizeForDisplay(tool),
     requester,
+    ...(target === null ? {} : { target }),
     text,
+    ...(room === null ? {} : { room }),
+    ...(remaining_ms === null ? {} : { remaining_ms }),
   };
-  const withTarget = target === null ? base : { ...base, target };
-  return room === null ? withTarget : { ...withTarget, room };
 }
 
 /**

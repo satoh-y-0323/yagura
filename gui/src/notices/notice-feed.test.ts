@@ -9,12 +9,6 @@ import { approvalFactsOf } from '../session/approval-target';
 import type { ApprovalFacts } from '../session/approval-types';
 import { appendEvent, failureEvent } from './event-log';
 import type { EventLog, NewEvent } from './event-log';
-import {
-  emptyNeedsYouToastState,
-  stepNeedsYouToasts,
-  type NeedsYouToastState,
-  type NeedsYouToastWindow,
-} from './needs-you-toasts';
 import { emptyNoticeMemory, emptyLaneState, dismissLaneNotice, noticeFeed } from './notice-feed';
 import type { LaneState, NoticeFeedInput, NoticeMemory } from './notice-feed';
 import type {
@@ -30,6 +24,12 @@ import {
   withPreference,
   type NotificationPreferences,
 } from './notification-preferences';
+import {
+  emptyWindowCallState,
+  stepWindowCalls,
+  type WindowCallSource,
+  type WindowCallState,
+} from './window-calls';
 
 // Every sentence the feed builds goes through the facade; binding the facade to
 // the dummy locale makes a sentence typed into the feed show up as a mismatch.
@@ -50,7 +50,7 @@ interface Shell {
   memory: NoticeMemory;
   lane: LaneState;
   capacity: Capacity;
-  needsYou: NeedsYouToastState;
+  calls: WindowCallState;
   prefs: NotificationPreferences;
   openModalCount: number;
   seenThrough: number;
@@ -75,9 +75,9 @@ function shell(): Shell {
     log: [],
     memory: emptyNoticeMemory(),
     lane: emptyLaneState(),
-    // Three cards fit with or without the counts, as on a lane 900px wide.
+    // Three cards fit with or without the count, as on a lane 900px wide.
     capacity: { all: 3, withMore: 3 },
-    needsYou: emptyNeedsYouToastState(),
+    calls: emptyWindowCallState(),
     prefs: readPreferences(null),
     openModalCount: 0,
     // Nothing has been seen yet.
@@ -93,7 +93,7 @@ function run(s: Shell): FeedOutput {
     log: s.log,
     memory: s.memory,
     seenThrough: s.seenThrough,
-    needsYou: s.needsYou,
+    calls: s.calls,
     prefs: s.prefs,
     openModalCount: s.openModalCount,
     lane: s.lane,
@@ -253,30 +253,17 @@ function exitPartsOf(windowId: string, exitCode: number): TitleParts {
   };
 }
 
-function win(windowId: string, status: WindowStatus, needsYou = true): NeedsYouToastWindow {
+function win(windowId: string, status: WindowStatus, needsYou = true): WindowCallSource {
   return { windowId, status, needsYou };
 }
 
 /** One observation of the windows: the ones named arrive, every one listed is as given. */
-function observe(
-  s: Shell,
-  windows: readonly NeedsYouToastWindow[],
-  arrived: readonly string[]
-): void {
-  s.needsYou = stepNeedsYouToasts(s.needsYou, { arrived, windows, seenWindowId: null });
+function observe(s: Shell, windows: readonly WindowCallSource[], arrived: readonly string[]): void {
+  s.calls = stepWindowCalls(s.calls, { arrived, windows, seenWindowId: null });
 }
 
 function titles(out: FeedOutput): string[] {
   return out.lane.visible.map((item) => item.title);
-}
-
-function callIds(out: FeedOutput): (string | null)[] {
-  return out.lane.visible.filter((item) => item.kind === 'needs-you').map((item) => item.windowId);
-}
-
-/** The lane left to right: a window call by its window, a notice by its title. */
-function shown(out: FeedOutput): string[] {
-  return out.lane.visible.map((item) => item.windowId ?? item.title);
 }
 
 function cardTitled(out: FeedOutput, title: string): LaneItem {
@@ -287,23 +274,10 @@ function cardTitled(out: FeedOutput, title: string): LaneItem {
   return item;
 }
 
-function noticeCard(item: LaneItem): Extract<LaneItem, { kind: 'notice' }> {
-  if (item.kind !== 'notice') {
-    throw new Error(`card ${item.id} is not a notice`);
-  }
-  return item;
-}
-
-function cardOfKind(
-  out: FeedOutput,
-  kind: LaneItem['kind'],
-  windowId: string | null = null
-): LaneItem {
-  const item = out.lane.visible.find(
-    (entry) => entry.kind === kind && (windowId === null || entry.windowId === windowId)
-  );
-  if (item === undefined) {
-    throw new Error(`no ${kind} card`);
+function onlyCard(out: FeedOutput): LaneItem {
+  const [item, ...others] = out.lane.visible;
+  if (item === undefined || others.length > 0) {
+    throw new Error(`${out.lane.visible.length} cards on the lane, not one`);
   }
   return item;
 }
@@ -348,7 +322,7 @@ describe('notice feed: which notices come onto the lane', () => {
     s.drafts = [setup('detection-warning', 'setup-a', null, 'setup-a-detail')];
     const first = run(s);
     expect(titles(first)).toEqual(['setup-a']);
-    expect(noticeCard(cardTitled(first, 'setup-a')).detail).toBe('setup-a-detail');
+    expect(cardTitled(first, 'setup-a').detail).toBe('setup-a-detail');
 
     dismiss(s, first, 'setup-a');
     expect(titles(run(s))).toEqual([]);
@@ -356,7 +330,7 @@ describe('notice feed: which notices come onto the lane', () => {
     s.drafts = [setup('detection-warning', 'setup-b')];
     const third = run(s);
     expect(titles(third)).toEqual(['setup-b']);
-    expect(noticeCard(cardTitled(third, 'setup-b')).detail).toBeNull();
+    expect(cardTitled(third, 'setup-b').detail).toBeNull();
   });
 
   it('puts on the lane and numbers two kinds that say the same sentence, one card each', () => {
@@ -409,31 +383,26 @@ describe('notice feed: which notices come onto the lane', () => {
 });
 
 describe('notice feed: how many cards the lane shows', () => {
-  it('shows every item while they fit, picks approvals, then input waits, then notices once they do not, keeps them in the order they came, and brings back what a narrower lane left out, showing nothing before it is measured', () => {
+  it('shows every card while they fit, counts the last to come once they do not, and brings back what a narrower lane left out, showing nothing before it is measured', () => {
     const s = shell();
-    s.drafts = ['s-1', 's-2'].map((title) => setup('detection-warning', title));
-    run(s);
-    observe(s, [win('w-b', 'waiting_input')], ['w-b']);
-    run(s);
-    observe(s, [win('w-b', 'waiting_input'), win('w-a', 'waiting_approval')], ['w-a']);
+    s.drafts = ['s-1', 's-2', 's-3', 's-4'].map((title) => setup('detection-warning', title));
     s.capacity = { all: 4, withMore: 3 };
     const fits = run(s);
-    expect(shown(fits)).toEqual(['s-1', 's-2', 'w-b', 'w-a']);
-    expect([fits.lane.moreCalls, fits.lane.moreNotices]).toEqual([0, 0]);
+    expect(titles(fits)).toEqual(['s-1', 's-2', 's-3', 's-4']);
+    expect(fits.lane.moreNotices).toBe(0);
 
-    const narrower: readonly [Capacity, string[], number, number][] = [
-      [{ all: 3, withMore: 3 }, ['s-1', 'w-b', 'w-a'], 0, 1],
-      [{ all: 3, withMore: 2 }, ['w-b', 'w-a'], 0, 2],
-      [{ all: 2, withMore: 1 }, ['w-a'], 1, 2],
-      [{ all: 1, withMore: 1 }, ['w-a'], 1, 2],
+    const narrower: readonly [Capacity, string[], number][] = [
+      [{ all: 3, withMore: 3 }, ['s-1', 's-2', 's-3'], 1],
+      [{ all: 3, withMore: 2 }, ['s-1', 's-2'], 2],
+      [{ all: 1, withMore: 1 }, ['s-1'], 3],
       // Wide again: what the narrower lanes left out is back, where it came in.
-      [{ all: 4, withMore: 3 }, ['s-1', 's-2', 'w-b', 'w-a'], 0, 0],
+      [{ all: 4, withMore: 3 }, ['s-1', 's-2', 's-3', 's-4'], 0],
     ];
-    for (const [capacity, cards, moreCalls, moreNotices] of narrower) {
+    for (const [capacity, cards, moreNotices] of narrower) {
       s.capacity = capacity;
       const out = run(s);
-      expect(shown(out)).toEqual(cards);
-      expect([out.lane.moreCalls, out.lane.moreNotices]).toEqual([moreCalls, moreNotices]);
+      expect(titles(out)).toEqual(cards);
+      expect(out.lane.moreNotices).toBe(moreNotices);
       // A change of width shows or hides cards, and reads nothing again.
       expect(out.announce).toEqual({ polite: null, assertive: null });
     }
@@ -445,21 +414,16 @@ describe('notice feed: how many cards the lane shows', () => {
       setup('detection-warning', title)
     );
     const first = run(unmeasured);
-    observe(unmeasured, [win('w-a', 'waiting_approval')], ['w-a']);
-    const second = run(unmeasured);
-    expect(shown(first)).toEqual([]);
-    expect(shown(second)).toEqual([]);
+    expect(titles(first)).toEqual([]);
     // Nothing is left out before the lane is measured, so no count shows.
-    expect([second.lane.moreCalls, second.lane.moreNotices]).toEqual([0, 0]);
-    expect(second.lane.moreCallsStatus).toBe('waiting_input');
+    expect(first.lane.moreNotices).toBe(0);
     for (const title of ['s-1', 's-2', 's-3', 's-4']) {
       expect(first.announce.polite).toContain(card(title));
     }
-    expect(second.announce.polite).toContain(card(windowNeedsApproval('alpha')));
 
     unmeasured.capacity = { all: 5, withMore: 4 };
     const measured = run(unmeasured);
-    expect(shown(measured)).toEqual(['s-1', 's-2', 's-3', 's-4', 'w-a']);
+    expect(titles(measured)).toEqual(['s-1', 's-2', 's-3', 's-4']);
     expect(measured.announce).toEqual({ polite: null, assertive: null });
   });
 
@@ -469,8 +433,8 @@ describe('notice feed: how many cards the lane shows', () => {
     [391, { all: 1, withMore: 1 }],
     [663, { all: 2, withMore: 2 }],
     [800, { all: 3, withMore: 2 }],
-    [879, { all: 3, withMore: 2 }],
-    [880, { all: 3, withMore: 3 }],
+    [815, { all: 3, withMore: 2 }],
+    [816, { all: 3, withMore: 3 }],
     [900, { all: 3, withMore: 3 }],
     [1063, { all: 4, withMore: 3 }],
   ] as const)('fits %ipx of work area to %o cards', async (width, capacity) => {
@@ -519,71 +483,17 @@ describe('notice feed: how many cards the lane shows', () => {
     expect(back.announce.polite).toBeNull();
   });
 
-  it('puts a window call after the cards already up, moves the last notice into the count even once it is seen, and brings it back once the call goes', () => {
+  it('puts no window that waits for the user on the lane, beside other cards or alone', () => {
     const s = shell();
-    s.drafts = ['s-1', 's-2', 's-3'].map((title) => setup('detection-warning', title));
-    const shownFirst = run(s);
+    s.capacity = { all: 1, withMore: 1 };
+    observe(s, [win('w-a', 'waiting_approval'), win('w-b', 'waiting_input')], ['w-a', 'w-b']);
+    const alone = run(s);
+    expect([alone.lane.visible, alone.lane.moreNotices]).toEqual([[], 0]);
 
-    observe(s, [win('w-a', 'waiting_approval')], ['w-a']);
-    const pushed = run(s);
-    expect(pushed.lane.visible.map((item) => item.kind)).toEqual(['notice', 'notice', 'needs-you']);
-    expect(callIds(pushed)).toEqual(['w-a']);
-    expect(titles(pushed).slice(0, 2)).toEqual(['s-1', 's-2']);
-    expect(pushed.lane.moreNotices).toBe(1);
-
-    observe(s, [win('w-a', 'waiting_approval'), win('w-b', 'waiting_approval')], ['w-b']);
-    const twice = run(s);
-    expect(shown(twice)).toEqual(['s-1', 'w-a', 'w-b']);
-    expect(twice.lane.moreNotices).toBe(2);
-
-    // Seeing them in the list leaves them on the lane, still counted.
-    s.seenThrough = seqOf(shownFirst, 's-3');
-    expect(run(s).lane.moreNotices).toBe(2);
-
-    observe(s, [win('w-a', 'running', false), win('w-b', 'running', false)], []);
-    const gone = run(s);
-    expect(titles(gone)).toEqual(['s-1', 's-2', 's-3']);
-    expect(gone.announce.polite).toBeNull();
-  });
-
-  it('lets an approval push the last input wait out but never a call of its own kind, and shows the calls in the order they came', () => {
-    const s = shell();
-    const windows = (statusOfB: WindowStatus, needsB: boolean) => [
-      win('w-a', 'waiting_approval'),
-      win('w-b', statusOfB, needsB),
-      win('w-c', 'waiting_input'),
-      win('w-d', 'waiting_input'),
-      win('w-e', 'waiting_approval'),
-      win('w-f', 'waiting_approval'),
-      win('w-g', 'waiting_approval'),
-    ];
-    observe(s, windows('waiting_input', true).slice(0, 3), ['w-a', 'w-b', 'w-c']);
-    run(s);
-    observe(s, windows('waiting_input', true).slice(0, 4), ['w-d']);
-    const inputs = run(s);
-    expect(callIds(inputs)).toEqual(['w-a', 'w-b', 'w-c']);
-    expect(inputs.lane.moreCalls).toBe(1);
-    expect(inputs.lane.moreCallsStatus).toBe('waiting_input');
-
-    observe(s, windows('waiting_input', true).slice(0, 5), ['w-e']);
-    const full = run(s);
-    expect(callIds(full)).toEqual(['w-a', 'w-b', 'w-e']);
-    expect(full.lane.moreCalls).toBe(2);
-    expect(full.lane.moreNotices).toBe(0);
-    expect(full.lane.moreCallsStatus).toBe('waiting_input');
-
-    observe(s, windows('running', false).slice(0, 5), []);
-    const freed = run(s);
-    expect(callIds(freed)).toEqual(['w-a', 'w-c', 'w-e']);
-    expect(freed.lane.moreCalls).toBe(1);
-
-    observe(s, windows('running', false).slice(0, 6), ['w-f']);
-    expect(callIds(run(s))).toEqual(['w-a', 'w-e', 'w-f']);
-    observe(s, windows('running', false), ['w-g']);
-    const approvals = run(s);
-    expect(callIds(approvals)).toEqual(['w-a', 'w-e', 'w-f']);
-    expect(approvals.lane.moreCalls).toBe(3);
-    expect(approvals.lane.moreCallsStatus).toBe('waiting_approval');
+    s.drafts = [setup('detection-warning', 's-1')];
+    const beside = run(s);
+    expect(titles(beside)).toEqual(['s-1']);
+    expect(beside.lane.moreNotices).toBe(0);
   });
 });
 
@@ -601,12 +511,12 @@ describe('notice feed: one card per kind of event', () => {
     if (alone === undefined) {
       throw new Error('no run after the first exit');
     }
-    expect(cardOfKind(alone, 'notice').folded).toBe(0);
+    expect(onlyCard(alone).folded).toBe(0);
     expect(titles(out)).toEqual([more('exit-w-d', 3)]);
     expect(out.center.filter((notice) => notice.key === 'window-exit')).toHaveLength(4);
 
     // The card draws the latest event alone and takes its number from it.
-    const folded = noticeCard(cardOfKind(out, 'notice'));
+    const folded = onlyCard(out);
     expect(folded.folded).toBe(3);
     expect(folded.sentence).toBe('exit-w-d');
     expect(folded.parts).toEqual(exitPartsOf('w-d', 1));
@@ -692,26 +602,23 @@ describe('notice feed: one card per kind of event', () => {
     expect(run(s).announce).toEqual({ polite: null, assertive: null });
   });
 
-  it('folds a later event into its kind’s card while a window call keeps that card off the lane, and brings the card back once there is room', () => {
+  it('folds a later event into its kind’s card while that card is only counted, and brings the card back once there is room', () => {
     const s = shell();
+    s.capacity = { all: 2, withMore: 2 };
     s.drafts = [setup('detection-warning', 's-2'), setup('keymap-notice', 's-3')];
     run(s);
     record(s, exitOf('w-a', 1));
-    expect(titles(run(s))).toEqual(['s-2', 's-3', 'exit-w-a']);
-
-    observe(s, [win('w-c', 'waiting_approval')], ['w-c']);
     const pushed = run(s);
-    const call = cardOfKind(pushed, 'needs-you', 'w-c').title;
-    expect(titles(pushed)).toEqual(['s-2', 's-3', call]);
+    expect(titles(pushed)).toEqual(['s-2', 's-3']);
     expect(pushed.lane.moreNotices).toBe(1);
 
     record(s, exitOf('w-b', 1));
     const folded = run(s);
-    expect(titles(folded)).toEqual(['s-2', 's-3', call]);
+    expect(titles(folded)).toEqual(['s-2', 's-3']);
     expect(folded.lane.moreNotices).toBe(1);
 
     dismiss(s, folded, 's-2');
-    expect(titles(run(s))).toEqual(['s-3', more('exit-w-b', 1), call]);
+    expect(titles(run(s))).toEqual(['s-3', more('exit-w-b', 1)]);
   });
 });
 
@@ -763,49 +670,40 @@ describe('notice feed: the settings rows', () => {
     expect(out.announce.polite).toContain(expired[0]?.title);
   });
 
-  it('keeps the window calls of a switched-off row off the lane and unread', () => {
+  it('leaves the window calls of a switched-off row unread', () => {
     const s = shell();
     s.prefs = withPreference(readPreferences(null), 'inApp', 'needs-approval', false);
     observe(s, [win('w-a', 'waiting_approval'), win('w-b', 'waiting_input')], ['w-a', 'w-b']);
     const out = run(s);
-    expect(callIds(out)).toEqual(['w-b']);
-    expect(out.lane.moreCalls).toBe(0);
     expect(out.announce.polite).toContain(windowNeedsInput('bravo'));
     expect(out.announce.polite).not.toContain(windowNeedsApproval('alpha'));
 
-    // Switched back on, the call joins the end of the lane and is read once.
+    // Switched back on, the call is read once.
     s.prefs = readPreferences(null);
     const on = run(s);
-    expect(callIds(on)).toEqual(['w-b', 'w-a']);
     expect(on.announce.polite).toContain(windowNeedsApproval('alpha'));
     expect(on.announce.polite).not.toContain(windowNeedsInput('bravo'));
 
     // A call read before its row went off is not read again when the row comes back.
     s.prefs = withPreference(readPreferences(null), 'inApp', 'needs-input', false);
-    expect(callIds(run(s))).toEqual(['w-a']);
+    expect(run(s).announce.polite).toBeNull();
     s.prefs = readPreferences(null);
-    const again = run(s);
-    expect(callIds(again)).toEqual(['w-a', 'w-b']);
-    expect(again.announce.polite).toBeNull();
+    expect(run(s).announce.polite).toBeNull();
 
-    // A window waiting for input with that row off comes up, and is read, once it needs approval.
+    // A window waiting for input with that row off is read once it needs approval.
     s.prefs = withPreference(readPreferences(null), 'inApp', 'needs-input', false);
     observe(
       s,
       [win('w-a', 'waiting_approval'), win('w-b', 'waiting_input'), win('w-c', 'waiting_input')],
       ['w-c']
     );
-    const hidden = run(s);
-    expect(callIds(hidden)).toEqual(['w-a']);
-    expect(hidden.announce.polite).toBeNull();
+    expect(run(s).announce.polite).toBeNull();
     observe(
       s,
       [win('w-a', 'waiting_approval'), win('w-b', 'waiting_input'), win('w-c', 'waiting_approval')],
       ['w-c']
     );
-    const approval = run(s);
-    expect(callIds(approval)).toEqual(['w-a', 'w-c']);
-    expect(approval.announce.polite).toContain(windowNeedsApproval('charlie'));
+    expect(run(s).announce.polite).toContain(windowNeedsApproval('charlie'));
   });
 });
 
@@ -950,48 +848,45 @@ describe('notice feed: what is read out', () => {
 
   it('reads a window call with its actions, and not again when the same call comes back', () => {
     const s = shell();
+    // While a modal is open the call waits for it to close.
+    s.openModalCount = 1;
     observe(s, [win('w-a', 'waiting_approval')], ['w-a']);
-    const first = run(s);
-    expect(cardOfKind(first, 'needs-you', 'w-a').title).toBe(windowNeedsApproval('alpha'));
-    // The card cuts only the window's display name short, and folds nothing in.
-    const call = cardOfKind(first, 'needs-you', 'w-a');
-    expect(call.parts?.name).toBe('alpha');
-    expect(call.sentence).toBe(call.title);
-    expect(call.folded).toBe(0);
-    expect(first.announce.polite).toContain(windowNeedsApproval('alpha'));
-    expect(first.announce.polite).toContain(dummyMessages.banners.actionsAvailable);
-    const before = cardOfKind(first, 'needs-you', 'w-a').restart;
+    expect(run(s).announce.polite).toBeNull();
+    s.openModalCount = 0;
+    expect(run(s).announce.polite).toContain(card(windowNeedsApproval('alpha')));
 
     observe(s, [win('w-a', 'waiting_approval')], ['w-a']);
-    const again = run(s);
-    expect(again.announce.polite).toBeNull();
-    expect(cardOfKind(again, 'needs-you', 'w-a').restart).not.toBe(before);
+    expect(run(s).announce.polite).toBeNull();
 
-    // More calls in one update than fit: the cards up are read, the rest only as how many.
-    const narrow = shell();
-    narrow.capacity = { all: 1, withMore: 1 };
+    observe(s, [win('w-a', 'waiting_input')], ['w-a']);
+    expect(run(s).announce.polite).toContain(card(windowNeedsInput('alpha')));
+  });
+
+  it('reads the first three of many calls by name, approvals first, and counts the rest, however narrow the lane is', () => {
+    const s = shell();
+    s.capacity = { all: 1, withMore: 1 };
+    const windows = [
+      win('w-a', 'waiting_input'),
+      win('w-b', 'waiting_input'),
+      win('w-c', 'waiting_input'),
+      win('w-d', 'waiting_input'),
+      win('w-e', 'waiting_approval'),
+    ];
     observe(
-      narrow,
-      [win('w-a', 'waiting_approval'), win('w-b', 'waiting_approval')],
-      ['w-a', 'w-b']
+      s,
+      windows,
+      windows.map((entry) => entry.windowId)
     );
-    const crowded = run(narrow);
-    expect(callIds(crowded)).toEqual(['w-a']);
-    expect(crowded.lane.moreCalls).toBe(1);
-    expect(crowded.announce.polite).toContain(card(windowNeedsApproval('alpha')));
-    expect(crowded.announce.polite).toContain(waitingForYouMoreAnnouncement(1));
-    expect(crowded.announce.polite).not.toContain(windowNeedsApproval('bravo'));
-
-    // A call off the lane whose sentence changes is read in that update, as how many.
-    observe(narrow, [win('w-a', 'waiting_approval'), win('w-b', 'waiting_input')], ['w-b']);
-    const changed = run(narrow);
-    expect(callIds(changed)).toEqual(['w-a']);
-    expect(changed.announce.polite).toContain(waitingForYouMoreAnnouncement(1));
-    expect(changed.announce.polite).not.toContain(windowNeedsInput('bravo'));
-
-    observe(narrow, [win('w-a', 'running', false), win('w-b', 'waiting_input')], []);
-    const later = run(narrow);
-    expect(callIds(later)).toEqual(['w-b']);
-    expect(later.announce.polite).toBeNull();
+    const { polite } = run(s).announce;
+    for (const read of [
+      windowNeedsApproval('echo'),
+      windowNeedsInput('alpha'),
+      windowNeedsInput('bravo'),
+    ]) {
+      expect(polite).toContain(card(read));
+    }
+    expect(polite).toContain(waitingForYouMoreAnnouncement(2));
+    expect(polite).not.toContain(windowNeedsInput('charlie'));
+    expect(run(s).announce.polite).toBeNull();
   });
 });

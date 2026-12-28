@@ -1,8 +1,10 @@
 // asker.mjs <bridge> <window> <answers>: opens a window called <window> through the MCP bridge
 // <bridge>, as an agent does. Then it uses the tool each line it is sent names -- `close_window` on
 // that window, `broadcast_chat` on its room -- and adds each answer as a line to the file <answers>.
+// A line added to the file <answers>-orders is taken like one it is sent, so that it can ask while
+// the user is in another window.
 import { spawn } from "node:child_process";
-import { appendFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 
 const [bridge, window, answers] = process.argv.slice(2);
@@ -39,7 +41,20 @@ const argumentsOf = {
   broadcast_chat: { body: post.join("\n") },
   close_window: { window_id },
 };
-for await (const tool of createInterface({ input: process.stdin })) {
-  const reply = await use(tool, argumentsOf[tool]);
-  appendFileSync(answers, `${JSON.stringify(reply)}\n`);
+let asked = Promise.resolve();
+/** Uses `tool` once what was asked before is answered. */
+function ask(tool) {
+  asked = asked.then(async () => {
+    const reply = await use(tool, argumentsOf[tool]);
+    appendFileSync(answers, `${JSON.stringify(reply)}\n`);
+  });
 }
+createInterface({ input: process.stdin }).on("line", ask);
+const orders = `${answers}-orders`;
+let taken = 0;
+setInterval(() => {
+  if (!existsSync(orders)) return;
+  const written = readFileSync(orders, "utf8").split("\n").slice(0, -1);
+  for (const tool of written.slice(taken)) ask(tool);
+  taken = written.length;
+}, 50);

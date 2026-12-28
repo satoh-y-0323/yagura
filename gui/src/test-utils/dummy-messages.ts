@@ -56,6 +56,7 @@ export const dummyMessages = {
     approvalRequesterClosed: 'DUMMY_approvalRequesterClosed',
     approvalFrom: 'DUMMY_approvalFrom',
     approvalTo: 'DUMMY_approvalTo',
+    approvalTimeLeft: (seconds: number) => `DUMMY_approvalTimeLeft(${seconds})`,
     approvalToolLabel: 'DUMMY_approvalToolLabel',
     // Shown in place of a target window's name when a request carries none
     // (a chat-room-wide approval has no single target window).
@@ -222,10 +223,8 @@ export const dummyMessages = {
     restoreNotRestoredMore: (count: number) => `DUMMY_restoreNotRestoredMore(${count})`,
     actionsAvailable: 'DUMMY_actionsAvailable',
     noticeAndMore: (sentence, count) => `DUMMY_noticeAndMore(${sentence},${count})`,
-    windowNeedsApprovalWords: { before: 'DUMMY_windowNeedsApproval(', after: ')', state: '' },
-    windowNeedsInputWords: { before: 'DUMMY_windowNeedsInput(', after: ')', state: '' },
-    goToCallingWindowWords: { before: 'DUMMY_goToCallingWindow(', after: ')' },
-    waitingForYouMore: (count: number) => `DUMMY_waitingForYouMore(${count})`,
+    windowNeedsApproval: (name) => `DUMMY_windowNeedsApproval(${name})`,
+    windowNeedsInput: (name) => `DUMMY_windowNeedsInput(${name})`,
     notificationsMore: (count: number) => `DUMMY_notificationsMore(${count})`,
     waitingForYouMoreAnnouncement: (count: number) =>
       `DUMMY_waitingForYouMoreAnnouncement(${count})`,

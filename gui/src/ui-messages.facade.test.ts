@@ -73,19 +73,9 @@ const CASES: ReadonlyArray<[string, () => unknown, () => unknown]> = [
     () => render.describeWindowCall(messages, REVIEWER, 'waiting_approval'),
   ],
   [
-    'describeWindowCallParts',
-    () => facade.describeWindowCallParts(REVIEWER, 'waiting_input'),
-    () => render.describeWindowCallParts(messages, REVIEWER, 'waiting_input'),
-  ],
-  [
     'describeExitedWindowParts',
     () => facade.describeExitedWindowParts(REVIEWER, 1),
     () => render.describeExitedWindowParts(messages, REVIEWER, 1),
-  ],
-  [
-    'describeGoToCallingWindowParts',
-    () => facade.describeGoToCallingWindowParts(REVIEWER),
-    () => render.describeGoToCallingWindowParts(messages, REVIEWER),
   ],
   [
     'describeApprovalRoomParts',

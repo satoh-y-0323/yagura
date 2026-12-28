@@ -15,7 +15,6 @@ import {
   describeEventTime as renderDescribeEventTime,
   describeExitedWindow as renderDescribeExitedWindow,
   describeExitedWindowParts as renderDescribeExitedWindowParts,
-  describeGoToCallingWindowParts as renderDescribeGoToCallingWindowParts,
   describeGoToWindow as renderDescribeGoToWindow,
   describeHaltReason as renderDescribeHaltReason,
   describeJoinedParts as renderDescribeJoinedParts,
@@ -45,7 +44,6 @@ import {
   describeWait as renderDescribeWait,
   describeWaited as renderDescribeWaited,
   describeWindowCall as renderDescribeWindowCall,
-  describeWindowCallParts as renderDescribeWindowCallParts,
   describeWindowLocation as renderDescribeWindowLocation,
   describeWindowRow as renderDescribeWindowRow,
   foldedFailureReason,
@@ -158,14 +156,6 @@ export function describeGoToWindow(name: DisplayLine): UiText {
 }
 
 /**
- * A lane card's go-to sentence for a calling window, split around its name.
- * @param name the window's display name
- */
-export function describeGoToCallingWindowParts(name: DisplayLine): TitleParts {
-  return renderDescribeGoToCallingWindowParts(messages, name);
-}
-
-/**
  * The chat room an approval request names, split around the room's name.
  * @param name the room's name, prepared for display
  */
@@ -174,7 +164,7 @@ export function describeApprovalRoomParts(name: DisplayLine): TitleParts {
 }
 
 /**
- * Describes a window that calls the user, as its lane card says it.
+ * Describes a window that started waiting for the user, as it is read out.
  * @param name the window's display name
  * @param status which call it is
  */
@@ -183,18 +173,6 @@ export function describeWindowCall(
   status: Extract<WindowStatus, 'waiting_approval' | 'waiting_input'>
 ): UiText {
   return renderDescribeWindowCall(messages, name, status);
-}
-
-/**
- * A calling window's sentence split around its name.
- * @param name the window's display name
- * @param status which call it is
- */
-export function describeWindowCallParts(
-  name: DisplayLine,
-  status: Extract<WindowStatus, 'waiting_approval' | 'waiting_input'>
-): TitleParts {
-  return renderDescribeWindowCallParts(messages, name, status);
 }
 
 /**

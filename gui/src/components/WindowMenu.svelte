@@ -296,7 +296,7 @@
   >
     <span class="popup-menu__label">{menus.windowId}</span>
     <span id={`${factId}-id`} class="popup-menu__badge window-menu__value" aria-hidden="true">
-      <WindowMark mark={entry.mark} windowId={entry.displayWindowId} size="header" />
+      <WindowMark mark={entry.mark} windowId={entry.displayWindowId} />
     </span>
   </button>
   {#each facts as fact (fact.key)}

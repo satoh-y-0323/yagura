@@ -7,10 +7,7 @@
 // Keyed by the element so an entry goes away with the dialog.
 const places = new WeakMap<Element, object>();
 
-/**
- * Starts a new place for `dialog`; called whenever the dialog starts showing
- * something (it opens, or its subject changes to a new one while open).
- */
+/** Starts a new place for `dialog`; called whenever the dialog opens. */
 export function renewModalPlace(dialog: Element): void {
   places.set(dialog, {});
 }

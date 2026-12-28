@@ -1273,6 +1273,17 @@ describe('narrowApprovalRequest', () => {
     expect(() => narrowApprovalRequest(null, 'test')).toThrow(BoundaryError);
   });
 
+  it('says how long the request still waits only when the daemon did, and refuses what is no length of time', () => {
+    const left = (remaining_ms: unknown) =>
+      narrowApprovalRequest(approvalRequestWire({ remaining_ms }), 'test').remaining_ms;
+    expect(left(42_000)).toBe(42_000);
+    expect(left(0)).toBe(0);
+    expect(left(undefined)).toBeUndefined();
+    for (const wrong of [-1, 1.5, '60']) {
+      expect(() => left(wrong)).toThrow(BoundaryError);
+    }
+  });
+
   it('rejects missing request_id', () => {
     const wire = approvalRequestWire();
     delete wire['request_id'];

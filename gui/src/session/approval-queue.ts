@@ -3,17 +3,16 @@
  * oldest first, together with the record of which of them have already been
  * put in front of the user.
  *
- * Pure state -> state: no IPC, no store, and no clock of its own --
- * `isWithinGuard` takes `now` from its caller, so the guard is decided by
- * whoever owns the clock rather than by this module.
+ * Pure state -> state: no IPC, no store, and no clock of its own -- what
+ * depends on the time takes `now` from its caller.
  */
 import type { UiText } from '../display/ui-text';
 import type { DisplayLine } from '../display/untrusted-text';
 import type { ApprovalRequest, DecideApprovalOutcome } from '../ipc/session-boundary';
 
 /**
- * How long after the dialog opens a click on either decision does nothing, so
- * a dialog that appears under the pointer cannot be answered reflexively.
+ * How long after a request comes into view a click on either decision does
+ * nothing, so one that appears under the pointer cannot be answered reflexively.
  */
 const CLICK_GUARD_MS = 500;
 
@@ -26,8 +25,7 @@ export interface ApprovalQueueState {
   /**
    * Ids of the requests whose decision is currently in flight (sent to the
    * daemon, no reply yet). Still counted by {@link size}, but skipped by
-   * {@link head}: the dialog must not re-offer a decision that is already on
-   * its way.
+   * {@link head}: a decision that is already on its way is not offered again.
    */
   readonly inFlightIds: ReadonlySet<string>;
   /**
@@ -36,11 +34,30 @@ export interface ApprovalQueueState {
    * is the displayed request.
    */
   readonly decisionFailures: ReadonlyMap<string, UiText | DisplayLine>;
+  /** When the daemon denies each request by itself, on the caller's clock; none for one it did not say of. */
+  readonly deadlines: ReadonlyMap<string, number>;
 }
 
 /** A queue holding nothing. */
 export function emptyQueue(): ApprovalQueueState {
-  return { items: [], shownIds: new Set(), inFlightIds: new Set(), decisionFailures: new Map() };
+  return {
+    items: [],
+    shownIds: new Set(),
+    inFlightIds: new Set(),
+    decisionFailures: new Map(),
+    deadlines: new Map(),
+  };
+}
+
+/** `deadlines` with that of `request`, which was handed over at `nowMs`. */
+function withDeadline(
+  deadlines: ReadonlyMap<string, number>,
+  { request_id, remaining_ms }: ApprovalRequest,
+  nowMs: number
+): ReadonlyMap<string, number> {
+  return remaining_ms === undefined
+    ? deadlines
+    : new Map([...deadlines, [request_id, nowMs + remaining_ms]]);
 }
 
 /**
@@ -50,12 +67,21 @@ export function emptyQueue(): ApprovalQueueState {
  * can arrive twice and must keep its place in line.
  * @param state the current queue
  * @param request the request the daemon submitted
+ * @param nowMs when it was handed over, on a clock that never goes back
  */
-export function enqueue(state: ApprovalQueueState, request: ApprovalRequest): ApprovalQueueState {
+export function enqueue(
+  state: ApprovalQueueState,
+  request: ApprovalRequest,
+  nowMs: number
+): ApprovalQueueState {
   if (holds(state, request.request_id)) {
     return state;
   }
-  return { ...state, items: [...state.items, request] };
+  return {
+    ...state,
+    items: [...state.items, request],
+    deadlines: withDeadline(state.deadlines, request, nowMs),
+  };
 }
 
 /**
@@ -114,15 +140,26 @@ export function resolve(state: ApprovalQueueState, requestId: string): ApprovalQ
  * retried.
  * @param state the current queue
  * @param requests the pending list the daemon reported
+ * @param nowMs when it was handed over, on the clock of {@link enqueue}
  */
 export function reset(
   state: ApprovalQueueState,
-  requests: readonly ApprovalRequest[]
+  requests: readonly ApprovalRequest[],
+  nowMs: number
 ): ApprovalQueueState {
   const shownIds = new Set(
     requests.map((entry) => entry.request_id).filter((id) => state.shownIds.has(id))
   );
-  return { items: [...requests], shownIds, inFlightIds: new Set(), decisionFailures: new Map() };
+  return {
+    items: [...requests],
+    shownIds,
+    inFlightIds: new Set(),
+    decisionFailures: new Map(),
+    deadlines: requests.reduce<ReadonlyMap<string, number>>(
+      (deadlines, request) => withDeadline(deadlines, request, nowMs),
+      new Map()
+    ),
+  };
 }
 
 /**
@@ -138,12 +175,31 @@ export function reset(
  * removed by the withdrawal event that reports it.
  * @param state the current queue
  * @param requests the pending list this side pulled
+ * @param nowMs when it was handed over, on the clock of {@link enqueue}
  */
 export function merge(
   state: ApprovalQueueState,
-  requests: readonly ApprovalRequest[]
+  requests: readonly ApprovalRequest[],
+  nowMs: number
 ): ApprovalQueueState {
-  return requests.reduce((queue, request) => enqueue(queue, request), state);
+  return requests.reduce((queue, request) => enqueue(queue, request, nowMs), state);
+}
+
+/**
+ * How long until the daemon denies a request by itself, never below zero: the
+ * withdrawal that ends it may take a moment to arrive.
+ * @param state the current queue
+ * @param requestId the request's id
+ * @param nowMs the time now, on the clock of {@link enqueue}
+ * @returns `null` when the daemon did not say
+ */
+export function remainingMs(
+  state: ApprovalQueueState,
+  requestId: string,
+  nowMs: number
+): number | null {
+  const deadline = state.deadlines.get(requestId);
+  return deadline === undefined ? null : Math.max(0, deadline - nowMs);
 }
 
 /**
@@ -180,13 +236,13 @@ export function head(state: ApprovalQueueState): ApprovalRequest | null {
 export interface AskedIn {
   /** The requests of the window that is asked about in its own band. */
   band: ApprovalQueueState;
-  /** Every other request, which the dialog asks about. */
-  dialog: ApprovalQueueState;
+  /** Every other request, which the card over the work area asks about. */
+  card: ApprovalQueueState;
 }
 
 /**
  * Says where each request is asked: in the band of the window it came from
- * while that band is in view, else in the dialog, so that none waits unseen.
+ * while that band is in view, else in the card, so that none waits unseen.
  * @param state the current queue
  * @param bandWindowId the window whose band is in view, `null` when there is none
  */
@@ -195,7 +251,7 @@ export function askedIn(state: ApprovalQueueState, bandWindowId: string | null):
     bandWindowId !== null && requester.kind === 'window' && requester.window_id === bandWindowId;
   return {
     band: { ...state, items: state.items.filter(isInBand) },
-    dialog: { ...state, items: state.items.filter((request) => !isInBand(request)) },
+    card: { ...state, items: state.items.filter((request) => !isInBand(request)) },
   };
 }
 
@@ -304,8 +360,8 @@ export function decisionFailure(
 
 /**
  * Whether a click at `now` falls inside the guard window that follows the
- * dialog opening at `openedAt`.
- * @param openedAt when the dialog opened
+ * request coming into view at `openedAt`.
+ * @param openedAt when the request came into view
  * @param now when the click happened
  */
 export function isWithinGuard(openedAt: number, now: number): boolean {
@@ -314,7 +370,7 @@ export function isWithinGuard(openedAt: number, now: number): boolean {
 
 /**
  * Drops the entry with `requestId`, keeping the order of the rest, and drops
- * it from `inFlightIds` and `decisionFailures` too: a decided or withdrawn id must not stay hidden
+ * what is kept of it too: a decided or withdrawn id must not stay hidden
  * from `head()` forever if it is ever re-enqueued (e.g. after a reconnect
  * that never went through `reset`).
  */
@@ -323,10 +379,13 @@ function removeRequest(state: ApprovalQueueState, requestId: string): ApprovalQu
   inFlightIds.delete(requestId);
   const decisionFailures = new Map(state.decisionFailures);
   decisionFailures.delete(requestId);
+  const deadlines = new Map(state.deadlines);
+  deadlines.delete(requestId);
   return {
     items: state.items.filter((entry) => entry.request_id !== requestId),
     shownIds: state.shownIds,
     inFlightIds,
     decisionFailures,
+    deadlines,
   };
 }

@@ -36,6 +36,8 @@ export interface AvailabilityContext<T> {
   hasNeighbor: { next: boolean; previous: boolean };
   /** Whether a window needing the user is there to jump to. */
   hasAttentionTarget: boolean;
+  /** Whether a request for permission is drawn, which the keyboard can go to over a page too. */
+  isAsked: boolean;
   /** How many windows are open, whatever the Needs you filter shows; `null` until a window list was read. */
   windowCount: number | null;
 }
@@ -153,7 +155,9 @@ export function actionAvailability<T>(
     case 'focus-previous-window':
       return context.hasNeighbor.previous ? ALLOWED : refused('nowhere-to-go');
     case 'toggle-header-focus':
-      return context.current === null ? refused('no-window-on-screen') : ALLOWED;
+      return context.current === null && !context.isAsked
+        ? refused('no-window-on-screen')
+        : ALLOWED;
     case 'focus-next-attention':
       return context.hasAttentionTarget ? ALLOWED : refused('nothing-needs-you');
     default:

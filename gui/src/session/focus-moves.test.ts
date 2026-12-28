@@ -801,6 +801,36 @@ describe('resolveFocusRequest: after-panel, where focus goes when a panel closes
   });
 });
 
+describe('resolveFocusRequest: after-approval, once what held the focus is no longer asked', () => {
+  const field = { id: 'chat-input' };
+  const origin: ModalOrigin<'chat', typeof field> = {
+    element: field,
+    panel: 'chat',
+    currentWindowId: CURRENT.windowId,
+  };
+  const decide = (focus: FocusFacts, isUsable: boolean) =>
+    resolveFocusRequest<'chat', typeof field>(
+      { kind: 'after-approval', origin },
+      focusNow<'chat', typeof field>({
+        focus,
+        current: CURRENT,
+        isUsable: () => isUsable,
+        hasTerminal: () => true,
+      })
+    );
+
+  it('goes back to where it came from, else as after a modal dialog', () => {
+    expect(decide({ ...KEPT, onBody: true }, true)).toEqual({ kind: 'element', element: field });
+    expect(decide({ ...KEPT, onBody: true }, false)).toEqual(toTerminalOf(CURRENT));
+  });
+
+  it('leaves the focus where the user has sent it meanwhile, a window control included', () => {
+    for (const focus of [KEPT, { ...KEPT, onWindowControl: true }]) {
+      expect(decide(focus, true)).toEqual({ kind: 'move', move: { kind: 'none' } });
+    }
+  });
+});
+
 describe('resolveFocusRequest: after-modal, where focus goes when a modal dialog closes', () => {
   type Panel = 'chat' | 'plans';
   interface Element {

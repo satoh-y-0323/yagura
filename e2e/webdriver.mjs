@@ -273,7 +273,11 @@ export class Session {
            return 0.2126 * r + 0.7152 * g + 0.0722 * b;
          };
          // Letters cover less than half of the box around them, so its commonest colour is the ground.
-         const groundOf = ({ x, y, width, height }) => {
+         const groundOf = ({ left, top, right, bottom }) => {
+           // Beyond its edge the picture has no colour, which would be read as black.
+           const [x, y] = [left, top].map((value) => Math.max(0, value));
+           const width = Math.min(right, innerWidth) - x;
+           const height = Math.min(bottom, innerHeight) - y;
            const box = [x, y, width, height].map((value) => Math.round(value * scale));
            const { data } = context.getImageData(...box);
            const counts = new Map();

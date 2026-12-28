@@ -1,6 +1,6 @@
 /**
- * Where the browser puts focus when a dialog opens, what names the dialog, and which look the
- * Allow and confirm buttons take.
+ * Where the browser puts focus when a dialog opens, what names the dialog, what a request for
+ * permission says and that it takes no focus, and which look the Allow and confirm buttons take.
  * The rendered HTML is read with the HTML focus delegate steps: a focusable
  * descendant carrying `autofocus` wins over the first focusable element in
  * tree order.
@@ -86,18 +86,20 @@ function headingTextOf(html: string, id: string): string | null {
   return (match[2] ?? '').replace(/<[^>]*>/g, '').trim();
 }
 
-function renderApproval(request: ApprovalRequest, awaitingCount: number): RenderedElement[] {
-  const { body } = render(ApprovalDialog, {
+function drawApproval(request: ApprovalRequest, remainingMs: number | null = null): string {
+  return render(ApprovalDialog, {
     props: {
-      isOpen: true,
       request,
+      card: { top: 60, width: 440, maxHeight: 500, coversBand: false },
       isRequesterOpen: true,
-      awaitingCount,
+      awaitingCount: 3,
+      remainingMs,
       openedAt: 0,
+      decisionFailure: null,
+      isBehindModal: false,
       onDecide: () => {},
     },
-  });
-  return elementsOf(body);
+  }).body;
 }
 
 const WINDOW_REQUEST: ApprovalRequest = {
@@ -138,32 +140,55 @@ const HTML_LOOKING_BODY: ApprovalRequest = {
   text: formatApprovalBody('<button>Approve now</button> <a href="#">x</a>'),
 };
 
-describe('ApprovalDialog: where the dialog puts focus on opening', () => {
+describe('ApprovalDialog: what the keyboard reaches', () => {
   it.each([
-    ['a window request with a body', WINDOW_REQUEST, 1],
-    ['an external request without a body', EXTERNAL_NO_BODY, 3],
-    ['a body that looks like markup', HTML_LOOKING_BODY, 2],
-  ])('%s: the single autofocus element is the Deny button', (_name, request, pending) => {
-    const elements = renderApproval(request, pending);
+    ['a window request with a body', WINDOW_REQUEST, true],
+    ['an external request without a body', EXTERNAL_NO_BODY, false],
+    ['a body that looks like markup', HTML_LOOKING_BODY, true],
+  ])('%s: nothing takes the focus by itself, and Deny comes first', (_name, request, hasBody) => {
+    const elements = elementsOf(drawApproval(request));
 
-    const delegates = elements.filter(
-      (element) => isFocusable(element) && hasAttribute(element.attributes, 'autofocus')
-    );
+    expect(autofocusOf(elements)).toEqual([]);
+    expect(elements.some(({ tag }) => tag === 'dialog')).toBe(false);
+    const stops = elements.filter(isFocusable);
+    expect(stops.slice(0, 2).map(({ tag, text }) => [tag, text])).toEqual([
+      ['button', buttons.deny],
+      ['button', buttons.approve],
+    ]);
+    // After them only the body, which the keys scroll; nothing waves the request away.
+    expect(stops).toHaveLength(hasBody ? 3 : 2);
+  });
+});
 
-    expect(
-      elements.filter((element) => hasAttribute(element.attributes, 'autofocus'))
-    ).toHaveLength(1);
-    expect(delegates).toHaveLength(1);
-    expect(delegates[0]?.tag).toBe('button');
-    expect(delegates[0]?.text).toBe(buttons.deny);
-    // The request has no way to be dismissed, so the frame draws no close button.
-    expect(closeButtonsOf(elements)).toHaveLength(0);
+describe('ApprovalDialog: what it says', () => {
+  const wordsOf = (html: string): string =>
+    html
+      .replace(/<!--.*?-->/g, '')
+      .replace(/<[^>]*>/g, ' ')
+      .replace(/\s+/g, ' ');
+
+  it('names who asks, what it would act on and what it would do, and its place in the queue', () => {
+    const words = wordsOf(drawApproval(WINDOW_REQUEST));
+    for (const word of ['alpha', 'beta', 'w-a', 'w-b', 'send_message', 'hello']) {
+      expect(words).toContain(word);
+    }
+    expect(words).toContain(dialogs.approvalQueuePosition(3));
+
+    // What is no window has no ID to go by, so it is said in words.
+    const external = wordsOf(drawApproval(EXTERNAL_NO_BODY));
+    expect(external).toContain(`${dialogs.approvalFrom} ${dialogs.approvalRequesterExternal}`);
+    expect(external).toContain(`${dialogs.approvalTo} ${dialogs.approvalTargetNewWindow}`);
+  });
+
+  it('says how long is left, by the second it has begun, and nothing when that is not known', () => {
+    expect(wordsOf(drawApproval(WINDOW_REQUEST, 46_200))).toContain(dialogs.approvalTimeLeft(47));
+    expect(drawApproval(WINDOW_REQUEST, null)).not.toContain('role="timer"');
   });
 });
 
 describe('ApprovalDialog: how the Allow button looks', () => {
   function approveClassesOf(tool: string): string[] {
-    const elements = renderApproval({ ...WINDOW_REQUEST, tool }, 1);
+    const elements = elementsOf(drawApproval({ ...WINDOW_REQUEST, tool }));
     const approve = elements.filter(
       ({ tag, text }) => tag === 'button' && text === buttons.approve
     );
