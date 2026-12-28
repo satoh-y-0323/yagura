@@ -105,6 +105,14 @@ export function isWindowVisibleFor<T extends PlacedWindow>(
 }
 
 /**
+ * Whether the windows are shown together, as **See all** does: on the canvas, with no
+ * maximized window hiding the others. A minimized window stays out of sight.
+ */
+export function isEveryWindowShown(view: WorkView, windows: readonly PlacedWindow[]): boolean {
+  return view.mode === 'canvas' && !windows.some((entry) => entry.display.isMaximized);
+}
+
+/**
  * The window `step` places from `current` in `order`, wrapping at both ends.
  * A `current` that is null or absent from `order` steps to the first window
  * going forward and the last going backward.

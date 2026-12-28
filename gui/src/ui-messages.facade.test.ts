@@ -21,12 +21,9 @@ const BUILDER_EXITED = sanitizeForDisplay('builder exited');
 const ANNOUNCED = [sanitizeForDisplay('one'), sanitizeForDisplay('two')];
 const WARNING = sanitizeForDisplay('a warning');
 const SAVED_AT_EPOCH_S = 1_767_315_840;
-const HEADER_FACTS: render.WindowHeaderFacts = {
+const LOCATION: render.WindowLocationFacts = {
   vendor: sanitizeForDisplay('claude-code'),
   cwd: formatPathForDisplay('/work/yagura'),
-  showsMcpMark: true,
-  showsStatusReportMark: false,
-  queuedCount: 2,
 };
 
 const CASES: ReadonlyArray<[string, () => unknown, () => unknown]> = [
@@ -56,14 +53,9 @@ const CASES: ReadonlyArray<[string, () => unknown, () => unknown]> = [
     () => render.describeWindowRow(messages, REVIEWER, 'waiting_input', true),
   ],
   [
-    'describeWindowHeader',
-    () => facade.describeWindowHeader(HEADER_FACTS),
-    () => render.describeWindowHeader(messages, HEADER_FACTS),
-  ],
-  [
     'describeWindowLocation',
-    () => facade.describeWindowLocation(HEADER_FACTS),
-    () => render.describeWindowLocation(messages, HEADER_FACTS),
+    () => facade.describeWindowLocation(LOCATION),
+    () => render.describeWindowLocation(messages, LOCATION),
   ],
   [
     'describeExitedWindow',

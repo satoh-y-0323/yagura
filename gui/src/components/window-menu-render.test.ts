@@ -1,6 +1,6 @@
 /**
- * The window menu carries every operation a narrow window header drops, so an
- * operation is never lost with its button.
+ * The window menu carries every operation on a window and what its header has no
+ * place for, so nothing about the window is lost.
  */
 import { render } from 'svelte/server';
 import { describe, it, expect } from 'vitest';
@@ -11,9 +11,11 @@ import type { WindowEntry } from '../stores/window-registry';
 import {
   buttons,
   describeActionBlock,
+  describeQueuedMessages,
   describeUnknownExplanation,
   hints,
   menus,
+  workArea,
 } from '../ui-messages';
 import WindowMenu from './WindowMenu.svelte';
 
@@ -64,23 +66,28 @@ function entryWith(overrides: Partial<WindowEntry>, isMaximized = false): Window
   };
 }
 
+function menuProps(props: Record<string, unknown>) {
+  return {
+    entry: entryWith({}),
+    actions: ACTIONS,
+    isOpen: true,
+    anchor: undefined,
+    onClose: noop,
+    themeValue: '',
+    themeOptions: [],
+    onThemeChange: noop,
+    onRename: noop,
+    offersSizeControls: true,
+    cliName: null,
+    isAllShown: false,
+    onToggleView: noop,
+    ...props,
+  };
+}
+
 /** The menu's items: each one's label and, for one that cannot act, the reason beside it. */
 function itemsOf(props: Record<string, unknown>): { label: string; reason: string | null }[] {
-  const { body } = render(WindowMenu, {
-    props: {
-      entry: entryWith({}),
-      actions: ACTIONS,
-      isOpen: true,
-      anchor: undefined,
-      onClose: noop,
-      themeValue: '',
-      themeOptions: [],
-      onThemeChange: noop,
-      onRename: noop,
-      offersSizeControls: true,
-      ...props,
-    },
-  });
+  const { body } = render(WindowMenu, { props: menuProps(props) });
   const textOf = (html: string, className: string): string | null =>
     new RegExp(`class="${className}[^"]*"[^>]*>([^<]*)<`).exec(html)?.[1]?.trim() ?? null;
   return Array.from(
@@ -88,27 +95,48 @@ function itemsOf(props: Record<string, unknown>): { label: string; reason: strin
     ([, attributes = '', content = '']) => ({
       label: textOf(content, 'popup-menu__label') ?? '',
       reason: attributes.includes('aria-disabled="true"')
-        ? textOf(content, 'popup-menu__badge')
+        ? (textOf(content, 'popup-menu__badge') ?? '')
         : null,
     })
   );
 }
 
+/** The labels of the items that act, top to bottom. */
+function operations(props: Record<string, unknown>): string[] {
+  return itemsOf(props)
+    .filter(({ reason }) => reason === null)
+    .map(({ label }) => label);
+}
+
+const FACTS = { room: { roomId: 'r', displayName: sanitizeForDisplay('main') } };
+
 describe('WindowMenu', () => {
-  it('offers what a narrow Canvas header drops', () => {
-    expect(itemsOf({ ticketChip: CHIP, onOpenTicketChip: noop })).toEqual(
-      [menus.rename, buttons.interrupt, buttons.minimize, buttons.maximize, menus.openPlan].map(
-        (label) => ({ label, reason: null })
-      )
-    );
+  it('has every operation on a window, whatever its header has a button for', () => {
+    const chip = { ticketChip: CHIP, onOpenTicketChip: noop };
+    expect(operations(chip)).toEqual([
+      menus.rename,
+      buttons.interrupt,
+      buttons.minimize,
+      buttons.maximize,
+      menus.openPlan,
+      workArea.seeAllWindows,
+      menus.closeWindow,
+    ]);
   });
 
   it('offers no size change in Focus, and Restore for a maximized window', () => {
-    const labels = (props: Record<string, unknown>): string[] =>
-      itemsOf(props).map(({ label }) => label);
+    expect(operations({ offersSizeControls: false })).toEqual([
+      menus.rename,
+      buttons.interrupt,
+      workArea.seeAllWindows,
+      menus.closeWindow,
+    ]);
+    expect(operations({ entry: entryWith({}, true) })).toContain(buttons.restore);
+  });
 
-    expect(labels({ offersSizeControls: false })).toEqual([menus.rename, buttons.interrupt]);
-    expect(labels({ entry: entryWith({}, true) })).toContain(buttons.restore);
+  it('offers one window alone only while every window is shown', () => {
+    expect(operations({ isAllShown: true })).toContain(workArea.showOnlyThisWindow);
+    expect(operations({ isAllShown: true })).not.toContain(workArea.seeAllWindows);
   });
 
   it('says why the size cannot change now', () => {
@@ -131,5 +159,27 @@ describe('WindowMenu', () => {
         { label: hints.whyUnknown, reason: describeUnknownExplanation(detected, null) },
       ])
     );
+  });
+
+  it('tells what the header leaves out: the ID, the whole folder, the room and the marks', () => {
+    const entry = entryWith({
+      ...FACTS,
+      queuedCount: 2,
+      mcpConnected: true,
+      statusReportsMissing: true,
+    });
+    const told = itemsOf({ entry, cliName: sanitizeForDisplay('Some CLI') }).slice(-7);
+
+    expect(told.map(({ label }) => label)).toEqual([
+      menus.windowId,
+      menus.cli,
+      menus.folder,
+      menus.room,
+      describeQueuedMessages(2),
+      hints.mcpConnected,
+      hints.statusReportsMissing,
+    ]);
+    expect(told.slice(1, 4).map(({ reason }) => reason)).toEqual(['Some CLI', '/work', 'main']);
+    expect(render(WindowMenu, { props: menuProps({ entry }) }).body).toContain('>w-a<');
   });
 });

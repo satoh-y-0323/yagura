@@ -23,6 +23,7 @@ import {
   head,
   holds,
   size,
+  askedIn,
   awaitingAnswerCount,
   isWithinGuard,
   markInFlight,
@@ -860,5 +861,39 @@ describe('newlyHeld: the requests a change put in the queue for the first time',
     expect(arrivals(emptyQueue(), merged)).toEqual(['req-a']);
     expect(arrivals(merged, enqueue(merged, makeRequest('req-a')))).toEqual([]);
     expect(arrivals(merged, enqueue(merged, makeRequest('req-new')))).toEqual(['req-new']);
+  });
+});
+
+describe('askedIn', () => {
+  const external: ApprovalRequest['requester'] = { kind: 'external', window_id: null, name: null };
+  const queued = [
+    makeRequest('other', { requester: requesterWindow('w-other') }),
+    makeRequest('shown-1', { requester: requesterWindow('w-shown') }),
+    makeRequest('client', { requester: external }),
+    makeRequest('shown-2', { requester: requesterWindow('w-shown') }),
+  ].reduce(enqueue, emptyQueue());
+  const idsOf = (state: ApprovalQueueState): string[] => state.items.map((r) => r.request_id);
+
+  it('asks in the band only for the window in view, and for all else in the dialog', () => {
+    const asked = askedIn(queued, 'w-shown');
+
+    expect(idsOf(asked.band)).toEqual(['shown-1', 'shown-2']);
+    expect(idsOf(asked.dialog)).toEqual(['other', 'client']);
+  });
+
+  it('asks for everything in the dialog while no band is in view', () => {
+    const asked = askedIn(queued, null);
+
+    expect(idsOf(asked.band)).toEqual([]);
+    expect(asked.dialog.items).toEqual(queued.items);
+  });
+
+  it('goes on to the next request of the window while the first is on its way, and back if it failed', () => {
+    const sent = markInFlight(queued, 'shown-1');
+    expect(head(askedIn(sent, 'w-shown').band)?.request_id).toBe('shown-2');
+    expect(awaitingAnswerCount(askedIn(sent, 'w-shown').band)).toBe(1);
+
+    const failed = failDecision(sent, 'shown-1', LINE);
+    expect(head(askedIn(failed, 'w-shown').band)?.request_id).toBe('shown-1');
   });
 });

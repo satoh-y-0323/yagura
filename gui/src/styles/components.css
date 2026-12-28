@@ -32,16 +32,19 @@
 /* A control that cannot act right now keeps its focus and its reason
    (`aria-disabled`, not `disabled`); these rules draw every such button,
    switch and menu item. A framed button also turns its frame dashed, so the
-   state is told by shape and not by faintness alone. A menu item fades only
-   its label and icon: the reason beside them stays readable. */
+   state is told by shape and not by faintness alone. A menu item is told by the
+   reason beside its label, so its text is only quiet and stays readable. */
 button[aria-disabled='true'],
 [role^='menuitem'][aria-disabled='true'] {
   cursor: not-allowed;
 }
 
-button[aria-disabled='true']:not([role^='menuitem']),
-[role^='menuitem'][aria-disabled='true'] > :not(.popup-menu__badge) {
+button[aria-disabled='true']:not([role^='menuitem']) {
   opacity: 0.48;
+}
+
+[role^='menuitem'][aria-disabled='true'] > .popup-menu__label {
+  color: var(--fg-muted);
 }
 
 .btn-primary[aria-disabled='true'],
@@ -263,9 +266,8 @@ select[aria-disabled='true'] {
   gap: var(--space-2);
 }
 
-/* A ghost icon button of a window header (WindowControls.svelte): no frame
-   and no fill until it is hovered, so the header's buttons stay quieter than
-   the status pill beside them. */
+/* The `⋯` button of a window header (WindowControls.svelte): no frame and no
+   fill until it is hovered, so it stays quieter than the status beside it. */
 .window-controls__button {
   display: inline-flex;
   align-items: center;
@@ -301,7 +303,7 @@ select[aria-disabled='true'] {
 }
 
 /* A window's waiting-messages mark (QueuedMark.svelte): the count bare beside
-   its envelope in the muted text colour, as quiet as the header's other marks. */
+   its envelope in the muted text colour, as quiet as the row's other marks. */
 .queued-mark {
   display: inline-flex;
   align-items: center;

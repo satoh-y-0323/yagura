@@ -246,3 +246,22 @@ export function reclampRect(area: Size, rect: Rect): Rect {
     size: { width: newWidth, height: newHeight },
   };
 }
+
+/** The part of a window's placement on the canvas that its rectangle is read from. */
+export interface Placement {
+  /** `null`, as `size`, until the window has been placed once. */
+  position: Rect['position'] | null;
+  size: Size | null;
+  isMaximized: boolean;
+}
+
+/** Where a window with `placement` is drawn on the canvas. */
+export function placedRect(placement: Placement, area: Size): Rect {
+  if (placement.isMaximized) {
+    return maximizedRect(area);
+  }
+  return reclampRect(area, {
+    position: placement.position ?? { x: 0, y: 0 },
+    size: placement.size ?? DEFAULT_WINDOW_SIZE,
+  });
+}

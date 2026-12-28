@@ -12,10 +12,9 @@
   import { onDestroy, onMount } from 'svelte';
 
   import {
-    DEFAULT_WINDOW_SIZE,
     maximizedRect,
     moveRect,
-    reclampRect,
+    placedRect,
     resizeRect,
     type Rect,
     type ResizeHandle,
@@ -23,13 +22,15 @@
   } from '../layout/float-layout';
   import type { SessionController } from '../session/session-controller';
   import type { WindowActions } from '../session/window-actions';
+  import type { Wait } from '../sidebar/lamp';
   import type { SessionStore } from '../stores/session-store';
-  import type { WindowDisplay, WindowEntry } from '../stores/window-registry';
+  import type { WindowEntry } from '../stores/window-registry';
   import { bindPalette } from '../theme/theme-apply';
   import { resolveWindowPaletteFromState } from '../theme/theme-resolve';
   import type { ThemeStore } from '../theme/theme-store';
   import type { WindowTicketChip } from '../plans/owner-ticket-chip';
   import { describePaneNotice } from '../ui-messages';
+  import type { DisplayLine } from '../display/untrusted-text';
   import Icon from './Icon.svelte';
   import { isPressOnControl, pointerDrag, type PointerDragOptions } from './pointer-drag';
   import TerminalPane from './TerminalPane.svelte';
@@ -62,9 +63,17 @@
    * and offers no move or resize, so the canvas placement is neither read nor written.
    */
   export let fillsArea = false;
+  /** What the window's CLI is called, `null` when it has none. */
+  export let cliName: DisplayLine | null;
+  /** How long the window's status has lasted. */
+  export let elapsed: Wait;
+  /** Whether every window is on screen, rather than this one alone. */
+  export let isAllShown: boolean;
+  /** Shows every window, or this one alone while every window is shown. */
+  export let onToggleView: () => void;
   /** Callback to open the rename dialog for this window. */
   export let onRename: (() => void) | undefined = undefined;
-  /** The reference badge of the header, `null` when the window owns no plan with a reference. */
+  /** The reference of a plan the window owns, `null` when it owns none with one. */
   export let ticketChip: WindowTicketChip | null = null;
   export let onOpenTicketChip: ((chip: WindowTicketChip) => void) | undefined = undefined;
   /**
@@ -89,7 +98,7 @@
   let themeScope: HTMLDivElement;
   let unbindWindowPalette: (() => void) | null = null;
 
-  $: rect = fillsArea ? maximizedRect(area) : resolveRect(entry.display, area);
+  $: rect = fillsArea ? maximizedRect(area) : placedRect(entry.display, area);
   $: notice = describePaneNotice($sessionStore.phase);
 
   // The scope element only exists once the window is in the DOM, so the
@@ -109,17 +118,6 @@
     // window id, and ids are not reused but the entry would linger.
     themeStore.setWindowOverride(entry.windowId, null);
   });
-
-  function resolveRect(display: WindowDisplay, bounds: Size): Rect {
-    if (display.isMaximized) {
-      return maximizedRect(bounds);
-    }
-    // Position and size stay null until the window has been placed once.
-    return reclampRect(bounds, {
-      position: display.position ?? { x: 0, y: 0 },
-      size: display.size ?? DEFAULT_WINDOW_SIZE,
-    });
-  }
 
   /** The press in progress on this window, recorded when it starts. */
   let press: { pointerId: number; onControl: boolean } | null = null;
@@ -215,7 +213,6 @@
        the application palette so a window never loses its outline.
        `display: contents` keeps the wrapper out of the layout. -->
   <div class="float-window__theme-scope" bind:this={themeScope}>
-    <!-- Kept while the window is maximized on the canvas: its Restore button lives here. -->
     <div
       class="float-window__drag"
       class:float-window__drag--movable={!fillsArea && !entry.display.isMaximized}
@@ -226,6 +223,10 @@
         {entry}
         {actions}
         {themeStore}
+        {cliName}
+        {elapsed}
+        {isAllShown}
+        {onToggleView}
         {onRename}
         {ticketChip}
         {onOpenTicketChip}
@@ -239,6 +240,8 @@
         <span class="float-window__notice-text">{notice}</span>
       </p>
     {/if}
+
+    <slot name="band" />
 
     <TerminalPane
       {controller}

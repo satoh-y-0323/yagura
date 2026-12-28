@@ -49,7 +49,7 @@ allow it.
   window's inbox and reach the CLI through its own hooks and start-up request; the sender learns
   whether one was delivered or is still queued, and can take a queued one back. The GUI marks a
   window whose inbox holds waiting messages with an envelope and their number, on its sidebar row
-  and in its header. See
+  and in its menu. See
   [how delivery works](docs/mcp-setup.md#how-the-daemon-delivers-text).
 - **Interrupting**: your own interrupt presses the CLI's key. An agent's stops the CLI at its next
   tool call through its hooks, without touching your draft; Codex CLI refuses an agent's
@@ -61,12 +61,13 @@ allow it.
 - **The Board**: a page in place of the windows, with your plans. Choose a plan to see its tasks
   by wave, the windows working on them and their reports, and to approve it. A plan may carry a
   reference to a ticket you keep in a tracker outside yagura; yagura only stores and shows that
-  text. A badge in an owner window's header shows the reference and takes you to its plan.
+  text. An owner window's menu shows the reference and takes you to its plan.
 
 **You decide**
 
-- Closing, interrupting or messaging another window waits for your decision in an approval
-  dialog. Turn auto-approval on per tool in Settings > Permissions.
+- Closing, interrupting or messaging another window waits for your decision: in a
+  band over the window that asks while you look at it, else in an approval dialog. Turn
+  auto-approval on per tool in Settings > Permissions.
 - New plans wait for your approval before any task window opens.
 - yagura never touches a CLI's credentials. Each CLI signs in the way it always does.
 
@@ -171,7 +172,7 @@ Google. If you registered yagura with Antigravity CLI before, remove it as descr
   Permissions to be asked each time.
 - The shipped playbook also lets agents post in a chat room without asking; switch **Post in a
   chat room** off in Settings > Permissions to review each post.
-- The approval dialog stops only what agents ask yagura to do over MCP. Inside its window, an
+- An approval stops only what agents ask yagura to do over MCP. Inside its window, an
   agent or a shell runs as you, with your environment, like any terminal, and any program
   running as your OS user can get around yagura's approvals (see the residual risk under
   [Approver Registration](docs/mcp-setup.md#approver-registration)).

@@ -77,6 +77,8 @@ export interface ShortcutRunnerDeps<T extends RoomMember> {
   toggleSettings: () => Promise<void>;
   toggleNotifications: () => void;
   toggleSidebarFocus: () => void;
+  /** Moves focus into the current window's header, or back into its terminal. */
+  toggleHeaderFocus: () => void;
 }
 
 /**
@@ -206,6 +208,9 @@ export function createShortcutRunner<T extends RoomMember>(
         return;
       case 'toggle-sidebar-focus':
         deps.toggleSidebarFocus();
+        return;
+      case 'toggle-header-focus':
+        deps.toggleHeaderFocus();
         return;
       case 'toggle-needs-you-filter':
         deps.toggleNeedsYouFilter();

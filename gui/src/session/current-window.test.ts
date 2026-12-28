@@ -15,6 +15,7 @@ import type { DetectedStatusView } from '../ipc/session-boundary';
 import type { WindowInfo } from '../ipc/session-client';
 import { groupByRoom, windowsInDisplayOrder } from '../sidebar/room-groups';
 import { createWindowRegistry } from '../stores/window-registry';
+import { isEveryWindowShown } from './current-window';
 
 /** The part of a window entry the derivation reads. */
 interface PlacedWindow {
@@ -419,5 +420,23 @@ describe('currentWindowFor and isWindowVisibleFor while the Settings page is ope
       false,
       false,
     ]);
+  });
+});
+
+describe('isEveryWindowShown', () => {
+  const placed = (isMaximized: boolean, isMinimized = false): PlacedWindow => ({
+    windowId: `w-${isMaximized}-${isMinimized}`,
+    display: { zOrder: 0, isMinimized, isMaximized },
+  });
+
+  it('is true on the canvas, with a minimized window too, until a window is maximized', () => {
+    expect(isEveryWindowShown({ mode: 'canvas' }, [placed(false), placed(false, true)])).toBe(true);
+    expect(isEveryWindowShown({ mode: 'canvas' }, [placed(false), placed(true)])).toBe(false);
+  });
+
+  it('is false in Focus and over a page, whatever the canvas has', () => {
+    const windows = [placed(false)];
+    expect(isEveryWindowShown({ mode: 'focus', focusedWindowId: null }, windows)).toBe(false);
+    expect(isEveryWindowShown({ mode: 'page', page: 'board' }, windows)).toBe(false);
   });
 });

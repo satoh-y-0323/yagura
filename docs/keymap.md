@@ -26,6 +26,7 @@ and Linux share a table; macOS has its own. On macOS `Cmd` is the `Meta` modifie
 | `toggle-work-mode`       | Switch between Focus and Canvas         | —                   | —             |
 | `tile-windows`           | Tile the windows (Canvas only)          | —                   | —             |
 | `toggle-sidebar-focus`   | Move to the sidebar / back to a window  | `Ctrl+Shift+e`      | `Shift+Meta+e` |
+| `toggle-header-focus`    | Move to the window header / back to the window | `Ctrl+Shift+h` | `Shift+Meta+h` |
 | `toggle-needs-you-filter` | Turn the Needs you filter on or off    | —                   | —             |
 | `toggle-chat`            | Chat                                    | `Ctrl+Shift+l`      | `Shift+Meta+l` |
 | `toggle-plans`           | Board                                   | `Ctrl+Shift+t`      | `Shift+Meta+t` |
@@ -34,10 +35,12 @@ and Linux share a table; macOS has its own. On macOS `Cmd` is the `Meta` modifie
 
 yagura has two work views. In **Focus** (the default) the current window fills the work area and
 the other windows keep running out of sight. In **Canvas** windows float and can be dragged,
-resized, minimized and maximized. Switch from the view menu in the sidebar header; yagura
-remembers your choice. "The current window" is the window on screen in Focus and the front window
-in Canvas. A header too narrow for all its buttons drops the ones used less often; the window's menu,
-under `⋯` in the header and on its row in the sidebar, has them all. The row of an idle
+resized, minimized and maximized. **See all** in a window's header goes from Focus to Canvas, where it
+also gives a maximized window its size back, and from Canvas back to that window alone; the view menu
+in the sidebar header switches too. yagura remembers your choice. "The current window" is the window on
+screen in Focus and the front window in Canvas. A window's menu, under `⋯` in its header and on its
+row in the sidebar, has every operation on the window, and says its ID, CLI, folder and room. A header
+too narrow for **See all** drops it, and never the `⋯`. The row of an idle
 window has no `⋯`: a right click opens the menu there, as on every row. `minimize-window` and
 `toggle-maximize-window` work only in Canvas, and do nothing in Focus. With no window on screen, the
 operations on the current window do nothing.
@@ -73,6 +76,11 @@ keys, a line break (`Shift+Enter`) and the keys you type into a window's program
 window when pressed again from inside the sidebar. While the Settings page or the Board is shown, it
 goes to the row of the window behind the page, moves back into the page instead of to a window, and
 the page stays open.
+
+`toggle-header-focus` moves focus onto the `⋯` of the current window's header, from where `Shift+Tab`
+goes to **See all**, and back to the window's terminal when pressed again. While yagura asks for your
+permission in a band over the window, it moves onto **Deny** in the band instead; `Tab` goes on to
+**Allow**.
 
 In a narrow application the sidebar is a strip: how many windows wait for you, **Next**, which goes
 to the next of them, a button for the list, and the sidebar's other buttons as icons. There
@@ -235,8 +243,8 @@ while the app runs: quitting yagura loses them without asking.
   heading, and then the row of that profile with its details open.
 - Opening the Board from the sidebar or `toggle-plans` puts focus on the page's heading. The Board
   has no tabs: the plan list and the chosen plan are shown together.
-- A badge in an owner window's header opens the Board with that plan chosen and puts focus on the
-  plan's heading.
+- **Open plan in the Board** in an owner window's menu opens the Board with that plan chosen and puts
+  focus on the plan's heading.
 - Choosing a plan in the plan list leaves focus on its row. When you delete a plan, focus goes to
   the next row of the list, else the row before it, else the heading of the empty state.
 - When the place focus is going to is drawn only after yagura has read it (the profile row, the
@@ -250,13 +258,16 @@ while the app runs: quitting yagura loses them without asking.
 
 - When you pick a window yourself, what you type next goes to that window: its row in the sidebar
   (click, `Enter` or `Space`), a press on its frame (the title, the status or a resize edge in
-  Canvas), or its maximize button. After you switch between Focus and Canvas from the view menu,
-  focus goes to the terminal of the window the new view shows. Pressing a control in the header,
-  such as `⋯` or a button, leaves focus to that control.
+  Canvas), or **Maximize** in its menu. After you switch between Focus and Canvas, focus goes to the
+  terminal of the window the new view shows. Pressing `⋯` in the header leaves focus to the menu it
+  opens.
 - When you minimize or close a window, or reopen windows from the **Reopen windows** dialog, focus
   moves to the current window (or the start of the sidebar when none is left) only if it has
   nowhere to type into: it was on the window that went away, on a window's own buttons, or on nothing. A button in
   the sidebar that is still there keeps focus.
+- The band in which yagura asks for your permission never takes the focus. When its request is
+  answered or withdrawn while focus was in the band, focus goes to the window's terminal, unless you
+  have moved it elsewhere.
 - When a dialog closes, whether you confirmed or cancelled it, focus goes back to where you were if
   you can still type there. Otherwise, for a dialog about the current window (interrupt, close or
   rename), focus goes to that window while it is still the current one. Failing that, focus goes to

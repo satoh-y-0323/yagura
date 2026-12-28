@@ -77,6 +77,7 @@ const ACTION_NAMES: Record<ActionId, string> = {
   'toggle-work-mode': 'Switch Focus or Canvas',
   'tile-windows': 'Tile windows',
   'toggle-sidebar-focus': 'Sidebar',
+  'toggle-header-focus': 'Header',
   'toggle-needs-you-filter': 'Needs you filter',
   'toggle-chat': 'Chat',
   'toggle-plans': 'Board',
@@ -544,6 +545,7 @@ describe('picker-model: the actions', () => {
       'toggle-settings',
       'toggle-notifications',
       'open-window-picker',
+      'toggle-header-focus',
       'toggle-chat',
       'toggle-plans',
     ];
@@ -559,6 +561,7 @@ describe('picker-model: the actions', () => {
       'toggle-notifications',
       'toggle-sidebar-focus',
       'open-window-picker',
+      'toggle-header-focus',
       'toggle-chat',
       'toggle-plans',
     ]);

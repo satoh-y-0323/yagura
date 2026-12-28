@@ -176,6 +176,29 @@ export function head(state: ApprovalQueueState): ApprovalRequest | null {
   return state.items.find((entry) => !state.inFlightIds.has(entry.request_id)) ?? null;
 }
 
+/** The queue as its two places read it: each with its own requests, the oldest first. */
+export interface AskedIn {
+  /** The requests of the window that is asked about in its own band. */
+  band: ApprovalQueueState;
+  /** Every other request, which the dialog asks about. */
+  dialog: ApprovalQueueState;
+}
+
+/**
+ * Says where each request is asked: in the band of the window it came from
+ * while that band is in view, else in the dialog, so that none waits unseen.
+ * @param state the current queue
+ * @param bandWindowId the window whose band is in view, `null` when there is none
+ */
+export function askedIn(state: ApprovalQueueState, bandWindowId: string | null): AskedIn {
+  const isInBand = ({ requester }: ApprovalRequest): boolean =>
+    bandWindowId !== null && requester.kind === 'window' && requester.window_id === bandWindowId;
+  return {
+    band: { ...state, items: state.items.filter(isInBand) },
+    dialog: { ...state, items: state.items.filter((request) => !isInBand(request)) },
+  };
+}
+
 /**
  * How many requests are pending, in-flight ones included: they are still
  * awaiting a settled outcome, just not offered for display right now.

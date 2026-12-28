@@ -1,12 +1,12 @@
 /**
- * Which plan an owner window's header badge names. The reference is the
+ * Which plan an owner window's menu opens. The reference is the
  * opaque text the plan was made with; its order and meaning belong to the
  * outside tracker, so references are only compared for equality.
  */
 import { sliceDisplayText, type DisplayLine } from '../display/untrusted-text';
 import type { PlanSummary } from '../ipc/plan-boundary';
 
-/** The reference badge in an owner window's header. */
+/** The reference an owner window's menu names, and the plan it opens. */
 export interface OwnerTicketChip {
   ref: DisplayLine;
   planId: string;
@@ -14,16 +14,16 @@ export interface OwnerTicketChip {
   others: number;
 }
 
-/** An owner window's badge as its header draws it: the chosen plan's title beside the reference. */
+/** The same as the menu draws it: the chosen plan's title beside the reference. */
 export interface WindowTicketChip extends OwnerTicketChip {
   planTitle: DisplayLine;
 }
 
 /**
- * The badge an owner window's header carries: among the plans it owns that
+ * The reference an owner window's menu names: among the plans it owns that
  * carry a reference, a pending one first, else the one listed first. `null`
  * when it owns none.
- * @param windowId the window whose header is drawn
+ * @param windowId the window whose menu is drawn
  * @param planList every plan as listed, in the daemon's order
  */
 export function ownerTicketChip(

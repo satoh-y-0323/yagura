@@ -6,6 +6,7 @@ import {
   cascadeRect,
   maximizedRect,
   moveRect,
+  placedRect,
   reclampRect,
   resizeRect,
   sendToBack,
@@ -343,5 +344,24 @@ describe('reclampRect', () => {
       expectInside(reclamped, shrunk);
       expectAtLeastMinimum(reclamped);
     }
+  });
+});
+
+describe('placedRect', () => {
+  const position = { x: 40, y: 60 };
+  const size = { width: 500, height: 300 };
+
+  it('is the placement, the default until there is one, and the area while maximized', () => {
+    expect(placedRect({ position, size, isMaximized: false }, ROOMY_AREA)).toEqual({
+      position,
+      size,
+    });
+    expect(placedRect({ position: null, size: null, isMaximized: false }, ROOMY_AREA)).toEqual({
+      position: { x: 0, y: 0 },
+      size: DEFAULT_WINDOW_SIZE,
+    });
+    expect(placedRect({ position, size, isMaximized: true }, ROOMY_AREA)).toEqual(
+      maximizedRect(ROOMY_AREA)
+    );
   });
 });

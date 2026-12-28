@@ -1,7 +1,6 @@
 /**
- * Whether a window shows the mark that says its CLI's status reports are
- * not arriving. Pure so {@link StatusReportMark.svelte} has no branching
- * logic of its own.
+ * Whether a window shows the line in its menu that says its CLI's status
+ * reports are not arriving.
  */
 import type { hints } from '../ui-messages';
 

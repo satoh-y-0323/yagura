@@ -24,8 +24,8 @@ done and how to check it, which yagura hands to a window as text it never reads 
 yagura keeps no tickets of its own. If you track work in a tracker outside yagura, `create_plan` may
 carry a **ticket reference** (its `ticket_ref` argument), a string such as `owner/repo#123` that
 names the ticket the plan was made from. yagura only stores the string with the plan and shows it:
-`get_plan` and `list_plans` report it back as given, and the Board and the plan owner's window
-header show it. yagura never opens it, never looks the ticket up, and never turns it into a link;
+`get_plan` and `list_plans` report it back as given, and the Board and the menu of the plan
+owner's window show it. yagura never opens it, never looks the ticket up, and never turns it into a link;
 whether the string names anything is for you and the tracker to know. Several plans may carry the
 same reference, and two references are the same only when their strings are equal.
 
@@ -41,13 +41,12 @@ The GUI writes out each invisible character it is given, as `\u{200D}`, instead 
 
 ### From a window to its reference
 
-The header of a plan's owner window shows a badge with the reference and the plan's title,
-`<reference> · <title>`. When the window owns plans with several references, the badge shows the
-plan that waits for your approval, else the first one the daemon lists, and adds `+N` for the
-other references. When the header is narrow the title gives way first; a reference longer than 18
-characters is cut to its start and ends in an ellipsis. Pressing the badge opens the Board at that
-plan. A header too narrow for the badge leaves it out; **Open plan in the Board** in the window's
-menu does the same. No badge is shown for a window that owns no plan with a reference.
+The `⋯` menu of a plan's owner window has **Open plan in the Board**, which names the reference and
+the plan's title, `<reference> · <title>`, and opens the Board at that plan. When the window owns
+plans with several references, it is the plan that waits for your approval, else the first one the
+daemon lists, and `+N more` counts the other references. A long title is cut first; a reference
+longer than 18 characters is cut to its start and ends in an ellipsis. A window that owns no plan with
+a reference does not have the row.
 
 ## Waves
 
@@ -187,8 +186,8 @@ sits next to the plan's heading and asks for confirmation; afterwards the keyboa
 plan in the list, else the one before it, else to the empty state. A task's window is shown by its
 status and name; pressing the name goes to the window and closes the page. With no plan the page
 says **No plans yet**. A plan's new and changed task marks are cleared when its board is shown:
-when you open the Board page, or press a badge in an owner window's header and that plan carries
-marks.
+when you open the Board page, or choose **Open plan in the Board** in an owner window's menu and that
+plan carries marks.
 
 **Reading a report or an instruction.** A report that points to an attachment has a **Full report**
 button on its card, and a task with an instruction has an **Instruction** button. Either opens a

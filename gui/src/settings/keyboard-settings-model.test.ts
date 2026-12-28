@@ -64,6 +64,7 @@ const EXPECTED_GROUPS: Readonly<Record<ActionId, 'find' | 'windows' | 'focus-and
   'toggle-work-mode': 'windows',
   'tile-windows': 'windows',
   'toggle-sidebar-focus': 'focus-and-panels',
+  'toggle-header-focus': 'focus-and-panels',
   'toggle-needs-you-filter': 'focus-and-panels',
   'toggle-chat': 'focus-and-panels',
   'toggle-plans': 'focus-and-panels',

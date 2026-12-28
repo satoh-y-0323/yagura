@@ -208,13 +208,14 @@ export class Session {
 
   /**
    * The words the page shows in the part `wanted`, each with its contrast to what the screen shows
-   * behind it, from 1 (none) to 21. Words of a control that cannot act now are left out.
+   * behind it, from 1 (none) to 21. Words of a control that cannot act now are left out, unless
+   * `withUnavailable` asks for them.
    */
-  async contrasts(wanted) {
+  async contrasts(wanted, { withUnavailable = false } = {}) {
     const element = await this.find(wanted);
     const png = (await this.screenshot()).toString("base64");
     return this.run(
-      `const [element, png] = arguments;
+      `const [element, png, withUnavailable] = arguments;
        return (async () => {
          const image = new Image();
          image.src = "data:image/png;base64," + png;
@@ -252,7 +253,8 @@ export class Session {
            const { data, parentElement } = texts.currentNode;
            const text = data.trim();
            if (text === "" || !parentElement.checkVisibility({ opacityProperty: true })) continue;
-           if (parentElement.closest(":disabled, [aria-disabled='true']")) continue;
+           if (!withUnavailable && parentElement.closest(":disabled, [aria-disabled='true']"))
+             continue;
            const range = document.createRange();
            range.selectNodeContents(texts.currentNode);
            const box = range.getClientRects()[0];
@@ -267,6 +269,7 @@ export class Session {
        })();`,
       element,
       png,
+      withUnavailable,
     );
   }
 
@@ -392,13 +395,13 @@ export class Session {
     );
   }
 
-  /** Presses at one spot of the page, moves by `dx` and lets go. */
-  async drag({ x, y }, dx) {
-    const move = (to) => ({
+  /** Presses at one spot of the page, moves by `dx` and `dy` and lets go. */
+  async drag({ x, y }, dx, dy = 0) {
+    const move = (toX, toY) => ({
       type: "pointerMove",
       duration: 0,
-      x: Math.round(to),
-      y: Math.round(y),
+      x: Math.round(toX),
+      y: Math.round(toY),
     });
     await this.send("POST", "/actions", {
       actions: [
@@ -407,9 +410,9 @@ export class Session {
           id: "mouse",
           parameters: { pointerType: "mouse" },
           actions: [
-            move(x),
+            move(x, y),
             { type: "pointerDown", button: 0 },
-            move(x + dx),
+            move(x + dx, y + dy),
             { type: "pointerUp", button: 0 },
           ],
         },

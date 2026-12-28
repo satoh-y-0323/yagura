@@ -26,10 +26,12 @@
   import SidebarTools from '../components/SidebarTools.svelte';
   import Tooltip from '../components/Tooltip.svelte';
   import type { OutsideDismissReason } from '../components/dismiss-on-outside';
+  import type { BandFit } from '../components/band-fit';
   import type { Rect } from '../components/menu-position';
   import { domFocusTree, focusRootOf, installFocusKeeper } from '../components/focus-keeper';
   import { focusAsLastInput } from '../components/input-modality';
   import { modalPlaceOf } from '../components/modal-place';
+  import { isMenuOpen } from '../components/open-menus';
   import { bodyEscapePanel } from '../components/panel-focus';
   import { pointerDrag, type PointerDragOptions } from '../components/pointer-drag';
   import { installUnavailableGuard } from '../components/unavailable-guard';
@@ -246,7 +248,7 @@
     type PickerMode,
     type ShortcutRunnerDeps,
   } from '../keymap/shortcut-runner';
-  import { cascadeRect, type Size } from '../layout/float-layout';
+  import { cascadeRect, placedRect, type Size } from '../layout/float-layout';
   import {
     isSidebarStrip,
     keptSidebarWidth,
@@ -277,6 +279,7 @@
   import * as approvalQueue from '../session/approval-queue';
   import { appHidden } from '../session/app-visibility';
   import { fitAppMinSize, workRowMinWidth } from '../session/app-min-size';
+  import { NO_BAND, stepBandDisplay, type BandNow } from '../session/band-display';
   import { isApprovalDialogAllowed } from '../session/modal-state';
   import { approvalFactsOf } from '../session/approval-target';
   import type { WithdrawReason } from '../session/approval-types';
@@ -355,7 +358,12 @@
   import { pairPanes, type Pane } from '../session/pane-plan';
   import { openFolderCards } from '../session/open-folders';
   import { createAttentionNavigation } from '../session/attention-navigation';
-  import { currentWindowFor, type Page, type WorkMode } from '../session/current-window';
+  import {
+    currentWindowFor,
+    isEveryWindowShown,
+    type Page,
+    type WorkMode,
+  } from '../session/current-window';
   import {
     diffAppearedWindows,
     diffGoneWindows,
@@ -940,6 +948,9 @@
   let approvals = approvalQueue.emptyQueue();
   let approvalOpenedAt = 0;
   let approvalDisplayedId: string | null = null;
+  let bandDisplay = NO_BAND;
+  /** Whether the request `requestId` fits in the band of its window, as last measured. */
+  let bandFit: { requestId: string; fit: BandFit } | null = null;
 
   const registry = createWindowRegistry();
 
@@ -1005,6 +1016,27 @@
     if (shown !== null) {
       focusTerminalOf(shown.windowId);
     }
+  }
+
+  /**
+   * **See all**: shows every window, or `entry` alone while every window is shown. Focus and a
+   * maximized window both hide the others, so both end.
+   */
+  function toggleAllShown(entry: WindowEntry): void {
+    const wasAllShown = isEveryWindowShown(workViewOf(get(shell)), get(registry).windows);
+    isListOpen = false;
+    showWindows();
+    actions.goTo(entry);
+    if (wasAllShown) {
+      chooseWorkMode('focus');
+      return;
+    }
+    for (const { windowId, display } of get(registry).windows) {
+      if (display.isMaximized) {
+        registry.setWindowMaximized(windowId, false);
+      }
+    }
+    chooseWorkMode('canvas');
   }
 
   function isFocusMode(): boolean {
@@ -1078,6 +1110,9 @@
   // switched on. Settings needs the full list -- it is where a disabled one
   // is switched back on -- so it alone is handed the unfiltered profileOptions.
   $: offeredProfileOptions = offeredProfiles(profileOptions);
+  // A window's vendor is the id of the profile it was opened from.
+  let cliNames: ReadonlyMap<string, DisplayLine>;
+  $: cliNames = new Map(profileOptions.map(({ id, displayName }) => [id, displayName]));
   // The Role picker lists every role of the table, judged against every listed profile.
   $: roleOffer = newWindowRoleOffer(rolesRead, roles, profileOptions);
   $: if (roleInput !== chosenRoleIn(roleOffer, roleInput)) {
@@ -1149,16 +1184,35 @@
         }
       : confirmCopy(confirmDialog.subject);
 
-  $: approvalRequest = approvalQueue.head(approvals);
-  $: isApprovalDialogOpen =
-    approvalRequest !== null &&
-    isApprovalDialogAllowed({
-      isAddDialogOpen,
-      isConfirmDialogOpen: confirmDialog.isOpen,
-      isRenameDialogOpen: renameDialog.isOpen,
-      isRestoreDialogOpen,
-      isPickerInUse: pickerMode !== null || isPickerRunPending,
-    });
+  // The window being looked at is asked about in place. The band is drawn there first to see
+  // whether it fits, and what does not fit is asked in the dialog; until it is measured, neither
+  // place shows the request.
+  $: currentId = current?.windowId ?? null;
+  $: askedInPlace = approvalQueue.askedIn(approvals, currentId);
+  $: bandRequest = approvalQueue.head(askedInPlace.band);
+  $: measuredFit = bandFit?.requestId === bandRequest?.request_id ? (bandFit?.fit ?? null) : null;
+  $: asked = measuredFit?.fits === false ? approvalQueue.askedIn(approvals, null) : askedInPlace;
+  $: isBandShown = measuredFit?.fits === true;
+  $: approvalRequest = approvalQueue.head(asked.dialog);
+  $: isApprovalAllowed = isApprovalDialogAllowed({
+    isAddDialogOpen,
+    isConfirmDialogOpen: confirmDialog.isOpen,
+    isRenameDialogOpen: renameDialog.isOpen,
+    isRestoreDialogOpen,
+    isPickerInUse: pickerMode !== null || isPickerRunPending,
+  });
+  $: isApprovalDialogOpen = approvalRequest !== null && isApprovalAllowed;
+  $: syncBandDisplay({
+    requestId: isBandShown ? (bandRequest?.request_id ?? null) : null,
+    isCovered:
+      !isApprovalAllowed || isApprovalDialogOpen || $isMenuOpen || isNoticeCenterOpen || isListOpen,
+    // The size of the area too, as what changes it can also move the area.
+    place: JSON.stringify([
+      area,
+      current !== null && workView.mode === 'canvas' ? placedRect(current.display, area) : null,
+      measuredFit?.top,
+    ]),
+  });
   $: isApprovalRequesterOpen = isRequesterWindowOpen(approvalRequest, $registry.windows);
   // Delegated to a function for the same reason as the folder-drop sync
   // above: the statement would otherwise read what it assigns.
@@ -2372,6 +2426,30 @@
   }
 
   /**
+   * The same for the band. Its buttons go with the request it showed, however that ended, so
+   * the keyboard goes back to the terminal if it was on one of them, unless the user has
+   * already sent it elsewhere.
+   */
+  function syncBandDisplay(now: BandNow): void {
+    const before = bandDisplay;
+    bandDisplay = stepBandDisplay(before, now, Date.now());
+    if (before.drawnId !== null && before.drawnId !== now.requestId) {
+      pendingFocus.offer({
+        kind: 'return-if-lost',
+        currentWindowId: currentWindowNow()?.windowId ?? null,
+      });
+    }
+    const { requestId } = now;
+    if (
+      requestId !== null &&
+      bandDisplay.seenAs !== null &&
+      !approvalQueue.wasShown(approvals, requestId)
+    ) {
+      approvals = approvalQueue.markShown(approvals, requestId);
+    }
+  }
+
+  /**
    * Drops a request the daemon withdrew. One that expired before it was ever
    * displayed is counted for its notice instead of disappearing without the
    * user ever learning it was asked -- but only when it actually timed out:
@@ -3024,6 +3102,28 @@
     pendingFocus.request(move.kind === 'surface-home' ? move : { kind: 'move', move });
   }
 
+  /**
+   * Moves focus into the current window's header, or back into its terminal from there. While
+   * yagura asks something in the window's band, the answer is the first thing to reach.
+   */
+  function toggleHeaderFocus(): void {
+    const now = currentWindowNow();
+    if (now === null) {
+      return;
+    }
+    const frame = document.querySelector(`[data-window-frame="${CSS.escape(now.windowId)}"]`);
+    const active = document.activeElement;
+    const target =
+      frame?.querySelector<HTMLElement>('[data-band-first]') ??
+      frame?.querySelector<HTMLElement>('[data-window-menu]');
+    const isInHeader = active !== null && !isTerminalInput(active) && frame?.contains(active);
+    if (isInHeader === true || target === null || target === undefined) {
+      focusTerminalOf(now.windowId);
+      return;
+    }
+    focusAsLastInput(target);
+  }
+
   /** The rooms that hold a window, as the sidebar lists them. */
   function sidebarGroups(): RoomGroup<WindowEntry>[] {
     return groupByRoom(get(registry).windows, get(collapsedRooms), get(registry).tabOrder);
@@ -3218,6 +3318,7 @@
     toggleSettings,
     toggleNotifications: toggleNoticeCenter,
     toggleSidebarFocus,
+    toggleHeaderFocus,
   };
   const runShortcut = createShortcutRunner(runnerDeps);
 
@@ -4814,6 +4915,9 @@
       onCloseList={(reason: 'escape' | 'away') => void closeSidebarList(reason)}
       {roomActions}
       windowActions={actions}
+      {cliNames}
+      isAllShown={isEveryWindowShown(workView, $registry.windows)}
+      onToggleView={toggleAllShown}
       ticketChips={windowTicketChips}
       onOpenTicketChip={openPlanFromBadge}
       {themeStore}
@@ -4910,6 +5014,23 @@
             {actions}
             {themeStore}
             trackArea={trackFloatArea}
+            {cliNames}
+            {nowMs}
+            onToggleView={toggleAllShown}
+            band={bandRequest === null || currentId === null
+              ? null
+              : {
+                  windowId: currentId,
+                  request: bandRequest,
+                  awaitingCount: approvalQueue.awaitingAnswerCount(askedInPlace.band),
+                  openedAt: bandDisplay.openedAt,
+                  decisionFailure: approvalQueue.decisionFailure(approvals, bandRequest.request_id),
+                  onDecide: decideApproval,
+                  isShown: isBandShown,
+                  onFit: (requestId: string, fit: BandFit) => {
+                    bandFit = { requestId, fit };
+                  },
+                }}
             onRename={handleRenameWindow}
             ticketChips={windowTicketChips}
             onOpenTicketChip={openPlanFromBadge}
@@ -5118,7 +5239,7 @@
     isOpen={isApprovalDialogOpen}
     request={approvalRequest}
     isRequesterOpen={isApprovalRequesterOpen}
-    awaitingCount={approvalQueue.awaitingAnswerCount(approvals)}
+    awaitingCount={approvalQueue.awaitingAnswerCount(asked.dialog)}
     openedAt={approvalOpenedAt}
     decisionFailure={approvalQueue.decisionFailure(approvals, approvalRequest.request_id)}
     onDecide={decideApproval}

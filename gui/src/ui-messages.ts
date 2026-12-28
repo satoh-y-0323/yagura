@@ -46,12 +46,11 @@ import {
   describeWaited as renderDescribeWaited,
   describeWindowCall as renderDescribeWindowCall,
   describeWindowCallParts as renderDescribeWindowCallParts,
-  describeWindowHeader as renderDescribeWindowHeader,
   describeWindowLocation as renderDescribeWindowLocation,
   describeWindowRow as renderDescribeWindowRow,
   foldedFailureReason,
   type PickerWindowRowFacts,
-  type WindowHeaderFacts,
+  type WindowLocationFacts,
 } from './i18n/render';
 import type { Messages, TitleParts } from './i18n/messages';
 import type { UiText } from './display/ui-text';
@@ -340,8 +339,8 @@ export function describeWindowRow(
 }
 
 /**
- * Describes how long a window has waited, as its row shows it.
- * @param minutes whole minutes since the wait began
+ * Describes how long a window has waited, or been in its status.
+ * @param minutes whole minutes since then
  */
 export function describeWaited(minutes: number): UiText {
   return renderDescribeWaited(messages, minutes);
@@ -356,21 +355,11 @@ export function describeWait(minutes: number | null, asked: DisplayLine | null):
   return renderDescribeWait(messages, minutes, asked);
 }
 
-export type { WindowHeaderFacts };
-
-/**
- * Describes a window header as its accessible description.
- * @param facts where the window runs and which marks its header shows
- */
-export function describeWindowHeader(facts: WindowHeaderFacts): UiText {
-  return renderDescribeWindowHeader(messages, facts);
-}
-
 /**
  * Describes where a window runs.
  * @param facts the window's vendor and working directory, prepared for display
  */
-export function describeWindowLocation(facts: Pick<WindowHeaderFacts, 'vendor' | 'cwd'>): UiText {
+export function describeWindowLocation(facts: WindowLocationFacts): UiText {
   return renderDescribeWindowLocation(messages, facts);
 }
 

@@ -22,7 +22,6 @@ import {
   describeStatus,
   describeExitedWindow,
   describeExitedWindowParts,
-  describeWindowHeader,
   describeWindowLocation,
   describeWait,
   describeWaited,
@@ -49,7 +48,6 @@ import {
   describePickerEmpty,
   describePickerResults,
   type PickerWindowRowFacts,
-  type WindowHeaderFacts,
 } from './render';
 
 const english = resolveMessages();
@@ -592,75 +590,21 @@ describe('describeWindowRow', () => {
 });
 
 describe('describeWindowLocation', () => {
-  it('is the header description without any mark', () => {
-    const facts: WindowHeaderFacts = {
-      vendor: VENDOR,
-      cwd: CWD,
-      showsMcpMark: false,
-      showsStatusReportMark: false,
-      queuedCount: undefined,
-    };
-    expect(describeWindowLocation(dummyMessages, facts)).toBe(
-      describeWindowHeader(dummyMessages, facts)
+  it('says which CLI runs in which directory, and the directory alone without a CLI', () => {
+    expect(describeWindowLocation(english, { vendor: VENDOR, cwd: CWD })).toBe(
+      `${english.formats.windowHeaderVendorCwd(VENDOR, CWD)}.`
     );
-    expect(describeWindowLocation(dummyMessages, { ...facts, vendor: null })).toBe(
-      describeWindowHeader(dummyMessages, { ...facts, vendor: null })
+    expect(describeWindowLocation(dummyMessages, { vendor: null, cwd: CWD })).toBe(
+      dummyMessages.formats.sentences([dummyMessages.formats.windowHeaderCwd(CWD)])
     );
   });
 });
 
-describe('describeWindowHeader', () => {
-  const NO_MARKS: WindowHeaderFacts = {
-    vendor: VENDOR,
-    cwd: CWD,
-    showsMcpMark: false,
-    showsStatusReportMark: false,
-    queuedCount: undefined,
-  };
-
-  it('says only where the window runs while no mark shows', () => {
-    expect(describeWindowHeader(dummyMessages, NO_MARKS)).toBe(
-      dummyMessages.formats.sentences([dummyMessages.formats.windowHeaderVendorCwd(VENDOR, CWD)])
-    );
-  });
-
-  it('names only the working directory for a window without a vendor', () => {
-    expect(describeWindowHeader(dummyMessages, { ...NO_MARKS, vendor: null })).toBe(
-      dummyMessages.formats.sentences([dummyMessages.formats.windowHeaderCwd(CWD)])
-    );
-  });
-
-  it('adds the meaning of each mark the header shows, in the order they show', () => {
-    const facts = {
-      ...NO_MARKS,
-      showsMcpMark: true,
-      showsStatusReportMark: true,
-      queuedCount: 3,
-    };
-    expect(describeWindowHeader(dummyMessages, facts)).toBe(
-      dummyMessages.formats.sentences([
-        dummyMessages.formats.windowHeaderVendorCwd(VENDOR, CWD),
-        dummyMessages.hints.mcpConnected,
-        dummyMessages.hints.statusReportsMissing,
-        dummyMessages.formats.queuedMessages(3),
-      ])
-    );
-  });
-
-  it('ends every English sentence with one full stop, whether or not its text has one', () => {
-    const text = describeWindowHeader(english, {
-      ...NO_MARKS,
-      showsMcpMark: true,
-      showsStatusReportMark: true,
-      queuedCount: 1,
-    });
-    expect(text).toBe(
-      [
-        `${english.formats.windowHeaderVendorCwd(VENDOR, CWD)}.`,
-        `${english.hints.mcpConnected}.`,
-        english.hints.statusReportsMissing,
-        `${english.formats.queuedMessages(1)}.`,
-      ].join(' ')
+describe('sentences', () => {
+  it('ends every sentence with one full stop, whether or not its text has one', () => {
+    const { hints, formats } = english;
+    expect(formats.sentences([hints.mcpConnected, hints.statusReportsMissing])).toBe(
+      `${hints.mcpConnected}. ${hints.statusReportsMissing}`
     );
   });
 });

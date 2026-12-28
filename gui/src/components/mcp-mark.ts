@@ -1,7 +1,6 @@
 /**
- * Whether a window shows the mark that says its child is connected to
- * yagura over MCP. Pure so {@link McpMark.svelte} has no branching logic of
- * its own.
+ * Whether a window shows the line in its menu that says its child is
+ * connected to yagura over MCP.
  */
 import type { hints } from '../ui-messages';
 
