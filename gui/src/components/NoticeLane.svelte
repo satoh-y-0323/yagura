@@ -265,8 +265,9 @@
     row-gap: var(--space-1);
     height: auto;
     min-height: var(--notice-lane-height);
-    /* Room for the focus ring of a card or a count, which the lane would clip. */
-    padding-block: var(--space-1);
+    /* Room for the focus ring of a card or a count, which the lane would clip. With the line on top
+       it leaves one row of cards in the lane's own height. */
+    padding-block: calc(var(--space-1) - var(--line-width)) var(--space-1);
   }
 
   /* Wraps the counts once they would leave it less than a card's minimum; alone on its line, it

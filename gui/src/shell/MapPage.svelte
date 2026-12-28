@@ -150,13 +150,21 @@
     <h1 class="map-page__heading" tabindex="-1" data-focus-heading>
       {picker.windowCount(windows.length)}
     </h1>
-    {#if counts.length > 0}
-      <ul class="map-page__counts">
-        {#each counts as { part, text } (part)}
-          <li>{text}</li>
+    <div class="map-page__counts-room">
+      {#if counts.length > 0}
+        <ul class="map-page__counts">
+          {#each counts as { part, text } (part)}
+            <li>{text}</li>
+          {/each}
+        </ul>
+      {/if}
+      <!-- Every count as wide as it can get, so that no change of state wraps the header anew. -->
+      <div class="map-page__counts map-page__counts--widest" aria-hidden="true">
+        {#each PARTS as part (part)}
+          <span>{COUNTED[part](windows.length)}</span>
         {/each}
-      </ul>
-    {/if}
+      </div>
+    </div>
     <button
       type="button"
       class="btn btn-secondary map-page__back"
@@ -219,18 +227,19 @@
     min-width: 0;
     min-height: 0;
     background-color: var(--bg-canvas);
+    container-type: inline-size;
   }
 
   .map-page__header {
     display: flex;
     flex: 0 0 auto;
-    flex-wrap: wrap;
     align-items: center;
     gap: var(--space-1) var(--space-4);
     padding: var(--space-2) var(--space-3) var(--space-2) var(--space-4);
   }
 
   .map-page__heading {
+    flex: 0 0 auto;
     margin: 0;
     color: var(--fg-default);
     font-size: var(--text-md);
@@ -242,23 +251,47 @@
     outline-offset: var(--ring-offset);
   }
 
+  .map-page__counts-room {
+    display: grid;
+    min-width: 0;
+  }
+
   .map-page__counts {
     display: flex;
+    grid-area: 1 / 1;
     flex-wrap: wrap;
     gap: 0 var(--space-3);
     margin: 0;
     padding: 0;
     color: var(--fg-muted);
     font-size: var(--text-sm);
+    font-variant-numeric: tabular-nums;
     list-style: none;
+  }
+
+  .map-page__counts--widest {
+    visibility: hidden;
   }
 
   .map-page__back {
     display: inline-flex;
+    flex: 0 0 auto;
     align-items: center;
     gap: var(--space-2);
     margin-left: auto;
     white-space: nowrap;
+  }
+
+  /* Without room for all in one line, the counts go below the number of windows and the way back. */
+  @container (inline-size < 720px) {
+    .map-page__header {
+      flex-wrap: wrap;
+    }
+
+    .map-page__counts-room {
+      flex: 1 0 100%;
+      order: 1;
+    }
   }
 
   /* The bar keeps its room, so that the tiles hold their places when the last row comes or goes. */

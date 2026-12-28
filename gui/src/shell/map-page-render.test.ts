@@ -70,13 +70,17 @@ function drawn(entries: readonly WindowEntry[], props: Record<string, unknown> =
   }).body;
 }
 
-/** The text of `html` as a user reads it, without the markup and what is hidden. */
+/** The text of `html` as a user reads it, without the markup. */
 function words(html: string): string {
   return html
-    .replace(/<span[^>]* hidden[^>]*>[^<]*<\/span>/g, '')
     .replace(/<!--.*?-->|<[^>]*>/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+/** `html` without the unseen counts that only keep room for the ones shown. */
+function withoutRoom(html: string): string {
+  return html.replace(/<div[^>]* aria-hidden="true"[^>]*>[\s\S]*?<\/div>/g, '');
 }
 
 /** Each section's heading, then its tiles in order: their ids and what they say. */
@@ -140,7 +144,7 @@ describe('MapPage', () => {
   it('counts the windows and those of each state there is one of', () => {
     const header = /<header[\s\S]*?<\/header>/.exec(drawn(ENTRIES))?.[0] ?? '';
 
-    expect(words(header)).toBe(
+    expect(words(withoutRoom(header))).toBe(
       [
         picker.windowCount(3),
         sidebar.waitingForYou(1),
@@ -169,7 +173,7 @@ describe('MapPage', () => {
   it('leaves the way back when the last window is gone', () => {
     const html = drawn([]);
 
-    expect(words(html)).toBe(
+    expect(words(withoutRoom(html))).toBe(
       `${picker.windowCount(0)} ${map.backToOne} ${map.backKey} ${sidebar.empty}`
     );
     expect(html).toContain('data-focus-home');

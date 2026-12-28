@@ -2367,7 +2367,32 @@ test("the map has every window by its folder in the order they were opened, and 
     await page.click(button("Hide the window list", SIDEBAR));
 
     const before = placesOf(await mapped(page));
+    // Beside Chat on the smallest screen, where what is above the tiles needs more than one line.
+    const chat = part("complementary", "Chat");
+    const besideChat = async () => {
+      const places = [];
+      for (const [name, block] of [
+        ["Search", "end"],
+        ["Header", "start"],
+      ]) {
+        const tile = button(new RegExp(`^${name}, `), MAP);
+        await page.reach(tile);
+        await page.run(
+          "arguments[0].closest('section').scrollIntoView({ block: arguments[1] })",
+          await page.find(tile),
+          block,
+        );
+        places.push(placesOf(await mapped(page)));
+      }
+      return places;
+    };
+    await page.click(button("Chat", SIDEBAR));
+    await page.find(chat);
+    await page.layOut(800, 600);
+    const narrowBefore = await besideChat();
+    await app.capture("beside-chat-before");
     await works("Orders", "npm test");
+    assert.deepEqual(await besideChat(), narrowBefore, "a window moved");
     await works("Cart badge", "npm run build");
     await asks("Cart badge", "deploy");
     await waitFor("what each does", async () => {
@@ -2379,6 +2404,12 @@ test("the map has every window by its folder in the order they were opened, and 
         texts.some((text) => /^Header\s+Unknown/.test(text))
       );
     });
+    assert.deepEqual(await besideChat(), narrowBefore, "a window moved");
+    await app.capture("beside-chat-after");
+    await areTilesWhole(page, "beside Chat");
+    await page.click(button("Close chat", chat));
+    await page.waitGone(chat);
+    await page.layOut(1200, 600);
     assert.deepEqual(placesOf(await mapped(page)), before, "a window moved");
     const heading = wordsOf(await page.drawn(MAP)).slice(0, 6);
     assert.deepEqual(heading, [

@@ -105,8 +105,8 @@ where it is. So nothing moves there:
   strengths of the lamp, one whose status is unknown has a dashed edge, and the rest are an outline in quiet text.
   The window you came from has an edge in the color of its text.
 
-Above the sections are how many windows there are, how many in each status, and the button back; everything else is
-in the strip, which takes the place of the list while the map is shown. Do not add a button there that the strip has.
+Above the sections are how many windows there are, how many in each status, and the button back. That header is as
+high as its widest counts need, whatever they are now, so it does not push the tiles down. Everything else is in the strip, which takes the place of the list while the map is shown. Do not add a button there that the strip has.
 
 The window you leave shrinks into its tile, and the one you open grows out of it, so you see where it is. Only what
 is on screen at both ends moves.
