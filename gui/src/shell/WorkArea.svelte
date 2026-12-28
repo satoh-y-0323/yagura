@@ -42,7 +42,7 @@
     request: ApprovalRequest;
     awaitingCount: number;
     remainingMs: number | null;
-    openedAt: number;
+    seenAs: string | null;
     isBehindModal: boolean;
     decisionFailure: UiText | DisplayLine | null;
     onDecide: (requestId: string, approved: boolean) => void;
@@ -158,7 +158,7 @@
                 request={band.request}
                 awaitingCount={band.awaitingCount}
                 remainingMs={band.remainingMs}
-                openedAt={band.openedAt}
+                seenAs={band.seenAs}
                 isBehindModal={band.isBehindModal}
                 decisionFailure={band.decisionFailure}
                 onDecide={band.onDecide}

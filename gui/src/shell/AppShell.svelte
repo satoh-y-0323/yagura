@@ -26,6 +26,7 @@
   import SidebarTools from '../components/SidebarTools.svelte';
   import Tooltip from '../components/Tooltip.svelte';
   import type { OutsideDismissReason } from '../components/dismiss-on-outside';
+  import { focusSiteOf } from '../components/approval-entry';
   import type { BandFit } from '../components/band-fit';
   import type { Rect } from '../components/menu-position';
   import { domFocusTree, focusRootOf, installFocusKeeper } from '../components/focus-keeper';
@@ -286,13 +287,19 @@
   import * as approvalQueue from '../session/approval-queue';
   import { appHidden } from '../session/app-visibility';
   import { fitAppMinSize, workRowMinWidth } from '../session/app-min-size';
-  import { approvalCardPlace } from '../session/approval-card-place';
+  import {
+    approvalCardPlace,
+    approvalCardWidths,
+    type CardNeeds,
+  } from '../session/approval-card-place';
   import {
     NOTHING_ASKED,
+    isAskCovered,
     stepApprovalDisplay,
     type ApprovalDisplay,
     type ApprovalDisplayNow,
   } from '../session/approval-display';
+  import { originAfterMove } from '../session/approval-focus';
   import { approvalFactsOf } from '../session/approval-target';
   import type { WithdrawReason } from '../session/approval-types';
   import {
@@ -967,7 +974,9 @@
   let cardDisplay = NOTHING_ASKED;
   /** Whether the request `requestId` fits in the band of its window, as last measured. */
   let bandFit: { requestId: string; fit: BandFit } | null = null;
-  // Where the focus was when it moved into what is asked, `null` while it is not there.
+  /** How high the card has to be for the request `requestId`, as last measured. */
+  let cardNeeds: { requestId: string; needs: CardNeeds } | null = null;
+  // Where the focus was when it moved into what is asked, `null` while the user is elsewhere.
   let approvalOrigin: ModalOrigin<PanelId, HTMLElement> | null = null;
   // Never set back, unlike the time of day; it runs only while something is asked.
   const APPROVAL_TICK_MS = 1_000;
@@ -1260,7 +1269,6 @@
   $: bandRequest = approvalQueue.head(askedInPlace.band);
   $: measuredFit = bandFit?.requestId === bandRequest?.request_id ? (bandFit?.fit ?? null) : null;
   $: asked = measuredFit?.fits === false ? approvalQueue.askedIn(approvals, null) : askedInPlace;
-  $: isBandShown = measuredFit?.fits === true;
   $: cardRequest = approvalQueue.head(asked.card);
   let currentRect: WindowRect | null;
   $: currentRect =
@@ -1269,9 +1277,10 @@
       : workView.mode === 'canvas'
         ? placedRect(current.display, area)
         : maximizedRect(area);
+  $: cardWidths = approvalCardWidths(workSurface.width);
   $: cardPlace = approvalCardPlace(
     workSurface,
-    isBandShown && currentRect !== null && measuredFit !== null
+    measuredFit?.fits === true && currentRect !== null
       ? {
           position: {
             x: currentRect.position.x,
@@ -1279,22 +1288,30 @@
           },
           size: { width: currentRect.size.width, height: measuredFit.height },
         }
-      : null
+      : null,
+    cardNeeds !== null && cardNeeds.requestId === cardRequest?.request_id ? cardNeeds.needs : null
   );
-  // While it is covered nothing asked can be answered, the pages under a menu or a list included.
-  $: isAskCovered =
-    openModalCount > 0 || isPickerRunPending || $isMenuOpen || isNoticeCenterOpen || isListOpen;
+  // Where the card needs the room of the band, the band waits until the card is answered, like the
+  // requests behind it: under the card it could be seen only in part, and not be answered.
+  $: isBandShown = measuredFit?.fits === true && !(cardRequest !== null && cardPlace.coversBand);
+  $: isCovered = isAskCovered({
+    openDialogs: openModalCount,
+    isPaletteRunning: isPickerRunPending,
+    isMenuOpen: $isMenuOpen,
+    isNoticeListOpen: isNoticeCenterOpen,
+    isWindowListOpen: isListOpen,
+  });
   $: syncBandDisplay({
     requestId: isBandShown ? (bandRequest?.request_id ?? null) : null,
-    isCovered: isAskCovered || (cardRequest !== null && cardPlace.coversBand),
+    isCovered,
     // The size of the area too, as what changes it can also move the area.
     place: JSON.stringify([area, currentRect, measuredFit?.top]),
   });
   $: syncCardDisplay({
     requestId: cardRequest?.request_id ?? null,
-    isCovered: isAskCovered,
+    isCovered,
     // What the work area shows under it does not move it.
-    place: JSON.stringify([workSurface, cardPlace.top]),
+    place: JSON.stringify([workSurface, cardPlace.top, cardPlace.width]),
   });
 
   $: workView = workViewOf($shell);
@@ -2501,25 +2518,30 @@
 
   function syncBandDisplay(now: ApprovalDisplayNow): void {
     const before = bandDisplay;
-    bandDisplay = stepApprovalDisplay(before, now, Date.now());
+    bandDisplay = stepApprovalDisplay(before, now);
     noteAsked(before, bandDisplay);
   }
 
   function syncCardDisplay(now: ApprovalDisplayNow): void {
     const before = cardDisplay;
-    cardDisplay = stepApprovalDisplay(before, now, Date.now());
+    cardDisplay = stepApprovalDisplay(before, now);
     noteAsked(before, cardDisplay);
   }
 
   /**
    * Follows one place from one step to the next. The buttons go with the request they were
    * about, however that ended, so the keyboard goes back to where it came from if it was on one
-   * of them, unless the user has already sent it elsewhere. A request the user has seen is
-   * recorded as such.
+   * of them, unless the user has already sent it elsewhere or to the other request. A request
+   * the user has seen is recorded as such.
    */
   function noteAsked(before: ApprovalDisplay, after: ApprovalDisplay): void {
-    if (before.drawnId !== null && before.drawnId !== after.drawnId && approvalOrigin !== null) {
-      pendingFocus.offer({ kind: 'after-approval', origin: approvalOrigin });
+    const isGone = before.drawnId !== null && before.drawnId !== after.drawnId;
+    if (isGone && approvalOrigin !== null) {
+      const at = document.activeElement?.closest<HTMLElement>('[data-approval]') ?? null;
+      if (at === null || at.dataset['approval'] === before.drawnId) {
+        pendingFocus.offer({ kind: 'after-approval', origin: approvalOrigin });
+        approvalOrigin = null;
+      }
     }
     const { drawnId, seenAs } = after;
     if (drawnId !== null && seenAs !== null && !approvalQueue.wasShown(approvals, drawnId)) {
@@ -3224,7 +3246,7 @@
       focusAsLastInput(next);
       return;
     }
-    if (approvalOrigin !== null) {
+    if (approvalOrigin !== null && focusSiteOf(active) === 'asked') {
       pendingFocus.request({ kind: 'after-modal', subject: null, origin: approvalOrigin });
       return;
     }
@@ -3593,15 +3615,12 @@
     return { origin: focusOrigin(), currentWindowId: currentWindowNow()?.windowId ?? null };
   }
 
-  /** Remembers where the focus came from while it is on what is asked; heard before the panels are. */
+  /** Remembers where the focus came from to what is asked; heard before the panels are. */
   function noteApprovalFocus({ target, relatedTarget }: FocusEvent): void {
-    const isIn = (node: EventTarget | null): boolean =>
-      node instanceof Element && node.closest('[data-approval]') !== null;
-    if (!isIn(target)) {
-      approvalOrigin = null;
-    } else if (!isIn(relatedTarget)) {
-      approvalOrigin = modalOrigin(relatedTarget instanceof Element ? relatedTarget : null);
-    }
+    const from = focusSiteOf(relatedTarget);
+    approvalOrigin = originAfterMove(approvalOrigin, { from, to: focusSiteOf(target) }, () =>
+      modalOrigin(from === 'page' && relatedTarget instanceof Element ? relatedTarget : null)
+    );
   }
 
   function notePanelFocus(event: FocusEvent): void {
@@ -5138,7 +5157,11 @@
                   cardRequest.request_id,
                   approvalNowMs
                 )}
-                openedAt={cardDisplay.openedAt}
+                seenAs={cardDisplay.seenAs}
+                {cardWidths}
+                onNeeds={(requestId: string, needs: CardNeeds) => {
+                  cardNeeds = { requestId, needs };
+                }}
                 decisionFailure={approvalQueue.decisionFailure(approvals, cardRequest.request_id)}
                 onDecide={decideApproval}
                 isBehindModal={openModalCount > 0}
@@ -5180,7 +5203,7 @@
                       bandRequest.request_id,
                       approvalNowMs
                     ),
-                    openedAt: bandDisplay.openedAt,
+                    seenAs: bandDisplay.seenAs,
                     isBehindModal: openModalCount > 0,
                     decisionFailure: approvalQueue.decisionFailure(
                       approvals,

@@ -89,7 +89,7 @@ function recordedTimeOrNull(epochS: number | null): string | null {
   return epochS === null ? null : recordedTime(epochS);
 }
 
-// The approval dialog and its desktop notice name the same thing.
+// What asks for permission and its desktop notice name the same thing.
 const PERMISSION_REQUEST = 'Permission request';
 
 /** One row per gated tool (protocol `DestructiveTool::ALL`), keyed by its wire name. */
@@ -364,6 +364,12 @@ export const messagesEn = {
       seconds < 120
         ? `Denied automatically in ${seconds} s`
         : `Denied automatically in ${Math.floor(seconds / 60)} min ${seconds % 60} s`,
+
+    /** Below the text of a request, while there is more of it to scroll to. */
+    approvalMoreBelow: 'More below',
+
+    /** Why Allow does nothing where a request cannot be shown whole. */
+    approvalNoRoom: 'To allow this, make the yagura window larger until all of it can be read.',
 
     /** Introduces the gated tool's name beside what it would do. */
     approvalToolLabel: 'Tool',

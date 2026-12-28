@@ -86,15 +86,19 @@ function headingTextOf(html: string, id: string): string | null {
   return (match[2] ?? '').replace(/<[^>]*>/g, '').trim();
 }
 
-function drawApproval(request: ApprovalRequest, remainingMs: number | null = null): string {
+function drawApproval(
+  request: ApprovalRequest,
+  remainingMs: number | null = null,
+  showsAll = true
+): string {
   return render(ApprovalDialog, {
     props: {
       request,
-      card: { top: 60, width: 440, maxHeight: 500, coversBand: false },
+      card: { top: 60, width: 440, maxHeight: 500, coversBand: false, showsAll },
       isRequesterOpen: true,
       awaitingCount: 3,
       remainingMs,
-      openedAt: 0,
+      seenAs: null,
       decisionFailure: null,
       isBehindModal: false,
       onDecide: () => {},
@@ -187,6 +191,17 @@ describe('ApprovalDialog: what it says', () => {
 });
 
 describe('ApprovalDialog: how the Allow button looks', () => {
+  it('cannot be pressed and says why while the card cannot show what has to be read', () => {
+    const buttonsOf = (showsAll: boolean): (string | null)[] =>
+      elementsOf(drawApproval(WINDOW_REQUEST, null, showsAll))
+        .filter(({ tag }) => tag === 'button')
+        .map(({ attributes }) => attributeOf(attributes, 'aria-disabled'));
+    expect(buttonsOf(true)).toEqual([null, null]);
+    expect(drawApproval(WINDOW_REQUEST)).not.toContain(dialogs.approvalNoRoom);
+    expect(buttonsOf(false)).toEqual([null, 'true']);
+    expect(drawApproval(WINDOW_REQUEST, null, false)).toContain(dialogs.approvalNoRoom);
+  });
+
   function approveClassesOf(tool: string): string[] {
     const elements = elementsOf(drawApproval({ ...WINDOW_REQUEST, tool }));
     const approve = elements.filter(

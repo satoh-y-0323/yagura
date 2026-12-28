@@ -7,8 +7,8 @@ import { findTagEnd, functionBody } from '../test-utils/markup-scan';
 
 /**
  * Every contract below is measured by scanning source text, with no jsdom:
- * where focus actually lands, the real stacking order, and the 500 ms guard
- * as observed by a real click are left to the end-to-end tests.
+ * where focus actually lands, the real stacking order, and the guard of the
+ * buttons as observed by a real click are left to the end-to-end tests.
  */
 const source = approvalDialogSource;
 
@@ -27,19 +27,17 @@ function buttonTagContaining(text: string, marker: string): string {
 }
 
 describe('ApprovalDialog.svelte: Deny and Approve buttons', () => {
-  it('each button decides only through the function whose first statement asks isWithinGuard', () => {
+  it('each button decides only through the function that asks the guard first', () => {
     const body = functionBody(source, 'decide');
-    // First statement after the opening brace: isWithinGuard gates the decision, so a click
-    // inside the 500 ms guard performs nothing.
     const afterBrace = body.slice(1).trimStart();
-    expect(afterBrace.startsWith('if (!isWithinGuard(openedAt, ')).toBe(true);
+    expect(afterBrace.startsWith('if (guard.accepts(event) && ')).toBe(true);
     expect(source.match(/onDecide\(/g)).toHaveLength(1);
     expect(body).toContain('onDecide(');
     for (const [marker, decision] of [
-      ['{buttons.deny}', 'decide(false)'],
-      ['{buttons.approve}', 'decide(true)'],
+      ['{buttons.deny}', 'decide(event, false)'],
+      ['{buttons.approve}', 'decide(event, true)'],
     ] as const) {
-      expect(buttonTagContaining(source, marker)).toContain(`on:click={() => ${decision}}`);
+      expect(buttonTagContaining(source, marker)).toContain(`on:click={(event) => ${decision}}`);
     }
   });
 });

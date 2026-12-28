@@ -26,7 +26,6 @@ import {
   askedIn,
   awaitingAnswerCount,
   remainingMs,
-  isWithinGuard,
   markInFlight,
   failDecision,
   settleDecision,
@@ -314,24 +313,6 @@ describe('markShown / wasShown: the displayed-once record', () => {
     expect(unseenWasShown).toBe(false);
     expect(seenWasShown).toBe(true);
     expect(size(state)).toBe(0);
-  });
-});
-
-describe('isWithinGuard: the 500 ms post-open click guard', () => {
-  it('is true immediately after opening (elapsed 0 ms)', () => {
-    expect(isWithinGuard(1_000, 1_000)).toBe(true);
-  });
-
-  it('is true just under 500 ms after opening', () => {
-    expect(isWithinGuard(1_000, 1_499)).toBe(true);
-  });
-
-  it('is false at exactly 500 ms after opening', () => {
-    expect(isWithinGuard(1_000, 1_500)).toBe(false);
-  });
-
-  it('is false well after opening', () => {
-    expect(isWithinGuard(1_000, 5_000)).toBe(false);
   });
 });
 
@@ -725,14 +706,6 @@ describe('failDecision / decisionFailure: which request carries the failure note
     state = merge(state, [makeRequest('req-b'), makeRequest('req-c')]);
 
     expect(decisionFailure(state, 'req-a')).toBe(LINE);
-  });
-});
-
-describe('isWithinGuard: the boundary', () => {
-  it('is inside the guard just before it ends and outside at its end', () => {
-    expect(isWithinGuard(1000, 1000)).toBe(true);
-    expect(isWithinGuard(1000, 1000 + 500 - 1)).toBe(true);
-    expect(isWithinGuard(1000, 1000 + 500)).toBe(false);
   });
 });
 

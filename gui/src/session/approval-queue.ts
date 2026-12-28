@@ -10,12 +10,6 @@ import type { UiText } from '../display/ui-text';
 import type { DisplayLine } from '../display/untrusted-text';
 import type { ApprovalRequest, DecideApprovalOutcome } from '../ipc/session-boundary';
 
-/**
- * How long after a request comes into view a click on either decision does
- * nothing, so one that appears under the pointer cannot be answered reflexively.
- */
-const CLICK_GUARD_MS = 500;
-
 /** The pending requests, and the ids that have been displayed at least once. */
 export interface ApprovalQueueState {
   /** Pending requests, oldest first. */
@@ -356,16 +350,6 @@ export function decisionFailure(
   requestId: string
 ): UiText | DisplayLine | null {
   return state.decisionFailures.get(requestId) ?? null;
-}
-
-/**
- * Whether a click at `now` falls inside the guard window that follows the
- * request coming into view at `openedAt`.
- * @param openedAt when the request came into view
- * @param now when the click happened
- */
-export function isWithinGuard(openedAt: number, now: number): boolean {
-  return now - openedAt < CLICK_GUARD_MS;
 }
 
 /**

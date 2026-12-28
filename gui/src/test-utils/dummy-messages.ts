@@ -57,6 +57,8 @@ export const dummyMessages = {
     approvalFrom: 'DUMMY_approvalFrom',
     approvalTo: 'DUMMY_approvalTo',
     approvalTimeLeft: (seconds: number) => `DUMMY_approvalTimeLeft(${seconds})`,
+    approvalMoreBelow: 'DUMMY_approvalMoreBelow',
+    approvalNoRoom: 'DUMMY_approvalNoRoom',
     approvalToolLabel: 'DUMMY_approvalToolLabel',
     // Shown in place of a target window's name when a request carries none
     // (a chat-room-wide approval has no single target window).
