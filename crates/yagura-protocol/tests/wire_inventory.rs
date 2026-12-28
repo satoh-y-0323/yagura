@@ -488,6 +488,7 @@ wire_sample!(struct PlanTaskInfo {
     user,
     resolved,
     window_id,
+    window_opened,
     report,
     instruction,
     instruction_attachment_id,

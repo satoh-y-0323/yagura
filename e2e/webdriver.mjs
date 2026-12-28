@@ -81,7 +81,7 @@ const CANDIDATES = {
  * Page script: a function that tells the box of something from the corner of what is laid out. The
  * page itself scrolls on a screen lower than that, which moves nothing on it.
  */
-const PLACE_OF = `const placeOf = ({ left, top, right, bottom }) => {
+export const PLACE_OF = `const placeOf = ({ left, top, right, bottom }) => {
   const corner = document.querySelector("main").getBoundingClientRect();
   // Scrolling leaves fractions that differ beyond what is drawn.
   const from = (start, at) => Math.round((at - start) * 100) / 100;
@@ -134,6 +134,8 @@ const drawnIn = (element) => {
 
 /** The roles with two names in ARIA: the one a driver may answer, and the one the tests use. */
 const SYNONYMS = { image: "img" };
+/** A field that suggests values is a `combobox` to some web views, and a `textbox` to the others. */
+const FIELD = "textbox";
 
 /**
  * The part of the screen with that accessible role and name, as assistive technology is told them,
@@ -517,7 +519,8 @@ export class Session {
         const visible = await this.visiblePart(found);
         if (!(await this.ask(visible, "displayed"))) continue;
         const told = await this.ask(found, "computedrole");
-        if ((SYNONYMS[told] ?? told) !== role) continue;
+        const isField = role === FIELD && told === "combobox";
+        if (!isField && (SYNONYMS[told] ?? told) !== role) continue;
         const label = (await this.ask(found, "computedlabel")).trim();
         const matches =
           name instanceof RegExp

@@ -18,6 +18,7 @@ The screen is otherwise calm, so that a lit lamp is the first thing you see.
 | The header of a window | `gui/src/components/WindowHeader.svelte` |
 | The band and the card that ask for permission | `gui/src/components/ApprovalDialog.svelte`; where the card is drawn: `gui/src/session/approval-card-place.ts` |
 | The map of every window, and one window on it | `gui/src/shell/MapPage.svelte`, `gui/src/components/MapTile.svelte` |
+| The Board, one task on it, and its details | `BoardPage.svelte`, `PlanBoard.svelte`, `TaskCard.svelte`, `TaskDetail.svelte` in `gui/src/components/`; the column of a task: `gui/src/plans/task-stages.ts` |
 | The icon and the look of each window status | `gui/src/status-presentation.ts` |
 
 A component names a token and never writes a color, a text size, a radius or a duration of its own.
@@ -55,7 +56,7 @@ From six waiting windows on, the three that have waited longest are cards and ea
 Only a permission that yagura itself asks for can be answered on a card; what an agent's CLI asks is
 answered in its window.
 
-The list of windows on the left, the header of a window and the map tell these levels apart; the other
+The list of windows on the left, the header of a window, the map and the Board tell these levels apart; the other
 screens do when their arrangement is rebuilt (see [Samples](#samples)).
 
 ### The Sidebar
@@ -112,6 +113,36 @@ high as its widest counts need, whatever they are now, so it does not push the t
 
 The window you leave shrinks into its tile, and the one you open grows out of it, so you see where it is. Only what
 is on screen at both ends moves.
+
+### The Board
+
+The Board answers how far a plan is and whether it needs you, before anything else. It shows one plan; its name opens
+the list of the others.
+
+- The heading has the plan's name, whole while you are asked to approve it, how far it is in words, and one small piece for each task: filled when it is done,
+  gray while it is under way, amber while it waits for you, an outline when it is still to come. Whatever is done
+  seldom and cannot be undone is behind `⋯`.
+- The tasks stand under **Now**, **Next** and **Done**, not by wave. A card has the task's
+  name, its state and its window, and nothing else; everything there is to read or to change about a task is in its
+  details on the right.
+- Only a card whose window waits for you is lit, in the three strengths of the lamp, and the longest wait is on top. A
+  task that failed or whose window closed stays under **Now** and says so with an icon and words, unlit: it waits for
+  the plan's owner first.
+- A task that cannot start yet says what it starts after by the name of that task. No id is shown.
+- A plan that waits for your review has a band on the weak lamp above the columns, with the one main button of the page.
+  Once it is approved a small word below the name says so. When the plan is rewritten after you looked at it, the band
+  says so in the same place and the cards that changed are tagged, until you have opened them, and the instruction where
+  that changed.
+- A plan that is deleted while you look at it leaves its name and the word that it was deleted. Never put another plan in
+  its place: you would act on that one for the first.
+
+However many tasks there are, the heading and the names of the columns stay in view and each column scrolls by itself.
+However long the names in the heading are, it takes no more than about a third of the height and scrolls beyond that, so
+that there are tasks in view beside the button that approves them. On a page too low for two tasks the page scrolls. While
+a plan waits for your review, names too long to stand beside the button to the other plans and the pieces take the whole
+line, and those go below them.
+Where three columns have no room, they follow one another in one that scrolls. A card slides to its new place when its
+task moves on.
 
 ### Where yagura Asks for Permission
 
@@ -199,8 +230,8 @@ white until it can be read. The outline of a control and the edge of the weak la
 ## Samples
 
 These pictures are the design yagura is moving toward, not screenshots of the app. The colors, sizes and
-controls in them are in place, and so are the list of windows on the left, the header of a window and the map,
-which has the strip beside it in place of the places on top; the arrangement of the other screens follows one
+controls in them are in place, and so are the list of windows on the left, the header of a window, the Board and the
+map, which has the strip beside it in place of the places on top; the arrangement of the other screens follows one
 screen at a time.
 
 One window at work, two waiting:

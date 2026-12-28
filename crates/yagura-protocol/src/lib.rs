@@ -346,6 +346,13 @@
 //! handed over: when it is pushed, and again in the pending list a newly
 //! registered approver is given. An approver that ignores it decides as before
 //! (R1).
+//!
+//! Revision 47 gives [`DaemonMessage::PlanList`] an order: the plans come as
+//! they were made, the oldest first, where they came in the order of their
+//! random ids, so a client may tell the oldest plan from the list. A
+//! [`PlanTaskInfo`] carries `window_opened`, whether a window was ever opened
+//! for the task: a daemon start clears the `window_id` of a window that is
+//! gone, and without this the task read as one that never started.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -370,7 +377,7 @@ pub use screen_copy::{
 /// anything a peer can observe on the wire. It is what a peer reports when
 /// asked which wire it speaks, and what the GUI compares against before it
 /// uses a daemon at all.
-pub const PROTOCOL_REVISION: u32 = 46;
+pub const PROTOCOL_REVISION: u32 = 47;
 
 /// The largest column count, and the largest row count, a window takes.
 ///
@@ -4584,7 +4591,8 @@ pub enum DaemonMessage {
     },
     /// Response to [`ClientMessage::ListPlans`].
     PlanList {
-        /// Every plan the caller may see.
+        /// Every plan the caller may see, in the order they were made, the
+        /// oldest first.
         plans: Vec<PlanSummary>,
     },
     /// Response to [`ClientMessage::DeletePlan`].
@@ -5578,6 +5586,11 @@ pub struct PlanTaskInfo {
     /// The window last opened for this task, kept as stored even after that
     /// window closes; whether it is still alive is the reader's question.
     pub window_id: Option<String>,
+    /// Whether a window was ever opened for this task. It stays `true` when a
+    /// daemon start clears `window_id` because that window is gone. Always
+    /// present on the wire; a daemon predating this field reports `false`.
+    #[serde(default)]
+    pub window_opened: bool,
     /// The latest report recorded against this task. Unlike this struct's
     /// other optional fields, omitted from the wire when `None`, so a daemon
     /// that records no reports and one that has none for this task look

@@ -303,13 +303,10 @@
   import { approvalFactsOf } from '../session/approval-target';
   import type { WithdrawReason } from '../session/approval-types';
   import {
-    PLAN_LIST_SCOPE,
     plansAttention,
     boardOpeningCountsAsLook,
+    isSelectedPlanGone,
     planReloadFor,
-    planRowScope,
-    planScope,
-    selectionAfterPlanReadFailure,
     reviewMarksOf,
     shouldMarkPlanSeen,
     shouldMarkPlanSeenFromBadge,
@@ -317,10 +314,23 @@
     type EditorFields,
     type PlanReload,
   } from '../plans/plan-board-model';
+  import { planToOpen } from '../plans/plan-choice';
   import { ownerTicketChip, type WindowTicketChip } from '../plans/owner-ticket-chip';
+  import {
+    NO_REWRITE,
+    assignByUser,
+    lookAgainAt,
+    lookAtInstruction,
+    lookAtPlan,
+    lookAtTask,
+    pruneSeenPlans,
+    rewriteSince,
+    type SeenPlans,
+  } from '../plans/seen-plans';
   import { createRequestLanes } from '../plans/plan-request-lane';
   import {
     discardPlanDraft,
+    draftsWithoutTask,
     emptyPlanDrafts,
     planDraftsOf,
     plansToSettle,
@@ -331,6 +341,7 @@
     settleReadPlan,
     type PlanDrafts,
   } from '../plans/plan-drafts';
+  import type { ReadingSource } from '../plans/reading-pane-model';
   import {
     approvalSettingsNotice,
     approvalSwitchBlock,
@@ -793,12 +804,26 @@
   // Marks the user was shown this time the page is open; the daemon clears
   // them as soon as the plan is seen, so they are kept here until it closes.
   let retainedMarks: Readonly<Record<string, ReviewMark>> = {};
-  // What the board shows: the daemon's plan with the retained marks laid over
-  // it, so no writer of `plan` has to remember them.
-  $: displayedPlan = plan === null ? null : withRetainedMarks(plan, retainedMarks);
+  // What the user has seen of each plan that waits for approval; it outlives the page, so a plan
+  // rewritten while the page is closed is told as well.
+  let seenPlans: SeenPlans = new Map();
+  $: planRewrite = plan === null ? NO_REWRITE : rewriteSince(seenPlans, plan);
+  // What the board shows: the daemon's plan with the retained marks and the marks of what the
+  // user has not seen laid over it, so no writer of `plan` has to remember them.
+  $: displayedPlan =
+    plan === null ? null : withRetainedMarks(plan, { ...retainedMarks, ...planRewrite.marks });
   let planList: PlanSummary[] = [];
   let selectedPlanId: string | null = null;
+  // The name of the selected plan once it was deleted under the user's eyes; the board says so
+  // until they choose another one.
+  let gonePlanTitle: DisplayLine | null = null;
+  // The plan the user is deleting: its end is no news to them.
+  let planBeingDeleted: string | null = null;
+  let boardPage: { stepBack: () => boolean } | undefined;
   let plan: PlanInfo | null = null;
+  // Each plan as last read, for how far it is in the list of plans. One that changed since is
+  // not kept: the list then has only its size.
+  let knownPlans: ReadonlyMap<string, PlanInfo> = new Map();
   // Unapplied assignment edits, keyed by plan and held here so that neither closing the
   // page nor switching plans loses them or opens the approval gate they hold shut.
   let planDrafts: PlanDrafts = emptyPlanDrafts();
@@ -1672,11 +1697,18 @@
   /** Serialized so concurrent pushes cannot pile up `list_plans` reads. */
   const refreshPlanList = serializeRefresh(refreshPlanListOnce);
 
-  /** The sidebar's Board and its shortcut: opens the page at its home, or closes it. */
+  /**
+   * The sidebar's Board and its shortcut: opens the page at its heading, on the plan
+   * `planToOpen` chooses, or closes it.
+   */
   async function toggleBoard(): Promise<void> {
     if (isBoardShown()) {
       closePage();
       return;
+    }
+    const planId = planToOpen(planList, selectedPlanId);
+    if (planId !== null && planId !== selectedPlanId) {
+      selectPlanToRead(planId);
     }
     const reads = openPage('board');
     requestScreenView('board');
@@ -1684,13 +1716,22 @@
   }
 
   /**
-   * Reads what the Board page shows: pushes are not read while it is closed.
+   * Reads what the Board page shows: pushes are not read while it is closed. The list in hand
+   * when the page opened may have missed a plan, so the plan is chosen once more from the new
+   * one; from then on only the user changes it.
    * The page opening is a look at the plan shown, except when a badge opens it:
    * the badge counts its own plan once that is read.
    */
   async function readBoardSources(): Promise<void> {
-    await applyPlanReload({ list: true, roles: true, planId: selectedPlanId });
-    if (boardOpeningCountsAsLook(badgeOpeningPlanId, isBoardShown())) {
+    const opened = selectedPlanId;
+    await applyPlanReload({ list: true, roles: true, planId: opened });
+    if (!boardOpeningCountsAsLook(badgeOpeningPlanId, isBoardShown())) {
+      return;
+    }
+    const planId = planToOpen(planList, opened);
+    if (opened !== null && selectedPlanId === opened && planId !== null && planId !== opened) {
+      await showPlan(planId);
+    } else {
       notePlanViewed();
     }
   }
@@ -1757,6 +1798,10 @@
       case 'board':
         retainedMarks = {};
         ownerAssignmentFailure = null;
+        if (gonePlanTitle !== null) {
+          gonePlanTitle = null;
+          selectedPlanId = null;
+        }
         return;
       case 'map':
         return;
@@ -1918,6 +1963,7 @@
    * only carries a plan id, not the summary fields the badge reads.
    */
   function applyPlanChanged(payload: PlanChanged): void {
+    knownPlans = new Map([...knownPlans].filter(([planId]) => planId !== payload.plan_id));
     void refreshPlanList();
     // Issued in this same turn as the board's reads, so the lane folds them into one.
     void readPlansToSettle(
@@ -1948,6 +1994,7 @@
   /** Selects `planId` and clears what belonged to the plan shown before. */
   function selectPlanToRead(planId: string): void {
     selectedPlanId = planId;
+    gonePlanTitle = null;
     plan = null;
     retainedMarks = {};
     ownerAssignmentFailure = null;
@@ -2278,12 +2325,12 @@
     await Promise.all([loadProfiles(), loadProfileDetail(id)]);
   }
 
-  // The Board page's heading: where a move between its views lands first.
+  // The Board page's heading, which is the name of the plan it shows.
   const BOARD_HEADING: FocusPlace = { kind: 'heading', scopes: [] };
 
   /**
    * An owner window's reference badge: the Board opens on the plan the badge
-   * names, with focus on its heading once the plan is read. The plan is
+   * names, with focus on the page's heading, which is that plan's name. The plan is
    * selected and read first, so opening the Board is never counted as a look at
    * the plan shown before; only the badge's plan is counted, once it is read.
    */
@@ -2292,7 +2339,7 @@
     badgeOpeningPlanId = planId;
     selectPlanToRead(planId);
     const opened = isBoardShown() ? null : openPage('board');
-    const read = Promise.all([readPlan(planId), opened?.all]).then(() => {
+    void Promise.all([readPlan(planId), opened?.all]).then(() => {
       if (badgeOpeningPlanId === planId) {
         badgeOpeningPlanId = null;
       }
@@ -2307,7 +2354,7 @@
         void markPlanSeen();
       }
     });
-    requestView('board', BOARD_HEADING, { kind: 'heading', scopes: [planScope(planId)] }, read);
+    requestView('board', BOARD_HEADING, null);
   }
 
   // Each owner window's ticket badge, from the plan list alone.
@@ -2354,26 +2401,51 @@
       reportOperationFailure(nav.plans, error);
       return;
     }
-    const first = planList[0];
-    if (selectedPlanId === null && first !== undefined) {
-      selectPlan(first.plan_id);
+    const planId = selectedPlanId === null ? planToOpen(planList, null) : null;
+    if (planId !== null) {
+      selectPlan(planId);
     }
   }
 
   /** A plan list read: the edits of a plan no longer listed end with it. */
   function takePlanList(list: PlanSummary[]): void {
     planList = list;
-    planDrafts = prunePlanDrafts(planDrafts, new Set(list.map((entry) => entry.plan_id)));
+    const listed = new Set(list.map((entry) => entry.plan_id));
+    planDrafts = prunePlanDrafts(planDrafts, listed);
+    seenPlans = pruneSeenPlans(seenPlans, (planId) => listed.has(planId));
+    knownPlans = new Map([...knownPlans].filter(([planId]) => listed.has(planId)));
   }
 
   /**
    * A read of one plan: its edits of a task it no longer has, or now showing
    * the edited value, end; the board takes it only if it is still selected.
+   * A plan that waits for approval no more is forgotten as seen: should it wait
+   * again, the user looks at it afresh.
    */
   function takePlan(next: PlanInfo): void {
+    seenPlans = lookAgainAt(seenPlans, next.plan_id, draftsWithoutTask(planDrafts, next));
     planDrafts = settleReadPlan(planDrafts, next);
+    knownPlans = new Map(knownPlans).set(next.plan_id, next);
+    if (next.review !== 'pending') {
+      seenPlans = pruneSeenPlans(seenPlans, (planId) => planId !== next.plan_id);
+    }
     if (selectedPlanId === next.plan_id) {
+      if (isBoardShown()) {
+        seenPlans = lookAtPlan(seenPlans, next);
+      }
       plan = next;
+      refreshForPlanWindows(next);
+    }
+  }
+
+  /**
+   * A plan can name a window before the next look at the window list finds it; until then the
+   * board would say that window had closed.
+   */
+  function refreshForPlanWindows(shown: PlanInfo): void {
+    const listed = new Set(get(registry).windows.map(({ windowId }) => windowId));
+    if (shown.tasks.some(({ window_id: id }) => id !== null && !listed.has(id))) {
+      void refreshWindowList();
     }
   }
 
@@ -2384,15 +2456,32 @@
         takePlan(settled.value);
         return;
       }
-      const remaining = selectionAfterPlanReadFailure(selectedPlanId, planId, settled.error);
-      if (remaining !== selectedPlanId) {
-        selectedPlanId = remaining;
-        plan = null;
-        void readPlanList();
-      } else if (remaining === planId) {
+      if (isSelectedPlanGone(selectedPlanId, planId, settled.error)) {
+        loseSelectedPlan(planId);
+      } else if (selectedPlanId === planId) {
         reportOperationFailure(nav.plans, settled.error);
       }
     });
+  }
+
+  /**
+   * The selected plan is no more. On the board its name and that it was deleted stay until the
+   * user chooses another plan: one put in its place by itself would be taken for it.
+   */
+  function loseSelectedPlan(planId: string): void {
+    if (planId === planBeingDeleted) {
+      return;
+    }
+    const lastTitle =
+      plan?.title ?? planList.find((entry) => entry.plan_id === planId)?.title ?? gonePlanTitle;
+    plan = null;
+    if (isBoardShown() && lastTitle !== null) {
+      gonePlanTitle = lastTitle;
+      void refreshPlanList();
+    } else {
+      selectedPlanId = null;
+      void readPlanList();
+    }
   }
 
   /** Reads the plans `plansToSettle` named, so each draft meets its plan's current value. */
@@ -2411,35 +2500,45 @@
     if (!(await requestConfirmation({ operation: 'delete_plan', planTitle }))) {
       return;
     }
-    const order = planList.map((entry) => entry.plan_id);
+    planBeingDeleted = planId;
     try {
       await invokeDeletePlan(planId);
     } catch (error) {
       reportOperationFailure(nav.plans, error);
+      planBeingDeleted = null;
+      // What was read of the plan meanwhile was not looked at.
+      if (selectedPlanId === planId) {
+        await readPlan(planId);
+      }
       return;
     }
-    // Focus goes to the row after the deleted one, else the one before, else
-    // the empty list's heading; the board shows the plan of that row.
-    const at = order.indexOf(planId);
-    const neighbour = at < 0 ? null : (order[at + 1] ?? order[at - 1] ?? null);
     if (selectedPlanId === planId) {
-      if (neighbour === null) {
+      const next = planToOpen(
+        planList.filter((entry) => entry.plan_id !== planId),
+        null
+      );
+      if (next === null) {
         selectedPlanId = null;
+        gonePlanTitle = null;
         plan = null;
       } else {
-        void showPlan(neighbour);
+        void showPlan(next);
       }
     }
+    planBeingDeleted = null;
     const read = readPlanList();
-    requestView(
-      'board',
-      BOARD_HEADING,
-      neighbour === null
-        ? { kind: 'heading', scopes: [PLAN_LIST_SCOPE] }
-        : { kind: 'home', scopes: [PLAN_LIST_SCOPE, planRowScope(neighbour)] },
-      read
-    );
+    requestView('board', BOARD_HEADING, null);
     await read;
+  }
+
+  function lookAtPlanTask(planId: string, taskId: string): void {
+    if (plan?.plan_id === planId) {
+      seenPlans = lookAtTask(seenPlans, plan, taskId);
+    }
+  }
+
+  function lookAtPlanInstruction(planId: string, taskId: string, source: ReadingSource): void {
+    seenPlans = lookAtInstruction(seenPlans, planId, taskId, source);
   }
 
   function putPlanEdit(planId: string, task: PlanTaskInfo, fields: EditorFields): void {
@@ -2463,6 +2562,7 @@
       (settled) => {
         if (settled.ok) {
           planDrafts = settlePlanDraft(planDrafts, planId, taskId, sent);
+          seenPlans = assignByUser(seenPlans, settled.value, taskId);
           takePlan(settled.value);
         } else {
           reportOperationFailure(nav.plans, settled.error);
@@ -2479,6 +2579,7 @@
       (settled) => {
         if (settled.ok) {
           planDrafts = discardPlanDraft(planDrafts, planId, taskId);
+          seenPlans = assignByUser(seenPlans, settled.value, taskId);
           takePlan(settled.value);
         } else {
           reportOperationFailure(nav.plans, settled.error);
@@ -3718,6 +3819,12 @@
       case 'windows':
         void closeSidebarList('escape');
         return;
+      case 'board':
+        // What is open on the page closes before it, as when the page itself gets the key.
+        if (boardPage?.stepBack() !== true) {
+          closePage();
+        }
+        return;
       default:
         closePanel(closing);
     }
@@ -4218,6 +4325,7 @@
    * daemon start or another, was never pushed here.
    */
   async function rereadPushedFactsOnce(): Promise<void> {
+    knownPlans = new Map();
     await refreshPlanList();
     const shownPlanId = isBoardShown() ? selectedPlanId : null;
     await Promise.all([
@@ -5326,17 +5434,24 @@
             />
           {:else if isBoardOpen}
             <BoardPage
+              bind:this={boardPage}
               onClose={closePage}
               plansAttention={plansAttention(planList)}
               {planList}
               {selectedPlanId}
               plan={displayedPlan}
+              {gonePlanTitle}
+              rewrite={planRewrite}
+              {knownPlans}
               windows={$registry.windows}
+              {nowMs}
               drafts={shownPlanDrafts}
               {unappliedPlanIds}
               {ownerAssignmentFailure}
               onSelectPlan={selectPlan}
               onDeletePlan={(planId: string) => void deletePlan(planId)}
+              onLookAtTask={lookAtPlanTask}
+              onLookAtInstruction={lookAtPlanInstruction}
               onPutDraft={putPlanEdit}
               onDiscardDraft={discardPlanEdit}
               onSetTaskAssignment={(

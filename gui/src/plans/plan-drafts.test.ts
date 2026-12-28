@@ -12,6 +12,7 @@ import type { PlanInfo, PlanTaskInfo, TaskAssignment } from '../ipc/plan-boundar
 import { unappliedTaskIds, type EditorFields } from './plan-board-model';
 import {
   discardPlanDraft,
+  draftsWithoutTask,
   emptyPlanDrafts,
   isUnappliedDraft,
   planDraftsOf,
@@ -44,6 +45,7 @@ function task(taskId: string, assignment: TaskAssignment | null = SHOWN): PlanTa
         ? { source: 'unassigned', assignment: null }
         : { source: 'parent', assignment },
     window_id: null,
+    window_opened: false,
     report: null,
     review_mark: null,
     has_instruction: false,
@@ -149,6 +151,21 @@ describe('drafts of what is gone are pruned', () => {
 
     expect(planDraftsOf(settled, 'plan-a')).toEqual({ alpha: CODEX });
     expect(planDraftsOf(settled, 'plan-b')).toEqual({ beta: GROK });
+  });
+});
+
+describe('the drafts that end because their task is gone', () => {
+  it('are of the read plan only, and not those of the tasks it still has', () => {
+    const drafts = putPlanDraft(
+      putPlanDraft(emptyPlanDrafts(), 'plan-a', ALPHA, CODEX),
+      'plan-a',
+      BETA,
+      CODEX
+    );
+    const read = plan('plan-a', [ALPHA]);
+
+    expect(draftsWithoutTask(drafts, read)).toEqual(['beta']);
+    expect(draftsWithoutTask(drafts, plan('plan-b', [ALPHA]))).toEqual([]);
   });
 });
 

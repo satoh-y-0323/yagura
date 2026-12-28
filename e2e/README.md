@@ -70,6 +70,8 @@ window's program prints comes later, so wait for its bar with `painted` first.
   screenshot shows behind it. It names no colour, so a new palette that can be read fails no test.
 - **Check that a mark leaves its icon or word in view** with `marks`, which answers for each mark on a button what
   it says, whether it hides a piece of the icon or of the word beside it and whether all of it fits.
+- **Have a plan with windows at work on it** by `offerWorker` before the application starts: a task with the profile
+  `worker` opens a window whose hooks and reports the test writes line by line, and `app.caller` makes the plan.
 - **Check a small screen** with `layOut`, which gives the page that size; `drawn` answers which words and
   icons are left of a part and where, and `sticksOut` how far the page reaches past its edge.
 

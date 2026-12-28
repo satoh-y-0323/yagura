@@ -1606,7 +1606,7 @@ Reads one plan by `plan_id`.
 
 A task window reading its own `instruction` should pass its `task_id`: it keeps the reply short of an MCP client's own output limit.
 
-**A window bound to a task does not see the other tasks' requests and results.** For a caller that is neither the plan's owner nor the GUI, every task bound to another window, or to none, is returned without `instruction`, `instruction_attachment_id` and `report`. Its id, title, dependencies, wave, role, write targets, assignment, `window_id`, `instruction_notice` and `review_mark` are still shown. To pass a result on, the owner points to its attachment (see [Who can read an attachment](#who-can-read-an-attachment)).
+**A window bound to a task does not see the other tasks' requests and results.** For a caller that is neither the plan's owner nor the GUI, every task bound to another window, or to none, is returned without `instruction`, `instruction_attachment_id` and `report`. Its id, title, dependencies, wave, role, write targets, assignment, `window_id`, `window_opened`, `instruction_notice` and `review_mark` are still shown. To pass a result on, the owner points to its attachment (see [Who can read an attachment](#who-can-read-an-attachment)).
 
 **Output:**
 ```json
@@ -1628,6 +1628,7 @@ A task window reading its own `instruction` should pass its `task_id`: it keeps 
       "user": null,
       "resolved": { "source": "parent", "assignment": { "profile": "profile-a", "model": null, "effort": null } },
       "window_id": "w-task",
+      "window_opened": true,
       "instruction": "Rewrite src/parser.rs on top of the new types.\nKeep the public API unchanged.",
       "instruction_notice": { "state": "delivered", "at": 1767225600 },
       "review_mark": "changed"
@@ -1645,6 +1646,8 @@ A task window reading its own `instruction` should pass its `task_id`: it keeps 
 A task that has been reported on (see [send_report](#send_report)) also carries `report`: `{ "outcome", "summary", "attachment_id", "reported_at" }`, where `attachment_id` is `null` when the reporter pointed to none and `reported_at` is in Unix epoch seconds. The key is left out entirely while the task has no report. Likewise, `instruction` and `instruction_attachment_id` carry the task's request (see [create_plan](#create_plan)) and each is left out entirely for a task that has none.
 
 **`ticket_ref`** is the reference the plan was made with (see [create_plan](#create_plan)), as given; it is left out entirely for a plan made without one.
+
+**`window_opened`** tells whether a window was ever opened for the task. It stays `true` when a daemon start clears `window_id` because that window is gone, so a task that never started can be told from one that did.
 
 **`review`** is the plan's standing in the approval gate, `"pending"` or `"approved"`; it is left out entirely when the daemon's `plan_approval_required` policy was off when the plan was created. **`version`** is a counter `update_plan` raises by one every time it replaces the plan's tasks, starting at `0`; this bridge exposes no tool to approve a plan or acknowledge its changes -- that is the GUI operator's action, and it reads the plan's version at the moment of deciding, rejecting a concurrent `update_plan` between that read and the decision rather than approving or acknowledging tasks it never saw. **A task's `review_mark`** is `"new"` or `"changed"` since the plan was last approved, as `update_plan` recorded it; the key is left out entirely for a task with no mark. See [Confirming a plan](plans.md#confirming-a-plan) for the full gate.
 
@@ -1675,7 +1678,7 @@ Lists every plan visible to the caller.
 }
 ```
 
-A plan appears here when the calling window owns it, or holds a task the calling window is bound to (opened for with [open_task_window](#open_task_window)); a plan outside both sets is left out entirely rather than appearing with any code.
+A plan appears here when the calling window owns it, or holds a task the calling window is bound to (opened for with [open_task_window](#open_task_window)); a plan outside both sets is left out entirely rather than appearing with any code. The plans come in the order they were made, the oldest first.
 
 `review` mirrors [get_plan](#get_plan)'s field of the same name and is left out entirely under the same condition. `unseen_changes` is `true` while any of the plan's tasks carries a `review_mark` that `mark_plan_seen` has not yet cleared (see [Confirming a plan](plans.md#confirming-a-plan)); it is always present. `ticket_ref` is the reference the plan was made with (see [Plans made from a ticket](plans.md#plans-made-from-a-ticket)), as given; the key is left out for a plan made without one.
 

@@ -1,17 +1,15 @@
 /**
- * Pure display logic for the plans board: lays out the wave columns and
- * assignment labels the daemon already computed, and derives window liveness
- * from the GUI's own window list rather than from the plan, which carries no
- * liveness, so a card follows a window closing or opening without the plan
- * being read again.
+ * Pure display logic for the plans board: the assignment labels the daemon
+ * already computed, the review, and window liveness, derived from the GUI's own
+ * window list rather than from the plan, which carries no liveness, so a card
+ * follows a window closing or opening without the plan being read again. Which
+ * column a task stands in is told in `task-stages.ts`.
  */
 import type {
   AssignmentSource,
   PlanInfo,
   PlanSummary,
   PlanTaskInfo,
-  ReportOutcome,
-  ResolvedAssignment,
   TaskAssignment,
   ReviewMark,
 } from '../ipc/plan-boundary';
@@ -25,7 +23,10 @@ import { needsYou } from '../status-tone';
 import type { WindowEntry } from '../stores/window-registry';
 
 /** The least of a window-list entry the board needs to read. */
-export type BoardWindow = Pick<WindowEntry, 'windowId' | 'displayName' | 'detected' | 'taskReport'>;
+export type BoardWindow = Pick<
+  WindowEntry,
+  'windowId' | 'displayName' | 'detected' | 'taskReport' | 'statusAtMs' | 'statusDetail'
+>;
 
 /** A window a plan names, resolved against the window list. */
 export type BoardWindowState =
@@ -37,19 +38,6 @@ export type BoardWindowState =
       needsYou: boolean;
     }
   | { kind: 'none' };
-
-/** One task, laid out with the window state of the window it names. */
-export interface TaskCard {
-  task: PlanTaskInfo;
-  window: BoardWindowState;
-}
-
-/** One column of the board, in the daemon's own wave order. */
-export interface WaveColumn {
-  /** The wave's position in the daemon's `waves`. */
-  wave: number;
-  cards: TaskCard[];
-}
 
 /** What changed and may call for the board to read something again. */
 export type PlanBoardEvent =
@@ -74,7 +62,7 @@ export interface EditorFields {
   effort: string;
 }
 
-/** The banner a plan shows about its review, `null` for none. */
+/** What a plan shows about its review, `null` for none. */
 export type ReviewBannerKind = 'pending' | 'approved' | 'changed' | null;
 
 /** What the sidebar flags about the plans, and for how many of them; `null` for nothing. */
@@ -90,7 +78,10 @@ export type PlanReadTrigger = 'open' | 'push';
  * the two, and every place the board shows a window (owner, bound window,
  * candidate list) goes through one of them.
  */
-function liveEntry(windows: readonly BoardWindow[], windowId: string | null): BoardWindow | null {
+export function liveEntry(
+  windows: readonly BoardWindow[],
+  windowId: string | null
+): BoardWindow | null {
   const entry = windows.find((window) => window.windowId === windowId);
   if (entry === undefined || entry.detected.status === 'exited') {
     return null;
@@ -125,25 +116,6 @@ export function planOwner(plan: PlanInfo, windows: readonly BoardWindow[]): Boar
   return resolveBoardWindow(windows, plan.owner_window);
 }
 
-/**
- * Lays out the wave columns from `plan.waves` and `plan.tasks` alone: the
- * daemon has already computed the grouping and the order, so this only reads
- * it and resolves each task's bound window against the window list.
- */
-export function buildWaveColumns(plan: PlanInfo, windows: readonly BoardWindow[]): WaveColumn[] {
-  const taskById = new Map(plan.tasks.map((task) => [task.task_id, task]));
-  return plan.waves.map((taskIds, wave) => ({
-    wave,
-    cards: taskIds.flatMap((taskId) => {
-      const task = taskById.get(taskId);
-      if (task === undefined) {
-        return [];
-      }
-      return [{ task, window: resolveBoardWindow(windows, task.window_id) }];
-    }),
-  }));
-}
-
 const ASSIGNMENT_SOURCE_KEYS: Record<AssignmentSource, string> = {
   user: 'sourceUser',
   parent: 'sourceParent',
@@ -155,21 +127,6 @@ const ASSIGNMENT_SOURCE_KEYS: Record<AssignmentSource, string> = {
 /** The plans message key that labels one {@link AssignmentSource}. */
 export function assignmentSourceKey(source: AssignmentSource): string {
   return ASSIGNMENT_SOURCE_KEYS[source];
-}
-
-const REPORT_OUTCOME_KEYS: Record<ReportOutcome, string> = {
-  succeeded: 'reportSucceeded',
-  failed: 'reportFailed',
-};
-
-/** The plans message key that labels one {@link ReportOutcome}. */
-export function reportOutcomeKey(outcome: ReportOutcome): string {
-  return REPORT_OUTCOME_KEYS[outcome];
-}
-
-/** Whether a resolved assignment has no winning source. */
-export function isUnassigned(resolved: ResolvedAssignment): boolean {
-  return resolved.source === 'unassigned';
 }
 
 /**
@@ -193,19 +150,16 @@ export function planReloadFor(event: PlanBoardEvent, selectedPlanId: string | nu
 }
 
 /**
- * Drops the selection only when the read that failed named the plan still
- * selected and was refused as `plan_not_found`; a selection made after the
- * failed read was sent no longer matches `failedPlanId` and is kept.
+ * Whether a failed read tells that the selected plan is gone: only when the read named the plan
+ * still selected and was refused as `plan_not_found`. A selection made after the read was sent
+ * no longer matches `failedPlanId`.
  */
-export function selectionAfterPlanReadFailure(
+export function isSelectedPlanGone(
   selectedPlanId: string | null,
   failedPlanId: string,
   error: unknown
-): string | null {
-  if (selectedPlanId !== failedPlanId) {
-    return selectedPlanId;
-  }
-  return isPlanNotFound(error) ? null : selectedPlanId;
+): boolean {
+  return selectedPlanId === failedPlanId && isPlanNotFound(error);
 }
 
 /** Whether a plan command was refused because the daemon no longer has the plan. */
@@ -284,7 +238,7 @@ function hasReviewMark(plan: PlanInfo): boolean {
   return plan.tasks.some((task) => task.review_mark !== null);
 }
 
-/** The review banner for `plan`: an approved plan whose tasks carry marks shows as changed. */
+/** What `plan` shows about its review: an approved plan whose tasks carry marks shows as changed. */
 export function reviewBannerKind(plan: PlanInfo): ReviewBannerKind {
   switch (plan.review) {
     case null:
@@ -433,19 +387,4 @@ export function withRetainedMarks(
 /** The focus scope of one plan on the board, so a request can name a place inside it. */
 export function planScope(planId: string): string {
   return `plan:${planId}`;
-}
-
-/**
- * The focus scope around the Board's list of plans, or around its empty
- * state while there is no plan: a row's scope sits inside it, so a row that
- * leaves finds its siblings among the rows only.
- */
-export const PLAN_LIST_SCOPE = 'plan-list';
-
-/**
- * The focus scope of one plan's row in the plan list: its own namespace, so it
- * never names the same place as the plan's board, {@link planScope}.
- */
-export function planRowScope(planId: string): string {
-  return `plan-row:${planId}`;
 }

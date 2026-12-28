@@ -88,6 +88,7 @@ fn task(task_id: &str, review_mark: Option<ReviewMark>) -> PlanTaskInfo {
             assignment: Some(assignment("claude-code")),
         },
         window_id: None,
+        window_opened: false,
         report: None,
         instruction: None,
         instruction_notice: None,

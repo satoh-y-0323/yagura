@@ -21,11 +21,23 @@ export interface ButtonGuard {
   accepts: (event: Event) => boolean;
 }
 
-/** Where `node` is on the page as laid out: scrolling the page brings nothing else under the pointer. */
+/**
+ * Where `node` is on the page as laid out: scrolling the page, or a part of it that holds the
+ * node, brings nothing else under the pointer.
+ */
 function placeOf(node: HTMLElement): string {
   const page = document.documentElement.getBoundingClientRect();
   const { left, top, width, height } = node.getBoundingClientRect();
-  return [left - page.left, top - page.top, width, height].map(Math.round).join();
+  let [x, y] = [left - page.left, top - page.top];
+  for (
+    let around = node.parentElement;
+    around !== null && around !== document.documentElement;
+    around = around.parentElement
+  ) {
+    x += around.scrollLeft;
+    y += around.scrollTop;
+  }
+  return [x, y, width, height].map(Math.round).join();
 }
 
 export function createButtonGuard(): ButtonGuard {

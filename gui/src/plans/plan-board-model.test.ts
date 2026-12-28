@@ -1,7 +1,6 @@
 /**
- * The plans board's display logic, measured as pure functions: the wave
- * columns laid out from the daemon's own grouping, the assignment source and
- * the report outcome shown on a card, which windows are alive and what they
+ * The plans board's display logic, measured as pure functions: the assignment
+ * source, which windows are alive and what they
  * are called (read from the GUI's window list rather than from the plan),
  * when to read the plan again, what the assignment editor and the owner
  * picker offer, and the review gate: which banner a plan shows, which edits
@@ -11,148 +10,32 @@
 import { describe, expect, it } from 'vitest';
 import { get } from 'svelte/store';
 
-import type {
-  AssignmentSource,
-  PlanInfo,
-  PlanSummary,
-  PlanTaskInfo,
-  TaskAssignment,
-} from '../ipc/plan-boundary';
-import {
-  foldExternalText,
-  formatCommandLine,
-  formatPathForDisplay,
-  sanitizeForDisplay,
-} from '../display/untrusted-text';
+import type { AssignmentSource, PlanTaskInfo } from '../ipc/plan-boundary';
 import { CommandFailureError } from '../ipc/session-boundary';
-import type { ProfileEntry, ProfileLimit, WindowInfo } from '../ipc/session-client';
+import type { WindowInfo } from '../ipc/session-client';
 import { plans } from '../ui-messages';
+import { launchProfile, listed, plan, planSummary, task, unknownWindow } from '../test-utils/plans';
 import { createWindowRegistry, type WindowEntry } from '../stores/window-registry';
 
 import {
   assignmentFromEditor,
   assignmentSourceKey,
-  buildWaveColumns,
-  isUnassigned,
+  isSelectedPlanGone,
   isWindowLive,
   ownerCandidates,
   planOwner,
   planReloadFor,
-  planRowScope,
   plansAttention,
-  planScope,
-  reportOutcomeKey,
   resolveBoardWindow,
   reviewBannerKind,
   reviewMarksOf,
-  selectionAfterPlanReadFailure,
   shouldMarkPlanSeen,
   taskOpenRefusal,
   unappliedTaskIds,
   withRetainedMarks,
   type BoardWindow,
-  type BoardWindowState,
   type EditorFields,
-  type WaveColumn,
 } from './plan-board-model';
-
-function listed(
-  windowId: string,
-  name: string,
-  status: 'running' | 'idle' | 'exited'
-): BoardWindow {
-  return { windowId, displayName: sanitizeForDisplay(name), detected: { status } };
-}
-
-function unknownWindow(windowId: string, name: string): BoardWindow {
-  return {
-    windowId,
-    displayName: sanitizeForDisplay(name),
-    detected: { status: 'unknown', reason: null },
-  };
-}
-
-const CLAUDE: TaskAssignment = { profile: 'claude', model: 'opus', effort: 'high' };
-
-function task(taskId: string, wave: number, overrides: Partial<PlanTaskInfo> = {}): PlanTaskInfo {
-  return {
-    task_id: taskId,
-    title: sanitizeForDisplay(`Task ${taskId}`),
-    role: null,
-    depends_on: [],
-    writes: [],
-    wave,
-    parent: null,
-    user: null,
-    resolved: { source: 'parent', assignment: CLAUDE },
-    window_id: null,
-    report: null,
-    review_mark: null,
-    has_instruction: false,
-    instruction: null,
-    instruction_attachment_id: null,
-    ...overrides,
-  };
-}
-
-function plan(overrides: Partial<PlanInfo> = {}): PlanInfo {
-  return {
-    plan_id: 'plan-a',
-    title: sanitizeForDisplay('Ship the ledger'),
-    cwd: 'C:\\work\\repo',
-    owner_window: 'w-owner',
-    waves: [['alpha'], ['beta']],
-    tasks: [task('alpha', 0), task('beta', 1, { depends_on: [sanitizeForDisplay('alpha')] })],
-    roles_warning: null,
-    review: null,
-    version: 0,
-    ...overrides,
-  };
-}
-
-function cardIds(columns: WaveColumn[]): string[][] {
-  return columns.map((column) => column.cards.map((card) => card.task.task_id));
-}
-
-describe('wave columns follow the daemon grouping', () => {
-  it('lays out columns in the order of waves and cards in the order each wave lists them', () => {
-    const detail = plan({
-      owner_window: null,
-      waves: [['gamma', 'alpha'], ['delta'], ['beta', 'epsilon']],
-      tasks: [
-        task('alpha', 0),
-        task('beta', 2),
-        task('gamma', 0),
-        task('delta', 1),
-        task('epsilon', 2),
-      ],
-    });
-
-    const columns = buildWaveColumns(detail, []);
-
-    expect(cardIds(columns)).toEqual([['gamma', 'alpha'], ['delta'], ['beta', 'epsilon']]);
-    expect(columns.map((column) => column.wave)).toEqual([0, 1, 2]);
-  });
-
-  it('carries each task as the daemon reported it', () => {
-    const beta = task('beta', 1, {
-      role: sanitizeForDisplay('reviewer'),
-      writes: [formatPathForDisplay('src/lib.rs')],
-      depends_on: [sanitizeForDisplay('alpha')],
-      user: { profile: 'codex', model: null, effort: 'medium' },
-      resolved: { source: 'user', assignment: { profile: 'codex', model: null, effort: 'medium' } },
-    });
-    const detail = plan({ tasks: [task('alpha', 0), beta] });
-
-    const columns = buildWaveColumns(detail, []);
-
-    expect(columns[1]?.cards[0]?.task).toEqual(beta);
-  });
-
-  it('yields no columns for a plan without waves', () => {
-    expect(buildWaveColumns(plan({ waves: [], tasks: [] }), [])).toEqual([]);
-  });
-});
 
 describe('assignment source display', () => {
   const sources: AssignmentSource[] = ['user', 'parent', 'role', 'unassigned'];
@@ -165,30 +48,6 @@ describe('assignment source display', () => {
       expect(key.length).toBeGreaterThan(0);
     }
     expect(new Set(keys).size).toBe(sources.length);
-  });
-
-  it('tells an unassigned task from an assigned one', () => {
-    expect(isUnassigned({ source: 'unassigned', assignment: null })).toBe(true);
-    for (const source of ['user', 'parent', 'role'] as const) {
-      expect(isUnassigned({ source, assignment: CLAUDE })).toBe(false);
-    }
-  });
-});
-
-describe('report outcome display', () => {
-  it('labels a succeeded report with the reportSucceeded plans message', () => {
-    expect(reportOutcomeKey('succeeded')).toBe('reportSucceeded');
-  });
-
-  it('labels a failed report with the reportFailed plans message', () => {
-    expect(reportOutcomeKey('failed')).toBe('reportFailed');
-  });
-
-  it('names only keys the plans messages define', () => {
-    const plansKeys = Object.keys(plans);
-    for (const outcome of ['succeeded', 'failed'] as const) {
-      expect(plansKeys).toContain(reportOutcomeKey(outcome));
-    }
   });
 });
 
@@ -277,28 +136,7 @@ describe('the plan owner', () => {
   });
 });
 
-describe('the window bound to a task card', () => {
-  function cardWindow(windowId: string | null, windows: readonly BoardWindow[]): BoardWindowState {
-    const detail = plan({ waves: [['alpha']], tasks: [task('alpha', 0, { window_id: windowId })] });
-    const card = buildWaveColumns(detail, windows)[0]?.cards[0];
-    if (card === undefined) {
-      throw new Error('the plan should yield one card');
-    }
-    return card.window;
-  }
-
-  it('names a live bound window from the window list', () => {
-    const windows = [listed('w-task', 'implementer', 'running')];
-
-    expect(cardWindow('w-task', windows)).toEqual({
-      kind: 'live',
-      windowId: 'w-task',
-      displayName: 'implementer',
-      detected: { status: 'running' },
-      needsYou: false,
-    });
-  });
-
+describe('the window a task was opened in', () => {
   it('needs the user while it waits for input, but not once its report waits on the owner', () => {
     const waiting: BoardWindow = {
       ...listed('w-task', 'implementer', 'idle'),
@@ -306,45 +144,8 @@ describe('the window bound to a task card', () => {
     };
     const reported: BoardWindow = { ...waiting, taskReport: { seq: 1, state: 'standing' } };
 
-    expect(cardWindow('w-task', [waiting])).toMatchObject({ needsYou: true });
-    expect(cardWindow('w-task', [reported])).toMatchObject({ needsYou: false });
-  });
-
-  it('shows no window for an unlisted id, an exited window, or a task never opened', () => {
-    expect(cardWindow('w-task', [listed('w-other', 'other', 'running')])).toEqual({ kind: 'none' });
-    expect(cardWindow('w-task', [listed('w-task', 'implementer', 'exited')])).toEqual({
-      kind: 'none',
-    });
-    expect(cardWindow(null, [listed('w-task', 'implementer', 'running')])).toEqual({
-      kind: 'none',
-    });
-  });
-
-  it('resolves each card against the window list on its own', () => {
-    const detail = plan({
-      owner_window: null,
-      waves: [['alpha', 'beta', 'gamma']],
-      tasks: [
-        task('alpha', 0, { window_id: 'w-a' }),
-        task('beta', 0, { window_id: 'w-b' }),
-        task('gamma', 0, { window_id: 'w-c' }),
-      ],
-    });
-    const windows = [listed('w-c', 'third', 'idle'), listed('w-b', 'second', 'exited')];
-
-    const cards = buildWaveColumns(detail, windows)[0]?.cards ?? [];
-
-    expect(cards.map((card) => card.window)).toEqual([
-      { kind: 'none' },
-      { kind: 'none' },
-      {
-        kind: 'live',
-        windowId: 'w-c',
-        displayName: 'third',
-        detected: { status: 'idle' },
-        needsYou: false,
-      },
-    ]);
+    expect(resolveBoardWindow([waiting], 'w-task')).toMatchObject({ needsYou: true });
+    expect(resolveBoardWindow([reported], 'w-task')).toMatchObject({ needsYou: false });
   });
 
   it('uses the same rule as the owner', () => {
@@ -355,10 +156,9 @@ describe('the window bound to a task card', () => {
       [unknownWindow('w-x', 'x')],
     ];
     for (const windows of lists) {
-      const card = cardWindow('w-x', windows);
-      expect(card).toEqual(resolveBoardWindow(windows, 'w-x'));
-      expect(card).toEqual(planOwner(plan({ owner_window: 'w-x' }), windows));
-      expect(card.kind === 'live').toBe(isWindowLive(windows, 'w-x'));
+      const window = resolveBoardWindow(windows, 'w-x');
+      expect(window).toEqual(planOwner(plan({ owner_window: 'w-x' }), windows));
+      expect(window.kind === 'live').toBe(isWindowLive(windows, 'w-x'));
     }
   });
 });
@@ -587,52 +387,39 @@ describe('unapplied assignment edits', () => {
 });
 
 describe('the plans flag in the sidebar', () => {
-  function summary(planId: string, overrides: Partial<PlanSummary> = {}): PlanSummary {
-    return {
-      plan_id: planId,
-      title: sanitizeForDisplay(`Plan ${planId}`),
-      owner_window: null,
-      task_count: 1,
-      review: null,
-      unseen_changes: false,
-      ticket_ref: null,
-      ...overrides,
-    };
-  }
-
   it('flags nothing when there are no plans', () => {
     expect(plansAttention([])).toBeNull();
   });
 
   it('flags nothing when every plan is settled and seen', () => {
-    const summaries = [summary('a'), summary('b', { review: 'approved' })];
+    const summaries = [planSummary('a'), planSummary('b', { review: 'approved' })];
     expect(plansAttention(summaries)).toBeNull();
   });
 
   it('counts the plans waiting for approval', () => {
     const summaries = [
-      summary('a', { review: 'pending' }),
-      summary('b', { review: 'approved' }),
-      summary('c', { review: 'pending' }),
+      planSummary('a', { review: 'pending' }),
+      planSummary('b', { review: 'approved' }),
+      planSummary('c', { review: 'pending' }),
     ];
     expect(plansAttention(summaries)).toEqual({ kind: 'pending', count: 2 });
   });
 
   it('counts the plans with unseen changes when none waits for approval', () => {
     const summaries = [
-      summary('a', { review: 'approved', unseen_changes: true }),
-      summary('b', { review: 'approved' }),
-      summary('c', { review: 'approved', unseen_changes: true }),
-      summary('d', { review: 'approved', unseen_changes: true }),
+      planSummary('a', { review: 'approved', unseen_changes: true }),
+      planSummary('b', { review: 'approved' }),
+      planSummary('c', { review: 'approved', unseen_changes: true }),
+      planSummary('d', { review: 'approved', unseen_changes: true }),
     ];
     expect(plansAttention(summaries)).toEqual({ kind: 'changed', count: 3 });
   });
 
   it('puts plans waiting for approval first when both kinds are present', () => {
     const summaries = [
-      summary('a', { review: 'approved', unseen_changes: true }),
-      summary('b', { review: 'pending' }),
-      summary('c', { review: 'approved', unseen_changes: true }),
+      planSummary('a', { review: 'approved', unseen_changes: true }),
+      planSummary('b', { review: 'pending' }),
+      planSummary('c', { review: 'approved', unseen_changes: true }),
     ];
     expect(plansAttention(summaries)).toEqual({ kind: 'pending', count: 1 });
   });
@@ -710,12 +497,6 @@ describe('the default assignment source', () => {
 });
 
 describe('the board against input the daemon should not send', () => {
-  it('leaves out a task a wave names but the plan does not hold', () => {
-    const columns = buildWaveColumns(plan({ waves: [['alpha', 'ghost'], ['beta']] }), []);
-
-    expect(cardIds(columns)).toEqual([['alpha'], ['beta']]);
-  });
-
   it('finds no live window for a null id even when the list holds a window with an odd id', () => {
     expect(resolveBoardWindow([listed('null', 'odd', 'running')], null)).toEqual({ kind: 'none' });
   });
@@ -747,7 +528,7 @@ describe('reading again after a push', () => {
   });
 });
 
-describe('dropping a selection after a failed read', () => {
+describe('a selected plan that is gone', () => {
   /** A read the daemon refused with `code`, the way the plan client rejects it. */
   const rejected = (code: string, reason = ''): CommandFailureError =>
     new CommandFailureError({
@@ -758,11 +539,9 @@ describe('dropping a selection after a failed read', () => {
       text: `the daemon rejected the request: ${code}${reason === '' ? '' : `: ${reason}`}`,
     });
 
-  it('drops it when the daemon refused the shown plan as not found, with or without a reason', () => {
-    expect(selectionAfterPlanReadFailure('p', 'p', rejected('plan_not_found'))).toBeNull();
-    expect(
-      selectionAfterPlanReadFailure('p', 'p', rejected('plan_not_found', 'no such plan'))
-    ).toBeNull();
+  it('is told by the daemon refusing it as not found, with or without a reason', () => {
+    expect(isSelectedPlanGone('p', 'p', rejected('plan_not_found'))).toBe(true);
+    expect(isSelectedPlanGone('p', 'p', rejected('plan_not_found', 'no such plan'))).toBe(true);
   });
 
   it.each<[string, () => unknown]>([
@@ -785,18 +564,13 @@ describe('dropping a selection after a failed read', () => {
     ['a number', () => 42],
     ['null', () => null],
     ['an object', () => ({ code: 'plan_not_found' })],
-  ])('keeps it for %s', (_label, error) => {
-    expect(selectionAfterPlanReadFailure('p', 'p', error())).toBe('p');
+  ])('is not told by %s', (_label, error) => {
+    expect(isSelectedPlanGone('p', 'p', error())).toBe(false);
   });
 
-  it('keeps a selection made after the failed read was sent', () => {
-    expect(selectionAfterPlanReadFailure('plan-b', 'plan-a', rejected('plan_not_found'))).toBe(
-      'plan-b'
-    );
-  });
-
-  it('keeps no selection when there was none', () => {
-    expect(selectionAfterPlanReadFailure(null, 'p', rejected('plan_not_found'))).toBeNull();
+  it('is not another one selected after the failed read was sent, nor none', () => {
+    expect(isSelectedPlanGone('plan-b', 'plan-a', rejected('plan_not_found'))).toBe(false);
+    expect(isSelectedPlanGone(null, 'p', rejected('plan_not_found'))).toBe(false);
   });
 });
 
@@ -832,19 +606,6 @@ describe('unapplied edits: one field at a time', () => {
   });
 });
 
-describe('focus scope keys', () => {
-  it('keys a plan list row apart from the plan board, and each plan apart from the others', () => {
-    const keys = [
-      planRowScope('plan-a'),
-      planScope('plan-a'),
-      planRowScope('plan-b'),
-      planScope('plan-b'),
-    ];
-
-    expect(new Set(keys).size).toBe(keys.length);
-  });
-});
-
 describe('retained marks', () => {
   it('gives back the very plan when there are no marks to retain', () => {
     const current = plan();
@@ -852,37 +613,6 @@ describe('retained marks', () => {
     expect(withRetainedMarks(current, {})).toBe(current);
   });
 });
-
-function launchProfile(id: string, limits: ProfileLimit['capability'][]): ProfileEntry {
-  return {
-    id,
-    displayId: sanitizeForDisplay(id),
-    displayName: sanitizeForDisplay(`${id} name`),
-    displayDetection: null,
-    displayDetectionWarning: null,
-    cwd: null,
-    displayCommand: formatCommandLine([id]),
-    available: true,
-    reason: null,
-    unavailableKind: null,
-    guidance: null,
-    model: null,
-    effort: null,
-    enabled: true,
-    takesRole: true,
-    limits: limits.map((capability) => ({
-      capability,
-      reason: foldExternalText(`the ${capability} cannot pass a .cmd file unchanged`),
-      guidance: {
-        text: foldExternalText('Use the WSL profile.'),
-        command: null,
-        displayCommand: null,
-        url: null,
-        displayUrl: null,
-      },
-    })),
-  };
-}
 
 describe('taskOpenRefusal', () => {
   const profiles = [

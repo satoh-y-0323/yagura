@@ -601,6 +601,47 @@ fn a_plan_written_at_v15_or_v16_survives_every_later_migration_with_no_ticket_re
     }
 }
 
+/// A plan stored before a task kept whether a window was ever opened for it: the tasks that
+/// still name one, and the ones that hold what only an opened window leaves behind, are read as
+/// opened, and the rest as never started.
+#[test]
+fn tasks_stored_before_migration_032_are_opened_when_they_hold_what_a_window_left() {
+    let db = temp_store_db("store-v31-window-opened");
+    let mut conn = rusqlite::Connection::open(&db.path).expect("a seed connection must open");
+    store::apply_migrations(&mut conn, &store::MIGRATIONS[..31])
+        .expect("the first 31 migrations must apply");
+    conn.execute_batch(
+        "INSERT INTO plan (plan_id, title, cwd, owner_window, created_at, updated_at) \
+         VALUES ('p', 'plan', 'C:/work', NULL, 1000, 1000); \
+         INSERT INTO plan_task (plan_id, task_id, seq, title, window_id, report_outcome, \
+                                instruction_notice_state) \
+         VALUES ('p', 'bound', 0, 't', 'w1', NULL, NULL), \
+                ('p', 'instructed', 1, 't', NULL, NULL, 'window_closed'), \
+                ('p', 'reported', 2, 't', NULL, 'failed', NULL), \
+                ('p', 'unstarted', 3, 't', NULL, NULL, NULL);",
+    )
+    .expect("seeding a v31 plan must succeed");
+    store::apply_migrations(&mut conn, store::MIGRATIONS)
+        .expect("the later migrations must apply on v31");
+
+    let opened: Vec<(String, bool)> = conn
+        .prepare("SELECT task_id, window_opened FROM plan_task ORDER BY seq")
+        .expect("the task query must prepare")
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .expect("the task query must run")
+        .map(|row| row.expect("a task row must decode"))
+        .collect();
+    assert_eq!(
+        opened,
+        [
+            ("bound".to_string(), true),
+            ("instructed".to_string(), true),
+            ("reported".to_string(), true),
+            ("unstarted".to_string(), false),
+        ]
+    );
+}
+
 /// The fixture that rewinds a store so a daemon migrates it again does bring back what the
 /// last migration dropped. Rewound to schema 26, the five ticket tables are defined as
 /// they were at 26 and the plan carries the two ticket columns and no reference column;

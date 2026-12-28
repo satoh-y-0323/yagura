@@ -28,6 +28,7 @@ const TASK: PlanTaskInfo = {
   user: null,
   resolved: { source: 'unassigned', assignment: null },
   window_id: null,
+  window_opened: false,
   report: null,
   review_mark: null,
   has_instruction: true,
@@ -41,12 +42,11 @@ function draw(task: PlanTaskInfo, source: ReadingSource): string {
       task,
       kind: 'instruction',
       source,
-      isOverlaid: false,
-      workWidth: null,
+      headingId: 'pane-heading',
       onRead: () => Promise.reject(new Error('nothing is read on the server')),
+      onShown: () => undefined,
       onCopy: () => Promise.resolve(),
       onClose: () => undefined,
-      onGoneChange: () => undefined,
     },
   }).body;
 }

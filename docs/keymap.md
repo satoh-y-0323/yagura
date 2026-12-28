@@ -232,10 +232,17 @@ The Board is a page like Settings, and the rules above hold for it with these di
 - The operations on the current window do nothing, and say **No window on screen**. Those that
   arrange the windows say **Close Board to arrange windows**.
 - Choosing a window closes the page and goes to that window in every way listed for Settings,
-  and so does a window's name on a task card.
-- `Esc` in the page, its **✕**, the **Board** button in the sidebar and `toggle-plans` close it.
-  Closing a notification bar card and `toggle-sidebar-focus` leave it open and bring focus back
+  and so does pressing the card of a task under **Now**.
+- `Esc` in the page, its **✕**, the **Board** button in the sidebar and `toggle-plans` close it. While a
+  task's details are open, `Esc` in the page closes them first, and over a report or an instruction it goes back to the
+  details. Closing a notification bar card and `toggle-sidebar-focus` leave the page open and bring focus back
   into it, to the place in the page you were last in.
+- `Enter` on **Approve plan** acts once the plan has been on the page for half a second, and so does choosing a window in
+  the menu of **Change owner…**.
+- `Tab` goes through the plan's name, which opens the list of plans, the button to another plan that waits for your
+  review, the `⋯` menu, **Approve plan**, and the cards of **Now**, **Next** and **Done** from top to bottom. Beside the
+  card of a task with an open window, the next `Tab` is the button for its details. On the divider beside the details,
+  `←` and `→` change their width.
 - A window that an AI opens, or that ends, does not close the page. The page keeps what you
   changed in a plan's assignments until you apply or discard it (see
   [Plans](plans.md#the-board-page)).
@@ -270,8 +277,8 @@ while the app runs: quitting yagura loses them without asking.
   and says why, while a prompt is longer than 16,384 bytes.
 - When the row you are in goes away, whether you removed it or an AI or another client changed
   what it shows, focus moves to the next row, else to the row before it, else to the heading of the
-  section. In a row, focus goes to its main control, such as a role's name field or a card's
-  title.
+  section. In a row, focus goes to its main control, such as a role's name field or a task's
+  card.
 - When rows change order because of a change made elsewhere (a card moves to another column, the
   role table is read again), focus stays on the same control of the same thing.
 - Opening Settings from the sidebar or `toggle-settings` puts focus on the selected section in its
@@ -280,14 +287,14 @@ while the app runs: quitting yagura loses them without asking.
 - **Notification settings** in the Notifications list opens Settings at the heading of the
   **Notifications** section. **How to install** on a notice opens the **Profiles** section at its
   heading, and then the row of that profile with its details open.
-- Opening the Board from the sidebar or `toggle-plans` puts focus on the page's heading. The Board
-  has no tabs: the plan list and the chosen plan are shown together.
-- **Open plan in the Board** in an owner window's menu opens the Board with that plan chosen and puts
-  focus on the plan's heading.
-- Choosing a plan in the plan list leaves focus on its row. When you delete a plan, focus goes to
-  the next row of the list, else the row before it, else the heading of the empty state.
+- Opening the Board from the sidebar, `toggle-plans` or **Open plan in the Board** in an owner window's menu puts
+  focus on the page's heading, which is the name of the plan it shows. When you delete a plan, focus goes there too.
+- Choosing a plan in the list of plans leaves focus on the plan's name. After **Approve plan**, focus is on
+  **Approved** below the name.
+- Opening a task's details puts focus on their heading, and closing them puts it back on the card or the button that
+  opened them, unless it is on another part of the page, where it stays. Going back from a report or an instruction puts it on the button that opened that.
 - When the place focus is going to is drawn only after yagura has read it (the profile row, the
-  card you go back to, the plan), focus lands on the heading first and moves on once the place is
+  card you go back to), focus lands on the heading first and moves on once the place is
   drawn. If you have moved focus in the meantime, it stays where you put it. Nothing happens if you
   press a key while focus is on a heading.
 - Focus never moves out of these into a window's terminal or the sidebar on its own, so what you

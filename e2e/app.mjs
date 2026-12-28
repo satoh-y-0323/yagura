@@ -116,6 +116,43 @@ export class App {
     return this.program("poster.mjs", join(E2E_BIN_DIR, "yagura-mcp"), posts);
   }
 
+  /** The command that uses the tools each line added to the file `calls` names, as an agent does. */
+  caller(calls) {
+    return this.program("caller.mjs", join(E2E_BIN_DIR, "yagura-mcp"), calls);
+  }
+
+  /**
+   * Has the application offer only the profiles `Shell` and `Worker`. A task with the profile
+   * `worker` opens a window that does what is added to its files in the directory this returns, as
+   * `worker.mjs` says. For `beforeStart`: the daemon looks for its profiles as it starts.
+   */
+  offerWorker() {
+    const profiles = join(this.home, "profiles");
+    const orders = join(this.home, "work");
+    for (const directory of [profiles, orders]) mkdirSync(directory);
+    const command = this.program(
+      "worker.mjs",
+      join(E2E_BIN_DIR, "yagura-mcp"),
+      orders,
+    );
+    const profile = (...lines) => `${["schema = 1", ...lines].join("\n")}\n`;
+    writeFileSync(
+      join(profiles, "shell.toml"),
+      profile('display_name = "Shell"'),
+    );
+    writeFileSync(
+      join(profiles, "worker.toml"),
+      profile(
+        'display_name = "Worker"',
+        'detection = "claude-code"',
+        "[command]",
+        `default = ${JSON.stringify(command)}`,
+      ),
+    );
+    this.isolated.env.YAGURA_PROFILES_DIR = profiles;
+    return orders;
+  }
+
   /** Chooses the application's theme in Settings and goes back to the windows. */
   async chooseTheme(theme) {
     const { page } = this;

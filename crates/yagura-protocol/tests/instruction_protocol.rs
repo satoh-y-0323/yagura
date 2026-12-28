@@ -46,6 +46,7 @@ fn sample_plan_task_info(instruction: Option<String>) -> PlanTaskInfo {
             assignment: None,
         },
         window_id: None,
+        window_opened: false,
         report: None,
         instruction,
         instruction_attachment_id: None,

@@ -60,8 +60,9 @@ allow it.
   run in parallel, refuses tasks that would write the same files at the same time, and opens each
   task's window with the CLI, model and effort you assign.
 - **Reports**: a window tells the one that opened it how its work ended.
-- **The Board**: a page in place of the windows, with your plans. Choose a plan to see its tasks
-  by wave, the windows working on them and their reports, and to approve it. A plan may carry a
+- **The Board**: a page in place of the windows, with a plan's tasks under **Now**, **Next** and **Done**. It opens
+  on the plan that has waited longest for your approval, lights the tasks whose window waits for you, and says
+  what each of the others starts after. A plan may carry a
   reference to a ticket you keep in a tracker outside yagura; yagura only stores and shows that
   text. An owner window's menu shows the reference and takes you to its plan.
 

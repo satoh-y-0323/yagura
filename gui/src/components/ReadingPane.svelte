@@ -1,9 +1,8 @@
 <script lang="ts">
   /**
-   * The Board's reading pane: one task's full report or instruction, read from
-   * its attachment part by part. It owns no IPC: `onRead` reads and `onCopy`
-   * writes the clipboard. It is a side pane beside the waves and a non-modal
-   * dialog over them (`isOverlaid`).
+   * One task's full report or instruction, read from its attachment part by part, in the
+   * Board's pane (`BoardPane.svelte`). It owns no IPC: `onRead` reads and `onCopy` writes
+   * the clipboard.
    *
    * The text an agent wrote is drawn as text only, in the prepared form; what
    * is copied is the text as sent.
@@ -13,13 +12,6 @@
   import type { UiText } from '../display/ui-text';
   import type { AttachmentPart, PlanTaskInfo } from '../ipc/plan-boundary';
   import {
-    clampStoredWidth,
-    createStoredWidth,
-    stepStoredWidth,
-    storedWidthRange,
-  } from '../layout/stored-width';
-  import {
-    READING_PANE_WIDTH,
     newerSource,
     openReading,
     pendingRead,
@@ -32,11 +24,11 @@
     type ReadingKind,
     type ReadingSource,
   } from '../plans/reading-pane-model';
+  import { reportFace } from '../plans/task-stages';
   import { buttons, describeRecordedTime, plans } from '../ui-messages';
   import Icon from './Icon.svelte';
   import IconButton from './IconButton.svelte';
   import { keepFocus } from './focus-keeper';
-  import { pointerDrag, type PointerDragOptions } from './pointer-drag';
 
   keepFocus();
 
@@ -44,25 +36,20 @@
   export let kind: ReadingKind;
   /** The text the pane was opened on; a newer one is offered, never swapped in. */
   export let source: ReadingSource;
-  export let isOverlaid: boolean;
-  /** The width the waves and the pane share, `null` until measured. */
-  export let workWidth: number | null;
+  /** The id its heading carries, which the pane around it is named by. */
+  export let headingId: string;
   export let onRead: (attachmentId: string, offset: number) => Promise<AttachmentPart>;
+  /** Told once a text is on the screen, its first part at least. */
+  export let onShown: (source: ReadingSource) => void;
   export let onCopy: (text: string) => Promise<void>;
+  /** Goes back to the details of the task. */
   export let onClose: () => void;
-  /** Told whether the text shown can no longer be read, for the card's button. */
-  export let onGoneChange: (isGone: boolean) => void;
 
-  const HEADING_ID = 'reading-pane-heading';
   const COUNT_ID = 'reading-pane-count';
   /** How long the copy feedback stays. */
   const COPY_FEEDBACK_MS = 2000;
   /** A live region is filled after it exists, so assistive technology sees the change. */
   const ANNOUNCE_DELAY_MS = 100;
-
-  const widthStorage = createStoredWidth(READING_PANE_WIDTH);
-  let storedWidth = widthStorage.load();
-  let isResizing = false;
 
   let serial = 0;
   let reading: Reading = openReading(task, kind, source, serial);
@@ -79,11 +66,6 @@
   $: newer = newerSource(reading, task);
   $: text = wholeText(reading);
   $: note = reading.source.kind === 'attachment' ? reading.source.note : null;
-  $: widthRange = storedWidthRange(READING_PANE_WIDTH, workWidth ?? undefined);
-  $: shownWidth = isOverlaid
-    ? storedWidth
-    : clampStoredWidth(READING_PANE_WIDTH, storedWidth, workWidth ?? undefined);
-  $: onGoneChange(reading.phase === 'gone');
 
   $: isReport = kind === 'report';
   $: goneTitle = isReport ? plans.reportGoneTitle : plans.instructionGoneTitle;
@@ -92,6 +74,16 @@
   $: copyLabel = isReport ? plans.copyReportButton : plans.copyInstructionButton;
 
   $: announcePhase(reading.phase);
+  $: tellShown(reading);
+
+  let shownSerial: number | null = null;
+
+  function tellShown(now: Reading): void {
+    if (now.phase === 'ready' && now.serial !== shownSerial) {
+      shownSerial = now.serial;
+      onShown(now.source);
+    }
+  }
 
   function announcePhase(phase: Reading['phase']): void {
     if (phase === 'loading') {
@@ -193,35 +185,6 @@
     }, COPY_FEEDBACK_MS);
   }
 
-  // The handle is on the pane's left edge, so moving left widens it.
-  const widthDrag: PointerDragOptions<number> = {
-    start: () => {
-      isResizing = true;
-      return shownWidth;
-    },
-    move: (startWidth, { dx }) => {
-      storedWidth = clampStoredWidth(READING_PANE_WIDTH, startWidth - dx, workWidth ?? undefined);
-    },
-    end: () => {
-      isResizing = false;
-      widthStorage.save(storedWidth);
-    },
-  };
-
-  function handleHandleKeydown(event: KeyboardEvent): void {
-    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') {
-      return;
-    }
-    event.preventDefault();
-    storedWidth = stepStoredWidth(
-      READING_PANE_WIDTH,
-      shownWidth,
-      event.key === 'ArrowLeft' ? 'wider' : 'narrower',
-      workWidth ?? undefined
-    );
-    widthStorage.save(storedWidth);
-  }
-
   onMount(() => {
     headingElement?.focus();
     void read();
@@ -235,40 +198,15 @@
   });
 </script>
 
-<aside
-  bind:this={paneElement}
-  id="reading-pane"
-  class="reader"
-  class:reader--overlaid={isOverlaid}
-  role={isOverlaid ? 'dialog' : undefined}
-  tabindex="-1"
-  aria-labelledby={HEADING_ID}
-  data-focus-scope="reading"
-  style:--reader-width="{shownWidth}px"
->
-  {#if !isOverlaid}
-    <!-- A focusable separator is a widget (WAI-ARIA window splitter); the check reads the role as static. -->
-    <!-- svelte-ignore a11y_no_noninteractive_tabindex a11y_no_noninteractive_element_interactions -->
-    <div
-      class="reader__handle"
-      class:reader__handle--active={isResizing}
-      role="separator"
-      aria-orientation="vertical"
-      aria-label={plans.readerWidth}
-      aria-valuenow={shownWidth}
-      aria-valuemin={widthRange.min}
-      aria-valuemax={Number.isFinite(widthRange.max) ? widthRange.max : undefined}
-      tabindex="0"
-      use:pointerDrag={widthDrag}
-      on:keydown={handleHandleKeydown}
-    ></div>
-  {/if}
-
+<div bind:this={paneElement} class="reader">
   <div class="reader__head">
+    <IconButton class="reader__icon" label={plans.readerBack} on:click={onClose}>
+      <Icon name="arrow-left" />
+    </IconButton>
     <div class="reader__titles">
-      <h3
+      <h2
         bind:this={headingElement}
-        id={HEADING_ID}
+        id={headingId}
         class="reader__heading"
         tabindex="-1"
         data-focus-heading
@@ -276,19 +214,12 @@
       >
         <Icon name={isReport ? 'file-text' : 'scroll-text'} size="sm" />
         <span>{isReport ? plans.readerReportHeading : plans.readerInstructionHeading}</span>
-      </h3>
+      </h2>
       <div class="reader__meta">
         {#if reading.report !== null}
           <span class="reader__outcome" data-outcome={reading.report.outcome}>
-            <Icon
-              name={reading.report.outcome === 'succeeded' ? 'circle-check' : 'circle-x'}
-              size="sm"
-            />
-            <span
-              >{reading.report.outcome === 'succeeded'
-                ? plans.reportSucceeded
-                : plans.reportFailed}</span
-            >
+            <Icon name={reportFace(reading.report.outcome).icon} size="sm" />
+            <span>{reportFace(reading.report.outcome).text}</span>
           </span>
         {/if}
         <span class="reader__task">{task.title}</span>
@@ -319,9 +250,6 @@
           >
         </span>
       {/if}
-      <IconButton class="reader__icon" label={buttons.close} on:click={onClose}>
-        <Icon name="x" />
-      </IconButton>
     </div>
   </div>
 
@@ -436,77 +364,12 @@
       </div>
     </div>
   {/if}
-</aside>
+</div>
 
 <style>
+  /* The pane around it lays out its head, its text and its foot. */
   .reader {
-    flex: 0 0 var(--reader-width);
-    min-width: 0;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-    position: relative;
-    border: var(--line-width) solid var(--line);
-    border-radius: var(--radius-md);
-    background-color: var(--bg-canvas);
-    font-size: var(--text-sm);
-    /* Entry only: leaving is immediate, as not every engine can transition `display`. */
-    transition: opacity var(--dur-color) var(--ease-out);
-  }
-
-  @starting-style {
-    .reader {
-      opacity: 0;
-    }
-  }
-
-  /* Over the waves, never over the plan list. */
-  .reader--overlaid {
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    right: 0;
-    width: min(var(--reader-width), 100%);
-    z-index: 5;
-    box-shadow: var(--shadow-overlay);
-  }
-
-  @media (prefers-reduced-motion: no-preference) {
-    .reader--overlaid {
-      transition:
-        opacity var(--dur-color) var(--ease-out),
-        translate var(--dur-move) var(--ease-out);
-    }
-
-    @starting-style {
-      .reader--overlaid {
-        translate: 24px 0;
-      }
-    }
-  }
-
-  .reader__handle {
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    left: calc(-1 * var(--space-2) - 2px);
-    z-index: 1;
-    width: 12px;
-    cursor: ew-resize;
-    touch-action: pan-y;
-  }
-
-  .reader__handle:hover,
-  .reader__handle--active {
-    background-image: linear-gradient(var(--accent), var(--accent));
-    background-repeat: no-repeat;
-    background-position: center;
-    background-size: var(--line-width-strong) 100%;
-  }
-
-  .reader__handle:focus-visible {
-    outline: var(--ring-width) solid var(--ring);
-    outline-offset: calc(-1 * var(--ring-width));
+    display: contents;
   }
 
   .reader__head {

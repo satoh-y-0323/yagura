@@ -119,6 +119,12 @@ export function settleReadPlan(drafts: PlanDrafts, plan: PlanInfo): PlanDrafts {
   return kept.length === current.size ? drafts : withPlan(drafts, plan.plan_id, new Map(kept));
 }
 
+/** The tasks whose drafts end with this read of `plan` because it does not have them any more. */
+export function draftsWithoutTask(drafts: PlanDrafts, plan: PlanInfo): string[] {
+  const has = new Set(plan.tasks.map((task) => task.task_id));
+  return [...tasksOf(drafts, plan.plan_id).keys()].filter((taskId) => !has.has(taskId));
+}
+
 /**
  * The drafts without those of a plan not in `planIds` (the ids the plan list
  * now holds), whether or not the plan was ever read.

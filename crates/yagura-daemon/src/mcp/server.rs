@@ -979,7 +979,8 @@ impl<T: DaemonTransport + 'static> YaguraMcpServer<T> {
     #[tool(
         description = "Lists every plan visible to the caller: those the calling window \
             owns, and those holding a task the calling window is bound to (opened for with \
-            open_task_window). Each entry gives plan_id, title, owner window and task count; \
+            open_task_window), the oldest first. Each entry gives plan_id, title, owner window \
+            and task count; \
             a plan outside both sets is left out entirely rather than appearing with any \
             code.",
         input_schema = schema_object(json!({
