@@ -568,9 +568,12 @@ test("only a request that ends a window's program has an Allow button that warns
     await page.click(row("asker"));
 
     const settings = part("region", "Settings");
+    /** The fill of `wanted` once it has faded from the one it had for the last question. */
     const fillOf = async (wanted) =>
       page.run(
-        "return getComputedStyle(arguments[0]).backgroundColor",
+        `const [element] = arguments;
+         const fading = element.getAnimations().map(({ finished }) => finished);
+         return Promise.allSettled(fading).then(() => getComputedStyle(element).backgroundColor);`,
         await page.find(wanted),
       );
     /** The fill of the button `name` of the dialog `title`, which `open` opens. */
