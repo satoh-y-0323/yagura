@@ -1752,9 +1752,11 @@ PermissionRequest = { status = "waiting_approval", says = ["{/tool_name}: {/tool
   `waiting_approval` or `waiting_input` it is what the CLI asks.
 - It is shown only while the window has the status it was said with. What the
   CLI does is told until its next report; a report without a line takes it
-  away. What it asks is told until the window leaves the status, the screen is
-  seen without the question, or the next question takes its place: a tool that
-  runs beside it, or a subagent, reports on its own and does not end it. A
+  away. What it asks is told until the window leaves the status, the next
+  question takes its place, or you type and the screen then shows something
+  else: a tool that runs beside it, or a subagent, reports on its own and does
+  not end it. When one of those reports after the question's hook and before
+  its dialog shows, the question has no line. A
   window without a line is reported as having none, never with a guess read
   from the screen.
 - When several agents of one window ask at once, the line is the question asked

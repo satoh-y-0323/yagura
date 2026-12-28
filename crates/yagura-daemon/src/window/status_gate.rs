@@ -46,9 +46,9 @@ struct Told {
     /// When another status was first reported after this question and before
     /// the window was seen to wait with it.
     contradicted_at: Option<tokio::time::Instant>,
-    /// The question took the place of one that had not been seen to go, so
-    /// the next one seen to go is that one.
-    replaces: bool,
+    /// How many questions this one took the place of that had not been seen to
+    /// go: the next ones seen to go are those.
+    replaces: usize,
 }
 
 /// What the critical section guards besides the order of the writes.
@@ -63,6 +63,17 @@ struct Section {
 impl Section {
     fn told_with(&self, status: WindowStatus) -> Option<&Told> {
         self.told.iter().find(|told| told.status == status)
+    }
+
+    /// Marks every question the window is not seen to wait with yet as followed
+    /// by a report of another `status`.
+    fn contradict_coming(&mut self, status: WindowStatus, now: tokio::time::Instant) {
+        let current = self.report.at.status.status();
+        for told in &mut self.told {
+            if is_question(told.status) && told.status != status && told.status != current {
+                told.contradicted_at.get_or_insert(now);
+            }
+        }
     }
 
     /// Drops what was told with `status`; returns whether there was any.
@@ -241,11 +252,7 @@ impl StatusGate {
         let now_ms = unix_now_ms();
         let mut section = lock_recover(&self.section);
         let current = section.report.at.status.status();
-        for told in &mut section.told {
-            if is_question(told.status) && told.status != status && told.status != current {
-                told.contradicted_at.get_or_insert(now);
-            }
-        }
+        section.contradict_coming(status, now);
         if status != WindowStatus::Running && section.take_told(WindowStatus::Running) {
             section.untold_since_ms = now_ms;
         }
@@ -256,7 +263,9 @@ impl StatusGate {
         // question are said each time it is asked.
         let goes_on = status == current && same_line && !(is_question(status) && line.is_some());
         if !goes_on {
-            let replaces = status == current && before.is_some();
+            let replaces = before
+                .filter(|_| status == current)
+                .map_or(0, |before| before.replaces.saturating_add(1));
             section.take_told(status);
             section.told.push(Told {
                 status,
@@ -272,20 +281,47 @@ impl StatusGate {
         }
     }
 
+    /// Takes back the words said with `status`, and what the CLI did if it now
+    /// says something else, for a report of `status` that is not recorded.
+    ///
+    /// The report goes out only when words that show are taken back, so at
+    /// most once for each time some were told.
+    pub(crate) fn withdraw(&self, status: WindowStatus) {
+        let now = tokio::time::Instant::now();
+        let now_ms = unix_now_ms();
+        let mut section = lock_recover(&self.section);
+        section.contradict_coming(status, now);
+        for told in &mut section.told {
+            if (told.status == status || told.status == WindowStatus::Running)
+                && told.line.take().is_some()
+            {
+                told.at_ms = now_ms;
+            }
+        }
+        if section.refresh_detail() {
+            let _ = self.reports.send(section.report.clone());
+        }
+    }
+
     /// Takes back the question the window waited with until `gone_at`, when
     /// the screen was seen without it, although the window has not left the
     /// status: the next question may show before that is confirmed, with no
-    /// hook to name it.
+    /// hook to name it. A question without words has none to take back, so its
+    /// time stays.
     pub(crate) fn question_gone(&self, gone_at: tokio::time::Instant) {
         let mut section = lock_recover(&self.section);
         let status = section.report.at.status.status();
         if !is_question(status) || section.report.at.changed_at > gone_at {
             return;
         }
-        let standing = section.told.iter_mut().find(|told| told.status == status);
-        if let Some(told) = standing
-            && (std::mem::take(&mut told.replaces) || told.at > gone_at)
-        {
+        let Some(told) = section.told.iter_mut().find(|told| told.status == status) else {
+            return;
+        };
+        if told.replaces > 0 {
+            told.replaces -= 1;
+            return;
+        }
+        if told.line.is_none() || told.at > gone_at {
             return;
         }
         section.take_told(status);
@@ -693,15 +729,29 @@ mod tests {
         assert!(!detail_is_aged(&probe.gate), "what shows next began since");
         assert_eq!(probe.gate.report().at_ms, LONG_AGO_MS);
 
+        // What has no words has none to take back, and its time stays.
+        for status in [
+            DetectedStatus::WaitingApproval,
+            DetectedStatus::WaitingInput,
+        ] {
+            probe.publish(status);
+            age(&probe.gate);
+            probe.gate.question_gone(now());
+            assert!(detail_is_aged(&probe.gate), "{status:?}");
+        }
+        probe.publish(DetectedStatus::WaitingApproval);
+
         // The next question's hook can come before the first is seen to go.
-        for question in ["rm y", "rm z"] {
+        for question in ["rm y", "rm yy", "rm z"] {
             let line = Some(question.into());
             probe.gate.tell(WindowStatus::WaitingApproval, line);
         }
+        for gone in ["the first", "the second"] {
+            probe.gate.question_gone(now());
+            assert_eq!(detail(&probe.gate), asks("rm z"), "{gone} one went");
+        }
         probe.gate.question_gone(now());
-        assert_eq!(detail(&probe.gate), asks("rm z"), "the first one went");
-        probe.gate.question_gone(now());
-        assert_eq!(detail(&probe.gate), NOTHING, "and then the second");
+        assert_eq!(detail(&probe.gate), NOTHING, "and then the last");
 
         // Nothing but a question goes this way.
         let probe = Probe::new(DetectedStatus::Running);
@@ -737,6 +787,37 @@ mod tests {
             );
             assert_eq!(detail(&probe.gate), told, "seen first: {seen_first}");
         }
+    }
+
+    /// The refused reports are not limited, so what they send out has to be.
+    #[test]
+    fn words_are_withdrawn_once_however_many_reports_are_refused() {
+        let probe = asked("rm x");
+        let mut reports = probe.gate.subscribe_reports();
+        for _ in 0..3 {
+            probe.gate.withdraw(WindowStatus::Running);
+            assert_eq!(detail(&probe.gate), asks("rm x"), "another tool's report");
+        }
+        age(&probe.gate);
+        for _ in 0..3 {
+            probe.gate.withdraw(WindowStatus::WaitingApproval);
+        }
+        assert_eq!(detail(&probe.gate), NOTHING);
+        assert!(!detail_is_aged(&probe.gate));
+        assert!(reports.try_recv().is_ok(), "the words were taken back");
+        assert!(reports.try_recv().is_err(), "and there were no more");
+
+        // Work the CLI no longer does is taken back too, and only once.
+        let probe = Probe::new(DetectedStatus::Running);
+        let mut reports = probe.gate.subscribe_reports();
+        probe.gate.tell(WindowStatus::Running, Some("make".into()));
+        for _ in 0..3 {
+            probe.gate.withdraw(WindowStatus::WaitingInput);
+            probe.gate.withdraw(WindowStatus::Running);
+        }
+        assert_eq!(detail(&probe.gate), NOTHING);
+        let sent = std::iter::from_fn(|| reports.try_recv().ok()).count();
+        assert_eq!(sent, 2, "told, and taken back");
     }
 
     #[test]

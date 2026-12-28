@@ -62,9 +62,10 @@ pub(crate) use status_gate::{StatusReport, detail_kind};
 use task_report::{ReportChange, TaskReport};
 
 /// Capacity of the fan-out channel carrying confirmed status changes to
-/// subscribers. Status changes are debounced and a CLI's words change once a
-/// hook, which the event budget limits, so this is generous enough that a lagging subscriber means a stalled connection
-/// rather than a burst.
+/// subscribers. Status changes are debounced, and a CLI's words change once a
+/// hook, which the event budget limits, and are taken back at most once each,
+/// so this is generous enough that a lagging subscriber means a stalled
+/// connection rather than a burst.
 pub(crate) const STATUS_BROADCAST_CAPACITY: usize = 64;
 
 /// A window's `StatusEvent` auth token, set once: when the window opens, or
@@ -1473,7 +1474,7 @@ impl WindowEntry {
     /// Takes back what the CLI said with `status`, for a report of it that is
     /// not recorded: the words before it may no longer hold.
     pub(crate) fn withdraw_said(&self, status: WindowStatus) {
-        self.status_gate.tell(status, None);
+        self.status_gate.withdraw(status);
     }
 
     /// How many reported statuses this window's detector has been given; see
