@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 
 import { formatPathForDisplay, sanitizeForDisplay } from '../display/untrusted-text';
 import type { WindowStatus } from '../ipc/session-boundary';
-import type { PlacedWindow, WorkView } from '../session/current-window';
+import type { Page, PlacedWindow, WorkView } from '../session/current-window';
 import type { ExitedCard } from '../session/shell-state';
 import type { RoomGroup } from '../sidebar/room-groups';
 import { actionAvailability, type ActionBlockReason } from './action-availability';
@@ -56,7 +56,7 @@ interface Setup {
   /** Each window's status by id; a window not listed is running. */
   statuses?: Readonly<Record<string, WindowStatus>>;
   /** The page that covers the windows; defaults to none. */
-  page?: 'settings' | 'board';
+  page?: Page;
   /** The window shown once the windows are back; defaults to `current`. */
   walkOrigin?: Win | null;
   /** Defaults to true. */
@@ -188,6 +188,9 @@ function harness(setup: Setup): Harness {
     renameWindow: (entry: Win): void => {
       calls.push(`rename:${entry.windowId}`);
     },
+    toggleMap: (): void => {
+      calls.push('map');
+    },
     toggleWorkMode: (): void => {
       calls.push('work-mode');
     },
@@ -220,6 +223,7 @@ const EXPECTED_CALLS: Readonly<Record<ActionId, readonly string[]>> = {
   'rename-window': [`rename:${B.windowId}`],
   'minimize-window': [`minimize:${B.windowId}`],
   'toggle-maximize-window': [`maximize:${B.windowId}`],
+  'toggle-map': ['map'],
   'toggle-work-mode': ['work-mode'],
   'tile-windows': ['tile'],
   'toggle-sidebar-focus': ['sidebar'],
@@ -380,6 +384,18 @@ const REFUSALS: readonly Refusal[] = [
     reason: 'windows-unread',
   },
   {
+    when: 'no window is open',
+    action: 'toggle-map',
+    setup: { windows: [] },
+    reason: 'no-windows',
+  },
+  {
+    when: 'no window list was read yet',
+    action: 'toggle-map',
+    setup: { windows: [], isWindowListRead: false },
+    reason: 'windows-unread',
+  },
+  {
     when: 'the Needs you filter shows no rows',
     action: 'focus-next-window',
     setup: NO_ROWS_SHOWN,
@@ -497,9 +513,18 @@ describe("next and previous window while an ended window's card is shown", () =>
   });
 });
 
+describe('toggle-map on the map', () => {
+  it('leads back though the last window is gone', async () => {
+    const h = harness({ windows: [], page: 'map' });
+    await h.run('toggle-map');
+    expect(h.calls).toEqual(['map']);
+  });
+});
+
 describe.each([
   { page: 'settings', reason: 'settings-open' },
   { page: 'board', reason: 'board-open' },
+  { page: 'map', reason: 'map-open' },
 ] as const)('while the $page page covers the windows', ({ page, reason }) => {
   const ON_PAGE: Setup = { windows: [A, B, C], page, walkOrigin: B };
 

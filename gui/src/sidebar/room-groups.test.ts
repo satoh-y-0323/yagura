@@ -7,6 +7,7 @@ import { describe, it, expect } from 'vitest';
 import { formatPathForDisplay, type DisplayLine } from '../display/untrusted-text';
 import type { DetectedStatusView, WindowStatus } from '../ipc/session-boundary';
 import {
+  folderOfRoom,
   groupByRoom,
   windowIdsOfRoom,
   roomIdsOf,
@@ -219,6 +220,20 @@ describe('groupByRoom', () => {
     ]);
 
     expect(() => groupByRoom(entries, new Set(), ['w-a', 'w-b'])).not.toThrow();
+  });
+});
+
+describe('folderOfRoom', () => {
+  const folderOf = (cwds: readonly string[]): string =>
+    folderOfRoom({ entries: cwds.map((cwd) => makeEntry({ cwd })) });
+
+  it('is the folder most windows of the room run in', () => {
+    expect(folderOf(['/repo'])).toBe('/repo');
+    expect(folderOf(['/repo/gui', '/repo', '/repo'])).toBe('/repo');
+  });
+
+  it('is the one opened in first when several hold as many', () => {
+    expect(folderOf(['/repo/gui', '/repo', '/repo', '/repo/gui'])).toBe('/repo/gui');
   });
 });
 

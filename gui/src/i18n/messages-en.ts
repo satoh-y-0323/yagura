@@ -203,7 +203,8 @@ const KEYBOARD_ACTION_NAMES = {
   renameWindow: 'Rename window…',
   minimizeWindow: 'Minimize window',
   toggleMaximizeWindow: 'Maximize or restore window',
-  toggleWorkMode: 'Switch Focus / Canvas',
+  toggleMap: 'See all windows / back to one',
+  toggleWorkMode: 'Switch Focus / Arrange freely',
   tileWindows: 'Tile windows',
   toggleSidebarFocus: 'Move to sidebar / back to window',
   toggleHeaderFocus: 'Move to window header / back to window',
@@ -231,6 +232,7 @@ const PICKER_ACTION_KEYWORDS: Readonly<Record<keyof typeof KEYBOARD_ACTION_NAMES
   renameWindow: 'name title',
   minimizeWindow: 'hide',
   toggleMaximizeWindow: 'zoom full screen expand',
+  toggleMap: 'map overview',
   toggleWorkMode: 'focus canvas view layout',
   tileWindows: 'arrange grid layout',
   toggleSidebarFocus: 'navigator list',
@@ -1454,8 +1456,8 @@ export const messagesEn = {
     needsYou: 'Needs you',
     viewMenu: (mode: UiText): string => `View: ${mode}`,
     focusMode: 'Focus',
-    canvasMode: 'Canvas',
-    canvasOnly: 'Canvas only',
+    canvasMode: 'Arrange freely',
+    canvasOnly: 'Only in Arrange freely',
     allMinimized: 'All minimized',
     noneMinimized: 'None minimized',
     newWindow: 'New window',
@@ -1505,7 +1507,6 @@ export const messagesEn = {
     /** The word on the button of a window's header, and the button's whole name. */
     seeAll: 'See all',
     seeAllWindows: 'See all windows',
-    /** What the same button does while every window is shown. */
     showOnlyThisWindow: 'Show only this window',
     noWindowsTitle: 'No windows open',
     noWindowsBody: 'Open a CLI in a project folder to get started.',
@@ -1541,9 +1542,24 @@ export const messagesEn = {
     windowListFailed: 'Could not read the list of windows from the daemon',
   },
 
+  /** The map: every window at once, by folder. */
+  map: {
+    title: 'All windows',
+    /** How many windows are in each state, beside how many there are. */
+    working: (count: number): string => `${count} working`,
+    statusUnknown: (count: number): string => `${count} with unknown status`,
+    idle: (count: number): string => `${count} idle`,
+    backToOne: 'Back to one',
+    /** The same button where the windows are arranged freely, so that it leads to more than one. */
+    backToWindows: 'Back to the windows',
+    backKey: 'Esc',
+    newWindowIn: (place: DisplayLine): string => `New window in ${place}`,
+  },
+
   /** Why an action does nothing right now, shown beside it in the palette and the menus. */
   actionBlocks: {
     noWindowOnScreen: 'No window on screen',
+    mapOpen: 'Leave See all to arrange windows',
     settingsOpen: 'Close Settings to arrange windows',
     boardOpen: 'Close Board to arrange windows',
     nowhereToGo: 'No window to go to',

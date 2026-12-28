@@ -14,8 +14,10 @@ allow it.
 **Many windows, one screen**
 
 - Every window is a real terminal running the command you choose. Work in Focus, where the current
-  window fills the work area, or in Canvas, where windows float: drag, resize, minimize, maximize
-  or tile them in a grid. yagura remembers which of the two you use.
+  window fills the work area, or in Arrange freely, where windows float: drag, resize, minimize,
+  maximize or tile them in a grid. yagura remembers which of the two you use.
+- **See all** shows every window at once as a tile with its name, what it does and its status, by
+  folder. A window keeps its place there, so you learn where to find it, however many are open.
 - The sidebar puts the windows that wait for you on top, the longest wait first, with what each one
   asks and for how long, and lights them brighter the longer they wait. The windows at work and the
   idle ones follow, and below them the rooms: the repositories or directories the windows run in.

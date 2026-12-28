@@ -108,6 +108,26 @@ export function groupByRoom<
 }
 
 /**
+ * The folder a new window of a room opens in: the one most of its windows run in, and of
+ * several such the one that was opened in first.
+ */
+export function folderOfRoom({ entries }: Pick<RoomGroup<RoomMember>, 'entries'>): string {
+  const counts = new Map<string, number>();
+  for (const { cwd } of entries) {
+    counts.set(cwd, (counts.get(cwd) ?? 0) + 1);
+  }
+  let folder = '';
+  let most = 0;
+  for (const [cwd, count] of counts) {
+    if (count > most) {
+      folder = cwd;
+      most = count;
+    }
+  }
+  return folder;
+}
+
+/**
  * The windows of every room in the order the sidebar renders them, top to
  * bottom: the rooms in group order, each room in its own order. A collapsed
  * room's windows are included -- collapsing hides a room, it does not drop

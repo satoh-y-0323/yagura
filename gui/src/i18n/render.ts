@@ -554,6 +554,8 @@ export function describeActionBlock(messages: Messages, reason: ActionBlockReaso
   switch (reason) {
     case 'no-window-on-screen':
       return messages.actionBlocks.noWindowOnScreen;
+    case 'map-open':
+      return messages.actionBlocks.mapOpen;
     case 'settings-open':
       return messages.actionBlocks.settingsOpen;
     case 'board-open':

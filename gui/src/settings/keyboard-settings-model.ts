@@ -30,6 +30,7 @@ const GROUP_OF: Readonly<Record<ActionId, KeyboardGroup>> = {
   'rename-window': 'windows',
   'minimize-window': 'windows',
   'toggle-maximize-window': 'windows',
+  'toggle-map': 'windows',
   'toggle-work-mode': 'windows',
   'tile-windows': 'windows',
   'toggle-sidebar-focus': 'focus-and-panels',

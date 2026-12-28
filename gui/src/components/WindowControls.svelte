@@ -33,12 +33,12 @@
   export let actions: WindowActions;
   /** The application theme store; the menu reads and overrides it. */
   export let themeStore: ThemeStore;
-  /** Whether every window is on screen, rather than this one alone. */
-  export let isAllShown: boolean;
   /** Whether the menu offers minimize and maximize. */
   export let offersSizeControls: boolean;
-  /** Shows every window, or this one alone while every window is shown. */
-  export let onToggleView: () => void;
+  /** Shows every window on the map. */
+  export let onSeeAll: () => void;
+  /** Shows this window alone; `null` where the windows are not shown together. */
+  export let onShowOnly: (() => void) | null;
   /** What the menu calls the window's CLI, `null` when it has none. */
   export let cliName: DisplayLine | null;
   /** Callback to open the rename dialog for this window. */
@@ -64,9 +64,7 @@
     data-window-control
     class="btn btn-secondary window-controls__view"
     label={workArea.seeAllWindows}
-    hint={isAllShown ? workArea.showOnlyThisWindow : undefined}
-    aria-pressed={isAllShown}
-    on:click={onToggleView}
+    on:click={onSeeAll}
   >
     <Icon name="layout-grid" size="sm" />
     <span class="window-controls__view-word">{workArea.seeAll}</span>
@@ -91,8 +89,8 @@
     {actions}
     {cliName}
     {offersSizeControls}
-    {isAllShown}
-    {onToggleView}
+    {onSeeAll}
+    {onShowOnly}
     {ticketChip}
     {onOpenTicketChip}
     isOpen={isMenuOpen}
@@ -122,16 +120,5 @@
     min-height: var(--icon-button-size);
     padding: 0 var(--space-2);
     white-space: nowrap;
-  }
-
-  .window-controls :global(.window-controls__view[aria-pressed='true']) {
-    background-color: var(--bg-control-strong);
-  }
-
-  /* System colors drop the fill, which alone would tell that every window is shown. */
-  @media (forced-colors: active) {
-    .window-controls :global(.window-controls__view[aria-pressed='true']) {
-      border-color: Highlight;
-    }
   }
 </style>

@@ -434,6 +434,7 @@ describe('describeActionBlock: which message each reason picks', () => {
     expect(describeActionBlock(dummyMessages, 'no-window-on-screen')).toBe(
       dummyMessages.actionBlocks.noWindowOnScreen
     );
+    expect(describeActionBlock(dummyMessages, 'map-open')).toBe(dummyMessages.actionBlocks.mapOpen);
     expect(describeActionBlock(dummyMessages, 'settings-open')).toBe(
       dummyMessages.actionBlocks.settingsOpen
     );

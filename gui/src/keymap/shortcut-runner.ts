@@ -68,6 +68,8 @@ export interface ShortcutRunnerDeps<T extends RoomMember> {
   renameWindow: (entry: T) => void;
   /** Opens the picker in `mode`. */
   openPicker: (mode: PickerMode) => void;
+  /** Shows every window on the map, or leaves the map. */
+  toggleMap: () => void;
   /** Switches between Focus and Canvas. */
   toggleWorkMode: () => void;
   tileWindows: () => void;
@@ -199,6 +201,9 @@ export function createShortcutRunner<T extends RoomMember>(
         return;
       case 'open-window-form':
         deps.openWindowForm();
+        return;
+      case 'toggle-map':
+        deps.toggleMap();
         return;
       case 'toggle-work-mode':
         deps.toggleWorkMode();

@@ -46,7 +46,7 @@
     label={nav.windows}
     hint={hasUntoldUnknown ? sidebar.statusUnknown : undefined}
     hasTallMark={hasUntoldUnknown}
-    isCurrent={surface === 'windows'}
+    isCurrent={surface === 'windows' || surface === 'map'}
     onPress={onWindowsSelect}
   >
     {#if hasUntoldUnknown}
