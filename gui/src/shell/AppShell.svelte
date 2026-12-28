@@ -2510,9 +2510,10 @@
   }
 
   async function closeSidebarList(reason: 'escape' | 'away'): Promise<void> {
+    // The list may just have been opened, or the row's room shown in it: the row is drawn by then.
+    await tick();
     isListOpen = false;
     if (reason === 'escape') {
-      await tick();
       moveFocus({ kind: 'sidebar-start' });
     }
   }

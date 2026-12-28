@@ -748,6 +748,13 @@ test("Chat opens on the room that needs the user, and stays on a room while it i
     await page.click(part("menuitem", "Open chat"));
     await page.find(input("alpha"));
     await shows("Answered");
+    // The press on its heading hid the room; Show windows shows it, with the keyboard on its window.
+    await page.waitGone(row("alpha"));
+    await page.click(button("Show windows", chat));
+    const shownRow = await page.find(row("alpha"));
+    await waitFor("the focus on the row of alpha", () =>
+      page.run("return document.activeElement === arguments[0]", shownRow),
+    );
     await closeChat();
 
     // Only the first room still waits; once it is answered, the room seen last comes back.
