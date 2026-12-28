@@ -86,7 +86,8 @@ While yagura asks for your permission, in the band over the window or on the car
 the work area, it moves onto **Deny** there instead, whatever page is shown; `Tab` goes on to
 **Allow** and to the text that would be sent, which the arrow keys scroll. When both the band and the
 card are there it goes to the older request first and to the other when pressed again. Pressed once
-more, or once you have answered, focus is back where it was.
+more, or once you have answered, focus is back where it was. `Tab` and `Shift+Tab` from beside the band
+or the card come to **Deny** first too.
 
 In a narrow application the sidebar is a strip: how many windows wait for you, **Next**, which goes
 to the next of them, a button for the list, and the sidebar's other buttons as icons. There
@@ -303,6 +304,7 @@ while the app runs: quitting yagura loses them without asking.
 - The band and the card on which yagura asks for your permission never take the focus, and a click on
   their buttons leaves it where it is. When a request is answered or withdrawn while focus was on it,
   focus goes back to where it was before, else to the current window's terminal or the page shown.
+  Opening a dialog or going to another application in between does not change where that is.
   The next request does not take it either.
 - When a dialog closes, whether you confirmed or cancelled it, focus goes back to where you were if
   you can still type there. Otherwise, for a dialog about the current window (interrupt, close or

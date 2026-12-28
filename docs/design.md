@@ -122,12 +122,20 @@ band ends in a line heavier than any divider, so that nothing the terminal draws
 Every other request, and one whose window has no room for the band, is asked on a card at the top right of the work
 area, over whatever page is there. It is lit like the band and says the same: who asks, whom it is about, what would be
 done, and how long until it is denied by itself. The name of who asks is always there, as the card does not stand in
-that window. It lies on top, so it has a shadow. It leaves the header under it free, and the band when both are there. A
-long text scrolls inside it; the buttons and the time are always in view.
+that window. It lies on top, so it has a shadow.
+
+The heading, From, To and the tool are always whole on it, however long the names are, and so are the buttons and the
+time. At least four lines of a longer text are in view; the rest scrolls, and **More below** stands under it until the
+end is reached. The card is placed by the height that takes. It leaves the header under it free, and the band when both
+are there. Where it has no room there it gets wider, then takes the place of the band, which is asked once the card is
+answered, and then the whole height of the work area. In a window too small even for that, **Deny** works and **Allow**
+does not, and the card says to make the window larger.
 
 Neither takes the focus when it comes up, so a key typed into a terminal never answers. `toggle-header-focus` goes to
-**Deny**, the older request first, and once it is answered the focus is back where it was. The buttons do nothing for
-the first half second, so that a click or a key meant for something else, or for the request before, does not answer.
+**Deny**, the older request first, and once it is answered the focus is back where it was, also when you were in a
+dialog or another application in between. `Tab` and `Shift+Tab` come in at **Deny** too. The buttons do nothing until
+they have been in view in one place for half a second, so that a click or a key meant for something else, or for the
+request before, does not answer.
 
 ### The Notification Bar
 
