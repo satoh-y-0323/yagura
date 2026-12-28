@@ -47,7 +47,7 @@
   import type { Keys } from '../keymap/keymap-model';
   import { keyboardRows } from '../settings/keyboard-settings-model';
   import { roomNameOf } from '../sidebar/room-groups';
-  import { isProminentWindow } from '../status-tone';
+  import { isProminentWindow, needsYou } from '../status-tone';
   import type { WindowEntry } from '../stores/window-registry';
   import {
     buttons,
@@ -519,7 +519,7 @@
                       isCurrent: row.isCurrent,
                     })}</span
                   >
-                  <StatusBadge status={w.detected.status} variant="icon" />
+                  <StatusBadge status={w.detected.status} variant="icon" needsYou={needsYou(w)} />
                   <span class="command-picker__name"
                     >{@render marked(markedText(w.name, row.marks.name))}</span
                   >
@@ -625,7 +625,7 @@
     align-items: center;
     gap: var(--space-2);
     height: 40px;
-    padding: 0 var(--space-1_5) 0 var(--space-3);
+    padding: 0 var(--space-2) 0 var(--space-3);
     border-bottom: var(--line-width) solid var(--line);
     color: var(--fg-muted);
   }
@@ -653,7 +653,7 @@
   }
 
   .command-picker__input::placeholder {
-    color: var(--fg-faint);
+    color: var(--fg-muted);
   }
 
   .command-picker :global(.command-picker__close) {
@@ -667,7 +667,7 @@
   }
 
   .command-picker__empty {
-    padding: var(--space-5) var(--space-4) var(--space-2);
+    padding: var(--space-6) var(--space-4) var(--space-2);
     color: var(--fg-muted);
     font-size: var(--text-sm);
     text-align: center;
@@ -685,7 +685,7 @@
 
   .command-picker__list {
     max-height: calc(var(--picker-row-height) * var(--picker-page-rows) + var(--space-1) * 2);
-    padding: var(--space-1) var(--space-1_5);
+    padding: var(--space-1) var(--space-2);
     overflow-y: auto;
   }
 
@@ -695,7 +695,7 @@
     height: 24px;
     padding: 0 var(--space-2);
     color: var(--fg-muted);
-    font-size: var(--text-2xs);
+    font-size: var(--text-xs);
     font-weight: var(--weight-semibold);
   }
 
@@ -714,7 +714,7 @@
   }
 
   .command-picker__option[aria-selected='true'] {
-    background-color: var(--bg-selected);
+    background-color: var(--bg-control-strong);
   }
 
   /* Each part gives up its width in turn: the cwd first, the name last. */
@@ -762,7 +762,7 @@
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
-    color: var(--fg-faint);
+    color: var(--fg-muted);
     font-size: var(--text-xs);
   }
 
@@ -771,7 +771,7 @@
     flex: 0 16 auto;
     min-width: 0;
     overflow: hidden;
-    color: var(--fg-faint);
+    color: var(--fg-muted);
     font-size: var(--text-xs);
   }
 
@@ -799,7 +799,7 @@
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
-    color: var(--fg-faint);
+    color: var(--fg-muted);
     font-size: var(--text-xs);
   }
 
@@ -807,19 +807,19 @@
     display: inline-flex;
     flex: 0 0 auto;
     align-items: center;
-    gap: var(--space-1_5);
+    gap: var(--space-2);
     margin-left: auto;
     color: var(--fg-muted);
-    font-size: var(--text-2xs);
+    font-size: var(--text-xs);
   }
 
   .command-picker__option[data-blocked='true'] .key-hint {
-    color: var(--fg-faint);
+    color: var(--fg-muted);
   }
 
   .command-picker__permission {
     display: inline-flex;
-    color: var(--st-approval);
+    color: var(--on-lamp-weak);
   }
 
   /* In a row the count sits bare beside its envelope, as it does in the sidebar. */
@@ -833,7 +833,7 @@
   /* Weight alone fails in an already-bold name, and a light tint alone is too faint against
      its row, so a match carries all three. */
   mark {
-    border-radius: 2px;
+    border-radius: var(--radius-full);
     background-color: var(--bg-mark);
     color: var(--fg-default);
     text-decoration: underline;
@@ -848,8 +848,8 @@
     height: 28px;
     padding: 0 var(--space-3);
     border-top: var(--line-width) solid var(--line);
-    color: var(--fg-faint);
-    font-size: var(--text-2xs);
+    color: var(--fg-muted);
+    font-size: var(--text-xs);
   }
 
   /* Read by a screen reader, not drawn. */
@@ -871,7 +871,7 @@
 
     .command-picker__option[aria-selected='true'] {
       outline: var(--line-width-strong) solid Highlight;
-      outline-offset: -2px;
+      outline-offset: calc(-1 * var(--ring-width));
     }
   }
 </style>

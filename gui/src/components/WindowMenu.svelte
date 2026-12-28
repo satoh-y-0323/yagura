@@ -192,7 +192,7 @@
 <style>
   .window-menu__label {
     font-size: var(--text-xs);
-    font-weight: 600;
+    font-weight: var(--weight-semibold);
     letter-spacing: 0.05em;
     text-transform: uppercase;
     color: var(--fg-muted);

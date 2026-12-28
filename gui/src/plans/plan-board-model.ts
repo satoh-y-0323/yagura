@@ -21,14 +21,21 @@ import { sanitizeForDisplay, type DisplayLine } from '../display/untrusted-text'
 import type { DetectedStatusView } from '../ipc/session-boundary';
 import { profileLimit, type LaunchProfile } from '../profile/launch-profile-choices';
 import { describeJoinedParts, plans } from '../ui-messages';
+import { needsYou } from '../status-tone';
 import type { WindowEntry } from '../stores/window-registry';
 
 /** The least of a window-list entry the board needs to read. */
-export type BoardWindow = Pick<WindowEntry, 'windowId' | 'displayName' | 'detected'>;
+export type BoardWindow = Pick<WindowEntry, 'windowId' | 'displayName' | 'detected' | 'taskReport'>;
 
 /** A window a plan names, resolved against the window list. */
 export type BoardWindowState =
-  | { kind: 'live'; windowId: string; displayName: DisplayLine; detected: DetectedStatusView }
+  | {
+      kind: 'live';
+      windowId: string;
+      displayName: DisplayLine;
+      detected: DetectedStatusView;
+      needsYou: boolean;
+    }
   | { kind: 'none' };
 
 /** One task, laid out with the window state of the window it names. */
@@ -109,6 +116,7 @@ export function resolveBoardWindow(
         windowId: entry.windowId,
         displayName: entry.displayName,
         detected: entry.detected,
+        needsYou: needsYou(entry),
       };
 }
 

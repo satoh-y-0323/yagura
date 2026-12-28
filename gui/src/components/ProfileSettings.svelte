@@ -226,8 +226,8 @@
     padding: var(--space-1) var(--space-2);
     border-radius: var(--radius-sm);
     background-color: var(--bg-canvas);
-    border: 1px solid var(--st-approval);
-    color: var(--st-approval);
+    border: 1px solid var(--line-strong);
+    color: var(--fg-default);
     font-size: var(--text-md);
   }
 
@@ -273,7 +273,7 @@
 
   .profile-settings__badge {
     font-size: var(--text-xs);
-    font-weight: 600;
+    font-weight: var(--weight-semibold);
     padding: 0 var(--space-1);
     border-radius: var(--radius-sm);
     background-color: var(--line);
@@ -283,11 +283,11 @@
   /* Told in words, so the mark does not rest on its colour. */
   .profile-settings__unsaved {
     font-size: var(--text-xs);
-    font-weight: 600;
+    font-weight: var(--weight-semibold);
     padding: 0 var(--space-1);
     border: var(--line-width) solid currentColor;
     border-radius: var(--radius-sm);
-    color: var(--st-approval);
+    color: var(--fg-default);
   }
 
   .profile-settings__switch-slot {
@@ -305,6 +305,7 @@
     border: none;
     padding: 0;
     color: var(--accent);
+    text-decoration: underline;
     cursor: pointer;
   }
 
@@ -327,11 +328,11 @@
   }
 
   .profile-settings__status-ok {
-    color: var(--st-running);
+    color: var(--fg-success);
   }
 
   .profile-settings__status-missing {
-    color: var(--st-approval);
+    color: var(--fg-default);
   }
 
   .profile-settings__guidance {
@@ -342,7 +343,7 @@
     padding: var(--space-2);
     border-radius: var(--radius-sm);
     background-color: var(--bg-canvas);
-    border: 1px solid var(--st-approval);
+    border: 1px solid var(--line-strong);
     font-size: var(--text-md);
   }
 
@@ -385,8 +386,8 @@
     padding: var(--space-1) var(--space-2);
     border-radius: var(--radius-sm);
     background-color: var(--bg-canvas);
-    border: 1px solid var(--st-approval);
-    color: var(--st-approval);
+    border: 1px solid var(--line-strong);
+    color: var(--fg-default);
     font-size: var(--text-md);
   }
 </style>

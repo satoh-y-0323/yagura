@@ -64,7 +64,7 @@
 
   /* The app's ring, not the engine's own (WebKitGTK draws a wide glow). */
   .exited-card:focus-visible {
-    outline: var(--line-width-strong) solid var(--ring);
+    outline: var(--ring-width) solid var(--ring);
     outline-offset: 4px;
   }
 

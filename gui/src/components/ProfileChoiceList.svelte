@@ -133,9 +133,9 @@
     clear: both;
     display: flex;
     flex-direction: column;
-    gap: var(--space-0_5);
+    gap: var(--space-1);
     max-height: calc(
-      6 * var(--profile-row-height) + 5 * var(--space-0_5) + 2 * var(--space-1) + 2 *
+      6 * var(--profile-row-height) + 5 * var(--space-1) + 2 * var(--space-1) + 2 *
         var(--line-width)
     );
     overflow-y: auto;
@@ -155,20 +155,20 @@
     padding: var(--space-1) var(--space-2);
     border-radius: var(--radius-sm);
     font-size: var(--text-sm);
-    line-height: var(--leading-sm);
+    line-height: var(--leading);
     cursor: pointer;
   }
 
   .profile-choice:hover:not(.is-unavailable) {
-    background-color: var(--bg-hover);
+    background-color: var(--bg-control);
   }
 
   .profile-choice.is-selected {
-    background-color: var(--bg-selected);
+    background-color: var(--bg-control-strong);
   }
 
   .profile-choice.is-unavailable {
-    color: var(--fg-faint);
+    color: var(--fg-muted);
     cursor: not-allowed;
   }
 
@@ -179,7 +179,7 @@
   }
 
   .profile-choice input:focus-visible {
-    outline: var(--line-width-strong) solid var(--ring);
+    outline: var(--ring-width) solid var(--ring);
     outline-offset: var(--ring-offset);
   }
 
@@ -206,6 +206,6 @@
   }
 
   .profile-choice__why :global(.icon) {
-    color: var(--st-approval);
+    color: var(--fg-default);
   }
 </style>

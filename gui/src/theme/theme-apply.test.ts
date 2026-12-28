@@ -26,55 +26,46 @@ function paletteOf(colour: string): Palette {
 }
 
 // What `applyPalette` may write beside the palette's own keys: the derived
-// tokens (design names) and `color-scheme`. The tints are one per status.
-const DERIVED_REQUIRED = [
+// tokens (design names) and `color-scheme`.
+const DERIVED = [
   '--bg-canvas',
   '--bg-chrome',
-  '--bg-raised',
-  '--bg-hover',
-  '--bg-pressed',
-  '--bg-selected',
+  '--bg-control',
+  '--bg-control-strong',
   '--bg-mark',
   '--line',
   '--line-strong',
   '--fg-default',
   '--fg-muted',
-  '--fg-faint',
   '--ring',
   '--accent',
+  '--accent-hover',
   '--on-accent',
   '--danger',
+  '--danger-hover',
   '--on-danger',
-  '--fg-warning',
   '--fg-success',
-  '--st-approval',
-  '--st-input',
-  '--st-running',
-  '--st-halted',
-  '--st-unknown',
-  '--st-idle',
+  '--lamp',
+  '--on-lamp',
+  '--lamp-weak',
+  '--on-lamp-weak',
+  '--lamp-weak-line',
+  '--lamp-glow',
   '--backdrop',
-  '--shadow-popover',
-  '--shadow-dialog',
+  '--shadow-overlay',
   '--window-mark-l',
   '--window-mark-c',
   'color-scheme',
-];
-const DERIVED_ALLOWED = [
-  ...DERIVED_REQUIRED,
-  ...['approval', 'input', 'running', 'halted', 'unknown', 'idle'].map(
-    (status) => `--st-${status}-tint`
-  ),
 ];
 
 /** Checks the names written are the palette's own keys plus the derived tokens, and no others. */
 function expectOnlyOwnKeysAndDerived(calledNames: string[], palette: Palette): void {
   const own = Object.keys(palette).map((key) => `--${key}`);
   const names = new Set(calledNames);
-  for (const name of [...own, ...DERIVED_REQUIRED]) {
+  for (const name of [...own, ...DERIVED]) {
     expect(names, `${name} should be written`).toContain(name);
   }
-  const allowed = new Set([...own, ...DERIVED_ALLOWED]);
+  const allowed = new Set([...own, ...DERIVED]);
   expect(calledNames.filter((name) => !allowed.has(name))).toEqual([]);
 }
 

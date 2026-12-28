@@ -374,16 +374,16 @@
     align-items: center;
     padding: var(--space-2) var(--space-3);
     border: var(--line-width) solid var(--line);
-    border-left: var(--line-width-strong) solid var(--st-approval);
+    border-left: var(--line-width-strong) solid var(--fg-default);
     border-radius: var(--radius-sm);
-    background-color: var(--bg-raised);
+    background-color: var(--bg-chrome);
     color: var(--fg-default);
     font-size: var(--text-md);
   }
 
   .profile-detail__notice :global(.icon) {
     flex: 0 0 auto;
-    color: var(--st-approval);
+    color: var(--fg-default);
   }
 
   .profile-detail__retry {
@@ -403,7 +403,7 @@
     align-items: center;
     flex-wrap: wrap;
     font-size: var(--text-xs);
-    font-weight: 600;
+    font-weight: var(--weight-semibold);
     letter-spacing: 0.06em;
     text-transform: uppercase;
     color: var(--fg-muted);
@@ -411,17 +411,17 @@
 
   .profile-detail__chip {
     font-size: var(--text-xs);
-    font-weight: 400;
+    font-weight: var(--weight-regular);
     letter-spacing: 0;
     text-transform: none;
     padding: 0 var(--space-1);
     border-radius: var(--radius-sm);
-    background-color: var(--bg-raised);
+    background-color: var(--bg-control);
     color: var(--fg-muted);
   }
 
   .profile-detail__chip--changed {
-    font-weight: 600;
+    font-weight: var(--weight-semibold);
     background-color: var(--line);
     color: var(--accent);
   }
@@ -435,6 +435,7 @@
     border: none;
     padding: 0;
     color: var(--accent);
+    text-decoration: underline;
     cursor: pointer;
   }
 
@@ -462,9 +463,9 @@
     min-width: 0;
     font-family: var(--font-mono);
     font-size: var(--text-md);
-    background-color: var(--bg-raised);
+    background-color: var(--bg-chrome);
     color: var(--fg-default);
-    border: 1px solid var(--line);
+    border: 1px solid var(--line-strong);
     border-radius: var(--radius-sm);
     padding: 2px var(--space-1);
   }
@@ -531,8 +532,8 @@
     margin: 0;
     padding: var(--space-1) var(--space-2);
     border-radius: var(--radius-sm);
-    border: 1px solid var(--fg-warning);
-    color: var(--fg-warning);
+    border: 1px solid var(--line-strong);
+    color: var(--fg-default);
     font-size: var(--text-md);
   }
 </style>

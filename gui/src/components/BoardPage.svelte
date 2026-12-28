@@ -125,7 +125,7 @@
   }
 
   .board-page__heading:focus-visible {
-    outline: var(--line-width-strong) solid var(--ring);
+    outline: var(--ring-width) solid var(--ring);
     outline-offset: var(--ring-offset);
   }
 
@@ -153,7 +153,7 @@
   }
 
   .board-page__panel:focus-visible {
-    outline: var(--line-width-strong) solid var(--ring);
-    outline-offset: -2px;
+    outline: var(--ring-width) solid var(--ring);
+    outline-offset: calc(-1 * var(--ring-width));
   }
 </style>

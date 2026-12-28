@@ -13,10 +13,8 @@ import { applyPalette } from './theme-apply';
 
 const UNUSED_KEYS = UNUSED_PALETTE_KEYS;
 
-const SURFACES = ['--bg-canvas', '--bg-chrome', '--bg-raised'] as const;
-
-// What a row or a button lays over a surface while it is pointed at or chosen; `null` is none.
-const FILLS = [null, '--bg-hover', '--bg-selected'] as const;
+// Every ground text sits on: the two grounds, a control, and one pointed at or chosen.
+const SURFACES = ['--bg-canvas', '--bg-chrome', '--bg-control', '--bg-control-strong'] as const;
 
 const THEME_NAMES = ['dark', 'light'] as const;
 
@@ -91,118 +89,126 @@ function ratioOnSurface(map: Map<string, string>, name: string, surface: string)
   return contrast(over(parseColor(tokenOf(map, name)), solid(map, surface)), solid(map, surface));
 }
 
-/** Every ground text sits on, by name: each surface bare, and under each fill. */
-function textGrounds(map: Map<string, string>): [string, Rgba][] {
-  return SURFACES.flatMap((surface) =>
-    FILLS.map((fill): [string, Rgba] => {
-      const ground = solid(map, surface);
-      return fill === null
-        ? [surface, ground]
-        : [`${fill} over ${surface}`, over(parseColor(tokenOf(map, fill)), ground)];
-    })
-  );
-}
-
-function expectReadableText(map: Map<string, string>, name: string): void {
-  const color = parseColor(tokenOf(map, name));
-  for (const [where, ground] of textGrounds(map)) {
-    expect(contrast(color, ground), `${name} on ${where}`).toBeGreaterThanOrEqual(4.5);
-  }
-}
-
 describe.each(THEME_NAMES)('the tokens derived from the built-in %s palette', (theme) => {
   const map = (): Map<string, string> => written(BUILT_IN_PALETTES[theme]);
 
-  // `--fg-warning` and `--st-approval` color words too, not only icons.
-  it.each(['--fg-default', '--fg-muted', '--fg-faint', '--fg-warning', '--st-approval'])(
-    'keeps %s at 4.5:1 on every surface, in a hovered or selected row or not',
+  // `--on-lamp-weak` colors words and marks that have no fill of their own too.
+  it.each(['--fg-default', '--fg-muted', '--on-lamp-weak'])(
+    'keeps %s at 4.5:1 on every surface',
     (name) => {
-      expectReadableText(map(), name);
+      for (const surface of SURFACES) {
+        expect(ratioOnSurface(map(), name, surface), `on ${surface}`).toBeGreaterThanOrEqual(4.5);
+      }
     }
   );
 
-  it('keeps --fg-faint well behind --fg-default on every ground', () => {
-    const tokens = map();
-    const faint = parseColor(tokenOf(tokens, '--fg-faint'));
-    const main = parseColor(tokenOf(tokens, '--fg-default'));
-    for (const [where, ground] of textGrounds(tokens)) {
-      expect(contrast(main, ground) / contrast(faint, ground), where).toBeGreaterThan(2);
-    }
-  });
-
-  it('keeps --fg-default at 4.5:1 on a search match, in a selected row or not', () => {
+  it('keeps --fg-default at 4.5:1 on a search match, on every surface', () => {
     const tokens = map();
     const mark = parseColor(tokenOf(tokens, '--bg-mark'));
-    const selected = parseColor(tokenOf(tokens, '--bg-selected'));
     const fg = parseColor(tokenOf(tokens, '--fg-default'));
     for (const surface of SURFACES) {
-      for (const row of [solid(tokens, surface), over(selected, solid(tokens, surface))]) {
-        const ground = over(mark, row);
-        expect(contrast(over(fg, ground), ground), `on ${surface}`).toBeGreaterThanOrEqual(4.5);
+      const ground = over(mark, solid(tokens, surface));
+      expect(contrast(fg, ground), `on ${surface}`).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it.each(['--line-strong', '--ring', '--danger', '--fg-success'])(
+    'keeps %s at 3:1 on every ground and control',
+    (name) => {
+      for (const surface of ['--bg-canvas', '--bg-chrome', '--bg-control']) {
+        expect(ratioOnSurface(map(), name, surface), `on ${surface}`).toBeGreaterThanOrEqual(3);
       }
     }
-  });
+  );
+});
 
+// The colors docs/design.md lists. A palette key is left out, as it is written as it stands.
+describe('the colors worked out for the built-in palettes', () => {
   it.each([
-    '--st-input',
-    '--st-running',
-    '--st-halted',
-    '--st-unknown',
-    '--st-idle',
-    '--line-strong',
-    '--ring',
-    '--danger',
-    '--fg-success',
-  ])('keeps %s at 3:1 on every surface', (name) => {
-    for (const surface of SURFACES) {
-      expect(ratioOnSurface(map(), name, surface), `${name} on ${surface}`).toBeGreaterThanOrEqual(
-        3
-      );
-    }
-  });
-
-  it.each([
-    ['--on-accent', '--accent'],
-    ['--on-danger', '--danger'],
-  ])('keeps %s readable at 4.5:1 on %s', (on, fill) => {
-    const tokens = map();
-    expect(ratioOnSurface(tokens, on, fill)).toBeGreaterThanOrEqual(4.5);
+    [
+      'dark',
+      {
+        '--bg-chrome': '#0e121b',
+        '--bg-control-strong': '#283043',
+        '--line-strong': '#6a7490',
+        '--on-lamp': '#231500',
+        '--lamp-weak': '#3b2c17',
+        '--on-lamp-weak': '#ffd18a',
+        '--lamp-weak-line': '#8f6a31',
+      },
+    ],
+    [
+      'light',
+      {
+        '--bg-chrome': '#e6eaf0',
+        '--bg-control-strong': '#c8d0dd',
+        '--line-strong': '#737d92',
+        '--on-lamp': '#261700',
+        '--lamp-weak': '#ffe0a3',
+        '--on-lamp-weak': '#4d3100',
+        '--lamp-weak-line': '#a87613',
+      },
+    ],
+  ] as const)('are the decided ones in the %s one', (theme, decided) => {
+    expect(Object.fromEntries(written(BUILT_IN_PALETTES[theme]))).toMatchObject(decided);
   });
 });
 
-describe('--fg-faint of a user’s palette', () => {
-  const withSecondary = (theme: 'dark' | 'light', secondary: string): Map<string, string> =>
-    written({ ...BUILT_IN_PALETTES[theme], 'color-text-secondary': secondary });
+describe('the fills of a user’s palette', () => {
+  const STEPS = ['00', '33', '66', '99', 'cc', 'ff'];
+  const COLORS = STEPS.flatMap((r) => STEPS.flatMap((g) => STEPS.map((b) => `#${r}${g}${b}`)));
+  const GROUNDS = [
+    ['#000000', '#000000'],
+    ['#000000', '#ffffff'],
+    ['#777777', '#808080'],
+    ['#ffffff', '#ffffff'],
+    ['#ffffff', '#000000'],
+    ['#0a2a6a', '#c04000'],
+  ] as const;
 
-  it.each([
-    ['dark', '#c8c8c8'],
-    ['light', '#4a4a4a'],
-  ] as const)('is as faint as it can be read in a %s one with %s', (theme, secondary) => {
-    const map = withSecondary(theme, secondary);
-    expectReadableText(map, '--fg-faint');
-    const canvas = '--bg-canvas';
-    expect(ratioOnSurface(map, '--fg-faint', canvas)).toBeLessThan(
-      ratioOnSurface(map, '--fg-muted', canvas) - 1
+  /** The lowest ratio `on` has on `fill` over every color `keys` take, and the palette that gave it. */
+  function lowestOver(keys: readonly string[], pairs: readonly (readonly [string, string])[]) {
+    const lowest = pairs.map(([on, fill]) => ({ on, fill, ratio: Infinity, from: '' }));
+    for (const [background, surface] of GROUNDS) {
+      for (const color of COLORS) {
+        const map = written({
+          ...BUILT_IN_PALETTES.dark,
+          'color-background': background,
+          'color-surface': surface,
+          ...Object.fromEntries(keys.map((key) => [key, color])),
+        });
+        for (const entry of lowest) {
+          const ratio = ratioOnSurface(map, entry.on, entry.fill);
+          if (ratio < entry.ratio) {
+            entry.ratio = ratio;
+            entry.from = `${color} on ${background} and ${surface}`;
+          }
+        }
+      }
+    }
+    return lowest;
+  }
+
+  it('keep the words on them at 4.5:1, whatever colors the palette pairs', () => {
+    const lowest = lowestOver(
+      ['color-warning', 'color-primary', 'color-error'],
+      [
+        ['--on-lamp', '--lamp'],
+        ['--on-lamp-weak', '--lamp-weak'],
+        ['--on-accent', '--accent'],
+        ['--on-accent', '--accent-hover'],
+        ['--on-danger', '--danger'],
+        ['--on-danger', '--danger-hover'],
+      ]
     );
+    for (const { on, fill, ratio, from } of lowest) {
+      expect(ratio, `${on} on ${fill} from ${from}`).toBeGreaterThanOrEqual(4.5);
+    }
   });
 
-  it('goes no fainter than 35% of the way to the background, however strong the source', () => {
-    const map = written({
-      ...BUILT_IN_PALETTES.dark,
-      'color-background': '#000000',
-      'color-surface': '#000000',
-      'color-text-secondary': '#ffffff',
-    });
-    expect(tokenOf(map, '--fg-faint')).toBe('#a6a6a6');
-  });
-
-  it.each([
-    ['dark', '#707070'],
-    ['light', '#909090'],
-  ] as const)('is --fg-muted in a %s one whose %s is too weak to mix', (theme, secondary) => {
-    const map = withSecondary(theme, secondary);
-    expect(tokenOf(map, '--fg-muted')).toBe(secondary);
-    expect(tokenOf(map, '--fg-faint')).toBe(secondary);
+  it('keep the edge of a lamp at 3:1 on the ground around it, whatever color the lamp is', () => {
+    const [edge] = lowestOver(['color-warning'], [['--lamp-weak-line', '--bg-canvas']]);
+    expect(edge?.ratio, edge?.from).toBeGreaterThanOrEqual(3);
   });
 });
 

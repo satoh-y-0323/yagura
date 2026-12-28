@@ -286,7 +286,7 @@
             {#if entry.review === 'pending' || entry.unseen_changes || unappliedPlanIds.has(entry.plan_id)}
               <span class="plan-row__marks">
                 {#if entry.review === 'pending'}
-                  <span class="plan-row__mark">{plans.planPendingTag}</span>
+                  <span class="plan-row__mark plan-row__mark--pending">{plans.planPendingTag}</span>
                 {/if}
                 {#if entry.unseen_changes}
                   <span class="plan-row__mark">{plans.planUnseenTag}</span>
@@ -491,7 +491,11 @@
                             class="plan-card__window"
                             on:click={() => onGoToWindow(windowId)}
                           >
-                            <StatusBadge status={card.window.detected.status} variant="icon" />
+                            <StatusBadge
+                              status={card.window.detected.status}
+                              variant="icon"
+                              needsYou={card.window.needsYou}
+                            />
                             <span class="plan-card__window-name">{card.window.displayName}</span>
                           </button>
                         {:else if card.task.window_id !== null}
@@ -660,7 +664,7 @@
     min-height: 0;
     display: flex;
     flex-direction: column;
-    gap: var(--space-0_5);
+    gap: var(--space-1);
     overflow-y: auto;
     list-style: none;
   }
@@ -670,8 +674,8 @@
     width: 100%;
     display: flex;
     flex-direction: column;
-    gap: var(--space-0_5);
-    padding: var(--space-1_5) var(--space-2);
+    gap: var(--space-1);
+    padding: var(--space-1) var(--space-2);
     border: none;
     border-radius: var(--radius-sm);
     background: none;
@@ -683,27 +687,27 @@
   }
 
   .plan-row:hover {
-    background-color: var(--bg-hover);
+    background-color: var(--bg-control);
   }
 
   .plan-row:focus-visible {
-    outline: var(--line-width-strong) solid var(--ring);
-    outline-offset: -2px;
+    outline: var(--ring-width) solid var(--ring);
+    outline-offset: calc(-1 * var(--ring-width));
   }
 
   .plan-row[aria-current='true'] {
-    background-color: var(--bg-selected);
+    background-color: var(--bg-control-strong);
   }
 
   /* The line beside the row tells the plan shown without relying on its fill. */
   .plan-row[aria-current='true']::before {
     content: '';
     position: absolute;
-    top: var(--space-1_5);
-    bottom: var(--space-1_5);
+    top: var(--space-1);
+    bottom: var(--space-1);
     left: 0;
     width: var(--line-width-strong);
-    border-radius: var(--line-width-strong);
+    border-radius: var(--radius-full);
     background-color: var(--accent);
   }
 
@@ -732,9 +736,15 @@
     padding: 0 var(--space-1);
     border: var(--line-width) solid currentColor;
     border-radius: var(--radius-sm);
-    color: var(--st-approval);
-    font-size: var(--text-2xs);
+    color: var(--fg-default);
+    font-size: var(--text-xs);
     font-weight: var(--weight-semibold);
+  }
+
+  .plan-row__mark--pending {
+    border-color: var(--lamp-weak-line);
+    background-color: var(--lamp-weak);
+    color: var(--on-lamp-weak);
   }
 
   .plan-board__detail {
@@ -778,7 +788,7 @@
   .plan-board__title {
     margin: 0;
     font-size: var(--text-md);
-    font-weight: 600;
+    font-weight: var(--weight-semibold);
     color: var(--fg-default);
     overflow-wrap: anywhere;
   }
@@ -786,7 +796,7 @@
   .plan-board__title:focus-visible,
   .plan-board__review-title:focus-visible,
   .plan-card__title:focus-visible {
-    outline: var(--line-width-strong) solid var(--ring);
+    outline: var(--ring-width) solid var(--ring);
     outline-offset: var(--ring-offset);
   }
 
@@ -794,7 +804,7 @@
     margin: 0;
     padding: var(--space-1) var(--space-2);
     border-radius: var(--radius-sm);
-    background-color: var(--st-approval-tint);
+    background-color: var(--bg-control);
     color: var(--fg-default);
     font-size: var(--text-md);
   }
@@ -804,7 +814,7 @@
     padding: var(--space-1) var(--space-2);
     border-radius: var(--radius-sm);
     border-left: 3px solid var(--line);
-    background-color: var(--bg-raised);
+    background-color: var(--bg-chrome);
     display: flex;
     flex-direction: column;
     gap: var(--space-1);
@@ -812,7 +822,9 @@
   }
 
   .plan-board__review[data-tone='pending'] {
-    border-left-color: var(--fg-warning);
+    border-left-color: var(--lamp);
+    background-color: var(--lamp-weak);
+    color: var(--on-lamp-weak);
   }
 
   .plan-board__review[data-tone='approved'] {
@@ -839,13 +851,18 @@
     column-gap: var(--space-1);
   }
 
+  .plan-board__review[data-tone='pending']
+    :is(.plan-board__review-title, .plan-board__review-detail, .plan-board__review-hint) {
+    color: inherit;
+  }
+
   .plan-board__review[data-tone='pending'] .plan-board__review-hint {
     flex: 1 1 100%;
   }
 
   .plan-board__review-title {
     margin: 0;
-    font-weight: 600;
+    font-weight: var(--weight-semibold);
     color: var(--fg-default);
   }
 
@@ -957,7 +974,7 @@
     gap: var(--space-1);
     max-width: 100%;
     min-height: 24px;
-    padding: var(--space-0_5) var(--space-1_5) var(--space-0_5) var(--space-1);
+    padding: 0 var(--space-2) 0 var(--space-1);
     border: var(--line-width) solid var(--line);
     border-radius: var(--radius-sm);
     background: none;
@@ -968,11 +985,11 @@
   }
 
   .plan-card__open:hover {
-    background-color: var(--bg-hover);
+    background-color: var(--bg-control-strong);
   }
 
   .plan-card__open:focus-visible {
-    outline: var(--line-width-strong) solid var(--ring);
+    outline: var(--ring-width) solid var(--ring);
     outline-offset: var(--ring-offset);
   }
 
@@ -1001,23 +1018,20 @@
     }
   }
 
-  .plan-card[data-unassigned='true'] {
-    border-left: 3px solid var(--fg-warning);
-  }
-
+  .plan-card[data-unassigned='true'],
   .plan-card[data-review-mark] {
-    border-left: 3px solid var(--st-approval);
+    border-left: 3px solid var(--fg-default);
   }
 
   .plan-card__mark {
     align-self: flex-start;
     padding: 0 var(--space-1);
     border-radius: var(--radius-sm);
-    background-color: var(--st-approval-tint);
+    background-color: var(--bg-control);
     color: var(--fg-default);
-    box-shadow: inset 0 0 0 var(--line-width) var(--st-approval);
+    box-shadow: inset 0 0 0 var(--line-width) var(--line-strong);
     font-size: var(--text-xs);
-    font-weight: 600;
+    font-weight: var(--weight-semibold);
   }
 
   .plan-card__head {
@@ -1028,7 +1042,7 @@
   }
 
   .plan-card__title {
-    font-weight: 600;
+    font-weight: var(--weight-semibold);
     color: var(--fg-default);
   }
 
@@ -1046,7 +1060,7 @@
 
   .plan-card__refusal {
     font-size: var(--text-xs);
-    color: var(--fg-warning);
+    color: var(--fg-default);
     overflow-wrap: anywhere;
   }
 
@@ -1056,7 +1070,7 @@
     gap: var(--space-1);
     align-items: center;
     max-width: 100%;
-    padding: var(--space-0_5) var(--space-1);
+    padding: 0 var(--space-1);
     border: var(--line-width) solid var(--line);
     border-radius: var(--radius-sm);
     background: none;
@@ -1067,11 +1081,11 @@
   }
 
   .plan-card__window:hover {
-    background-color: var(--bg-hover);
+    background-color: var(--bg-control-strong);
   }
 
   .plan-card__window:focus-visible {
-    outline: var(--line-width-strong) solid var(--ring);
+    outline: var(--ring-width) solid var(--ring);
     outline-offset: var(--ring-offset);
   }
 
@@ -1105,7 +1119,7 @@
 
   .plan-card__outcome {
     font-size: var(--text-xs);
-    font-weight: 600;
+    font-weight: var(--weight-semibold);
     color: var(--fg-muted);
   }
 

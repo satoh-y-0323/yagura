@@ -89,6 +89,8 @@
   export let onDeleteRoom: (room: NamedChatRoom) => void;
   /** Each window's status, for the mark beside a window's name. */
   export let windowStatuses: ReadonlyMap<string, WindowStatus>;
+  /** The windows that need the user, by id. */
+  export let windowsNeedingYou: ReadonlySet<string>;
   /** Whether the sidebar lists a window of the room shown. */
   export let roomHasWindows: boolean;
   /** Shows the room's windows in the sidebar. */
@@ -263,7 +265,9 @@
       return;
     }
     inputElement.style.height = 'auto';
-    inputElement.style.height = `${inputElement.scrollHeight}px`;
+    // The frame is part of the height but not of `scrollHeight`.
+    const frame = inputElement.offsetHeight - inputElement.clientHeight;
+    inputElement.style.height = `${inputElement.scrollHeight + frame}px`;
   }
 
   function anchorOf(element: HTMLElement | undefined): Rect | null {
@@ -597,7 +601,11 @@
         {#each room.roster as participant (participant.window_id)}
           {@const status = windowStatuses.get(participant.window_id)}
           <span class="participant-chip">
-            {#if status !== undefined}<StatusBadge {status} variant="icon" />{/if}
+            {#if status !== undefined}<StatusBadge
+                {status}
+                variant="icon"
+                needsYou={windowsNeedingYou.has(participant.window_id)}
+              />{/if}
             <span class="participant-chip__name">{participant.displayName}</span>
           </span>
         {/each}
@@ -619,7 +627,7 @@
         <p class="chat-drawer__empty">{chat.emptyMessages}</p>
       {/if}
 
-      <ChatMessageList chunks={rowChunks} />
+      <ChatMessageList chunks={rowChunks} {windowsNeedingYou} />
     </div>
 
     {#if unread > 0}
@@ -746,7 +754,7 @@
     min-height: 0;
     container-type: inline-size;
     border-left: var(--line-width) solid var(--line);
-    background-color: var(--bg-raised);
+    background-color: var(--bg-canvas);
     color: var(--fg-default);
     font-size: var(--text-sm);
   }
@@ -772,15 +780,15 @@
   }
 
   .chat-drawer__handle:focus-visible {
-    outline: var(--line-width-strong) solid var(--ring);
-    outline-offset: -2px;
+    outline: var(--ring-width) solid var(--ring);
+    outline-offset: calc(-1 * var(--ring-width));
   }
 
   .chat-drawer__head {
     flex: 0 0 auto;
     display: flex;
     align-items: center;
-    gap: var(--space-1_5);
+    gap: var(--space-2);
     padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3);
     border-bottom: var(--line-width) solid var(--line);
   }
@@ -794,7 +802,7 @@
   }
 
   .chat-drawer__heading:focus-visible {
-    outline: var(--line-width-strong) solid var(--ring);
+    outline: var(--ring-width) solid var(--ring);
     outline-offset: var(--ring-offset);
   }
 
@@ -802,7 +810,7 @@
     flex: 0 0 auto;
     display: flex;
     align-items: center;
-    gap: var(--space-0_5);
+    gap: var(--space-1);
   }
 
   /* Half of a small window is less than the drawer's minimum: Show windows takes a row of its own,
@@ -810,7 +818,7 @@
   @container (inline-size < 300px) {
     .chat-drawer__head {
       flex-wrap: wrap;
-      gap: var(--space-0_5);
+      gap: var(--space-1);
     }
 
     /* Narrower still, beside a very wide sidebar: the buttons go below the name, not over it. */
@@ -847,19 +855,19 @@
 
   .chat-drawer__head-actions :global(.chat-drawer__icon:hover),
   .chat-drawer__head-actions :global(.chat-drawer__icon[aria-expanded='true']) {
-    background-color: var(--bg-hover);
+    background-color: var(--bg-control-strong);
     color: var(--fg-default);
   }
 
   .chat-drawer__head-actions :global(.chat-drawer__icon:focus-visible) {
-    outline: var(--line-width-strong) solid var(--ring);
+    outline: var(--ring-width) solid var(--ring);
     outline-offset: var(--ring-offset);
   }
 
   .room-switch {
     display: inline-flex;
     align-items: center;
-    gap: var(--space-1_5);
+    gap: var(--space-2);
     max-width: 100%;
     min-height: var(--button-height);
     padding: 0 var(--space-2);
@@ -873,11 +881,11 @@
 
   .room-switch:hover,
   .room-switch[aria-expanded='true'] {
-    background-color: var(--bg-hover);
+    background-color: var(--bg-control-strong);
   }
 
   .room-switch:focus-visible {
-    outline: var(--line-width-strong) solid var(--ring);
+    outline: var(--ring-width) solid var(--ring);
     outline-offset: var(--ring-offset);
   }
 
@@ -891,17 +899,18 @@
   .needs-you-dot {
     flex: 0 0 auto;
     display: inline-block;
-    width: 7px;
-    height: 7px;
+    width: 8px;
+    height: 8px;
+    border: var(--line-width) solid var(--lamp-weak-line);
     border-radius: var(--radius-full);
-    background-color: var(--st-approval);
+    background-color: var(--lamp);
   }
 
   /* Rooms have no upper count, so a long list scrolls inside the menu instead of leaving the window. */
   .room-switch__list {
     display: flex;
     flex-direction: column;
-    gap: var(--space-0_5);
+    gap: var(--space-1);
     max-width: 360px;
     max-height: min(60vh, 360px);
     overflow-y: auto;
@@ -943,7 +952,7 @@
   }
 
   .room-menu__note {
-    padding: 0 var(--space-2) var(--space-0_5);
+    padding: 0 var(--space-2) 0;
     color: var(--fg-muted);
     font-size: var(--text-xs);
   }
@@ -954,9 +963,9 @@
     align-items: flex-start;
     gap: var(--space-2);
     margin: var(--space-2) var(--space-2) 0;
-    padding: var(--space-1_5) var(--space-2);
+    padding: var(--space-1) var(--space-2);
     border-radius: var(--radius-sm);
-    background-color: var(--st-approval-tint);
+    background-color: var(--bg-control);
     color: var(--fg-default);
     font-size: var(--text-xs);
   }
@@ -977,14 +986,14 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: var(--space-1_5);
-    padding: var(--space-1_5) var(--space-3);
+    gap: var(--space-2);
+    padding: var(--space-1) var(--space-3);
     cursor: pointer;
   }
 
   .participants__summary:focus-visible {
-    outline: var(--line-width-strong) solid var(--ring);
-    outline-offset: -2px;
+    outline: var(--ring-width) solid var(--ring);
+    outline-offset: calc(-1 * var(--ring-width));
   }
 
   .participant-chip {
@@ -1034,7 +1043,7 @@
   .participants__id {
     flex: 0 0 auto;
     font-family: var(--font-mono);
-    font-size: var(--text-2xs);
+    font-size: var(--text-xs);
   }
 
   .chat-drawer__list-frame {
@@ -1069,13 +1078,13 @@
     translate: -50% 0;
     display: inline-flex;
     align-items: center;
-    gap: var(--space-1_5);
+    gap: var(--space-2);
     padding: var(--space-1) var(--space-3);
     border: none;
     border-radius: var(--radius-full);
     background-color: var(--accent);
     color: var(--on-accent);
-    box-shadow: var(--shadow-popover);
+    box-shadow: var(--shadow-overlay);
     font: inherit;
     font-size: var(--text-xs);
     font-weight: var(--weight-semibold);
@@ -1083,7 +1092,7 @@
   }
 
   .new-messages:focus-visible {
-    outline: var(--line-width-strong) solid var(--ring);
+    outline: var(--ring-width) solid var(--ring);
     outline-offset: var(--ring-offset);
   }
 
@@ -1091,7 +1100,7 @@
     flex: 0 0 auto;
     display: flex;
     flex-direction: column;
-    gap: var(--space-1_5);
+    gap: var(--space-2);
     padding: var(--space-2);
     border-top: var(--line-width) solid var(--line);
   }
@@ -1109,32 +1118,32 @@
   .composer__mention-anchor {
     position: relative;
     height: 0;
-    margin-bottom: calc(-1 * var(--space-1_5));
+    margin-bottom: calc(-1 * var(--space-1));
   }
 
   /* Six lines at most; past that the composer scrolls. */
   .chat-input {
     width: 100%;
-    max-height: calc(6 * var(--leading-sm) + 2 * var(--space-1_5) + 2 * var(--line-width));
+    max-height: calc(6 * 1lh + 2 * var(--space-1) + 2 * var(--line-width));
     resize: none;
     overflow-y: auto;
-    padding: var(--space-1_5) var(--space-2);
+    padding: var(--space-1) var(--space-2);
     border: var(--line-width) solid var(--line-strong);
     border-radius: var(--radius-md);
     background-color: var(--bg-canvas);
     color: var(--fg-default);
     font-family: inherit;
     font-size: var(--text-sm);
-    line-height: var(--leading-sm);
+    line-height: var(--leading);
   }
 
   .chat-input::placeholder {
-    color: var(--fg-faint);
+    color: var(--fg-muted);
   }
 
   .chat-input:focus-visible {
-    outline: var(--line-width-strong) solid var(--ring);
-    outline-offset: 1px;
+    outline: var(--ring-width) solid var(--ring);
+    outline-offset: var(--ring-offset);
   }
 
   .composer__bar {
@@ -1149,8 +1158,8 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    color: var(--fg-faint);
-    font-size: var(--text-2xs);
+    color: var(--fg-muted);
+    font-size: var(--text-xs);
   }
 
   .send-split {
@@ -1166,7 +1175,7 @@
   .send-split :global(.send-split__more) {
     display: inline-flex;
     align-items: center;
-    padding: 0 var(--space-1_5);
+    padding: 0 var(--space-2);
     border-inline-start-color: var(--on-accent);
     border-start-start-radius: 0;
     border-end-start-radius: 0;
@@ -1182,8 +1191,8 @@
     overflow-y: auto;
     border: var(--line-width) solid var(--line);
     border-radius: var(--radius-sm);
-    background-color: var(--bg-raised);
-    box-shadow: var(--shadow-popover);
+    background-color: var(--bg-canvas);
+    box-shadow: var(--shadow-overlay);
   }
 
   .mention-menu__list {
@@ -1192,7 +1201,7 @@
     padding: var(--space-1);
     display: flex;
     flex-direction: column;
-    gap: var(--space-0_5);
+    gap: var(--space-1);
   }
 
   .mention-menu__item {
@@ -1212,7 +1221,7 @@
   }
 
   .mention-menu__item[data-selected='true'] {
-    background-color: var(--bg-selected);
+    background-color: var(--bg-control-strong);
   }
 
   .mention-menu__name {

@@ -576,16 +576,16 @@
     gap: var(--space-2);
     padding: var(--space-2) var(--space-3);
     border-radius: var(--radius-md);
-    background-color: var(--st-approval-tint);
+    background-color: var(--bg-control);
     color: var(--fg-default);
     font-size: var(--text-sm);
-    line-height: var(--leading-sm);
+    line-height: var(--leading);
     overflow-wrap: anywhere;
   }
 
   .dialog-notice :global(.icon) {
-    margin-top: var(--space-0_5);
-    color: var(--st-approval);
+    margin-top: calc((1lh - var(--icon-md)) / 2);
+    color: var(--fg-default);
   }
 
   /* Model and effort side by side; one column when the dialog is narrow. */
@@ -612,15 +612,15 @@
   .field-error {
     display: flex;
     align-items: flex-start;
-    gap: var(--space-1_5);
+    gap: var(--space-2);
     color: var(--danger);
     font-size: var(--text-xs);
-    line-height: var(--leading-xs);
+    line-height: var(--leading);
     overflow-wrap: anywhere;
   }
 
   .field-error :global(.icon) {
-    margin-top: var(--space-0_5);
+    margin-top: calc((1lh - var(--icon-md)) / 2);
   }
 
   /* No tinted fill: a tint needs color-mix() or a new token, and color-mix()
@@ -636,19 +636,19 @@
   .open-folders {
     display: flex;
     flex-wrap: wrap;
-    gap: var(--space-1_5);
+    gap: var(--space-2);
   }
 
   .open-folder {
     display: flex;
     flex-direction: column;
-    gap: var(--space-0_5);
+    gap: var(--space-1);
     min-width: 0;
     max-width: 100%;
-    padding: var(--space-1_5) var(--space-2);
+    padding: var(--space-1) var(--space-2);
     border: var(--line-width) solid var(--line);
     border-radius: var(--radius-md);
-    background-color: var(--bg-raised);
+    background-color: var(--bg-control);
     color: var(--fg-default);
     font-family: inherit;
     text-align: left;
@@ -656,18 +656,18 @@
   }
 
   .open-folder:hover {
-    background-color: var(--bg-hover);
+    background-color: var(--bg-control-strong);
   }
 
   .open-folder:focus-visible {
-    outline: var(--line-width-strong) solid var(--ring);
+    outline: var(--ring-width) solid var(--ring);
     outline-offset: var(--ring-offset);
   }
 
   .open-folder__name {
     display: flex;
     align-items: center;
-    gap: var(--space-1_5);
+    gap: var(--space-2);
     font-size: var(--text-sm);
     font-weight: var(--weight-semibold);
   }
@@ -681,7 +681,7 @@
     overflow: hidden;
     color: var(--fg-muted);
     font-family: var(--font-mono);
-    font-size: var(--text-2xs);
+    font-size: var(--text-xs);
     text-overflow: ellipsis;
     white-space: nowrap;
   }
@@ -706,7 +706,7 @@
   .advanced__summary {
     display: flex;
     align-items: center;
-    gap: var(--space-1_5);
+    gap: var(--space-2);
     width: fit-content;
     color: var(--fg-muted);
     font-size: var(--text-sm);
@@ -720,7 +720,7 @@
   }
 
   .advanced__summary:focus-visible {
-    outline: var(--line-width-strong) solid var(--ring);
+    outline: var(--ring-width) solid var(--ring);
     outline-offset: var(--ring-offset);
     border-radius: var(--radius-sm);
   }
@@ -748,6 +748,6 @@
   }
 
   .profile-summary-warning {
-    color: var(--st-approval);
+    color: var(--fg-default);
   }
 </style>

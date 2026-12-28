@@ -180,10 +180,6 @@ const STATUSES_BY_RANK: WindowStatus[] = [
 
 const table = STATUS_PRESENTATION;
 
-function moves(motion: unknown): boolean {
-  return Boolean(motion) && motion !== 'none';
-}
-
 describe('status presentation table', () => {
   it('ranks waiting_approval < waiting_input < unknown < interrupted < running < idle < exited', () => {
     const sorted = [...STATUSES_BY_RANK].sort((x, y) => table[x].rank - table[y].rank);
@@ -191,23 +187,12 @@ describe('status presentation table', () => {
     expect(new Set(STATUSES_BY_RANK.map((s) => table[s].rank)).size).toBe(7);
   });
 
-  it('tells approval from input by icon and by colour role, not by colour alone', () => {
+  it('tells approval from input by icon, as both are lit in the same colour', () => {
     expect(table.waiting_approval.icon).not.toBe(table.waiting_input.icon);
-    expect(table.waiting_approval.role).not.toBe(table.waiting_input.role);
   });
 
   it('gives unknown an icon of its own, apart from idle', () => {
     expect(table.unknown.icon).not.toBe(table.idle.icon);
-  });
-
-  it('does not colour interrupted as an error or danger', () => {
-    expect(String(table.interrupted.role)).not.toMatch(/error|danger/i);
-  });
-
-  it('moves only a running window', () => {
-    for (const status of STATUSES_BY_RANK) {
-      expect(moves(table[status].motion), status).toBe(status === 'running');
-    }
   });
 });
 

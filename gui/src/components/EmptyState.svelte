@@ -96,7 +96,7 @@
     padding: var(--space-2) var(--space-3);
     border: var(--line-width) solid var(--line);
     border-radius: var(--radius-md);
-    background-color: var(--bg-raised);
+    background-color: var(--bg-chrome);
     text-align: left;
   }
 
@@ -109,7 +109,7 @@
   .empty-state__keys {
     display: grid;
     grid-template-columns: 1fr auto;
-    gap: var(--space-1_5) var(--space-4);
+    gap: var(--space-2) var(--space-4);
     width: 100%;
     margin: var(--space-2) 0 0;
     color: var(--fg-muted);
