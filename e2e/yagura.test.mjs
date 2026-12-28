@@ -897,11 +897,11 @@ test("with many windows side by side every header keeps its name and its close b
     await goInOrder("Worker 21", 320, 4);
 
     // The list has room for whole names too, several to a line as none of them has anything to do.
-    const tops = new Map(
-      (await listed(page)).map(({ name, top }) => [name, top]),
-    );
-    const lines = new Set(names.map((name) => tops.get(name)));
-    assert.ok(lines.size <= Math.ceil(names.length / 2), `${lines.size} lines`);
+    await waitFor("the names to share lines", async () => {
+      const lines = new Set((await listed(page)).map(({ top }) => top)).size;
+      if (lines <= Math.ceil(names.length / 2)) return true;
+      throw new Error(`they are on ${lines}`);
+    });
     // From the last to the first, which leaves it at its top.
     for (const name of names.toReversed()) {
       await page.reach(row(name));
@@ -1357,9 +1357,13 @@ test("in a narrow application a strip keeps how many windows wait and the way to
     await waitFor("the list to close", async () => !(await isOpen()));
 
     // With enough room the list is back.
+    await page.run("arguments[0].focus()", await page.find(opener));
     await page.layOut(1200, 600);
-    await page.find(row("busy"));
+    const back = await page.find(row("busy"));
     await page.find(part("heading", "2 waiting for you", SIDEBAR));
+    await waitFor("the focus on the window that is shown", () =>
+      page.run("return document.activeElement === arguments[0]", back),
+    );
   }));
 
 test("everything in the list of windows can be done with the keyboard alone", () =>

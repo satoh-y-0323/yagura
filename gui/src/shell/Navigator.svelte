@@ -158,8 +158,6 @@
   let bodyElement: HTMLElement | undefined;
   let bodyWidth: number | null = null;
   let listOpener: HTMLButtonElement | undefined;
-  /** What `isStrip` was at the last update. */
-  let wasStrip = isStrip;
   let rowMenu: RowMenu | null = null;
   let drag: RowDrag | null = null;
   /** The row a drag just ended on, whose trailing click must not select it. */
@@ -536,27 +534,22 @@
     item.querySelector<HTMLElement>(ROW)?.dataset.windowId ?? null;
 
   // A window that changes its part of the list slides there from where it was. Moving a focused row
-  // in the page drops its focus, so the row takes it back. When the strip takes the list's place, its
-  // way back to the list takes the focus that was in it.
+  // in the page drops its focus, so the row takes it back. When the strip takes the list's place, or
+  // the list the strip's, the way into the new one takes the focus that was in the other.
   beforeUpdate(
     compareAfterFlush(
-      (): { places: RowPlaces; focused: string | undefined; wasInList: boolean } => ({
+      (): { places: RowPlaces; focused: string | undefined; wasInside: boolean } => ({
         places: rowPlaces(listElement, ITEM, keyOfItem),
         focused: rowButtonOf(document.activeElement)?.dataset.windowId,
-        wasInList: bodyElement?.contains(document.activeElement) ?? false,
+        wasInside: element?.contains(document.activeElement) ?? false,
       }),
-      ({ places, focused, wasInList }) => {
+      ({ places, focused, wasInside }) => {
         slideRows(listElement, ITEM, keyOfItem, places);
-        const isNewStrip = isStrip && !wasStrip;
-        wasStrip = isStrip;
-        if (document.activeElement !== document.body) {
+        if (!wasInside || document.activeElement !== document.body) {
           return;
         }
-        if (isNewStrip && wasInList) {
-          listOpener?.focus();
-        } else if (focused !== undefined) {
-          (rowButton(focused) ?? (tabStopId === null ? null : rowButton(tabStopId)))?.focus();
-        }
+        const row = [focused, tabStopId].flatMap((id) => rowButton(id ?? '') ?? [])[0];
+        (isStrip && !isListOpen ? listOpener : row)?.focus();
       }
     )
   );

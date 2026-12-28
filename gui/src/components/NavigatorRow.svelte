@@ -438,17 +438,19 @@
     transform: none;
   }
 
-  /* It would lie on the name. A right click opens the same menu, as does the window's header. */
-  @media (hover: hover) {
-    .navigator-row__item--quiet :global(.navigator-row__more) {
-      display: none;
-    }
-  }
-
   .navigator-row__item:hover :global(.navigator-row__more),
   .navigator-row__item:focus-within :global(.navigator-row__more),
   .navigator-row__item :global(.navigator-row__more[aria-expanded='true']) {
     opacity: 1;
+  }
+
+  /* It would lie on the name. A right click opens the same menu, as does the window's header. A
+     menu opened before the window fell quiet still has its button to give the focus back to. */
+  @media (hover: hover) {
+    .navigator-row__item--quiet :global(.navigator-row__more:not(:focus, [aria-expanded='true'])) {
+      opacity: 0;
+      pointer-events: none;
+    }
   }
 
   @media (hover: none) {
