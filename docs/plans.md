@@ -176,8 +176,9 @@ only ever looks at the cards on the Board page.
 
 The Board page lists every plan on the left: its title, on a second line the plan's ticket
 reference as it was given (an invisible character in it is written out), and, in words,
-**Needs review**, **Changed** and **Unapplied** when they hold. A dot beside the page's heading
-says that a plan needs your review, or changed since you approved it. The plan you choose is shown on the
+**Needs review**, **Changed** and **Unapplied** when they hold. A mark beside the page's heading,
+and on the **Board** button in the rail, says how many plans need your review or, when none does, how
+many changed since you approved them. The plan you choose is shown on the
 right with its review notice, **Approve plan**, its owner, and its tasks by wave. The owner is
 one **Owner** button; pressing it opens a menu of the open windows, and choosing one hands the plan
 to it. **Delete plan**

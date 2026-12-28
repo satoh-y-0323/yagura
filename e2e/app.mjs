@@ -74,10 +74,29 @@ export class App {
     ];
   }
 
-  /** The command that makes the plan `plan` and opens the window `window` of `vendor`, as an agent does. */
-  agent({ plan, window, vendor }) {
+  /**
+   * The command that makes the plan `plan` and opens the window `window` of `vendor`, as an agent does.
+   * With `plans` it makes that many, and the window and the chat ask for the user too.
+   */
+  agent({ plan, window, vendor, plans }) {
     const bridge = join(E2E_BIN_DIR, "yagura-mcp");
-    return this.program("agent.mjs", bridge, plan, window, vendor);
+    const asking = plans === undefined ? [] : [String(plans)];
+    return this.program("agent.mjs", bridge, plan, window, vendor, ...asking);
+  }
+
+  /** Chooses the app theme `theme`, "Light" or "Dark", in Settings, and leaves Settings open. */
+  async chooseTheme(theme) {
+    const { page } = this;
+    const settings = part("region", "Settings");
+    await page.click(button("Settings", part("navigation", "")));
+    await page.click(button("Appearance", settings));
+    await page.click(
+      part("radio", theme, part("radiogroup", "App theme", settings)),
+    );
+    await waitFor(
+      `a screen in the ${theme} theme`,
+      async () => (await page.look()).brightness > 0.5 === (theme === "Light"),
+    );
   }
 
   /** Opens a window from the New window form with a custom command. */

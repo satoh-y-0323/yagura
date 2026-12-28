@@ -68,6 +68,8 @@ window's program prints comes later, so wait for its bar with `painted` first.
   own for tests.
 - **Check that words can be read** with `contrasts`, which measures each word of a part against what the
   screenshot shows behind it. It names no colour, so a new palette that can be read fails no test.
+- **Check that a mark leaves its icon in view** with `marks`, which answers for each mark on a button what
+  it says, whether it hides a piece of the icon and whether all of it fits.
 
 ## Adding an operating system
 
