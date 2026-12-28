@@ -1153,14 +1153,9 @@ function listed(page) {
 
 const namesOf = (rows) => rows.map(({ name }) => name);
 
-/** Has the page believe that it is `minutes` later than it is. */
-function setClockAhead(page, minutes) {
-  return page.run(
-    `const [ahead] = arguments;
-     globalThis.realNow ??= Date.now;
-     Date.now = () => globalThis.realNow.call(Date) + ahead * 60_000;`,
-    minutes,
-  );
+/** Has the page's clock stand still at `atMs`, in milliseconds since the Unix epoch. */
+function stopClock(page, atMs) {
+  return page.run("const [atMs] = arguments; Date.now = () => atMs;", atMs);
 }
 
 /** What the element `wanted` is filled with, and whether it glows. */
@@ -1250,16 +1245,17 @@ test("the windows that wait are on top, the longest wait first, and get brighter
       assert.match(text, /Just now|\d+ min/);
     }
 
+    // The third wait's own start, so how long the test takes does not count.
+    const { asked } = await app.told("waiter 3");
     const lights = new Map();
     for (const theme of ["Light", "Dark"]) {
       await app.chooseTheme(theme);
       for (const minutes of [0, 4, 10]) {
-        await setClockAhead(page, minutes);
-        // The test itself takes less than three minutes of the wait.
-        await waitFor(`${minutes} minutes on the last card`, async () => {
+        await stopClock(page, asked + minutes * 60_000);
+        const waited = minutes === 0 ? "Just now" : `${minutes} min`;
+        await waitFor(`${waited} on the last card`, async () => {
           const [, , last] = await listed(page);
-          const waited = parseInt(last.text.match(/(\d+) min/)?.[1] ?? "0", 10);
-          return waited >= minutes && waited < minutes + 3;
+          return last.text.includes(waited);
         });
         await app.capture(`${theme.toLowerCase()}-${minutes}-minutes`);
         await areReadable(page, SIDEBAR, theme);
@@ -1342,6 +1338,13 @@ test("in a narrow application a strip keeps how many windows wait and the way to
     await app.capture("list");
     assert.deepEqual(await across(), before);
     assert.equal(await page.sticksOut(), 0);
+    // A row's menu and the dialog it opens are drawn outside the list, yet belong to it.
+    await page.chord([KEYS.shift], KEYS.f10);
+    await page.click(part("menuitem", "Rename…"));
+    const dialog = part("dialog", "Rename window");
+    await page.click(button("Cancel", dialog));
+    await page.waitGone(dialog);
+    assert.ok(await isOpen(), "the list closed with the menu of its row");
     await page.click(row("busy"));
     await page.find(frame("busy"));
     await waitFor("the list to close", async () => !(await isOpen()));
@@ -1376,16 +1379,24 @@ test("everything in the list of windows can be done with the keyboard alone", ()
         throw new Error(`it is on ${now}`);
       });
     const press = (key, modifiers = []) => page.chord(modifiers, key);
-    /** Presses Tab until the focus is on `what`; Shift goes back. */
-    const tabTo = async (what, back = false) => {
+    /** Presses a key, called `name`, until the focus is on `what`. */
+    const pressTo = async (what, name, ...pressed) => {
       const passed = [];
       for (let presses = 0; presses < 12; presses += 1) {
-        await press(KEYS.tab, back ? [...TAB_KEYS, KEYS.shift] : TAB_KEYS);
+        await press(...pressed);
         passed.push(await focused());
         if (what.test(passed.at(-1))) return;
       }
-      assert.fail(`Tab does not reach ${what}: ${passed.join(" | ")}`);
+      assert.fail(`${name} does not reach ${what}: ${passed.join(" | ")}`);
     };
+    /** Presses Tab until the focus is on `what`; Shift goes back. */
+    const tabTo = (what, back = false) =>
+      pressTo(
+        what,
+        "Tab",
+        KEYS.tab,
+        back ? [...TAB_KEYS, KEYS.shift] : TAB_KEYS,
+      );
     const toggleSidebar = () =>
       press("e", [...new Set([...CLIPBOARD_KEYS, KEYS.shift])]);
     const names = async () => namesOf(await listed(page));
@@ -1409,7 +1420,7 @@ test("everything in the list of windows can be done with the keyboard alone", ()
     await isOn(/^one, /);
     await press(KEYS.f10, [KEYS.shift]);
     await page.find(part("menuitem", "Move down"));
-    while (!/^Move down/.test(await focused())) await press(KEYS.down);
+    await pressTo(/^Move down/, "The down key", KEYS.down);
     await press(KEYS.enter);
     await waitFor(
       "the new order",
@@ -1482,6 +1493,7 @@ test("everything in the list of windows can be done with the keyboard alone", ()
 
     // The strip takes the focus over from the row, opens the list over the windows and closes it.
     await page.layOut(800, 600);
+    await isOn(/^Show the window list$/);
     await app.clickTerminal("asker");
     await toggleSidebar();
     await isOn(/^asker, /);
@@ -1493,7 +1505,6 @@ test("everything in the list of windows can be done with the keyboard alone", ()
     await page.find(frame("two"));
     await toggleSidebar();
     await isOn(/^two, /);
-    await isOn(/^Show the window list$/);
     await press(KEYS.enter);
     await waitFor(
       "the list to close",
