@@ -77,6 +77,44 @@ const CANDIDATES = {
   textbox: "input, textarea",
 };
 
+/** Page script: a function that tells what `drawn` does of an element. */
+const DRAWN_IN = `const drawnIn = (element) => {
+  const found = [];
+  const add = (node, text, { left, top, right, bottom, width }) => {
+    const box = { left, top, right, bottom };
+    for (let outer = node; outer !== null; outer = outer.parentElement) {
+      const { clipPath, overflowX } = getComputedStyle(outer);
+      if (clipPath === "inset(50%)") return;
+      if (overflowX === "visible") continue;
+      const edge = outer.getBoundingClientRect();
+      box.left = Math.max(box.left, edge.left);
+      box.top = Math.max(box.top, edge.top);
+      box.right = Math.min(box.right, edge.right);
+      box.bottom = Math.min(box.bottom, edge.bottom);
+    }
+    if (box.right <= box.left || box.bottom <= box.top) return;
+    found.push({ text, box, width });
+  };
+  const nodes = document.createTreeWalker(element, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+  while (nodes.nextNode()) {
+    const node = nodes.currentNode;
+    const holder = node.parentElement;
+    if (!holder.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
+    if (node.localName === "svg") add(node, "", node.getBoundingClientRect());
+    if (node.nodeType !== Node.TEXT_NODE || node.data.trim() === "") continue;
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    // Chromium lists a line it ends in an ellipsis twice: whole, then as far as it is drawn.
+    const starts = new Set();
+    for (const line of range.getClientRects()) {
+      const start = line.left + " " + line.top;
+      if (!starts.has(start)) add(holder, node.data.trim(), line);
+      starts.add(start);
+    }
+  }
+  return found;
+};`;
+
 /** The roles with two names in ARIA: the one a driver may answer, and the one the tests use. */
 const SYNONYMS = { image: "img" };
 
@@ -356,42 +394,30 @@ export class Session {
    */
   async drawn(wanted) {
     return this.run(
-      `const [element] = arguments;
-       const found = [];
-       const add = (node, text, { left, top, right, bottom, width }) => {
-         const box = { left, top, right, bottom };
-         for (let outer = node; outer !== null; outer = outer.parentElement) {
-           const { clipPath, overflowX } = getComputedStyle(outer);
-           if (clipPath === "inset(50%)") return;
-           if (overflowX === "visible") continue;
-           const edge = outer.getBoundingClientRect();
-           box.left = Math.max(box.left, edge.left);
-           box.top = Math.max(box.top, edge.top);
-           box.right = Math.min(box.right, edge.right);
-           box.bottom = Math.min(box.bottom, edge.bottom);
-         }
-         if (box.right <= box.left || box.bottom <= box.top) return;
-         found.push({ text, box, width });
-       };
-       const nodes = document.createTreeWalker(element, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
-       while (nodes.nextNode()) {
-         const node = nodes.currentNode;
-         const holder = node.parentElement;
-         if (!holder.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
-         if (node.localName === "svg") add(node, "", node.getBoundingClientRect());
-         if (node.nodeType !== Node.TEXT_NODE || node.data.trim() === "") continue;
-         const range = document.createRange();
-         range.selectNodeContents(node);
-         // Chromium lists a line it ends in an ellipsis twice: whole, then as far as it is drawn.
-         const starts = new Set();
-         for (const line of range.getClientRects()) {
-           const start = line.left + " " + line.top;
-           if (!starts.has(start)) add(holder, node.data.trim(), line);
-           starts.add(start);
-         }
-       }
-       return found;`,
+      `${DRAWN_IN}
+       return drawnIn(arguments[0]);`,
       await this.find(wanted),
+    );
+  }
+
+  /**
+   * For every element that `selector` finds in the element `within`: its `box` and what is `drawn` in
+   * it, by `drawn`, once it is scrolled into view. One step for all, however many there are.
+   */
+  drawnInEach(within, selector) {
+    return this.run(
+      `${DRAWN_IN}
+       const [within, selector] = arguments;
+       const sliding = document.getAnimations().map(({ finished }) => finished);
+       return Promise.allSettled(sliding).then(() =>
+         [...within.querySelectorAll(selector)].map((element) => {
+           element.scrollIntoView({ block: "nearest", behavior: "instant" });
+           // Scrolling moves the page as well where the screen is lower than what is laid out.
+           const { left, top, right, bottom } = element.getBoundingClientRect();
+           return { box: { left, top, right, bottom }, drawn: drawnIn(element) };
+         }));`,
+      within,
+      selector,
     );
   }
 

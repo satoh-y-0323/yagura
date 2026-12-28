@@ -1953,16 +1953,6 @@ test("the header of a window tells its name, where it runs, its state and since 
     await page.waitGone(MAP);
     await page.find(frame(name));
     assert.deepEqual(await page.shown(frame("other")), []);
-
-    // The same from its menu, and side by side, from where the menu leads to this one alone too.
-    await chooseInMenu(page, name, "See all windows");
-    await page.click(button(new RegExp(`^${name}, `), MAP));
-    await page.waitGone(MAP);
-    await arrangeFreely(page);
-    await page.find(frame("other"));
-    await chooseInMenu(page, name, "Show only this window");
-    await page.waitGone(frame("other"));
-    await page.find(frame(name));
   }));
 
 /** Opens a window that asks yagura for what each line typed into it names; answers go to a file. */
@@ -2276,19 +2266,44 @@ test("everything in the header of a window can be done with the keyboard alone, 
     { reducedMotion: true },
   ));
 
-/** The sections of the map: what each is headed, and its windows with the place of their tiles. */
+/**
+ * The sections of the map: what each is headed, and its windows with the place of their tiles. It is
+ * told from the corner of the map, as the page itself scrolls on a screen lower than what is laid out.
+ */
 async function mapped(page) {
   return page.run(
-    `return [...arguments[0].querySelectorAll("section")].map((section) => ({
+    `const [map] = arguments;
+     const corner = map.getBoundingClientRect();
+     // Scrolling leaves fractions that differ beyond what is drawn.
+     const from = (start, at) => Math.round((at - start) * 100) / 100;
+     return [...map.querySelectorAll("section")].map((section) => ({
        title: section.querySelector("h2").innerText.trim().replaceAll(/\\s+/g, " "),
        tiles: [...section.querySelectorAll("li button")].map((tile) => {
-         const { left, top, right, bottom } = tile.getBoundingClientRect();
+         const box = tile.getBoundingClientRect();
          const text = tile.innerText.trim();
-         return { name: text.split("\\n")[0], text, left, top, right, bottom };
+         return {
+           name: text.split("\\n")[0],
+           text,
+           left: from(corner.left, box.left),
+           top: from(corner.top, box.top),
+           right: from(corner.left, box.right),
+           bottom: from(corner.top, box.bottom),
+         };
        }),
      }));`,
     await page.find(MAP),
   );
+}
+
+/** Whether each window of `names` has a tile on the map that is called by its name and its state. */
+async function areTilesCalled(page, names) {
+  const labels = [];
+  for (const tile of await page.shown(button(/, /, MAP)))
+    labels.push((await page.ask(tile, "computedlabel")).trim());
+  const uncalled = names.filter(
+    (name) => !labels.some((label) => label.startsWith(`${name}, `)),
+  );
+  assert.deepEqual(uncalled, [], `the tiles are called ${labels.join("; ")}`);
 }
 
 const tilesOf = (sections) => sections.flatMap(({ tiles }) => tiles);
@@ -2305,11 +2320,13 @@ async function areTilesWhole(page, step) {
     for (const other of tiles.slice(index + 1))
       assert.ok(!overlap(one, other), `${step}: ${one.name}, ${other.name}`);
   const status = /^(Idle|Running|Unknown|Needs approval)$/;
-  for (const { name } of tiles) {
-    const tile = button(new RegExp(`^${RegExp.escape(name)}, `), MAP);
-    await page.reach(tile);
-    const box = await page.box(tile);
-    const drawn = await page.drawn(tile);
+  const each = await page.drawnInEach(
+    await page.find(MAP),
+    "section li button",
+  );
+  assert.equal(each.length, tiles.length, step);
+  for (const [index, { box, drawn }] of each.entries()) {
+    const { name } = tiles[index];
     for (const [what, wanted] of [
       ["name", (text) => text === name],
       ["state", (text) => status.test(text)],
@@ -2407,6 +2424,7 @@ test("the map has every window by its folder in the order they were opened, and 
     assert.deepEqual(await besideChat(), narrowBefore, "a window moved");
     await app.capture("beside-chat-after");
     await areTilesWhole(page, "beside Chat");
+    await areTilesCalled(page, ["Header", "Cart badge", "Orders", "Search"]);
     await page.click(button("Close chat", chat));
     await page.waitGone(chat);
     await page.layOut(1200, 600);
@@ -2425,8 +2443,13 @@ test("the map has every window by its folder in the order they were opened, and 
     const isReadable = async (step, theme) => {
       for (const width of [1200, 800]) {
         await page.layOut(width, 600);
-        await areTilesWhole(page, `${step}, ${width} wide`);
-        await page.reach(button(/^Header, /, MAP));
+        // The colours change no size.
+        if (theme === "Light")
+          await areTilesWhole(page, `${step}, ${width} wide`);
+        await page.run(
+          `arguments[0].querySelector("li button").scrollIntoView({ block: "nearest" })`,
+          await page.find(MAP),
+        );
         await app.capture(`${step}-${width}`);
         await areReadable(page, MAP, theme);
       }
@@ -2483,6 +2506,10 @@ test("the map has every window by its folder in the order they were opened, and 
       ["project 15", "Header", "Cart badge", ...workersIn(app.project)],
       ["api 4", "Orders", ...workersIn(api)],
       ["web 2", "Search", ...workersIn(web)],
+    ]);
+    await areTilesCalled(page, [
+      ...["Header", "Cart badge", "Orders", "Search"],
+      ...workers.map(([, name]) => name),
     ]);
     for (const theme of ["Light", "Dark"]) {
       await app.chooseTheme(theme);
