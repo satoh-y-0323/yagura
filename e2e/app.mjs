@@ -185,7 +185,8 @@ export class App {
     );
     const found = windows.find((window) => window.name === name);
     const { status, status_at_ms: since, status_detail: detail } = found;
-    return { status, since, kind: detail.kind, text: detail.text };
+    const { kind, text, at_ms: asked } = detail;
+    return { status, since, kind, text, asked };
   }
 
   /** A spot in the first line of the terminal of the window called `name`. */

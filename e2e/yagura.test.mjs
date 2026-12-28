@@ -254,6 +254,15 @@ test("the page knows since when a window waits and what for, also after it was c
         const now = await app.told("asker");
         return wanted(now) && now;
       });
+    // How far a correction of the clock may have moved it since the test took `before`, besides
+    // the tick by which two programs can read it apart.
+    const shift = () => Date.now() - performance.now();
+    const shiftBefore = shift();
+    const inOrder = (...times) => {
+      const slack = Math.abs(shift() - shiftBefore) + 20;
+      for (const [index, time] of times.slice(1).entries())
+        assert.ok(times[index] <= time + slack, `${times} within ${slack} ms`);
+    };
     const before = Date.now();
     await app.openWindow({
       command: app.program("hooked.mjs", orders),
@@ -277,12 +286,8 @@ test("the page knows since when a window waits and what for, also after it was c
     const asks = await told("what it asks", ({ kind }) => kind === "asks");
     assert.equal(asks.status, "waiting_approval");
     assert.equal(asks.text, "Bash: rm -r build");
-    assert.ok(
-      before <= works.since &&
-        works.since <= asks.since &&
-        asks.since <= Date.now(),
-      `${before}, ${works.since}, ${asks.since}`,
-    );
+    inOrder(before, works.since, asks.since, Date.now());
+    inOrder(works.since, asks.asked, Date.now());
     const silent = await app.told("silent");
     assert.equal(silent.kind, "none", "a program without hooks said something");
     assert.equal(silent.text, undefined);
@@ -297,7 +302,8 @@ test("the page knows since when a window waits and what for, also after it was c
     order("Working\u2026 (esc to interrupt)", "PostToolUse", tests);
     const goesOn = await told("it to go on", (now) => now.status === "running");
     assert.equal(goesOn.kind, "none", "the answered question is still told");
-    assert.ok(goesOn.since >= asks.since);
+    inOrder(asks.since, goesOn.since);
+    assert.notEqual(goesOn.since, asks.since);
   }));
 
 test("choosing a window in the list shows it, and typing goes to it alone", () =>
