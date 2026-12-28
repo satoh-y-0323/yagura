@@ -3601,7 +3601,7 @@ test("the Board tells what is under way, what comes after it and what is done, a
         assert.equal(await page.sticksOut(), 0, "the details stick out");
         await app.capture(`${theme.toLowerCase()}-details-small`);
         await areReadable(page, details, theme);
-        await page.click(button("Close", details));
+        await page.click(button("Close details", details));
         await page.waitGone(details);
         assert.equal(await page.sticksOut(), 0, "the columns stick out");
         for (const word of ["Send the mail", "Draw the form"])

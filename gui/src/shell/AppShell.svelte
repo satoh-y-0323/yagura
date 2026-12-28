@@ -318,6 +318,9 @@
   import { ownerTicketChip, type WindowTicketChip } from '../plans/owner-ticket-chip';
   import {
     NO_REWRITE,
+    assignByUser,
+    lookAgainAt,
+    lookAtInstruction,
     lookAtPlan,
     lookAtTask,
     pruneSeenPlans,
@@ -327,6 +330,7 @@
   import { createRequestLanes } from '../plans/plan-request-lane';
   import {
     discardPlanDraft,
+    draftsWithoutTask,
     emptyPlanDrafts,
     planDraftsOf,
     plansToSettle,
@@ -337,6 +341,7 @@
     settleReadPlan,
     type PlanDrafts,
   } from '../plans/plan-drafts';
+  import type { ReadingSource } from '../plans/reading-pane-model';
   import {
     approvalSettingsNotice,
     approvalSwitchBlock,
@@ -2418,6 +2423,7 @@
    * again, the user looks at it afresh.
    */
   function takePlan(next: PlanInfo): void {
+    seenPlans = lookAgainAt(seenPlans, next.plan_id, draftsWithoutTask(planDrafts, next));
     planDrafts = settleReadPlan(planDrafts, next);
     knownPlans = new Map(knownPlans).set(next.plan_id, next);
     if (next.review !== 'pending') {
@@ -2531,6 +2537,10 @@
     }
   }
 
+  function lookAtPlanInstruction(planId: string, taskId: string, source: ReadingSource): void {
+    seenPlans = lookAtInstruction(seenPlans, planId, taskId, source);
+  }
+
   function putPlanEdit(planId: string, task: PlanTaskInfo, fields: EditorFields): void {
     planDrafts = putPlanDraft(planDrafts, planId, task, fields);
   }
@@ -2552,6 +2562,7 @@
       (settled) => {
         if (settled.ok) {
           planDrafts = settlePlanDraft(planDrafts, planId, taskId, sent);
+          seenPlans = assignByUser(seenPlans, settled.value, taskId);
           takePlan(settled.value);
         } else {
           reportOperationFailure(nav.plans, settled.error);
@@ -2568,6 +2579,7 @@
       (settled) => {
         if (settled.ok) {
           planDrafts = discardPlanDraft(planDrafts, planId, taskId);
+          seenPlans = assignByUser(seenPlans, settled.value, taskId);
           takePlan(settled.value);
         } else {
           reportOperationFailure(nav.plans, settled.error);
@@ -5439,6 +5451,7 @@
               onSelectPlan={selectPlan}
               onDeletePlan={(planId: string) => void deletePlan(planId)}
               onLookAtTask={lookAtPlanTask}
+              onLookAtInstruction={lookAtPlanInstruction}
               onPutDraft={putPlanEdit}
               onDiscardDraft={discardPlanEdit}
               onSetTaskAssignment={(

@@ -44,6 +44,7 @@ function draw(task: PlanTaskInfo, source: ReadingSource): string {
       source,
       headingId: 'pane-heading',
       onRead: () => Promise.reject(new Error('nothing is read on the server')),
+      onShown: () => undefined,
       onCopy: () => Promise.resolve(),
       onClose: () => undefined,
     },

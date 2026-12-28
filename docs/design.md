@@ -131,7 +131,8 @@ the list of the others.
 - A task that cannot start yet says what it starts after by the name of that task. No id is shown.
 - A plan that waits for your review has a band on the weak lamp above the columns, with the one main button of the page.
   Once it is approved a small word below the name says so. When the plan is rewritten after you looked at it, the band
-  says so in the same place and the cards that changed are tagged, until you have opened them.
+  says so in the same place and the cards that changed are tagged, until you have opened them, and the instruction where
+  that changed.
 - A plan that is deleted while you look at it leaves its name and the word that it was deleted. Never put another plan in
   its place: you would act on that one for the first.
 

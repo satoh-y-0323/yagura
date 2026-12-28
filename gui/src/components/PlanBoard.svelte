@@ -84,6 +84,7 @@
   /** The launch profiles an assignment's profile is chosen from. */
   export let profileOptions: ProfileOption[];
   /** Reads part of an attachment for the pane. */
+  export let onLookAtInstruction: (planId: string, taskId: string, source: ReadingSource) => void;
   export let onReadAttachment: (attachmentId: string, offset: number) => Promise<AttachmentPart>;
   /** Writes the clipboard; rejects when it cannot. */
   export let onCopyText: (text: string) => Promise<void>;
@@ -382,6 +383,11 @@
               source={opened.reading.source}
               headingId={PANE_HEADING_ID}
               onRead={onReadAttachment}
+              onShown={(source: ReadingSource) => {
+                if (opened?.reading?.kind === 'instruction') {
+                  onLookAtInstruction(opened.planId, opened.taskId, source);
+                }
+              }}
               onCopy={onCopyText}
               onClose={() => void stepBack()}
             />
@@ -393,6 +399,7 @@
               returnedFrom={opened.returnedFrom}
               fields={draftFor(drafts, task)}
               isUnapplied={unapplied.includes(task.task_id)}
+              isInstructionChanged={rewrite.instructions.has(task.task_id)}
               {profileOptions}
               onEdit={(fields: EditorFields) => onPutDraft(plan.plan_id, task, fields)}
               onApply={() => apply(task, draftFor(drafts, task))}

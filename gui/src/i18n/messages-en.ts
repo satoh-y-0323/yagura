@@ -995,6 +995,7 @@ export const messagesEn = {
     taskDetails: (title: DisplayLine): string => `Details of “${title}”`,
     taskPaneWidth: 'Details width',
     taskPaneRegion: 'Details',
+    closeDetails: 'Close details',
     detailStartsAfter: 'Starts after',
     detailStartsAfterNone: 'No other task',
     detailRole: 'Role',
@@ -1005,6 +1006,7 @@ export const messagesEn = {
     // The full report or the instruction of a task, read in the place of its details.
     openReportButton: 'Full report',
     openInstructionButton: 'Instruction',
+    instructionChangedNote: 'It has changed since you looked at this plan.',
     readerBack: 'Back to the details',
     readerReportHeading: 'Report',
     readerInstructionHeading: 'Instruction',

@@ -54,6 +54,7 @@
   export let ownerAssignmentFailure: BoardProps['ownerAssignmentFailure'];
   export let onSelectPlan: (planId: string) => void;
   export let onLookAtTask: BoardProps['onLookAtTask'];
+  export let onLookAtInstruction: BoardProps['onLookAtInstruction'];
   export let onDeletePlan: (planId: string) => void;
   export let onPutDraft: BoardProps['onPutDraft'];
   export let onDiscardDraft: BoardProps['onDiscardDraft'];
@@ -353,6 +354,7 @@
           {drafts}
           {ownerAssignmentFailure}
           {onLookAtTask}
+          {onLookAtInstruction}
           {onPutDraft}
           {onDiscardDraft}
           {onSetTaskAssignment}

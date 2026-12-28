@@ -208,8 +208,10 @@ after the approval open without another one (see [above](#confirming-a-plan)).
 Its owner may still rewrite a plan that waits. When it is no longer what you looked at, also when it changed while the
 Board was closed, the band says how many tasks changed since, and the ones added or changed are tagged **New** or
 **Changed**. A tag goes when you open that task's details, and once all are gone the band says what it did before.
+When a task's instruction changed, the details say so beside **Instruction**, and the tag goes once you have opened it there.
 Tasks that were taken out have no card, so the band names them until you approve the plan or they are back. Counted are changes of a task's name, role,
-write targets, dependencies, instruction and the assignment its owner proposes, not what you change yourself.
+write targets, dependencies, instruction and the assignment its owner proposes, not what you change yourself. A task that
+lost an assignment you gave it, or an edit you had not applied, because its owner took it out and put it back is tagged too.
 yagura remembers what you looked at until it quits.
 
 For half a second after a plan comes up, or after it was rewritten, **Approve plan** does not act, so that a press

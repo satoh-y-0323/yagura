@@ -38,6 +38,7 @@ function draw(shown: PlanInfo, props: Partial<ComponentProps<typeof BoardPage>> 
       ownerAssignmentFailure: null,
       onSelectPlan: nothing,
       onLookAtTask: nothing,
+      onLookAtInstruction: nothing,
       onDeletePlan: nothing,
       onPutDraft: nothing,
       onDiscardDraft: nothing,
@@ -128,7 +129,7 @@ describe('the Board page', () => {
 
     const gone = sanitizeForDisplay('Old step');
     const words = wordsOf(
-      draw(waiting, { rewrite: { marks: { alpha: 'changed' }, removed: [gone] } })
+      draw(waiting, { rewrite: { ...NO_REWRITE, marks: { alpha: 'changed' }, removed: [gone] } })
     );
     expect(words).toContain(plans.reviewRewrittenTitle(2));
     expect(words).toContain(plans.reviewRewrittenDetail);

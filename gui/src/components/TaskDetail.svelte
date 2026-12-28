@@ -21,7 +21,7 @@
     type StagedTask,
     type TaskDependency,
   } from '../plans/task-stages';
-  import { buttons, describeGoToWindow, plans } from '../ui-messages';
+  import { describeGoToWindow, plans } from '../ui-messages';
   import type { ProfileOption } from './add-window-dialog-types';
   import Icon from './Icon.svelte';
   import IconButton from './IconButton.svelte';
@@ -39,6 +39,8 @@
   /** What the editor shows: the unapplied edit, else what the task runs with. */
   export let fields: EditorFields;
   export let isUnapplied: boolean;
+  /** Whether its instruction is not the one the user has seen. */
+  export let isInstructionChanged: boolean;
   export let profileOptions: ProfileOption[];
   export let onEdit: (fields: EditorFields) => void;
   export let onApply: () => void;
@@ -47,6 +49,8 @@
   export let onGoToWindow: (windowId: string) => void;
   export let onReadText: (kind: ReadingKind) => void;
   export let onClose: () => void;
+
+  const INSTRUCTION_NOTE_ID = 'task-detail-instruction-note';
 
   let headingElement: HTMLElement | undefined;
   let bodyElement: HTMLElement | undefined;
@@ -90,7 +94,7 @@
     >
       {task.title}
     </h2>
-    <IconButton class="task-detail__close" label={buttons.close} on:click={onClose}>
+    <IconButton class="task-detail__close" label={plans.closeDetails} on:click={onClose}>
       <Icon name="x" />
     </IconButton>
   </div>
@@ -235,15 +239,21 @@
     {/if}
 
     {#if task.has_instruction}
-      <button
-        type="button"
-        class="btn btn-secondary task-detail__read"
-        data-focus-part="instruction"
-        on:click={() => onReadText('instruction')}
-      >
-        <Icon name="scroll-text" size="sm" />
-        <span>{plans.openInstructionButton}</span>
-      </button>
+      <section class="task-detail__part">
+        <button
+          type="button"
+          class="btn btn-secondary task-detail__read"
+          data-focus-part="instruction"
+          aria-describedby={isInstructionChanged ? INSTRUCTION_NOTE_ID : undefined}
+          on:click={() => onReadText('instruction')}
+        >
+          <Icon name="scroll-text" size="sm" />
+          <span>{plans.openInstructionButton}</span>
+        </button>
+        {#if isInstructionChanged}
+          <p id={INSTRUCTION_NOTE_ID} class="task-detail__text">{plans.instructionChangedNote}</p>
+        {/if}
+      </section>
     {/if}
   </div>
 </div>

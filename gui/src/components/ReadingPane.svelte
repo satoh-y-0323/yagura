@@ -39,6 +39,8 @@
   /** The id its heading carries, which the pane around it is named by. */
   export let headingId: string;
   export let onRead: (attachmentId: string, offset: number) => Promise<AttachmentPart>;
+  /** Told once a text is on the screen, its first part at least. */
+  export let onShown: (source: ReadingSource) => void;
   export let onCopy: (text: string) => Promise<void>;
   /** Goes back to the details of the task. */
   export let onClose: () => void;
@@ -72,6 +74,16 @@
   $: copyLabel = isReport ? plans.copyReportButton : plans.copyInstructionButton;
 
   $: announcePhase(reading.phase);
+  $: tellShown(reading);
+
+  let shownSerial: number | null = null;
+
+  function tellShown(now: Reading): void {
+    if (now.phase === 'ready' && now.serial !== shownSerial) {
+      shownSerial = now.serial;
+      onShown(now.source);
+    }
+  }
 
   function announcePhase(phase: Reading['phase']): void {
     if (phase === 'loading') {
