@@ -1192,8 +1192,9 @@
 
   .navigator__rooms {
     flex: 0 0 auto;
-    /* Four rooms; more of them scroll, so they never push the windows out of the list. */
-    max-height: calc(5 * var(--row-height));
+    /* Four rooms, or fewer in a low application; more of them scroll, so they never push the windows
+       out of the list. */
+    max-height: min(calc(5 * var(--row-height)), 30%);
     overflow-y: auto;
     padding: 0 var(--space-2);
     border-top: var(--line-width) solid var(--line);
