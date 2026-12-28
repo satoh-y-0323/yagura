@@ -2658,12 +2658,13 @@ test("everything on the map can be done with the keyboard alone, and Escape in a
     await focusIsOn(page, /^four/);
     await page.find(MAP);
 
-    // With the focus on nothing, Escape closes a list over the map before the map.
+    // Pressed beside its controls a list leaves the focus on itself or on nothing, as the webview has
+    // it; either way Escape closes the list before the map.
     const notifications = part("dialog", "Notifications");
     await page.click(button(/^Notifications/, SIDEBAR));
     await page.click(part("heading", "Notifications", notifications));
-    await waitFor("the focus on nothing", () =>
-      page.run("return document.activeElement === document.body"),
+    await waitFor("the focus off the controls", () =>
+      page.run('return document.activeElement.matches("body, dialog")'),
     );
     await press(KEYS.escape);
     await page.waitGone(notifications);
