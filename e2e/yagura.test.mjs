@@ -484,9 +484,7 @@ test("the quiet words and the warnings can be read in the light theme and in the
 
       await page.click(row("helper"));
       await page.find(frame("helper"));
-      await areReadable("sidebar", part("complementary", ""), [
-        /^claude-code$/,
-      ]);
+      await areReadable("sidebar", part("complementary", ""), [/^helper$/]);
       // Beside the chat its header may be too narrow for the ID.
       await areReadable("window", frame("helper"), [/^w[0-9a-z]{8}$/]);
       await page.click(button("Chat", rail));
@@ -570,9 +568,12 @@ test("only a request that ends a window's program has an Allow button that warns
     await page.click(row("asker"));
 
     const settings = part("region", "Settings");
+    /** The fill of `wanted` once it has faded from the one it had for the last question. */
     const fillOf = async (wanted) =>
       page.run(
-        "return getComputedStyle(arguments[0]).backgroundColor",
+        `const [element] = arguments;
+         const fading = element.getAnimations().map(({ finished }) => finished);
+         return Promise.allSettled(fading).then(() => getComputedStyle(element).backgroundColor);`,
         await page.find(wanted),
       );
     /** The fill of the button `name` of the dialog `title`, which `open` opens. */
@@ -748,6 +749,13 @@ test("Chat opens on the room that needs the user, and stays on a room while it i
     await page.click(part("menuitem", "Open chat"));
     await page.find(input("alpha"));
     await shows("Answered");
+    // The press on its heading hid the room; Show windows shows it, with the keyboard on its window.
+    await page.waitGone(row("alpha"));
+    await page.click(button("Show windows", chat));
+    const shownRow = await page.find(row("alpha"));
+    await waitFor("the focus on the row of alpha", () =>
+      page.run("return document.activeElement === arguments[0]", shownRow),
+    );
     await closeChat();
 
     // Only the first room still waits; once it is answered, the room seen last comes back.
@@ -888,6 +896,23 @@ test("with many windows side by side every header keeps its name and its close b
     };
     await goInOrder("Worker 21", 320, 4);
 
+    // The list has room for whole names too, several to a line as none of them has anything to do.
+    await waitFor("the names to share lines", async () => {
+      const lines = new Set((await listed(page)).map(({ top }) => top)).size;
+      if (lines <= Math.ceil(names.length / 2)) return true;
+      throw new Error(`they are on ${lines}`);
+    });
+    // From the last to the first, which leaves it at its top.
+    for (const name of names.toReversed()) {
+      await page.reach(row(name));
+      const drawn = await page.drawn(row(name));
+      const [said] = drawn.filter(({ text }) => text === name);
+      assert.ok(said !== undefined && isWhole(said), `“${name}” is cut off`);
+      const { top, bottom } = said.box;
+      assert.ok(bottom - top > 10, `“${name}” is ${bottom - top} high`);
+    }
+    await app.capture("list");
+
     await page.click(button("View: Focus", sidebar));
     await page.click(part("menuitemradio", "Canvas"));
     await tile();
@@ -918,14 +943,8 @@ test("with many windows side by side every header keeps its name and its close b
     await page.waitGone(first);
 
     // The menu of its row in the list has them too, also where the header has no room for a menu.
-    const { x, y } = await page.run(
-      `const more = arguments[0].closest("li").querySelector('[aria-label="Window menu"]');
-       const { x, y, height } = more.getBoundingClientRect();
-       // Near its left edge: GTK's scroll bar of a long list takes the clicks near the right one.
-       return { x: x + 4, y: y + height / 2 };`,
-      await page.find(row("Worker 3")),
-    );
-    await page.clickAt(x, y);
+    await page.run("arguments[0].focus()", await page.find(row("Worker 3")));
+    await page.chord([KEYS.shift], KEYS.f10);
     await page.click(part("menuitem", "Minimize"));
     await page.waitGone(frame("Worker 3"));
 
@@ -1076,3 +1095,477 @@ test("the list of windows is as wide as it was dragged, and its header fits at e
       }
     }
   }));
+
+/**
+ * Windows of a CLI that says what it does and asks, as Claude Code does. `open` opens one, `works`,
+ * `asks` and `rests` have it do that, and wait until the page knows.
+ */
+function speakers(app) {
+  const orders = (name) => join(app.home, `${name}-orders`);
+  const say = async (name, status, ...said) => {
+    appendFileSync(orders(name), `${JSON.stringify(said)}\n`);
+    await waitFor(
+      `${name} to be ${status}`,
+      async () => (await app.told(name)).status === status,
+    );
+  };
+  const bash = (command) => ({ tool_name: "Bash", tool_input: { command } });
+  return {
+    open: (name) =>
+      app.openWindow({
+        command: app.program("hooked.mjs", orders(name)),
+        folder: app.project,
+        name,
+        detection: "claude-code",
+      }),
+    works: (name, command) =>
+      say(
+        name,
+        "running",
+        "Working\u2026 (esc to interrupt)",
+        "PreToolUse",
+        bash(command),
+      ),
+    asks: (name, command) =>
+      say(
+        name,
+        "waiting_approval",
+        "Do you want to go on?",
+        "PermissionRequest",
+        bash(command),
+      ),
+  };
+}
+
+const SIDEBAR = part("complementary", "");
+const NEXT = button("Next window needing you", SIDEBAR);
+
+/** The rows of the list, top to bottom, each with the name and the status it is called by. */
+function listed(page) {
+  return page.run(
+    `return [...document.querySelectorAll("aside li button[aria-labelledby]")].map((row) => {
+       const { top, height } = row.getBoundingClientRect();
+       const said = document.getElementById(row.getAttribute("aria-labelledby")).textContent.trim();
+       const [name, status] = said.split(", ");
+       return { name, status, top, height, text: row.innerText };
+     });`,
+  );
+}
+
+const namesOf = (rows) => rows.map(({ name }) => name);
+
+/** Has the page's clock stand still at `atMs`, in milliseconds since the Unix epoch. */
+function stopClock(page, atMs) {
+  return page.run("const [atMs] = arguments; Date.now = () => atMs;", atMs);
+}
+
+/** What the element `wanted` is filled with, and whether it glows. */
+async function lightOf(page, wanted) {
+  return page.run(
+    `const { backgroundColor, boxShadow } = getComputedStyle(arguments[0]);
+     return { fill: backgroundColor, glows: boxShadow !== "none" };`,
+    await page.find(wanted),
+  );
+}
+
+/** How many pixels of the screen have a color that only a lit lamp has. */
+async function litPixels(page) {
+  const lamps = await page.run(
+    `const probe = document.createElement("i");
+     document.body.append(probe);
+     const colours = ["--lamp", "--lamp-weak", "--lamp-weak-line"].map((lamp) => {
+       probe.style.color = "var(" + lamp + ")";
+       return getComputedStyle(probe).color.match(/\\d+/g).map(Number);
+     });
+     probe.remove();
+     return colours;`,
+  );
+  let pixels = 0;
+  for (const lamp of lamps) pixels += (await page.look(lamp)).pixels;
+  return pixels;
+}
+
+async function areReadable(page, where, theme) {
+  assert.deepEqual(
+    (await page.contrasts(where)).filter(({ contrast }) => contrast < 4.5),
+    [],
+    `too faint in the ${theme} theme`,
+  );
+}
+
+test("the windows that wait are on top, the longest wait first, and get brighter the longer they wait", () =>
+  withApp("waiting-list", async (app) => {
+    const { page } = app;
+    await app.connected();
+    const { open, works, asks } = speakers(app);
+    const waiting = [1, 2, 3, 4, 5, 6].map((n) => `waiter ${n}`);
+    // Opened in another order than the one they will ask in.
+    for (const name of [...waiting.toReversed(), "worker"]) await open(name);
+    const { command } = recorder(app, "ready");
+    await app.openWindow({ command, folder: app.project, name: "idler" });
+    await works("worker", "npm run build");
+    for (const name of waiting) await works(name, "npm test");
+    await waitFor("the window without work to be idle", async () =>
+      (await listed(page)).some(
+        ({ name, status }) => name === "idler" && status === "Idle",
+      ),
+    );
+
+    // Nobody waits: the busy windows, then the idle one, and no lamp anywhere.
+    assert.deepEqual(namesOf(await listed(page)), [
+      ...waiting.toReversed(),
+      "worker",
+      "idler",
+    ]);
+    assert.deepEqual(await page.shown(NEXT), []);
+    for (const theme of ["Light", "Dark"]) {
+      await app.chooseTheme(theme);
+      await app.capture(`nobody-${theme.toLowerCase()}`);
+      assert.equal(await litPixels(page), 0, `a lamp is lit (${theme})`);
+      await areReadable(page, SIDEBAR, theme);
+    }
+
+    for (const [index, name] of waiting.entries()) {
+      await asks(name, `task ${index + 1}`);
+      if (index !== 4) continue;
+      // Up to five, each is a card that says what it asks.
+      await page.find(part("heading", "5 waiting for you", SIDEBAR));
+      for (const [i, { text }] of (await listed(page)).slice(0, 5).entries())
+        assert.match(text, new RegExp(`Needs approval\\s+Bash: task ${i + 1}`));
+      await app.capture("five");
+    }
+    await page.find(part("heading", "6 waiting for you", SIDEBAR));
+    const six = await listed(page);
+    assert.deepEqual(namesOf(six), [...waiting, "worker", "idler"]);
+    // From six on, three cards and a line for each of the others.
+    const [line] = six.slice(-1);
+    for (const [index, { name, height, text }] of six.slice(0, 6).entries()) {
+      const isCard = index < 3;
+      assert.equal(height > line.height * 1.5, isCard, `${name}: ${height}`);
+      assert.equal(/Needs approval/.test(text), isCard, text);
+      assert.match(text, /Just now|\d+ min/);
+    }
+
+    // The third wait's own start, so how long the test takes does not count.
+    const { asked } = await app.told("waiter 3");
+    const lights = new Map();
+    for (const theme of ["Light", "Dark"]) {
+      await app.chooseTheme(theme);
+      for (const minutes of [0, 4, 10]) {
+        await stopClock(page, asked + minutes * 60_000);
+        const waited = minutes === 0 ? "Just now" : `${minutes} min`;
+        await waitFor(`${waited} on the last card`, async () => {
+          const [, , last] = await listed(page);
+          return last.text.includes(waited);
+        });
+        await app.capture(`${theme.toLowerCase()}-${minutes}-minutes`);
+        await areReadable(page, SIDEBAR, theme);
+        lights.set(minutes, await lightOf(page, row("waiter 3")));
+      }
+      const [outline, weak, strong] = [0, 4, 10].map((m) => lights.get(m));
+      assert.equal(outline.fill, "rgba(0, 0, 0, 0)", "a new wait is filled");
+      assert.equal(new Set([outline, weak, strong].map((l) => l.fill)).size, 3);
+      assert.deepEqual(
+        [outline, weak, strong].map(({ glows }) => glows),
+        [false, false, true],
+      );
+    }
+
+    // The next window is the longest wait, then the one after it.
+    await page.click(NEXT);
+    await page.find(frame("waiter 1"));
+    await page.click(NEXT);
+    await page.find(frame("waiter 2"));
+    // One that is answered goes back to the others at work.
+    await works("waiter 1", "npm test");
+    await page.find(part("heading", "5 waiting for you", SIDEBAR));
+    assert.deepEqual(namesOf(await listed(page)).slice(0, 7), [
+      ...waiting.slice(1),
+      "waiter 1",
+      "worker",
+    ]);
+    await app.capture("one-answered");
+  }));
+
+test("in a narrow application a strip keeps how many windows wait and the way to the next one", () =>
+  withApp("strip", async (app) => {
+    const { page } = app;
+    await app.connected();
+    const { open, works, asks } = speakers(app);
+    for (const name of ["first", "second", "busy"]) {
+      await open(name);
+      await works(name, "npm test");
+    }
+    const isOpen = async () => (await page.shown(row("busy"))).length > 0;
+    const count = async () =>
+      (await page.drawn(SIDEBAR)).map(({ text }) => text).join(" ");
+    const opener = button("Show the window list", SIDEBAR);
+
+    await page.layOut(800, 600);
+    const strip = await page.box(SIDEBAR);
+    assert.ok(strip.width < 80, `the strip is ${strip.width} wide`);
+    assert.equal(await isOpen(), false);
+    assert.match(await count(), /\b0\b/);
+    assert.equal(await litPixels(page), 0);
+    await app.capture("nobody");
+
+    await asks("first", "one");
+    await asks("second", "two");
+    for (const theme of ["Light", "Dark"]) {
+      await page.layOut(1200, 600);
+      await app.chooseTheme(theme);
+      await page.layOut(800, 600);
+      await page.find(opener);
+      assert.match(await count(), /\b2\b/);
+      assert.ok((await page.drawn(SIDEBAR)).every(isWhole));
+      await app.capture(`waiting-${theme.toLowerCase()}`);
+      assert.equal(await page.sticksOut(), 0);
+      await areReadable(page, SIDEBAR, theme);
+    }
+    await page.click(NEXT);
+    await page.find(frame("first"));
+    await page.click(NEXT);
+    await page.find(frame("second"));
+
+    // The list opens over the windows, which keep their size, and goes when a window is chosen.
+    // Only sideways: the notice lane below has a height of its own, which goes with its notices.
+    const across = async () => {
+      const { left, right } = await page.box(frame("second"));
+      return { left, right };
+    };
+    const before = await across();
+    await page.click(opener);
+    await page.find(row("busy"));
+    await app.capture("list");
+    assert.deepEqual(await across(), before);
+    assert.equal(await page.sticksOut(), 0);
+    // A row's menu and the dialog it opens are drawn outside the list, yet belong to it.
+    const { x, y } = await page.run(
+      `const more = arguments[0].closest("li").querySelector('[aria-label="Window menu"]');
+       const { x, y, width, height } = more.getBoundingClientRect();
+       return { x: x + width / 2, y: y + height / 2 };`,
+      await page.find(row("busy")),
+    );
+    await page.clickAt(x, y);
+    await page.click(part("menuitem", "Rename…"));
+    const dialog = part("dialog", "Rename window");
+    await page.click(button("Cancel", dialog));
+    await page.waitGone(dialog);
+    assert.ok(await isOpen(), "the list closed with the menu of its row");
+    await page.click(row("busy"));
+    await page.find(frame("busy"));
+    await waitFor("the list to close", async () => !(await isOpen()));
+
+    // With enough room the list is back.
+    await page.run("arguments[0].focus()", await page.find(opener));
+    await page.layOut(1200, 600);
+    const back = await page.find(row("busy"));
+    await page.find(part("heading", "2 waiting for you", SIDEBAR));
+    await waitFor("the focus on the window that is shown", () =>
+      page.run("return document.activeElement === arguments[0]", back),
+    );
+  }));
+
+test("everything in the list of windows can be done with the keyboard alone", () =>
+  withApp("keyboard", async (app) => {
+    const { page } = app;
+    await app.connected();
+    const { open, works, asks } = speakers(app);
+    for (const name of ["asker", "one", "two"]) {
+      await open(name);
+      await works(name, "npm test");
+    }
+    await asks("asker", "deploy");
+
+    const focused = () =>
+      page.run(
+        `const at = document.activeElement;
+         const named = document.getElementById(at.getAttribute("aria-labelledby"));
+         return (named?.textContent ?? at.getAttribute("aria-label") ?? at.innerText).trim();`,
+      );
+    const isOn = (what) =>
+      waitFor(`the focus on ${what}`, async () => {
+        const now = await focused();
+        if (what.test(now)) return true;
+        throw new Error(`it is on ${now}`);
+      });
+    const press = (key, modifiers = []) => page.chord(modifiers, key);
+    /** Presses a key, called `name`, until the focus is on `what`. */
+    const pressTo = async (what, name, ...pressed) => {
+      const passed = [];
+      for (let presses = 0; presses < 12; presses += 1) {
+        await press(...pressed);
+        passed.push(await focused());
+        if (what.test(passed.at(-1))) return;
+      }
+      assert.fail(`${name} does not reach ${what}: ${passed.join(" | ")}`);
+    };
+    /** Presses Tab until the focus is on `what`; Shift goes back. */
+    const tabTo = (what, back = false) =>
+      pressTo(what, "Tab", KEYS.tab, back ? [KEYS.shift] : []);
+    const toggleSidebar = () =>
+      press("e", [...new Set([...CLIPBOARD_KEYS, KEYS.shift])]);
+    const names = async () => namesOf(await listed(page));
+
+    // From the window to its row, along the rows, and to the window that waits.
+    await app.clickTerminal("two");
+    await toggleSidebar();
+    await isOn(/^two, /);
+    await press(KEYS.up);
+    await isOn(/^one, /);
+    await press(KEYS.up);
+    await isOn(/^asker, /);
+    await app.capture("on-a-card");
+    await press(KEYS.enter);
+    await page.find(frame("asker"));
+    await toggleSidebar();
+    await isOn(/^asker, /);
+
+    // The menu of a row, which also moves it.
+    await press(KEYS.down);
+    await isOn(/^one, /);
+    await press(KEYS.f10, [KEYS.shift]);
+    await page.find(part("menuitem", "Move down"));
+    await pressTo(/^Move down/, "The down key", KEYS.down);
+    await press(KEYS.enter);
+    await waitFor(
+      "the new order",
+      async () => (await names()).join() === "asker,two,one",
+    );
+    await isOn(/^one, /);
+
+    // The buttons above the rows.
+    await tabTo(/^Next window needing you$/, true);
+    await press(KEYS.enter);
+    await page.find(frame("asker"));
+    await toggleSidebar();
+    await tabTo(/^View: /, true);
+    await press(KEYS.enter);
+    await page.find(part("menuitemradio", "Canvas"));
+    await press(KEYS.escape);
+    await isOn(/^View: /);
+    await tabTo(/^Needs you$/, true);
+    await press(" ");
+    await waitFor(
+      "only what waits",
+      async () => (await names()).join() === "asker",
+    );
+    await press(" ");
+    await waitFor("every window", async () => (await names()).length === 3);
+
+    // The rooms and the buttons below the rows.
+    await tabTo(/^project \(3\)$/);
+    await press(KEYS.enter);
+    await waitFor(
+      "only what waits, as its room is hidden",
+      async () => (await names()).join() === "asker",
+    );
+    await app.capture("room-hidden");
+    await press(KEYS.enter);
+    await waitFor("every window", async () => (await names()).length === 3);
+    await tabTo(/^Room actions$/);
+    await press(KEYS.enter);
+    await page.find(part("menuitem", "Open chat"));
+    await press(KEYS.escape);
+    await isOn(/^Room actions$/);
+    await tabTo(/^Go to window…/);
+    await tabTo(/^New window$/);
+    await press(KEYS.enter);
+    await page.find(part("dialog", "New window"));
+    await press(KEYS.escape);
+    await page.waitGone(part("dialog"));
+
+    // The divider beside the list, whose arrow keys set how wide the list is.
+    await tabTo(/^Window list width$/);
+    const { width } = await page.box(SIDEBAR);
+    await press(KEYS.right);
+    await waitFor(
+      "a wider list",
+      async () => (await page.box(SIDEBAR)).width > width,
+    );
+    await app.capture("wider");
+    await press(KEYS.left);
+    await waitFor(
+      "the width it had",
+      async () => (await page.box(SIDEBAR)).width === width,
+    );
+
+    // A focused row keeps the focus when its window starts to wait and it moves up.
+    await toggleSidebar();
+    await press(KEYS.down);
+    await isOn(/^two, /);
+    await asks("two", "publish");
+    await isOn(/^two, Needs approval/);
+
+    // The strip takes the focus over from the row, opens the list over the windows and closes it.
+    await page.layOut(800, 600);
+    await isOn(/^Show the window list$/);
+    await app.clickTerminal("asker");
+    await toggleSidebar();
+    await isOn(/^asker, /);
+    await press(KEYS.escape);
+    await isOn(/^Show the window list$/);
+    assert.deepEqual(await names(), []);
+    await tabTo(/^Next window needing you$/);
+    await press(KEYS.enter);
+    await page.find(frame("two"));
+    await toggleSidebar();
+    await isOn(/^two, /);
+    await press(KEYS.enter);
+    await waitFor(
+      "the list to close",
+      async () => (await names()).length === 0,
+    );
+  }));
+
+for (const reducedMotion of [false, true]) {
+  const how = reducedMotion
+    ? "changes places at once where the system asks for less motion"
+    : "slides to its new place";
+  const name = reducedMotion ? "still" : "moving";
+  test(`a window that starts to wait ${how}`, () =>
+    withApp(
+      name,
+      async (app) => {
+        const { page } = app;
+        await app.connected();
+        const { open, works, asks } = speakers(app);
+        for (const window of ["upper", "lower"]) {
+          await open(window);
+          await works(window, "npm test");
+        }
+        // Every place and every running animation the rows are seen with, frame by frame.
+        await page.run(
+          `const seen = (globalThis.seen = { moving: 0, tops: [] });
+           const look = () => {
+             seen.moving = Math.max(seen.moving, document.getAnimations().length);
+             const rows = [...document.querySelectorAll("aside li button[data-window-id]")];
+             const row = rows.find((each) => each.innerText.includes("lower"));
+             const top = row?.getBoundingClientRect().top;
+             if (top !== undefined && top !== seen.tops.at(-1)) seen.tops.push(top);
+             requestAnimationFrame(look);
+           };
+           look();`,
+        );
+        const drawn = await page.find(row("lower"));
+        await asks("lower", "deploy");
+        await page.find(part("heading", "1 waiting for you", SIDEBAR));
+        assert.ok(
+          await page.run("return arguments[0].isConnected", drawn),
+          "the row was drawn anew, so a press on it as it moves is lost",
+        );
+        // The screenshot waits for the end of what moves.
+        await app.capture("moved");
+        const seen = await page.run("return globalThis.seen");
+        assert.deepEqual(namesOf(await listed(page)), ["lower", "upper"]);
+        if (reducedMotion) {
+          assert.equal(seen.moving, 0, "something moved");
+          assert.equal(seen.tops.length, 2, `it was at ${seen.tops}`);
+        } else {
+          assert.ok(seen.moving > 0, "nothing moved");
+          assert.ok(seen.tops.length > 2, `it was at ${seen.tops} only`);
+        }
+      },
+      { reducedMotion },
+    ));
+}

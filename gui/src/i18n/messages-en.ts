@@ -741,6 +741,17 @@ export const messagesEn = {
     queuedMessages: (count: number): string =>
       `${count} queued ${count === 1 ? 'message' : 'messages'} — delivered on its next turn`,
 
+    /** How long a window has waited, in whole minutes; short, for the end of a row. */
+    waitedFor: (minutes: number): string => {
+      if (minutes < 1) {
+        return 'Just now';
+      }
+      const hours = Math.floor(minutes / 60);
+      return hours < 1 ? `${minutes} min` : `${hours} h ${minutes % 60} min`;
+    },
+    /** The same as a sentence, for a screen reader. */
+    waiting: (waited: UiText): string => `Waiting: ${waited}`,
+
     /** A sidebar row's accessible name: the window's name and its status word. */
     windowRow: (name: DisplayLine, status: UiText): string => `${name}, ${status}`,
     /** A sidebar row's accessible name when the window waits for the user's permission. */
@@ -819,8 +830,8 @@ export const messagesEn = {
     copy: 'Copy',
     paste: 'Paste',
     // Why a menu item cannot act now.
-    alreadyFirst: 'Already first in its room',
-    alreadyLast: 'Already last in its room',
+    alreadyFirst: 'Already first in its part of the list',
+    alreadyLast: 'Already last in its part of the list',
     copyNeedsSelection: 'Select text to copy',
   },
 
@@ -1453,15 +1464,34 @@ export const messagesEn = {
     noneMinimized: 'None minimized',
     newWindow: 'New window',
     goToWindow: 'Go to window…',
+    /** The headings of the list, each followed by how many windows are under it. */
+    waitingForYou: (count: number): string => `${count} waiting for you`,
+    working: 'Working',
+    statusUnknown: 'Status unknown',
+    idle: 'Idle',
+    nobodyWaiting: 'No window is waiting for you',
+    /** The button to the next waiting window; its whole name is the action's own. */
+    next: 'Next',
+    nextWaiting: KEYBOARD_ACTION_NAMES.focusNextAttention,
+    /** What a button does, with the key that does the same. */
+    withKey: (name: UiText, chord: UiText): string => `${name} (${chord})`,
+    /** The strip a narrow application has instead of the list. */
+    showList: 'Show the window list',
+    hideList: 'Hide the window list',
+    /** The divider that sets how wide the list is. */
+    width: 'Window list width',
+    rooms: 'Rooms',
     roomActions: 'Room actions',
     folderActions: 'Folder actions',
     tileRoom: 'Tile room',
     minimizeAll: 'Minimize all',
     showAll: 'Show all',
     openChat: 'Open chat',
-    collapse: 'Collapse',
-    expand: 'Expand',
-    statusUnknown: 'Status unknown',
+    hideRoom: 'Hide from the list',
+    showRoom: 'Show in the list',
+    /** What hiding a room does, told on its button. */
+    roomShownHint: 'Press to hide its working and idle windows from the list',
+    roomHiddenHint: 'Its working and idle windows are hidden from the list',
     nothingNeedsYou: 'Nothing needs you right now',
     showAllWindows: 'Show all windows',
     empty: 'Windows you open appear here.',

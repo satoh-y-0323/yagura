@@ -43,6 +43,8 @@ import {
   describeUndeliveredUnknownReason as renderDescribeUndeliveredUnknownReason,
   describeUnknownExplanation as renderDescribeUnknownExplanation,
   describeUnknownReasonSuffix as renderDescribeUnknownReasonSuffix,
+  describeWait as renderDescribeWait,
+  describeWaited as renderDescribeWaited,
   describeWindowCall as renderDescribeWindowCall,
   describeWindowCallParts as renderDescribeWindowCallParts,
   describeWindowHeader as renderDescribeWindowHeader,
@@ -106,7 +108,7 @@ export const menus = messages.menus;
 /** Accessible names for the navigation rail's icons. */
 export const nav = messages.nav;
 
-/** The sidebar's window list: its header, its room headings and its rows. */
+/** The sidebar: the window list with its headings, rows and rooms, and the strip. */
 export const sidebar = messages.sidebar;
 
 /** The Chat drawer's text: its chrome, its chips, its banner and its badge. */
@@ -336,6 +338,23 @@ export function describeWindowRow(
   isAwaitingPermission: boolean
 ): UiText {
   return renderDescribeWindowRow(messages, name, status, isAwaitingPermission);
+}
+
+/**
+ * Describes how long a window has waited, as its row shows it.
+ * @param minutes whole minutes since the wait began
+ */
+export function describeWaited(minutes: number): UiText {
+  return renderDescribeWaited(messages, minutes);
+}
+
+/**
+ * Describes a wait as the accessible description of its row, `null` when there is nothing to say.
+ * @param minutes whole minutes since the wait began, `null` when nothing told
+ * @param asked what the window asks, `null` when it did not say
+ */
+export function describeWait(minutes: number | null, asked: DisplayLine | null): UiText | null {
+  return renderDescribeWait(messages, minutes, asked);
 }
 
 export type { WindowHeaderFacts };

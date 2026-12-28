@@ -7,6 +7,7 @@ import {
   readFileSync,
   readdirSync,
   readlinkSync,
+  writeFileSync,
 } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -96,9 +97,18 @@ async function freePort() {
 
 /**
  * Starts the application in `binDir`, isolated as `isolate` answered, and connects to its page. The
- * screen from `onOwnScreen` has a clipboard of its own.
+ * screen from `onOwnScreen` has a clipboard of its own. With `reducedMotion` the desktop asks for no
+ * animations.
  */
-export async function open(binDir, { env }) {
+export async function open(binDir, { env }, { reducedMotion }) {
+  if (reducedMotion) {
+    const settings = join(env.XDG_CONFIG_HOME, "gtk-3.0");
+    mkdirSync(settings, { recursive: true });
+    writeFileSync(
+      join(settings, "settings.ini"),
+      "[Settings]\ngtk-enable-animations=0\n",
+    );
+  }
   const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
   // The application it starts inherits its environment.

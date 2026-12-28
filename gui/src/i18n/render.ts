@@ -230,6 +230,36 @@ export function describeWindowRow(
   return isAwaitingPermission ? messages.formats.windowRowAwaitingPermission(label) : label;
 }
 
+/**
+ * Describes how long a window has waited, as its row shows it.
+ *
+ * @param minutes whole minutes since the wait began
+ */
+export function describeWaited(messages: Messages, minutes: number): UiText {
+  return messages.formats.waitedFor(minutes);
+}
+
+/**
+ * Describes a wait as the accessible description of its row: how long it has
+ * lasted and what the window asks.
+ *
+ * @param minutes whole minutes since the wait began, `null` when nothing told
+ * @param asked what the window asks, `null` when it did not say
+ * @returns `null` when there is nothing to say
+ */
+export function describeWait(
+  messages: Messages,
+  minutes: number | null,
+  asked: DisplayLine | null
+): UiText | null {
+  const { formats } = messages;
+  const parts = [
+    ...(minutes === null ? [] : [formats.waiting(formats.waitedFor(minutes))]),
+    ...(asked === null ? [] : [asked]),
+  ];
+  return parts.length === 0 ? null : formats.sentences(parts);
+}
+
 /** What a window header says beyond what it shows as text; see {@link describeWindowHeader}. */
 export interface WindowHeaderFacts {
   /** The window's vendor; `null` when it has none. */

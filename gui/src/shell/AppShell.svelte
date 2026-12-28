@@ -246,8 +246,13 @@
     type ShortcutRunnerDeps,
   } from '../keymap/shortcut-runner';
   import { cascadeRect, type Size } from '../layout/float-layout';
-  import { SIDEBAR_WIDTH } from '../layout/sidebar-width';
-  import { clampStoredWidth, createStoredWidth } from '../layout/stored-width';
+  import {
+    isSidebarStrip,
+    keptSidebarWidth,
+    shownSidebarWidth,
+    SIDEBAR_WIDTH,
+  } from '../layout/sidebar-width';
+  import { createStoredWidth, stepStoredWidth, storedWidthRange } from '../layout/stored-width';
   import { CHAT_DRAWER_WIDTH } from '../chat/chat-drawer-width';
   import {
     initialLaunchChoice,
@@ -270,7 +275,7 @@
   } from '../profile/model-aliases-model';
   import * as approvalQueue from '../session/approval-queue';
   import { appHidden } from '../session/app-visibility';
-  import { fitAppMinSize } from '../session/app-min-size';
+  import { fitAppMinSize, workRowMinWidth } from '../session/app-min-size';
   import { isApprovalDialogAllowed } from '../session/modal-state';
   import { approvalFactsOf } from '../session/approval-target';
   import type { WithdrawReason } from '../session/approval-types';
@@ -421,18 +426,18 @@
   import { SessionController } from '../session/session-controller';
   import { createCollapsedRooms } from '../sidebar/collapsed-rooms';
   import {
-    nextNeedsYouView,
-    visibleWindowOrder,
-    type NeedsYouView,
-  } from '../sidebar/needs-you-view';
-  import {
     groupByRoom,
     roomIdsOf,
     roomNameOf,
     windowIdsOfRoom,
-    windowsInDisplayOrder,
     type RoomGroup,
   } from '../sidebar/room-groups';
+  import {
+    listedWindows,
+    shownSections,
+    windowSections,
+    type WindowSections,
+  } from '../sidebar/window-sections';
   import {
     createWindowActions,
     type ConfirmPort,
@@ -479,6 +484,7 @@
     foldedFailureReason,
     plans as plansText,
     settings,
+    sidebar,
   } from '../ui-messages';
   import { shouldDropRememberedCwd } from '../window-open-failure-model';
   import Navigator from './Navigator.svelte';
@@ -641,16 +647,56 @@
   // so the range, the rounding and the persistence all live in ./layout/stored-width.
   const sidebarWidthStorage = createStoredWidth(SIDEBAR_WIDTH);
   let sidebarWidth = sidebarWidthStorage.load();
-  // The drag carries the width it started from.
-  const sidebarDrag: PointerDragOptions<number> = {
-    start: () => sidebarWidth,
-    move: (startWidth, { dx }) => {
-      sidebarWidth = clampStoredWidth(SIDEBAR_WIDTH, startWidth + dx);
+  // Narrower than `sidebarWidth` while the windows beside the list need the room.
+  let sidebarShownWidth = sidebarWidth;
+
+  /** The shown width as it is laid out now, which an input can ask for before it is drawn. */
+  function sidebarShownWidthNow(): number {
+    return shownSidebarWidth(sidebarWidth, sidebarElement?.getBoundingClientRect().width ?? null);
+  }
+
+  // The drag carries the widths it started from.
+  const sidebarDrag: PointerDragOptions<{ kept: number; shown: number }> = {
+    start: () => ({ kept: sidebarWidth, shown: sidebarShownWidthNow() }),
+    move: ({ kept, shown }, { dx }) => {
+      sidebarWidth = keptSidebarWidth(kept, shown, shown + dx);
     },
     end: () => {
       sidebarWidthStorage.save(sidebarWidth);
     },
   };
+  const sidebarWidthRange = storedWidthRange(SIDEBAR_WIDTH);
+
+  function handleSidebarHandleKeydown(event: KeyboardEvent): void {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') {
+      return;
+    }
+    event.preventDefault();
+    const shown = sidebarShownWidthNow();
+    sidebarWidth = keptSidebarWidth(
+      sidebarWidth,
+      shown,
+      stepStoredWidth(SIDEBAR_WIDTH, shown, event.key === 'ArrowRight' ? 'wider' : 'narrower')
+    );
+    sidebarWidthStorage.save(sidebarWidth);
+  }
+
+  // Measured width of the shell's row, `null` until it is drawn.
+  let layoutWidth: number | null = null;
+  // In a narrow application the sidebar is a strip, from which the list opens over the work area.
+  $: isStrip = isSidebarStrip(layoutWidth);
+  let isListOpen = false;
+  $: if (!isStrip) {
+    isListOpen = false;
+  }
+
+  // Which minute of a wait it is shows on screen, so a few seconds late is soon enough.
+  const CLOCK_TICK_MS = 5_000;
+  let nowMs = Date.now();
+  const clock = setInterval(() => {
+    nowMs = Date.now();
+  }, CLOCK_TICK_MS);
+  onDestroy(() => clearInterval(clock));
 
   // Keep a reference to unsubscribe from session events
   let unsubscribeSession: (() => void) | null = null;
@@ -2420,40 +2466,65 @@
     goTo: actions.goTo,
     focusTerminal: focusTerminalOf,
   };
-  // What the Needs you filter lists, `null` while it is off. Only the user's
-  // own acts rebuild it, so its rows never move on their own.
-  let needsYouView: NeedsYouView | null = null;
+  /** Whether the sidebar lists only the windows that need the user, or may. */
+  let onlyNeedsYou = false;
+
+  /** Every open window, in the order the sidebar lists them. */
+  function windowsBySection(): WindowSections<WindowEntry> {
+    const { windows, tabOrder } = get(registry);
+    return windowSections(windows, tabOrder);
+  }
+
+  /** What Next and Previous walk: the list as it is drawn, and the rows of the hidden rooms too. */
+  function walkedWindows(): WindowEntry[] {
+    return listedWindows(shownSections(windowsBySection(), { onlyNeedsYou, hidden: new Set() }));
+  }
 
   const attentionNavigation = createAttentionNavigation({
     ...revealDeps,
     // Jumps that name a window start from the one behind a page, as Next and Previous do.
     current: walkOriginNow,
-    view: () => needsYouView,
+    waiting: () => windowsBySection().waiting,
   });
 
   function toggleNeedsYouFilter(): void {
-    needsYouView = needsYouView === null ? nextNeedsYouView(null, sidebarGroups(), true) : null;
-  }
-
-  function advanceNeedsYouView(
-    userOperated: boolean,
-    groups: readonly RoomGroup<WindowEntry>[] = sidebarGroups()
-  ): void {
-    if (needsYouView !== null) {
-      needsYouView = nextNeedsYouView(needsYouView, groups, userOperated);
-    }
+    onlyNeedsYou = !onlyNeedsYou;
   }
 
   function goToNextWindowNeedingYou(): WindowEntry | null {
-    const target = attentionNavigation.goToNextWindowNeedingYou();
-    advanceNeedsYouView(true);
-    return target;
+    isListOpen = false;
+    return attentionNavigation.goToNextWindowNeedingYou();
   }
 
   /** A window the user chose, in the sidebar or the picker: it comes on screen and takes the keyboard. */
   function goToWindowByUser(entry: WindowEntry): void {
+    isListOpen = false;
     revealWindow(revealDeps, entry);
-    advanceNeedsYouView(true);
+  }
+
+  /**
+   * Opens the list over the work area when the sidebar is a strip, and moves the keyboard to the
+   * row of `windowId`, or to the list's start when it has none.
+   */
+  async function openSidebarList(windowId: string | undefined): Promise<void> {
+    if (isStrip) {
+      isListOpen = true;
+    }
+    // The list may just have been opened, or the row's room shown in it: the row is drawn by then.
+    await tick();
+    moveFocus(
+      windowId !== undefined && sidebarRow(windowId) !== null
+        ? { kind: 'sidebar-row', windowId }
+        : { kind: 'sidebar-start' }
+    );
+  }
+
+  async function closeSidebarList(reason: 'escape' | 'away'): Promise<void> {
+    isListOpen = false;
+    if (reason === 'escape') {
+      await tick();
+      moveFocus({ kind: 'sidebar-start' });
+    }
   }
 
   /** {@link goToWindowByUser} for a window chosen by id; one no longer listed has ended, so nothing happens. */
@@ -2514,7 +2585,7 @@
     if (isFocusMode() && walkOriginNow() === null) {
       // Not the user's choice, so the keyboard stays where it is.
       const first = firstWindowAtStartup(
-        windowsInDisplayOrder(sidebarGroups()),
+        listedWindows(windowsBySection()),
         currentWindowFor({ mode: 'canvas' }, get(registry).windows)
       );
       if (first !== null) {
@@ -2540,18 +2611,15 @@
   }
 
   /**
-   * The drawer's Show windows: the sidebar opens the room and the keyboard goes
+   * The drawer's Show windows: the sidebar shows the room and the keyboard goes
    * to the room's first window row there. What the work area shows stays.
    */
   function showRoomWindows(roomId: string): void {
     collapsedRooms.expand(roomId);
-    const group = sidebarGroups().find((candidate) => candidate.roomId === roomId);
-    const inRoom = new Set(group?.entries.map((entry) => entry.windowId));
-    const first = visibleWindowOrder(sidebarGroups(), needsYouView).find((entry) =>
-      inRoom.has(entry.windowId)
-    );
+    const inRoom = new Set(windowIdsOfRoom(get(registry).windows, roomId));
+    const first = walkedWindows().find((entry) => inRoom.has(entry.windowId));
     if (first !== undefined) {
-      moveFocus({ kind: 'sidebar-row', windowId: first.windowId });
+      void openSidebarList(first.windowId);
     }
   }
 
@@ -2561,6 +2629,13 @@
   let sidebarElement: HTMLElement | null = null;
 
   $: sidebarGroupsNow = groupByRoom($registry.windows, $collapsedRooms, $registry.tabOrder);
+  $: hiddenWindows = new Set(
+    sidebarGroupsNow
+      .filter((group) => group.collapsed)
+      .flatMap((group) => group.entries.map((entry) => entry.windowId))
+  );
+  $: sectionsNow = windowSections($registry.windows, $registry.tabOrder);
+  $: sidebarSections = shownSections(sectionsNow, { onlyNeedsYou, hidden: hiddenWindows });
   $: chatWindowStatuses = new Map<string, WindowStatus>(
     $registry.windows.map((entry) => [entry.windowId, entry.detected.status])
   );
@@ -2570,7 +2645,6 @@
   $: chatRoomHasWindows = sidebarGroupsNow.some(
     (group) => group.roomId === currentRoomId && group.entries.length > 0
   );
-  $: advanceNeedsYouView(false, sidebarGroupsNow);
   // A request names the window that asked; that window's row wears the mark.
   $: permissionWaiters = approvalQueue.windowsAwaitingPermission(approvals);
 
@@ -2936,6 +3010,10 @@
    */
   function toggleSidebarFocus(): void {
     const focusInSidebar = sidebarElement?.contains(document.activeElement) ?? false;
+    if (isStrip && !focusInSidebar) {
+      void openSidebarList(walkOriginNow()?.windowId);
+      return;
+    }
     const move = sidebarToggleMove(
       focusInSidebar,
       walkOriginNow(),
@@ -2945,7 +3023,7 @@
     pendingFocus.request(move.kind === 'surface-home' ? move : { kind: 'move', move });
   }
 
-  /** The sidebar's rooms as it renders them, top to bottom. */
+  /** The rooms that hold a window, as the sidebar lists them. */
   function sidebarGroups(): RoomGroup<WindowEntry>[] {
     return groupByRoom(get(registry).windows, get(collapsedRooms), get(registry).tabOrder);
   }
@@ -2956,7 +3034,7 @@
   let listedBefore: OrderedWindow[] = [];
 
   function observeWindowList(state: WindowRegistryState): void {
-    const listed: OrderedWindow[] = windowsInDisplayOrder(sidebarGroups()).map((entry) => ({
+    const listed: OrderedWindow[] = listedWindows(windowsBySection()).map((entry) => ({
       windowId: entry.windowId,
       name: entry.displayName,
       exitCode: null,
@@ -3116,7 +3194,7 @@
     workView: () => workViewOf(get(shell)),
     showWindows,
     exitedCard: () => get(shell).exitedCard,
-    displayOrder: () => visibleWindowOrder(sidebarGroups(), needsYouView),
+    displayOrder: walkedWindows,
     groups: sidebarGroups,
     expandRoom: collapsedRooms.expand,
     actions,
@@ -3165,7 +3243,7 @@
   // so every source those deps read is listed here.
   let tileAvailability: ActionVerdict;
   $: {
-    void [$shell, $registry, $collapsedRooms, needsYouView, $firstWindowList];
+    void [$shell, $registry, $collapsedRooms, onlyNeedsYou, $firstWindowList];
     tileAvailability = availabilityOf('tile-windows');
   }
   // A room's Tile, Minimize all and Show all judge as the room operations themselves do.
@@ -3185,7 +3263,7 @@
     targetFactsOf,
   });
 
-  $: pickerWindows = windowsInDisplayOrder(sidebarGroupsNow);
+  $: pickerWindows = listedWindows(sectionsNow);
 
   type PickerChoice = { kind: 'window'; windowId: string } | { kind: 'action'; action: ActionId };
 
@@ -4488,10 +4566,9 @@
     }
   }
 
+  /** The waiting windows are on top of the list, so the keyboard goes to the first of them. */
   function showWaitingWindows(): void {
-    if (needsYouView === null) {
-      toggleNeedsYouFilter();
-    }
+    void openSidebarList(windowsBySection().waiting[0]?.windowId);
   }
 
   /**
@@ -4683,7 +4760,11 @@
     onRestore={handleRestoreSelected}
   />
 
-  <div class="layout" use:fitAppMinSize={isChatOpen ? CHAT_DRAWER_WIDTH : null}>
+  <div
+    class="layout"
+    bind:clientWidth={layoutWidth}
+    use:fitAppMinSize={isChatOpen ? CHAT_DRAWER_WIDTH : null}
+  >
     <AppRail
       windowsSummary={summarizeWindowStatuses($registry.windows)}
       onWindowsSelect={showWindowsByUser}
@@ -4719,14 +4800,23 @@
     <Navigator
       bind:element={sidebarElement}
       width={sidebarWidth}
+      onShownWidth={(shown: number) => {
+        sidebarShownWidth = shown;
+      }}
       entries={$registry.windows}
       isWindowListRead={$firstWindowList.kind === 'read'}
+      sections={sidebarSections}
+      {nowMs}
       groups={sidebarGroupsNow}
       order={$registry.tabOrder}
       currentWindowId={current?.windowId ?? null}
       workMode={$shell.workMode}
       awaitingPermission={permissionWaiters}
-      {needsYouView}
+      {onlyNeedsYou}
+      {isStrip}
+      {isListOpen}
+      onOpenList={() => void openSidebarList(walkOriginNow()?.windowId)}
+      onCloseList={(reason: 'escape' | 'away') => void closeSidebarList(reason)}
       {roomActions}
       windowActions={actions}
       ticketChips={windowTicketChips}
@@ -4740,19 +4830,44 @@
       onTileWindows={handleArrangeWindows}
       onNewWindow={openAddDialog}
       goToWindowChord={$keymapStore.keys['open-window-picker']}
+      nextWaitingChord={$keymapStore.keys['focus-next-attention']}
       platform={keyboardPlatform}
+      onNextWaiting={() => void runAction('focus-next-attention')}
       onGoToWindow={() => void runAction('open-window-picker')}
       onOpenChat={openChatForRoom}
       onRenameWindow={handleRenameWindow}
       onMoveWindow={registry.moveTab}
     />
 
-    <!-- Pointer-only affordance: keyboard resize belongs to the shortcut
-         layer, so the divider is not exposed to assistive technology. -->
-    <div class="sidebar-resize" aria-hidden="true" use:pointerDrag={sidebarDrag}></div>
+    <div class="sidebar-resize">
+      <!-- The strip has one width, so there is nothing to set beside it. -->
+      {#if !isStrip}
+        <!-- A focusable separator is a widget (WAI-ARIA window splitter); the check reads the role as static. -->
+        <!-- A press leaves the keyboard where it is: only Tab moves the focus here. -->
+        <!-- svelte-ignore a11y_no_noninteractive_tabindex a11y_no_noninteractive_element_interactions -->
+        <div
+          class="sidebar-resize__handle"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label={sidebar.width}
+          aria-valuenow={sidebarShownWidth}
+          aria-valuemin={sidebarWidthRange.min}
+          aria-valuemax={sidebarWidthRange.max}
+          tabindex="0"
+          use:pointerDrag={sidebarDrag}
+          on:mousedown|preventDefault
+          on:keydown={handleSidebarHandleKeydown}
+        ></div>
+      {/if}
+    </div>
 
     <!-- The Chat drawer narrows the work area beside it instead of covering it. -->
-    <div class="work-row">
+    <div
+      class="work-row"
+      style:min-width={isStrip
+        ? undefined
+        : `${workRowMinWidth(isChatOpen ? CHAT_DRAWER_WIDTH : null)}px`}
+    >
       <div class="work-surface">
         <!-- Inert while the page covers it: no key, press or reader reaches the windows behind it. -->
         <div
@@ -5036,8 +5151,8 @@
     flex: 1 1 auto;
     min-width: 0;
     min-height: 0;
-    /* A sidebar the user made very wide keeps its width in a small window; what is then too wide
-       for the rest is cut off here instead of making the whole page scroll. */
+    /* What is too wide for a window smaller than the application asks for is cut off here instead
+       of making the whole page scroll. */
     overflow-x: clip;
   }
 
@@ -5070,8 +5185,17 @@
     flex: 0 0 5px;
     border-left: 1px solid var(--line);
     background-color: var(--bg-chrome);
+  }
+
+  .sidebar-resize__handle {
+    height: 100%;
     cursor: ew-resize;
     touch-action: none;
+  }
+
+  .sidebar-resize__handle:focus-visible {
+    outline: var(--ring-width) solid var(--ring);
+    outline-offset: calc(-1 * var(--ring-width));
   }
 
   /* Above every panel; the elements drawn in it set their own order. */

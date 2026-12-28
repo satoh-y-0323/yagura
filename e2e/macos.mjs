@@ -92,9 +92,10 @@ export function isolate(home, instance) {
 
 /**
  * Starts the application in `binDir`, isolated as `isolate` answered, and connects to its page. It
- * always has a clipboard of its own.
+ * always has a clipboard of its own. With `reducedMotion` the page is told that the system asks for
+ * less motion, else that it does not, whatever this computer is set to.
  */
-export async function open(binDir, { env }) {
+export async function open(binDir, { env }, { reducedMotion }) {
   const gui = spawn(join(binDir, GUI), {
     env: { ...env, DYLD_INSERT_LIBRARIES: join(binDir, LIBRARY) },
     // The last one is the way in: no other process can reach it.
@@ -102,6 +103,10 @@ export async function open(binDir, { env }) {
   });
   const page = new Inspector(gui.stdio[3]);
   await waitFor("the web view", () => page.connect());
+  await page.call("Page.overrideUserPreference", {
+    name: "PrefersReducedMotion",
+    value: reducedMotion ? "Reduce" : "NoPreference",
+  });
   return {
     send: (method, path, body) => page.send(method, path, body),
     /** Closes the application's window, as its close button does. */

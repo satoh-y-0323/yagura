@@ -1,11 +1,11 @@
 /**
  * Keeps the main window from shrinking past what the shell can lay out: the
- * rail, the sidebar at its widest, the divider, one window at its minimum and
- * an open drawer side by side, and the rail's own buttons top to bottom.
+ * rail, the sidebar's strip, the divider, one window at its minimum and an
+ * open drawer side by side, and the rail's own buttons top to bottom.
  */
 
 import { MIN_WINDOW_SIZE, type Size } from '../layout/float-layout';
-import { SIDEBAR_WIDTH_MAX } from '../layout/sidebar-width';
+import { SIDEBAR_STRIP_WIDTH } from '../layout/sidebar-width';
 import type { StoredWidthSpec } from '../layout/stored-width';
 import { invokeSetMainWindowMinSize } from '../ipc/session-client';
 
@@ -19,13 +19,19 @@ export interface ShellExtents {
   railContentBottom: number;
 }
 
+/** The narrowest main window the screens are arranged for, in CSS pixels. */
+const APP_MIN_WIDTH = 800;
+
 /**
- * The narrowest row a drawer and the work area beside it may share, so that
- * the work area keeps a window at its minimum at every width the drawer may
- * take: the drawer at its widest, which for a fraction of the row is that
- * fraction of it.
+ * The narrowest row the work area and an open `drawer` (`null` while none is
+ * open) may share, so that the work area keeps a window at its minimum at
+ * every width the drawer may take: the drawer at its widest, which for a
+ * fraction of the row is that fraction of it.
  */
-function drawerRowMinWidth(drawer: StoredWidthSpec): number {
+export function workRowMinWidth(drawer: StoredWidthSpec | null): number {
+  if (drawer === null) {
+    return MIN_WINDOW_SIZE.width;
+  }
   if (typeof drawer.max === 'number') {
     return MIN_WINDOW_SIZE.width + drawer.max;
   }
@@ -37,13 +43,14 @@ function drawerRowMinWidth(drawer: StoredWidthSpec): number {
 
 /**
  * The smallest main window, in CSS pixels, that shows the whole shell. The
- * sidebar counts at {@link SIDEBAR_WIDTH_MAX}, so widening it never pushes a
- * window off screen; an open `drawer` counts the same way, at its widest.
+ * sidebar counts as its strip, which it is in a window this narrow; an open
+ * `drawer` counts at its widest.
  */
-export function appMinSize(extents: ShellExtents, drawer?: StoredWidthSpec): Size {
-  const row = drawer === undefined ? MIN_WINDOW_SIZE.width : drawerRowMinWidth(drawer);
+export function appMinSize(extents: ShellExtents, drawer: StoredWidthSpec | null = null): Size {
+  const needed =
+    extents.railRight + SIDEBAR_STRIP_WIDTH + extents.dividerWidth + workRowMinWidth(drawer);
   return {
-    width: Math.ceil(extents.railRight + SIDEBAR_WIDTH_MAX + extents.dividerWidth + row),
+    width: Math.max(APP_MIN_WIDTH, Math.ceil(needed)),
     height: Math.ceil(extents.railContentBottom),
   };
 }
@@ -88,7 +95,7 @@ export function fitAppMinSize(
         dividerWidth: divider.getBoundingClientRect().width,
         railContentBottom: railBox.top + contentHeight(rail),
       },
-      openDrawer ?? undefined
+      openDrawer
     );
     if (applied !== null && applied.width === size.width && applied.height === size.height) {
       return;

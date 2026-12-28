@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 
 import { CHAT_DRAWER_WIDTH as DRAWER } from '../chat/chat-drawer-width';
-import { SIDEBAR_WIDTH, SIDEBAR_WIDTH_MAX } from './sidebar-width';
+import { keptSidebarWidth, shownSidebarWidth, SIDEBAR_WIDTH } from './sidebar-width';
 import {
   clampStoredWidth,
   createStoredWidth,
@@ -46,6 +46,27 @@ describe('sidebar width - clamps to [200, 560], boundaries included', () => {
 
   it.each([[NaN], [Infinity], [-Infinity]])('falls back to the default 288 for %j', (input) => {
     expect(clampStoredWidth(SIDEBAR_WIDTH, input)).toBe(288);
+  });
+});
+
+describe('sidebar width - a list the layout made narrower than the user did', () => {
+  it.each([
+    ['not drawn yet', 360, null, 360],
+    ['as wide as it was set', 360, 360, 360],
+    ['only rounded', 288.6, 288, 288.6],
+    ['made narrower', 360, 230, 230],
+  ])('is shown in the width it has: %s', (_, kept, measured, shown) => {
+    expect(shownSidebarWidth(kept, measured)).toBe(shown);
+  });
+
+  it.each([
+    ['narrower, from where the edge is', 360, 230, 214, 214],
+    ['wider, for which there is no room', 360, 230, 246, 360],
+    ['back to where the press was', 360, 230, 230, 360],
+    ['wider, with room', 288, 288, 304, 304],
+    ['beyond the range', 288, 288, 900, 560],
+  ])('keeps the right width when its edge is moved %s', (_, kept, shown, wanted, expected) => {
+    expect(keptSidebarWidth(kept, shown, wanted)).toBe(expected);
   });
 });
 
@@ -108,9 +129,8 @@ describe('sidebar width - persisted under yagura.sidebar-width', () => {
     expect(createStoredWidth(SIDEBAR_WIDTH, storage).load()).toBe(288);
   });
 
-  it('the range the sidebar reports is the one app-min-size counts with', () => {
-    expect(SIDEBAR_WIDTH_MAX).toBe(560);
-    expect(storedWidthRange(SIDEBAR_WIDTH)).toEqual({ min: 200, max: SIDEBAR_WIDTH_MAX });
+  it('the sidebar is between 200 and 560 wide', () => {
+    expect(storedWidthRange(SIDEBAR_WIDTH)).toEqual({ min: 200, max: 560 });
   });
 });
 

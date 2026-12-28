@@ -73,6 +73,9 @@ window's program prints comes later, so wait for its bar with `painted` first.
 - **Check a small screen** with `layOut`, which gives the page that size; `drawn` answers which words and
   icons are left of a part and where, and `sticksOut` how far the page reaches past its edge.
 
+- **Check what moves** with `{ reducedMotion: true }` as the last argument of `withApp`, which has the
+  system ask for less motion. Whatever slides without it must change places at once with it.
+
 ## Adding an operating system
 
 A test never asks which system it runs on. Write a module that exports what `linux.mjs` does -- a
