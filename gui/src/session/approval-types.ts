@@ -92,4 +92,6 @@ export interface ApprovalFacts {
   to: ApprovalParty;
   /** Heads what the request would send or run; `null` for a tool that carries nothing. */
   bodyHeading: UiText | null;
+  /** Whether allowing it ends a running program for good; `true` for a tool this build does not know. */
+  isDestructive: boolean;
 }

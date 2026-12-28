@@ -136,7 +136,7 @@
       </button>
       <button
         type="button"
-        class="btn btn-danger"
+        class="btn {facts.isDestructive ? 'btn-danger' : 'btn-primary'}"
         aria-describedby={describedBy}
         on:click={handleApprove}
       >

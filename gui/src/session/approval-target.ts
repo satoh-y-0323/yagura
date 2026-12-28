@@ -28,6 +28,17 @@ const BODY_HEADING_OF = {
   close_window: null,
 } as const satisfies Record<KnownApprovalTool, keyof typeof dialogs.approvalBodyHeadings | null>;
 
+/** Whether allowing each gated tool ends a running program, which nothing can undo. */
+const IS_DESTRUCTIVE = {
+  open_window: false,
+  send_chat: false,
+  broadcast_chat: false,
+  send_message: false,
+  send_handoff: false,
+  interrupt_window: false,
+  close_window: true,
+} as const satisfies Record<KnownApprovalTool, boolean>;
+
 /** The tools that post to a room, whose requests are addressed to no window. */
 const CHAT_TOOLS: ReadonlySet<string> = new Set(['send_chat', 'broadcast_chat']);
 
@@ -60,7 +71,7 @@ export function describeUntargeted(request: ApprovalRequest): HeadlineParty {
 
 /**
  * The facts the approval dialog draws a request from: the heading, who asked,
- * what it would act on and how its body is headed.
+ * what it would act on, how its body is headed and whether allowing it is destructive.
  *
  * @param request the request shown
  * @param isRequesterOpen whether the requesting window is still in the window list
@@ -74,6 +85,7 @@ export function approvalFactsOf(request: ApprovalRequest, isRequesterOpen: boole
     from: requesterParty(request.requester, isRequesterOpen),
     to: targetParty(request),
     bodyHeading: bodyHeading === null ? null : dialogs.approvalBodyHeadings[bodyHeading],
+    isDestructive: tool === null || IS_DESTRUCTIVE[tool],
   };
 }
 
