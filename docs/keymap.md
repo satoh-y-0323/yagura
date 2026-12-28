@@ -40,10 +40,12 @@ in Canvas. A header too narrow for all its buttons drops the ones used less ofte
 under `⋯` in the header and on its row in the sidebar, has them all. `minimize-window` and `toggle-maximize-window` work only in Canvas, and do nothing in
 Focus. With no window on screen, the operations on the current window do nothing.
 
-Next and previous follow the order of the sidebar, top to bottom, and wrap around at both ends; a
-window inside a collapsed room opens the room first. While the **Needs you** filter is on they
-follow the rows the filter shows (windows that have settled and ones with an unknown status
-included) in the order shown, and next window needing you visits only the windows that need you.
+Next and previous follow the order of the sidebar, top to bottom, and wrap around at both ends: the
+windows that wait for you, the ones at work, the ones whose status is unknown and the idle ones. A
+window of a room you hid from the list is visited too, and shows its room again. While the
+**Needs you** filter is on they follow the rows it shows, which are the windows that wait for you and
+the ones whose status is unknown. Next window needing you visits only the windows that wait for you:
+the longest wait first, then the one after the current window.
 While the card for a window that ended is shown, there is no current window: next goes where the
 card's **Go to** button goes, previous goes to the window before the one that ended, and neither
 wraps around.
@@ -70,18 +72,26 @@ window when pressed again from inside the sidebar. While the Settings page or th
 goes to the row of the window behind the page, moves back into the page instead of to a window, and
 the page stays open.
 
+In a narrow application the sidebar is a strip: how many windows wait for you, **Next**, which goes to
+the next of them, and buttons for the list, for finding a window and for a new one. There
+`toggle-sidebar-focus` opens the list over the windows first. `Esc`, choosing a window, or moving the
+focus or clicking outside it closes the list.
+
 The window list in the sidebar is a single `Tab` stop: `Tab` lands on the current window's row (or
 the first row shown), the arrow keys, `Home` and `End` move between the rows and stop at the ends,
 `Enter` or `Space` goes to the window, and the next `Tab` leaves the list. `Shift+F10` or the
 context menu key opens the row's menu, whose **Move up** and **Move down** reorder a window within
-its room. Reordering is not offered while the **Needs you** filter is on. The **Windows** button in
+its part of the list. The windows that wait for you stand in the order they began to wait, and cannot
+be moved. Below the list, a room's button hides its working and idle windows from the list or shows
+them again, and the `⋯` beside it opens the room's menu. On the divider beside the sidebar, `←` and
+`→` set how wide the sidebar is. The **Windows** button in
 the rail closes the Settings page or the Board if one is shown and sends the keyboard to the current window's
 terminal.
 
 ### Go to Window and Commands
 
 One search box does two jobs. `open-window-picker` opens it to find a window; `open-command-palette`
-opens it already in the commands mode. The **Go to window…** button under the sidebar header opens
+opens it already in the commands mode. The **Go to window…** button at the bottom of the sidebar opens
 it for windows too (it is left out while no window is open), and the empty work area shows the key
 of Commands.
 

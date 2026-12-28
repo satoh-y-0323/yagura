@@ -1,13 +1,10 @@
 /**
  * Ordering arithmetic for the Navigator's window rows: where a dragged row
- * lands, how the Move up / Move down menu items reorder a room, and where the
+ * lands, where the Move up / Move down menu items put a window, and where the
  * row keys go. The gui test environment is `node`, so the judgement lives in
  * pure functions.
  */
 import { describe, it, expect } from 'vitest';
-
-import { formatPathForDisplay } from '../display/untrusted-text';
-import { groupByRoom } from './room-groups';
 
 /** The module under test is loaded per test so a missing function fails only its own test. */
 async function rowOrder() {
@@ -145,83 +142,32 @@ describe('resolveDropIndex: maps a pointer position to a drop slot', () => {
   });
 });
 
-describe('moveWithinRoom: Move up / Move down reorder a room one step', () => {
-  const roomA = { roomId: 'room-a', displayName: formatPathForDisplay('Room A') };
-  const roomB = { roomId: 'room-b', displayName: formatPathForDisplay('Room B') };
-  const displayCwd = formatPathForDisplay('c');
-  const entries = [
-    { windowId: 'a1', cwd: 'c', displayCwd, room: roomA, display: { isMinimized: false } },
-    { windowId: 'b1', cwd: 'c', displayCwd, room: roomB, display: { isMinimized: false } },
-    { windowId: 'a2', cwd: 'c', displayCwd, room: roomA, display: { isMinimized: false } },
-    { windowId: 'b2', cwd: 'c', displayCwd, room: roomB, display: { isMinimized: false } },
-    { windowId: 'a3', cwd: 'c', displayCwd, room: roomA, display: { isMinimized: false } },
-  ];
-  // Room A reads a1, a2, a3 and room B reads b1, b2 once grouped; the two rooms interleave here.
-  const tabOrder = ['a1', 'b1', 'a2', 'b2', 'a3'];
+describe('orderIndexAtSlot: where in the order a row goes to be drawn at a slot', () => {
+  // The part of the list that holds the row reads a, b, c; x and y are listed elsewhere.
+  const order = ['a', 'x', 'b', 'y', 'c'];
+  const rows = ['a', 'b', 'c'];
 
-  function roomsAfter(order: readonly string[]): string[][] {
-    return groupByRoom(entries, new Set(), order).map((group) =>
-      group.entries.map((entry) => entry.windowId)
-    );
+  async function rowsAfter(windowId: string, slot: number): Promise<string[] | null> {
+    const { orderIndexAtSlot, reorderTabs } = await rowOrder();
+    const index = orderIndexAtSlot(order, rows, windowId, slot);
+    return index === null ? null : reorderTabs(order, windowId, index);
   }
 
-  it('moves the row one place up inside its own room and leaves the other room alone', async () => {
-    const { moveWithinRoom } = await rowOrder();
-    const groups = groupByRoom(entries, new Set(), tabOrder);
-
-    const next = moveWithinRoom(tabOrder, groups, 'a2', 'up');
-
-    expect(roomsAfter(next)).toEqual([
-      ['a2', 'a1', 'a3'],
-      ['b1', 'b2'],
-    ]);
+  it('moves a row past its neighbour only, wherever the windows of other parts are', async () => {
+    expect(await rowsAfter('b', 0)).toEqual(['b', 'a', 'x', 'y', 'c']);
+    expect(await rowsAfter('b', 2)).toEqual(['a', 'x', 'y', 'c', 'b']);
   });
 
-  it('moves the row one place down inside its own room', async () => {
-    const { moveWithinRoom } = await rowOrder();
-    const groups = groupByRoom(entries, new Set(), tabOrder);
-
-    const next = moveWithinRoom(tabOrder, groups, 'b1', 'down');
-
-    expect(roomsAfter(next)).toEqual([
-      ['a1', 'a2', 'a3'],
-      ['b2', 'b1'],
-    ]);
+  it('moves a row over several others, as a drag does', async () => {
+    expect(await rowsAfter('a', 2)).toEqual(['x', 'b', 'y', 'c', 'a']);
+    expect(await rowsAfter('c', 0)).toEqual(['c', 'a', 'x', 'b', 'y']);
   });
 
-  it('does nothing at the top of a room, even when another room sits above in the order', async () => {
-    const { moveWithinRoom } = await rowOrder();
-    const groups = groupByRoom(entries, new Set(), tabOrder);
-
-    const next = moveWithinRoom(tabOrder, groups, 'b1', 'up');
-
-    expect(roomsAfter(next)).toEqual([
-      ['a1', 'a2', 'a3'],
-      ['b1', 'b2'],
-    ]);
-  });
-
-  it('does nothing at the bottom of a room', async () => {
-    const { moveWithinRoom } = await rowOrder();
-    const groups = groupByRoom(entries, new Set(), tabOrder);
-
-    const next = moveWithinRoom(tabOrder, groups, 'a3', 'down');
-
-    expect(roomsAfter(next)).toEqual([
-      ['a1', 'a2', 'a3'],
-      ['b1', 'b2'],
-    ]);
-  });
-
-  it('keeps every id exactly once and does not mutate the order it was given', async () => {
-    const { moveWithinRoom } = await rowOrder();
-    const groups = groupByRoom(entries, new Set(), tabOrder);
-    const before = [...tabOrder];
-
-    const next = moveWithinRoom(tabOrder, groups, 'a2', 'down');
-
-    expect([...next].sort()).toEqual([...before].sort());
-    expect(tabOrder).toEqual(before);
+  it('has nowhere to go past either end, at its own slot, or for a window that is not a row', async () => {
+    expect(await rowsAfter('a', -1)).toBeNull();
+    expect(await rowsAfter('c', 3)).toBeNull();
+    expect(await rowsAfter('b', 1)).toBeNull();
+    expect(await rowsAfter('x', 0)).toBeNull();
   });
 });
 

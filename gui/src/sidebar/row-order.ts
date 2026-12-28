@@ -1,13 +1,11 @@
 /**
  * Ordering arithmetic for the Navigator's window rows: where a dragged row
- * lands, how the Move up / Move down items reorder a room, and where the row
+ * lands, where the Move up / Move down items put a window, and where the row
  * keys go. The rows own no ordering logic: they hand over ids and pointer
  * coordinates and read back an order, a drop slot or an id. Keeping that here,
  * free of DOM and store access, is what makes it testable in the `node` test
  * environment.
  */
-import { windowsInDisplayOrder, type RoomGroup } from './room-groups';
-
 /** Pointer travel, in pixels, that separates a row click from a row drag. */
 export const ROW_DRAG_THRESHOLD_PX = 5;
 
@@ -72,42 +70,33 @@ export function resolveDropIndex(query: RowDropQuery): number | null {
 }
 
 /**
- * Returns the order with `windowId` swapped with its neighbour inside the same
- * room, or the order unchanged at the room's edge or for an unknown id. Another
- * room never takes part, so a window cannot leave its room this way.
+ * Where in `order` a window goes so that it is drawn at `slot` of `rows`, as
+ * {@link reorderTabs} takes it: beside its new neighbour there, whatever other
+ * windows the order holds between the rows.
  *
- * @param order the window ids in their current order.
- * @param groups the rooms as `groupByRoom` bundled them from `order`.
+ * @param order the window ids in the user's order.
+ * @param rows the ids of the part of the list that holds `windowId`, top to bottom.
+ * @param slot how many of the other rows are above it afterwards.
+ * @returns `null` when that is where it is, or when `rows` has no such place or window.
  */
-export function moveWithinRoom<T extends { windowId: string }>(
+export function orderIndexAtSlot(
   order: readonly string[],
-  groups: readonly RoomGroup<T>[],
+  rows: readonly string[],
   windowId: string,
-  direction: 'up' | 'down'
-): string[] {
-  const group = groups.find((candidate) =>
-    candidate.entries.some((entry) => entry.windowId === windowId)
-  );
-  if (group === undefined) {
-    return [...order];
+  slot: number
+): number | null {
+  const from = rows.indexOf(windowId);
+  if (from === -1 || slot === from) {
+    return null;
   }
-  const index = group.entries.findIndex((entry) => entry.windowId === windowId);
-  const neighbour = group.entries[direction === 'up' ? index - 1 : index + 1];
-  if (neighbour === undefined) {
-    return [...order];
+  const others = rows.filter((id) => id !== windowId);
+  const isUp = slot < from;
+  const neighbour = others[isUp ? slot : slot - 1];
+  const place = order.filter((id) => id !== windowId).indexOf(neighbour ?? '');
+  if (slot > others.length || place === -1) {
+    return null;
   }
-  // Windows missing from `order` sort last in a room, so appending them keeps what the room shows.
-  const present = new Set(order);
-  const full = [
-    ...order,
-    ...windowsInDisplayOrder(groups)
-      .map((entry) => entry.windowId)
-      .filter((id) => !present.has(id)),
-  ];
-  const a = full.indexOf(windowId);
-  const b = full.indexOf(neighbour.windowId);
-  [full[a], full[b]] = [full[b] as string, full[a] as string];
-  return full;
+  return isUp ? place : place + 1;
 }
 
 /** Keys that move between rows. */

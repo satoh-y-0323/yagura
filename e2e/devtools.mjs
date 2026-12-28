@@ -17,6 +17,13 @@ const SPECIAL = {
     modifier: 2,
   },
   [KEYS.shift]: { key: "Shift", code: "ShiftLeft", number: 16, modifier: 8 },
+  [KEYS.tab]: { key: "Tab", code: "Tab", number: 9 },
+  [KEYS.escape]: { key: "Escape", code: "Escape", number: 27 },
+  [KEYS.up]: { key: "ArrowUp", code: "ArrowUp", number: 38 },
+  [KEYS.down]: { key: "ArrowDown", code: "ArrowDown", number: 40 },
+  [KEYS.left]: { key: "ArrowLeft", code: "ArrowLeft", number: 37 },
+  [KEYS.right]: { key: "ArrowRight", code: "ArrowRight", number: 39 },
+  [KEYS.f10]: { key: "F10", code: "F10", number: 121 },
 };
 const SHIFT = SPECIAL[KEYS.shift].modifier;
 

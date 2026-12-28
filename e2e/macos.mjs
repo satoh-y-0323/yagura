@@ -19,6 +19,9 @@ const LIBRARY = "yagura-e2e.dylib";
 /** The keys held for copy (`c`) and paste (`v`) in a window. */
 export const CLIPBOARD_KEYS = [KEYS.meta];
 
+/** The keys held for Tab to stop at every control: without Option it leaves the buttons out. */
+export const TAB_KEYS = [KEYS.alt];
+
 /** Where the tests keep their files: the user's own temporary directory is too long for a socket. */
 export const TEMPORARY = "/private/tmp";
 
@@ -92,9 +95,10 @@ export function isolate(home, instance) {
 
 /**
  * Starts the application in `binDir`, isolated as `isolate` answered, and connects to its page. It
- * always has a clipboard of its own.
+ * always has a clipboard of its own. With `reducedMotion` the page is told that the system asks for
+ * less motion.
  */
-export async function open(binDir, { env }) {
+export async function open(binDir, { env }, { reducedMotion }) {
   const gui = spawn(join(binDir, GUI), {
     env: { ...env, DYLD_INSERT_LIBRARIES: join(binDir, LIBRARY) },
     // The last one is the way in: no other process can reach it.
@@ -102,6 +106,12 @@ export async function open(binDir, { env }) {
   });
   const page = new Inspector(gui.stdio[3]);
   await waitFor("the web view", () => page.connect());
+  if (reducedMotion) {
+    await page.call("Page.overrideUserPreference", {
+      name: "PrefersReducedMotion",
+      value: "Reduce",
+    });
+  }
   return {
     send: (method, path, body) => page.send(method, path, body),
     /** Closes the application's window, as its close button does. */

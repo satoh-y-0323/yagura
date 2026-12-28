@@ -16,8 +16,9 @@ allow it.
 - Every window is a real terminal running the command you choose. Work in Focus, where the current
   window fills the work area, or in Canvas, where windows float: drag, resize, minimize, maximize
   or tile them in a grid. yagura remembers which of the two you use.
-- The sidebar groups windows by the repository or directory they run in, and shows each one's
-  status, vendor and working directory.
+- The sidebar puts the windows that wait for you on top, the longest wait first, with what each one
+  asks and for how long, and lights them brighter the longer they wait. The windows at work and the
+  idle ones follow, and below them the rooms: the repositories or directories the windows run in.
 - Windows keep running in a background daemon, so closing the GUI does not stop your agents. Next
   time, yagura offers to bring your last layout back.
 
@@ -115,7 +116,7 @@ through, and lists the Codex CLI profile as unavailable until the standalone bui
 ## Quick Start
 
 1. Start yagura. The daemon starts with it.
-2. Click **+** (New window) at the top of the sidebar, choose a profile -- for example
+2. Click **+** (New window) at the bottom of the sidebar, choose a profile -- for example
    **Claude Code** -- and a folder, then click **Open**.
 3. Open a second window with another CLI, such as **Codex CLI**, in the same directory.
 4. Ask the agent in the first window to work with the second one, for example:

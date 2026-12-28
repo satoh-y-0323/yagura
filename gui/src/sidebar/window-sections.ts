@@ -1,0 +1,87 @@
+/**
+ * The order of the sidebar's window list: the windows that wait for the user
+ * first, the longest wait on top, then the ones at work, then the ones whose
+ * status is unknown, then the ones with nothing to do.
+ */
+import { needsYou } from '../status-tone';
+import { waitBeganAtMs, type WindowEntry } from '../stores/window-registry';
+
+/** What the order reads from a window entry. */
+export type ListedWindow = Pick<
+  WindowEntry,
+  'windowId' | 'detected' | 'taskReport' | 'statusAtMs' | 'statusDetail'
+>;
+
+/** The parts of the list, in the order they are drawn. */
+export interface WindowSections<T> {
+  /** Needs the user ({@link needsYou}), the longest wait first. */
+  waiting: readonly T[];
+  working: readonly T[];
+  /** Apart from the quiet ones, as a wait may hide behind a status nobody can tell. */
+  unknown: readonly T[];
+  /** Has nothing to do now: idle, interrupted, exited, or waiting for the window it reports to. */
+  idle: readonly T[];
+}
+
+/**
+ * Sorts the windows into {@link WindowSections}. Below the waiting ones each
+ * part keeps the user's own order, so a row moves only when its status does.
+ *
+ * @param entries every open window.
+ * @param tabOrder the window ids in the user's order; absent ids come last.
+ */
+export function windowSections<T extends ListedWindow>(
+  entries: readonly T[],
+  tabOrder: readonly string[]
+): WindowSections<T> {
+  const place = new Map(tabOrder.map((windowId, index) => [windowId, index]));
+  const placeOf = (entry: T): number => place.get(entry.windowId) ?? tabOrder.length;
+  const ordered = [...entries].sort((a, b) => placeOf(a) - placeOf(b));
+  // A wait whose start is not told may have just begun, so it goes below the others.
+  const beganAt = (entry: T): number => waitBeganAtMs(entry) ?? Number.MAX_SAFE_INTEGER;
+
+  const others = ordered.filter((entry) => !needsYou(entry));
+  const isWorking = ({ detected }: T): boolean => detected.status === 'running';
+  const isUnknown = ({ detected }: T): boolean => detected.status === 'unknown';
+  return {
+    waiting: ordered.filter(needsYou).sort((a, b) => beganAt(a) - beganAt(b)),
+    working: others.filter(isWorking),
+    unknown: others.filter(isUnknown),
+    idle: others.filter((entry) => !isWorking(entry) && !isUnknown(entry)),
+  };
+}
+
+/** Which windows the list leaves out. */
+export interface ListFilter {
+  /** Whether the Needs you filter is on: only what waits, or may wait, for the user stays. */
+  onlyNeedsYou: boolean;
+  /** The windows of the rooms the user hid. */
+  hidden: ReadonlySet<string>;
+}
+
+/**
+ * The parts of the list the sidebar draws. A window that waits for the user,
+ * and one that may, is never left out: hiding a room does not mute it.
+ */
+export function shownSections<T extends ListedWindow>(
+  sections: WindowSections<T>,
+  { onlyNeedsYou, hidden }: ListFilter
+): WindowSections<T> {
+  const shown = (part: readonly T[]): T[] =>
+    onlyNeedsYou ? [] : part.filter(({ windowId }) => !hidden.has(windowId));
+  return { ...sections, working: shown(sections.working), idle: shown(sections.idle) };
+}
+
+/** The windows of `sections`, top to bottom. */
+export function listedWindows<T>(sections: WindowSections<T>): T[] {
+  return [...sections.waiting, ...sections.working, ...sections.unknown, ...sections.idle];
+}
+
+/** From this many waiting windows on, only the longest waits are cards. */
+const MANY_WAITING = 6;
+const CARDS_OF_MANY = 3;
+
+/** How many of `waiting` windows, from the top, are cards; each of the others is one line. */
+export function cardCount(waiting: number): number {
+  return waiting < MANY_WAITING ? waiting : CARDS_OF_MANY;
+}

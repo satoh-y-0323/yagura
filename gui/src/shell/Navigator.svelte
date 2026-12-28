@@ -1,53 +1,52 @@
 <script lang="ts">
   /**
-   * The sidebar: the window list with its header, its room headings and the
-   * Needs you filter. It draws what the shell derived and calls back; the
-   * filter's rows, the rooms and the work mode are decided elsewhere.
+   * The sidebar: the window list, the windows that wait for the user on top, with
+   * its rooms below. In a narrow application it is a strip that keeps how many wait
+   * and the way to the next one, and opens the list over the work area. It draws
+   * what the shell derived and calls back.
    */
-  import { tick } from 'svelte';
+  import { beforeUpdate, tick } from 'svelte';
 
   import Icon from '../components/Icon.svelte';
   import IconButton from '../components/IconButton.svelte';
   import NavigatorRow from '../components/NavigatorRow.svelte';
   import PopupMenu from '../components/PopupMenu.svelte';
-  import StatusBadge from '../components/StatusBadge.svelte';
   import WindowMenu from '../components/WindowMenu.svelte';
   import { tooltip } from '../components/tooltip';
   import type { Rect } from '../components/menu-position';
+  import type { UiText } from '../display/ui-text';
   import type { ActionVerdict } from '../keymap/action-availability';
-  import { ariaKeyShortcutsOf, chordText } from '../keymap/key-chord';
+  import { ariaKeyShortcutsOf, chordText, isImeKey } from '../keymap/key-chord';
   import type { KeyboardPlatform } from '../keymap/keyboard-platform';
   import type { WorkMode } from '../session/current-window';
   import type { WindowTicketChip } from '../plans/owner-ticket-chip';
   import type { RoomActions } from '../session/room-actions';
-  import {
-    needsYouSections,
-    visibleWindowOrder,
-    type NeedsYouView,
-  } from '../sidebar/needs-you-view';
   import type { WindowActions } from '../session/window-actions';
-  import { groupByRoom, type RoomGroup } from '../sidebar/room-groups';
+  import { waitAt } from '../sidebar/lamp';
+  import type { RoomGroup } from '../sidebar/room-groups';
   import {
-    moveWithinRoom,
+    orderIndexAtSlot,
     resolveDropIndex,
     rowKeyTarget,
     rowTabStop,
     type RowBounds,
     type RowKey,
   } from '../sidebar/row-order';
-  import { attentionCount, summarizeWindowStatuses } from '../status-tone';
-  import type { WindowEntry } from '../stores/window-registry';
+  import { cardCount, listedWindows, type WindowSections } from '../sidebar/window-sections';
+  import { SIDEBAR_STRIP_WIDTH } from '../layout/sidebar-width';
+  import { waitBeganAtMs, type WindowEntry } from '../stores/window-registry';
   import type { ThemeStore } from '../theme/theme-store';
   import { windowThemeOptions } from '../theme/window-theme-options';
   import {
     describeActionBlock,
-    describeAttentionBadge,
     describeRoomTitle,
-    describeStatus,
+    describeWaited,
     hints,
     sidebar,
   } from '../ui-messages';
-  import { keepFocus } from '../components/focus-keeper';
+  import { compareAfterFlush, keepFocus } from '../components/focus-keeper';
+  import { dismissOnOutside, isOutside } from '../components/dismiss-on-outside';
+  import { rowTops, slideRows, type RowTops } from '../components/row-motion';
 
   keepFocus();
 
@@ -57,16 +56,27 @@
   export let entries: readonly WindowEntry[];
   /** Whether a window list was read since the app started; until then none is counted. */
   export let isWindowListRead: boolean;
-  /** The rooms as the sidebar renders them, top to bottom. */
+  /** The parts of the list to draw. */
+  export let sections: WindowSections<WindowEntry>;
+  /** The time now, which how long a window has waited is read from. */
+  export let nowMs: number;
+  /** Every room that holds a window. */
   export let groups: readonly RoomGroup<WindowEntry>[];
-  /** The window order the rooms are sorted by; a reorder hands back a position in it. */
+  /** The user's order of the windows; a reorder hands back a position in it. */
   export let order: readonly string[];
   export let currentWindowId: string | null;
   export let workMode: WorkMode;
   /** The windows a permission request waits on. */
   export let awaitingPermission: ReadonlySet<string>;
-  /** What the Needs you filter lists; `null` while the filter is off. */
-  export let needsYouView: NeedsYouView | null;
+  /** Whether the Needs you filter is on. */
+  export let onlyNeedsYou: boolean;
+  /** Whether the application is too narrow for the list, so that a strip stands in for it. */
+  export let isStrip: boolean;
+  /** Whether the list is open over the work area beside the strip. */
+  export let isListOpen: boolean;
+  export let onOpenList: () => void;
+  /** Closes the list over the work area; focus goes back to the strip when it was in the list. */
+  export let onCloseList: (reason: 'escape' | 'away') => void;
   export let roomActions: RoomActions;
   /** The operations of the row menu. */
   export let windowActions: WindowActions;
@@ -90,7 +100,11 @@
   export let onNewWindow: () => void;
   /** The chord that opens the window picker, `null` while the user has it switched off. */
   export let goToWindowChord: string | null;
+  /** The chord that goes to the next waiting window, `null` while the user has it switched off. */
+  export let nextWaitingChord: string | null;
   export let platform: KeyboardPlatform;
+  /** Goes to the next window that waits for the user, as its key does. */
+  export let onNextWaiting: () => void;
   /** Opens the window picker, as its key does. */
   export let onGoToWindow: () => void;
   export let onOpenChat: (roomId: string) => void;
@@ -110,13 +124,11 @@
     pointerId: number;
     windowId: string;
     originY: number;
-    /** The held row's room, top to bottom, held row included. */
-    roomIds: string[];
     slot: number | null;
   }
 
   const ROW_KEYS: readonly string[] = ['ArrowUp', 'ArrowDown', 'Home', 'End'] satisfies RowKey[];
-  const NO_COLLAPSED_ROOMS: ReadonlySet<string> = new Set();
+  const ROW = 'button[data-window-id]';
 
   let listElement: HTMLElement | undefined;
   let rowMenu: RowMenu | null = null;
@@ -136,14 +148,32 @@
   let menuAnchor: Rect | null = null;
   let menuTrigger: HTMLElement | undefined;
 
-  $: needingCount = attentionCount(entries);
+  $: waitingCount = sections.waiting.length;
+  $: cards = cardCount(waitingCount);
+  // The first has waited longest, so its lamp is the brightest.
+  $: longestWait = waitingCount === 0 ? null : waitOf(sections.waiting[0], nowMs);
   $: isFilterIconOnly = width < FILTER_WORDS_MIN_WIDTH;
   $: isCanvas = workMode === 'canvas';
   $: goToWindowKey = goToWindowChord === null ? null : chordText(goToWindowChord, platform);
-  $: sections = needsYouView === null ? [] : needsYouSections(needsYouView.rows);
-  // The room menu belongs to a heading the full list draws; it goes when that heading does.
-  $: menuGroup =
-    needsYouView === null ? groups.find((group) => group.roomId === menuRoomId) : undefined;
+  $: goToWindowHint =
+    goToWindowKey === null ? undefined : sidebar.withKey(sidebar.goToWindow, goToWindowKey);
+  $: nextWaitingHint =
+    nextWaitingChord === null
+      ? undefined
+      : sidebar.withKey(sidebar.nextWaiting, chordText(nextWaitingChord, platform));
+  let quietSections: readonly Readonly<{
+    title: UiText;
+    entries: readonly WindowEntry[];
+    isQuiet: boolean;
+  }>[];
+  $: quietSections = [
+    { title: sidebar.working, entries: sections.working, isQuiet: false },
+    { title: sidebar.statusUnknown, entries: sections.unknown, isQuiet: false },
+    { title: sidebar.idle, entries: sections.idle, isQuiet: true },
+  ].filter((section) => section.entries.length > 0);
+  $: isNothingListed = waitingCount === 0 && quietSections.length === 0;
+  // The room menu goes when its room, or the list that draws it, does.
+  $: menuGroup = onlyNeedsYou ? undefined : groups.find((group) => group.roomId === menuRoomId);
   $: if (menuRoomId !== null && menuGroup === undefined) {
     closeRoomMenu();
   }
@@ -166,17 +196,7 @@
   const ROOM_TILE_BLOCK_ID = 'navigator-room-tile-block';
   const MINIMIZE_ALL_BLOCK_ID = 'navigator-minimize-all-block';
   const SHOW_ALL_BLOCK_ID = 'navigator-show-all-block';
-  // The filter keeps its rows where it put them, so it offers no reordering.
-  $: isReorderable = needsYouView === null;
-  // The rows the list draws: a collapsed room's rows only when the filter lists them.
-  $: walkOrder = (
-    needsYouView === null
-      ? visibleWindowOrder(
-          groups.filter((group) => !group.collapsed),
-          null
-        )
-      : visibleWindowOrder(groups, needsYouView)
-  ).map((entry) => entry.windowId);
+  $: walkOrder = listedWindows(sections).map((entry) => entry.windowId);
   // Selecting a window hands the Tab stop back to the current window.
   $: forgetMovedRow(currentWindowId);
   $: tabStopId = rowTabStop(walkOrder, movedRowId ?? currentWindowId);
@@ -188,9 +208,8 @@
   $: menuThemeValue =
     menuEntry === undefined ? '' : ($themeStore.windowOverrides[menuEntry.windowId] ?? '');
   $: menuThemeOptions = windowThemeOptions($themeStore.userPalettes);
-  $: menuMoves =
-    menuEntry !== undefined && isReorderable ? rowMoves(menuEntry.windowId, order, entries) : null;
-  $: dropMark = drag === null ? null : dropMarkOf(drag);
+  $: menuMoves = menuEntry === undefined ? null : rowMoves(menuEntry.windowId, order, sections);
+  $: dropMark = drag === null ? null : dropMarkOf(drag, sections);
   // What every row's props are drawn from; one object so the rows re-render when any part changes.
   $: rowContext = {
     currentWindowId,
@@ -202,7 +221,7 @@
     draggingWindowId: drag?.windowId,
   };
 
-  /** The props every row takes, so the three lists draw their rows alike. */
+  /** The props every row takes, so the parts of the list draw their rows alike. */
   function rowProps(entry: WindowEntry, context: typeof rowContext) {
     const id = entry.windowId;
     return {
@@ -219,6 +238,10 @@
     };
   }
 
+  function waitOf(entry: WindowEntry | undefined, now: number) {
+    return waitAt(entry === undefined ? null : waitBeganAtMs(entry), now);
+  }
+
   function rectOf(target: HTMLElement): Rect {
     const rect = target.getBoundingClientRect();
     return { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
@@ -227,14 +250,6 @@
   /** By position: a folder's id is its path, which may hold spaces an IDREF list cannot. */
   function roomElementId(part: string, index: number): string {
     return `navigator-room-${part}-${index}`;
-  }
-
-  function entryOf(windowId: string): WindowEntry | undefined {
-    return entries.find((entry) => entry.windowId === windowId);
-  }
-
-  function groupOf(roomId: string): RoomGroup<WindowEntry> | undefined {
-    return groups.find((group) => group.roomId === roomId);
   }
 
   function closeViewMenu(): void {
@@ -264,16 +279,13 @@
   function rowButton(windowId: string): HTMLButtonElement | null {
     return (
       listElement?.querySelector<HTMLButtonElement>(
-        `button[data-window-id="${CSS.escape(windowId)}"]`
+        `${ROW}[data-window-id="${CSS.escape(windowId)}"]`
       ) ?? null
     );
   }
 
   function rowButtonOf(target: EventTarget | null): HTMLButtonElement | null {
-    const row =
-      target instanceof Element
-        ? target.closest<HTMLButtonElement>('button[data-window-id]')
-        : null;
+    const row = target instanceof Element ? target.closest<HTMLButtonElement>(ROW) : null;
     return row !== null && listElement?.contains(row) === true ? row : null;
   }
 
@@ -281,51 +293,44 @@
     return ROW_KEYS.includes(key);
   }
 
-  /** `from` after `steps` moves of `windowId` inside its room (negative is up). */
-  function orderAfterMoves(
-    from: readonly string[],
-    members: readonly WindowEntry[],
-    windowId: string,
-    steps: number
-  ): string[] {
-    const direction = steps < 0 ? 'up' : 'down';
-    let next = [...from];
-    for (let step = 0; step < Math.abs(steps); step += 1) {
-      next = moveWithinRoom(
-        next,
-        groupByRoom(members, NO_COLLAPSED_ROOMS, next),
-        windowId,
-        direction
-      );
-    }
-    return next;
+  /**
+   * The rows `windowId` can be moved among: its own part of the list. `null` for a
+   * window that waits, whose place is how long it has waited.
+   */
+  function movableRows(windowId: string, parts: WindowSections<WindowEntry>): string[] | null {
+    const part = [parts.working, parts.unknown, parts.idle].find((entries) =>
+      entries.some((entry) => entry.windowId === windowId)
+    );
+    return part?.map((entry) => entry.windowId) ?? null;
   }
 
-  /**
-   * The moves change only the window's own room, so taking the window alone to
-   * its new position reproduces the room's new order.
-   */
-  function moveRow(windowId: string, steps: number): void {
-    const targetIndex = orderAfterMoves(order, entries, windowId, steps).indexOf(windowId);
-    if (targetIndex !== order.indexOf(windowId)) {
+  function moveRow(windowId: string, rows: readonly string[], slot: number): void {
+    const targetIndex = orderIndexAtSlot(order, rows, windowId, slot);
+    if (targetIndex !== null) {
       onMoveWindow(windowId, targetIndex);
     }
   }
 
-  /** Whether each Move item would change the order. */
+  /** Whether each Move item would change the order; `null` for a window that cannot be moved. */
   function rowMoves(
     windowId: string,
     from: readonly string[],
-    members: readonly WindowEntry[]
-  ): { up: boolean; down: boolean } {
-    const current = from.indexOf(windowId);
-    const lands = (steps: number): number =>
-      orderAfterMoves(from, members, windowId, steps).indexOf(windowId);
-    return { up: lands(-1) !== current, down: lands(1) !== current };
+    parts: WindowSections<WindowEntry>
+  ): { up: boolean; down: boolean } | null {
+    const rows = movableRows(windowId, parts);
+    if (rows === null) {
+      return null;
+    }
+    const at = rows.indexOf(windowId);
+    const moves = (slot: number): boolean => orderIndexAtSlot(from, rows, windowId, slot) !== null;
+    return { up: moves(at - 1), down: moves(at + 1) };
   }
 
   function moveFromRowMenu(direction: 'up' | 'down'): void {
-    chooseFromRowMenu((entry) => moveRow(entry.windowId, direction === 'up' ? -1 : 1));
+    chooseFromRowMenu(({ windowId }) => {
+      const rows = movableRows(windowId, sections) ?? [];
+      moveRow(windowId, rows, rows.indexOf(windowId) + (direction === 'up' ? -1 : 1));
+    });
   }
 
   function openRowMenu(windowId: string, anchor: HTMLButtonElement, at: Rect | null): void {
@@ -410,22 +415,10 @@
     openRowMenu(windowId, row, { left: event.clientX, top: event.clientY, width: 0, height: 0 });
   }
 
-  /** The held row's room as drawn: the rows of the list its row sits in. */
-  function roomRowsOf(row: HTMLButtonElement): HTMLButtonElement[] {
-    const list = row.closest('ul');
-    return list === null
-      ? [row]
-      : Array.from(list.querySelectorAll<HTMLButtonElement>('button[data-window-id]'));
-  }
-
-  function boundsOf(rows: readonly HTMLButtonElement[]): RowBounds[] {
-    return rows.flatMap((row) => {
-      const windowId = row.dataset.windowId;
-      if (windowId === undefined) {
-        return [];
-      }
-      const rect = row.getBoundingClientRect();
-      return [{ windowId, top: rect.top, height: rect.height }];
+  function boundsOf(rows: readonly string[]): RowBounds[] {
+    return rows.flatMap((windowId) => {
+      const rect = rowButton(windowId)?.getBoundingClientRect();
+      return rect === undefined ? [] : [{ windowId, top: rect.top, height: rect.height }];
     });
   }
 
@@ -433,24 +426,23 @@
     draggedRowId = null;
     const row = rowButtonOf(event.target);
     const windowId = row?.dataset.windowId;
-    if (row === null || windowId === undefined || event.button !== 0 || !isReorderable) {
+    if (row === null || windowId === undefined || event.button !== 0) {
+      return;
+    }
+    if (movableRows(windowId, sections) === null) {
       return;
     }
     row.setPointerCapture(event.pointerId);
-    const roomIds = roomRowsOf(row).flatMap((candidate) => candidate.dataset.windowId ?? []);
-    drag = { pointerId: event.pointerId, windowId, originY: event.clientY, roomIds, slot: null };
+    drag = { pointerId: event.pointerId, windowId, originY: event.clientY, slot: null };
   }
 
   function dropSlotOf(started: RowDrag, pointerY: number): number | null {
-    const row = rowButton(started.windowId);
-    return row === null
-      ? null
-      : resolveDropIndex({
-          rows: boundsOf(roomRowsOf(row)),
-          windowId: started.windowId,
-          originY: started.originY,
-          pointerY,
-        });
+    return resolveDropIndex({
+      rows: boundsOf(movableRows(started.windowId, sections) ?? []),
+      windowId: started.windowId,
+      originY: started.originY,
+      pointerY,
+    });
   }
 
   function handleRowPointerMove(event: PointerEvent): void {
@@ -468,7 +460,7 @@
     const slot = dropSlotOf(started, event.clientY);
     if (slot !== null) {
       draggedRowId = started.windowId;
-      moveRow(started.windowId, slot - started.roomIds.indexOf(started.windowId));
+      moveRow(started.windowId, movableRows(started.windowId, sections) ?? [], slot);
     }
   }
 
@@ -476,18 +468,67 @@
     drag = null;
   }
 
-  /** Where the held row would land: before the row now in its slot, or after the room's last row. */
-  function dropMarkOf(started: RowDrag): { windowId: string; edge: 'before' | 'after' } | null {
+  /** Where the held row would land: before the row now in its slot, or after the last row. */
+  function dropMarkOf(
+    started: RowDrag,
+    parts: WindowSections<WindowEntry>
+  ): { windowId: string; edge: 'before' | 'after' } | null {
     if (started.slot === null) {
       return null;
     }
-    const others = started.roomIds.filter((windowId) => windowId !== started.windowId);
+    const others = (movableRows(started.windowId, parts) ?? []).filter(
+      (windowId) => windowId !== started.windowId
+    );
     const before = others[started.slot];
     if (before !== undefined) {
       return { windowId: before, edge: 'before' };
     }
     const last = others[others.length - 1];
     return last === undefined ? null : { windowId: last, edge: 'after' };
+  }
+
+  const ITEM = 'li';
+  const keyOfItem = (item: HTMLElement): string | null =>
+    item.querySelector<HTMLElement>(ROW)?.dataset.windowId ?? null;
+
+  // A window that changes its part of the list is drawn anew there: its row slides from where it
+  // was, and takes back the focus the old row had.
+  beforeUpdate(
+    compareAfterFlush(
+      (): { tops: RowTops; focused: string | undefined } => ({
+        tops: rowTops(listElement, ITEM, keyOfItem),
+        focused: rowButtonOf(document.activeElement)?.dataset.windowId,
+      }),
+      ({ tops, focused }) => {
+        slideRows(listElement, ITEM, keyOfItem, tops);
+        if (focused !== undefined && document.activeElement === document.body) {
+          (rowButton(focused) ?? (tabStopId === null ? null : rowButton(tabStopId)))?.focus();
+        }
+      }
+    )
+  );
+
+  /** The list over the work area closes on Escape and when the focus leaves it for the page. */
+  function closesWithKeyboard(node: HTMLElement): { destroy: () => void } {
+    const handleKeyDown = (event: KeyboardEvent): void => {
+      if (isListOpen && event.key === 'Escape' && !isImeKey(event) && !event.defaultPrevented) {
+        event.preventDefault();
+        onCloseList('escape');
+      }
+    };
+    const handleFocusIn = (event: FocusEvent): void => {
+      if (isListOpen && isOutside(node, event.target)) {
+        onCloseList('away');
+      }
+    };
+    node.addEventListener('keydown', handleKeyDown);
+    document.addEventListener('focusin', handleFocusIn);
+    return {
+      destroy: () => {
+        node.removeEventListener('keydown', handleKeyDown);
+        document.removeEventListener('focusin', handleFocusIn);
+      },
+    };
   }
 
   // Listened to on the list rather than on each row, so the rows stay display only.
@@ -519,177 +560,233 @@
   }
 </script>
 
-<aside class="navigator" bind:this={element} style="flex-basis: {width}px;">
-  <div class="navigator__header">
-    <h2 class="navigator__title">
-      {sidebar.title}
-      {#if isWindowListRead}<span class="navigator__count">{entries.length}</span>{/if}
-    </h2>
-    <button
-      type="button"
-      class="btn btn-ghost navigator__tool navigator__filter"
-      aria-pressed={needsYouView !== null}
-      use:tooltip={isFilterIconOnly
-        ? { text: sidebar.needsYou, announcedElsewhere: true }
-        : undefined}
-      on:click={onToggleNeedsYou}
-    >
-      <Icon name="funnel" size="xs" />
-      <span class:navigator__filter-label--hidden={isFilterIconOnly}>{sidebar.needsYou}</span>
-      {#if needingCount > 0}
-        <span class="navigator__filter-count">{needingCount}</span>
+<aside
+  class="navigator"
+  class:navigator--strip={isStrip}
+  bind:this={element}
+  style:flex-basis="{isStrip ? SIDEBAR_STRIP_WIDTH : width}px"
+>
+  {#if isStrip && !isListOpen}
+    <div class="navigator__strip">
+      <IconButton
+        class="btn btn-ghost navigator__tool"
+        label={sidebar.showList}
+        aria-expanded={false}
+        on:click={onOpenList}
+      >
+        <Icon name="panel-left-open" size="md" />
+      </IconButton>
+      <!-- Lit as the longest wait is, and not at all while nobody waits. -->
+      <p class="navigator__strip-count" data-lamp={longestWait?.lamp}>
+        <span class="navigator__strip-number" aria-hidden="true">{waitingCount}</span>
+        <span class="navigator__unseen"
+          >{waitingCount === 0 ? sidebar.nobodyWaiting : sidebar.waitingForYou(waitingCount)}</span
+        >
+        {#if longestWait !== null && longestWait.minutes !== null}
+          <span class="navigator__strip-waited">{describeWaited(longestWait.minutes)}</span>
+        {/if}
+      </p>
+      <IconButton
+        class="btn btn-secondary navigator__strip-next"
+        label={sidebar.nextWaiting}
+        hint={nextWaitingHint}
+        disabledReason={waitingCount === 0 ? sidebar.nobodyWaiting : undefined}
+        on:click={onNextWaiting}
+      >
+        {sidebar.next}
+      </IconButton>
+      <div class="navigator__strip-spacer"></div>
+      {#if entries.length > 0}
+        <IconButton
+          class="btn btn-ghost navigator__tool"
+          label={sidebar.goToWindow}
+          hint={goToWindowHint}
+          on:click={onGoToWindow}
+        >
+          <Icon name="search" size="md" />
+        </IconButton>
       {/if}
-    </button>
-    <IconButton
-      class="btn btn-ghost navigator__tool"
-      label={sidebar.viewMenu(isCanvas ? sidebar.canvasMode : sidebar.focusMode)}
-      aria-haspopup="menu"
-      aria-expanded={isViewMenuOpen}
-      bind:element={viewButton}
-      on:click={() => {
-        isViewMenuOpen = !isViewMenuOpen;
+      <IconButton
+        class="btn btn-ghost navigator__tool"
+        label={sidebar.newWindow}
+        on:click={onNewWindow}
+      >
+        <Icon name="plus" size="md" />
+      </IconButton>
+    </div>
+  {:else}
+    <div
+      class="navigator__body"
+      class:navigator__body--over={isStrip}
+      style:width={isStrip ? `${width}px` : undefined}
+      use:closesWithKeyboard
+      use:dismissOnOutside={{
+        keepOpenWithin: undefined,
+        onDismiss: () => {
+          if (isListOpen) {
+            onCloseList('away');
+          }
+        },
       }}
     >
-      <Icon name={isCanvas ? 'layout-grid' : 'square'} size="sm" />
-    </IconButton>
-    <IconButton
-      class="btn btn-ghost navigator__tool"
-      label={sidebar.newWindow}
-      on:click={onNewWindow}
-    >
-      <Icon name="plus" size="sm" />
-    </IconButton>
-  </div>
-
-  <!-- With no window the picker would open empty, so the way in is left out. -->
-  {#if entries.length > 0}
-    <button
-      type="button"
-      class="navigator__go-to"
-      aria-keyshortcuts={goToWindowChord === null ? undefined : ariaKeyShortcutsOf(goToWindowChord)}
-      on:click={onGoToWindow}
-    >
-      <Icon name="search" size="sm" />
-      <span class="navigator__go-to-label">{sidebar.goToWindow}</span>
-      {#if goToWindowKey !== null}<kbd class="key-hint" aria-hidden="true">{goToWindowKey}</kbd
-        >{/if}
-    </button>
-  {/if}
-
-  <div class="navigator__list" bind:this={listElement} use:rowGestures>
-    {#if entries.length === 0}
-      {#if isWindowListRead}<p class="navigator__empty">{sidebar.empty}</p>{/if}
-    {:else if needsYouView !== null}
-      {#if needsYouView.showsNothingNeedsYou}
-        <div class="navigator__nothing">
-          <Icon name="check" size="md" />
-          <p>{sidebar.nothingNeedsYou}</p>
-          <button type="button" class="btn btn-ghost" on:click={onToggleNeedsYou}
-            >{sidebar.showAllWindows}</button
-          >
-        </div>
-      {/if}
-      <!-- A section starts at its first row, and rows never move, so that row names the section. -->
-      {#each sections as section (section.rows[0]?.windowId)}
-        {@const group = groupOf(section.roomId)}
-        {@const count = group?.entries.length ?? section.rows.length}
-        <!-- A static heading: the filter shows a collapsed room's rows too, so it does not toggle. -->
-        <h3
-          class="navigator__room-heading navigator__room-label"
-          aria-label={describeRoomTitle(section.name, count)}
+      <div class="navigator__header">
+        <h2 class="navigator__title">
+          {sidebar.title}
+          {#if isWindowListRead}<span class="navigator__count">{entries.length}</span>{/if}
+        </h2>
+        <button
+          type="button"
+          class="btn btn-ghost navigator__tool navigator__filter"
+          aria-pressed={onlyNeedsYou}
+          use:tooltip={isFilterIconOnly
+            ? { text: sidebar.needsYou, announcedElsewhere: true }
+            : undefined}
+          on:click={onToggleNeedsYou}
         >
-          <Icon name={group?.kind === 'folder' ? 'folder' : 'messages-square'} size="sm" />
-          <span class="navigator__room-name">{section.name}</span>
-          <span class="navigator__room-count">{count}</span>
-        </h3>
-        <ul class="navigator__rows">
-          {#each section.rows as row (row.windowId)}
-            {@const entry = entryOf(row.windowId)}
-            {#if entry !== undefined}
-              <NavigatorRow {...rowProps(entry, rowContext)} isSettled={row.settled} />
-            {/if}
-          {/each}
-        </ul>
-      {/each}
-      {#if needsYouView.unknown.length > 0}
-        <h3 class="navigator__section">{sidebar.statusUnknown}</h3>
-        <ul class="navigator__rows">
-          {#each needsYouView.unknown as row (row.windowId)}
-            {@const entry = entryOf(row.windowId)}
-            {#if entry !== undefined}
-              <NavigatorRow {...rowProps(entry, rowContext)} />
-            {/if}
-          {/each}
-        </ul>
-      {/if}
-    {:else}
-      {#each groups as group, index (group.roomId)}
-        {@const summary = summarizeWindowStatuses(group.entries)}
-        {@const headingId = roomElementId('name', index)}
-        {@const summaryId = roomElementId('summary', index)}
-        {@const hasSummary = group.collapsed && (summary.count > 0 || summary.unknownOnly)}
-        <div class="navigator__room">
-          <div class="navigator__room-heading">
-            <button
-              type="button"
-              class="navigator__room-toggle"
-              aria-expanded={!group.collapsed}
-              aria-labelledby={headingId}
-              aria-describedby={hasSummary ? summaryId : undefined}
-              on:click={() => roomActions.toggleCollapsed(group.roomId)}
+          <Icon name="funnel" size="xs" />
+          <span class:navigator__unseen={isFilterIconOnly}>{sidebar.needsYou}</span>
+        </button>
+        <IconButton
+          class="btn btn-ghost navigator__tool"
+          label={sidebar.viewMenu(isCanvas ? sidebar.canvasMode : sidebar.focusMode)}
+          aria-haspopup="menu"
+          aria-expanded={isViewMenuOpen}
+          bind:element={viewButton}
+          on:click={() => {
+            isViewMenuOpen = !isViewMenuOpen;
+          }}
+        >
+          <Icon name={isCanvas ? 'layout-grid' : 'square'} size="sm" />
+        </IconButton>
+        {#if isStrip}
+          <IconButton
+            class="btn btn-ghost navigator__tool"
+            label={sidebar.hideList}
+            aria-expanded={true}
+            on:click={() => onCloseList('escape')}
+          >
+            <Icon name="panel-left-close" size="sm" />
+          </IconButton>
+        {/if}
+      </div>
+
+      <div class="navigator__list" bind:this={listElement} use:rowGestures>
+        {#if entries.length === 0}
+          {#if isWindowListRead}<p class="navigator__empty">{sidebar.empty}</p>{/if}
+        {:else if onlyNeedsYou && isNothingListed}
+          <div class="navigator__nothing">
+            <Icon name="check" size="md" />
+            <p>{sidebar.nothingNeedsYou}</p>
+            <button type="button" class="btn btn-ghost" on:click={onToggleNeedsYou}
+              >{sidebar.showAllWindows}</button
             >
-              <span id={headingId} hidden
-                >{describeRoomTitle(group.name, group.entries.length)}</span
-              >
-              {#if hasSummary}
-                <span id={summaryId} hidden
-                  >{summary.count > 0
-                    ? describeAttentionBadge(summary.count)
-                    : describeStatus('unknown')}</span
-                >
-              {/if}
-              <Icon name={group.collapsed ? 'chevron-right' : 'chevron-down'} size="xs" />
-              <Icon name={group.kind === 'room' ? 'messages-square' : 'folder'} size="sm" />
-              <span class="navigator__room-name">{group.name}</span>
-              <span class="navigator__room-count">{group.entries.length}</span>
-              {#if group.collapsed}
-                {#if summary.count > 0 && summary.mark !== null}
-                  <span class="navigator__room-summary">
-                    <StatusBadge
-                      status={summary.mark}
-                      variant="count"
-                      needsYou
-                      count={summary.count}
-                    />
-                  </span>
-                {:else if summary.unknownOnly}
-                  <span class="navigator__room-summary">
-                    <StatusBadge status="unknown" variant="icon" />
-                  </span>
-                {/if}
-              {/if}
-            </button>
+          </div>
+        {/if}
+        {#if waitingCount > 0}
+          <div class="navigator__waiting-head">
+            <h3 class="navigator__waiting">{sidebar.waitingForYou(waitingCount)}</h3>
             <IconButton
-              class="btn btn-ghost navigator__tool navigator__room-more"
-              label={group.kind === 'room' ? sidebar.roomActions : sidebar.folderActions}
-              aria-haspopup="menu"
-              aria-expanded={menuRoomId === group.roomId}
-              on:click={(event) => openRoomMenu(group.roomId, event)}
+              class="btn btn-ghost navigator__tool"
+              label={sidebar.nextWaiting}
+              hint={nextWaitingHint}
+              on:click={onNextWaiting}
             >
-              <Icon name="ellipsis" size="sm" />
+              {sidebar.next}
+              <Icon name="arrow-right" size="xs" />
             </IconButton>
           </div>
-          {#if !group.collapsed}
-            <ul class="navigator__rows">
-              {#each group.entries as entry (entry.windowId)}
-                <NavigatorRow {...rowProps(entry, rowContext)} />
-              {/each}
-            </ul>
-          {/if}
+          <ul class="navigator__rows navigator__rows--waiting">
+            {#each sections.waiting as entry, index (entry.windowId)}
+              <NavigatorRow
+                {...rowProps(entry, rowContext)}
+                wait={waitOf(entry, nowMs)}
+                isCard={index < cards}
+              />
+            {/each}
+          </ul>
+        {/if}
+        {#each quietSections as section (section.title)}
+          <h3 class="navigator__section">
+            {section.title}
+            <span class="navigator__count">{section.entries.length}</span>
+          </h3>
+          <ul class="navigator__rows">
+            {#each section.entries as entry (entry.windowId)}
+              <NavigatorRow {...rowProps(entry, rowContext)} isQuiet={section.isQuiet} />
+            {/each}
+          </ul>
+        {/each}
+      </div>
+
+      <!-- Below the list and not in it, so that a room stays in place while its rows come and go. -->
+      {#if groups.length > 0 && !onlyNeedsYou}
+        <div class="navigator__rooms">
+          <h3 class="navigator__section">{sidebar.rooms}</h3>
+          {#each groups as group, index (group.roomId)}
+            {@const headingId = roomElementId('name', index)}
+            {@const hintId = roomElementId('hint', index)}
+            {@const hint = group.collapsed ? sidebar.roomHiddenHint : sidebar.roomShownHint}
+            <div class="navigator__room">
+              <button
+                type="button"
+                class="navigator__room-toggle"
+                aria-expanded={!group.collapsed}
+                aria-labelledby={headingId}
+                aria-describedby={hintId}
+                use:tooltip={{ text: hint, announcedElsewhere: true }}
+                on:click={() => roomActions.toggleCollapsed(group.roomId)}
+              >
+                <span id={headingId} hidden
+                  >{describeRoomTitle(group.name, group.entries.length)}</span
+                >
+                <span id={hintId} hidden>{hint}</span>
+                <Icon name={group.kind === 'room' ? 'messages-square' : 'folder'} size="sm" />
+                <span class="navigator__room-name">{group.name}</span>
+                <span class="navigator__count">{group.entries.length}</span>
+                {#if group.collapsed}<Icon name="eye-off" size="xs" />{/if}
+              </button>
+              <IconButton
+                class="btn btn-ghost navigator__tool navigator__room-more"
+                label={group.kind === 'room' ? sidebar.roomActions : sidebar.folderActions}
+                aria-haspopup="menu"
+                aria-expanded={menuRoomId === group.roomId}
+                on:click={(event) => openRoomMenu(group.roomId, event)}
+              >
+                <Icon name="ellipsis" size="sm" />
+              </IconButton>
+            </div>
+          {/each}
         </div>
-      {/each}
-    {/if}
-  </div>
+      {/if}
+
+      <div class="navigator__foot">
+        <!-- With no window the picker would open empty, so the way in is left out. -->
+        {#if entries.length > 0}
+          <button
+            type="button"
+            class="navigator__go-to"
+            aria-keyshortcuts={goToWindowChord === null
+              ? undefined
+              : ariaKeyShortcutsOf(goToWindowChord)}
+            on:click={onGoToWindow}
+          >
+            <Icon name="search" size="sm" />
+            <span class="navigator__go-to-label">{sidebar.goToWindow}</span>
+            {#if goToWindowKey !== null}<kbd class="key-hint" aria-hidden="true"
+                >{goToWindowKey}</kbd
+              >{/if}
+          </button>
+        {/if}
+        <IconButton
+          class="btn btn-ghost navigator__tool navigator__new"
+          label={sidebar.newWindow}
+          on:click={onNewWindow}
+        >
+          <Icon name="plus" size="sm" />
+        </IconButton>
+      </div>
+    </div>
+  {/if}
 </aside>
 
 {#if menuEntry !== undefined}
@@ -830,7 +927,7 @@
       on:click={() => chooseFromRoomMenu(roomActions.toggleCollapsed)}
     >
       <span class="popup-menu__label"
-        >{menuGroup.collapsed ? sidebar.expand : sidebar.collapse}</span
+        >{menuGroup.collapsed ? sidebar.showRoom : sidebar.hideRoom}</span
       >
     </button>
   {/if}
@@ -838,13 +935,20 @@
 
 <style>
   .navigator {
+    position: relative;
     display: flex;
-    flex: 0 0 auto;
+    /* The user's width, less what a window beside it needs; a long name never widens it. */
+    flex: 0 1 auto;
     flex-direction: column;
-    /* The width is the user's alone: without this, a long name would widen the sidebar past it. */
     min-width: 0;
     min-height: 0;
     background-color: var(--bg-chrome);
+  }
+
+  /* Above the work area, whose windows are in a stack of their own. */
+  .navigator--strip {
+    flex-shrink: 0;
+    z-index: var(--z-drawer);
   }
 
   .navigator__header {
@@ -868,10 +972,12 @@
   }
 
   .navigator__count {
-    margin-left: var(--space-2);
+    flex: 0 0 auto;
+    margin-left: var(--space-1);
     color: var(--fg-muted);
     font-size: var(--text-xs);
     font-weight: var(--weight-regular);
+    font-variant-numeric: tabular-nums;
   }
 
   .navigator :global(.navigator__tool) {
@@ -897,13 +1003,8 @@
     color: var(--fg-default);
   }
 
-  .navigator__filter-count {
-    font-weight: var(--weight-semibold);
-    font-variant-numeric: tabular-nums;
-  }
-
-  /* The icon stands for the words, which stay the button's name. */
-  .navigator__filter-label--hidden {
+  /* Read by a screen reader only: what is drawn beside it says the same to the eye. */
+  .navigator__unseen {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -911,15 +1012,107 @@
     clip-path: inset(50%);
   }
 
-  /* Drawn as a search field, since it opens the search by name, yet it is a button. */
-  .navigator__go-to {
+  .navigator__body {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  /* Over the work area, so opening the list does not resize the windows. */
+  .navigator__body--over {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    z-index: var(--z-drawer);
+    background-color: var(--bg-chrome);
+    box-shadow: var(--shadow-overlay);
+  }
+
+  .navigator__strip {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--space-2);
+    min-height: 0;
+    padding: var(--space-2) 0;
+    overflow: hidden;
+  }
+
+  .navigator__strip-count {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    align-self: stretch;
+    margin: 0 var(--space-1);
+    padding: var(--space-1) 0;
+    border: var(--line-width) solid transparent;
+    border-radius: var(--radius-md);
+    color: var(--fg-muted);
+  }
+
+  .navigator__strip-count[data-lamp] {
+    border-color: var(--lamp-weak-line);
+    color: var(--fg-default);
+  }
+
+  .navigator__strip-count[data-lamp='weak'] {
+    background-color: var(--lamp-weak);
+    color: var(--on-lamp-weak);
+  }
+
+  .navigator__strip-count[data-lamp='strong'] {
+    border-color: var(--lamp);
+    background-color: var(--lamp);
+    color: var(--on-lamp);
+    box-shadow: var(--lamp-glow);
+  }
+
+  .navigator__strip-number {
+    font-size: var(--text-lg);
+    font-weight: var(--weight-semibold);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .navigator__strip-waited {
+    font-size: var(--text-xs);
+    font-variant-numeric: tabular-nums;
+    text-align: center;
+  }
+
+  .navigator :global(.navigator__strip-next) {
+    align-self: stretch;
+    margin: 0 var(--space-1);
+    padding: 0;
+  }
+
+  .navigator__strip-spacer {
+    flex: 1 1 auto;
+  }
+
+  .navigator__foot {
     display: flex;
     flex: 0 0 auto;
     align-items: center;
+    gap: var(--space-1);
+    padding: var(--space-2);
+  }
+
+  .navigator__foot :global(.navigator__new) {
+    margin-left: auto;
+  }
+
+  /* Drawn as a search field, since it opens the search by name, yet it is a button. */
+  .navigator__go-to {
+    display: flex;
+    flex: 1 1 auto;
+    align-items: center;
     gap: var(--space-2);
-    height: var(--row-height);
-    margin: 0 var(--space-2) var(--space-1);
-    padding: 0 var(--space-2) 0 var(--space-2);
+    min-width: 0;
+    height: var(--button-height);
+    padding: 0 var(--space-2);
     border: var(--line-width) solid var(--line);
     border-radius: var(--radius-sm);
     background-color: var(--bg-control);
@@ -959,11 +1152,42 @@
     padding: 0;
   }
 
-  .navigator__room-heading {
+  .navigator__rows--waiting {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    /* Room for the focus frame of the first and the last one, which is drawn outside them. */
+    padding: var(--space-1) 0 var(--space-2);
+  }
+
+  .navigator__waiting-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    padding: 0 0 0 var(--space-1);
+  }
+
+  .navigator__waiting {
+    min-width: 0;
+    margin: 0;
+    font-size: var(--text-md);
+    font-weight: var(--weight-semibold);
+  }
+
+  .navigator__rooms {
+    flex: 0 0 auto;
+    /* Four rooms; more of them scroll, so they never push the windows out of the list. */
+    max-height: calc(5 * var(--row-height));
+    overflow-y: auto;
+    padding: 0 var(--space-2);
+    border-top: var(--line-width) solid var(--line);
+  }
+
+  .navigator__room {
     display: flex;
     align-items: center;
     gap: var(--space-1);
-    margin-top: var(--space-1);
     border-radius: var(--radius-sm);
   }
 
@@ -995,16 +1219,6 @@
     outline-offset: calc(-1 * var(--ring-width));
   }
 
-  .navigator__room-label {
-    gap: var(--space-1);
-    height: var(--row-height);
-    margin-bottom: 0;
-    padding: 0 var(--space-2);
-    color: var(--fg-muted);
-    font-size: var(--text-xs);
-    font-weight: var(--weight-semibold);
-  }
-
   .navigator__room-name {
     min-width: 0;
     overflow: hidden;
@@ -1012,37 +1226,25 @@
     white-space: nowrap;
   }
 
-  .navigator__room-count {
-    flex: 0 0 auto;
-    color: var(--fg-muted);
-    font-size: var(--text-xs);
-    font-weight: var(--weight-medium);
-  }
-
-  .navigator__room-summary {
-    display: inline-flex;
-    margin-left: auto;
-  }
-
-  /* Revealed on hover and while focus is inside the heading; always there without hover. */
-  .navigator__room-heading :global(.navigator__room-more) {
+  /* Revealed on hover and while focus is inside the row; always there without hover. */
+  .navigator__room :global(.navigator__room-more) {
     opacity: 0;
   }
 
-  .navigator__room-heading:hover :global(.navigator__room-more),
-  .navigator__room-heading:focus-within :global(.navigator__room-more),
-  .navigator__room-heading :global(.navigator__room-more[aria-expanded='true']) {
+  .navigator__room:hover :global(.navigator__room-more),
+  .navigator__room:focus-within :global(.navigator__room-more),
+  .navigator__room :global(.navigator__room-more[aria-expanded='true']) {
     opacity: 1;
   }
 
   @media (hover: none) {
-    .navigator__room-heading :global(.navigator__room-more) {
+    .navigator__room :global(.navigator__room-more) {
       opacity: 1;
     }
   }
 
   .navigator__section {
-    margin: var(--space-3) 0 var(--space-1);
+    margin: var(--space-2) 0 0;
     padding: 0 var(--space-2);
     color: var(--fg-muted);
     font-size: var(--text-xs);

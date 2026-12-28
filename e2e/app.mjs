@@ -259,8 +259,9 @@ export function frame(name) {
 /**
  * Runs `body` with an App of its own, and ends everything it started however that goes. A test that
  * copies takes `{ ownClipboard: true }`, or it could write to the clipboard of the user; such an App
- * cannot quit. With `{ ownPrograms: true }` it runs a copy of the application that has no daemon until
- * `installDaemon`. `beforeStart` gets the App before the application starts.
+ * cannot quit. With `{ reducedMotion: true }` the system asks for less motion. With
+ * `{ ownPrograms: true }` it runs a copy of the application that has no daemon until `installDaemon`.
+ * `beforeStart` gets the App before the application starts.
  */
 export async function withApp(name, body, options) {
   assert.ok(

@@ -24,6 +24,8 @@ import {
   describeExitedWindowParts,
   describeWindowHeader,
   describeWindowLocation,
+  describeWait,
+  describeWaited,
   describeWindowRow,
   describePaneNotice,
   describeDetectionWarning,
@@ -554,6 +556,29 @@ describe('describePickerWindowRow and describePickerActionRow', () => {
     expect(describePickerActionRow(dummyMessages, name, key)).toBe(
       dummyMessages.picker.actionRowKey(name, key)
     );
+  });
+});
+
+describe('describeWait and describeWaited', () => {
+  const asked = sanitizeForDisplay('Bash: npm test');
+
+  it('says how long and what for, leaving out what nothing told', () => {
+    const { formats } = dummyMessages;
+    const waited = formats.waiting(formats.waitedFor(4));
+    expect(describeWait(dummyMessages, 4, asked)).toBe(formats.sentences([waited, asked]));
+    expect(describeWait(dummyMessages, 4, null)).toBe(formats.sentences([waited]));
+    expect(describeWait(dummyMessages, null, asked)).toBe(formats.sentences([asked]));
+    expect(describeWait(dummyMessages, null, null)).toBeNull();
+  });
+
+  it.each([
+    [0, 'Just now'],
+    [1, '1 min'],
+    [59, '59 min'],
+    [60, '1 h 0 min'],
+    [1565, '26 h 5 min'],
+  ])('writes %i minutes in English as %j', (minutes, expected) => {
+    expect(describeWaited(english, minutes)).toBe(expected);
   });
 });
 

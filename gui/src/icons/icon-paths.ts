@@ -266,6 +266,36 @@ export const ICON_SHAPES = {
     { tag: 'rect', attrs: { x: '8', y: '8', width: '14', height: '14', rx: '2', ry: '2' } },
     { tag: 'path', attrs: { d: 'M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2' } },
   ],
+  'arrow-right': [
+    { tag: 'path', attrs: { d: 'M5 12h14' } },
+    { tag: 'path', attrs: { d: 'm12 5 7 7-7 7' } },
+  ],
+  'eye-off': [
+    {
+      tag: 'path',
+      attrs: {
+        d: 'M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49',
+      },
+    },
+    { tag: 'path', attrs: { d: 'M14.084 14.158a3 3 0 0 1-4.242-4.242' } },
+    {
+      tag: 'path',
+      attrs: {
+        d: 'M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143',
+      },
+    },
+    { tag: 'path', attrs: { d: 'm2 2 20 20' } },
+  ],
+  'panel-left-open': [
+    { tag: 'rect', attrs: { x: '3', y: '3', width: '18', height: '18', rx: '2' } },
+    { tag: 'path', attrs: { d: 'M9 3v18' } },
+    { tag: 'path', attrs: { d: 'm14 9 3 3-3 3' } },
+  ],
+  'panel-left-close': [
+    { tag: 'rect', attrs: { x: '3', y: '3', width: '18', height: '18', rx: '2' } },
+    { tag: 'path', attrs: { d: 'M9 3v18' } },
+    { tag: 'path', attrs: { d: 'm16 15-3-3 3-3' } },
+  ],
 } as const satisfies Record<string, readonly IconShape[]>;
 
 /** The icons the app can draw; the union keeps a misspelt name from compiling. */

@@ -24,6 +24,9 @@ export const DAEMON = "yagura-daemon.exe";
 /** The keys held for copy (`c`) and paste (`v`) in a window. */
 export const CLIPBOARD_KEYS = [KEYS.control, KEYS.shift];
 
+/** The keys held for Tab to stop at every control. */
+export const TAB_KEYS = [];
+
 const SYSTEM = join(process.env.SystemRoot ?? "C:\\Windows", "System32");
 const PIPES = "\\\\.\\pipe\\";
 
@@ -133,9 +136,14 @@ function mainWindow(pid) {
 
 /**
  * Starts the application in `binDir`, isolated as `isolate` answered, and connects to its page.
- * With `ownClipboard` it has one apart from the user's, and cannot be closed but only killed.
+ * With `ownClipboard` it has one apart from the user's, and cannot be closed but only killed. With
+ * `reducedMotion` the page is told that the system asks for less motion.
  */
-export async function open(binDir, { env, portFile }, { ownClipboard }) {
+export async function open(
+  binDir,
+  { env, portFile },
+  { ownClipboard, reducedMotion },
+) {
   // The last start's port, if there was one.
   rmSync(portFile, { force: true });
   const [command, ...args] = [
@@ -149,6 +157,10 @@ export async function open(binDir, { env, portFile }, { ownClipboard }) {
   const page = await waitFor("the web view", () =>
     DevTools.connect(readFileSync(portFile, "utf8").split("\n")[0]),
   );
+  if (reducedMotion) {
+    const features = [{ name: "prefers-reduced-motion", value: "reduce" }];
+    await page.call("Emulation.setEmulatedMedia", { features });
+  }
   return {
     send: (method, path, body) => page.send(method, path, body),
     /** Closes the application's window, as its close button does. */

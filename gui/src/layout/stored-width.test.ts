@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 
 import { CHAT_DRAWER_WIDTH as DRAWER } from '../chat/chat-drawer-width';
-import { SIDEBAR_WIDTH, SIDEBAR_WIDTH_MAX } from './sidebar-width';
+import { SIDEBAR_WIDTH } from './sidebar-width';
 import {
   clampStoredWidth,
   createStoredWidth,
@@ -108,9 +108,8 @@ describe('sidebar width - persisted under yagura.sidebar-width', () => {
     expect(createStoredWidth(SIDEBAR_WIDTH, storage).load()).toBe(288);
   });
 
-  it('the range the sidebar reports is the one app-min-size counts with', () => {
-    expect(SIDEBAR_WIDTH_MAX).toBe(560);
-    expect(storedWidthRange(SIDEBAR_WIDTH)).toEqual({ min: 200, max: SIDEBAR_WIDTH_MAX });
+  it('the sidebar is between 200 and 560 wide', () => {
+    expect(storedWidthRange(SIDEBAR_WIDTH)).toEqual({ min: 200, max: 560 });
   });
 });
 

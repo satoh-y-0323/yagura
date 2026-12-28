@@ -1,13 +1,19 @@
 <script lang="ts">
   /**
-   * One window in the sidebar, on one line. Display only: what the row says and
-   * how loud it is come from its props and the shared "needs you" decision.
+   * One window in the sidebar. Display only: which part of the list it is in and
+   * how bright its lamp is are decided upstream. A window that waits for the user
+   * is a card or, among many, one lit line; any other is one plain line.
    */
   import type { UiText } from '../display/ui-text';
+  import type { DisplayLine } from '../display/untrusted-text';
+  import type { Wait } from '../sidebar/lamp';
   import type { WindowEntry } from '../stores/window-registry';
-  import { isProminentWindow, needsYou } from '../status-tone';
+  import { STATUS_PRESENTATION } from '../status-presentation';
   import {
+    describeStatus,
     describeUnknownExplanation,
+    describeWait,
+    describeWaited,
     describeWindowLocation,
     describeWindowRow,
     nav,
@@ -28,8 +34,12 @@
   export let isTabStop: boolean;
   /** Minimized on the canvas: drawn faint, with the minimize mark. */
   export let isMinimized: boolean;
-  /** Still listed by the Needs you filter although it no longer needs the user. */
-  export let isSettled = false;
+  /** How long the window has waited for the user; `null` while it does not. */
+  export let wait: Wait | null = null;
+  /** Whether a waiting window is a card rather than one line. */
+  export let isCard = false;
+  /** Whether the window has nothing to do, so its name is drawn in the quiet color. */
+  export let isQuiet = false;
   /** A permission request from this window waits for the user. */
   export let isAwaitingPermission: boolean;
   export let onSelect: (entry: WindowEntry) => void;
@@ -43,19 +53,29 @@
 
   let menuButton: HTMLButtonElement | undefined;
 
-  // Unknown is not counted as needing the user, but it is not quiet either.
-  $: isProminent = !isSettled && isProminentWindow(entry);
+  // What the window asks or does, in its CLI's own words.
+  let said: DisplayLine | null;
+  $: said =
+    entry.statusDetail === undefined || entry.statusDetail.kind === 'none'
+      ? null
+      : entry.statusDetail.text;
   $: explanation = describeUnknownExplanation(entry.detected, entry.displayDetectionWarning);
-  // The card repeats what the window's header says: where it runs and why its
-  // status is unknown.
+  // The card repeats what the window's header says -- where it runs and why its
+  // status is unknown -- and shows whole what the row may cut short.
   $: location = describeWindowLocation({ vendor: entry.displayVendor, cwd: entry.displayCwd });
-  let cardDetails: readonly UiText[];
-  $: cardDetails = explanation === null ? [location] : [location, explanation];
+  let cardDetails: readonly (UiText | DisplayLine)[];
+  $: cardDetails = [said, location, explanation].filter((line) => line !== null);
+  $: waitText = wait === null ? null : describeWait(wait.minutes, said);
   $: nameId = `navigator-row-name-${entry.windowId}`;
+  $: waitId = `navigator-row-wait-${entry.windowId}`;
   $: whyId = `navigator-row-why-${entry.windowId}`;
   $: minimizedId = `navigator-row-minimized-${entry.windowId}`;
   $: describedBy =
-    [explanation === null ? null : whyId, isMinimized ? minimizedId : null]
+    [
+      waitText === null ? null : waitId,
+      explanation === null ? null : whyId,
+      isMinimized ? minimizedId : null,
+    ]
       .filter((id) => id !== null)
       .join(' ') || undefined;
 </script>
@@ -64,8 +84,10 @@
   <button
     type="button"
     class="navigator-row"
+    class:navigator-row--card={wait !== null && isCard}
     data-window-id={entry.windowId}
-    data-prominent={isProminent}
+    data-lamp={wait?.lamp}
+    data-quiet={isQuiet}
     data-minimized={isMinimized}
     data-dragging={isDragging}
     tabindex={isTabStop ? 0 : -1}
@@ -78,31 +100,57 @@
     <span id={nameId} hidden
       >{describeWindowRow(entry.displayName, entry.detected.status, isAwaitingPermission)}</span
     >
+    {#if waitText !== null}
+      <span id={waitId} hidden>{waitText}</span>
+    {/if}
     {#if explanation !== null}
       <span id={whyId} hidden>{explanation}</span>
     {/if}
     {#if isMinimized}
       <span id={minimizedId} hidden>{sidebar.minimized}</span>
     {/if}
-    <StatusBadge status={entry.detected.status} variant="icon" needsYou={needsYou(entry)} />
-    <span class="navigator-row__name">{entry.displayName}</span>
-    {#if entry.displayVendor !== null}
-      <span class="navigator-row__vendor">{entry.displayVendor}</span>
-    {/if}
-    <span class="navigator-row__tail">
-      {#if isAwaitingPermission}
-        <span
-          class="navigator-row__permission"
-          use:tooltip={{ text: sidebar.awaitingPermission, announcedElsewhere: true }}
-        >
-          <Icon name="shield-exclamation-point" size="xs" />
+    <span class="navigator-row__line">
+      {#if wait === null}
+        <StatusBadge status={entry.detected.status} variant="icon" needsYou={false} />
+      {:else}
+        <!-- The whole row is lit, so its icon is not lit once more. -->
+        <span class="navigator-row__icon">
+          <Icon name={STATUS_PRESENTATION[entry.detected.status].icon} size="sm" />
         </span>
       {/if}
-      <QueuedMark count={entry.queuedCount} />
-      {#if isMinimized}
-        <Icon name="minus" size="xs" />
+      <span class="navigator-row__name">{entry.displayName}</span>
+      {#if !(wait !== null && isCard)}
+        {#if said !== null}
+          <span class="navigator-row__said">{said}</span>
+        {:else if wait === null && entry.displayVendor !== null}
+          <span class="navigator-row__said">{entry.displayVendor}</span>
+        {/if}
       {/if}
+      <span class="navigator-row__tail">
+        {#if isAwaitingPermission}
+          <span
+            class="navigator-row__permission"
+            use:tooltip={{ text: sidebar.awaitingPermission, announcedElsewhere: true }}
+          >
+            <Icon name="shield-exclamation-point" size="xs" />
+          </span>
+        {/if}
+        <QueuedMark count={entry.queuedCount} />
+        {#if isMinimized}
+          <Icon name="minus" size="xs" />
+        {/if}
+        {#if wait !== null && wait.minutes !== null}
+          <span class="navigator-row__waited">{describeWaited(wait.minutes)}</span>
+        {/if}
+      </span>
     </span>
+    {#if wait !== null && isCard}
+      <!-- The words tell a permission from an answer; the icon alone would not. -->
+      <span class="navigator-row__asked">
+        <span class="navigator-row__status">{describeStatus(entry.detected.status)}</span>
+        {#if said !== null}<span>{said}</span>{/if}
+      </span>
+    {/if}
   </button>
   <!-- Out of the tab order: from the keyboard, Shift+F10 and the ContextMenu key open the same menu. -->
   <IconButton
@@ -139,21 +187,23 @@
   .navigator-row {
     position: relative;
     display: flex;
-    align-items: center;
-    gap: var(--space-2);
+    flex-direction: column;
+    justify-content: center;
     width: 100%;
-    height: var(--row-height);
-    padding: 0 var(--space-2) 0 var(--space-2);
+    min-height: var(--row-height);
+    padding: 0 var(--space-2);
     border: none;
     border-radius: var(--radius-sm);
     background-color: transparent;
-    color: var(--fg-muted);
+    color: var(--fg-default);
     font-family: inherit;
     font-size: var(--text-sm);
     font-weight: var(--weight-regular);
     text-align: left;
-    white-space: nowrap;
     cursor: pointer;
+    transition:
+      background-color var(--dur-color) var(--ease-out),
+      color var(--dur-color) var(--ease-out);
   }
 
   .navigator-row:hover {
@@ -185,25 +235,35 @@
     background-color: var(--accent);
   }
 
-  /* The vendor has no basis of its own, so it gives up its width before the name does. */
+  .navigator-row__line {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    width: 100%;
+    min-width: 0;
+    white-space: nowrap;
+  }
+
+  /* What it says has no basis of its own, so it gives up its width before the name does. */
   .navigator-row__name {
     flex: 0 1 auto;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
-  }
-
-  .navigator-row[data-prominent='true'] .navigator-row__name {
-    color: var(--fg-default);
     font-weight: var(--weight-medium);
   }
 
+  .navigator-row[data-quiet='true'] .navigator-row__name,
   .navigator-row[data-minimized='true'] .navigator-row__name {
-    color: var(--fg-muted);
     font-weight: var(--weight-regular);
   }
 
-  .navigator-row__vendor {
+  .navigator-row[data-quiet='true']:not([data-lamp]) .navigator-row__name,
+  .navigator-row[data-minimized='true']:not([data-lamp]) .navigator-row__name {
+    color: var(--fg-muted);
+  }
+
+  .navigator-row__said {
     flex: 1 1 0;
     min-width: 0;
     overflow: hidden;
@@ -222,10 +282,6 @@
     font-size: var(--text-xs);
   }
 
-  .navigator-row[data-minimized='true'] .navigator-row__tail {
-    color: var(--fg-muted);
-  }
-
   .navigator-row__permission {
     display: inline-flex;
     color: var(--on-lamp-weak);
@@ -237,6 +293,90 @@
     border: none;
     color: inherit;
     font-size: inherit;
+  }
+
+  /* A lit row: its fill is the lamp, so all its text takes the one color that is read on it. */
+  .navigator-row[data-lamp] {
+    border: var(--line-width) solid var(--lamp-weak-line);
+    background-color: transparent;
+  }
+
+  .navigator-row[data-lamp='weak'] {
+    background-color: var(--lamp-weak);
+    color: var(--on-lamp-weak);
+  }
+
+  .navigator-row[data-lamp='strong'] {
+    border-color: var(--lamp);
+    background-color: var(--lamp);
+    color: var(--on-lamp);
+  }
+
+  .navigator-row--card[data-lamp='strong'] {
+    box-shadow: var(--lamp-glow);
+  }
+
+  .navigator-row[data-lamp]:hover {
+    border-color: currentColor;
+  }
+
+  .navigator-row[data-lamp][aria-current='true'] {
+    border-color: currentColor;
+  }
+
+  .navigator-row[data-lamp][aria-current='true']::before {
+    background-color: currentColor;
+  }
+
+  /* Outside the row: on the strong lamp the ring would be hard to see. */
+  .navigator-row[data-lamp]:focus-visible {
+    outline-offset: var(--ring-offset);
+  }
+
+  .navigator-row[data-lamp] .navigator-row__said,
+  .navigator-row[data-lamp] .navigator-row__tail,
+  .navigator-row[data-lamp='weak'] .navigator-row__permission,
+  .navigator-row[data-lamp='strong'] .navigator-row__permission {
+    color: inherit;
+  }
+
+  .navigator-row__icon {
+    display: inline-flex;
+    flex: 0 0 auto;
+  }
+
+  .navigator-row[data-lamp='outline'] .navigator-row__icon {
+    color: var(--on-lamp-weak);
+  }
+
+  .navigator-row__waited {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .navigator-row--card {
+    gap: var(--space-1);
+    padding: var(--space-2) var(--space-3);
+    border-radius: var(--radius-md);
+  }
+
+  .navigator-row--card .navigator-row__name {
+    font-size: var(--text-md);
+    font-weight: var(--weight-semibold);
+  }
+
+  .navigator-row__asked {
+    display: -webkit-box;
+    overflow: hidden;
+    font-size: var(--text-xs);
+    overflow-wrap: anywhere;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+  }
+
+  .navigator-row__status {
+    margin-right: var(--space-1);
+    font-weight: var(--weight-semibold);
   }
 
   /* Revealed on hover and while focus is in the row; always there without hover. */
@@ -254,6 +394,13 @@
     color: var(--fg-muted);
     opacity: 0;
     transform: translateY(-50%);
+  }
+
+  /* On a card it leaves the time in view. */
+  .navigator-row--card + :global(.navigator-row__more) {
+    top: auto;
+    bottom: var(--space-1);
+    transform: none;
   }
 
   .navigator-row__item:hover :global(.navigator-row__more),

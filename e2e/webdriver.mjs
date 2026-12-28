@@ -12,6 +12,14 @@ export const KEYS = {
   control: "\uE009",
   shift: "\uE008",
   meta: "\uE03D",
+  alt: "\uE00A",
+  tab: "\uE004",
+  escape: "\uE00C",
+  up: "\uE013",
+  down: "\uE015",
+  left: "\uE012",
+  right: "\uE014",
+  f10: "\uE03A",
 };
 
 /** A colour nothing else on the screen has. */

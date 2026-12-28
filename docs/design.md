@@ -52,8 +52,21 @@ From six waiting windows on, the three that have waited longest are cards and ea
 Only a permission that yagura itself asks for can be answered on a card; what an agent's CLI asks is
 answered in its window.
 
-The screens do not tell these levels apart yet; each one does when its arrangement is rebuilt (see
-[Samples](#samples)).
+The list of windows on the left tells these levels apart; the other screens do when their arrangement is
+rebuilt (see [Samples](#samples)).
+
+### The List of Windows
+
+From top to bottom, what you may have to do something about comes first:
+
+1. The windows that wait for you, the longest wait first.
+2. The windows at work.
+3. The windows whose status is unknown.
+4. The windows with nothing to do, in quiet text.
+
+A row says its name first and drops everything else before it cuts the name. In an application narrower than
+900px the list becomes a strip that keeps the number of waiting windows, lit like the longest wait, and the
+button to the next one. The strip opens the whole list over the windows, which keep their size.
 
 ## Colors
 
@@ -106,7 +119,8 @@ white until it can be read. The outline of a control and the edge of the weak la
 ## Samples
 
 These pictures are the design yagura is moving toward, not screenshots of the app. The colors, sizes and
-controls in them are in place; the arrangement of the screens follows one screen at a time.
+controls in them are in place, and so is the list of windows on the left; the arrangement of the other
+screens follows one screen at a time.
 
 One window at work, two waiting:
 
