@@ -9,11 +9,9 @@ import {
   describeAnnouncement,
   describeNoticeAndMore,
   describeWindowCall,
-  describeWindowCallParts,
   type TitleParts,
 } from '../ui-messages';
 import type { EventKey, EventLog } from './event-log';
-import type { NeedsYouToast, NeedsYouToastState, NeedsYouToastStatus } from './needs-you-toasts';
 import type { LaneCapacity } from './lane-capacity';
 import {
   classifyNotice,
@@ -28,6 +26,7 @@ import type { UiText } from '../display/ui-text';
 import { sanitizeForDisplay, type DisplayLine } from '../display/untrusted-text';
 import type { ApprovalFacts } from '../session/approval-types';
 import type { NotificationPreferences } from './notification-preferences';
+import type { WindowCallState, WindowCallStatus } from './window-calls';
 
 type Tone = NoticeClass['tone'];
 
@@ -58,21 +57,18 @@ export interface NoticeMemory {
   readonly handledThrough: number;
 }
 
-/** One item on the lane: a window calling the user, or notices of one kind folded together. */
-export type LaneEntry =
-  | { readonly kind: 'call'; readonly windowId: string }
-  | {
-      readonly kind: 'notice';
-      readonly id: string;
-      readonly seqs: readonly number[];
-      readonly tone: Tone;
-      /** Changes when an event is folded in, so a running timer starts over. */
-      readonly restart: number;
-    };
+/** One item on the lane: notices of one kind folded together. */
+export interface LaneEntry {
+  readonly id: string;
+  readonly seqs: readonly number[];
+  readonly tone: Tone;
+  /** Changes when an event is folded in, so a running timer starts over. */
+  readonly restart: number;
+}
 
 /**
  * What the lane holds between runs; the shell hands it back as it was returned.
- * It records only what is on the lane and what was read, never what was left
+ * It records only what is on the lane and which calls were read, never what was left
  * out, so which cards show is derived afresh from the lane and the width.
  */
 export interface LaneState {
@@ -83,7 +79,8 @@ export interface LaneState {
   readonly nextMark: number;
 }
 
-interface LaneItemBody {
+/** One card on the lane as the parts draw it. */
+export interface LaneItem {
   id: string;
   /** The whole sentence, with "and N more" when events are folded in: the name and the tooltip. */
   title: NoticeText;
@@ -98,27 +95,11 @@ interface LaneItemBody {
   timed: boolean;
   /** A new value tells the part to start the time over. */
   restart: number;
+  action: NoticeAction | null;
+  /** The seq of the notice the title, action and detail come from, the latest folded in. */
+  titleSeq: number;
+  detail: NoticeText | null;
 }
-
-/** One card on the lane as the parts draw it. */
-export type LaneItem = LaneItemBody &
-  (
-    | {
-        kind: 'notice';
-        windowId: null;
-        action: NoticeAction | null;
-        /** The seq of the notice the title, action and detail come from, the latest folded in. */
-        titleSeq: number;
-        detail: NoticeText | null;
-      }
-    | {
-        kind: 'needs-you';
-        windowId: string;
-        status: NeedsYouToastStatus;
-        /** A call always names its window. */
-        parts: TitleParts;
-      }
-  );
 
 /** What one run is decided from. */
 export interface NoticeFeedInput {
@@ -127,7 +108,8 @@ export interface NoticeFeedInput {
   memory: NoticeMemory;
   /** The newest number the user has seen in the list, `-1` when none. */
   seenThrough: number;
-  needsYou: NeedsYouToastState;
+  /** The windows waiting for the user, which are only read out: their rows and bands show them. */
+  calls: WindowCallState;
   prefs: NotificationPreferences;
   openModalCount: number;
   lane: LaneState;
@@ -149,10 +131,6 @@ export interface NoticeFeedOutput {
   lane: {
     /** The cards that fit, in the order they came. */
     visible: LaneItem[];
-    /** Window calls on the lane that did not fit. */
-    moreCalls: number;
-    /** The most pressing state among the window calls that did not fit, `'waiting_input'` when none. */
-    moreCallsStatus: NeedsYouToastStatus;
     /** Notices on the lane that did not fit, whether or not they have been seen. */
     moreNotices: number;
     state: LaneState;
@@ -161,10 +139,13 @@ export interface NoticeFeedOutput {
   announce: { polite: UiText | null; assertive: UiText | null };
 }
 
-const CALL_CATEGORIES: Readonly<Record<NeedsYouToastStatus, NoticeCategory>> = {
+const CALL_CATEGORIES: Readonly<Record<WindowCallStatus, NoticeCategory>> = {
   waiting_approval: 'needs-approval',
   waiting_input: 'needs-input',
 };
+
+/** How many of the windows that start waiting at once are read out by name; the rest are counted. */
+const CALLS_READ_BY_NAME = 3;
 
 const TONE_WEIGHT: Readonly<Record<Tone, number>> = { info: 0, warning: 1, error: 2 };
 
@@ -180,16 +161,12 @@ export function emptyLaneState(): LaneState {
 
 /**
  * Takes one notice card off the lane, closed, timed out or pressed; the list
- * keeps its notices. A window call's card is closed through
- * `stepNeedsYouToasts` instead, so its id leaves the lane unchanged.
+ * keeps its notices.
  * @param state the lane the last run returned
  * @param id the card's id
  */
 export function dismissLaneNotice(state: LaneState, id: string): LaneState {
-  return {
-    ...state,
-    lane: state.lane.filter((entry) => entry.kind !== 'notice' || entry.id !== id),
-  };
+  return { ...state, lane: state.lane.filter((entry) => entry.id !== id) };
 }
 
 interface Entry {
@@ -275,7 +252,7 @@ function spoken(notice: Pick<Notice, 'title' | 'action'>): readonly NoticeText[]
   return notice.action === null ? [notice.title] : [notice.title, banners.actionsAvailable];
 }
 
-/** How a card on the lane is read: the whole card acts, so every card offers an action. */
+/** How a card on the lane, or a waiting window, is read: each can be acted on. */
 function spokenAsCard(title: NoticeText): readonly NoticeText[] {
   return [title, banners.actionsAvailable];
 }
@@ -285,35 +262,15 @@ function nameOf(names: ReadonlyMap<string, DisplayLine>, windowId: string): Disp
   return names.get(windowId) ?? sanitizeForDisplay(windowId);
 }
 
-function entryKey(entry: LaneEntry): string {
-  return entry.kind === 'call' ? `needs-you-${entry.windowId}` : entry.id;
-}
-
-/**
- * The lane items that show, derived from the lane and the capacity alone: all
- * of them while they fit, else approvals, then input waits, then notices, as
- * many as fit beside the counts, kept in the order they came.
- */
+/** The lane items that show: all of them while they fit, else as many as fit beside the count, the first to come first. */
 function pickShown(
   lane: readonly LaneEntry[],
-  capacity: LaneCapacity | null,
-  calls: ReadonlyMap<string, NeedsYouToast>
-): ReadonlySet<string> {
+  capacity: LaneCapacity | null
+): readonly LaneEntry[] {
   if (capacity === null) {
-    return new Set();
+    return [];
   }
-  if (lane.length <= capacity.all) {
-    return new Set(lane.map(entryKey));
-  }
-  const rank = (entry: LaneEntry): number => {
-    if (entry.kind === 'notice') {
-      return 2;
-    }
-    return calls.get(entry.windowId)?.status === 'waiting_approval' ? 0 : 1;
-  };
-  // `sort` is stable, so each rank keeps the lane's order.
-  const ranked = [...lane].sort((a, b) => rank(a) - rank(b));
-  return new Set(ranked.slice(0, capacity.withMore).map(entryKey));
+  return lane.length <= capacity.all ? lane : lane.slice(0, capacity.withMore);
 }
 
 /**
@@ -333,12 +290,6 @@ export function noticeFeed(input: NoticeFeedInput): NoticeFeedOutput {
   const listed = (seq: number): boolean => bySeq.get(seq)?.notice.blocking === false;
   const switchedOn = (category: NoticeCategory | null): boolean =>
     category === null || input.prefs.inApp[category];
-  const calls = new Map(input.needsYou.toasts.map((toast) => [toast.windowId, toast]));
-  // The one condition for a window call to be on the lane: it calls, and its row is on.
-  const callOnLane = (windowId: string): boolean => {
-    const toast = calls.get(windowId);
-    return toast !== undefined && switchedOn(CALL_CATEGORIES[toast.status]);
-  };
 
   // A modal makes everything behind it inert, so nothing new joins the lane or is read until it closes.
   const held = input.openModalCount > 0;
@@ -347,9 +298,6 @@ export function noticeFeed(input: NoticeFeedInput): NoticeFeedOutput {
   let nextMark = input.lane.nextMark;
 
   const lane: LaneEntry[] = input.lane.lane.flatMap((entry): LaneEntry[] => {
-    if (entry.kind === 'call') {
-      return callOnLane(entry.windowId) ? [entry] : [];
-    }
     const seqs = entry.seqs.filter(listed);
     const category = bySeq.get(seqs[0] ?? -1)?.category ?? null;
     return seqs.length > 0 && switchedOn(category) ? [{ ...entry, seqs }] : [];
@@ -362,12 +310,12 @@ export function noticeFeed(input: NoticeFeedInput): NoticeFeedOutput {
     const at =
       notice.source === 'event'
         ? lane.findIndex((entry) => {
-            const first = entry.kind === 'notice' ? bySeq.get(entry.seqs[0] ?? -1)?.notice : null;
+            const first = bySeq.get(entry.seqs[0] ?? -1)?.notice;
             return first?.source === 'event' && first.key === notice.key;
           })
         : -1;
     const fold = lane[at];
-    if (fold?.kind === 'notice') {
+    if (fold !== undefined) {
       lane[at] = {
         ...fold,
         seqs: [...fold.seqs, notice.seq],
@@ -378,7 +326,7 @@ export function noticeFeed(input: NoticeFeedInput): NoticeFeedOutput {
       return;
     }
     const id = `notice-${notice.seq}`;
-    lane.push({ kind: 'notice', id, seqs: [notice.seq], tone: notice.tone, restart: nextMark++ });
+    lane.push({ id, seqs: [notice.seq], tone: notice.tone, restart: nextMark++ });
     arrived.push({ notice, key: id });
   };
 
@@ -399,22 +347,12 @@ export function noticeFeed(input: NoticeFeedInput): NoticeFeedOutput {
       }
     }
     handledThrough = numbered.memory.nextSeq - 1;
-    // One run tells no order between a notice and a call that came in it, so calls go after.
-    for (const toast of input.needsYou.toasts) {
-      const onLane = lane.some(
-        (entry) => entry.kind === 'call' && entry.windowId === toast.windowId
-      );
-      if (!onLane && callOnLane(toast.windowId)) {
-        lane.push({ kind: 'call', windowId: toast.windowId });
-      }
-    }
   }
 
-  const shown = pickShown(lane, input.capacity, calls);
+  const shown = pickShown(lane, input.capacity);
+  const shownIds = new Set(shown.map((entry) => entry.id));
   // Before the lane is measured nothing shows, so what arrives is read as the card it will be.
-  const readAsCard = (key: string): boolean => input.capacity === null || shown.has(key);
-  const callTitle = (toast: NeedsYouToast): UiText =>
-    describeWindowCall(nameOf(input.windowNames, toast.windowId), toast.status);
+  const readAsCard = (key: string): boolean => input.capacity === null || shownIds.has(key);
 
   // Read once on arrival, whether or not it shows; what does not show is only counted.
   let unreadNotices = 0;
@@ -425,84 +363,52 @@ export function noticeFeed(input: NoticeFeedInput): NoticeFeedOutput {
       unreadNotices++;
     }
   }
-  const readCalls = new Map([...input.lane.readCalls].filter(([windowId]) => calls.has(windowId)));
-  let unreadCalls = 0;
+  const standing = new Set(input.calls.calls.map((call) => call.windowId));
+  const readCalls = new Map([...input.lane.readCalls].filter(([id]) => standing.has(id)));
   if (!held) {
-    for (const entry of lane) {
-      const toast = entry.kind === 'call' ? calls.get(entry.windowId) : undefined;
-      if (toast === undefined || readCalls.get(toast.windowId) === toast.sentenceRev) {
-        continue;
-      }
-      readCalls.set(toast.windowId, toast.sentenceRev);
-      if (readAsCard(entryKey(entry))) {
-        polite.push(...spokenAsCard(callTitle(toast)));
-      } else {
-        unreadCalls++;
+    const newCalls = input.calls.calls.filter(
+      (call) =>
+        switchedOn(CALL_CATEGORIES[call.status]) &&
+        readCalls.get(call.windowId) !== call.sentenceRev
+    );
+    for (const [index, call] of newCalls.entries()) {
+      readCalls.set(call.windowId, call.sentenceRev);
+      if (index < CALLS_READ_BY_NAME) {
+        const name = nameOf(input.windowNames, call.windowId);
+        polite.push(...spokenAsCard(describeWindowCall(name, call.status)));
       }
     }
-  }
-  if (unreadCalls > 0) {
-    polite.push(banners.waitingForYouMoreAnnouncement(unreadCalls));
+    if (newCalls.length > CALLS_READ_BY_NAME) {
+      polite.push(banners.waitingForYouMoreAnnouncement(newCalls.length - CALLS_READ_BY_NAME));
+    }
   }
   if (unreadNotices > 0) {
     polite.push(banners.notificationsMoreAnnouncement(unreadNotices));
   }
 
-  const visible = lane
-    .filter((entry) => shown.has(entryKey(entry)))
-    .flatMap((entry): LaneItem[] => {
-      if (entry.kind === 'call') {
-        const toast = calls.get(entry.windowId);
-        if (toast === undefined) {
-          return [];
-        }
-        const name = nameOf(input.windowNames, toast.windowId);
-        const title = callTitle(toast);
-        return [
-          {
-            kind: 'needs-you',
-            id: entryKey(entry),
-            windowId: toast.windowId,
-            status: toast.status,
-            title,
-            sentence: title,
-            parts: describeWindowCallParts(name, toast.status),
-            folded: 0,
-            tone: toast.tone,
-            timed: toast.timed,
-            restart: toast.arrival,
-          },
-        ];
-      }
-      const latest = bySeq.get(entry.seqs[entry.seqs.length - 1] ?? -1);
-      if (latest === undefined) {
-        return [];
-      }
-      const folded = entry.seqs.length - 1;
-      return [
-        {
-          kind: 'notice',
-          id: entry.id,
-          windowId: null,
-          action: latest.notice.action,
-          titleSeq: latest.notice.seq,
-          detail: latest.notice.detail,
-          title:
-            folded > 0 ? describeNoticeAndMore(latest.notice.title, folded) : latest.notice.title,
-          sentence: latest.notice.title,
-          parts: latest.parts,
-          folded,
-          tone: entry.tone,
-          timed: entry.tone === 'info',
-          restart: entry.restart,
-        },
-      ];
-    });
-  const measured = input.capacity !== null;
-  const left = lane.filter((entry) => measured && !shown.has(entryKey(entry)));
-  const approvalLeft = left.some(
-    (entry) => entry.kind === 'call' && calls.get(entry.windowId)?.status === 'waiting_approval'
-  );
+  const visible = shown.flatMap((entry): LaneItem[] => {
+    const latest = bySeq.get(entry.seqs[entry.seqs.length - 1] ?? -1);
+    if (latest === undefined) {
+      return [];
+    }
+    const folded = entry.seqs.length - 1;
+    return [
+      {
+        id: entry.id,
+        action: latest.notice.action,
+        titleSeq: latest.notice.seq,
+        detail: latest.notice.detail,
+        title:
+          folded > 0 ? describeNoticeAndMore(latest.notice.title, folded) : latest.notice.title,
+        sentence: latest.notice.title,
+        parts: latest.parts,
+        folded,
+        tone: entry.tone,
+        timed: entry.tone === 'info',
+        restart: entry.restart,
+      },
+    ];
+  });
 
   return {
     memory: { ...numbered.memory, handledThrough },
@@ -511,9 +417,7 @@ export function noticeFeed(input: NoticeFeedInput): NoticeFeedOutput {
     unseen: others.filter((notice) => notice.seq > input.seenThrough).length,
     lane: {
       visible,
-      moreCalls: left.filter((entry) => entry.kind === 'call').length,
-      moreCallsStatus: approvalLeft ? 'waiting_approval' : 'waiting_input',
-      moreNotices: left.filter((entry) => entry.kind === 'notice').length,
+      moreNotices: input.capacity === null ? 0 : lane.length - shown.length,
       state: { lane, readCalls, nextMark },
     },
     announce: {

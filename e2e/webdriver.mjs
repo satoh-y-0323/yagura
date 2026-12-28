@@ -77,8 +77,25 @@ const CANDIDATES = {
   textbox: "input, textarea",
 };
 
+/**
+ * Page script: a function that tells the box of something from the corner of what is laid out. The
+ * page itself scrolls on a screen lower than that, which moves nothing on it.
+ */
+const PLACE_OF = `const placeOf = ({ left, top, right, bottom }) => {
+  const corner = document.querySelector("main").getBoundingClientRect();
+  // Scrolling leaves fractions that differ beyond what is drawn.
+  const from = (start, at) => Math.round((at - start) * 100) / 100;
+  return {
+    left: from(corner.left, left),
+    top: from(corner.top, top),
+    right: from(corner.left, right),
+    bottom: from(corner.top, bottom),
+  };
+};`;
+
 /** Page script: a function that tells what `drawn` does of an element. */
-const DRAWN_IN = `const drawnIn = (element) => {
+const DRAWN_IN = `${PLACE_OF}
+const drawnIn = (element) => {
   const found = [];
   const add = (node, text, { left, top, right, bottom, width }) => {
     const box = { left, top, right, bottom };
@@ -93,7 +110,7 @@ const DRAWN_IN = `const drawnIn = (element) => {
       box.bottom = Math.min(box.bottom, edge.bottom);
     }
     if (box.right <= box.left || box.bottom <= box.top) return;
-    found.push({ text, box, width });
+    found.push({ text, box: placeOf(box), width });
   };
   const nodes = document.createTreeWalker(element, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
   while (nodes.nextNode()) {
@@ -195,6 +212,7 @@ export class Session {
 
   /** The pixels of an area of the page as the screen shows them, to compare with another time's. */
   async picture({ x, y, width, height }) {
+    const spot = await this.onScreen({ x, y });
     return this.run(
       `const [png, x, y, width, height] = arguments;
        return (async () => {
@@ -208,7 +226,7 @@ export class Session {
          return canvas.toDataURL();
        })();`,
       await this.send("GET", "/screenshot"),
-      ...[x, y, width, height].map(Math.round),
+      ...[spot.x, spot.y, width, height].map(Math.round),
     );
   }
 
@@ -273,7 +291,11 @@ export class Session {
            return 0.2126 * r + 0.7152 * g + 0.0722 * b;
          };
          // Letters cover less than half of the box around them, so its commonest colour is the ground.
-         const groundOf = ({ x, y, width, height }) => {
+         const groundOf = ({ left, top, right, bottom }) => {
+           // Beyond its edge the picture has no colour, which would be read as black.
+           const [x, y] = [left, top].map((value) => Math.max(0, value));
+           const width = Math.min(right, innerWidth) - x;
+           const height = Math.min(bottom, innerHeight) - y;
            const box = [x, y, width, height].map((value) => Math.round(value * scale));
            const { data } = context.getImageData(...box);
            const counts = new Map();
@@ -378,12 +400,39 @@ export class Session {
     );
   }
 
-  /** Where the part `wanted` is. */
+  /** Where the part `wanted` is, from the corner of what is laid out. */
   async box(wanted) {
+    return this.boxOf(await this.find(wanted));
+  }
+
+  /** The same for an element that has no role to find it by. */
+  boxOf(element) {
     return this.run(
-      `const { left, top, right, bottom, width } = arguments[0].getBoundingClientRect();
-       return { left, top, right, bottom, width };`,
-      await this.find(wanted),
+      `${PLACE_OF}
+       const box = arguments[0].getBoundingClientRect();
+       return { ...placeOf(box), width: box.width };`,
+      element,
+    );
+  }
+
+  /** Where on the screen a spot of what is laid out is, scrolled to if the screen ends before it. */
+  onScreen({ x, y }) {
+    return this.run(
+      `const [x, y] = arguments;
+       const spot = () => {
+         const corner = document.querySelector("main").getBoundingClientRect();
+         return { x: corner.left + x, y: corner.top + y };
+       };
+       const beyond = (at, size) => Math.min(at, Math.max(0, at - size + 1));
+       const { x: left, y: top } = spot();
+       scrollBy({
+         left: beyond(left, document.documentElement.clientWidth),
+         top: beyond(top, document.documentElement.clientHeight),
+         behavior: "instant",
+       });
+       return spot();`,
+      x,
+      y,
     );
   }
 
@@ -412,17 +461,16 @@ export class Session {
        return Promise.allSettled(sliding).then(() =>
          [...within.querySelectorAll(selector)].map((element) => {
            element.scrollIntoView({ block: "nearest", behavior: "instant" });
-           // Scrolling moves the page as well where the screen is lower than what is laid out.
-           const { left, top, right, bottom } = element.getBoundingClientRect();
-           return { box: { left, top, right, bottom }, drawn: drawnIn(element) };
+           return { box: placeOf(element.getBoundingClientRect()), drawn: drawnIn(element) };
          }));`,
       within,
       selector,
     );
   }
 
-  /** Presses at one spot of the page, moves by `dx` and `dy` and lets go. */
-  async drag({ x, y }, dx, dy = 0) {
+  /** Presses at one spot of what is laid out, moves by `dx` and `dy` and lets go. */
+  async drag(spot, dx, dy = 0) {
+    const { x, y } = await this.onScreen(spot);
     const move = (toX, toY) => ({
       type: "pointerMove",
       duration: 0,
@@ -546,14 +594,25 @@ export class Session {
     ]);
   }
 
+  /** Presses `key` and lets go once what it scrolls has moved: some web views scroll while it is held. */
+  async hold(key) {
+    await this.keys([down(key)]);
+    await this.run(
+      `return new Promise((resolve) =>
+         requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))));`,
+    );
+    await this.keys([up(key)]);
+  }
+
   keys(actions) {
     return this.send("POST", "/actions", {
       actions: [{ type: "key", id: "keyboard", actions }],
     });
   }
 
-  /** Clicks `count` times at `x`, `y` of the page. */
+  /** Clicks `count` times at `x`, `y` of what is laid out. */
   async clickAt(x, y, count = 1) {
+    const spot = await this.onScreen({ x, y });
     const press = [
       { type: "pointerDown", button: 0 },
       { type: "pointerUp", button: 0 },
@@ -568,8 +627,8 @@ export class Session {
             {
               type: "pointerMove",
               duration: 0,
-              x: Math.round(x),
-              y: Math.round(y),
+              x: Math.round(spot.x),
+              y: Math.round(spot.y),
             },
             ...Array.from({ length: count }, () => press).flat(),
           ],

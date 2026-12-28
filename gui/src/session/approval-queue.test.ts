@@ -1,7 +1,7 @@
 /**
  * `approval-queue.ts` is expected to be pure: no IPC, no svelte store, no
- * `Date.now()` inside the queue functions themselves (`isWithinGuard` takes
- * `now` as an argument so a caller supplies it and a test can too).
+ * clock inside the queue functions themselves (each takes `now` as an
+ * argument so a caller supplies it and a test can too).
  *
  * `wasShown` is queried before `withdraw`/`resolve` remove an entry, not
  * folded into their return value: that keeps the queue's four mutators
@@ -13,19 +13,20 @@ import { describe, it, expect } from 'vitest';
 
 import {
   emptyQueue,
-  enqueue,
-  merge,
+  enqueue as enqueueAt,
+  merge as mergeAt,
   withdraw,
   resolve,
-  reset,
+  reset as resetAt,
   markShown,
   wasShown,
   head,
   holds,
   size,
+  askedAtOnce,
   askedIn,
   awaitingAnswerCount,
-  isWithinGuard,
+  remainingMs,
   markInFlight,
   failDecision,
   settleDecision,
@@ -35,6 +36,14 @@ import {
 } from './approval-queue';
 import { sanitizeForDisplay } from '../display/untrusted-text';
 import type { ApprovalRequest } from '../ipc/session-boundary';
+
+// When a request is handed over matters only to how long it still waits.
+const enqueue = (state: ApprovalQueueState, request: ApprovalRequest) =>
+  enqueueAt(state, request, 0);
+const reset = (state: ApprovalQueueState, requests: readonly ApprovalRequest[]) =>
+  resetAt(state, requests, 0);
+const merge = (state: ApprovalQueueState, requests: readonly ApprovalRequest[]) =>
+  mergeAt(state, requests, 0);
 
 /** The line a failed decision is shown with; passed through untouched. */
 const LINE = sanitizeForDisplay('Could not send the decision.');
@@ -305,24 +314,6 @@ describe('markShown / wasShown: the displayed-once record', () => {
     expect(unseenWasShown).toBe(false);
     expect(seenWasShown).toBe(true);
     expect(size(state)).toBe(0);
-  });
-});
-
-describe('isWithinGuard: the 500 ms post-open click guard', () => {
-  it('is true immediately after opening (elapsed 0 ms)', () => {
-    expect(isWithinGuard(1_000, 1_000)).toBe(true);
-  });
-
-  it('is true just under 500 ms after opening', () => {
-    expect(isWithinGuard(1_000, 1_499)).toBe(true);
-  });
-
-  it('is false at exactly 500 ms after opening', () => {
-    expect(isWithinGuard(1_000, 1_500)).toBe(false);
-  });
-
-  it('is false well after opening', () => {
-    expect(isWithinGuard(1_000, 5_000)).toBe(false);
   });
 });
 
@@ -719,14 +710,6 @@ describe('failDecision / decisionFailure: which request carries the failure note
   });
 });
 
-describe('isWithinGuard: the boundary', () => {
-  it('is inside the guard just before it ends and outside at its end', () => {
-    expect(isWithinGuard(1000, 1000)).toBe(true);
-    expect(isWithinGuard(1000, 1000 + 500 - 1)).toBe(true);
-    expect(isWithinGuard(1000, 1000 + 500)).toBe(false);
-  });
-});
-
 describe('windowsAwaitingPermission: which windows wear the permission mark', () => {
   const from = (windowId: string | null) => ({
     requester:
@@ -874,18 +857,18 @@ describe('askedIn', () => {
   ].reduce(enqueue, emptyQueue());
   const idsOf = (state: ApprovalQueueState): string[] => state.items.map((r) => r.request_id);
 
-  it('asks in the band only for the window in view, and for all else in the dialog', () => {
+  it('asks in the band only for the window in view, and for all else in the card', () => {
     const asked = askedIn(queued, 'w-shown');
 
     expect(idsOf(asked.band)).toEqual(['shown-1', 'shown-2']);
-    expect(idsOf(asked.dialog)).toEqual(['other', 'client']);
+    expect(idsOf(asked.card)).toEqual(['other', 'client']);
   });
 
-  it('asks for everything in the dialog while no band is in view', () => {
+  it('asks for everything in the card while no band is in view', () => {
     const asked = askedIn(queued, null);
 
     expect(idsOf(asked.band)).toEqual([]);
-    expect(asked.dialog.items).toEqual(queued.items);
+    expect(asked.card.items).toEqual(queued.items);
   });
 
   it('goes on to the next request of the window while the first is on its way, and back if it failed', () => {
@@ -895,5 +878,116 @@ describe('askedIn', () => {
 
     const failed = failDecision(sent, 'shown-1', LINE);
     expect(head(askedIn(failed, 'w-shown').band)?.request_id).toBe('shown-1');
+  });
+});
+
+describe('askedAtOnce', () => {
+  const inBand = requesterWindow('w-shown');
+  const elsewhere = requesterWindow('w-other');
+  const queueOf = (...places: ('band' | 'card')[]): ApprovalQueueState =>
+    places
+      .map((place, index) =>
+        makeRequest(`${index}`, { requester: place === 'band' ? inBand : elsewhere })
+      )
+      .reduce(enqueue, emptyQueue());
+  const READY = { isBandReady: true, isCardReady: true, haveRoom: true, inView: [] };
+  const at = (isShown: boolean, awaitingCount: number) => ({ isShown, awaitingCount });
+
+  it.each([
+    ['the band alone', ['band', 'band'], {}, at(true, 2), at(false, 2)],
+    ['the card alone', ['card'], {}, at(false, 1), at(true, 1)],
+    ['both where there is room', ['card', 'band', 'card'], {}, at(true, 1), at(true, 2)],
+    [
+      'the band, when its request is older',
+      ['band', 'card', 'card'],
+      { haveRoom: false },
+      at(true, 3),
+      at(false, 3),
+    ],
+    [
+      'the card, when its request is older',
+      ['card', 'band', 'band'],
+      { haveRoom: false },
+      at(false, 3),
+      at(true, 3),
+    ],
+    [
+      'the older band while the card is not measured',
+      ['band', 'card'],
+      { isCardReady: false },
+      at(true, 2),
+      at(false, 2),
+    ],
+    [
+      'nothing yet while the older card is not measured',
+      ['card', 'band'],
+      { isCardReady: false },
+      at(false, 2),
+      at(false, 2),
+    ],
+    [
+      'the band that is in view until the older card is measured',
+      ['card', 'band'],
+      { isCardReady: false, inView: ['1', null] },
+      at(true, 2),
+      at(false, 2),
+    ],
+    [
+      'the card that is in view until the older band is measured',
+      ['band', 'card'],
+      { isBandReady: false, inView: [null, '1'] },
+      at(false, 2),
+      at(true, 2),
+    ],
+    [
+      'only the older card once it is measured, whatever was in view',
+      ['card', 'band'],
+      { haveRoom: false, inView: ['1', null] },
+      at(false, 2),
+      at(true, 2),
+    ],
+  ] as const)('shows %s', (_, places, now, band, card) => {
+    const state = queueOf(...places);
+    expect(askedAtOnce(state, askedIn(state, 'w-shown'), { ...READY, ...now })).toEqual({
+      band,
+      card,
+    });
+  });
+
+  it('goes on to the other place once the older request is answered', () => {
+    const sent = markInFlight(queueOf('band', 'card'), '0');
+    expect(askedAtOnce(sent, askedIn(sent, 'w-shown'), { ...READY, haveRoom: false })).toEqual({
+      band: at(false, 1),
+      card: at(true, 1),
+    });
+  });
+});
+
+describe('how long a request still waits', () => {
+  const asked = (id: string, remaining_ms?: number) =>
+    makeRequest(id, remaining_ms === undefined ? {} : { remaining_ms });
+
+  it('counts down from when the request was handed over, and stops at zero', () => {
+    const state = enqueueAt(emptyQueue(), asked('req-a', 60_000), 1_000);
+    expect(remainingMs(state, 'req-a', 1_000)).toBe(60_000);
+    expect(remainingMs(state, 'req-a', 14_000)).toBe(47_000);
+    expect(remainingMs(state, 'req-a', 90_000)).toBe(0);
+  });
+
+  it('is not known for a request the daemon did not say it of, nor for one that is gone', () => {
+    const state = enqueueAt(enqueueAt(emptyQueue(), asked('req-a'), 0), asked('req-b', 5_000), 0);
+    expect(remainingMs(state, 'req-a', 0)).toBeNull();
+    expect(remainingMs(withdraw(state, 'req-b'), 'req-b', 0)).toBeNull();
+  });
+
+  it('keeps counting when a pull lists the request again, and takes what a whole new list says', () => {
+    const state = enqueueAt(emptyQueue(), asked('req-a', 60_000), 0);
+    const pulled = mergeAt(state, [asked('req-a', 60_000), asked('req-b', 30_000)], 10_000);
+    expect(remainingMs(pulled, 'req-a', 10_000)).toBe(50_000);
+    expect(remainingMs(pulled, 'req-b', 10_000)).toBe(30_000);
+
+    const replaced = resetAt(pulled, [asked('req-a', 45_000)], 20_000);
+    expect(remainingMs(replaced, 'req-a', 20_000)).toBe(45_000);
+    expect(remainingMs(replaced, 'req-b', 20_000)).toBeNull();
   });
 });

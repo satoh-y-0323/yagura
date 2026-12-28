@@ -67,6 +67,7 @@ fn close_request() -> ApprovalRequest {
         text: None,
         // close_window is not addressed to a chat room.
         room: None,
+        remaining_ms: None,
     }
 }
 
@@ -80,6 +81,7 @@ fn send_request() -> ApprovalRequest {
         text: Some("please run the tests".to_string()),
         // send_message is not addressed to a chat room.
         room: None,
+        remaining_ms: None,
     }
 }
 

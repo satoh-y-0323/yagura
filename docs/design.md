@@ -15,7 +15,8 @@ The screen is otherwise calm, so that a lit lamp is the first thing you see.
 | Text sizes, spacing, radii, lines and durations | `gui/src/styles/tokens.css` |
 | Buttons, fields and selects | `gui/src/styles/components.css` |
 | The switch, the menu, the status mark | `SettingsSwitch.svelte`, `PopupMenu.svelte`, `StatusBadge.svelte` in `gui/src/components/` |
-| The header of a window, and the band that asks for permission | `WindowHeader.svelte`, `ApprovalBand.svelte` in `gui/src/components/` |
+| The header of a window | `gui/src/components/WindowHeader.svelte` |
+| The band and the card that ask for permission | `gui/src/components/ApprovalDialog.svelte`; where the card is drawn: `gui/src/session/approval-card-place.ts` |
 | The map of every window, and one window on it | `gui/src/shell/MapPage.svelte`, `gui/src/components/MapTile.svelte` |
 | The icon and the look of each window status | `gui/src/status-presentation.ts` |
 
@@ -115,10 +116,36 @@ is on screen at both ends moves.
 ### Where yagura Asks for Permission
 
 When the window you are looking at asks, yagura asks you in a band on the weak lamp between its header and its
-terminal, so that you can read what led to it. The band never takes the focus. All it says can be read and some of the
-terminal stays in view; where the window has no room for that, and for every other request, yagura asks in a
-dialog. The band ends in a line heavier than any divider, so that nothing the terminal draws under it passes
-for a part of it.
+terminal, so that you can read what led to it. All it says can be read and some of the terminal stays in view. The
+band ends in a line heavier than any divider, so that nothing the terminal draws under it passes for a part of it.
+
+Every other request, and one whose window has no room for the band, is asked on a card at the top right of the work
+area, over whatever page is there. It is lit like the band and says the same: who asks, whom it is about, what would be
+done, and how long until it is denied by itself. The name of who asks is always there, as the card does not stand in
+that window. It lies on top, so it has a shadow.
+
+The heading, From, To and the tool are always whole on it, however long the names are, and so are the buttons and the
+time. At least four lines of a longer text are in view; the rest scrolls, and **More below** stands under it until the
+end is reached. The card is placed by the height that takes. It leaves the header under it free, and the band when both
+are there. Where it has no room there it gets wider, then takes the place of the band, and then the whole height of the
+work area. In a window too small even for that, **Deny** works and **Allow** does not, and the card says to make the
+window larger; it scrolls, and starts with the buttons.
+
+Where the card has no room but that of the band, only the older of the two requests is asked, in its own place. The
+other comes once it is answered, so a new request never takes the place of the one you are reading. The one in view
+counts both in its `1 of N`; while both are in view, each counts its own.
+
+Neither takes the focus when it comes up, so a key typed into a terminal never answers. `toggle-header-focus` goes to
+**Deny**, the older request first, and once it is answered the focus is back where it was, also when you were in a
+dialog or another application in between. When the request you are on moves or has to wait because the windows changed,
+the focus goes to **Deny** of the one in view. `Tab` and `Shift+Tab` come in at **Deny** too. The buttons do nothing until
+they have been in view in one place for half a second, so that a click or a key meant for something else, or for the
+request before, does not answer.
+
+### The Notification Bar
+
+The bar at the foot of the work area holds notices, such as settings that could not be read, and is only there while it
+has one. It tells no window that waits: the sidebar does, and the band or the card asks.
 
 ## Colors
 
@@ -197,12 +224,6 @@ The chat:
 Settings:
 
 ![The permissions page, a list of switches](images/design/settings-light.png)
-
-A request that can be undone, and one that cannot:
-
-![A dialog that asks whether to send a message, with an ordinary main button](images/design/permission-dark.png)
-
-![A dialog that asks whether to close a window, with a red button](images/design/close-window-light.png)
 
 The first screen:
 

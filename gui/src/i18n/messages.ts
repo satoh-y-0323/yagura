@@ -20,8 +20,6 @@ export interface TitleParts {
   before: UiText;
   name: DisplayLine;
   after: UiText;
-  /** The words after those that an icon can stand in for; absent when every word is needed. */
-  state?: UiText;
   /** The parts joined: the whole sentence, made where the parts are. */
   sentence: UiText;
 }
@@ -42,9 +40,8 @@ export function resolveMessages(): Messages {
  * @param name the name, prepared for display
  */
 export function titleParts(words: UiTextOf<TitleWords>, name: DisplayLine): TitleParts {
-  const { before, after, state } = words;
-  const sentence = `${before}${name}${after}${state ?? ''}` as UiText;
-  return { before, name, after, ...(state === undefined ? {} : { state }), sentence };
+  const { before, after } = words;
+  return { before, name, after, sentence: `${before}${name}${after}` as UiText };
 }
 
 /**

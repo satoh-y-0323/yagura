@@ -51,6 +51,10 @@ function overlap(one, other) {
   );
 }
 
+function middleOf({ left, top, right, bottom }) {
+  return [(left + right) / 2, (top + bottom) / 2];
+}
+
 /** Whether nothing around what `drawn` found cuts it off sideways. */
 function isWhole({ box, width }) {
   return box.right - box.left > width - 1;
@@ -66,6 +70,28 @@ async function chooseInMenu(page, name, item) {
 async function arrangeFreely(page) {
   await page.click(button("View: Focus", SIDEBAR));
   await page.click(part("menuitemradio", "Arrange freely"));
+}
+
+/** Presses the shortcut that goes to what is asked, else to the header, and back. */
+const toHeader = (page) =>
+  page.chord([...new Set([...CLIPBOARD_KEYS, KEYS.shift])], "h");
+
+/** Whether the focus is on `wanted` or in it. */
+async function holdsFocus(page, wanted) {
+  return page.run(
+    "return arguments[0].contains(document.activeElement);",
+    await page.find(wanted),
+  );
+}
+
+/** Opens a window that runs until the function returned is called, and then ends as if it failed. */
+async function openEnding(app, name) {
+  const ends = join(app.home, `${token()}-ends`);
+  const watch =
+    "setInterval(() => { if (require('fs').existsSync(process.argv[1])) process.exit(3); }, 50)";
+  const command = [process.execPath, "-e", watch, ends];
+  await app.openWindow({ command, folder: app.project, name });
+  return () => appendFileSync(ends, "");
 }
 
 /** Every window at once. */
@@ -733,7 +759,7 @@ test("only a request that ends a window's program has an Allow button that warns
       return fill;
     };
     /**
-     * Has the agent use `tool`, checks the dialog that asks for it once another window is shown, and
+     * Has the agent use `tool`, checks the card that asks for it once another window is shown, and
      * answers it with `decision`.
      */
     const decide = async (tool, headline, step, fill, decision) => {
@@ -744,25 +770,22 @@ test("only a request that ends a window's program has an Allow button that warns
       await page.find(part("region", headline, frame("asker")));
       assert.deepEqual(await page.shown(part("dialog")), []);
       await page.click(row("helper"));
-      const dialog = part("dialog", headline);
-      await page.find(dialog);
-      const shownAt = Date.now();
+      await page.waitGone(part("region", headline, frame("asker")));
+      const card = part("region", headline);
+      await page.find(card);
       await app.capture(step);
-      assert.equal(await fillOf(button("Allow", dialog)), fill, step);
-      assert.ok(
-        await page.run(
+      assert.equal(await fillOf(button("Allow", card)), fill, step);
+      assert.ok(!(await holdsFocus(page, card)), "it took the focus");
+      await toHeader(page);
+      await waitFor("the focus on Deny", async () =>
+        page.run(
           "return arguments[0] === document.activeElement",
-          await page.find(button("Deny", dialog)),
+          await page.find(button("Deny", card)),
         ),
-        "the focus is not on Deny",
       );
-      // The dialog itself takes no click until it has been up for half a second.
-      await waitFor(
-        "the dialog to take a click",
-        () => Date.now() - shownAt > 500,
-      );
-      await page.click(button(decision, dialog));
-      await page.waitGone(dialog);
+      await settled(page, card);
+      await page.click(button(decision, card));
+      await page.waitGone(card);
       await waitFor("the answer", () => lines(answers).length > answered);
       await page.click(row("asker"));
       await page.find(frame("asker"));
@@ -1134,6 +1157,7 @@ test("with Chat open on a small screen, the room, the posts and the waiting wind
     const board = part("region", "Board");
     const chat = part("complementary", "Chat");
     const card = button(/^“release-notes/);
+    const ended = "release-notes-writer-for-the-documentation-archive";
     const waiting = "release-notes-writer-for-the-documentation-site";
     const vendor = "claude-code";
     const asks = async (plan, window, name) => {
@@ -1144,15 +1168,21 @@ test("with Chat open on a small screen, the room, the posts and the waiting wind
     };
 
     const widthBefore = (await page.box(sidebar)).width;
+    const endOne = await openEnding(app, "one that ends");
+    const endOther = await openEnding(app, ended);
     await asks("A plan", waiting, "agent");
-    await page.find(card);
+    await page.find(part("heading", "1 waiting for you", sidebar));
     assert.equal(
       (await page.box(sidebar)).width,
       widthBefore,
       "a long name changed the width of the list",
     );
-    // A second one, for which there is only a count beside the first one's card.
     await asks("Another plan", "helper", "other agent");
+    // The notice of the one that ended first is only a count on the card of the other.
+    endOne();
+    await page.find(button(/^“one that ends/));
+    endOther();
+    await page.find(card);
 
     await page.click(button("Chat", rail));
     await page.fill(part("textbox", undefined, chat), "A post");
@@ -1173,7 +1203,10 @@ test("with Chat open on a small screen, the room, the posts and the waiting wind
           assert.equal(await page.sticksOut(), 0, `${step}-${shown}`);
         };
 
-        await page.find(button("+1 waiting for you"));
+        // The strip tells how many windows wait, and the notification bar tells the notices.
+        await page.find(button("Show the window list", SIDEBAR));
+        const strip = wordsOf(await page.drawn(SIDEBAR)).join(" ");
+        assert.match(strip, /\b2 (Just now|\d+ min)/, step);
         await nothingSticksOut("chat");
         const drawn = await page.drawn(chat);
         for (const [index, one] of drawn.entries()) {
@@ -1196,15 +1229,19 @@ test("with Chat open on a small screen, the room, the posts and the waiting wind
         }
 
         const sentence = await page.drawn(card);
-        const name = sentence.find(({ text }) => text === waiting);
+        const name = sentence.find(({ text }) => text === ended);
         assert.ok(
           name !== undefined && name.box.right - name.box.left > 80,
           `${step}: too little of the name is left`,
         );
+        // The name and what comes after it give way to the icon and to the count of the other.
         assert.ok(
-          sentence.every((one) => one === name || isWhole(one)),
-          `${step}: more than the name is cut short`,
+          sentence.every(
+            (one) => one === name || /exited/.test(one.text) || isWhole(one),
+          ),
+          `${step}: more than the sentence is cut short`,
         );
+        assert.ok(wordsOf(sentence).includes("+1"), `${step}: no count`);
 
         await page.click(button(/^Board/, rail));
         await page.find(button(/^A plan/, board));
@@ -1477,25 +1514,18 @@ test("in a narrow application a strip keeps how many windows wait and the way to
     await page.find(frame("second"));
 
     // The list opens over the windows, which keep their size, and goes when a window is chosen.
-    // Only sideways: the notice lane below has a height of its own, which goes with its notices.
-    const across = async () => {
-      const { left, right } = await page.box(frame("second"));
-      return { left, right };
-    };
-    const before = await across();
+    const before = await page.box(frame("second"));
     await page.click(opener);
     await page.find(row("busy"));
     await app.capture("list");
-    assert.deepEqual(await across(), before);
+    assert.deepEqual(await page.box(frame("second")), before);
     assert.equal(await page.sticksOut(), 0);
     // A row's menu and the dialog it opens are drawn outside the list, yet belong to it.
-    const { x, y } = await page.run(
-      `const more = arguments[0].closest("li").querySelector('[aria-label="Window menu"]');
-       const { x, y, width, height } = more.getBoundingClientRect();
-       return { x: x + width / 2, y: y + height / 2 };`,
+    const more = await page.run(
+      `return arguments[0].closest("li").querySelector('[aria-label="Window menu"]');`,
       await page.find(row("busy")),
     );
-    await page.clickAt(x, y);
+    await page.clickAt(...middleOf(await page.boxOf(more)));
     await page.click(part("menuitem", "Rename…"));
     const dialog = part("dialog", "Rename window");
     await page.click(button("Cancel", dialog));
@@ -1955,18 +1985,38 @@ test("the header of a window tells its name, where it runs, its state and since 
     assert.deepEqual(await page.shown(frame("other")), []);
   }));
 
+/** The file that the window called `name`, opened with `openAsker`, adds its answers to. */
+const answersTo = (app, name) => join(app.home, `${name}-answers`);
+
+/** Has the window called `name` ask for the use of `tool`, wherever the user is. */
+const order = (app, name, tool) =>
+  appendFileSync(`${answersTo(app, name)}-orders`, `${tool}\n`);
+
+/** What a request says of the time it is still open for. */
+const TIME_LEFT = /^Denied automatically in (\d+) s$/;
+
+/** Waits until a request takes a click, which it says of itself on its buttons. */
+async function settled(page, asked) {
+  await waitFor("the request to take a click", async () =>
+    page.run(
+      `return arguments[0].querySelector("[data-takes-answer]") !== null;`,
+      await page.find(asked),
+    ),
+  );
+}
+
 /** Opens a window that asks yagura for what each line typed into it names; answers go to a file. */
-async function openAsker(app) {
-  const answers = join(app.home, "answers");
+async function openAsker(app, name = "asker", helper = "helper") {
+  const answers = answersTo(app, name);
   const bridge = join(process.env.E2E_BIN_DIR, "yagura-mcp");
   await app.openWindow({
-    command: app.program("asker.mjs", bridge, "helper", answers),
+    command: app.program("asker.mjs", bridge, helper, answers),
     folder: app.project,
-    name: "asker",
+    name,
   });
-  await app.page.find(row("helper"));
-  await app.page.click(row("asker"));
-  await app.page.find(frame("asker"));
+  await app.page.find(row(helper));
+  await app.page.click(row(name));
+  await app.page.find(frame(name));
   /** Waits for the answer after the first `count` and returns it. */
   return async (count) => {
     await waitFor("the answer", () => lines(answers).length > count);
@@ -1981,15 +2031,6 @@ test("what yagura asks for the window in view is allowed or denied in a band ove
     const answer = await openAsker(app);
     const post = part("region", /^asker wants to post/, frame("asker"));
     const closing = part("region", /^asker wants to close/, frame("asker"));
-    // A band takes no click until it has been up for half a second.
-    const settled = async (band) => {
-      await page.find(band);
-      const shownAt = Date.now();
-      await waitFor(
-        "the band to take a click",
-        () => Date.now() - shownAt > 500,
-      );
-    };
 
     let count = 0;
     for (const theme of ["Light", "Dark"]) {
@@ -1999,11 +2040,11 @@ test("what yagura asks for the window in view is allowed or denied in a band ove
         await page.layOut(width, 600);
         await app.clickTerminal("asker");
         await page.type(`broadcast_chat${KEYS.enter}`);
-        await settled(post);
+        await settled(page, post);
         const said = wordsOf(await page.drawn(post));
-        for (const word of ["A post to everyone", "Deny", "Allow"])
+        for (const word of ["A post to everyone", "Deny", "Allow", TIME_LEFT])
           assert.ok(
-            said.some((text) => text.includes(word)),
+            said.some((text) => text.match(word)),
             `no ${word} in ${said}`,
           );
         assert.deepEqual(await page.shown(part("dialog")), []);
@@ -2027,11 +2068,11 @@ test("what yagura asks for the window in view is allowed or denied in a band ove
     }
 
     // Arranged freely, all that is asked can be read in a small window too: in the band as long as
-    // it fits with some of the terminal below, else in the dialog.
+    // it fits with some of the terminal below, else on the card.
     await page.layOut(1200, 600);
     await arrangeFreely(page);
     await page.find(frame("helper"));
-    const inDialog = part("dialog", /^asker wants to post/);
+    const onCard = part("region", /^asker wants to post/);
     const sizeTo = async (width, height) => {
       const { right, bottom, left, top } = await page.box(frame("asker"));
       const corner = { x: right - 4, y: bottom - 4 };
@@ -2050,18 +2091,18 @@ test("what yagura asks for the window in view is allowed or denied in a band ove
     };
     await sizeTo(320, 260);
     await ask();
-    await settled(inDialog);
+    await settled(page, onCard);
     assert.deepEqual(await page.shown(post), []);
     await app.capture("small");
-    await page.click(button("Deny", inDialog));
+    await page.click(button("Deny", onCard));
     await answer(count);
     count += 1;
-    await page.waitGone(inDialog);
+    await page.waitGone(onCard);
 
     await sizeTo(500, 400);
     await ask();
-    await settled(post);
-    assert.deepEqual(await page.shown(inDialog), []);
+    await settled(page, post);
+    assert.equal((await page.shown(onCard)).length, 1, "asked twice");
     const { hidden, lines: linesInView } = await page.run(
       `const [band] = arguments;
        const frame = band.closest("[data-window-frame]").getBoundingClientRect();
@@ -2094,37 +2135,34 @@ test("what yagura asks for the window in view is allowed or denied in a band ove
     await app.capture("fits");
 
     // Where the user went meanwhile keeps the keyboard once the question is answered.
-    const holdsFocus = async (wanted) =>
-      page.run(
-        "return arguments[0].contains(document.activeElement);",
-        await page.find(wanted),
-      );
-    const isAnsweredAt = async (place) => {
-      await settled(inDialog);
-      await page.click(button("Deny", inDialog));
+    const isAnsweredAt = async (place, step) => {
+      await page.waitGone(post);
+      await settled(page, onCard);
+      await app.capture(`over-${step}`);
+      await page.click(button("Deny", onCard));
       await answer(count);
       count += 1;
-      await page.waitGone(inDialog);
+      await page.waitGone(onCard);
       await waitFor("the keyboard where the user went", () =>
-        holdsFocus(place),
+        holdsFocus(page, place),
       );
     };
     await page.click(row("helper"));
-    await isAnsweredAt(frame("helper"));
+    await isAnsweredAt(frame("helper"), "another-window");
     await page.click(row("asker"));
     await ask();
-    await settled(post);
+    await settled(page, post);
     await page.click(button("Settings", SIDEBAR));
-    await isAnsweredAt(part("region", "Settings"));
+    await isAnsweredAt(part("region", "Settings"), "settings");
     await page.click(row("asker"));
     await chooseInMenu(page, "asker", "Show only this window");
     await page.waitGone(frame("helper"));
 
-    // The map shows no window whole, so what is asked is in the dialog there.
+    // The map shows no window whole, so what is asked is on the card there.
     await ask();
-    await settled(post);
+    await settled(page, post);
     await page.click(button("See all windows", frame("asker")));
-    await isAnsweredAt(MAP);
+    await isAnsweredAt(MAP, "map");
     await page.click(button(/^asker, /, MAP));
     await page.waitGone(MAP);
     // Once the window has grown to its place, a click finds its terminal.
@@ -2134,7 +2172,7 @@ test("what yagura asks for the window in view is allowed or denied in a band ove
     await page.layOut(1200, 600);
     await app.clickTerminal("asker");
     await page.type(`close_window${KEYS.enter}`);
-    await settled(closing);
+    await settled(page, closing);
     const ids = wordsOf(await page.drawn(closing)).filter((word) =>
       /^w[0-9a-z]{8}$/.test(word),
     );
@@ -2145,6 +2183,401 @@ test("what yagura asks for the window in view is allowed or denied in a band ove
     await answer(count);
   }));
 
+/** Which ends of what an agent wants to send are in view where the request shows it. */
+async function endsInView(page, asked) {
+  return page.run(
+    `const text = arguments[0].querySelector("pre").firstChild;
+     const around = text.parentElement.parentElement.getBoundingClientRect();
+     const { length } = text.data;
+     const isInView = (from, to) => {
+       const range = document.createRange();
+       range.setStart(text, from);
+       range.setEnd(text, to);
+       const { top, bottom } = range.getBoundingClientRect();
+       return top >= around.top && bottom <= around.bottom;
+     };
+     return { start: isInView(0, 1), end: isInView(length - 1, length) };`,
+    await page.find(asked),
+  );
+}
+
+/** What a request says of who asks, of what and for how long that is not all in view. */
+async function cutOff(page, asked) {
+  return page.run(
+    `const [request] = arguments;
+     const around = request.getBoundingClientRect();
+     const parts = [...request.querySelectorAll("p, button")];
+     return parts.filter((part) => {
+       if (!part.checkVisibility({ visibilityProperty: true })) return false;
+       const range = document.createRange();
+       range.selectNodeContents(part);
+       return [...range.getClientRects()].some((line) => {
+         const [x, y] = [line.x + line.width / 2, line.y + line.height / 2];
+         return line.width > 0 && !(
+           line.left >= around.left && line.right <= around.right + 1 &&
+           line.top >= around.top && line.bottom <= around.bottom + 1 &&
+           request.contains(document.elementFromPoint(x, y))
+         );
+       });
+     }).map((part) => part.innerText);`,
+    await page.find(asked),
+  );
+}
+
+/** Has a window that writes down every key it is sent, shown and with the keyboard in it. */
+async function openTypist(app) {
+  const typist = recorder(app, "ready");
+  await app.openWindow({
+    command: typist.command,
+    folder: app.project,
+    name: "typist",
+  });
+  await app.page.click(row("typist"));
+  await app.page.find(frame("typist"));
+  await app.clickTerminal("typist");
+  /** Whether what is typed still goes to it, wherever the focus was before. */
+  typist.isTypedInto = async () => {
+    const typed = token();
+    await app.page.type(typed);
+    await waitFor("the typing in the terminal", () =>
+      contents(typist.received).endsWith(typed),
+    );
+  };
+  return typist;
+}
+
+const DENIED = /request was denied/;
+/** What a request says while there is more to scroll to. */
+const MORE = "More below";
+
+test("what another window asks is answered on a card by the keyboard alone, which stays where the user types", () =>
+  withApp(
+    "card",
+    async (app) => {
+      const { page } = app;
+      await app.connected();
+      const answer = await openAsker(app);
+      const typist = await openTypist(app);
+      const asked = part("region", /^asker wants to post/);
+      const press = (key) => page.chord([], key);
+      const timeLeft = async () => {
+        const said = wordsOf(await page.drawn(asked));
+        const left = said.map((text) => TIME_LEFT.exec(text)?.[1]);
+        return Number(left.find((seconds) => seconds !== undefined));
+      };
+      await page.run(
+        `globalThis.moving = 0;
+         const look = () => {
+           globalThis.moving = Math.max(globalThis.moving, document.getAnimations().length);
+           requestAnimationFrame(look);
+         };
+         look();`,
+      );
+
+      // It comes up while the user types, and none of the keys goes to it.
+      await page.layOut(1200, 600);
+      await app.clickTerminal("typist");
+      await typist.isTypedInto();
+      order(app, "asker", "broadcast_chat");
+      await page.type("typed while it comes up ");
+      await settled(page, asked);
+      await page.type(KEYS.enter);
+      await typist.isTypedInto();
+      assert.equal(lines(answersTo(app, "asker")).length, 0);
+
+      // It lies over the terminal, below the header, and leaves the rest of it to the user.
+      const card = await page.box(asked);
+      assert.ok(card.top >= (await page.box(header("typist"))).bottom - 1);
+      assert.ok(card.left > (await page.box(frame("typist"))).left + 100);
+      await app.clickTerminal("typist");
+      await typist.isTypedInto();
+
+      // By the keyboard to the card and back, then through it to the end of what would be posted.
+      await page.layOut(800, 400);
+      await settled(page, asked);
+      await toHeader(page);
+      await focusIsOn(page, /^Deny$/);
+      await app.capture("focus");
+      await toHeader(page);
+      await typist.isTypedInto();
+      await toHeader(page);
+      await focusIsOn(page, /^Deny$/);
+      await press(KEYS.tab);
+      await focusIsOn(page, /^Allow$/);
+      await press(KEYS.tab);
+      assert.deepEqual(await endsInView(page, asked), {
+        start: true,
+        end: false,
+      });
+      const tellsMore = async () =>
+        wordsOf(await page.drawn(asked)).includes(MORE);
+      assert.ok(await tellsMore(), "nothing tells of the rest of the post");
+      for (let presses = 0; (await tellsMore()) && presses < 100; presses += 1)
+        await page.hold(KEYS.down);
+      assert.ok(!(await tellsMore()), "the end of the post is not reached");
+      assert.ok((await endsInView(page, asked)).end, "yet it is not in view");
+      await app.capture("end");
+
+      await toHeader(page);
+      await typist.isTypedInto();
+      await toHeader(page);
+      await focusIsOn(page, /^Deny$/);
+      await press(KEYS.enter);
+      assert.match(await answer(0), DENIED);
+      await page.waitGone(asked);
+      await typist.isTypedInto();
+
+      // What is opened over the next one meanwhile does not become the place to go back to.
+      order(app, "asker", "broadcast_chat");
+      await settled(page, asked);
+      await toHeader(page);
+      await focusIsOn(page, /^Deny$/);
+      const box = part("dialog");
+      await page.chord([...new Set([...CLIPBOARD_KEYS, KEYS.shift])], "p");
+      await page.find(box);
+      await press(KEYS.escape);
+      await page.waitGone(box);
+      await focusIsOn(page, /^Deny$/);
+      await settled(page, asked);
+      await press(KEYS.tab);
+      await focusIsOn(page, /^Allow$/);
+      await press(KEYS.enter);
+      assert.ok(!DENIED.test(await answer(1)));
+      await page.waitGone(asked);
+      await typist.isTypedInto();
+
+      let count = 2;
+      for (const theme of ["Light", "Dark"]) {
+        await page.layOut(1200, 600);
+        await app.chooseTheme(theme);
+        for (const [width, height] of [
+          [1200, 600],
+          [800, 400],
+        ]) {
+          const step = `${theme.toLowerCase()}-${width}`;
+          await page.layOut(width, height);
+          order(app, "asker", "broadcast_chat");
+          await settled(page, asked);
+          await app.capture(step);
+
+          // Who asks whom for what, and for how long, whole beside the edge of the window.
+          const drawn = await page.drawn(asked);
+          const said = wordsOf(drawn);
+          for (const word of [
+            /^asker$/,
+            /wants to post/,
+            /^From$/,
+            /^To$/,
+            /^broadcast_chat$/,
+            /^Deny$/,
+            /^Allow$/,
+            TIME_LEFT,
+          ])
+            assert.ok(
+              said.some((text) => word.test(text)),
+              `${step}: no ${word} in ${said}`,
+            );
+          assert.deepEqual(await cutOff(page, asked), [], step);
+          const { start, end } = await endsInView(page, asked);
+          assert.ok(start, `${step}: the post does not begin in view`);
+          assert.equal(said.includes(MORE), !end, `${step}: is there more`);
+          assert.equal(await page.sticksOut(), 0, step);
+          await areReadable(page, asked, theme);
+          assert.deepEqual(await page.shown(part("dialog")), []);
+          const seconds = await timeLeft();
+          assert.ok(seconds > 0 && seconds <= 60, `${seconds} s are left`);
+          await waitFor("less time", async () => (await timeLeft()) < seconds);
+
+          await page.click(button("Deny", asked));
+          assert.match(await answer(count), DENIED, step);
+          count += 1;
+          await page.waitGone(asked);
+        }
+      }
+      assert.equal(await page.run("return globalThis.moving"), 0);
+    },
+    { reducedMotion: true },
+  ));
+
+test("requests that come together are answered one after the other, the oldest first, and not through what is open over them", () =>
+  withApp("card-order", async (app) => {
+    const { page } = app;
+    await app.connected();
+    const first = await openAsker(app, "asker", "helper");
+    const second = await openAsker(app, "rival", "aide");
+    const typist = await openTypist(app);
+    const ofAsker = part("region", /^asker wants to post/);
+    const ofRival = part("region", /^rival wants to post/);
+    const answered = (name) => lines(answersTo(app, name)).length;
+    await page.layOut(1200, 600);
+
+    // One at a time, and the second click of a double click answers nothing.
+    order(app, "asker", "broadcast_chat");
+    await page.find(ofAsker);
+    order(app, "rival", "broadcast_chat");
+    await waitFor("both to be counted", async () =>
+      wordsOf(await page.drawn(ofAsker)).some((text) => /^1 of 2/.test(text)),
+    );
+    await settled(page, ofAsker);
+    assert.deepEqual(await page.shown(ofRival), []);
+    await app.capture("two");
+    await page.clickAt(...middleOf(await page.box(button("Deny", ofAsker))), 2);
+    assert.match(await first(0), DENIED);
+    await settled(page, ofRival);
+    assert.equal(answered("rival"), 0);
+    await typist.isTypedInto();
+
+    // An open dialog keeps the keyboard, and the card behind it takes nothing until it closes.
+    // The page is laid out so wide that the card is beside the dialog.
+    await page.layOut(1800, 600);
+    await settled(page, ofRival);
+    const deny = await page.find(button("Deny", ofRival));
+    const spot = middleOf(await page.boxOf(deny));
+    await page.click(button("New window", SIDEBAR));
+    const form = part("dialog", "New window");
+    await page.find(part("radio", "Shell", form));
+    await app.capture("behind");
+    await toHeader(page);
+    assert.ok(await holdsFocus(page, form));
+    const { x, y } = await page.onScreen({ x: spot[0], y: spot[1] });
+    assert.ok(
+      await page.run(
+        `const [form, deny, x, y] = arguments;
+         const isAt = (part) => {
+           const { left, top, right, bottom } = part.getBoundingClientRect();
+           return left <= x && x <= right && top <= y && y <= bottom;
+         };
+         return isAt(deny) && !isAt(form);`,
+        await page.find(form),
+        deny,
+        x,
+        y,
+      ),
+      "Deny is not beside the dialog",
+    );
+    await page.clickAt(...spot);
+    await toHeader(page);
+    if ((await page.shown(form)).length > 0) await page.type(KEYS.escape);
+    await page.waitGone(form);
+    await settled(page, ofRival);
+    assert.equal(answered("rival"), 0);
+    await page.layOut(1200, 600);
+    await settled(page, ofRival);
+
+    // So does an open menu, which the click only closes.
+    await page.click(button("Window menu", frame("typist")));
+    await page.find(part("menu"));
+    await app.capture("menu");
+    await page.clickAt(...middleOf(await page.box(button("Deny", ofRival))));
+    await page.waitGone(part("menu"));
+    await settled(page, ofRival);
+    assert.equal(answered("rival"), 0);
+
+    // One in the window in view and one elsewhere: both can be answered, from the older one.
+    await page.click(row("asker"));
+    await page.find(frame("asker"));
+    await app.clickTerminal("asker");
+    order(app, "asker", "broadcast_chat");
+    await settled(page, part("region", /^asker wants to post/, frame("asker")));
+    await page.find(ofRival);
+    assert.ok(
+      !overlap(await page.box(ofAsker), await page.box(ofRival)),
+      "the card hides the band",
+    );
+    await app.capture("band-and-card");
+    await toHeader(page);
+    await focusIsOn(page, /^Deny$/);
+    assert.ok(await holdsFocus(page, ofRival), "not the older one first");
+    await toHeader(page);
+    await waitFor("the focus in the band", () => holdsFocus(page, ofAsker));
+    await toHeader(page);
+    await waitFor(
+      "the focus back in the terminal",
+      async () =>
+        !(await holdsFocus(page, ofAsker)) &&
+        !(await holdsFocus(page, ofRival)) &&
+        (await holdsFocus(page, frame("asker"))),
+    );
+    await toHeader(page);
+    await waitFor("the focus on the card", () => holdsFocus(page, ofRival));
+    await page.type(KEYS.enter);
+    assert.match(await second(0), DENIED);
+    await page.waitGone(ofRival);
+    await toHeader(page);
+    await waitFor("the focus in the band", () => holdsFocus(page, ofAsker));
+    // One that comes up elsewhere meanwhile leaves the keyboard on the button it is on.
+    order(app, "rival", "broadcast_chat");
+    await settled(page, ofRival);
+    await focusIsOn(page, /^Deny$/);
+    assert.ok(await holdsFocus(page, ofAsker), "not on the button it was on");
+    await page.type(KEYS.enter);
+    assert.match(await first(1), DENIED);
+    await page.waitGone(ofAsker);
+    await waitFor(
+      "the focus back in the terminal",
+      async () =>
+        !(await holdsFocus(page, ofRival)) &&
+        (await holdsFocus(page, frame("asker"))),
+    );
+    await settled(page, ofRival);
+    await page.click(button("Deny", ofRival));
+    assert.match(await second(1), DENIED);
+  }));
+
+test("the notification bar tells no waiting window, and is there only as long as it holds a notice", () =>
+  withApp("notice-bar", async (app) => {
+    const { page } = app;
+    await app.connected();
+    const { open, works, asks } = speakers(app);
+    const bar = part("region", "Notification bar");
+    await open("waiter");
+    await works("waiter", "npm test");
+    const end = await openEnding(app, "ending");
+    await openTypist(app);
+    // Low enough for every screen, as what is seen of the last line is counted on it.
+    await page.layOut(1200, 500);
+
+    // The line above the one that is typed on, at the very end of the terminal.
+    await page.type(KEYS.enter.repeat(40));
+    const last = randomColour();
+    await page.type(paint(last) + KEYS.enter);
+    await app.painted(last);
+    const { pixels } = await page.look(last);
+    const isInView = () =>
+      waitFor(
+        "the last line in view",
+        async () => (await page.look(last)).pixels === pixels,
+      );
+
+    const alone = await page.box(frame("typist"));
+    await asks("waiter", "publish");
+    await page.find(part("heading", "1 waiting for you", SIDEBAR));
+    assert.deepEqual(await page.shown(bar), []);
+    assert.deepEqual(await page.box(frame("typist")), alone);
+
+    end();
+    await page.find(bar);
+    assert.ok(
+      wordsOf(await page.drawn(bar)).every((text) => !text.includes("waiter")),
+    );
+    await waitFor(
+      "the window above the bar",
+      async () =>
+        (await page.box(frame("typist"))).bottom <= (await page.box(bar)).top,
+    );
+    await isInView();
+    await app.capture("shown");
+
+    await page.click(button("Dismiss this notice", bar));
+    await page.waitGone(bar);
+    await waitFor(
+      "the window as high as before",
+      async () => (await page.box(frame("typist"))).bottom === alone.bottom,
+    );
+    await isInView();
+    await app.capture("gone");
+  }));
+
 test("everything in the header of a window can be done with the keyboard alone, and nothing moves where the system asks for less motion", () =>
   withApp(
     "header-keys",
@@ -2153,10 +2586,8 @@ test("everything in the header of a window can be done with the keyboard alone, 
       await app.connected();
       const answer = await openAsker(app);
       const press = (key, modifiers = []) => page.chord(modifiers, key);
-      const toHeader = () =>
-        press("h", [...new Set([...CLIPBOARD_KEYS, KEYS.shift])]);
       const choose = async (item) => {
-        await toHeader();
+        await toHeader(page);
         await focusIsOn(page, /^Window menu$/);
         await press(KEYS.enter);
         const menu = await page.find(part("menu"));
@@ -2184,20 +2615,19 @@ test("everything in the header of a window can be done with the keyboard alone, 
 
       // From the terminal to the header and back.
       await app.clickTerminal("asker");
-      await toHeader();
+      await toHeader(page);
       await focusIsOn(page, /^Window menu$/);
       await app.capture("on-the-menu");
-      await toHeader();
+      await toHeader(page);
 
       // The band, without the focus having left the terminal by itself.
       await page.type(`broadcast_chat${KEYS.enter}`);
       const band = part("region", /^asker wants to post/, frame("asker"));
       await page.find(band);
-      const shownAt = Date.now();
-      await toHeader();
+      await toHeader(page);
       await focusIsOn(page, /^Deny$/);
       await app.capture("on-the-band");
-      await waitFor("the band to take a key", () => Date.now() - shownAt > 500);
+      await settled(page, band);
       await press(KEYS.enter);
       assert.match(await answer(0), /request was denied/);
       await page.waitGone(band);
@@ -2205,12 +2635,11 @@ test("everything in the header of a window can be done with the keyboard alone, 
       // The answer sent the keyboard back to the terminal, where the next question is asked.
       await page.type(`broadcast_chat${KEYS.enter}`);
       await page.find(band);
-      const againAt = Date.now();
-      await toHeader();
+      await toHeader(page);
       await focusIsOn(page, /^Deny$/);
       await press(KEYS.tab);
       await focusIsOn(page, /^Allow$/);
-      await waitFor("the band to take a key", () => Date.now() - againAt > 500);
+      await settled(page, band);
       await press(KEYS.enter);
       assert.doesNotMatch(await answer(1), /request was denied/);
       await page.waitGone(band);
@@ -2226,7 +2655,7 @@ test("everything in the header of a window can be done with the keyboard alone, 
       await focusIsOn(page, /^asker/);
       await press(KEYS.escape);
       await page.waitGone(MAP);
-      await toHeader();
+      await toHeader(page);
       await focusIsOn(page, /^Window menu$/);
       await press(KEYS.tab, [KEYS.shift]);
       await focusIsOn(page, /^See all windows$/);

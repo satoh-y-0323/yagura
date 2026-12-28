@@ -6,12 +6,8 @@
 import { describe, it, expect } from 'vitest';
 
 import { sanitizeForDisplay } from '../display/untrusted-text';
-import { resolveMessages, type TitleParts } from './messages';
-import {
-  describeGoToCallingWindowParts,
-  describeWindowCall,
-  describeWindowCallParts,
-} from './render';
+import { resolveMessages } from './messages';
+import { describeWindowCall } from './render';
 
 describe('unknownReasons', () => {
   it('unknownReasons.short/explanation/chatWord each cover exactly the six UnknownReason wire values', () => {
@@ -29,31 +25,19 @@ describe('unknownReasons', () => {
   });
 });
 
-// A lane card cuts only the name short, so each sentence it draws is the parts put together.
-it('builds the window call titles and the card’s go-to sentence from their parts, and leaves the exited card’s go-to sentence as it is', () => {
+it('says what a window that started waiting needs, quoting its name, and leaves the go-to button’s sentence unquoted', () => {
   const english = resolveMessages();
-  const { workArea } = english;
-  const joined = (parts: TitleParts): string =>
-    `${parts.before}${parts.name}${parts.after}${parts.state ?? ''}`;
   const reviewer = sanitizeForDisplay('reviewer');
+  expect(describeWindowCall(english, reviewer, 'waiting_approval')).toBe(
+    '“reviewer” needs approval'
+  );
+  expect(describeWindowCall(english, reviewer, 'waiting_input')).toBe('“reviewer” needs input');
+  expect(english.workArea.goToWindow(reviewer)).toBe('Go to reviewer');
+});
 
-  for (const [status, sentence] of [
-    ['waiting_approval', '“reviewer” needs approval'],
-    ['waiting_input', '“reviewer” needs input'],
-  ] as const) {
-    const parts = describeWindowCallParts(english, reviewer, status);
-    expect(parts.name).toBe('reviewer');
-    expect(joined(parts)).toBe(sentence);
-    // The icon of the status stands in for these words alone, so the name keeps both its quotes.
-    expect(`${parts.before}${parts.name}${parts.after}`).toBe('“reviewer”');
-    expect(parts.sentence).toBe(sentence);
-    expect(describeWindowCall(english, reviewer, status)).toBe(sentence);
-  }
-
-  const goTo = describeGoToCallingWindowParts(english, reviewer);
-  expect(goTo.name).toBe('reviewer');
-  expect(joined(goTo)).toBe('Go to “reviewer”');
-  expect(goTo.sentence).toBe(`${goTo.before}${goTo.name}${goTo.after}`);
-  expect(goTo.sentence).toBe('Go to “reviewer”');
-  expect(workArea.goToWindow(reviewer)).toBe('Go to reviewer');
+it('says how long a request still waits in seconds, and in minutes once that is long', () => {
+  const { approvalTimeLeft } = resolveMessages().dialogs;
+  expect(approvalTimeLeft(60)).toBe('Denied automatically in 60 s');
+  expect(approvalTimeLeft(119)).toBe('Denied automatically in 119 s');
+  expect(approvalTimeLeft(600)).toBe('Denied automatically in 10 min 0 s');
 });

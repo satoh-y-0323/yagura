@@ -7,6 +7,7 @@
  * repeats are stopped when they go to an element the key acts on.
  */
 
+import { isDialogKey } from './dialog-keys';
 import type { ActionId, KeyMap } from './key-binding';
 import { chordOfEvent, isImeKey, keyNameOf, type KeyEventLike } from './key-chord';
 import type { KeyboardPlatform } from './keyboard-platform';
@@ -37,11 +38,11 @@ export interface KeyupLike {
 export interface ShortcutDispatcherDeps {
   /** The current bindings; read on every keydown so a change applies at once. */
   bindings: () => KeyMap;
-  /** Whether a modal dialog is open; the dialog then owns every key. */
+  /** Whether a modal dialog is open; the dialog then owns every key, and no action runs. */
   isModalOpen: () => boolean;
   /** Runs a matched action. */
   run: (action: ActionId) => void;
-  /** The platform whose reload keys are cancelled. */
+  /** The platform whose reload and editing keys are told apart. */
   platform: KeyboardPlatform;
   /** Whether `target` is the terminal's input, which a held focus key must not reach. */
   isTerminalInput: (target: unknown) => boolean;
@@ -161,6 +162,16 @@ function inputActs(facts: TargetFacts, enter: boolean): boolean {
   return enter && facts.inForm && IMPLICIT_SUBMIT_INPUT_TYPES.has(type);
 }
 
+/** Whether an element with `facts` is typed in. */
+function isTextField(facts: TargetFacts): boolean {
+  const type = facts.type ?? '';
+  return (
+    facts.isContentEditable ||
+    facts.tagName === 'textarea' ||
+    (facts.tagName === 'input' && !BUTTON_INPUT_TYPES.has(type) && !TOGGLE_INPUT_TYPES.has(type))
+  );
+}
+
 /** The dispatcher, bound to its dependencies. */
 export interface ShortcutDispatcher {
   /** Handles one keydown; meant for a window-level listener in the capture phase. */
@@ -215,8 +226,10 @@ function pressKeyOf(event: { code: string }): string | null {
 /**
  * Builds the shortcut dispatcher. A matched keydown is stopped and runs its
  * action once (a held-down repeat is stopped but not run again); anything
- * else, a composing key, or any key while a modal dialog is open is left for
- * the terminal and the inputs. A reload key only has its default cancelled,
+ * else, or a composing key, is left for the terminal and the inputs. While a
+ * modal dialog is open a matched key runs nothing and goes to the dialog, but
+ * the system and the web view do nothing with it either, unless the dialog
+ * needs it ({@link isDialogKey}). A reload key only has its default cancelled,
  * whatever the state, and still reaches the terminal.
  *
  * A press belongs to the element and the place its first keydown went to. Once
@@ -281,6 +294,7 @@ export function createShortcutDispatcher(deps: ShortcutDispatcherDeps): Shortcut
     // The dialog takes over the keyboard, so the recording gives way to it.
     if (deps.isModalOpen()) {
       finish(null);
+      dispatch(event);
       return;
     }
     // Stopping a composing key would break the input method's conversion.
@@ -296,12 +310,23 @@ export function createShortcutDispatcher(deps: ShortcutDispatcherDeps): Shortcut
   }
 
   function dispatch(event: KeydownLike): void {
-    if (isImeKey(event) || deps.isModalOpen()) {
-      return;
-    }
     const chord = chordOfEvent(event);
     const action = chord === null ? undefined : deps.bindings().get(chord);
     if (action === undefined) {
+      return;
+    }
+    if (isImeKey(event)) {
+      // No input method of macOS takes a key with Cmd, but its app menu does.
+      if (deps.platform === 'mac' && event.metaKey) {
+        event.preventDefault();
+      }
+      return;
+    }
+    if (deps.isModalOpen()) {
+      const isInText = isTextField(deps.targetFactsOf(event.target));
+      if (!isDialogKey(event, isInText, deps.platform)) {
+        event.preventDefault();
+      }
       return;
     }
     stop(event);

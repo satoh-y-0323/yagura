@@ -13,7 +13,6 @@
   import Icon from './Icon.svelte';
   import IconButton from './IconButton.svelte';
   import { renewModalPlace } from './modal-place';
-  import { focusAutofocusDelegate, shouldRefocus } from './modal-refocus';
   import { keepFocus } from './focus-keeper';
 
   keepFocus();
@@ -33,8 +32,6 @@
   export let title: UiText | DisplayLine | null = null;
   /** The dialog's accessible name; `null` leaves the dialog without one. */
   export let label: UiText | DisplayLine | null = null;
-  /** The id of the element inside that names the dialog, in place of `label`. */
-  export let labelledBy: string | null = null;
   /**
    * Called once per opening, after the slot shows the values it was opened
    * with; for what autofocus cannot do, such as selecting a field's text.
@@ -44,16 +41,10 @@
   export let variant: 'form' | 'picker' = 'form';
   /** The window the dialog is about, or null; decides where focus goes once it closes. */
   export let subject: string | null = null;
-  /**
-   * Identifies what the open dialog is about; when it changes while the dialog
-   * stays open, focus goes back to the dialog's autofocus element.
-   */
-  export let refocusKey: string | null = null;
 
   let dialogElement: HTMLDialogElement | null = null;
 
   const titleId = `modal-dialog-title-${instanceCount++}`;
-  $: nameId = title !== null ? titleId : labelledBy;
 
   const focusPort = modalFocusPort();
   let focusToken: ModalFocusToken | null = null;
@@ -99,25 +90,6 @@
     if (element.open && current === opening) {
       onOpened?.();
     }
-  }
-
-  let lastRefocusKey: string | null = null;
-
-  // Reads and writes its own state in here so the `$:` below depends on its
-  // arguments only.
-  function refocusOnKeyChange(element: HTMLDialogElement, key: string | null, open: boolean): void {
-    const refocus = shouldRefocus(lastRefocusKey, key, open && element.open);
-    lastRefocusKey = key;
-    if (refocus) {
-      // A key held over the old subject must not answer the new one.
-      renewModalPlace(element);
-      focusAutofocusDelegate(element);
-    }
-  }
-
-  // Must stay after the open/close block: it needs the dialog already shown.
-  $: if (dialogElement !== null) {
-    refocusOnKeyChange(dialogElement, refocusKey, isOpen);
   }
 
   // The browser turns an Escape into `cancel` even when the input method owns
@@ -182,7 +154,7 @@
   class="modal-dialog"
   data-variant={variant}
   aria-label={label ?? undefined}
-  aria-labelledby={nameId ?? undefined}
+  aria-labelledby={title === null ? undefined : titleId}
   bind:this={dialogElement}
   style:max-width={maxWidth}
   on:keydown={handleKeydown}

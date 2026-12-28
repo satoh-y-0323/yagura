@@ -1,11 +1,10 @@
 <script lang="ts">
   /**
    * The notice lane: one line at the foot of the work surface, in the layout
-   * rather than over it; the counts get a second line only where they would leave
+   * rather than over it; the count gets a second line only where it would leave
    * a lone card too little for a name. Display only: which cards show, in what order, and
    * how many are left over is the feed's; this draws them left to right and
-   * calls back. While it holds nothing it stays as an empty band of the same
-   * height and is no landmark.
+   * calls back. While it holds nothing it is not drawn, and the terminals have its height.
    *
    * Focus moves only off a card that leaves. Closed with a pointer, it goes
    * back through `onReturnFocus`; closed from the keyboard, or gone for any
@@ -19,8 +18,6 @@
 
   import type { LaneItem, NoticeFeedOutput } from '../notices/notice-feed';
   import { keptFocusTarget, type FocusTreeReader } from '../session/focus-moves';
-  import type { NoticeText } from '../notices/notice-model';
-  import { STATUS_PRESENTATION } from '../status-presentation';
   import { banners } from '../ui-messages';
   import Icon from './Icon.svelte';
   import IconButton from './IconButton.svelte';
@@ -30,27 +27,19 @@
 
   keepFocus();
 
-  /** The waiting count's mark is `moreCallsStatus`: the most urgent status among the calls that did not fit. */
-  export let lane: Pick<
-    NoticeFeedOutput['lane'],
-    'visible' | 'moreCalls' | 'moreCallsStatus' | 'moreNotices'
-  >;
-  /** The tooltip's line under each card's sentence, by card id; the shell decides what it says. */
-  export let secondLines: ReadonlyMap<string, NoticeText> = new Map();
+  export let lane: Pick<NoticeFeedOutput['lane'], 'visible' | 'moreNotices'>;
   /** False while the app is hidden or not focused; the shell decides. */
   export let timersRunning: boolean;
   /** A card's body was pressed; what that does is the shell's. */
   export let onPress: (item: LaneItem) => void;
   export let onDismiss: (item: LaneItem) => void;
   export let onExpire: (item: LaneItem) => void;
-  /** Opens the sidebar's Needs you filter. */
-  export let onShowWaiting: () => void;
   /** Opens the Notifications list. */
   export let onShowNotifications: () => void;
   /** Gives focus back to the home of what the work area shows now, leaving what it shows as it is. */
   export let onReturnFocus: () => void;
-  /** The lane's element, for the shell to measure. */
-  export let element: HTMLElement | undefined = undefined;
+
+  let element: HTMLElement | undefined;
 
   /** The time a card takes to move, from the token; it is zero where motion is reduced. */
   function moveDurationMs(): number {
@@ -63,7 +52,7 @@
   /** A card whose own press took it off; its action moves focus. */
   let pressedId: string | null = null;
 
-  $: empty = lane.visible.length === 0 && lane.moreCalls === 0 && lane.moreNotices === 0;
+  $: empty = lane.visible.length === 0 && lane.moreNotices === 0;
   $: alone = lane.visible.length === 1;
 
   function cardElement(id: string): HTMLElement | null {
@@ -189,42 +178,27 @@
   }
 </script>
 
-<!-- A section with an accessible name is a region landmark; an empty lane has no name. -->
-<section
-  class="notice-lane"
-  class:notice-lane--alone={alone}
-  aria-label={empty ? undefined : banners.noticeLane}
-  bind:this={element}
-  on:focusin={forgetPress}
->
-  {#each lane.visible as item (item.id)}
-    <div class="notice-lane__slot" class:notice-lane__slot--alone={alone} animate:glide>
-      <LaneCard
-        {item}
-        secondLine={secondLines.get(item.id) ?? null}
-        {timersRunning}
-        onPress={() => press(item)}
-        onDismiss={(event: MouseEvent) => void dismiss(item, event)}
-        onExpire={() => onExpire(item)}
-      />
-    </div>
-  {/each}
-  {#if lane.moreCalls > 0 || lane.moreNotices > 0}
-    <div class="notice-lane__more">
-      {#if lane.moreCalls > 0}
-        {@const presentation = STATUS_PRESENTATION[lane.moreCallsStatus]}
-        <IconButton
-          class="notice-lane__count"
-          label={banners.waitingForYouMore(lane.moreCalls)}
-          on:click={onShowWaiting}
-        >
-          <span class="notice-lane__mark notice-lane__mark--call"
-            ><Icon name={presentation.icon} size="xs" /></span
-          >
-          {banners.laneCount(lane.moreCalls)}
-        </IconButton>
-      {/if}
-      {#if lane.moreNotices > 0}
+{#if !empty}
+  <section
+    class="notice-lane"
+    class:notice-lane--alone={alone}
+    aria-label={banners.noticeLane}
+    bind:this={element}
+    on:focusin={forgetPress}
+  >
+    {#each lane.visible as item (item.id)}
+      <div class="notice-lane__slot" class:notice-lane__slot--alone={alone} animate:glide>
+        <LaneCard
+          {item}
+          {timersRunning}
+          onPress={() => press(item)}
+          onDismiss={(event: MouseEvent) => void dismiss(item, event)}
+          onExpire={() => onExpire(item)}
+        />
+      </div>
+    {/each}
+    {#if lane.moreNotices > 0}
+      <div class="notice-lane__more">
         <IconButton
           class="notice-lane__count"
           label={banners.notificationsMore(lane.moreNotices)}
@@ -233,10 +207,10 @@
           <span class="notice-lane__mark"><Icon name="bell" size="xs" /></span>
           {banners.laneCount(lane.moreNotices)}
         </IconButton>
-      {/if}
-    </div>
-  {/if}
-</section>
+      </div>
+    {/if}
+  </section>
+{/if}
 
 <style>
   .notice-lane {
@@ -265,12 +239,12 @@
     row-gap: var(--space-1);
     height: auto;
     min-height: var(--notice-lane-height);
-    /* Room for the focus ring of a card or a count, which the lane would clip. With the line on top
+    /* Room for the focus ring of a card or the count, which the lane would clip. With the line on top
        it leaves one row of cards in the lane's own height. */
     padding-block: calc(var(--space-1) - var(--line-width)) var(--space-1);
   }
 
-  /* Wraps the counts once they would leave it less than a card's minimum; alone on its line, it
+  /* Wraps the count once it would leave it less than a card's minimum; alone on its line, it
      shrinks with the lane. */
   .notice-lane__slot--alone {
     flex: 1 1 var(--lane-card-min-width);
@@ -327,10 +301,6 @@
   .notice-lane__mark {
     display: inline-flex;
     flex: 0 0 auto;
-  }
-
-  .notice-lane__mark--call {
-    color: var(--on-lamp-weak);
   }
 
   @media (forced-colors: active) {

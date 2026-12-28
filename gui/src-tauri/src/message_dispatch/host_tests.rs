@@ -484,6 +484,7 @@ fn followed_by_pushes(answer: SentFrame) -> Vec<SentFrame> {
                 target: None,
                 text: None,
                 room: None,
+                remaining_ms: None,
             },
         },
         DaemonMessage::StatusChanged {

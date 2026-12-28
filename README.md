@@ -68,8 +68,9 @@ allow it.
 **You decide**
 
 - Closing, interrupting or messaging another window waits for your decision: in a
-  band over the window that asks while you look at it, else in an approval dialog. Turn
-  auto-approval on per tool in Settings > Permissions.
+  band over the window that asks while you look at it, else on a card over the work area. Both say
+  how long is left until yagura denies it by itself. Turn auto-approval on per tool in
+  Settings > Permissions.
 - New plans wait for your approval before any task window opens.
 - yagura never touches a CLI's credentials. Each CLI signs in the way it always does.
 

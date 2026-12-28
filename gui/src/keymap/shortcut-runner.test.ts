@@ -61,6 +61,8 @@ interface Setup {
   walkOrigin?: Win | null;
   /** Defaults to true. */
   isWindowListRead?: boolean;
+  /** Whether a request for permission is drawn; defaults to false. */
+  isAsked?: boolean;
 }
 
 interface Harness {
@@ -127,6 +129,7 @@ function harness(setup: Setup): Harness {
     groups: (): readonly RoomGroup<Win>[] =>
       groupsOf(sidebar.filter((entry) => live.includes(entry))),
     isWindowListRead: (): boolean => setup.isWindowListRead ?? true,
+    isAsked: (): boolean => setup.isAsked ?? false,
     expandRoom: (roomId: string): void => {
       calls.push(`expand:${roomId}`);
     },
@@ -243,6 +246,15 @@ describe('every action', () => {
     await done;
     expect(h.calls).toEqual(EXPECTED_CALLS[action]);
   });
+});
+
+it.each<[string, Setup]>([
+  ['over a page', { windows: [A], page: 'settings', isAsked: true }],
+  ['with no window open', { windows: [], isAsked: true }],
+])('the header key reaches a request for permission %s', async (_when, setup) => {
+  const h = harness(setup);
+  await h.run('toggle-header-focus');
+  expect(h.calls).toEqual(['header']);
 });
 
 describe('next and previous window', () => {

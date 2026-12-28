@@ -26,6 +26,7 @@
   import SidebarTools from '../components/SidebarTools.svelte';
   import Tooltip from '../components/Tooltip.svelte';
   import type { OutsideDismissReason } from '../components/dismiss-on-outside';
+  import { focusSiteOf } from '../components/approval-entry';
   import type { BandFit } from '../components/band-fit';
   import type { Rect } from '../components/menu-position';
   import { domFocusTree, focusRootOf, installFocusKeeper } from '../components/focus-keeper';
@@ -68,10 +69,10 @@
   } from '../notices/event-log';
   import { laneCapacity, type LaneCapacity, type LaneMetrics } from '../notices/lane-capacity';
   import {
-    emptyNeedsYouToastState,
-    stepNeedsYouToasts,
-    type NeedsYouToastState,
-  } from '../notices/needs-you-toasts';
+    emptyWindowCallState,
+    stepWindowCalls,
+    type WindowCallState,
+  } from '../notices/window-calls';
   import {
     dismissLaneNotice,
     emptyLaneState,
@@ -249,7 +250,13 @@
     type PickerMode,
     type ShortcutRunnerDeps,
   } from '../keymap/shortcut-runner';
-  import { cascadeRect, placedRect, type Size } from '../layout/float-layout';
+  import {
+    cascadeRect,
+    maximizedRect,
+    placedRect,
+    type Rect as WindowRect,
+    type Size,
+  } from '../layout/float-layout';
   import {
     isSidebarStrip,
     keptSidebarWidth,
@@ -280,8 +287,19 @@
   import * as approvalQueue from '../session/approval-queue';
   import { appHidden } from '../session/app-visibility';
   import { fitAppMinSize, workRowMinWidth } from '../session/app-min-size';
-  import { NO_BAND, stepBandDisplay, type BandNow } from '../session/band-display';
-  import { isApprovalDialogAllowed } from '../session/modal-state';
+  import {
+    approvalCardPlace,
+    approvalCardWidths,
+    type CardNeeds,
+  } from '../session/approval-card-place';
+  import {
+    NOTHING_ASKED,
+    isAskCovered,
+    stepApprovalDisplay,
+    type ApprovalDisplay,
+    type ApprovalDisplayNow,
+  } from '../session/approval-display';
+  import { originAfterMove } from '../session/approval-focus';
   import { approvalFactsOf } from '../session/approval-target';
   import type { WithdrawReason } from '../session/approval-types';
   import {
@@ -439,7 +457,6 @@
     groupByRoom,
     keepRoomOrder,
     roomIdsOf,
-    roomNameOf,
     windowIdsOfRoom,
     type RoomGroup,
   } from '../sidebar/room-groups';
@@ -615,7 +632,7 @@
   // What the lane holds between runs of the feed, handed back as it returned it.
   let laneState = emptyLaneState();
   // The windows calling the user, stepped on each observed arrival and whenever the view or list moves.
-  let needsYouToasts: NeedsYouToastState = emptyNeedsYouToastState();
+  let windowCalls: WindowCallState = emptyWindowCallState();
   // The newest notice the user has seen in the Notifications list.
   let seenThrough = -1;
   // Counted where the modal focus port hears a dialog open and close; a reactive value so the
@@ -624,10 +641,8 @@
   // Lane card timers stand still while the app is not in front.
   let appFocused = document.hasFocus();
   $: timersRunning = !$appHidden && appFocused;
-  let laneElement: HTMLElement | undefined;
   // How many cards the lane fits, `null` until it has been measured.
   let laneFit: LaneCapacity | null = null;
-  let stopLaneTracking: (() => void) | null = null;
 
   let isNoticeCenterOpen = false;
   let noticeCenterAnchor: Rect | null = null;
@@ -654,6 +669,9 @@
   let area: Size = { width: 0, height: 0 };
   /** Measures `area` at once, `null` while there is no float area. */
   let measureFloatArea: (() => void) | null = null;
+
+  // Measured size of what the work area shows, a page included, without the notice lane.
+  let workSurface: Size = { width: 0, height: 0 };
 
   // The work area element tiling measures; `area` tracks the float area inside it.
   let mainContentElement: HTMLElement | undefined;
@@ -950,14 +968,35 @@
   $: integrationsFailureLine = integrationsFailureText($integrationsState);
 
   // Approval queue: the requests the daemon asks this GUI to decide.
-  // `approvalDisplayedId` is what the dialog is showing right now, which is
-  // how a fresh opening -- and with it a fresh click guard -- is recognized.
+  // Each is asked in a band or in the card; the displays hold what those show and since when.
   let approvals = approvalQueue.emptyQueue();
-  let approvalOpenedAt = 0;
-  let approvalDisplayedId: string | null = null;
-  let bandDisplay = NO_BAND;
+  let bandDisplay = NOTHING_ASKED;
+  let cardDisplay = NOTHING_ASKED;
   /** Whether the request `requestId` fits in the band of its window, as last measured. */
   let bandFit: { requestId: string; fit: BandFit } | null = null;
+  /** How high the card has to be for the request `requestId`, as last measured. */
+  let cardNeeds: { requestId: string; needs: CardNeeds } | null = null;
+  // Where the focus was when it moved into what is asked, `null` while the user is elsewhere.
+  let approvalOrigin: ModalOrigin<PanelId, HTMLElement> | null = null;
+  // Never set back, unlike the time of day; it runs only while something is asked.
+  const APPROVAL_TICK_MS = 1_000;
+  let approvalNowMs = performance.now();
+  let approvalClock: ReturnType<typeof setInterval> | null = null;
+  $: runApprovalClock(approvals.items.length > 0);
+  onDestroy(() => {
+    runApprovalClock(false);
+  });
+
+  function runApprovalClock(isAsked: boolean): void {
+    if (isAsked && approvalClock === null) {
+      approvalClock = setInterval(() => {
+        approvalNowMs = performance.now();
+      }, APPROVAL_TICK_MS);
+    } else if (!isAsked && approvalClock !== null) {
+      clearInterval(approvalClock);
+      approvalClock = null;
+    }
+  }
 
   const registry = createWindowRegistry();
 
@@ -1183,15 +1222,13 @@
   $: restoreOffer = reopenOffer(sourceState);
   let windowNames: ReadonlyMap<string, DisplayLine>;
   $: windowNames = new Map($registry.windows.map((entry) => [entry.windowId, entry.displayName]));
-  // Ahead of the feed, so the measure taken on attaching reaches the same run of it.
-  $: trackLane(laneElement);
   // The lane is an input so a closed or timed-out card runs the feed again; the
   // function writes them back, which a statement reading them could not do itself.
   $: feed = runNoticeFeed(
     noticeDrafts,
     eventLog,
     seenThrough,
-    needsYouToasts,
+    windowCalls,
     notificationPreferences,
     openModalCount,
     laneState,
@@ -1199,7 +1236,6 @@
     windowNames,
     isNoticeCenterOpen
   );
-  $: laneSecondLines = secondLinesOf(feed, $registry.windows);
   $: closeNoticeCenterBehindModal(openModalCount);
   // Recomputed on every registry change so the already-open hint (cwd + name
   // match) tracks which windows are actually open right now.
@@ -1226,38 +1262,63 @@
       : confirmCopy(confirmDialog.subject);
 
   // The window being looked at is asked about in place. The band is drawn there first to see
-  // whether it fits, and what does not fit is asked in the dialog; until it is measured, neither
+  // whether it fits, and what does not fit is asked in the card; until it is measured, neither
   // place shows the request.
   $: currentId = current?.windowId ?? null;
   $: askedInPlace = approvalQueue.askedIn(approvals, currentId);
   $: bandRequest = approvalQueue.head(askedInPlace.band);
   $: measuredFit = bandFit?.requestId === bandRequest?.request_id ? (bandFit?.fit ?? null) : null;
   $: asked = measuredFit?.fits === false ? approvalQueue.askedIn(approvals, null) : askedInPlace;
-  $: isBandShown = measuredFit?.fits === true;
-  $: approvalRequest = approvalQueue.head(asked.dialog);
-  $: isApprovalAllowed = isApprovalDialogAllowed({
-    isAddDialogOpen,
-    isConfirmDialogOpen: confirmDialog.isOpen,
-    isRenameDialogOpen: renameDialog.isOpen,
-    isRestoreDialogOpen,
-    isPickerInUse: pickerMode !== null || isPickerRunPending,
+  $: cardRequest = approvalQueue.head(asked.card);
+  let currentRect: WindowRect | null;
+  $: currentRect =
+    current === null
+      ? null
+      : workView.mode === 'canvas'
+        ? placedRect(current.display, area)
+        : maximizedRect(area);
+  $: cardWidths = approvalCardWidths(workSurface.width);
+  $: measuredNeeds =
+    cardNeeds?.requestId === cardRequest?.request_id ? (cardNeeds?.needs ?? null) : null;
+  $: cardPlace = approvalCardPlace(
+    workSurface,
+    measuredFit?.fits === true && currentRect !== null
+      ? {
+          position: {
+            x: currentRect.position.x,
+            y: currentRect.position.y + measuredFit.top,
+          },
+          size: { width: currentRect.size.width, height: measuredFit.height },
+        }
+      : null,
+    measuredNeeds
+  );
+  $: askedNow = approvalQueue.askedAtOnce(approvals, asked, {
+    isBandReady: measuredFit?.fits === true,
+    isCardReady: measuredNeeds !== null,
+    haveRoom: !cardPlace.coversBand,
+    inView: drawnRequestIds(),
   });
-  $: isApprovalDialogOpen = approvalRequest !== null && isApprovalAllowed;
+  $: totalAsked = approvalQueue.awaitingAnswerCount(approvals);
+  $: isCovered = isAskCovered({
+    openDialogs: openModalCount,
+    isPaletteRunning: isPickerRunPending,
+    isMenuOpen: $isMenuOpen,
+    isNoticeListOpen: isNoticeCenterOpen,
+    isWindowListOpen: isListOpen,
+  });
   $: syncBandDisplay({
-    requestId: isBandShown ? (bandRequest?.request_id ?? null) : null,
-    isCovered:
-      !isApprovalAllowed || isApprovalDialogOpen || $isMenuOpen || isNoticeCenterOpen || isListOpen,
+    requestId: askedNow.band.isShown ? (bandRequest?.request_id ?? null) : null,
+    isCovered,
     // The size of the area too, as what changes it can also move the area.
-    place: JSON.stringify([
-      area,
-      current !== null && workView.mode === 'canvas' ? placedRect(current.display, area) : null,
-      measuredFit?.top,
-    ]),
+    place: JSON.stringify([area, currentRect, measuredFit?.top]),
   });
-  $: isApprovalRequesterOpen = isRequesterWindowOpen(approvalRequest, $registry.windows);
-  // Delegated to a function for the same reason as the folder-drop sync
-  // above: the statement would otherwise read what it assigns.
-  $: void syncApprovalDisplay(isApprovalDialogOpen, approvalRequest);
+  $: syncCardDisplay({
+    requestId: askedNow.card.isShown ? (cardRequest?.request_id ?? null) : null,
+    isCovered,
+    // What the work area shows under it does not move it.
+    place: JSON.stringify([workSurface, cardPlace.top, cardPlace.width]),
+  });
 
   $: workView = workViewOf($shell);
   // The window keyboard operations act on; derived so no second record of it can drift.
@@ -1265,7 +1326,7 @@
   // The same as the current window, but for a page: then the one behind it.
   $: walkOriginId = currentWindowFor(windowsViewOf($shell), $registry.windows)?.windowId ?? null;
   // A call goes once its window is the one being looked at, so moving the view re-steps it.
-  $: needsYouToasts = stepCallToasts(needsYouToasts, $registry.windows, current);
+  $: windowCalls = stepCalls(windowCalls, $registry.windows, current);
 
   // The single source the float-area render loop pairs from: an
   // entry only renders once its pane exists, so no flush can read a pane off
@@ -2461,45 +2522,43 @@
     return requesterId !== null && windows.some((entry) => entry.windowId === requesterId);
   }
 
-  /**
-   * Notes which request the dialog is showing and when it started showing it.
-   * The click guard restarts on every opening, a reopening behind a modal
-   * that was in front of it included, because that is just as sudden.
-   */
-  function syncApprovalDisplay(isDialogOpen: boolean, request: ApprovalRequest | null): void {
-    const displayedId = isDialogOpen && request !== null ? request.request_id : null;
-    if (displayedId === approvalDisplayedId) {
-      return;
-    }
-    approvalDisplayedId = displayedId;
-    if (displayedId === null) {
-      return;
-    }
-    approvalOpenedAt = Date.now();
-    approvals = approvalQueue.markShown(approvals, displayedId);
+  /** What each place shows; a function, as the statement that asks for it also decides it. */
+  function drawnRequestIds(): readonly (string | null)[] {
+    return [bandDisplay.drawnId, cardDisplay.drawnId];
+  }
+
+  function syncBandDisplay(now: ApprovalDisplayNow): void {
+    const before = bandDisplay;
+    bandDisplay = stepApprovalDisplay(before, now);
+    noteAsked(before, bandDisplay);
+  }
+
+  function syncCardDisplay(now: ApprovalDisplayNow): void {
+    const before = cardDisplay;
+    cardDisplay = stepApprovalDisplay(before, now);
+    noteAsked(before, cardDisplay);
   }
 
   /**
-   * The same for the band. Its buttons go with the request it showed, however that ended, so
-   * the keyboard goes back to the terminal if it was on one of them, unless the user has
-   * already sent it elsewhere.
+   * Follows one place from one step to the next. The buttons go with the request they were
+   * about, however that ended, so the keyboard goes back to where it came from if it was on one
+   * of them, unless the user has already sent it elsewhere or to the other request. While that
+   * request only waits out of view, the keyboard stays with what is asked. A request the user has
+   * seen is recorded as such.
    */
-  function syncBandDisplay(now: BandNow): void {
-    const before = bandDisplay;
-    bandDisplay = stepBandDisplay(before, now, Date.now());
-    if (before.drawnId !== null && before.drawnId !== now.requestId) {
-      pendingFocus.offer({
-        kind: 'return-if-lost',
-        currentWindowId: currentWindowNow()?.windowId ?? null,
-      });
+  function noteAsked(before: ApprovalDisplay, after: ApprovalDisplay): void {
+    const isGone = before.drawnId !== null && before.drawnId !== after.drawnId;
+    if (isGone && approvalOrigin !== null) {
+      const at = document.activeElement?.closest<HTMLElement>('[data-approval]') ?? null;
+      if (at === null || at.dataset['approval'] === before.drawnId) {
+        const isStillAsked = approvalQueue.isAwaitingAnswer(approvals, before.drawnId);
+        pendingFocus.offer({ kind: 'after-approval', origin: approvalOrigin, isStillAsked });
+        approvalOrigin = isStillAsked ? approvalOrigin : null;
+      }
     }
-    const { requestId } = now;
-    if (
-      requestId !== null &&
-      bandDisplay.seenAs !== null &&
-      !approvalQueue.wasShown(approvals, requestId)
-    ) {
-      approvals = approvalQueue.markShown(approvals, requestId);
+    const { drawnId, seenAs } = after;
+    if (drawnId !== null && seenAs !== null && !approvalQueue.wasShown(approvals, drawnId)) {
+      approvals = approvalQueue.markShown(approvals, drawnId);
     }
   }
 
@@ -2513,7 +2572,7 @@
   function withdrawApproval(requestId: string, reason: WithdrawReason): void {
     const request = approvals.items.find((entry) => entry.request_id === requestId);
     if (request !== undefined) {
-      // The notice reports the request from the same facts the dialog draws it from.
+      // The notice reports the request from the same facts it is asked with.
       noticeState = recordApprovalExpiredUnseen(
         noticeState,
         approvalQueue.wasShown(approvals, requestId),
@@ -2907,6 +2966,7 @@
       hasTerminal,
       isUsable: isUsableElement,
       isOpen: isPanelOpen,
+      deny: drawnDenyButtons()[0] ?? null,
       recentPanels,
       exitedCardShown: card !== null && isUsableElement(card),
       emptyStateShown: emptyState !== null && isUsableElement(emptyState),
@@ -3115,9 +3175,8 @@
     activateWindow({ byUser: true, target: null, pressOnControl: false });
   }
 
-  /** Where focus is now, and the current window, remembered by a modal dialog that is opening. */
-  function modalOrigin(): ModalOrigin<PanelId, HTMLElement> {
-    const element = document.activeElement;
+  /** Where focus was, and the current window, remembered by a modal dialog that is opening. */
+  function modalOrigin(element = document.activeElement): ModalOrigin<PanelId, HTMLElement> {
     const currentWindowId = currentWindowNow()?.windowId ?? null;
     if (!(element instanceof HTMLElement) || element === document.body) {
       return { element: null, panel: lastFocusedPanel, currentWindowId };
@@ -3172,20 +3231,45 @@
     pendingFocus.request(move.kind === 'surface-home' ? move : { kind: 'move', move });
   }
 
+  /** The Deny button of each request that is drawn, the oldest request first. */
+  function drawnDenyButtons(): HTMLElement[] {
+    const drawn = drawnRequestIds();
+    return approvals.items.flatMap(({ request_id }) => {
+      const button = drawn.includes(request_id)
+        ? document.querySelector<HTMLElement>(
+            `[data-approval="${CSS.escape(request_id)}"] [data-approval-first]`
+          )
+        : null;
+      return button === null ? [] : [button];
+    });
+  }
+
   /**
    * Moves focus into the current window's header, or back into its terminal from there. While
-   * yagura asks something in the window's band, the answer is the first thing to reach.
+   * yagura asks something, the answer is the first thing to reach, whatever the work area shows:
+   * of the oldest request, then of the other one if two are drawn, then back to where it was.
    */
   function toggleHeaderFocus(): void {
+    const active = document.activeElement;
+    const denyButtons = drawnDenyButtons();
+    const at = denyButtons.findIndex(
+      (button) => button.closest('[data-approval]')?.contains(active) === true
+    );
+    const next = denyButtons[at + 1];
+    if (next !== undefined) {
+      focusAsLastInput(next);
+      return;
+    }
+    if (approvalOrigin !== null && focusSiteOf(active) === 'asked') {
+      pendingFocus.request({ kind: 'after-modal', subject: null, origin: approvalOrigin });
+      return;
+    }
     const now = currentWindowNow();
     if (now === null) {
       return;
     }
     const frame = document.querySelector(`[data-window-frame="${CSS.escape(now.windowId)}"]`);
-    const active = document.activeElement;
-    const target =
-      frame?.querySelector<HTMLElement>('[data-band-first]') ??
-      frame?.querySelector<HTMLElement>('[data-window-menu]');
+    const target = frame?.querySelector<HTMLElement>('[data-window-menu]');
     const isInHeader = active !== null && !isTerminalInput(active) && frame?.contains(active);
     if (isInHeader === true || target === null || target === undefined) {
       focusTerminalOf(now.windowId);
@@ -3269,8 +3353,8 @@
         desktopNoticesForArrivals(observed.arrived, state.windows, notificationPreferences)
       );
     }
-    needsYouToasts = stepCallToasts(
-      needsYouToasts,
+    windowCalls = stepCalls(
+      windowCalls,
       state.windows,
       currentWindowFor(workViewOf(get(shell)), state.windows),
       observed.arrived
@@ -3282,7 +3366,9 @@
    * Applies a change to the approval queue. The requests it put there for the first time are its
    * arrivals, whichever route changed it, for the attention mark and the desktop notices alike.
    */
-  function applyApprovalQueue(next: approvalQueue.ApprovalQueueState): void {
+  function applyApprovalQueue(change: (nowMs: number) => approvalQueue.ApprovalQueueState): void {
+    approvalNowMs = performance.now();
+    const next = change(approvalNowMs);
     const arrived = approvalQueue.newlyHeld(approvals, next);
     approvals = next;
     if (arrived.length === 0) {
@@ -3306,14 +3392,13 @@
   }
 
   /** One step of the window calls over `windows`, read through the same `needsYou` as every list. */
-  function stepCallToasts(
-    state: NeedsYouToastState,
+  function stepCalls(
+    state: WindowCallState,
     windows: readonly WindowEntry[],
     seen: WindowEntry | null,
-    arrived: readonly string[] = [],
-    dismissed: string | null = null
-  ): NeedsYouToastState {
-    return stepNeedsYouToasts(state, {
+    arrived: readonly string[] = []
+  ): WindowCallState {
+    return stepWindowCalls(state, {
       arrived,
       windows: windows.map((entry) => ({
         windowId: entry.windowId,
@@ -3321,7 +3406,6 @@
         needsYou: needsYou(entry),
       })),
       seenWindowId: seen?.windowId ?? null,
-      ...(dismissed === null ? {} : { dismissed }),
     });
   }
 
@@ -3389,6 +3473,7 @@
     toggleSettings,
     toggleNotifications: toggleNoticeCenter,
     toggleSidebarFocus,
+    isAsked: () => bandDisplay.drawnId !== null || cardDisplay.drawnId !== null,
     toggleHeaderFocus,
   };
   const runShortcut = createShortcutRunner(runnerDeps);
@@ -3544,7 +3629,16 @@
     return { origin: focusOrigin(), currentWindowId: currentWindowNow()?.windowId ?? null };
   }
 
+  /** Remembers where the focus came from to what is asked; heard before the panels are. */
+  function noteApprovalFocus({ target, relatedTarget }: FocusEvent): void {
+    const from = focusSiteOf(relatedTarget);
+    approvalOrigin = originAfterMove(approvalOrigin, { from, to: focusSiteOf(target) }, () =>
+      modalOrigin(from === 'page' && relatedTarget instanceof Element ? relatedTarget : null)
+    );
+  }
+
   function notePanelFocus(event: FocusEvent): void {
+    noteApprovalFocus(event);
     const panel = panelContaining(event.target);
     if (panel !== null) {
       lastFocusedPanel = panel;
@@ -3645,7 +3739,6 @@
     unbindAppPalette();
     stopDefaultPaletteSync?.();
     stopLayoutSync();
-    stopLaneTracking?.();
     firstWindowList.dispose();
     unsubscribeSession?.();
     void framePull?.stop();
@@ -3682,13 +3775,13 @@
           reportBoundaryNotice('sessionEvent', error);
         },
         onApprovalRequested: (payload) => {
-          applyApprovalQueue(approvalQueue.enqueue(approvals, payload.request));
+          applyApprovalQueue((now) => approvalQueue.enqueue(approvals, payload.request, now));
         },
         onApprovalWithdrawn: (payload) => {
           withdrawApproval(payload.request_id, payload.reason);
         },
         onApprovalReset: (payload) => {
-          applyApprovalQueue(approvalQueue.reset(approvals, payload.requests));
+          applyApprovalQueue((now) => approvalQueue.reset(approvals, payload.requests, now));
           noticeState = { ...noticeState, approverRegistrationRefused: false };
           void rereadPushedFacts();
         },
@@ -3803,7 +3896,8 @@
     try {
       const outcome = await invokeSyncApprovals();
       if (outcome.status === 'registered') {
-        applyApprovalQueue(approvalQueue.merge(approvals, outcome.pending));
+        const { pending } = outcome;
+        applyApprovalQueue((now) => approvalQueue.merge(approvals, pending, now));
         noticeState = { ...noticeState, approverRegistrationRefused: false };
       } else {
         noticeState = { ...noticeState, approverRegistrationRefused: true };
@@ -4313,18 +4407,16 @@
   }
 
   /**
-   * Keeps `laneFit` on how many cards the lane fits. The sizes are read from
-   * the lane's computed style, so the stylesheet stays their one source.
+   * Keeps `workSurface` on the size of what the work area shows, whatever it shows, and `laneFit`
+   * on how many notice cards fit under it, which is known before there is one.
    */
-  function trackLane(element: HTMLElement | undefined): void {
-    stopLaneTracking?.();
-    stopLaneTracking = null;
-    if (element === undefined) {
-      laneFit = null;
-      return;
-    }
+  function trackWorkSurface(element: HTMLElement): { destroy: () => void } {
     const measure = (): void => {
-      const next = measureLane(element);
+      const { clientWidth: width, clientHeight: height } = element;
+      if (width !== workSurface.width || height !== workSurface.height) {
+        workSurface = { width, height };
+      }
+      const next = laneCapacityOf(width);
       if (next?.all !== laneFit?.all || next?.withMore !== laneFit?.withMore) {
         laneFit = next;
       }
@@ -4332,14 +4424,17 @@
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(element);
-    stopLaneTracking = () => {
-      observer.disconnect();
+    return {
+      destroy: () => {
+        observer.disconnect();
+      },
     };
   }
 
-  // A lane with no width has not been laid out yet, so how many cards it fits is not known.
-  function measureLane(element: HTMLElement): LaneCapacity | null {
-    const style = getComputedStyle(element);
+  // The sizes are read from the stylesheet, which stays their one source. With no width the page
+  // has not been laid out yet, so how many cards fit is not known.
+  function laneCapacityOf(width: number): LaneCapacity | null {
+    const style = getComputedStyle(document.documentElement);
     const px = (property: string): number => Number.parseFloat(style.getPropertyValue(property));
     const metrics: LaneMetrics = {
       card: px('--lane-card-width'),
@@ -4348,9 +4443,7 @@
       chip: px('--lane-chip-width'),
     };
     const readable = Object.values(metrics).every((value) => Number.isFinite(value) && value >= 0);
-    return element.clientWidth > 0 && readable && metrics.card > 0
-      ? laneCapacity(element.clientWidth, metrics)
-      : null;
+    return width > 0 && readable && metrics.card > 0 ? laneCapacity(width, metrics) : null;
   }
 
   function applyArea(next: Size): void {
@@ -4693,7 +4786,7 @@
     drafts: NoticeFeedInput['drafts'],
     log: EventLog,
     seen: number,
-    calls: NeedsYouToastState,
+    calls: WindowCallState,
     prefs: NoticeFeedInput['prefs'],
     modals: number,
     lane: NoticeFeedInput['lane'],
@@ -4706,7 +4799,7 @@
       log,
       memory: noticeMemory,
       seenThrough: seen,
-      needsYou: calls,
+      calls,
       prefs,
       openModalCount: modals,
       lane,
@@ -4726,62 +4819,19 @@
     return output;
   }
 
-  /**
-   * The tooltip's line under each card's sentence: for a notice, the detail of the latest notice
-   * it holds; for a window call, the place the sidebar lists the window under.
-   */
-  function secondLinesOf(
-    output: NoticeFeedOutput,
-    windows: readonly WindowEntry[]
-  ): ReadonlyMap<string, NoticeText> {
-    const byId = new Map(windows.map((entry) => [entry.windowId, entry]));
-    return new Map(
-      output.lane.visible.flatMap((item): [string, NoticeText][] => {
-        if (item.kind === 'notice') {
-          return item.detail === null ? [] : [[item.id, item.detail]];
-        }
-        const entry = byId.get(item.windowId);
-        return entry === undefined ? [] : [[item.id, roomNameOf(entry)]];
-      })
-    );
-  }
-
-  /** A closed, timed-out or pressed card; a window call stays away until its window arrives again. */
+  /** A closed, timed-out or pressed card; the Notifications list keeps its notice. */
   function dismissLaneCard(item: LaneItem): void {
-    if (item.kind === 'notice') {
-      laneState = dismissLaneNotice(laneState, item.id);
-      return;
-    }
-    const { windows } = get(registry);
-    needsYouToasts = stepCallToasts(
-      needsYouToasts,
-      windows,
-      currentWindowFor(workViewOf(get(shell)), windows),
-      [],
-      item.windowId
-    );
+    laneState = dismissLaneNotice(laneState, item.id);
   }
 
-  /**
-   * A card's body was pressed. A call goes to its window, and the card goes once that is the
-   * window looked at; a notice's card goes, since what it opens takes its part over.
-   */
+  /** A card's body was pressed. The card goes, since what it opens takes its part over. */
   function pressLaneCard(item: LaneItem): void {
-    if (item.kind === 'needs-you') {
-      goToListedWindowByUser(item.windowId);
-      return;
-    }
     dismissLaneCard(item);
     if (item.action === null) {
       void showNoticeInCenter(item.titleSeq);
     } else {
       handleNoticeAction(item.action);
     }
-  }
-
-  /** The waiting windows are on top of the list, so the keyboard goes to the first of them. */
-  function showWaitingWindows(): void {
-    void openSidebarList(windowsBySection().waiting[0]?.windowId);
   }
 
   /** The bell's height at the edge of the sidebar, so that the list opens beside it and covers none of its buttons. */
@@ -5106,178 +5156,214 @@
         : `${workRowMinWidth(isChatOpen ? CHAT_DRAWER_WIDTH : null)}px`}
     >
       <div class="work-surface">
-        <!-- Inert while the page covers it: no key, press or reader reaches the windows behind it. -->
-        <div
-          class="work-surface__windows"
-          class:work-surface__windows--covered={isPageShown}
-          inert={isPageShown}
-        >
-          <WorkArea
-            bind:element={mainContentElement}
-            windows={$registry.windows}
-            firstWindowList={$firstWindowList}
-            startupEnvFailure={noticeState.startupEnvFailure}
-            onRetryFirstWindowList={() => void retryFirstWindowList()}
-            rendered={renderedPanes}
-            {workView}
-            currentWindowId={current?.windowId ?? null}
-            {area}
-            {layout}
-            {actions}
-            {themeStore}
-            trackArea={trackFloatArea}
-            {cliNames}
-            {nowMs}
-            onSeeAll={openMap}
-            onShowOnly={showOnly}
-            band={bandRequest === null || currentId === null
-              ? null
-              : {
-                  windowId: currentId,
-                  request: bandRequest,
-                  awaitingCount: approvalQueue.awaitingAnswerCount(askedInPlace.band),
-                  openedAt: bandDisplay.openedAt,
-                  decisionFailure: approvalQueue.decisionFailure(approvals, bandRequest.request_id),
-                  onDecide: decideApproval,
-                  isShown: isBandShown,
-                  onFit: (requestId: string, fit: BandFit) => {
-                    bandFit = { requestId, fit };
-                  },
+        <div class="work-surface__main" use:trackWorkSurface>
+          <!-- Ahead of what it lies over, so that Tab goes on from it to the header below it. -->
+          {#if cardRequest !== null}
+            <!-- Drawn anew for the next request, so that no press on the last one answers it. -->
+            {#key cardRequest.request_id}
+              <ApprovalDialog
+                request={cardRequest}
+                card={cardPlace}
+                isRequesterOpen={isRequesterWindowOpen(cardRequest, $registry.windows)}
+                awaitingCount={askedNow.card.awaitingCount}
+                totalCount={totalAsked}
+                remainingMs={approvalQueue.remainingMs(
+                  approvals,
+                  cardRequest.request_id,
+                  approvalNowMs
+                )}
+                seenAs={cardDisplay.seenAs}
+                isShown={askedNow.card.isShown}
+                {cardWidths}
+                onNeeds={(requestId: string, needs: CardNeeds) => {
+                  cardNeeds = { requestId, needs };
                 }}
-            onRename={handleRenameWindow}
-            ticketChips={windowTicketChips}
-            onOpenTicketChip={openPlanFromBadge}
-            onPressed={(entry: WindowEntry, pressOnControl: boolean) =>
-              activateWindow({ byUser: true, target: entry.windowId, pressOnControl })}
-            exitedCard={$shell.exitedCard}
-            keys={$keymapStore.keys}
-            platform={keyboardPlatform}
-            reopen={$registry.windows.length === 0 ? restoreOffer : null}
-            onNewWindow={openAddDialog}
-            onChooseWindows={openRestoreDialog}
-            onExitedCardGoTo={() => dispatchShell({ type: 'exitedCardGoTo' })}
-          />
+                decisionFailure={approvalQueue.decisionFailure(approvals, cardRequest.request_id)}
+                onDecide={decideApproval}
+                isBehindModal={openModalCount > 0}
+              />
+            {/key}
+          {/if}
+          <!-- Inert while the page covers it: no key, press or reader reaches the windows behind it. -->
+          <div
+            class="work-surface__windows"
+            class:work-surface__windows--covered={isPageShown}
+            inert={isPageShown}
+          >
+            <WorkArea
+              bind:element={mainContentElement}
+              windows={$registry.windows}
+              firstWindowList={$firstWindowList}
+              startupEnvFailure={noticeState.startupEnvFailure}
+              onRetryFirstWindowList={() => void retryFirstWindowList()}
+              rendered={renderedPanes}
+              {workView}
+              currentWindowId={current?.windowId ?? null}
+              {area}
+              {layout}
+              {actions}
+              {themeStore}
+              trackArea={trackFloatArea}
+              {cliNames}
+              {nowMs}
+              onSeeAll={openMap}
+              onShowOnly={showOnly}
+              band={bandRequest === null || currentId === null
+                ? null
+                : {
+                    windowId: currentId,
+                    request: bandRequest,
+                    awaitingCount: askedNow.band.awaitingCount,
+                    totalCount: totalAsked,
+                    remainingMs: approvalQueue.remainingMs(
+                      approvals,
+                      bandRequest.request_id,
+                      approvalNowMs
+                    ),
+                    seenAs: bandDisplay.seenAs,
+                    isBehindModal: openModalCount > 0,
+                    decisionFailure: approvalQueue.decisionFailure(
+                      approvals,
+                      bandRequest.request_id
+                    ),
+                    onDecide: decideApproval,
+                    isShown: askedNow.band.isShown,
+                    onFit: (requestId: string, fit: BandFit) => {
+                      bandFit = { requestId, fit };
+                    },
+                  }}
+              onRename={handleRenameWindow}
+              ticketChips={windowTicketChips}
+              onOpenTicketChip={openPlanFromBadge}
+              onPressed={(entry: WindowEntry, pressOnControl: boolean) =>
+                activateWindow({ byUser: true, target: entry.windowId, pressOnControl })}
+              exitedCard={$shell.exitedCard}
+              keys={$keymapStore.keys}
+              platform={keyboardPlatform}
+              reopen={$registry.windows.length === 0 ? restoreOffer : null}
+              onNewWindow={openAddDialog}
+              onChooseWindows={openRestoreDialog}
+              onExitedCardGoTo={() => dispatchShell({ type: 'exitedCardGoTo' })}
+            />
+          </div>
+          {#if isMapOpen}
+            <MapPage
+              groups={mapGroups}
+              sections={sectionsNow}
+              {nowMs}
+              currentWindowId={walkOriginId}
+              startWindowId={mapStartWindowId}
+              workMode={$shell.workMode}
+              awaitingPermission={permissionWaiters}
+              onOpenWindow={goToWindowByUser}
+              onNewWindow={openAddDialogIn}
+              onClose={closePage}
+            />
+          {:else if isSettingsOpen}
+            <SettingsPage
+              section={settingsSection}
+              onSelectSection={selectSettingsSection}
+              onClose={closePage}
+              {appThemeValue}
+              {appThemeOptions}
+              onChooseAppTheme={chooseAppTheme}
+              {themesFilePath}
+              vendorAssignments={$themeStore.vendorAssignments}
+              onCopyText={(text: string) => void copyText(text)}
+              {profileOptions}
+              {roles}
+              rolesKnown={rolesRead.known}
+              rolesReadFailure={rolesRead.failure}
+              {defaultRole}
+              onSaveRoles={(next: RoleEntry[], nextDefaultRole: string | null) =>
+                void saveRoles(next, nextDefaultRole)}
+              {isSavingRoles}
+              onReadRole={invokeGetRole}
+              onReadRoleFailure={(error: unknown) =>
+                reportOperationFailure(settings.rolesSection, error)}
+              roleProfileOptions={offeredProfileOptions}
+              {profileSaves}
+              updateFailure={profileUpdateFailure}
+              onSetProfileEnabled={handleSetProfileEnabled}
+              {profileDetails}
+              {profileDetailActions}
+              {shippedModels}
+              {modelChoices}
+              {modelAliasSaves}
+              onSelectModelProfile={selectModelProfile}
+              onRefreshModelChoices={refreshModelChoices}
+              onSaveModelAliases={(profile: string, aliases: LaunchOptionAlias[]) =>
+                void saveModelAliases(profile, aliases)}
+              {approvalSettings}
+              {approvalNotice}
+              {isApprovalReadOnly}
+              {isApprovalSaving}
+              approvalUpdateFailure={approvalSwitchFailure}
+              onSetAutoApprove={handleSetAutoApprove}
+              onSetPlanApprovalRequired={handleSetPlanApprovalRequired}
+              integrationsListed={$integrationsState.listed}
+              integrationStatuses={$integrationsState.statuses}
+              integrationRunning={$integrationsState.busy?.profile ?? null}
+              integrationResults={$integrationsState.results}
+              integrationsNotice={integrationsNoticeLine}
+              integrationsFailure={integrationsFailureLine}
+              onRunMcpRegistration={integrations.run}
+              keys={$keymapStore.keys}
+              platform={keyboardPlatform}
+              loadStatus={keymapLoadStatus}
+              saveFailure={$keymapStore.saveFailure}
+              keyFilePath={keymapFilePath}
+              onBeginRecording={shortcutDispatcher.beginRecording}
+              onCancelRecording={shortcutDispatcher.cancelRecording}
+              onCommit={keymapStore.commit}
+              {notificationPreferences}
+              {desktopNoticesBlockedReason}
+              onSetNotificationPreference={handleSetNotificationPreference}
+              drafts={settingsDrafts}
+              onPutDraft={putSettingsDraft}
+              onDiscardDraft={discardSettingsDraft}
+              onShowHome={showInSettingsSection}
+            />
+          {:else if isBoardOpen}
+            <BoardPage
+              onClose={closePage}
+              plansAttention={plansAttention(planList)}
+              {planList}
+              {selectedPlanId}
+              plan={displayedPlan}
+              windows={$registry.windows}
+              drafts={shownPlanDrafts}
+              {unappliedPlanIds}
+              {ownerAssignmentFailure}
+              onSelectPlan={selectPlan}
+              onDeletePlan={(planId: string) => void deletePlan(planId)}
+              onPutDraft={putPlanEdit}
+              onDiscardDraft={discardPlanEdit}
+              onSetTaskAssignment={(
+                planId: string,
+                taskId: string,
+                assignment: TaskAssignment,
+                sent: EditorFields
+              ) => void setTaskAssignment(planId, taskId, assignment, sent)}
+              onClearTaskAssignment={(planId: string, taskId: string) =>
+                void clearTaskAssignment(planId, taskId)}
+              onSetPlanOwner={(windowId: string) => void setPlanOwner(windowId)}
+              onApprovePlan={() => void approvePlan()}
+              onGoToWindow={goToListedWindowByUser}
+              profileOptions={offeredProfileOptions}
+              onReadAttachment={invokeReadAttachment}
+              onCopyText={writeClipboardText}
+            />
+          {/if}
         </div>
-        {#if isMapOpen}
-          <MapPage
-            groups={mapGroups}
-            sections={sectionsNow}
-            {nowMs}
-            currentWindowId={walkOriginId}
-            startWindowId={mapStartWindowId}
-            workMode={$shell.workMode}
-            awaitingPermission={permissionWaiters}
-            onOpenWindow={goToWindowByUser}
-            onNewWindow={openAddDialogIn}
-            onClose={closePage}
-          />
-        {:else if isSettingsOpen}
-          <SettingsPage
-            section={settingsSection}
-            onSelectSection={selectSettingsSection}
-            onClose={closePage}
-            {appThemeValue}
-            {appThemeOptions}
-            onChooseAppTheme={chooseAppTheme}
-            {themesFilePath}
-            vendorAssignments={$themeStore.vendorAssignments}
-            onCopyText={(text: string) => void copyText(text)}
-            {profileOptions}
-            {roles}
-            rolesKnown={rolesRead.known}
-            rolesReadFailure={rolesRead.failure}
-            {defaultRole}
-            onSaveRoles={(next: RoleEntry[], nextDefaultRole: string | null) =>
-              void saveRoles(next, nextDefaultRole)}
-            {isSavingRoles}
-            onReadRole={invokeGetRole}
-            onReadRoleFailure={(error: unknown) =>
-              reportOperationFailure(settings.rolesSection, error)}
-            roleProfileOptions={offeredProfileOptions}
-            {profileSaves}
-            updateFailure={profileUpdateFailure}
-            onSetProfileEnabled={handleSetProfileEnabled}
-            {profileDetails}
-            {profileDetailActions}
-            {shippedModels}
-            {modelChoices}
-            {modelAliasSaves}
-            onSelectModelProfile={selectModelProfile}
-            onRefreshModelChoices={refreshModelChoices}
-            onSaveModelAliases={(profile: string, aliases: LaunchOptionAlias[]) =>
-              void saveModelAliases(profile, aliases)}
-            {approvalSettings}
-            {approvalNotice}
-            {isApprovalReadOnly}
-            {isApprovalSaving}
-            approvalUpdateFailure={approvalSwitchFailure}
-            onSetAutoApprove={handleSetAutoApprove}
-            onSetPlanApprovalRequired={handleSetPlanApprovalRequired}
-            integrationsListed={$integrationsState.listed}
-            integrationStatuses={$integrationsState.statuses}
-            integrationRunning={$integrationsState.busy?.profile ?? null}
-            integrationResults={$integrationsState.results}
-            integrationsNotice={integrationsNoticeLine}
-            integrationsFailure={integrationsFailureLine}
-            onRunMcpRegistration={integrations.run}
-            keys={$keymapStore.keys}
-            platform={keyboardPlatform}
-            loadStatus={keymapLoadStatus}
-            saveFailure={$keymapStore.saveFailure}
-            keyFilePath={keymapFilePath}
-            onBeginRecording={shortcutDispatcher.beginRecording}
-            onCancelRecording={shortcutDispatcher.cancelRecording}
-            onCommit={keymapStore.commit}
-            {notificationPreferences}
-            {desktopNoticesBlockedReason}
-            onSetNotificationPreference={handleSetNotificationPreference}
-            drafts={settingsDrafts}
-            onPutDraft={putSettingsDraft}
-            onDiscardDraft={discardSettingsDraft}
-            onShowHome={showInSettingsSection}
-          />
-        {:else if isBoardOpen}
-          <BoardPage
-            onClose={closePage}
-            plansAttention={plansAttention(planList)}
-            {planList}
-            {selectedPlanId}
-            plan={displayedPlan}
-            windows={$registry.windows}
-            drafts={shownPlanDrafts}
-            {unappliedPlanIds}
-            {ownerAssignmentFailure}
-            onSelectPlan={selectPlan}
-            onDeletePlan={(planId: string) => void deletePlan(planId)}
-            onPutDraft={putPlanEdit}
-            onDiscardDraft={discardPlanEdit}
-            onSetTaskAssignment={(
-              planId: string,
-              taskId: string,
-              assignment: TaskAssignment,
-              sent: EditorFields
-            ) => void setTaskAssignment(planId, taskId, assignment, sent)}
-            onClearTaskAssignment={(planId: string, taskId: string) =>
-              void clearTaskAssignment(planId, taskId)}
-            onSetPlanOwner={(windowId: string) => void setPlanOwner(windowId)}
-            onApprovePlan={() => void approvePlan()}
-            onGoToWindow={goToListedWindowByUser}
-            profileOptions={offeredProfileOptions}
-            onReadAttachment={invokeReadAttachment}
-            onCopyText={writeClipboardText}
-          />
-        {/if}
         <NoticeLane
           lane={feed.lane}
-          secondLines={laneSecondLines}
           {timersRunning}
           onPress={pressLaneCard}
           onDismiss={dismissLaneCard}
           onExpire={dismissLaneCard}
-          onShowWaiting={showWaitingWindows}
           onShowNotifications={openNoticeCenter}
           onReturnFocus={returnFocusToSurfaceHome}
-          bind:element={laneElement}
         />
       </div>
       {#if isChatOpen}
@@ -5360,18 +5446,6 @@
   onCancel={cancelPicker}
 />
 
-{#if approvalRequest !== null}
-  <ApprovalDialog
-    isOpen={isApprovalDialogOpen}
-    request={approvalRequest}
-    isRequesterOpen={isApprovalRequesterOpen}
-    awaitingCount={approvalQueue.awaitingAnswerCount(asked.dialog)}
-    openedAt={approvalOpenedAt}
-    decisionFailure={approvalQueue.decisionFailure(approvals, approvalRequest.request_id)}
-    onDecide={decideApproval}
-  />
-{/if}
-
 <RenameDialog
   isOpen={renameDialog.isOpen}
   title={dialogs.renameTitle}
@@ -5424,13 +5498,20 @@
     overflow-x: clip;
   }
 
-  /* The windows over the notice lane: the lane takes its own height, so it covers nothing. */
-  .work-surface {
+  /* What the work area shows over the notice lane: the lane takes its own height, so it covers nothing. */
+  .work-surface,
+  .work-surface__main {
     display: flex;
     flex-direction: column;
     flex: 1 1 auto;
     min-width: 0;
     min-height: 0;
+  }
+
+  /* The card that asks for permission lies over the top right of this. */
+  .work-surface__main {
+    position: relative;
+    isolation: isolate;
   }
 
   /* Window z-orders grow with the window count; kept inside their own stack so panels stay above. */

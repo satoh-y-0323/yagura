@@ -1,6 +1,6 @@
 /** How many cards the lane can show, worked out from its width alone. Pure. */
 
-/** How many cards fit with nothing else on the lane, and how many fit beside the two counts. */
+/** How many cards fit with nothing else on the lane, and how many fit beside the count of the rest. */
 export interface LaneCapacity {
   all: number;
   withMore: number;
@@ -28,6 +28,5 @@ export function laneCapacity(width: number, metrics: LaneMetrics): LaneCapacity 
   // n cards take n·card + (n − 1)·gap, so adding one gap makes the room a whole number of slots.
   const fit = (room: number): number =>
     Math.max(1, Math.floor((room - 2 * padding + gap) / (card + gap)));
-  // Both counts are set aside even when only one shows, so one formula covers every case.
-  return { all: fit(width), withMore: fit(width - (2 * chip + 2 * gap)) };
+  return { all: fit(width), withMore: fit(width - (chip + gap)) };
 }

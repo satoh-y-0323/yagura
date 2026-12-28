@@ -1095,14 +1095,12 @@ async fn submit_for_approval(
             let chat = Arc::clone(chat);
             let registry = Arc::clone(registry);
             let broker = Arc::clone(broker);
-            let config = config.clone();
             let outbound = Arc::clone(outbound);
             let RequestWatch {
                 left: mut closed, ..
             } = RequestWatch::connection_only(registry.as_ref(), &outbound, state);
-            let deadline = Duration::from_secs(config.approval_timeout_secs);
             tokio::spawn(async move {
-                match await_approval(&mut ticket, deadline, &mut closed).await {
+                match await_approval(&mut ticket, &mut closed).await {
                     ApprovalEnd::Approved => {
                         complete_post(&chat, &registry, &broker, &outbound, post).await;
                     }

@@ -70,6 +70,7 @@ function focusNow<P, E>(overrides: Partial<FocusNow<P, E>> = {}): FocusNow<P, E>
     hasTerminal: () => true,
     isUsable: () => false,
     isOpen: () => false,
+    deny: null,
     recentPanels: [],
     exitedCardShown: false,
     emptyStateShown: false,
@@ -798,6 +799,45 @@ describe('resolveFocusRequest: after-panel, where focus goes when a panel closes
         })
       ).toEqual(TO_EMPTY_STATE);
     });
+  });
+});
+
+describe('resolveFocusRequest: after-approval, once what held the focus is no longer asked', () => {
+  const field = { id: 'chat-input' };
+  const origin: ModalOrigin<'chat', typeof field> = {
+    element: field,
+    panel: 'chat',
+    currentWindowId: CURRENT.windowId,
+  };
+  const deny = { id: 'deny' };
+  const decide = (focus: FocusFacts, isUsable: boolean, isStillAsked = false, isInView = true) =>
+    resolveFocusRequest<'chat', typeof field>(
+      { kind: 'after-approval', origin, isStillAsked },
+      focusNow<'chat', typeof field>({
+        deny: isInView ? deny : null,
+        focus,
+        current: CURRENT,
+        isUsable: () => isUsable,
+        hasTerminal: () => true,
+      })
+    );
+
+  it('goes back to where it came from, else as after a modal dialog', () => {
+    expect(decide({ ...KEPT, onBody: true }, true)).toEqual({ kind: 'element', element: field });
+    expect(decide({ ...KEPT, onBody: true }, false)).toEqual(toTerminalOf(CURRENT));
+  });
+
+  it('goes to Deny of what is in view while it is only out of view', () => {
+    const fallen = { ...KEPT, rendered: false };
+    expect(decide(fallen, true, true)).toEqual({ kind: 'element', element: deny });
+    expect(decide(fallen, true, true, false)).toEqual({ kind: 'element', element: field });
+  });
+
+  it('leaves the focus where the user has sent it meanwhile, a window control included', () => {
+    for (const focus of [KEPT, { ...KEPT, onWindowControl: true }]) {
+      expect(decide(focus, true)).toEqual({ kind: 'move', move: { kind: 'none' } });
+      expect(decide(focus, true, true)).toEqual({ kind: 'move', move: { kind: 'none' } });
+    }
   });
 });
 

@@ -26,10 +26,16 @@ export interface BandFit {
   fits: boolean;
   /** How far down the window the band starts, in pixels. */
   top: number;
+  /** How tall the band is, in pixels. */
+  height: number;
 }
 
 export function bandFit({ window, above, band, line, isCutOff }: BandMeasure): BandFit {
-  return { fits: !isCutOff && above + band + TERMINAL_LINES * line <= window, top: above };
+  return {
+    fits: !isCutOff && above + band + TERMINAL_LINES * line <= window,
+    top: above,
+    height: band,
+  };
 }
 
 /** Heights as laid out: a window on its way from the map is drawn smaller than it will be. */
@@ -49,18 +55,21 @@ function measure(band: HTMLElement): BandFit {
 
 /**
  * Svelte action: tells `onFit` whether the band `node` fits its window, at once and each time
- * the answer changes.
+ * the answer changes; `null` for what is no band, which is not measured.
  */
 export function reportsFit(
   node: HTMLElement,
-  onFit: (fit: BandFit) => void
-): ActionReturn<(fit: BandFit) => void> {
+  onFit: ((fit: BandFit) => void) | null
+): ActionReturn<((fit: BandFit) => void) | null> {
+  if (onFit === null) {
+    return {};
+  }
   let report = onFit;
   let last: BandFit | null = null;
 
   const look = (): void => {
     const fit = measure(node);
-    if (fit.fits !== last?.fits || fit.top !== last.top) {
+    if (fit.fits !== last?.fits || fit.top !== last.top || fit.height !== last.height) {
       last = fit;
       report(fit);
     }
@@ -77,7 +86,7 @@ export function reportsFit(
   }
   return {
     update: (next) => {
-      report = next;
+      report = next ?? report;
     },
     destroy: () => {
       observer.disconnect();

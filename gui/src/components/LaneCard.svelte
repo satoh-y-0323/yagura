@@ -17,16 +17,9 @@
   import type { LaneItem } from '../notices/notice-feed';
   import type { UiText } from '../display/ui-text';
   import type { DisplayLine } from '../display/untrusted-text';
-  import {
-    banners,
-    buttons,
-    describeGoToCallingWindowParts,
-    hints,
-    type TitleParts,
-  } from '../ui-messages';
+  import { banners, buttons, hints, type TitleParts } from '../ui-messages';
   import Icon from './Icon.svelte';
   import IconButton from './IconButton.svelte';
-  import StatusBadge from './StatusBadge.svelte';
   import { noticeToneMark } from './notice-tone';
   import { tooltip } from './tooltip';
   import { keepFocus } from './focus-keeper';
@@ -34,8 +27,6 @@
   keepFocus();
 
   export let item: LaneItem;
-  /** The tooltip's line under the whole sentence: a notice's detail or where a calling window is; the shell picks it. */
-  export let secondLine: UiText | DisplayLine | null = null;
   /** False while the app is hidden or not focused; the shell decides. */
   export let timersRunning: boolean;
   /** Called when the body is pressed; what the card does is the shell's. */
@@ -57,32 +48,17 @@
   let timer: ReturnType<typeof setTimeout> | undefined;
   let mark = item.restart;
 
-  $: titleLine = item.parts === null ? whole(item.sentence) : split(item.parts);
+  $: titleLine = lineOf(item);
   $: showsCount = item.folded > 0;
-  $: actionLine = cardAction(item);
-  $: name = banners.laneCardName(item.title, sentence(actionLine));
+  $: tone = noticeToneMark(item.tone);
+  $: actionLine =
+    item.action === null ? banners.showInNotifications : buttons[item.action.labelKey];
+  $: name = banners.laneCardName(item.title, actionLine);
   $: running = item.timed && timersRunning && !hovered && !focusedWithin;
   $: schedule(running, item.restart);
 
-  function cardAction(card: LaneItem): Line {
-    if (card.kind === 'needs-you') {
-      return split(describeGoToCallingWindowParts(card.parts.name));
-    }
-    return whole(
-      card.action === null ? banners.showInNotifications : buttons[card.action.labelKey]
-    );
-  }
-
-  function split(parts: TitleParts): Line {
-    return { kind: 'split', parts };
-  }
-
-  function whole(text: UiText | DisplayLine): Line {
-    return { kind: 'whole', text };
-  }
-
-  function sentence(line: Line): UiText | DisplayLine {
-    return line.kind === 'whole' ? line.text : line.parts.sentence;
+  function lineOf({ parts, sentence }: LaneItem): Line {
+    return parts === null ? { kind: 'whole', text: sentence } : { kind: 'split', parts };
   }
 
   function schedule(run: boolean, restart: number): void {
@@ -136,8 +112,7 @@
 <div
   class="lane-card"
   data-lane-card-id={item.id}
-  data-tone={item.kind === 'notice' ? item.tone : undefined}
-  data-status={item.kind === 'needs-you' ? item.status : undefined}
+  data-tone={item.tone}
   on:pointerenter={() => (hovered = true)}
   on:pointerleave={() => (hovered = false)}
   on:focusin={() => (focusedWithin = true)}
@@ -149,32 +124,19 @@
     aria-labelledby={nameId}
     use:tooltip={{
       text: item.title,
-      details: secondLine === null ? [] : [secondLine],
+      details: item.detail === null ? [] : [item.detail],
       announcedElsewhere: true,
     }}
     on:click={onPress}
   >
     <span id={nameId} hidden>{name}</span>
     <span class="lane-card__icon">
-      {#if item.kind === 'needs-you'}
-        <StatusBadge status={item.status} variant="icon" />
-      {:else}
-        {@const tone = noticeToneMark(item.tone)}
-        <Icon name={tone.icon} size="sm" label={tone.label} />
-      {/if}
+      <Icon name={tone.icon} size="sm" label={tone.label} />
     </span>
     <!-- Both lines share one cell, so the swap cross-fades in place without moving the card. -->
     <span class="lane-card__lines">
       <span class="lane-card__line lane-card__line--title">
-        {#if titleLine.kind === 'split' && titleLine.parts.state !== undefined}
-          <span class="lane-card__fitting">
-            <span class="lane-card__whom"
-              ><span class="lane-card__keep">{titleLine.parts.before}</span><span
-                class="lane-card__name">{titleLine.parts.name}</span
-              ><span class="lane-card__keep">{titleLine.parts.after}</span></span
-            ><span class="lane-card__state">{titleLine.parts.state}</span>
-          </span>
-        {:else if titleLine.kind === 'split'}
+        {#if titleLine.kind === 'split'}
           <span class="lane-card__keep">{titleLine.parts.before}</span><span class="lane-card__name"
             >{titleLine.parts.name}</span
           ><span class="lane-card__rest">{titleLine.parts.after}</span>
@@ -187,13 +149,7 @@
         {/if}
       </span>
       <span class="lane-card__line lane-card__line--action">
-        {#if actionLine.kind === 'split'}
-          <span class="lane-card__keep">{actionLine.parts.before}</span><span
-            class="lane-card__name">{actionLine.parts.name}</span
-          ><span class="lane-card__keep">{actionLine.parts.after}</span>
-        {:else if actionLine.kind === 'whole'}
-          <span class="lane-card__sentence">{actionLine.text}</span>
-        {/if}
+        <span class="lane-card__sentence">{actionLine}</span>
         <span class="lane-card__arrow" aria-hidden="true">→</span>
       </span>
     </span>
@@ -233,15 +189,6 @@
     --lane-card-tone: var(--danger);
   }
 
-  /* A window that calls the user is lit; a notice is not, whatever its tone. */
-  .lane-card[data-status] {
-    --lane-card-tone: var(--lamp);
-    border-color: var(--lamp-weak-line);
-    border-left-color: var(--lane-card-tone);
-    background-color: var(--lamp-weak);
-    color: var(--on-lamp-weak);
-  }
-
   .lane-card__body {
     display: flex;
     flex: 1 1 auto;
@@ -261,7 +208,7 @@
     cursor: pointer;
   }
 
-  .lane-card:not([data-status]) .lane-card__body:hover {
+  .lane-card__body:hover {
     background-color: var(--bg-control-strong);
   }
 
@@ -311,27 +258,6 @@
   .lane-card__count,
   .lane-card__arrow {
     flex: 0 0 auto;
-  }
-
-  /* One line high: the words of the state wrap out of sight when they do not fit whole beside the
-     name, and the card's icon says them alone. */
-  .lane-card__fitting {
-    display: flex;
-    flex: 0 1 auto;
-    flex-wrap: wrap;
-    min-width: 0;
-    height: 1lh;
-    overflow: hidden;
-  }
-
-  .lane-card__whom {
-    display: flex;
-    max-width: 100%;
-  }
-
-  .lane-card__state {
-    flex: 0 0 auto;
-    white-space: pre;
   }
 
   .lane-card__name {

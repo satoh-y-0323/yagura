@@ -3,38 +3,14 @@ import { describe, it, expect } from 'vitest';
 import appSource from '../shell/AppShell.svelte?raw';
 import sessionClientSource from '../ipc/session-client.ts?raw';
 import approvalDialogSource from './ApprovalDialog.svelte?raw';
-import modalDialogSource from './ModalDialog.svelte?raw';
-import { findTagEnd, functionBody, resolveConditionExpression } from '../test-utils/markup-scan';
+import { findTagEnd, functionBody } from '../test-utils/markup-scan';
 
 /**
  * Every contract below is measured by scanning source text, with no jsdom:
- * where focus actually lands, the real stacking order, and the 500 ms guard
- * as observed by a real click are left to the manual check and are
- * absent here.
+ * where focus actually lands, the real stacking order, and the guard of the
+ * buttons as observed by a real click are left to the end-to-end tests.
  */
 const source = approvalDialogSource;
-
-/** The opening tag beginning at `marker`, including its closing `>`; '' when absent. */
-function openingTag(text: string, marker: string): string {
-  const start = text.indexOf(marker);
-  if (start === -1) {
-    return '';
-  }
-  const end = findTagEnd(text, start);
-  return end === -1 ? '' : text.slice(start, end + 1);
-}
-
-/**
- * The expression bound to `attribute` in `tag`: `x={expr}` gives `expr`, the
- * shorthand `{x}` gives `x`, '' when the attribute is absent.
- */
-function boundExpression(tag: string, attribute: string): string {
-  const explicit = tag.match(new RegExp(`${attribute}=\\{([^{}]*)\\}`));
-  if (explicit !== null) {
-    return explicit[1]?.trim() ?? '';
-  }
-  return new RegExp(`\\{\\s*${attribute}\\s*\\}`).test(tag) ? attribute : '';
-}
 
 /** The opening tag of the `<button>` element whose content or attributes contain `marker`. */
 function buttonTagContaining(text: string, marker: string): string {
@@ -50,58 +26,19 @@ function buttonTagContaining(text: string, marker: string): string {
   return end === -1 ? '' : text.slice(start, end + 1);
 }
 
-describe('ApprovalDialog.svelte: non-dismissable', () => {
-  it('passes onCancel a no-op handler of its own, not one that calls onApprove/onDeny or closes the dialog', () => {
-    const tag = openingTag(source, '<ModalDialog');
-    expect(tag).not.toBe('');
-    const delegated = boundExpression(tag, 'onCancel');
-    expect(delegated).not.toBe('');
-    // The shorthand `{onCancel}` would forward the (absent) onCancel prop
-    // straight through, giving Escape/backdrop-click a dismissal route.
-    expect(delegated).not.toBe('onCancel');
-
-    const body = functionBody(source, delegated);
-    expect(body).not.toBe('');
-    // A true no-op: it must not itself flip isOpen, and must not reach the
-    // Approve/Deny decision path.
-    expect(body).not.toMatch(/(?<![\w-])isOpen\s*=/);
-    expect(body).not.toContain('decide_approval');
-  });
-
-  it('declares no exported onCancel prop (nothing outside owns the dismissal decision)', () => {
-    expect(source).not.toMatch(/export let onCancel/);
-  });
-});
-
 describe('ApprovalDialog.svelte: Deny and Approve buttons', () => {
-  it('each button calls isWithinGuard as the first statement of its click handler body', () => {
-    for (const marker of ['buttons.deny', 'buttons.approve']) {
-      const tag = buttonTagContaining(source, marker);
-      expect(tag).not.toBe('');
-      const handlerName = boundExpression(tag, 'on:click');
-      expect(handlerName).not.toBe('');
-      const body = functionBody(source, handlerName);
-      expect(body).not.toBe('');
-      // First statement after the opening brace: isWithinGuard gates entry to
-      // the handler, so a click inside the 500 ms guard performs nothing.
-      const afterBrace = body.slice(1).trimStart();
-      expect(afterBrace.startsWith('if')).toBe(true);
-      expect(afterBrace.slice(0, afterBrace.indexOf('{'))).toContain('isWithinGuard(');
+  it('each button decides only through the function that asks the guard first', () => {
+    const body = functionBody(source, 'decide');
+    const afterBrace = body.slice(1).trimStart();
+    expect(afterBrace.startsWith('if (guard.accepts(event) && ')).toBe(true);
+    expect(source.match(/onDecide\(/g)).toHaveLength(1);
+    expect(body).toContain('onDecide(');
+    for (const [marker, decision] of [
+      ['{buttons.deny}', 'decide(event, false)'],
+      ['{buttons.approve}', 'decide(event, true)'],
+    ] as const) {
+      expect(buttonTagContaining(source, marker)).toContain(`on:click={(event) => ${decision}}`);
     }
-  });
-});
-
-describe('ApprovalDialog.svelte: focus returns to the safe button for each request', () => {
-  it('passes the request id to ModalDialog as refocusKey', () => {
-    const tag = openingTag(source, '<ModalDialog');
-    expect(tag).not.toBe('');
-    expect(boundExpression(tag, 'refocusKey')).toBe('request.request_id');
-  });
-
-  it('ModalDialog takes a refocusKey and answers its change with shouldRefocus and focusAutofocusDelegate', () => {
-    expect(modalDialogSource).toMatch(/export let refocusKey/);
-    expect(modalDialogSource).toMatch(/shouldRefocus\(/);
-    expect(modalDialogSource).toMatch(/focusAutofocusDelegate\(/);
   });
 });
 
@@ -121,18 +58,5 @@ describe('ApprovalDialog.svelte: decide_approval invocation', () => {
       return window.includes('request_id') && window.includes('approved');
     });
     expect(found).toBe(true);
-  });
-});
-
-describe('AppShell.svelte: the approval gate goes through isApprovalDialogAllowed', () => {
-  it('the isOpen expression passed to <ApprovalDialog> asks isApprovalDialogAllowed(', () => {
-    const tag = openingTag(appSource, '<ApprovalDialog');
-    expect(tag).not.toBe('');
-    const expression = boundExpression(tag, 'isOpen');
-    expect(expression).not.toBe('');
-    expect(resolveConditionExpression(appSource, expression)).toContain('&& isApprovalAllowed');
-    expect(resolveConditionExpression(appSource, 'isApprovalAllowed')).toContain(
-      'isApprovalDialogAllowed('
-    );
   });
 });

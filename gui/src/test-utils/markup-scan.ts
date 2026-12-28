@@ -125,19 +125,3 @@ export function functionBody(source: string, name: string): string {
     return '';
   }
 }
-
-/**
- * Resolves `condition` to the expression it actually gates on: `condition`
- * itself when it is not a bare identifier, or the right-hand side of its
- * `$: <identifier> = <expr>;` reactive declaration when it is, so hoisting a
- * condition into such a declaration does not read as a different expression
- * than the one it was hoisted from.
- */
-export function resolveConditionExpression(text: string, condition: string): string {
-  const bareIdentifier = condition.match(/^([A-Za-z_$][\w$]*)$/);
-  if (bareIdentifier === null) {
-    return condition;
-  }
-  const declaration = text.match(new RegExp(`\\$:\\s*${bareIdentifier[1]}\\s*=\\s*([^;]+);`));
-  return declaration?.[1]?.trim() ?? condition;
-}

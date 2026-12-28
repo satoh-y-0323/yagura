@@ -15,6 +15,7 @@
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use yagura_daemon::approval::{
     ApprovalBroker, ApprovalDraft, ApprovalLimits, ApprovalRoomRef, ApproverSink, DecideError,
@@ -33,6 +34,7 @@ const NONCE: &str = "k3f9xa";
 const ROOMY: ApprovalLimits = ApprovalLimits {
     max_pending: 32,
     max_pending_per_caller: 4,
+    timeout: Duration::from_secs(60),
 };
 
 /// An approver that records everything pushed to it and can be told to start
@@ -360,6 +362,39 @@ fn registering_returns_the_requests_already_pending() {
     assert_eq!(pending[0].request_id, ticket.request_id());
 }
 
+#[tokio::test(start_paused = true)]
+async fn an_approver_is_told_how_long_is_left_when_it_is_handed_the_request() {
+    let broker = broker();
+    let present = RecordingSink::accepting();
+    broker.register_approver(10, present.clone());
+    let ticket = broker
+        .submit(draft(), 1, ROOMY)
+        .expect("a submit with an approver must be accepted");
+    let left = |request: &ApprovalRequest| request.remaining_ms;
+    assert_eq!(
+        present.requested().iter().map(left).collect::<Vec<_>>(),
+        [Some(60_000)],
+        "a request is pushed with its whole wait ahead of it"
+    );
+
+    // An approver that comes back part way, or late, gets what is left by then.
+    for (passed, remaining) in [(45, 15), (30, 0)] {
+        tokio::time::advance(Duration::from_secs(passed)).await;
+        let pending = broker
+            .register_approver(11, RecordingSink::accepting())
+            .into_pending();
+        assert_eq!(
+            pending.iter().map(left).collect::<Vec<_>>(),
+            [Some(remaining * 1000)]
+        );
+        assert_eq!(
+            ticket.remaining(),
+            Duration::from_secs(remaining),
+            "the wait that denies the request must end when the approver was told it would"
+        );
+    }
+}
+
 #[test]
 fn re_registering_the_same_connection_is_idempotent() {
     let broker = broker();
@@ -423,6 +458,7 @@ fn registering_returns_pending_requests_in_submission_order() {
     let limits = ApprovalLimits {
         max_pending: 32,
         max_pending_per_caller: 6,
+        ..ROOMY
     };
     let tickets: Vec<_> = (0..6)
         .map(|_| {
@@ -636,6 +672,7 @@ fn the_daemon_wide_cap_refuses_further_submits() {
     let limits = ApprovalLimits {
         max_pending: 2,
         max_pending_per_caller: 2,
+        ..ROOMY
     };
 
     let _held = [
@@ -663,6 +700,7 @@ fn the_per_connection_cap_refuses_further_submits_from_that_connection() {
     let limits = ApprovalLimits {
         max_pending: 32,
         max_pending_per_caller: 1,
+        ..ROOMY
     };
 
     let _held = broker
@@ -692,6 +730,7 @@ fn a_settled_request_frees_its_place_in_the_caps() {
     let limits = ApprovalLimits {
         max_pending: 1,
         max_pending_per_caller: 1,
+        ..ROOMY
     };
 
     let ticket = broker
