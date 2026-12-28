@@ -69,13 +69,13 @@
     position: fixed;
     max-width: 320px;
     padding: var(--space-1) var(--space-2);
-    border: var(--line-width) solid var(--line);
+    border: var(--line-width) solid var(--line-strong);
     border-radius: var(--radius-sm);
-    background-color: var(--bg-raised);
-    box-shadow: var(--shadow-popover);
+    background-color: var(--bg-canvas);
+    box-shadow: var(--shadow-overlay);
     color: var(--fg-default);
     font-size: var(--text-xs);
-    line-height: 1.4;
+    line-height: var(--leading);
     overflow-wrap: anywhere;
     pointer-events: auto;
     z-index: var(--z-tooltip);

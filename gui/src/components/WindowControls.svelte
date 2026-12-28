@@ -138,6 +138,6 @@
     flex: 0 0 auto;
     display: flex;
     align-items: center;
-    gap: var(--space-0_5);
+    gap: var(--space-1);
   }
 </style>

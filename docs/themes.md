@@ -66,8 +66,17 @@ longer reads them, so you can leave them out: `color-primary-hover`, `color-erro
 `color-warning-action-hover`, `color-on-warning` and `color-on-warning-action`. When one is present its value must
 still be `#RRGGBB`. A file that has all 35 keys of earlier versions loads as it did.
 
-The palette is the only thing a theme sets. yagura derives the colors of its surfaces, text, lines, focus ring and
-status marks from these keys itself; they are not keys you write.
+The palette is the only thing a theme sets. yagura derives its other colors from these keys itself; they are not keys
+you write. Three keys carry a meaning of their own:
+
+- `color-warning` is the lamp: it marks what waits for you, and nothing else. The weaker shades of the lamp and the
+  text on it are made from it.
+- `color-error` marks what cannot be undone, and the message of a failure.
+- `color-primary` fills the main button.
+
+`color-surface` fills buttons, switches and selected rows. Where it can hardly be told from `color-background`, yagura
+moves it a little lighter or darker, so that a button can still be seen. The [design guide](design.md#colors) lists which color comes
+from which key.
 
 ### Color Tokens (10 required)
 
@@ -210,15 +219,13 @@ The app shows a notice, on the notification bar at the foot of the work area and
 
 ### Contrast and Color Validity
 
-yagura does **not** validate color contrast ratios or test for accessibility. The palette keys represent
-a semantic layout (e.g. background, surface, primary), but yagura enforces only the hex
-format (`#RRGGBB`) and that all 29 required keys are present. It is your responsibility to choose values that are
-readable on your display and for your use case.
+yagura checks the hex format (`#RRGGBB`) and that all 29 required keys are present. It does **not** reject a theme
+for its contrast: text and quiet text are drawn in the colors you give, so choose ones you can read on
+`color-background` and `color-surface`. A selected row is a little stronger than `color-surface`, and the words on it can
+lose some contrast: with 5.5:1 or more on `color-surface` they stay readable there too.
 
-yagura does choose how faint its faintest text (times, counts, window ids, vendors) is, so that it can be read. That
-text is `color-text-secondary` mixed up to 35% toward `color-background`, but only as far as it keeps a contrast of
-4.5:1 on every surface, in a hovered or selected row too. When `color-text-secondary` itself has less contrast than that, the
-faintest text is drawn in `color-text-secondary` as it is.
+The colors yagura derives are kept readable for you. Text on the lamp, on the main button and on a red button has a
+contrast of at least 4.5:1 whatever colors you choose.
 
 ## Loading and Updating
 

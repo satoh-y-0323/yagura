@@ -68,9 +68,9 @@
     align-items: center;
     padding: var(--space-2) var(--space-3);
     border: var(--line-width) solid var(--line);
-    border-left: var(--line-width-strong) solid var(--st-approval);
+    border-left: var(--line-width-strong) solid var(--fg-default);
     border-radius: var(--radius-sm);
-    background-color: var(--st-approval-tint);
+    background-color: var(--bg-chrome);
     color: var(--fg-default);
     font-size: var(--text-sm);
   }

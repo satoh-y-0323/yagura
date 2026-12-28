@@ -180,8 +180,8 @@
     padding: var(--space-1) var(--space-2);
     border-radius: var(--radius-sm);
     background-color: var(--bg-canvas);
-    border: 1px solid var(--fg-warning);
-    color: var(--fg-warning);
+    border: 1px solid var(--line-strong);
+    color: var(--fg-default);
     font-size: var(--text-md);
   }
 
@@ -231,7 +231,7 @@
     flex: none;
     width: 8px;
     height: 8px;
-    border-radius: 50%;
+    border-radius: var(--radius-full);
     background-color: var(--fg-muted);
   }
 
@@ -240,11 +240,11 @@
   }
 
   .integration-settings__state--warn {
-    color: var(--fg-warning);
+    color: var(--fg-default);
   }
 
   .integration-settings__state--warn .integration-settings__dot {
-    background-color: var(--fg-warning);
+    background-color: var(--fg-default);
   }
 
   .integration-settings__command {
@@ -275,8 +275,8 @@
     margin: 0;
     padding: var(--space-1) var(--space-2);
     border-radius: var(--radius-sm);
-    border: 1px solid var(--fg-warning);
-    color: var(--fg-warning);
+    border: 1px solid var(--line-strong);
+    color: var(--fg-default);
     font-size: var(--text-md);
     overflow-wrap: anywhere;
   }

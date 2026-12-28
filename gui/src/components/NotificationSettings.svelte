@@ -151,7 +151,7 @@
     margin: 0;
     color: var(--fg-muted);
     font-size: var(--text-sm);
-    line-height: var(--leading-sm);
+    line-height: var(--leading);
   }
 
   .notification-settings__hidden {
@@ -224,7 +224,7 @@
     max-width: 46ch;
     color: var(--fg-muted);
     font-size: var(--text-xs);
-    line-height: var(--leading-xs);
+    line-height: var(--leading);
   }
 
   .notification-settings__always {
@@ -233,26 +233,26 @@
   }
 
   .notification-settings__dash {
-    color: var(--fg-faint);
+    color: var(--fg-muted);
   }
 
   .notification-settings__blocked {
     display: flex;
-    gap: var(--space-1_5);
+    gap: var(--space-2);
     align-items: flex-start;
-    margin: var(--space-1_5) 0 0;
+    margin: var(--space-1) 0 0;
     color: var(--fg-default);
     font-size: var(--text-xs);
     font-weight: var(--weight-medium);
     letter-spacing: normal;
-    line-height: var(--leading-xs);
+    line-height: var(--leading);
     text-align: left;
     text-transform: none;
   }
 
   .notification-settings__blocked :global(.icon) {
     margin-top: 2px;
-    color: var(--st-approval);
+    color: var(--fg-default);
   }
 
   .notification-settings__blocked--cards {

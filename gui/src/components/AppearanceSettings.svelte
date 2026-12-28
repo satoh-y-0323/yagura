@@ -158,7 +158,7 @@
     flex-direction: column;
     border: var(--line-width) solid var(--line);
     border-radius: var(--radius-md);
-    background-color: var(--bg-raised);
+    background-color: var(--bg-chrome);
   }
 
   /* The radio itself is not drawn: the row is the press target, and the check marks the choice. */
@@ -178,11 +178,11 @@
   }
 
   .appearance-settings__theme:hover {
-    background-color: var(--bg-hover);
+    background-color: var(--bg-control);
   }
 
   .appearance-settings__theme:has(.appearance-settings__radio:focus-visible) {
-    outline: var(--line-width-strong) solid var(--ring);
+    outline: var(--ring-width) solid var(--ring);
     outline-offset: calc(var(--line-width-strong) * -1);
   }
 
@@ -247,7 +247,7 @@
   }
 
   .appearance-settings__table th {
-    padding: var(--space-1_5) var(--space-2);
+    padding: var(--space-1) var(--space-2);
     border-bottom: var(--line-width) solid var(--line);
     color: var(--fg-muted);
     font-size: var(--text-xs);
@@ -256,7 +256,7 @@
   }
 
   .appearance-settings__table td {
-    padding: var(--space-1_5) var(--space-2);
+    padding: var(--space-1) var(--space-2);
     border-bottom: var(--line-width) solid var(--line);
   }
 

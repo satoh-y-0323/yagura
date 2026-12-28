@@ -209,15 +209,15 @@
     position: fixed;
     display: flex;
     flex-direction: column;
-    gap: var(--space-0_5);
+    gap: var(--space-1);
     min-width: 200px;
     padding: var(--space-1);
     cursor: auto;
     user-select: text;
-    background-color: var(--bg-raised);
-    border: var(--line-width) solid var(--line);
+    background-color: var(--bg-canvas);
+    border: var(--line-width) solid var(--line-strong);
     border-radius: var(--radius-md);
-    box-shadow: var(--shadow-popover);
+    box-shadow: var(--shadow-overlay);
     color: var(--fg-default);
     font-size: var(--text-sm);
     pointer-events: auto;
@@ -259,13 +259,14 @@
     font-size: var(--text-xs);
   }
 
+  .popup-menu :global(.popup-menu__item:hover),
   .popup-menu :global(.popup-menu__item:focus) {
-    background-color: var(--bg-hover);
+    background-color: var(--bg-control-strong);
   }
 
   .popup-menu :global(.popup-menu__item:focus-visible) {
-    outline: var(--line-width-strong) solid var(--ring);
-    outline-offset: -2px;
+    outline: var(--ring-width) solid var(--ring);
+    outline-offset: calc(-1 * var(--ring-width));
   }
 
   .popup-menu :global(.popup-menu__divider) {

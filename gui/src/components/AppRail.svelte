@@ -94,7 +94,12 @@
     </svg>
     {#if windowsSummary.count > 0 && windowsSummary.mark !== null}
       <span class="app-rail__badge">
-        <StatusBadge status={windowsSummary.mark} variant="count" count={windowsSummary.count} />
+        <StatusBadge
+          status={windowsSummary.mark}
+          variant="count"
+          needsYou
+          count={windowsSummary.count}
+        />
       </span>
     {:else if windowsSummary.unknownOnly}
       <span class="app-rail__badge"><StatusBadge status="unknown" variant="icon" /></span>
@@ -245,7 +250,7 @@
     flex-direction: column;
     align-items: center;
     gap: var(--space-1);
-    padding: var(--space-1_5) 0;
+    padding: var(--space-1) 0;
     background-color: var(--bg-chrome);
     border-right: var(--line-width) solid var(--line);
   }
@@ -254,7 +259,7 @@
     flex: 0 0 auto;
     width: 28px;
     height: 28px;
-    margin: var(--space-0_5) 0 var(--space-2);
+    margin: 0 0 var(--space-2);
   }
 
   :global(.app-rail__button) {
@@ -274,18 +279,18 @@
   }
 
   :global(.app-rail__button:hover) {
-    background-color: var(--bg-hover);
+    background-color: var(--bg-control-strong);
   }
 
   :global(.app-rail__button:focus-visible) {
-    outline: var(--line-width-strong) solid var(--ring);
+    outline: var(--ring-width) solid var(--ring);
     outline-offset: 0;
   }
 
   /* The Chat drawer sits beside the work surface rather than replacing it, so
      it is shown pressed, never with the bar that marks the current place. */
   :global(.app-rail__button[aria-pressed='true']) {
-    background-color: var(--bg-selected);
+    background-color: var(--bg-control-strong);
     color: var(--fg-default);
   }
 
@@ -301,7 +306,7 @@
     bottom: 7px;
     left: calc((var(--rail-width) - var(--rail-button-size)) / -2);
     width: var(--line-width-strong);
-    border-radius: var(--line-width-strong);
+    border-radius: var(--radius-full);
     background-color: var(--fg-default);
   }
 
@@ -317,25 +322,27 @@
 
   .app-rail__badge {
     position: absolute;
-    top: -2px;
+    top: -4px;
     right: -3px;
     display: flex;
   }
 
-  /* The chat asks for the user: a bare dot in the input-needed colour, in the corner beside the icon. */
+  /* The chat asks for the user: a bare dot lit in the lamp's colour, in the corner beside the icon. */
   .app-rail__badge--dot {
     top: 0;
     right: 0;
-    width: 7px;
-    height: 7px;
+    width: 8px;
+    height: 8px;
+    border: var(--line-width) solid var(--lamp-weak-line);
     border-radius: var(--radius-full);
-    background-color: var(--st-input);
+    background-color: var(--lamp);
     box-shadow: 0 0 0 var(--line-width-strong) var(--bg-chrome);
   }
 
-  /* An unsaved Settings edit: a bare dot in the colour that asks for the user. */
+  /* An unsaved Settings edit: a bare dot in the ink of the text, as nobody is waiting. */
   .app-rail__unsaved {
-    background-color: var(--st-approval);
+    border-color: transparent;
+    background-color: var(--fg-default);
   }
 
   /* The plans' attention mark holds the top corner, so this dot takes the bottom one. */
@@ -345,17 +352,17 @@
   }
 
   .app-rail__count {
-    min-width: 16px;
-    height: 16px;
+    min-width: 18px;
+    height: 18px;
     justify-content: center;
     align-items: center;
     padding: 0 var(--space-1);
     border: var(--line-width) solid var(--line);
     border-radius: var(--radius-full);
-    background-color: var(--bg-selected);
+    background-color: var(--bg-control-strong);
     color: var(--fg-default);
-    font-size: var(--text-2xs);
-    font-weight: 600;
+    font-size: var(--text-xs);
+    font-weight: var(--weight-semibold);
     font-variant-numeric: tabular-nums;
   }
 

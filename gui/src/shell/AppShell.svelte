@@ -449,6 +449,7 @@
     observeNeedsYouArrivals,
     settleAttentionSend,
     summarizeWindowStatuses,
+    windowsNeedingYou,
   } from '../status-tone';
   import { createWindowSessionStore } from '../stores/session-store';
   import {
@@ -2562,6 +2563,9 @@
   $: sidebarGroupsNow = groupByRoom($registry.windows, $collapsedRooms, $registry.tabOrder);
   $: chatWindowStatuses = new Map<string, WindowStatus>(
     $registry.windows.map((entry) => [entry.windowId, entry.detected.status])
+  );
+  $: chatWindowsNeedingYou = new Set<string>(
+    windowsNeedingYou($registry.windows).map((entry) => entry.windowId)
   );
   $: chatRoomHasWindows = sidebarGroupsNow.some(
     (group) => group.roomId === currentRoomId && group.entries.length > 0
@@ -4906,6 +4910,7 @@
           onSend={(body: string) => postChat(body, false)}
           onBroadcast={broadcastChat}
           windowStatuses={chatWindowStatuses}
+          windowsNeedingYou={chatWindowsNeedingYou}
           roomHasWindows={chatRoomHasWindows}
           onShowWindows={showRoomWindows}
         />
@@ -5008,8 +5013,8 @@
     background-color: var(--bg-canvas);
     color: var(--fg-default);
     font-family: var(--font-family-base);
-    font-size: var(--text-lg);
-    line-height: var(--line-height-base);
+    font-size: var(--text-md);
+    line-height: var(--leading);
   }
 
   .app {
@@ -5064,7 +5069,7 @@
   .sidebar-resize {
     flex: 0 0 5px;
     border-left: 1px solid var(--line);
-    background-color: var(--bg-raised);
+    background-color: var(--bg-chrome);
     cursor: ew-resize;
     touch-action: none;
   }

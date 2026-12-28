@@ -277,7 +277,7 @@
   .model-aliases__heading {
     margin: 0;
     font-size: var(--text-xs);
-    font-weight: 600;
+    font-weight: var(--weight-semibold);
     letter-spacing: 0.06em;
     text-transform: uppercase;
     color: var(--fg-muted);
@@ -300,7 +300,7 @@
 
   .model-aliases__failure {
     padding-left: var(--space-2);
-    border-left: 3px solid var(--fg-warning);
+    border-left: 3px solid var(--fg-default);
     color: var(--fg-default);
   }
 
@@ -348,7 +348,7 @@
   }
 
   .model-aliases__table th {
-    font-weight: 500;
+    font-weight: var(--weight-medium);
     color: var(--fg-muted);
   }
 
@@ -361,12 +361,12 @@
     margin-left: var(--space-1);
     padding: 0 var(--space-1);
     border-radius: var(--radius-sm);
-    background-color: var(--st-approval-tint);
+    background-color: var(--bg-control);
     color: var(--fg-default);
-    box-shadow: inset 0 0 0 var(--line-width) var(--st-approval);
+    box-shadow: inset 0 0 0 var(--line-width) var(--line-strong);
     font-family: var(--font-family-base);
-    font-size: 10px;
-    font-weight: 600;
+    font-size: var(--text-xs);
+    font-weight: var(--weight-semibold);
   }
 
   .model-aliases__value {

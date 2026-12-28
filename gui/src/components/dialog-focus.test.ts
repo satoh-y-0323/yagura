@@ -1,6 +1,6 @@
 /**
  * Where the browser puts focus when a dialog opens, what names the dialog, and which look the
- * approval dialog's Allow button takes.
+ * Allow and confirm buttons take.
  * The rendered HTML is read with the HTML focus delegate steps: a focusable
  * descendant carrying `autofocus` wins over the first focusable element in
  * tree order.
@@ -10,6 +10,7 @@ import { describe, it, expect } from 'vitest';
 
 import { formatApprovalBody, sanitizeForDisplay } from '../display/untrusted-text';
 import type { ApprovalRequest, RestoreEntry } from '../ipc/session-boundary';
+import type { ConfirmOperation } from '../session/confirm-target';
 import { buttons, chat, dialogs, forms } from '../ui-messages';
 
 import AddWindowDialog from './AddWindowDialog.svelte';
@@ -194,14 +195,14 @@ describe('ApprovalDialog: how the Allow button looks', () => {
 
 const noop = (): void => {};
 
-function renderConfirm(): string {
+function renderConfirm(operation: ConfirmOperation = 'broadcast'): string {
   return render(ConfirmDialog, {
     props: {
       isOpen: true,
       title: chat.broadcastConfirmTitle,
       message: chat.broadcastConfirmMessage,
       confirmLabel: chat.broadcastConfirmLabel,
-      operation: 'broadcast',
+      operation,
       onConfirm: noop,
       onCancel: noop,
     },
@@ -277,6 +278,23 @@ function renderAddWindow(): string {
     },
   }).body;
 }
+
+describe('the confirm button', () => {
+  it.each<[ConfirmOperation, string]>([
+    ['close', 'btn-danger'],
+    ['clear_room', 'btn-danger'],
+    ['delete_room', 'btn-danger'],
+    ['delete_plan', 'btn-danger'],
+    ['interrupt', 'btn-primary'],
+    ['broadcast', 'btn-primary'],
+  ])('%s: %s, red only for what cannot be undone', (operation, expected) => {
+    const button = elementsOf(renderConfirm(operation)).find(
+      (element) => attributeOf(element.attributes, 'data-operation') === operation
+    );
+
+    expect((attributeOf(button?.attributes ?? '', 'class') ?? '').split(' ')).toContain(expected);
+  });
+});
 
 describe('dialogs the user may dismiss: where focus goes on opening', () => {
   it('Confirm: the single autofocus element is the Cancel button', () => {

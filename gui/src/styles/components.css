@@ -11,9 +11,8 @@
   box-sizing: border-box;
 }
 
-/* Buttons come in four kinds: primary, secondary, ghost and danger. Hover and
-   press layer a tint over whatever fill the kind has, so each state looks
-   different from the others. */
+/* Buttons come in four kinds: primary, secondary, ghost and danger. Danger is
+   for what cannot be undone and nothing else. */
 .btn {
   min-height: var(--button-height);
   padding: 0 var(--space-3);
@@ -23,10 +22,11 @@
   color: var(--fg-default);
   font-family: inherit;
   font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
   cursor: pointer;
   transition:
-    background-color var(--dur-fast) var(--ease-out),
-    scale var(--dur-fast) var(--ease-out);
+    background-color var(--dur-color) var(--ease-out),
+    scale var(--dur-color) var(--ease-out);
 }
 
 /* A control that cannot act right now keeps its focus and its reason
@@ -47,10 +47,7 @@ button[aria-disabled='true']:not([role^='menuitem']),
 .btn-primary[aria-disabled='true'],
 .btn-secondary[aria-disabled='true'] {
   border-style: dashed;
-}
-
-/* The primary fill hides a transparent frame; its own text colour draws the dashes. */
-.btn-primary[aria-disabled='true'] {
+  /* A filled button's own frame is transparent; its text colour draws the dashes. */
   border-color: currentColor;
 }
 
@@ -73,8 +70,7 @@ button[aria-disabled='true']:not([role^='menuitem']),
 }
 
 .btn-secondary {
-  background-color: var(--bg-raised);
-  border-color: var(--line-strong);
+  background-color: var(--bg-control);
 }
 
 .btn-ghost {
@@ -86,14 +82,22 @@ button[aria-disabled='true']:not([role^='menuitem']),
   color: var(--on-danger);
 }
 
-.btn:hover:not([aria-disabled='true']),
-.window-controls__button:hover:not([aria-disabled='true']) {
-  background-image: linear-gradient(var(--bg-hover), var(--bg-hover));
+.btn-primary,
+.btn-danger {
+  font-weight: var(--weight-semibold);
 }
 
-.btn:active:not([aria-disabled='true']),
-.window-controls__button:active:not([aria-disabled='true']) {
-  background-image: linear-gradient(var(--bg-pressed), var(--bg-pressed));
+.btn:hover:not([aria-disabled='true']),
+.window-controls__button:hover:not([aria-disabled='true']) {
+  background-color: var(--bg-control-strong);
+}
+
+.btn-primary:hover:not([aria-disabled='true']) {
+  background-color: var(--accent-hover);
+}
+
+.btn-danger:hover:not([aria-disabled='true']) {
+  background-color: var(--danger-hover);
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -105,7 +109,7 @@ button[aria-disabled='true']:not([role^='menuitem']),
 .btn:focus-visible,
 .window-controls__button:focus-visible,
 .banner-close:focus-visible {
-  outline: var(--line-width-strong) solid var(--ring);
+  outline: var(--ring-width) solid var(--ring);
   outline-offset: var(--ring-offset);
 }
 
@@ -170,20 +174,20 @@ button[aria-disabled='true']:not([role^='menuitem']),
   padding: var(--space-1) var(--space-2);
   border: var(--line-width) solid var(--line-strong);
   border-radius: var(--radius-sm);
-  background-color: var(--bg-canvas);
+  background-color: var(--bg-chrome);
   color: var(--fg-default);
   font-family: inherit;
   font-size: var(--text-sm);
 }
 
 .dialog-input:focus-visible {
-  outline: var(--line-width-strong) solid var(--ring);
-  outline-offset: 1px;
+  outline: var(--ring-width) solid var(--ring);
+  outline-offset: var(--ring-offset);
 }
 
 /* A field that cannot be edited now keeps its focus; its reason is tied by aria-describedby. */
 .dialog-input[readonly] {
-  background-color: var(--bg-raised);
+  background-color: var(--bg-control);
   color: var(--fg-muted);
 }
 
@@ -200,7 +204,7 @@ select {
   padding: var(--space-1) calc(var(--space-2) + 16px) var(--space-1) var(--space-2);
   border: var(--line-width) solid var(--line-strong);
   border-radius: var(--radius-sm);
-  background-color: var(--bg-canvas);
+  background-color: var(--bg-chrome);
   background-image:
     linear-gradient(45deg, transparent 50%, var(--fg-muted) 50%),
     linear-gradient(135deg, var(--fg-muted) 50%, transparent 50%);
@@ -218,8 +222,8 @@ select {
 }
 
 select:focus-visible {
-  outline: var(--line-width-strong) solid var(--ring);
-  outline-offset: 1px;
+  outline: var(--ring-width) solid var(--ring);
+  outline-offset: var(--ring-offset);
 }
 
 select[aria-disabled='true'] {
@@ -274,7 +278,7 @@ select[aria-disabled='true'] {
   background-color: transparent;
   color: var(--fg-muted);
   cursor: pointer;
-  transition: background-color var(--dur-fast) var(--ease-out);
+  transition: background-color var(--dur-color) var(--ease-out);
 }
 
 .window-controls__button:hover:not([aria-disabled='true']) {
@@ -302,11 +306,11 @@ select[aria-disabled='true'] {
   display: inline-flex;
   align-items: center;
   flex: 0 0 auto;
-  gap: var(--space-0_5);
+  gap: var(--space-1);
   color: var(--fg-muted);
-  font-size: var(--text-2xs);
+  font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
-  line-height: var(--leading-2xs);
+  line-height: var(--leading);
 }
 
 .queued-mark__icon {
@@ -326,7 +330,7 @@ select[aria-disabled='true'] {
 
 .work-state__icon {
   display: inline-flex;
-  color: var(--fg-faint);
+  color: var(--fg-muted);
 }
 
 .work-state__title {
@@ -342,13 +346,13 @@ select[aria-disabled='true'] {
 
 /* The key a button or a row is bound to, as the keymap currently has it. */
 .key-hint {
-  padding: 0 var(--space-1_5);
+  padding: 0 var(--space-2);
   border: var(--line-width) solid var(--line);
   border-radius: var(--radius-sm);
   color: var(--fg-muted);
   font-family: inherit;
-  font-size: var(--text-2xs);
-  line-height: var(--leading-2xs);
+  font-size: var(--text-xs);
+  line-height: var(--leading);
   white-space: nowrap;
 }
 

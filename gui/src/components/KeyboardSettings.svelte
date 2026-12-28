@@ -200,7 +200,7 @@
     border: var(--line-width) solid var(--line);
     border-left: var(--line-width-strong) solid var(--accent);
     border-radius: var(--radius-sm);
-    background-color: var(--bg-raised);
+    background-color: var(--bg-chrome);
     color: var(--fg-default);
     font-size: var(--text-md);
   }
@@ -215,8 +215,8 @@
     padding: var(--space-1) var(--space-2);
     border-radius: var(--radius-sm);
     background-color: var(--bg-canvas);
-    border: 1px solid var(--fg-warning);
-    color: var(--fg-warning);
+    border: 1px solid var(--line-strong);
+    color: var(--fg-default);
     font-size: var(--text-md);
   }
 
@@ -309,6 +309,6 @@
   }
 
   .keyboard-settings__move {
-    color: var(--fg-warning);
+    color: var(--fg-default);
   }
 </style>

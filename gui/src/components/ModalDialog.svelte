@@ -219,10 +219,10 @@
   .modal-dialog {
     border: var(--line-width) solid var(--line);
     border-radius: var(--radius-lg);
-    background-color: var(--bg-raised);
+    background-color: var(--bg-canvas);
     color: var(--fg-default);
     padding: 0;
-    box-shadow: var(--shadow-modal);
+    box-shadow: var(--shadow-overlay);
     max-width: 440px;
     width: 90%;
   }
@@ -239,13 +239,13 @@
 
   /* --modal-pad lets the shared .dialog-actions rule run its divider edge to edge. */
   .modal-body[data-variant='form'] {
-    --modal-pad: var(--space-5);
+    --modal-pad: var(--space-6);
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     grid-template-areas:
       'title close'
       'content content';
-    padding: var(--space-5) var(--modal-pad) var(--space-4);
+    padding: var(--space-6) var(--modal-pad) var(--space-4);
   }
 
   .modal-dialog__title {
@@ -253,7 +253,7 @@
     margin: 0 0 var(--space-3);
     font-size: var(--text-lg);
     font-weight: var(--weight-semibold);
-    line-height: var(--leading-md);
+    line-height: var(--leading);
     overflow-wrap: anywhere;
     text-wrap: balance;
   }
@@ -281,12 +281,12 @@
   }
 
   .modal-body :global(.modal-dialog__close:hover) {
-    background-color: var(--bg-hover);
+    background-color: var(--bg-control-strong);
     color: var(--fg-default);
   }
 
   .modal-body :global(.modal-dialog__close:focus-visible) {
-    outline: var(--line-width-strong) solid var(--ring);
+    outline: var(--ring-width) solid var(--ring);
     outline-offset: var(--ring-offset);
   }
 
@@ -298,9 +298,9 @@
     margin: 15vh auto auto;
     border: var(--line-width) solid var(--line);
     border-radius: var(--radius-lg);
-    background-color: var(--bg-raised);
+    background-color: var(--bg-canvas);
     color: var(--fg-default);
-    box-shadow: var(--shadow-modal);
+    box-shadow: var(--shadow-overlay);
   }
 
   .modal-body[data-variant='picker'] {

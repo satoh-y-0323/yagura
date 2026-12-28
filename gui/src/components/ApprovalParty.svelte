@@ -108,7 +108,7 @@
 
   .approval-party__heading {
     color: var(--fg-muted);
-    font-size: var(--text-2xs);
+    font-size: var(--text-xs);
     font-weight: var(--weight-semibold);
     letter-spacing: 0.06em;
     text-transform: uppercase;
@@ -170,7 +170,7 @@
   .approval-party__facts {
     display: flex;
     flex-wrap: wrap;
-    gap: var(--space-1_5);
+    gap: var(--space-2);
     align-items: center;
   }
 
@@ -181,18 +181,18 @@
   }
 
   .approval-party__status {
-    padding: 0 var(--space-1_5);
+    padding: 0 var(--space-2);
     border-radius: var(--radius-full);
-    background-color: var(--bg-hover);
+    background-color: var(--bg-control);
     color: var(--fg-default);
     font-size: var(--text-xs);
-    line-height: var(--leading-xs);
+    line-height: var(--leading);
   }
 
   .approval-party__id {
-    color: var(--fg-faint);
+    color: var(--fg-muted);
     font-family: var(--font-mono);
-    font-size: var(--text-2xs);
+    font-size: var(--text-xs);
   }
 
   .approval-party--compact {
@@ -200,7 +200,7 @@
     display: inline-flex;
     flex-direction: row;
     align-items: center;
-    padding: var(--space-0_5) var(--space-2) var(--space-0_5) var(--space-1);
+    padding: 0 var(--space-2) 0 var(--space-1);
     border-radius: var(--radius-full);
     background-color: transparent;
   }
@@ -211,7 +211,7 @@
 
   .approval-party--compact .approval-party__body {
     display: inline-flex;
-    gap: var(--space-1_5);
+    gap: var(--space-2);
   }
 
   .approval-party--compact .approval-party__name {

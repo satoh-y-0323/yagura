@@ -14,7 +14,7 @@
 
 <span
   class="plans-attention-mark"
-  data-tone="attention"
+  class:plans-attention-mark--pending={attention.kind === 'pending'}
   role="img"
   aria-label={text}
   use:tooltip={{ text, announcedElsewhere: true }}>{attention.count}</span
@@ -24,19 +24,26 @@
   .plans-attention-mark {
     display: inline-block;
     flex: 0 0 auto;
-    min-width: 16px;
-    height: 16px;
+    min-width: 18px;
+    height: 18px;
     padding: 0 var(--space-1);
     border-radius: var(--radius-full);
-    background-color: var(--st-approval-tint);
+    background-color: var(--bg-control-strong);
     color: var(--fg-default);
-    box-shadow: inset 0 0 0 var(--line-width) var(--st-approval);
-    font-size: var(--text-2xs);
+    box-shadow: inset 0 0 0 var(--line-width) var(--line-strong);
+    font-size: var(--text-xs);
     font-weight: var(--weight-semibold);
     font-variant-numeric: tabular-nums;
-    line-height: var(--leading-2xs);
+    line-height: var(--leading);
     text-align: center;
     vertical-align: middle;
+  }
+
+  /* A plan waits for the user's word; one that only changed does not. */
+  .plans-attention-mark--pending {
+    background-color: var(--lamp);
+    color: var(--on-lamp);
+    box-shadow: inset 0 0 0 var(--line-width) var(--lamp-weak-line);
   }
 
   /* Forced colours drop the fill and the ring, so the mark draws itself in system colours. */

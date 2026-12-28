@@ -218,6 +218,7 @@ describe('the plan owner', () => {
       windowId: 'w-owner',
       displayName: 'planner',
       detected: { status: 'running' },
+      needsYou: false,
     });
   });
 
@@ -256,6 +257,7 @@ describe('the plan owner', () => {
       windowId: 'w-owner',
       displayName: 'renamed',
       detected: { status: 'idle' },
+      needsYou: false,
     });
     expect(detail).toEqual(before);
   });
@@ -293,7 +295,19 @@ describe('the window bound to a task card', () => {
       windowId: 'w-task',
       displayName: 'implementer',
       detected: { status: 'running' },
+      needsYou: false,
     });
+  });
+
+  it('needs the user while it waits for input, but not once its report waits on the owner', () => {
+    const waiting: BoardWindow = {
+      ...listed('w-task', 'implementer', 'idle'),
+      detected: { status: 'waiting_input' },
+    };
+    const reported: BoardWindow = { ...waiting, taskReport: { seq: 1, state: 'standing' } };
+
+    expect(cardWindow('w-task', [waiting])).toMatchObject({ needsYou: true });
+    expect(cardWindow('w-task', [reported])).toMatchObject({ needsYou: false });
   });
 
   it('shows no window for an unlisted id, an exited window, or a task never opened', () => {
@@ -323,7 +337,13 @@ describe('the window bound to a task card', () => {
     expect(cards.map((card) => card.window)).toEqual([
       { kind: 'none' },
       { kind: 'none' },
-      { kind: 'live', windowId: 'w-c', displayName: 'third', detected: { status: 'idle' } },
+      {
+        kind: 'live',
+        windowId: 'w-c',
+        displayName: 'third',
+        detected: { status: 'idle' },
+        needsYou: false,
+      },
     ]);
   });
 

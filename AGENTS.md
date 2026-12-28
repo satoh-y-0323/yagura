@@ -23,7 +23,7 @@ talk to each other.
 | `gui/` | Tauri + Svelte client. `gui/src-tauri` is the Rust side of the GUI |
 | `profiles/` | The window profiles yagura ships (one TOML file per CLI) |
 | `playbook.toml` | The default playbook (approval and limits) the GUI seeds on first start |
-| `docs/` | User and developer documentation. Building from source: `docs/building.md` |
+| `docs/` | User and developer documentation. Building from source: `docs/building.md`. How the GUI looks, and its rules: `docs/design.md` |
 
 ## Checks
 

@@ -448,10 +448,10 @@
     position: relative;
     border: var(--line-width) solid var(--line);
     border-radius: var(--radius-md);
-    background-color: var(--bg-raised);
+    background-color: var(--bg-canvas);
     font-size: var(--text-sm);
     /* Entry only: leaving is immediate, as not every engine can transition `display`. */
-    transition: opacity var(--dur-base) var(--ease-out);
+    transition: opacity var(--dur-color) var(--ease-out);
   }
 
   @starting-style {
@@ -468,14 +468,14 @@
     right: 0;
     width: min(var(--reader-width), 100%);
     z-index: 5;
-    box-shadow: var(--shadow-popover);
+    box-shadow: var(--shadow-overlay);
   }
 
   @media (prefers-reduced-motion: no-preference) {
     .reader--overlaid {
       transition:
-        opacity var(--dur-base) var(--ease-out),
-        translate 220ms var(--ease-out);
+        opacity var(--dur-color) var(--ease-out),
+        translate var(--dur-move) var(--ease-out);
     }
 
     @starting-style {
@@ -505,8 +505,8 @@
   }
 
   .reader__handle:focus-visible {
-    outline: var(--line-width-strong) solid var(--ring);
-    outline-offset: -2px;
+    outline: var(--ring-width) solid var(--ring);
+    outline-offset: calc(-1 * var(--ring-width));
   }
 
   .reader__head {
@@ -530,23 +530,23 @@
     margin: 0;
     display: flex;
     align-items: center;
-    gap: var(--space-1_5);
+    gap: var(--space-2);
     font-size: var(--text-sm);
     font-weight: var(--weight-semibold);
-    border-radius: var(--radius-xs);
+    border-radius: var(--radius-sm);
   }
 
   .reader__heading:focus-visible,
   .reader__scroller:focus-visible {
-    outline: var(--line-width-strong) solid var(--ring);
-    outline-offset: -2px;
+    outline: var(--ring-width) solid var(--ring);
+    outline-offset: calc(-1 * var(--ring-width));
   }
 
   .reader__meta {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: var(--space-0_5) var(--space-2);
+    gap: var(--space-1) var(--space-2);
     min-width: 0;
     font-size: var(--text-xs);
     color: var(--fg-muted);
@@ -575,7 +575,7 @@
   .reader__actions {
     flex: 0 0 auto;
     display: flex;
-    gap: var(--space-0_5);
+    gap: var(--space-1);
   }
 
   :global(.reader__icon) {
@@ -612,16 +612,16 @@
     right: 0;
     z-index: 6;
     white-space: nowrap;
-    padding: var(--space-0_5) var(--space-2);
+    padding: 0 var(--space-2);
     border: var(--line-width) solid var(--line);
     border-radius: var(--radius-sm);
-    background-color: var(--bg-raised);
-    box-shadow: var(--shadow-popover);
+    background-color: var(--bg-canvas);
+    box-shadow: var(--shadow-overlay);
     font-size: var(--text-xs);
     color: var(--fg-default);
     pointer-events: none;
     opacity: 0;
-    transition: opacity var(--dur-base) var(--ease-out);
+    transition: opacity var(--dur-color) var(--ease-out);
   }
 
   .reader__bubble:not(:empty) {
@@ -651,11 +651,10 @@
     overflow: auto;
     overscroll-behavior: contain;
     background:
-      linear-gradient(var(--bg-raised) 30%, transparent) top / 100% 2.5rem no-repeat local,
-      linear-gradient(transparent, var(--bg-raised) 70%) bottom / 100% 2.5rem no-repeat local,
-      radial-gradient(farthest-side at 50% 0, var(--bg-pressed), transparent) top / 100% 12px
-        no-repeat,
-      radial-gradient(farthest-side at 50% 100%, var(--bg-pressed), transparent) bottom / 100% 12px
+      linear-gradient(var(--bg-canvas) 30%, transparent) top / 100% 2.5rem no-repeat local,
+      linear-gradient(transparent, var(--bg-canvas) 70%) bottom / 100% 2.5rem no-repeat local,
+      radial-gradient(farthest-side at 50% 0, var(--line), transparent) top / 100% 12px no-repeat,
+      radial-gradient(farthest-side at 50% 100%, var(--line), transparent) bottom / 100% 12px
         no-repeat;
   }
 
@@ -671,7 +670,7 @@
     padding: var(--space-3);
     font-family: var(--font-mono);
     font-size: var(--text-xs);
-    line-height: 1.6;
+    line-height: var(--leading-long);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     tab-size: 4;
@@ -687,12 +686,12 @@
 
   .reader__chunk {
     display: block;
-    border-radius: var(--radius-xs);
+    border-radius: var(--radius-sm);
   }
 
   .reader__chunk:focus-visible {
-    outline: var(--line-width-strong) solid var(--ring);
-    outline-offset: -2px;
+    outline: var(--ring-width) solid var(--ring);
+    outline-offset: calc(-1 * var(--ring-width));
   }
 
   /* Parts past the first are laid out only near the view. */
@@ -714,7 +713,7 @@
     overflow: hidden;
     user-select: none;
     /* Tokens only: color-mix() is avoided for webview support. */
-    background-color: var(--bg-selected);
+    background-color: var(--bg-control-strong);
     background-clip: content-box;
     mask-image:
       repeating-linear-gradient(
@@ -727,30 +726,6 @@
     mask-composite: intersect;
     mask-clip: content-box;
     mask-origin: content-box;
-  }
-
-  @media (prefers-reduced-motion: no-preference) {
-    .reader__text[aria-busy='true'] {
-      background-image: linear-gradient(
-        110deg,
-        transparent 35%,
-        var(--bg-raised) 50%,
-        transparent 65%
-      );
-      background-size: 200% 100%;
-      background-attachment: fixed;
-      animation: reader-shimmer 1.2s linear infinite;
-    }
-  }
-
-  @keyframes reader-shimmer {
-    from {
-      background-position: 150% 0;
-    }
-
-    to {
-      background-position: -50% 0;
-    }
   }
 
   /* At the foot, so nothing moves above the line being read. */
@@ -779,7 +754,7 @@
     flex: 0 0 auto;
     display: flex;
     flex-direction: column;
-    gap: var(--space-1_5);
+    gap: var(--space-2);
     padding: var(--space-2) var(--space-3);
     border-top: var(--line-width) solid var(--line);
   }
@@ -791,7 +766,7 @@
     height: 3px;
     overflow: clip;
     border: 0 solid;
-    border-radius: 2px;
+    border-radius: var(--radius-full);
     background: var(--line);
   }
 
@@ -801,12 +776,12 @@
 
   .reader__progress::-webkit-progress-value {
     background: var(--accent);
-    border-radius: 2px;
+    border-radius: var(--radius-full);
   }
 
   .reader__progress::-moz-progress-bar {
     background: var(--accent);
-    border-radius: 2px;
+    border-radius: var(--radius-full);
   }
 
   .reader__foot-row {
@@ -842,31 +817,18 @@
     gap: var(--space-1);
   }
 
-  /* The button's own label says what it means; the ring only shows it is working. */
+  /* The button's own label says what it means; the ring only marks it as working. */
   .reader__spinner {
     flex: 0 0 auto;
     width: var(--icon-sm);
     height: var(--icon-sm);
-    border-radius: 50%;
+    border-radius: var(--radius-full);
     background: conic-gradient(from 90deg, currentcolor 0 150deg, transparent 0 360deg) var(--line);
     mask-image: radial-gradient(
       farthest-side,
       transparent calc(100% - 2px),
       var(--fg-default) calc(100% - 2px)
     );
-    animation: reader-spin 1.2s linear infinite;
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .reader__spinner {
-      animation-duration: 6s;
-    }
-  }
-
-  @keyframes reader-spin {
-    to {
-      rotate: 1turn;
-    }
   }
 
   .reader__state {
@@ -881,11 +843,11 @@
   }
 
   .reader__state > :global(.icon) {
-    color: var(--fg-faint);
+    color: var(--fg-muted);
   }
 
   .reader__state[data-kind='error'] > :global(.icon) {
-    color: var(--fg-warning);
+    color: var(--fg-default);
   }
 
   .reader__state-title {
