@@ -47,6 +47,8 @@ fn window_info(mcp_connected: Option<bool>) -> WindowInfo {
         queued_count: None,
         task_report: None,
         mark: None,
+        status_at_ms: None,
+        status_detail: None,
     }
 }
 

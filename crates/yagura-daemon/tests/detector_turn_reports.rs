@@ -611,6 +611,106 @@ async fn a_turn_quiet_for_five_seconds_returns_to_the_screen_and_a_lone_redraw_d
     }
 }
 
+/// A CLI redraws its whole screen when the window's size changes, and a part of that redraw
+/// can be read as a finished screen. Nobody answered, so no question is reported gone.
+#[tokio::test(start_paused = true)]
+async fn a_screen_redrawn_with_the_cursor_shown_is_not_a_question_going() {
+    // Shorter than the debounce, longer than the pause that ends a paint.
+    let part = Duration::from_millis(100);
+    let definition = SCREEN_DEF.replace("confirm_ms = 5", "confirm_ms = 300");
+    for (shown, status) in [
+        (idle(), WindowStatus::WaitingInput),
+        (approval(), WindowStatus::WaitingApproval),
+    ] {
+        for partial in [&b"\x1b[2J\x1b[H"[..], b"\x1b[2J\x1b[Hesc to interrupt"] {
+            let engine =
+                common::new_engine_sized(&definition, &DaemonConfig::default(), COLS, ROWS);
+            let screen = engine.screen().clone();
+            let (handle, mut statuses) = DetectorHandle::spawn(engine.into_engine());
+            common::feed_handle(&screen, &handle, &shown);
+            handle.record_status_event(status);
+            tokio::time::sleep(part * 4).await;
+            let confirmed = statuses.try_recv().expect("a status is confirmed").status;
+            assert_eq!(confirmed.status(), status);
+            if status == WindowStatus::WaitingApproval {
+                handle.record_status_event(WindowStatus::Running);
+                tokio::time::sleep(part).await;
+            }
+
+            common::feed_handle(&screen, &handle, partial);
+            tokio::time::sleep(part).await;
+            common::feed_handle(&screen, &handle, &shown);
+            tokio::time::sleep(part * 4).await;
+
+            assert!(statuses.try_recv().is_err(), "{status:?} was left");
+            assert!(
+                !handle.question_gone().has_changed().unwrap(),
+                "{status:?} after {:?}",
+                String::from_utf8_lossy(partial)
+            );
+        }
+    }
+}
+
+/// A dialog that gives way to the next one before the status is confirmed left is reported
+/// gone, once; a repaint under way, or a report of another tool, is not one going.
+#[tokio::test(start_paused = true)]
+async fn a_dialog_seen_to_go_is_reported_though_the_status_is_never_left() {
+    let config = DaemonConfig::default();
+    let definition = SCREEN_DEF.replace("confirm_ms = 5", "confirm_ms = 300");
+    let engine = common::new_engine_sized(&definition, &config, COLS, ROWS);
+    let screen = engine.screen().clone();
+    let (handle, mut statuses) = DetectorHandle::spawn(engine.into_engine());
+    let mut gone = handle.question_gone();
+    let step = Duration::from_millis(100);
+
+    common::feed_handle(&screen, &handle, &approval());
+    handle.record_status_event(WindowStatus::WaitingApproval);
+    tokio::time::sleep(step * 4).await;
+    let confirmed = statuses.try_recv().expect("the dialog is confirmed").status;
+    assert_eq!(confirmed, DetectedStatus::WaitingApproval);
+
+    handle.record_status_event(WindowStatus::Running);
+    tokio::time::sleep(step).await;
+    // The hidden cursor says the paint is not finished.
+    common::feed_handle(&screen, &handle, b"\x1b[?25l\x1b[2J");
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    common::feed_handle(&screen, &handle, &approval());
+    tokio::time::sleep(step).await;
+    assert!(!gone.has_changed().unwrap(), "the dialog still shows");
+
+    handle.notify_input(InputEcho::EchoOnly);
+    common::feed_handle(&screen, &handle, &unmatched());
+    tokio::time::sleep(step).await;
+    assert!(
+        !gone.has_changed().unwrap(),
+        "a key that submits nothing says little of a screen no rule knows"
+    );
+    common::feed_handle(&screen, &handle, &running_footer());
+    tokio::time::sleep(step).await;
+    assert!(gone.has_changed().unwrap(), "the dialog went");
+    gone.mark_unchanged();
+    common::feed_handle(&screen, &handle, &running_footer());
+    tokio::time::sleep(step).await;
+    common::feed_handle(&screen, &handle, &approval());
+    tokio::time::sleep(step * 4).await;
+    assert!(!gone.has_changed().unwrap(), "it went only once");
+
+    handle.notify_input(InputEcho::MayStartWork);
+    common::feed_handle(&screen, &handle, &unmatched());
+    tokio::time::sleep(step).await;
+    common::feed_handle(&screen, &handle, &approval());
+    tokio::time::sleep(step * 4).await;
+    assert!(
+        gone.has_changed().unwrap(),
+        "the answer was submitted and the dialog no longer showed"
+    );
+    assert!(
+        statuses.try_recv().is_err(),
+        "the status was confirmed left in between"
+    );
+}
+
 /// The return to the screen is scheduled by the engine's own deadline, not by
 /// a tick some other event happens to cause.
 #[tokio::test(start_paused = true)]

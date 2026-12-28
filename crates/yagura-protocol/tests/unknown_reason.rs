@@ -195,6 +195,8 @@ fn sample_window_info(
         queued_count: None,
         task_report: None,
         mark: None,
+        status_at_ms: None,
+        status_detail: None,
     }
 }
 
@@ -286,6 +288,8 @@ fn sample_status_changed(unknown_reason: Option<UnknownReason>) -> DaemonMessage
         status_boot: None,
         task_report: None,
         exit_code: None,
+        status_at_ms: None,
+        status_detail: None,
     }
 }
 

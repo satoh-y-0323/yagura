@@ -58,12 +58,14 @@ mod status_gate;
 pub(crate) mod task_report;
 
 use status_gate::{Publication, StatusGate};
+pub(crate) use status_gate::{StatusReport, detail_kind};
 use task_report::{ReportChange, TaskReport};
 
 /// Capacity of the fan-out channel carrying confirmed status changes to
-/// subscribers. Status changes are debounced and therefore rare, so this is
-/// generous enough that a lagging subscriber means a stalled connection
-/// rather than a burst.
+/// subscribers. Status changes are debounced, and a CLI's words change once a
+/// hook, which the event budget limits, and are taken back at most once each,
+/// so this is generous enough that a lagging subscriber means a stalled
+/// connection rather than a burst.
 pub(crate) const STATUS_BROADCAST_CAPACITY: usize = 64;
 
 /// A window's `StatusEvent` auth token, set once: when the window opens, or
@@ -1459,7 +1461,20 @@ impl WindowEntry {
     /// Records a structured-source status event on this window's detector.
     /// Returns `false` without effect once the window has exited.
     pub fn record_status_event(&self, status: WindowStatus) -> bool {
-        self.record_status_event_if(status, |_| true)
+        self.record_status_event_saying(status, None)
+    }
+
+    /// [`WindowEntry::record_status_event`] with `line`, what the CLI's hook
+    /// said about the status; one recorded without it withdraws what was said
+    /// with that status before.
+    pub fn record_status_event_saying(&self, status: WindowStatus, line: Option<String>) -> bool {
+        self.record_status_event_if(status, line, |_| true)
+    }
+
+    /// Takes back what the CLI said with `status`, for a report of it that is
+    /// not recorded: the words before it may no longer hold.
+    pub(crate) fn withdraw_said(&self, status: WindowStatus) {
+        self.status_gate.withdraw(status);
     }
 
     /// How many reported statuses this window's detector has been given; see
@@ -1474,16 +1489,22 @@ impl WindowEntry {
     /// [`WindowEntry::status_event_count`] read `seen`. Returns whether it was
     /// recorded.
     pub fn record_status_event_unless_newer(&self, status: WindowStatus, seen: u64) -> bool {
-        self.record_status_event_if(status, |count| count == seen)
+        self.record_status_event_if(status, None, |count| count == seen)
     }
 
-    fn record_status_event_if(&self, status: WindowStatus, when: impl FnOnce(u64) -> bool) -> bool {
+    fn record_status_event_if(
+        &self,
+        status: WindowStatus,
+        line: Option<String>,
+        when: impl FnOnce(u64) -> bool,
+    ) -> bool {
         // The count is read and moved under the detector's lock, so no report
         // falls between the check and the record.
         let detector = lock_recover(&self.detector);
         match detector.as_ref() {
             Some(detector) if when(self.status_events.load(Ordering::SeqCst)) => {
                 self.status_events.fetch_add(1, Ordering::SeqCst);
+                self.status_gate.tell(status, line);
                 detector.record_status_event(status);
                 true
             }
@@ -1552,6 +1573,17 @@ impl WindowEntry {
     /// newer than the change being forwarded.
     pub fn subscribe_status(&self) -> broadcast::Receiver<StatusAt> {
         self.status_gate.subscribe()
+    }
+
+    /// Subscribes to every change of what this window reports about its
+    /// status, a change of the CLI's words alone included.
+    pub(crate) fn subscribe_reports(&self) -> broadcast::Receiver<StatusReport> {
+        self.status_gate.subscribe_reports()
+    }
+
+    /// What this window reports about its status now, read as one value.
+    pub(crate) fn status_report(&self) -> StatusReport {
+        self.status_gate.report()
     }
 
     /// The current confirmed status together with the instant it became the
@@ -1726,7 +1758,7 @@ impl WindowEntry {
     fn window_info_with(&self, task_report: Option<TaskReportMark>) -> WindowInfo {
         // One read of the published pair, so the reported status, its reason
         // and the generation all describe the same transition.
-        let at = self.status_snapshot();
+        let StatusReport { at, at_ms, detail } = self.status_report();
         WindowInfo {
             window_id: self.window_id.clone(),
             name: lock_recover(&self.name).clone(),
@@ -1745,17 +1777,21 @@ impl WindowEntry {
             queued_count: Some(u64::try_from(self.inbox.pending_count()).unwrap_or(u64::MAX)),
             task_report,
             mark: Some(window_mark(&self.window_id)),
+            status_at_ms: at_ms,
+            status_detail: Some(detail),
         }
     }
 
-    /// The [`DaemonPush::StatusChanged`] reporting `at`, a pair this
-    /// window published.
+    /// The [`DaemonPush::StatusChanged`] carrying `report`, one this window
+    /// published.
     ///
-    /// Built from `at` alone (never from the entry's current pair), so a push
+    /// Built from `report` alone (never from the entry's current pair), so a push
     /// is never stamped with a generation newer than the change it reports.
     /// The task report fact is read as the push is built: it is ordered by
     /// its own `seq`, not by the status generation.
-    pub(crate) fn status_changed(&self, at: &StatusAt) -> DaemonPush {
+    pub(crate) fn status_changed(&self, report: StatusReport) -> DaemonPush {
+        let StatusReport { at, at_ms, detail } = report;
+        let at = &at;
         let exit_code = self.published_exit_code(at);
         DaemonPush::StatusChanged {
             window_id: self.window_id.clone(),
@@ -1765,6 +1801,8 @@ impl WindowEntry {
             status_boot: self.status_boot,
             task_report: self.task_report_now(),
             exit_code,
+            status_at_ms: at_ms,
+            status_detail: Some(detail),
         }
     }
 
@@ -3036,7 +3074,11 @@ impl WindowRegistry {
             detector_handle.clone(),
             Arc::downgrade(&entry),
         );
-        spawn_status_forwarder(Arc::downgrade(&entry), detected_rx);
+        spawn_status_forwarder(
+            Arc::downgrade(&entry),
+            detected_rx,
+            detector_handle.question_gone(),
+        );
         drop(detector_handle);
 
         {
@@ -3449,12 +3491,13 @@ impl WindowRegistry {
             }
             *slot = Arc::clone(&entry);
         }
+        let question_gone = detector_handle.question_gone();
         spawn_exit_watcher(
             Arc::clone(&placeholder.session),
             detector_handle,
             Arc::downgrade(&entry),
         );
-        spawn_status_forwarder(Arc::downgrade(&entry), detected_rx);
+        spawn_status_forwarder(Arc::downgrade(&entry), detected_rx, question_gone);
         self.participation.raise();
         true
     }
@@ -4798,7 +4841,8 @@ pub(crate) fn spawn_exit_watcher(
 }
 
 /// Consumes one window's confirmed-status stream and publishes each status
-/// through [`WindowEntry::publish_confirmed`]. Once the stream ends -- the
+/// through [`WindowEntry::publish_confirmed`], and tells the window of each
+/// question `question_gone` reports gone. Once the stream ends -- the
 /// driver task finished or died -- it fails a window that has not exited
 /// back to `Unknown(DetectorStopped)`.
 ///
@@ -4807,13 +4851,27 @@ pub(crate) fn spawn_exit_watcher(
 pub(crate) fn spawn_status_forwarder(
     entry: Weak<WindowEntry>,
     mut detected_rx: mpsc::UnboundedReceiver<ConfirmedStatus>,
+    mut question_gone: watch::Receiver<Option<tokio::time::Instant>>,
 ) {
     tokio::spawn(async move {
-        while let Some(confirmed) = detected_rx.recv().await {
+        loop {
+            // Whatever order the two are taken in, the instants say which
+            // question is meant.
+            let step = tokio::select! {
+                confirmed = detected_rx.recv() => match confirmed {
+                    Some(confirmed) => Ok(confirmed),
+                    None => break,
+                },
+                Ok(()) = question_gone.changed() => Err(*question_gone.borrow_and_update()),
+            };
             let Some(entry) = entry.upgrade() else {
                 break;
             };
-            entry.publish_confirmed(confirmed);
+            match step {
+                Ok(confirmed) => entry.publish_confirmed(confirmed),
+                Err(Some(gone_at)) => entry.status_gate.question_gone(gone_at),
+                Err(None) => {}
+            }
         }
         if let Some(entry) = entry.upgrade() {
             entry.publish_detector_loss();

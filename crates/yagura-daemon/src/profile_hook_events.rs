@@ -9,12 +9,20 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Deserialize;
 use serde::de::IntoDeserializer;
 use thiserror::Error;
-use yagura_protocol::WindowStatus;
+use yagura_protocol::{
+    HookInputValue, HookPointer, HookPointerKind, WindowStatus, status_detail_line,
+};
+
+use crate::window::detail_kind;
 
 /// The longest event name a table key, or a door argument, may be.
 pub(crate) const MAX_EVENT_NAME_LEN: usize = 64;
 /// The longest JSON pointer, in characters, an event may name.
 const MAX_POINTER_CHARS: usize = 256;
+/// The longest line template, in characters.
+const MAX_LINE_TEMPLATE_CHARS: usize = 512;
+/// The most line templates one event may have.
+const MAX_LINE_TEMPLATES: usize = 16;
 /// The top-level profile key naming the pointer that tells a subagent's hook
 /// apart ([`ProfileHookEvents::subagent_pointer`]).
 pub(crate) const SUBAGENT_POINTER_KEY: &str = "subagent_pointer";
@@ -115,6 +123,118 @@ pub struct HookEvent {
     /// `deliver` to hand anything over. The door compares them and tells the
     /// daemon only whether each one matched; a value that is missing does not.
     pub when: BTreeMap<String, serde_json::Value>,
+    /// What the CLI said with `status`: the first of these whose values the
+    /// hook's input all holds. Empty when the event tells nothing.
+    pub says: Vec<LineTemplate>,
+}
+
+impl HookEvent {
+    /// What `says` wants to know of the hook's input, each once: the text at
+    /// a pointer, or only whether there is a value.
+    pub(crate) fn says_pointers(&self) -> Vec<HookPointer> {
+        let mut pointers = Vec::new();
+        for part in self.says.iter().flat_map(|template| &template.0) {
+            let (pointer, kind) = match part {
+                LinePart::Literal(_) => continue,
+                LinePart::Value(pointer) => (pointer, HookPointerKind::Text),
+                LinePart::Requires(pointer) => (pointer, HookPointerKind::Presence),
+            };
+            let wanted = HookPointer {
+                pointer: pointer.clone(),
+                kind,
+                value: None,
+            };
+            if !pointers.contains(&wanted) {
+                pointers.push(wanted);
+            }
+        }
+        pointers
+    }
+
+    /// The line the hook's input makes, `values` answering
+    /// [`HookEvent::says_pointers`] in its order; `None` when no template has
+    /// all its values.
+    pub(crate) fn said_line(&self, values: &[HookInputValue]) -> Option<String> {
+        let wanted = self.says_pointers();
+        let answer = |pointer: &str, kind: HookPointerKind| {
+            wanted
+                .iter()
+                .zip(values)
+                .find(|(wanted, _)| wanted.pointer == pointer && wanted.kind == kind)
+                .map(|(_, value)| value)
+        };
+        self.says.iter().find_map(|LineTemplate(parts)| {
+            let line: Option<String> = parts
+                .iter()
+                .map(|part| match part {
+                    LinePart::Literal(text) => Some(text.as_str()),
+                    LinePart::Value(pointer) => match answer(pointer, HookPointerKind::Text) {
+                        Some(HookInputValue::Text(text)) => Some(text.as_str()),
+                        _ => None,
+                    },
+                    LinePart::Requires(pointer) => (answer(pointer, HookPointerKind::Presence)
+                        == Some(&HookInputValue::Present))
+                    .then_some(""),
+                })
+                .collect();
+            status_detail_line(&line?)
+        })
+    }
+}
+
+/// One line of an event's `says`: text with `{/pointer}` where a string of
+/// the hook's input goes, and `{?/pointer}`, which adds nothing, for a value
+/// the input must have for the line to be used.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LineTemplate(Vec<LinePart>);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum LinePart {
+    Literal(String),
+    Value(String),
+    Requires(String),
+}
+
+impl LineTemplate {
+    /// Reads a template. `None` when a brace is left open or stray, what
+    /// stands between braces is not a pointer, or no string is named: a line
+    /// that takes nothing in would be the profile's words, not the CLI's.
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        if text.chars().count() > MAX_LINE_TEMPLATE_CHARS {
+            return None;
+        }
+        let mut parts = Vec::new();
+        let mut rest = text;
+        let mut reads = false;
+        while !rest.is_empty() {
+            let (literal, after) = rest.split_once('{').unwrap_or((rest, ""));
+            if literal.contains('}') || (after.is_empty() && literal.len() < rest.len()) {
+                return None;
+            }
+            if !literal.is_empty() {
+                parts.push(LinePart::Literal(literal.to_string()));
+            }
+            rest = after;
+            if !after.is_empty() {
+                let (inside, tail) = after.split_once('}')?;
+                let required = inside.strip_prefix('?');
+                let pointer = required.unwrap_or(inside);
+                if !is_pointer(pointer) || pointer.contains('{') {
+                    return None;
+                }
+                let pointer = pointer.to_string();
+                parts.push(if required.is_some() {
+                    LinePart::Requires(pointer)
+                } else {
+                    reads = true;
+                    LinePart::Value(pointer)
+                });
+                rest = tail;
+            }
+        }
+        reads.then_some(Self(parts))
+    }
 }
 
 /// A parsed and validated `[hook_events]` table.
@@ -284,6 +404,7 @@ fn parse_event(
     let session = take_pointer(&mut table, "session")?;
     let skip_if = take_pointer(&mut table, OLDER_SKIP_IF_KEY)?;
     let when = parse_when(table.remove("when"))?;
+    let says = parse_says(table.remove("says"))?;
     if let Some(key) = table.keys().next() {
         return Err(HookEventsError::UnknownKey(key.clone()));
     }
@@ -293,13 +414,34 @@ fn parse_event(
     if !when.is_empty() && deliver.is_none() {
         return Err(HookEventsError::Invalid("when"));
     }
+    if !says.is_empty() && status.and_then(detail_kind).is_none() {
+        return Err(HookEventsError::Invalid("says"));
+    }
     let event = HookEvent {
         status,
         deliver,
         session,
         when,
+        says,
     };
     Ok((event, skip_if))
+}
+
+/// `says`: an array of line templates.
+fn parse_says(raw: Option<toml::Value>) -> Result<Vec<LineTemplate>, HookEventsError> {
+    let invalid = || HookEventsError::Invalid("says");
+    match raw {
+        None => Ok(Vec::new()),
+        Some(toml::Value::Array(lines)) if lines.len() <= MAX_LINE_TEMPLATES => lines
+            .iter()
+            .map(|line| {
+                line.as_str()
+                    .and_then(LineTemplate::parse)
+                    .ok_or_else(invalid)
+            })
+            .collect(),
+        Some(_) => Err(invalid()),
+    }
 }
 
 /// `when`: a table of JSON pointers to a string, an integer or a boolean.

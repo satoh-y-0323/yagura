@@ -126,7 +126,7 @@ default = 10
 [hook_events]
 SessionStart = { deliver = "context" }
 UserPromptSubmit = { status = "running", deliver = "take" }
-PermissionRequest = { status = "waiting_approval" }
+PermissionRequest = { status = "waiting_approval", says = ["{/tool_name}: {/tool_input/command}", "{/tool_name}"] }
 Stop = { status = "waiting_input", deliver = "block", when = { "/stop_hook_active" = false } }
 StopFailure = { status = "waiting_input" }
 Interrupt = { status = "waiting_input" }

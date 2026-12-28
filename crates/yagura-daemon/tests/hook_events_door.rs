@@ -32,7 +32,7 @@ use yagura_daemon::cli::{HOOK_DOOR_MARGIN, HOOK_STDIN_DRAIN_GRACE, door_drain_wa
 use yagura_daemon::inbox::Parcel;
 use yagura_daemon::profile::parse_profile;
 use yagura_daemon::window::{HooksRoute, LaunchIdentity, WindowProvenance};
-use yagura_protocol::{DOOR_ANSWER_TIMEOUT, WindowStatus};
+use yagura_protocol::{DOOR_ANSWER_TIMEOUT, StatusDetailKind, WindowStatus};
 use yagura_test_support::paths::TempDir;
 
 use common::{
@@ -62,6 +62,25 @@ rules = []
 
 [debounce]
 confirm_ms = 0
+";
+const ASKING_DETECTION: &str = "hook-door-asking";
+const ASKING_DEFINITION: &str = "schema_version = 1
+name = \"hook-door-asking\"
+
+[debounce]
+confirm_ms = 30
+
+[[rules]]
+status = \"running\"
+pattern = 'REACT'
+priority = 20
+region = \"bottom\"
+
+[[rules]]
+status = \"waiting_approval\"
+pattern = 'ASKS-NOW'
+priority = 10
+region = \"bottom\"
 ";
 const LARGE_INPUT_BYTES: usize = 1024 * 1024;
 const EVENT_FORM_PROFILE_ID: &str = "hook-door-event-form";
@@ -130,6 +149,8 @@ enum Screen {
     NoRulesAtOnce,
     /// [`READY_SCREEN`]: `waiting_input` unless a reported turn is open.
     Ready,
+    /// A question a rule reads as `waiting_approval`, until a `REACT` line follows it.
+    Asking,
 }
 
 impl Setup {
@@ -200,6 +221,20 @@ impl Setup {
                 )
                 .await
             }
+            Screen::Asking => {
+                std::fs::write(
+                    detection_dir.join(format!("{ASKING_DETECTION}.toml")),
+                    ASKING_DEFINITION,
+                )
+                .expect("write the asking detection definition");
+                let window_id = h
+                    .open_delivering(bins::echo_child_command(), Some(ASKING_DETECTION))
+                    .await;
+                h.write_input(&window_id, b"ASKS-NOW\r").await;
+                let mut client = h.connect().await;
+                wait_until_status(&mut client, &window_id, WindowStatus::WaitingApproval).await;
+                window_id
+            }
             Screen::Idle => {
                 let mut client = h.connect().await;
                 h.open_idle_window(&mut client).await
@@ -228,6 +263,18 @@ impl Setup {
         input: Vec<u8>,
     ) -> (Output, std::io::Result<()>) {
         run_door(&self.h, window_id, args, input).await
+    }
+
+    /// What the window list says the CLI said about its status.
+    async fn detail(&self) -> (StatusDetailKind, Option<String>) {
+        let mut client = self.h.connect().await;
+        let detail = common::call_list_windows(&mut client)
+            .await
+            .into_iter()
+            .find(|info| info.window_id == self.window_id)
+            .and_then(|info| info.status_detail)
+            .expect("the daemon always tells whether the CLI said something");
+        (detail.kind, detail.text)
     }
 
     async fn status(&self) -> WindowStatus {
@@ -921,6 +968,324 @@ async fn an_older_hook_request_takes_nothing_but_still_records_the_status_and_th
     wait_until_status(&mut client, &setup.window_id, WindowStatus::Running).await;
 }
 
+/// A door built before revision 45 cannot decode a request for a text, so it is never sent
+/// one; its status arrives as before and the window says the CLI told nothing.
+#[tokio::test]
+async fn a_door_that_cannot_send_text_is_not_asked_for_it_and_its_status_still_arrives() {
+    let setup = Setup::start_with(Screen::NoRules, true).await;
+    let mut door = setup.h.connect().await;
+    let mut wanted = Vec::new();
+    for reads_text in [false, true] {
+        let read = serde_json::json!({
+            "type": "door_read",
+            "window_id": setup.window_id,
+            "token": VALID_TOKEN,
+            "door": {
+                "kind": "hook", "profile": "claude-code", "name": "PermissionRequest",
+                "reads_text": reads_text
+            },
+        });
+        let read = yagura_protocol::decode_client_message(read.to_string().as_bytes()).unwrap();
+        common::send(&mut door, &read).await;
+        match common::read_response(&mut door).await {
+            yagura_protocol::DaemonMessage::HookInputWanted { pointers } => wanted.push(
+                pointers
+                    .iter()
+                    .filter(|wanted| wanted.kind == yagura_protocol::HookPointerKind::Text)
+                    .count(),
+            ),
+            other => panic!("the event's values are asked for: {other:?}"),
+        }
+    }
+    assert!(
+        wanted[0] == 0 && wanted[1] > 0,
+        "texts asked for: {wanted:?}"
+    );
+
+    let answer = serde_json::json!({
+        "type": "door_read",
+        "window_id": setup.window_id,
+        "token": VALID_TOKEN,
+        "door": {
+            "kind": "hook", "profile": "claude-code", "name": "PermissionRequest",
+            "input": ["absent"]
+        },
+    });
+    let answer = yagura_protocol::decode_client_message(answer.to_string().as_bytes()).unwrap();
+    common::send(&mut door, &answer).await;
+    let mut client = setup.h.connect().await;
+    wait_until_status(&mut client, &setup.window_id, WindowStatus::WaitingApproval).await;
+    assert_eq!(setup.detail().await, (StatusDetailKind::None, None));
+}
+
+// --- what the CLI said about its status ----------------------------------------------
+
+/// Each shipped profile's hooks say what its CLI's input holds, and a hook whose input
+/// names nothing, or whose event reports a turn's end, says nothing.
+#[tokio::test]
+async fn a_shipped_profile_s_hooks_say_what_the_cli_asks_and_does_or_nothing() {
+    use StatusDetailKind::{Asks, Does, None as Nothing};
+    use WindowStatus::{Running, Unknown, WaitingApproval};
+    let setup = Setup::start_with_config(Screen::NoRulesAtOnce, true, |config| {
+        config.status_event_burst = 1_000;
+    })
+    .await;
+    let bash = r#"{"tool_name":"Bash","tool_input":{"command":"cargo test\n  --locked","description":"Run tests"}}"#;
+    let edit = r#"{"tool_name":"Edit","tool_input":{"file_path":"/p/a.rs","old_string":"x"}}"#;
+    let question = r#"{"tool_name":"AskUserQuestion","tool_input":{"questions":[{"question":"Which one?"},{"question":"And then?"}]}}"#;
+    let lone_question =
+        r#"{"tool_name":"AskUserQuestion","tool_input":{"questions":[{"question":"Which one?"}]}}"#;
+    let copilot = r#"{"toolName":"bash","toolArgs":{"command":"ls"}}"#;
+    // The same arguments as an encoded string, which is not read into.
+    let copilot_text = r#"{"toolName":"bash","toolArgs":"{\"command\":\"ls\"}"}"#;
+    let grok = r#"{"toolName":"run_terminal_command","toolInput":{"command":"ls"}}"#;
+    let cases = [
+        (
+            "claude-code",
+            "PreToolUse",
+            bash,
+            Running,
+            Does,
+            "Bash: cargo test --locked",
+        ),
+        (
+            "claude-code",
+            "PermissionRequest",
+            edit,
+            WaitingApproval,
+            Asks,
+            "Edit: /p/a.rs",
+        ),
+        ("claude-code", "PostToolUse", edit, Running, Nothing, ""),
+        (
+            "claude-code",
+            "PermissionRequest",
+            lone_question,
+            WaitingApproval,
+            Asks,
+            "Which one?",
+        ),
+        // Which of the two shows is not known.
+        (
+            "claude-code",
+            "PermissionRequest",
+            question,
+            WaitingApproval,
+            Asks,
+            "AskUserQuestion",
+        ),
+        (
+            "claude-code",
+            "PreToolUse",
+            bash,
+            Running,
+            Does,
+            "Bash: cargo test --locked",
+        ),
+        (
+            "claude-code",
+            "PostToolUseFailure",
+            bash,
+            Running,
+            Nothing,
+            "",
+        ),
+        (
+            "claude-code",
+            "PermissionDenied",
+            bash,
+            Running,
+            Nothing,
+            "",
+        ),
+        (
+            "claude-code",
+            "Stop",
+            r#"{"last_assistant_message":"Done. More?"}"#,
+            Unknown,
+            Nothing,
+            "",
+        ),
+        ("claude-code", "PreToolUse", "{}", Running, Nothing, ""),
+        (
+            "codex-cli",
+            "PreToolUse",
+            bash,
+            Running,
+            Does,
+            "Bash: cargo test --locked",
+        ),
+        (
+            "codex-cli",
+            "PermissionRequest",
+            bash,
+            WaitingApproval,
+            Asks,
+            "Bash: cargo test --locked",
+        ),
+        (
+            "copilot-cli",
+            "preToolUse",
+            copilot,
+            Running,
+            Does,
+            "bash: ls",
+        ),
+        (
+            "copilot-cli",
+            "preToolUse",
+            copilot_text,
+            Running,
+            Does,
+            "bash",
+        ),
+        (
+            "grok-build",
+            "PreToolUse",
+            grok,
+            Running,
+            Does,
+            "run_terminal_command: ls",
+        ),
+        (
+            "grok-build",
+            "Notification",
+            r#"{"notificationType":"permission_prompt"}"#,
+            WaitingApproval,
+            Nothing,
+            "",
+        ),
+        (
+            "muse-code",
+            "PermissionRequest",
+            bash,
+            WaitingApproval,
+            Asks,
+            "Bash: cargo test --locked",
+        ),
+        (
+            "muse-code",
+            "PermissionRequest",
+            "{}",
+            WaitingApproval,
+            Nothing,
+            "",
+        ),
+    ];
+    let mut client = setup.h.connect().await;
+    for (profile, event, input, status, kind, text) in cases {
+        let (output, _) = setup
+            .run(&["--hook", profile, event], input.as_bytes().to_vec())
+            .await;
+        assert!(
+            output.status.success(),
+            "{profile} {event}: {}",
+            describe(&output)
+        );
+        wait_until_status(&mut client, &setup.window_id, status).await;
+        assert_eq!(
+            setup.detail().await,
+            (kind, (kind != Nothing).then(|| text.to_string())),
+            "{profile} {event} {input}"
+        );
+    }
+}
+
+/// While the screen shows a question, the hooks of other tools and of subagents leave it
+/// as it is; the next question takes its place, a question over the event budget takes its
+/// words back, and leaving the status ends it.
+#[tokio::test]
+async fn a_question_is_told_for_as_long_as_the_window_waits_with_it() {
+    use StatusDetailKind::{Asks, Does, None as Nothing};
+    let ask = |command: &str| {
+        let input = format!(r#"{{"tool_name":"Bash","tool_input":{{"command":"{command}"}}}}"#);
+        ("PermissionRequest", input)
+    };
+    let sub_tool = r#"{"agent_id":"sub-1","tool_name":"Read"}"#.to_string();
+    let steps = [
+        (ask("one"), Asks, Some("Bash: one")),
+        (("PostToolUse", "{}".to_string()), Asks, Some("Bash: one")),
+        (("PreToolUse", sub_tool), Asks, Some("Bash: one")),
+        (ask("two"), Asks, Some("Bash: two")),
+        (("PermissionRequest", "{}".to_string()), Nothing, None),
+        (ask("three"), Asks, Some("Bash: three")),
+        // The budget below is spent.
+        (("PostToolUse", "{}".to_string()), Asks, Some("Bash: three")),
+        (ask("four"), Nothing, None),
+    ];
+    let setup = Setup::start_with_config(Screen::Asking, true, |config| {
+        config.status_event_burst = 6;
+        config.status_event_per_sec = 0;
+    })
+    .await;
+    let mut client = setup.h.connect().await;
+    for ((event, input), kind, text) in steps {
+        let args = ["--hook", "claude-code", event];
+        let (output, _) = setup.run(&args, input.clone().into_bytes()).await;
+        assert!(output.status.success(), "{event}: {}", describe(&output));
+        assert_eq!(
+            setup.detail().await,
+            (kind, text.map(str::to_string)),
+            "{event} {input}"
+        );
+        assert_eq!(setup.status().await, WindowStatus::WaitingApproval);
+    }
+
+    let entry = setup.entry();
+    let line = Some("Bash: five".to_string());
+    assert!(entry.record_status_event_saying(WindowStatus::WaitingApproval, line));
+    assert_eq!(setup.detail().await.0, Asks);
+    let line = Some("Read".to_string());
+    assert!(entry.record_status_event_saying(WindowStatus::Running, line));
+    assert_eq!(setup.detail().await.0, Asks);
+    setup.h.write_input(&setup.window_id, b"REACT\r").await;
+    wait_until_status(&mut client, &setup.window_id, WindowStatus::Running).await;
+    assert_eq!(setup.detail().await, (Does, Some("Read".to_string())));
+}
+
+/// An attached client is told when the words alone change, and one that attaches later is
+/// told the same words and the same time the status began.
+#[tokio::test]
+async fn an_attached_client_hears_new_words_and_a_later_one_the_same_start_of_the_status() {
+    async fn next_said(
+        client: &mut yagura_test_support::ipc::Connection,
+        line: &str,
+    ) -> Option<u64> {
+        loop {
+            if let yagura_protocol::DaemonMessage::StatusChanged {
+                status_at_ms,
+                status_detail: Some(detail),
+                ..
+            } = common::read_frame(client).await
+                && detail.text.as_deref() == Some(line)
+            {
+                return status_at_ms;
+            }
+        }
+    }
+    let setup = Setup::start_with(Screen::NoRulesAtOnce, true).await;
+    let mut first = setup.h.connect().await;
+    common::attach(&mut first, &setup.window_id).await;
+    let args = ["--hook", "claude-code", "PreToolUse"];
+    let mut began = Vec::new();
+    for tool in ["One", "Two"] {
+        let input = format!(r#"{{"tool_name":"{tool}"}}"#).into_bytes();
+        let (output, written) = setup.run(&args, input).await;
+        written.expect("the door reads its whole input");
+        assert!(output.status.success(), "{output:?}");
+        began.push(next_said(&mut first, tool).await);
+    }
+    drop(first);
+    let mut later = setup.h.connect().await;
+    common::attach(&mut later, &setup.window_id).await;
+    began.push(next_said(&mut later, "Two").await);
+    began.push(setup.h.registry.list()[0].status_at_ms);
+    assert!(
+        began[0].is_some() && began.iter().all(|at| *at == began[0]),
+        "one status has one start: {began:?}"
+    );
+}
+
 // --- the door's own end, against a stand-in daemon ---------------------------------------
 
 /// What a stand-in daemon does with one frame the door sends.
@@ -978,7 +1343,9 @@ fn stand_in_doors() -> [(Vec<&'static str>, serde_json::Value); 2] {
         ),
         (
             hook_args().to_vec(),
-            serde_json::json!({ "kind": "hook", "profile": PROFILE_ID, "name": EVENT }),
+            serde_json::json!({
+                "kind": "hook", "profile": PROFILE_ID, "name": EVENT, "reads_text": true
+            }),
         ),
     ]
 }

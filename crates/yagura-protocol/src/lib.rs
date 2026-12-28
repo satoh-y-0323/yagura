@@ -325,6 +325,20 @@
 //! existing variants because their only sender is the MCP side of the same
 //! daemon build, and the GUI establishes the peer's revision before it talks,
 //! which satisfies R1.
+//!
+//! Revision 45 tells the GUI since when a window is in its status and what its
+//! CLI said about it. [`WindowInfo`] and `status_changed` carry an optional
+//! `status_at_ms`, the wall-clock time the status began, and an optional
+//! `status_detail` ([`StatusDetail`]): one line of what the CLI asks the user
+//! or is doing, or that it said nothing, and since when. A `status_changed` may now repeat the
+//! pair it last reported when only the detail changed. A hook door says it can
+//! read text with `reads_text` in [`Door::Hook`], and only such a door is sent
+//! the new [`HookPointerKind::Text`], answered with [`HookInputValue::Text`]:
+//! both enums refuse a value they do not know (R3), so a door built before
+//! this revision is asked for what it was always asked for, and its window
+//! reports no detail. `reads_text` carries what the door can do, not what its
+//! caller wants, so a daemon that drops it loses nothing the door was promised
+//! (R1).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -349,7 +363,7 @@ pub use screen_copy::{
 /// anything a peer can observe on the wire. It is what a peer reports when
 /// asked which wire it speaks, and what the GUI compares against before it
 /// uses a daemon at all.
-pub const PROTOCOL_REVISION: u32 = 44;
+pub const PROTOCOL_REVISION: u32 = 45;
 
 /// The largest column count, and the largest row count, a window takes.
 ///
@@ -2141,6 +2155,96 @@ pub enum ReportState {
     Unknown,
 }
 
+/// What a window's CLI said about the status the window is in.
+///
+/// Only what the CLI's own hooks said is carried, cut to one line; nothing is
+/// read off the screen or worked out from the status. Ordered with the status
+/// pair: for the same `(status_boot, status_rev)`, a larger `seq` is newer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StatusDetail {
+    /// Grows with every change of the window's detail in one daemon boot.
+    pub seq: u64,
+    /// What `text` is.
+    pub kind: StatusDetailKind,
+    /// One line without control characters, at most
+    /// [`STATUS_DETAIL_MAX_CHARS`] characters. Written by the CLI, so a reader
+    /// treats it as untrusted. Present exactly when `kind` is `asks` or `does`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    /// When what the detail tells began, in milliseconds since the Unix epoch
+    /// by the daemon's clock: when the CLI asked this question, named this
+    /// work, or was last known to say nothing. It moves while the status stays
+    /// when one question follows another, so while the window waits it is this
+    /// time, not `status_at_ms`, that says since when. A hook's words can come
+    /// a moment before the status they were said with is confirmed.
+    ///
+    /// When several agents of one window ask at once, the detail is the
+    /// question asked last: the hooks do not say which dialog shows. A
+    /// question is not carried over an interruption the daemon cannot see
+    /// across: a window that is `unknown` in between (a lost screen, for one),
+    /// or a daemon that restarts, has no words and a new time until the CLI
+    /// says something again.
+    ///
+    /// The clock can be set back, so a reader takes a time after its own as no
+    /// time passed. `None` when the clock could not be read. Omitted from the
+    /// wire when `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at_ms: Option<u64>,
+}
+
+/// What a [`StatusDetail`] tells.
+///
+/// An unrecognized wire value decodes as [`StatusDetailKind::Unknown`] rather
+/// than failing the frame. This build never sends `Unknown`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StatusDetailKind {
+    /// The CLI said nothing about this status.
+    None,
+    /// What the CLI is asking the user.
+    Asks,
+    /// What the CLI is doing.
+    Does,
+    /// A kind this build does not know.
+    #[serde(other)]
+    Unknown,
+}
+
+/// The most characters a [`StatusDetail::text`] has.
+pub const STATUS_DETAIL_MAX_CHARS: usize = 200;
+
+/// `text` as one line of at most [`STATUS_DETAIL_MAX_CHARS`] characters: every
+/// run of blanks and control characters becomes one space, and a longer line
+/// ends in `…`. `None` when nothing is left.
+///
+/// ```
+/// use yagura_protocol::status_detail_line;
+///
+/// assert_eq!(status_detail_line(" cargo test\n  --locked").as_deref(), Some("cargo test --locked"));
+/// assert_eq!(status_detail_line("\u{1b}\n"), None);
+/// ```
+#[must_use]
+pub fn status_detail_line(text: &str) -> Option<String> {
+    let mut line = String::new();
+    let mut length = 0;
+    let words = text
+        .split(|c: char| c.is_whitespace() || c.is_control())
+        .filter(|word| !word.is_empty());
+    for word in words {
+        let gap = (length > 0).then_some(' ');
+        for c in gap.into_iter().chain(word.chars()) {
+            if length == STATUS_DETAIL_MAX_CHARS {
+                line.pop();
+                line.push('…');
+                return Some(line);
+            }
+            line.push(c);
+            length += 1;
+        }
+    }
+    (!line.is_empty()).then_some(line)
+}
+
 /// The mark the GUI draws for a window: a 5×5 left-right symmetric pattern and
 /// a hue, both derived from the window ID alone by [`window_mark`].
 ///
@@ -2296,6 +2400,21 @@ pub struct WindowInfo {
     /// answer. Omitted from the wire when `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mark: Option<WindowMark>,
+    /// When the window entered `status`, in milliseconds since the Unix epoch
+    /// by the daemon's clock: the same value for as long as the status lasts,
+    /// whoever asks. A window that is `unknown` for a moment enters `status`
+    /// anew, and a daemon that takes a window back after a restart counts
+    /// from when it judged the window itself. `None` when the clock could not
+    /// be read or the daemon predates this field. The daemon leaves it out of
+    /// the MCP `list_windows` answer. Omitted from the wire when `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status_at_ms: Option<u64>,
+    /// What the window's CLI said about `status` (see [`StatusDetail`]), a
+    /// CLI that said nothing included. `None` only when the daemon predates
+    /// this field. The daemon leaves it out of the MCP `list_windows` answer.
+    /// Omitted from the wire when `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status_detail: Option<StatusDetail>,
 }
 
 /// One restore candidate: a window whose holder ended without the window being
@@ -3923,6 +4042,11 @@ pub enum Door {
         /// absent on the first read.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         input: Option<Vec<HookInputValue>>,
+        /// Whether the door can answer [`HookPointerKind::Text`]; sent on both
+        /// reads. Absent means `false`: a door that predates it cannot decode
+        /// that kind, so it is never asked for it.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        reads_text: bool,
     },
 }
 
@@ -3942,6 +4066,8 @@ pub enum HookInputValue {
     /// Whether the value at the pointer equals [`HookPointer::value`]. The
     /// door compares; the value itself is not sent.
     Equal(bool),
+    /// The string at the pointer as one line ([`status_detail_line`]).
+    Text(String),
 }
 
 /// What the daemon wants to know about a hook's input at one pointer.
@@ -3954,6 +4080,9 @@ pub enum HookPointerKind {
     Session,
     /// Whether the value equals [`HookPointer::value`].
     Equals,
+    /// The value, when it is a string, as one line. Asked only of a door that
+    /// sent `reads_text` ([`Door::Hook`]).
+    Text,
 }
 
 /// One value of a hook's input the daemon asks for in
@@ -4014,7 +4143,8 @@ pub enum DaemonMessage {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         rejected_argument: Option<String>,
     },
-    /// Status change notification: the detected or reported status has changed.
+    /// Status change notification: the detected or reported status has changed,
+    /// or only what the window's CLI said about it (`status_detail`).
     ///
     /// Sent only to the attached client. Includes the window ID to identify
     /// which window's status changed.
@@ -4050,6 +4180,14 @@ pub enum DaemonMessage {
         /// predates this field. Omitted from the wire when `None`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         exit_code: Option<i32>,
+        /// When the window entered `status`, as [`WindowInfo::status_at_ms`].
+        /// Omitted from the wire when `None`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        status_at_ms: Option<u64>,
+        /// What the window's CLI said about `status`, as
+        /// [`WindowInfo::status_detail`]. Omitted from the wire when `None`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        status_detail: Option<StatusDetail>,
     },
     /// Response to [`ClientMessage::OpenWindow`]: the window was opened successfully.
     WindowOpened {
@@ -4815,6 +4953,10 @@ pub enum DaemonPush {
         task_report: Option<TaskReportMark>,
         /// See [`DaemonMessage::StatusChanged`].
         exit_code: Option<i32>,
+        /// See [`DaemonMessage::StatusChanged`].
+        status_at_ms: Option<u64>,
+        /// See [`DaemonMessage::StatusChanged`].
+        status_detail: Option<StatusDetail>,
     },
     /// See [`DaemonMessage::ApprovalRequested`].
     ApprovalRequested {
@@ -4909,6 +5051,8 @@ impl From<DaemonPush> for DaemonMessage {
                 status_boot,
                 task_report,
                 exit_code,
+                status_at_ms,
+                status_detail,
             } => Self::StatusChanged {
                 window_id,
                 status,
@@ -4917,6 +5061,8 @@ impl From<DaemonPush> for DaemonMessage {
                 status_boot,
                 task_report,
                 exit_code,
+                status_at_ms,
+                status_detail,
             },
             DaemonPush::ApprovalRequested { request } => Self::ApprovalRequested { request },
             DaemonPush::ApprovalWithdrawn { request_id, reason } => {

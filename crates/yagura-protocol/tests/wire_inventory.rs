@@ -101,9 +101,10 @@ use yagura_protocol::{
     ProfileCommandDetail, ProfileDetailEntry, ProfileGuidance, ProfileInfo, ProfileLimit,
     ProfileUnavailableKind, PromptCarry, ReceivedReport, ReportOutcome, ReportState, ReportTaskRef,
     ResolvedAssignment, RestoreCandidate, ReviewMark, RoleEntry, RoleListEntry, RolePromptDetail,
-    RolePromptSummary, RolePromptUnreadableReason, RoomRef, StatusBoot, TaskAssignment, TaskReport,
-    TaskReportMark, TerminalSize, ToolAutoApprove, UnknownReason, ViewState, WheelInput,
-    WindowInfo, WindowMark, WindowStatus as WireWindowStatus, WithdrawOutcome, WithdrawReason,
+    RolePromptSummary, RolePromptUnreadableReason, RoomRef, StatusBoot, StatusDetail,
+    StatusDetailKind, TaskAssignment, TaskReport, TaskReportMark, TerminalSize, ToolAutoApprove,
+    UnknownReason, ViewState, WheelInput, WindowInfo, WindowMark, WindowStatus as WireWindowStatus,
+    WithdrawOutcome, WithdrawReason,
 };
 
 // ---------------------------------------------------------------------
@@ -254,6 +255,7 @@ wire_sample!(enum DeliveryState => Delivered);
 wire_sample!(enum AssignmentSource => User);
 wire_sample!(enum ReportOutcome => Succeeded);
 wire_sample!(enum ReportState => Standing);
+wire_sample!(enum StatusDetailKind => Asks);
 wire_sample!(enum InstructionNoticeState => Pending);
 wire_sample!(enum PlanReview => Pending);
 wire_sample!(enum ReviewMark => New);
@@ -357,7 +359,10 @@ wire_sample!(struct WindowInfo {
     queued_count,
     task_report,
     mark,
+    status_at_ms,
+    status_detail,
 });
+wire_sample!(struct StatusDetail { seq, kind, text, at_ms });
 wire_sample!(struct WindowMark { cells, hue });
 wire_sample!(struct TaskReportMark { seq, state });
 wire_sample!(struct RestoreCandidate {
@@ -848,6 +853,7 @@ fn client_message_corpus() -> Vec<ClientMessage> {
                 "profile": "sample",
                 "name": "sample",
                 "input": [{ "session": "sample" }],
+                "reads_text": true,
             },
         })),
         message_from_wire::<ClientMessage>(serde_json::json!({ "type": "deliver_printed" })),
@@ -874,6 +880,8 @@ fn daemon_push_corpus() -> Vec<DaemonPush> {
             status_boot,
             task_report,
             exit_code,
+            status_at_ms,
+            status_detail,
         }),
         wire_sample!(DaemonPush::ApprovalRequested { request }),
         wire_sample!(DaemonPush::ApprovalWithdrawn { request_id, reason }),
@@ -937,6 +945,8 @@ fn daemon_message_corpus() -> Vec<DaemonMessage> {
             status_boot,
             task_report,
             exit_code,
+            status_at_ms,
+            status_detail,
         }),
         wire_sample!(DaemonMessage::WindowOpened {
             window_id,
@@ -1408,6 +1418,26 @@ fn report_state_wire_variants() -> BTreeSet<String> {
     .collect()
 }
 
+fn status_detail_kind_wire_variants() -> BTreeSet<String> {
+    [
+        StatusDetailKind::None,
+        StatusDetailKind::Asks,
+        StatusDetailKind::Does,
+        StatusDetailKind::Unknown,
+    ]
+    .into_iter()
+    .map(|kind| {
+        let hand = match &kind {
+            StatusDetailKind::None => "none",
+            StatusDetailKind::Asks => "asks",
+            StatusDetailKind::Does => "does",
+            StatusDetailKind::Unknown => "unknown",
+        };
+        serde_spelling(&kind, hand)
+    })
+    .collect()
+}
+
 fn instruction_notice_state_wire_variants() -> BTreeSet<String> {
     [
         InstructionNoticeState::Pending,
@@ -1786,6 +1816,7 @@ fn hook_pointer_kind_wire_variants() -> BTreeSet<String> {
         HookPointerKind::Presence,
         HookPointerKind::Session,
         HookPointerKind::Equals,
+        HookPointerKind::Text,
     ]
     .into_iter()
     .map(|kind| {
@@ -1793,6 +1824,7 @@ fn hook_pointer_kind_wire_variants() -> BTreeSet<String> {
             HookPointerKind::Presence => "presence",
             HookPointerKind::Session => "session",
             HookPointerKind::Equals => "equals",
+            HookPointerKind::Text => "text",
         };
         serde_spelling(&kind, hand)
     })
@@ -1806,6 +1838,7 @@ fn hook_input_value_wire_variants() -> BTreeSet<String> {
         HookInputValue::Present,
         HookInputValue::Session(String::new()),
         HookInputValue::Equal(false),
+        HookInputValue::Text(String::new()),
     ]
     .into_iter()
     .map(|value| {
@@ -1814,6 +1847,7 @@ fn hook_input_value_wire_variants() -> BTreeSet<String> {
             HookInputValue::Present => "present",
             HookInputValue::Session(_) => "session",
             HookInputValue::Equal(_) => "equal",
+            HookInputValue::Text(_) => "text",
         };
         serde_spelling(&value, hand)
     })
@@ -1962,6 +1996,10 @@ fn current_enum_wire_variants() -> BTreeMap<String, BTreeSet<String>> {
         ("CellColor".to_string(), cell_color_wire_variants()),
         ("CursorShape".to_string(), cursor_shape_wire_variants()),
         ("PaletteSlot".to_string(), palette_slot_wire_variants()),
+        (
+            "StatusDetailKind".to_string(),
+            status_detail_kind_wire_variants(),
+        ),
         (
             "HookPointerKind".to_string(),
             hook_pointer_kind_wire_variants(),

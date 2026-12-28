@@ -101,7 +101,7 @@ your own that uses one -- for example `env` under `[model]` or `[effort]`,
 table, the `[hook_events]` table, `retired` under
 `[mcp_registration.toml_set.entries]`, `launch_only` under `[command]`, the
 top-level `subagent_pointer`, the `[hook_timeout]`, `[interrupt]` and
-`[launch_overlay]` tables, `when` or `deliver = "block"`
+`[launch_overlay]` tables, `says`, `when` or `deliver = "block"`
 in a `[hook_events]` event, `max_bytes` or a `block` output under
 `[delivery]`, `answers` under `[hooks]`, `state_base` or `home` under `[host_paths]`,
 `args_line` under `[mcp_registration.status]`, `deny` under `[mcp_registration]`,
@@ -1464,7 +1464,7 @@ were checked with):
 
 | Profiles | `running` | `waiting_approval` | `waiting_input` |
 | --- | --- | --- | --- |
-| `claude-code`, `wsl-claude-code` (Claude Code 2.1.285) | `UserPromptSubmit`, `PreToolUse`, `PostToolUse` | `PermissionRequest` | `Stop`, `StopFailure` |
+| `claude-code`, `wsl-claude-code` (Claude Code 2.1.285; `PostToolUseFailure` and `PermissionDenied` from its documentation) | `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `PermissionDenied` | `PermissionRequest` | `Stop`, `StopFailure` |
 | `codex-cli` (Codex CLI 0.159.2), `wsl-codex-cli` (0.158.0) | `UserPromptSubmit`, `PreToolUse`, `PostToolUse` | `PermissionRequest` | `Stop`, `Interrupt` |
 | `copilot-cli`, `wsl-copilot-cli` (GitHub Copilot CLI 1.0.101) | `userPromptSubmitted`, `preToolUse`, `postToolUse`, `postToolUseFailure` | -- | `agentStop` |
 | `muse-code` (through `json_entry` on Windows), `wsl-muse-code` (Muse Code 1.4.12) | `UserPromptSubmit` | `PermissionRequest` | `Stop`, `StopFailure`, `Interrupt` |
@@ -1617,6 +1617,7 @@ subagent_pointer = "/agentId"   # top level, before the first table
 [hook_events]
 sessionStart = { deliver = "context" }
 userPromptSubmitted = { status = "running" }
+preToolUse = { status = "running", says = ["{/toolName}: {/toolArgs/command}", "{/toolName}"] }
 postToolUse = { status = "running", deliver = "take" }
 agentStop = { status = "waiting_input", deliver = "block", when = { "/stop_hook_active" = false } }
 ```
@@ -1631,6 +1632,7 @@ Each value is a table of these keys:
 | `deliver` | `"context"`: print the room's introduction and what waits in the inbox, as `--deliver-context` does. `"take"`: print what waits and take it out of the inbox, as `--deliver-take` does. `"block"`: hand everything waiting over in one block of the event's answer -- for a stop event whose block makes the CLI go on with it (see below) |
 | `session` | A JSON Pointer to the CLI's session identifier in the hook's input, recorded as `--report-session` records it |
 | `when` | A table of JSON Pointers to the values the hook's input must hold for `deliver` to hand anything over: a string, an integer or a boolean each. Only when every one is equal does the event deliver. A pointer the input has no value at counts as not equal. Needs `deliver` |
+| `says` | An array of line templates: what the CLI says with `status`, for the GUI (see [What a window asks or does](#what-a-window-asks-or-does)). Needs `status` to be `running`, `waiting_approval` or `waiting_input` |
 
 They run in a fixed order: `session`, then the window's turn (an
 [`[interrupt]`](#interrupt) hook form's start or end), then `status`, then a
@@ -1709,8 +1711,10 @@ reports for it.
 
 **What leaves the hook.** The door reads the hook's input itself and sends
 the daemon only what the event asks for: whether the `subagent_pointer` holds
-a value, whether each `when` pointer matched, and the session identifier when
-it has the shape of one. Nothing else of the input reaches the daemon. Like
+a value, whether each `when` pointer matched, the session identifier when
+it has the shape of one, the strings `says` names, each cut to one line, and
+whether the values it requires are there.
+Nothing else of the input reaches the daemon. Like
 the other doors, `--hook` does nothing outside a window and takes
 `--for-instance` and `--credentials`; it takes no `--skip-if`, since the
 pointers are the profile's.
@@ -1722,6 +1726,73 @@ release to release and a later release can change what it does without
 anyone writing the entry again. Every bundled profile's status hooks call
 it; Claude Code's start-up, wait and answer hooks call the other doors
 directly, since they are passed with every launch.
+
+### What a window asks or does
+
+The GUI is told since when each window has its current status, and one line
+about it: what the CLI asks for while it waits, or what it does while it runs.
+The line is only ever text the CLI put in its hook's input, picked by the
+event's `says`:
+
+```toml
+[hook_events]
+PermissionRequest = { status = "waiting_approval", says = ["{/tool_name}: {/tool_input/command}", "{/tool_name}"] }
+```
+
+- Each `{...}` holds a JSON Pointer to a string of the hook's input. The first
+  template whose values are all there gives the line; when none is complete,
+  there is no line. A template names at least one string, so a line is never
+  the profile's own words.
+- `{?/pointer}` adds nothing to the line and only requires a value there. A
+  template that begins with `{?/questions/1}` is used only when there is a
+  second question.
+- The line is folded into one and cut to 200 characters, ending in `…` when it
+  was longer. An event has at most 16 templates of at most 512 characters.
+- With `status = "running"` the line is what the CLI does; with
+  `waiting_approval` or `waiting_input` it is what the CLI asks.
+- It is shown only while the window has the status it was said with. What the
+  CLI does is told until its next report; a report without a line takes it
+  away. What it asks is told until the window leaves the status, the next
+  question takes its place, or you type and the screen then shows something
+  else: a tool that runs beside it, or a subagent, reports on its own and does
+  not end it. When one of those reports after the question's hook and before
+  its dialog shows, the question has no line. A tool of Claude Code that a deny
+  rule or another `PreToolUse` hook stops has no hook at its end, so it is told
+  until the next report. A window without a line is reported as having none,
+  never with a guess read from the screen.
+- When several agents of one window ask at once, the line is the question asked
+  last. Their hooks do not say which dialog shows.
+- It can hold what the CLI was asked to run or read, so it goes to the GUI
+  only: the MCP tools do not hand it to other windows, and it is not logged or
+  stored.
+
+What the bundled profiles give, each with its `wsl-` variant. The names of the
+input's fields come from the pages linked and were not checked with a running
+CLI; an input that names them otherwise gives the tool's name alone, or no
+line:
+
+| Profile | What it asks | What it does | Read from |
+| --- | --- | --- | --- |
+| `claude-code` | the question it puts to you when it is the only one, or the tool it wants to use with its command, file, pattern, URL, query or description. Of several questions in one dialog only the tool's name, since nothing says which one shows | the tool it uses, with the same | [`PermissionRequest`, `PreToolUse`](https://code.claude.com/docs/en/hooks) |
+| `codex-cli` | the tool it wants to use, with its command or description | the tool it uses, with its command | [`PermissionRequest`, `PreToolUse`](https://learn.chatgpt.com/docs/hooks) |
+| `copilot-cli` | none: an approval is read from the screen | the tool it uses, and its command if the arguments are an object with `command`; the page does not say what they are | [`preToolUse`](https://docs.github.com/en/copilot/reference/hooks-configuration) |
+| `grok-build` | none: its notification does not name what it asks | the tool it uses, and its command if `toolInput` has it as `command`; the page names `toolInput` but not what is in it | [`PreToolUse`](https://docs.grok.com/build/features/hooks) |
+| `muse-code` | the tool it wants to use, and its command, if the hook's input has them as `tool_name` and `tool_input.command`; its vendor does not document the input, so this is not confirmed | none: no hook of the profile runs before a tool | `PermissionRequest` |
+
+There is no line in a shell window, in one opened from a raw command, or in
+any window between a tool's end and the next tool, or after a turn's end. A
+CLI's last message is not used: nothing in it says whether it is a question.
+
+Two times come with it, both by the daemon's clock: when the window entered its
+status, and when what the line tells began, which is later when one question
+follows another. Without a line, the second is when there was last known to be
+none. Both stay the same when the GUI is closed and opened again.
+
+Neither the times nor the line are carried over what the daemon cannot see
+across. A window that is `unknown` for a moment, because its screen was lost
+for example, and a window that a restarted daemon takes back start again: a
+question that is still open has no line and counts from then, until the CLI
+asks the next one.
 
 ### Hook timeout
 

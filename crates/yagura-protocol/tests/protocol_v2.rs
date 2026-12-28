@@ -34,6 +34,8 @@ fn sample_window_info(room: Option<RoomRef>) -> WindowInfo {
         queued_count: None,
         task_report: None,
         mark: None,
+        status_at_ms: None,
+        status_detail: None,
     }
 }
 

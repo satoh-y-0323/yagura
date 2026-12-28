@@ -129,7 +129,7 @@ default = 10
 
 [hook_events]
 UserPromptSubmit = { status = "running" }
-PreToolUse = { status = "running" }
+PreToolUse = { status = "running", says = ["{/toolName}: {/toolInput/command}", "{/toolName}"] }
 PostToolUse = { status = "running", deliver = "take" }
 PostToolUseFailure = { status = "running", deliver = "take" }
 Notification = { status = "waiting_approval" }

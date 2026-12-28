@@ -108,7 +108,7 @@ args = ["--disable-mcp-server", "{server}"]
 [hook_events]
 sessionStart = { deliver = "context" }
 userPromptSubmitted = { status = "running" }
-preToolUse = { status = "running" }
+preToolUse = { status = "running", says = ["{/toolName}: {/toolArgs/command}", "{/toolName}"] }
 postToolUse = { status = "running", deliver = "take" }
 postToolUseFailure = { status = "running" }
 agentStop = { status = "waiting_input", deliver = "block", when = { "/stop_hook_active" = false } }

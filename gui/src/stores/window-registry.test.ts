@@ -12,11 +12,17 @@ import {
   createWindowRegistry,
   retirementFromList,
   retirementFromStatus,
+  waitBeganAtMs,
 } from './window-registry';
-import { MAX_DISPLAY_FIELD_CHARS } from '../display/untrusted-text';
+import { MAX_DISPLAY_FIELD_CHARS, sanitizeForDisplay } from '../display/untrusted-text';
 import { resolveMessages } from '../i18n/messages';
 import type { WindowRegistry, WindowRegistryState } from './window-registry';
-import type { DetectedStatusView, StatusPayload, UnknownReason } from '../ipc/session-boundary';
+import type {
+  DetectedStatusView,
+  StatusDetail,
+  StatusPayload,
+  UnknownReason,
+} from '../ipc/session-boundary';
 import type { WindowInfo, WindowEventHandlers } from '../ipc/session-client';
 
 function makeWindowInfo(overrides: Partial<WindowInfo> = {}): WindowInfo {
@@ -1245,6 +1251,105 @@ describe('createWindowRegistry: the task report mark merges on its own key', () 
       })
     );
     expect(entryOf(registry, 'w-a')?.taskReport).toEqual({ seq: 1, state: 'standing' });
+  });
+});
+
+describe('since when a window is in its status and what its CLI said about it', () => {
+  const BOOT = { origin: 7, seq: 1 };
+  const does = (seq: number, text: string): StatusDetail => ({
+    seq,
+    kind: 'does',
+    text: sanitizeForDisplay(text),
+  });
+  const listed = (rev: number, at: number, detail: StatusDetail): WindowInfo =>
+    makeWindowInfo({
+      window_id: 'w-a',
+      detected: { status: 'running' },
+      status_rev: rev,
+      status_boot: BOOT,
+      status_at_ms: at,
+      status_detail: detail,
+    });
+  const push = (rev: number, facts: Partial<StatusPayload>): StatusPayload => ({
+    window_id: 'w-a',
+    detected: { status: 'running' },
+    exit_code: null,
+    status_rev: rev,
+    status_boot: BOOT,
+    ...facts,
+  });
+
+  it('takes the words a push of the same generation changes, and no older ones from a late list', () => {
+    const registry = createWindowRegistry();
+    registry.openWindow(listed(3, 50, does(1, 'one')));
+    expect(entryOf(registry, 'w-a')).toMatchObject({
+      statusAtMs: 50,
+      statusDetail: does(1, 'one'),
+    });
+
+    applyStatusPush(registry, push(3, { status_at_ms: 50, status_detail: does(2, 'two') }));
+    registry.openWindow(listed(3, 50, does(1, 'one')));
+
+    expect(entryOf(registry, 'w-a')).toMatchObject({
+      statusAtMs: 50,
+      statusDetail: does(2, 'two'),
+    });
+  });
+
+  it('keeps both of the held status when an older one arrives, and drops them with it', () => {
+    const registry = createWindowRegistry();
+    registry.openWindow(listed(3, 50, does(5, 'five')));
+
+    applyStatusPush(registry, push(2, { status_at_ms: 40, status_detail: does(4, 'four') }));
+    expect(entryOf(registry, 'w-a')).toMatchObject({
+      statusAtMs: 50,
+      statusDetail: does(5, 'five'),
+    });
+
+    applyStatusPush(registry, push(4, {}));
+    const entry = entryOf(registry, 'w-a');
+    expect(entry?.statusAtMs).toBeUndefined();
+    expect(entry?.statusDetail).toBeUndefined();
+  });
+
+  it('says since when a window waits by the question it waits with, and nothing of one that does not', () => {
+    const asks: StatusDetail = {
+      seq: 2,
+      kind: 'asks',
+      text: sanitizeForDisplay('rm x'),
+      at_ms: 70,
+    };
+    const began = (
+      status: DetectedStatusView,
+      statusAtMs?: number,
+      statusDetail?: StatusDetail
+    ): number | null =>
+      waitBeganAtMs({
+        detected: status,
+        ...(statusAtMs === undefined ? {} : { statusAtMs }),
+        ...(statusDetail === undefined ? {} : { statusDetail }),
+      });
+
+    for (const status of ['waiting_approval', 'waiting_input'] as const) {
+      expect(began({ status }, 50, asks)).toBe(70);
+      expect(began({ status }, 50, { seq: 3, kind: 'none', at_ms: 80 })).toBe(80);
+      expect(began({ status }, 50, { seq: 3, kind: 'none' })).toBe(50);
+      expect(began({ status }, 50)).toBe(50);
+      expect(began({ status })).toBeNull();
+    }
+    expect(began({ status: 'running' }, 50, asks)).toBeNull();
+  });
+
+  it('takes the words of another daemon boot whatever their number', () => {
+    const registry = createWindowRegistry();
+    registry.openWindow(listed(3, 50, does(5, 'five')));
+
+    applyStatusPush(
+      registry,
+      push(3, { status_boot: { origin: 7, seq: 2 }, status_detail: { seq: 0, kind: 'none' } })
+    );
+
+    expect(entryOf(registry, 'w-a')?.statusDetail).toEqual({ seq: 0, kind: 'none' });
   });
 });
 

@@ -668,7 +668,7 @@ yagura-daemon --hook <profile-id> <Event> [--for-instance <server>] [--credentia
 ```
 
 `--hook` names a profile and one of its events instead of a status. What the
-event does -- the status it reports, the session identifier it records, the
+event does -- the status it reports and what the CLI says with it, the session identifier it records, the
 inbox it prints or hands over as a block, a stop it answers -- and how a
 subagent's hook is told apart come from that profile's `[hook_events]` table
 and `subagent_pointer`, which the daemon reads each time the hook runs (see
@@ -771,7 +771,7 @@ named:
 
 | CLI | How the hooks reach it | `running` | `waiting_approval` | Closes the turn (`waiting_input`) |
 | --- | --- | --- | --- | --- |
-| Claude Code 2.1.285 (`claude-code`, `wsl-claude-code`) | `--settings` at every launch | `UserPromptSubmit`, `PreToolUse`, `PostToolUse` | `PermissionRequest` | `Stop`, `StopFailure` |
+| Claude Code 2.1.285 (`claude-code`, `wsl-claude-code`) | `--settings` at every launch | `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `PermissionDenied` (the last two from its documentation) | `PermissionRequest` | `Stop`, `StopFailure` |
 | Codex CLI 0.159.2 on Windows, 0.158.0 in WSL (`codex-cli`, `wsl-codex-cli`) | `-c hooks.<Event>=...` at every launch, while their trust is registered | `UserPromptSubmit`, `PreToolUse`, `PostToolUse` | `PermissionRequest` | `Stop`, `Interrupt` |
 | GitHub Copilot CLI 1.0.101 (`copilot-cli`, `wsl-copilot-cli`) | a plugin directory, `--plugin-dir` at every launch | `userPromptSubmitted`, `preToolUse`, `postToolUse`, `postToolUseFailure` | -- | `agentStop` |
 | Muse Code 1.4.12 (`muse-code`) | on Windows, a managed hooks file named in `%USERPROFILE%\.config\muse\settings.json`, written by registration; on macOS and Linux, `-c managed_hooks_path=...` at every launch | `UserPromptSubmit` | `PermissionRequest` | `Stop`, `StopFailure`, `Interrupt` |

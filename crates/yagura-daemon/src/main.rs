@@ -51,7 +51,7 @@ use yagura_daemon::{DaemonConfig, IpcServer, WindowRegistry, WindowsShellSearch,
 use yagura_protocol::{
     ClientMessage, DOOR_ANSWER_TIMEOUT, DaemonMessage, DeliveryStream, Door, HookInputValue,
     HookPointer, HookPointerKind, WindowCredentials, WindowStatus, decode_daemon_message,
-    encode_client_message, frame_encode, process_window_credentials,
+    encode_client_message, frame_encode, process_window_credentials, status_detail_line,
 };
 
 /// A client-side connection to the daemon's endpoint, named through the OS
@@ -1397,6 +1397,7 @@ async fn exchange_hook_event(
             profile: profile.to_string(),
             name: event.to_string(),
             input,
+            reads_text: true,
         },
     };
     let mut client = ipc.connect(endpoint).await.with_context(|| {
@@ -1426,8 +1427,9 @@ async fn exchange_hook_event(
 }
 
 /// What the daemon asked about one pointer, answered from the `value` found
-/// there. Only a session identifier is sent as text: a longer or odd string
-/// stays out of the request, and a compared value is sent only as whether it
+/// there. A session identifier is sent as text (a longer or odd string stays
+/// out of the request), and so is a value the profile's `says` names, cut to
+/// one line; a compared value is sent only as whether it
 /// matched, a missing one as not.
 fn hook_input_value(wanted: &HookPointer, value: Option<PointerValue>) -> HookInputValue {
     match (wanted.kind, value) {
@@ -1442,6 +1444,10 @@ fn hook_input_value(wanted: &HookPointer, value: Option<PointerValue>) -> HookIn
             .into_text()
             .filter(|text| is_session_id(text))
             .map_or(HookInputValue::Absent, HookInputValue::Session),
+        (HookPointerKind::Text, Some(value)) => value
+            .into_text()
+            .and_then(|text| status_detail_line(&text))
+            .map_or(HookInputValue::Absent, HookInputValue::Text),
     }
 }
 

@@ -26,7 +26,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 use tokio::time::Instant;
 use tracing::Instrument;
 use yagura_protocol::{DetectedStatus, UnknownReason, WindowStatus};
@@ -146,6 +146,24 @@ struct ReportWatch {
     gap: AtomicBool,
 }
 
+/// What was typed into a window that waits on its user.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Typed {
+    Nothing,
+    /// Keys, none of them the submit key: a choice by its number, or a move
+    /// between the choices.
+    Keys,
+    Submitted,
+}
+
+/// Whether `status` is one a CLI asks its user something in.
+fn asks_user(status: DetectedStatus) -> bool {
+    matches!(
+        status,
+        DetectedStatus::WaitingApproval | DetectedStatus::WaitingInput
+    )
+}
+
 /// Attribution state for output the terminal produces on its own, which must
 /// not be counted as evidence of work: an input's own echo and a resize's own
 /// redraw. Kept for every window, whatever its definition declares, because a
@@ -263,6 +281,14 @@ pub struct DetectionEngine {
     /// being drawn; `None` while nothing is held back.
     held_since: Option<Instant>,
     report_watch: Arc<ReportWatch>,
+    /// What was typed since the wait on the user that is confirmed was first
+    /// seen; `None` while no such wait shows.
+    question_typed: Option<Typed>,
+    /// When a finished screen was last first seen without the wait on the user
+    /// that was still confirmed, after an answer was typed. The debounce may
+    /// never confirm that the window left it, when the next question shows
+    /// soon enough.
+    question_gone_at: Option<Instant>,
     /// Whether any status report has reached this engine.
     reports_seen: bool,
     /// When a rule of the screen first confirmed `Running`; a turn a report
@@ -415,6 +441,8 @@ impl DetectionEngine {
             screen_trusted: true,
             held_since: None,
             report_watch: Arc::new(ReportWatch::default()),
+            question_typed: None,
+            question_gone_at: None,
             reports_seen: false,
             first_screen_running_at: None,
             inherited_turn: None,
@@ -532,6 +560,10 @@ impl DetectionEngine {
     /// so it returns nothing.
     pub fn on_input(&mut self, echo: InputEcho) {
         self.attribute_input(echo);
+        self.note_typed(match echo {
+            InputEcho::EchoOnly => Typed::Keys,
+            InputEcho::MayStartWork => Typed::Submitted,
+        });
         if echo == InputEcho::MayStartWork {
             self.note_submission();
         }
@@ -950,7 +982,11 @@ impl DetectionEngine {
             let evidence_at = self.held_since.unwrap_or(now);
             self.held_since = None;
             self.settle_answered_approval(now, reading.rule);
-            Some((self.judge(now, reading.rule), evidence_at))
+            let judged = self.judge(now, reading.rule);
+            if let RawJudgement::Status(status) = judged {
+                self.note_question(now, status, reading.rule);
+            }
+            Some((judged, evidence_at))
         } else {
             self.held_since.get_or_insert(now);
             self.running_turn_status()
@@ -968,6 +1004,39 @@ impl DetectionEngine {
             return self.confirm_now(self.raw.status(), reading.rule);
         }
         None
+    }
+
+    /// Notes whether a finished screen, judged `status`, still shows the wait
+    /// on the user that is confirmed.
+    ///
+    /// A screen counts as finished when its cursor shows or its output pauses,
+    /// so a part of a redraw can be read as one, and this does not wait out
+    /// the debounce that absorbs it. The wait is therefore only taken as over
+    /// after something was typed, which no redraw does by itself, and when a
+    /// rule reads another status, or no rule reads any after the answer was
+    /// submitted. An answer given in any other way ends with the status.
+    fn note_question(&mut self, now: Instant, status: DetectedStatus, rule: Option<WindowStatus>) {
+        if status == self.confirmed {
+            if asks_user(status) {
+                self.question_typed.get_or_insert(Typed::Nothing);
+            }
+            return;
+        }
+        let answered = match rule {
+            // The report of another tool, not the screen, is what differs.
+            Some(rule) if rule == self.confirmed.status() => return,
+            Some(_) => Typed::Keys,
+            None => Typed::Submitted,
+        };
+        if self.question_typed >= Some(answered) {
+            self.question_typed = None;
+            self.question_gone_at = Some(now);
+        }
+    }
+
+    /// Notes that `typed` was written while a question shows.
+    fn note_typed(&mut self, typed: Typed) {
+        self.question_typed = self.question_typed.map(|before| before.max(typed));
     }
 
     /// Ends a turn a `Running` report opened once no output has come for
@@ -1115,6 +1184,7 @@ impl DetectionEngine {
             }
         }
         self.confirmed = status;
+        self.question_typed = asks_user(status).then_some(Typed::Nothing);
         if status == DetectedStatus::Running
             && self.first_screen_running_at.is_none()
             && self.inherited_turn.is_none()
@@ -1342,6 +1412,7 @@ pub struct DetectorHandle {
     /// An output arrival is queued and not yet taken up by the driver task.
     output_pending: Arc<AtomicBool>,
     report_watch: Arc<ReportWatch>,
+    question_gone: watch::Receiver<Option<Instant>>,
     /// The engine's definition has a `[turn_end_key]`.
     has_turn_end_key: bool,
 }
@@ -1364,6 +1435,7 @@ impl DetectorHandle {
         let report_watch = Arc::clone(&engine.report_watch);
         let output_pending = Arc::new(AtomicBool::new(false));
         let has_turn_end_key = engine.turn_end_key().is_some();
+        let (question_gone_tx, question_gone) = watch::channel(None);
 
         let mut engine = engine;
         let pending = Arc::clone(&output_pending);
@@ -1390,6 +1462,11 @@ impl DetectorHandle {
                     };
                     engine = stepped;
                     engine.publish_report_gap();
+                    question_gone_tx.send_if_modified(|gone_at| {
+                        let gone = *gone_at != engine.question_gone_at;
+                        *gone_at = engine.question_gone_at;
+                        gone
+                    });
                     if let Some(status) = changed
                         && status_tx
                             .send(ConfirmedStatus {
@@ -1410,6 +1487,7 @@ impl DetectorHandle {
                 commands: command_tx,
                 output_pending,
                 report_watch,
+                question_gone,
                 has_turn_end_key,
             },
             status_rx,
@@ -1423,6 +1501,14 @@ impl DetectorHandle {
         if !self.output_pending.swap(true, Ordering::SeqCst) {
             self.send(DetectorCommand::Output);
         }
+    }
+
+    /// When the screen was last first seen without the wait on the user that
+    /// was still the confirmed status, after an answer was typed; the channel
+    /// closes with the driver task.
+    #[must_use]
+    pub fn question_gone(&self) -> watch::Receiver<Option<Instant>> {
+        self.question_gone.clone()
     }
 
     /// Reports an input write to the engine (see [`DetectionEngine::on_input`]).

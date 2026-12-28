@@ -661,6 +661,8 @@ async fn dispatch(
             status_boot,
             task_report,
             exit_code,
+            status_at_ms,
+            status_detail,
         } => {
             app.emit_event(
                 EVENT_STATUS,
@@ -672,6 +674,8 @@ async fn dispatch(
                     status_boot,
                     task_report,
                     exit_code,
+                    status_at_ms,
+                    status_detail,
                 },
             );
             false
