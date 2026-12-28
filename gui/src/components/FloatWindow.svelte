@@ -278,7 +278,6 @@
 
   .float-window--current {
     border-color: var(--line-strong);
-    box-shadow: var(--shadow-popover);
   }
 
   .float-window--hidden {
@@ -313,13 +312,13 @@
     margin: 0;
     padding: 0 var(--space-3);
     border-bottom: var(--line-width) solid var(--line);
-    background-color: var(--st-approval-tint);
+    background-color: var(--bg-control);
     color: var(--fg-default);
     font-size: var(--text-xs);
   }
 
   .float-window__notice :global(svg) {
-    color: var(--st-approval);
+    color: var(--fg-default);
   }
 
   .float-window__notice-text {

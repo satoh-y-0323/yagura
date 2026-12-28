@@ -75,7 +75,7 @@
     display: inline-flex;
     flex: 0 0 auto;
     align-items: center;
-    gap: var(--space-1_5);
+    gap: var(--space-1);
     min-width: 0;
   }
 
@@ -84,7 +84,7 @@
     flex: 0 0 auto;
     box-sizing: border-box;
     border: var(--line-width) solid var(--line);
-    background-color: var(--bg-raised);
+    background-color: var(--bg-canvas);
   }
 
   /* Sized so each cell is whole pixels: 5px on a card, 3px in a header. */
@@ -99,7 +99,7 @@
     width: 17px;
     height: 17px;
     padding: 0;
-    border-radius: var(--radius-xs);
+    border-radius: var(--radius-sm);
   }
 
   .window-mark__cells {
@@ -110,9 +110,9 @@
 
   .window-mark__id {
     flex: 0 0 auto;
-    color: var(--fg-faint);
+    color: var(--fg-muted);
     font-family: var(--font-mono);
-    font-size: var(--text-2xs);
+    font-size: var(--text-xs);
     white-space: nowrap;
   }
 

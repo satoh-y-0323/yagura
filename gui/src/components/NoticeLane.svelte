@@ -52,7 +52,13 @@
   /** The lane's element, for the shell to measure. */
   export let element: HTMLElement | undefined = undefined;
 
-  const GLIDE_MS = 150;
+  /** The time a card takes to move, from the token; it is zero where motion is reduced. */
+  function moveDurationMs(): number {
+    const value = getComputedStyle(document.documentElement).getPropertyValue('--dur-move').trim();
+    const amount = parseFloat(value);
+    // A built stylesheet may write the token in seconds.
+    return Number.isNaN(amount) ? 0 : amount * (value.endsWith('ms') ? 1 : 1000);
+  }
 
   /** A card whose own press took it off; its action moves focus. */
   let pressedId: string | null = null;
@@ -173,11 +179,10 @@
 
   /** Slides a card to where it now sits; only the position moves, so the text never stretches. */
   function glide(node: Element, { from, to }: { from: DOMRect; to: DOMRect }) {
-    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const dx = from.left - to.left;
     const dy = from.top - to.top;
     return {
-      duration: reduced || (dx === 0 && dy === 0) ? 0 : GLIDE_MS,
+      duration: dx === 0 && dy === 0 ? 0 : moveDurationMs(),
       easing: cubicOut,
       css: (_t: number, u: number) => `transform: translate(${u * dx}px, ${u * dy}px);`,
     };
@@ -213,7 +218,7 @@
           label={banners.waitingForYouMore(lane.moreCalls)}
           on:click={onShowWaiting}
         >
-          <span class="notice-lane__mark" data-role={presentation.role}
+          <span class="notice-lane__mark notice-lane__mark--call"
             ><Icon name={presentation.icon} size="xs" /></span
           >
           {banners.laneCount(lane.moreCalls)}
@@ -260,7 +265,8 @@
     row-gap: var(--space-1);
     height: auto;
     min-height: var(--notice-lane-height);
-    padding-block: var(--space-0_5);
+    /* Room for the focus ring of a card or a count, which the lane would clip. */
+    padding-block: var(--space-1);
   }
 
   /* Wraps the counts once they would leave it less than a card's minimum; alone on its line, it
@@ -287,16 +293,16 @@
     box-sizing: border-box;
     width: var(--lane-chip-width);
     height: var(--icon-button-hit-min);
-    padding: 0 var(--space-1_5);
+    padding: 0 var(--space-2);
     border: var(--line-width) solid var(--line);
     border-radius: var(--radius-full);
-    background-color: var(--bg-raised);
+    background-color: var(--bg-control);
     color: var(--fg-muted);
     font: inherit;
     font-size: var(--text-xs);
     font-variant-numeric: tabular-nums;
     font-weight: var(--weight-medium);
-    line-height: var(--leading-xs);
+    line-height: var(--leading);
     white-space: nowrap;
     cursor: pointer;
   }
@@ -308,13 +314,13 @@
   }
 
   .notice-lane :global(.notice-lane__count:hover) {
-    background-color: var(--bg-hover);
+    background-color: var(--bg-control-strong);
     color: var(--fg-default);
   }
 
   .notice-lane :global(.notice-lane__count:focus-visible) {
-    outline: var(--line-width-strong) solid var(--ring);
-    outline-offset: 1px;
+    outline: var(--ring-width) solid var(--ring);
+    outline-offset: 0;
   }
 
   .notice-lane__mark {
@@ -322,12 +328,8 @@
     flex: 0 0 auto;
   }
 
-  .notice-lane__mark[data-role='approval'] {
-    color: var(--st-approval);
-  }
-
-  .notice-lane__mark[data-role='input'] {
-    color: var(--st-input);
+  .notice-lane__mark--call {
+    color: var(--on-lamp-weak);
   }
 
   @media (forced-colors: active) {

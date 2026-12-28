@@ -27,6 +27,16 @@ export type ConfirmSubject =
   | { operation: RoomOperation; roomName: DisplayLine }
   | { operation: 'delete_plan'; planTitle: DisplayLine };
 
+/** Whether an operation cannot be undone, which is what a red button stands for. */
+export const CANNOT_BE_UNDONE: Readonly<Record<ConfirmOperation, boolean>> = {
+  close: true,
+  interrupt: false,
+  broadcast: false,
+  clear_room: true,
+  delete_room: true,
+  delete_plan: true,
+};
+
 /** What the confirmation dialog shows for one operation. */
 export interface ConfirmCopy {
   /** The dialog heading. */

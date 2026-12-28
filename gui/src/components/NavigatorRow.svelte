@@ -5,7 +5,7 @@
    */
   import type { UiText } from '../display/ui-text';
   import type { WindowEntry } from '../stores/window-registry';
-  import { isProminentWindow } from '../status-tone';
+  import { isProminentWindow, needsYou } from '../status-tone';
   import {
     describeUnknownExplanation,
     describeWindowLocation,
@@ -84,7 +84,7 @@
     {#if isMinimized}
       <span id={minimizedId} hidden>{sidebar.minimized}</span>
     {/if}
-    <StatusBadge status={entry.detected.status} variant="icon" />
+    <StatusBadge status={entry.detected.status} variant="icon" needsYou={needsYou(entry)} />
     <span class="navigator-row__name">{entry.displayName}</span>
     {#if entry.displayVendor !== null}
       <span class="navigator-row__vendor">{entry.displayVendor}</span>
@@ -143,7 +143,7 @@
     gap: var(--space-2);
     width: 100%;
     height: var(--row-height);
-    padding: 0 var(--space-1_5) 0 var(--space-2);
+    padding: 0 var(--space-2) 0 var(--space-2);
     border: none;
     border-radius: var(--radius-sm);
     background-color: transparent;
@@ -157,16 +157,16 @@
   }
 
   .navigator-row:hover {
-    background-color: var(--bg-hover);
+    background-color: var(--bg-control);
   }
 
   .navigator-row:focus-visible {
-    outline: var(--line-width-strong) solid var(--ring);
-    outline-offset: -2px;
+    outline: var(--ring-width) solid var(--ring);
+    outline-offset: calc(-1 * var(--ring-width));
   }
 
   .navigator-row[aria-current='true'] {
-    background-color: var(--bg-selected);
+    background-color: var(--bg-control-strong);
   }
 
   .navigator-row[data-dragging='true'] {
@@ -177,11 +177,11 @@
   .navigator-row[aria-current='true']::before {
     content: '';
     position: absolute;
-    top: var(--space-1_5);
-    bottom: var(--space-1_5);
+    top: var(--space-1);
+    bottom: var(--space-1);
     left: 0;
     width: 2px;
-    border-radius: 2px;
+    border-radius: var(--radius-full);
     background-color: var(--accent);
   }
 
@@ -199,7 +199,7 @@
   }
 
   .navigator-row[data-minimized='true'] .navigator-row__name {
-    color: var(--fg-faint);
+    color: var(--fg-muted);
     font-weight: var(--weight-regular);
   }
 
@@ -208,7 +208,7 @@
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
-    color: var(--fg-faint);
+    color: var(--fg-muted);
     font-size: var(--text-xs);
   }
 
@@ -216,19 +216,19 @@
     display: flex;
     flex: 0 0 auto;
     align-items: center;
-    gap: var(--space-1_5);
+    gap: var(--space-1);
     margin-left: auto;
     color: var(--fg-muted);
-    font-size: var(--text-2xs);
+    font-size: var(--text-xs);
   }
 
   .navigator-row[data-minimized='true'] .navigator-row__tail {
-    color: var(--fg-faint);
+    color: var(--fg-muted);
   }
 
   .navigator-row__permission {
     display: inline-flex;
-    color: var(--st-approval);
+    color: var(--on-lamp-weak);
   }
 
   /* In a row the count sits bare beside its envelope, quieter than the title bar's framed mark. */
@@ -243,14 +243,14 @@
   .navigator-row__item :global(.navigator-row__more) {
     position: absolute;
     top: 50%;
-    right: var(--space-0_5);
+    right: var(--space-1);
     display: inline-flex;
     align-items: center;
     justify-content: center;
     min-width: var(--icon-button-hit-min);
     min-height: var(--icon-button-hit-min);
     padding: 0;
-    background-color: var(--bg-hover);
+    background-color: var(--bg-control-strong);
     color: var(--fg-muted);
     opacity: 0;
     transform: translateY(-50%);

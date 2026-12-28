@@ -655,7 +655,12 @@
               {#if group.collapsed}
                 {#if summary.count > 0 && summary.mark !== null}
                   <span class="navigator__room-summary">
-                    <StatusBadge status={summary.mark} variant="count" count={summary.count} />
+                    <StatusBadge
+                      status={summary.mark}
+                      variant="count"
+                      needsYou
+                      count={summary.count}
+                    />
                   </span>
                 {:else if summary.unknownOnly}
                   <span class="navigator__room-summary">
@@ -846,7 +851,7 @@
     display: flex;
     flex: 0 0 auto;
     align-items: center;
-    gap: var(--space-1_5);
+    gap: var(--space-1);
     height: var(--navigator-header-height);
     padding: 0 var(--space-2) 0 var(--space-3);
   }
@@ -863,7 +868,7 @@
   }
 
   .navigator__count {
-    margin-left: var(--space-1_5);
+    margin-left: var(--space-2);
     color: var(--fg-muted);
     font-size: var(--text-xs);
     font-weight: var(--weight-regular);
@@ -877,7 +882,7 @@
     gap: var(--space-1);
     min-width: var(--icon-button-hit-min);
     min-height: var(--icon-button-hit-min);
-    padding: 0 var(--space-1_5);
+    padding: 0 var(--space-2);
     color: var(--fg-muted);
     font-size: var(--text-xs);
     white-space: nowrap;
@@ -888,7 +893,7 @@
   }
 
   .navigator__filter[aria-pressed='true'] {
-    background-color: var(--bg-selected);
+    background-color: var(--bg-control-strong);
     color: var(--fg-default);
   }
 
@@ -913,11 +918,11 @@
     align-items: center;
     gap: var(--space-2);
     height: var(--row-height);
-    margin: 0 var(--space-2) var(--space-1_5);
-    padding: 0 var(--space-1_5) 0 var(--space-2);
+    margin: 0 var(--space-2) var(--space-1);
+    padding: 0 var(--space-2) 0 var(--space-2);
     border: var(--line-width) solid var(--line);
     border-radius: var(--radius-sm);
-    background-color: var(--bg-canvas);
+    background-color: var(--bg-control);
     color: var(--fg-muted);
     font-family: inherit;
     font-size: var(--text-xs);
@@ -926,12 +931,12 @@
   }
 
   .navigator__go-to:hover {
-    background-image: linear-gradient(var(--bg-hover), var(--bg-hover));
+    background-color: var(--bg-control-strong);
   }
 
   .navigator__go-to:focus-visible {
-    outline: var(--line-width-strong) solid var(--ring);
-    outline-offset: 1px;
+    outline: var(--ring-width) solid var(--ring);
+    outline-offset: var(--ring-offset);
   }
 
   .navigator__go-to-label {
@@ -946,7 +951,7 @@
     flex: 1 1 auto;
     min-height: 0;
     overflow-y: auto;
-    padding: var(--space-0_5) var(--space-1_5) var(--space-2);
+    padding: 0 var(--space-2) var(--space-2);
   }
 
   .navigator__rows {
@@ -958,7 +963,7 @@
     display: flex;
     align-items: center;
     gap: var(--space-1);
-    margin-top: var(--space-1_5);
+    margin-top: var(--space-1);
     border-radius: var(--radius-sm);
   }
 
@@ -966,10 +971,10 @@
     display: flex;
     flex: 1 1 auto;
     align-items: center;
-    gap: var(--space-1_5);
+    gap: var(--space-1);
     min-width: 0;
     height: var(--row-height);
-    padding: 0 var(--space-1_5);
+    padding: 0 var(--space-2);
     border: none;
     border-radius: var(--radius-sm);
     background-color: transparent;
@@ -982,19 +987,19 @@
   }
 
   .navigator__room-toggle:hover {
-    background-color: var(--bg-hover);
+    background-color: var(--bg-control);
   }
 
   .navigator__room-toggle:focus-visible {
-    outline: var(--line-width-strong) solid var(--ring);
-    outline-offset: -2px;
+    outline: var(--ring-width) solid var(--ring);
+    outline-offset: calc(-1 * var(--ring-width));
   }
 
   .navigator__room-label {
-    gap: var(--space-1_5);
+    gap: var(--space-1);
     height: var(--row-height);
     margin-bottom: 0;
-    padding: 0 var(--space-1_5);
+    padding: 0 var(--space-2);
     color: var(--fg-muted);
     font-size: var(--text-xs);
     font-weight: var(--weight-semibold);
@@ -1009,8 +1014,8 @@
 
   .navigator__room-count {
     flex: 0 0 auto;
-    color: var(--fg-faint);
-    font-size: var(--text-2xs);
+    color: var(--fg-muted);
+    font-size: var(--text-xs);
     font-weight: var(--weight-medium);
   }
 
@@ -1038,7 +1043,7 @@
 
   .navigator__section {
     margin: var(--space-3) 0 var(--space-1);
-    padding: 0 var(--space-1_5);
+    padding: 0 var(--space-2);
     color: var(--fg-muted);
     font-size: var(--text-xs);
     font-weight: var(--weight-semibold);
@@ -1047,7 +1052,7 @@
   .navigator__empty {
     margin: 0;
     padding: var(--space-4) var(--space-2);
-    color: var(--fg-faint);
+    color: var(--fg-muted);
     font-size: var(--text-xs);
   }
 

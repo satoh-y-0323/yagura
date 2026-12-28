@@ -18,9 +18,11 @@
   interface Props {
     /** The chunks of rows to draw, ascending by seq. */
     chunks: readonly ChatRowChunk[];
+    /** The windows that need the user, by id. */
+    windowsNeedingYou: ReadonlySet<string>;
   }
 
-  const { chunks }: Props = $props();
+  const { chunks, windowsNeedingYou }: Props = $props();
 
   function describeFromKind(kind: ChatMessageFromKind): UiText {
     switch (kind) {
@@ -63,6 +65,8 @@
               {#if view.status !== undefined}<StatusBadge
                   status={view.status}
                   variant="icon"
+                  needsYou={view.message.from_window_id !== null &&
+                    windowsNeedingYou.has(view.message.from_window_id)}
                 />{:else if view.message.from_window_id !== null}<span
                   class="msg__badge-slot"
                   aria-hidden="true"
@@ -117,19 +121,19 @@
 
   /* Block rows, not flex: WebKit re-lays out every flex row when one row is added. */
   .msg > * + * {
-    margin-block-start: var(--space-0_5);
+    margin-block-start: 0;
   }
 
   .msg[data-from='system'] {
     padding-left: var(--space-2);
-    border-left: var(--line-width-strong) solid var(--st-approval);
+    border-left: var(--line-width-strong) solid var(--line-strong);
   }
 
   .msg__head {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: var(--space-1_5);
+    gap: var(--space-1) var(--space-2);
     font-size: var(--text-xs);
   }
 
@@ -154,22 +158,23 @@
 
   .msg__broadcast {
     padding: 0 var(--space-1);
-    border-radius: var(--radius-xs);
+    border-radius: var(--radius-sm);
     background-color: var(--accent);
     color: var(--on-accent);
-    font-size: var(--text-2xs);
+    font-size: var(--text-xs);
     font-weight: var(--weight-semibold);
   }
 
   .msg__time {
     margin-left: auto;
-    color: var(--fg-faint);
+    color: var(--fg-muted);
     font-variant-numeric: tabular-nums;
   }
 
   .msg__body {
     margin-inline: 0;
     margin-block-end: 0;
+    line-height: var(--leading-long);
     overflow-wrap: anywhere;
     white-space: pre-wrap;
   }
@@ -190,11 +195,11 @@
     align-items: baseline;
     gap: var(--space-1);
     max-width: 100%;
-    padding: 0 var(--space-1_5);
+    padding: 0 var(--space-2);
     border: var(--line-width) solid var(--line);
     border-radius: var(--radius-full);
     color: var(--fg-muted);
-    font-size: var(--text-2xs);
+    font-size: var(--text-xs);
   }
 
   .delivery__to {
@@ -205,7 +210,7 @@
   }
 
   .delivery[data-tone='active'] {
-    border-color: var(--st-running);
+    border-color: var(--line-strong);
     color: var(--fg-default);
   }
 

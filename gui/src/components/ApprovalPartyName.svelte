@@ -28,8 +28,8 @@
   /* A name stands apart from the words by weight and ground, neither of which its characters can draw. */
   .approval-name {
     padding: 0 var(--space-1);
-    border-radius: var(--radius-xs);
-    background-color: var(--bg-selected);
+    border-radius: var(--radius-sm);
+    background-color: var(--bg-control-strong);
     font-weight: var(--weight-semibold);
     white-space: pre-wrap;
   }

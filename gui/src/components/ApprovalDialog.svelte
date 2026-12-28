@@ -165,14 +165,15 @@
     width: 36px;
     height: 36px;
     border-radius: var(--radius-full);
-    background-color: var(--st-approval-tint);
-    color: var(--st-approval);
+    background-color: var(--lamp);
+    box-shadow: var(--lamp-glow);
+    color: var(--on-lamp);
   }
 
   .approval-head__text {
     display: flex;
     flex-direction: column;
-    gap: var(--space-0_5);
+    gap: var(--space-1);
     min-width: 0;
   }
 
@@ -180,7 +181,7 @@
     display: flex;
     gap: var(--space-2);
     align-items: baseline;
-    color: var(--st-approval);
+    color: var(--on-lamp-weak);
     font-size: var(--text-xs);
     font-weight: var(--weight-semibold);
     letter-spacing: 0.04em;
@@ -197,7 +198,7 @@
 
   .approval-head__headline {
     font-size: var(--text-lg);
-    line-height: var(--leading-md);
+    line-height: var(--leading);
     overflow-wrap: anywhere;
   }
 
@@ -217,13 +218,13 @@
   .approval-parties__arrow {
     display: inline-flex;
     align-self: center;
-    color: var(--fg-faint);
+    color: var(--fg-muted);
   }
 
   .approval-body {
     display: flex;
     flex-direction: column;
-    gap: var(--space-1_5);
+    gap: var(--space-2);
   }
 
   .approval-body__heading {
@@ -238,12 +239,12 @@
     overflow: auto;
     padding: var(--space-3);
     border-radius: var(--radius-md);
-    background-color: var(--bg-hover);
+    background-color: var(--bg-chrome);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     font-family: var(--font-mono);
     font-size: var(--text-sm);
-    line-height: var(--leading-sm);
+    line-height: var(--leading-long);
   }
 
   .approval-failure {
@@ -251,9 +252,9 @@
     align-items: center;
     gap: var(--space-2);
     margin: 0;
-    padding: var(--space-1_5) var(--space-2);
+    padding: var(--space-1) var(--space-2);
     border-left: 3px solid var(--danger);
-    background-color: var(--bg-hover);
+    background-color: var(--bg-chrome);
     color: var(--fg-default);
     font-size: var(--text-sm);
   }
@@ -269,7 +270,7 @@
   .approval-actions__tool {
     flex: 1 1 auto;
     min-width: 0;
-    color: var(--fg-faint);
+    color: var(--fg-muted);
     font-size: var(--text-xs);
     overflow-wrap: anywhere;
   }

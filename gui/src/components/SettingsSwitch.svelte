@@ -131,35 +131,37 @@
   }
 
   .settings-switch:focus-visible {
-    outline: var(--line-width-strong) solid var(--ring);
+    outline: var(--ring-width) solid var(--ring);
     outline-offset: var(--ring-offset);
   }
 
   .settings-switch__track {
     position: relative;
     flex: 0 0 auto;
-    width: 36px;
-    height: 20px;
+    width: 42px;
+    height: 24px;
     border-radius: var(--radius-full);
-    background-color: var(--line-strong);
+    background-color: var(--bg-control);
+    box-shadow: inset 0 0 0 var(--line-width) var(--line-strong);
   }
 
   .settings-switch__thumb {
     position: absolute;
-    top: 2px;
-    left: 2px;
+    top: 4px;
+    left: 4px;
     width: 16px;
     height: 16px;
-    border-radius: 50%;
-    background-color: var(--bg-raised);
+    border-radius: var(--radius-full);
+    background-color: var(--fg-muted);
   }
 
   .settings-switch[aria-checked='true'] .settings-switch__track {
     background-color: var(--accent);
+    box-shadow: none;
   }
 
   .settings-switch[aria-checked='true'] .settings-switch__thumb {
-    translate: 16px 0;
+    translate: 18px 0;
     background-color: var(--on-accent);
   }
 
@@ -174,20 +176,26 @@
   }
 
   @media (forced-colors: none) {
-    .settings-switch:hover:not([aria-disabled='true']) .settings-switch__track {
-      box-shadow: 0 0 0 4px var(--bg-hover);
+    .settings-switch:hover:not([aria-disabled='true'], [aria-checked='true'])
+      .settings-switch__track {
+      background-color: var(--bg-control-strong);
+    }
+
+    .settings-switch[aria-checked='true']:hover:not([aria-disabled='true'])
+      .settings-switch__track {
+      background-color: var(--accent-hover);
     }
   }
 
   @media (prefers-reduced-motion: no-preference) {
     .settings-switch__track {
-      transition: background-color var(--dur-base) var(--ease-out);
+      transition: background-color var(--dur-color) var(--ease-out);
     }
 
     .settings-switch__thumb {
       transition:
-        translate var(--dur-base) var(--ease-out),
-        background-color var(--dur-base) var(--ease-out);
+        translate var(--dur-move) var(--ease-out),
+        background-color var(--dur-color) var(--ease-out);
     }
   }
 

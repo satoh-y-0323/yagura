@@ -156,6 +156,7 @@ Google. If you registered yagura with Antigravity CLI before, remove it as descr
 - [Connecting to the daemon](docs/client-config.md)
 - [macOS signing](docs/macos-signing.md)
 - [Building from source](docs/building.md)
+- [Design guide](docs/design.md)
 - [Changelog](CHANGELOG.md)
 
 ## Security Notes

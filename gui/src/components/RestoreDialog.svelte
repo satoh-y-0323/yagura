@@ -153,7 +153,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-weight: 500;
+    font-weight: var(--weight-medium);
   }
 
   .restore-row__chip {

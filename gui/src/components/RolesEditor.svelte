@@ -402,7 +402,7 @@
     padding: 0;
     border: var(--line-width) solid var(--line);
     border-radius: var(--radius-md);
-    background-color: var(--bg-raised);
+    background-color: var(--bg-chrome);
   }
 
   .roles-editor__row {
@@ -427,7 +427,7 @@
   .roles-editor__note {
     flex: 1 1 100%;
     font-size: var(--text-xs);
-    color: var(--fg-warning);
+    color: var(--fg-default);
     overflow-wrap: anywhere;
   }
 
@@ -439,8 +439,8 @@
   .roles-editor__prompt-summary {
     display: inline-flex;
     align-items: center;
-    gap: var(--space-1_5);
-    padding: var(--space-0_5) var(--space-1);
+    gap: var(--space-2);
+    padding: 0 var(--space-1);
     border-radius: var(--radius-sm);
     color: var(--fg-muted);
     font-size: var(--text-xs);
@@ -453,7 +453,7 @@
   }
 
   .roles-editor__prompt-summary:focus-visible {
-    outline: var(--line-width-strong) solid var(--ring);
+    outline: var(--ring-width) solid var(--ring);
     outline-offset: var(--ring-offset);
   }
 
@@ -464,9 +464,9 @@
   .roles-editor__chip {
     padding: 0 var(--space-2);
     border-radius: var(--radius-full);
-    background-color: var(--bg-hover);
+    background-color: var(--bg-control);
     color: var(--fg-muted);
-    font-size: var(--text-2xs);
+    font-size: var(--text-xs);
     font-variant-numeric: tabular-nums;
   }
 
@@ -476,25 +476,25 @@
   }
 
   .roles-editor__chip.is-warn {
-    background-color: var(--st-approval-tint);
-    color: var(--fg-warning);
+    background-color: var(--bg-control);
+    color: var(--fg-default);
   }
 
   .roles-editor__prompt-body {
     display: flex;
     flex-direction: column;
-    gap: var(--space-1_5);
-    margin-top: var(--space-1_5);
+    gap: var(--space-2);
+    margin-top: var(--space-1);
   }
 
   .roles-editor__warn {
     display: flex;
     align-items: flex-start;
-    gap: var(--space-1_5);
-    padding: var(--space-1_5) var(--space-2);
+    gap: var(--space-2);
+    padding: var(--space-1) var(--space-2);
     border-radius: var(--radius-sm);
-    background-color: var(--st-approval-tint);
-    color: var(--fg-warning);
+    background-color: var(--bg-control);
+    color: var(--fg-default);
     font-size: var(--text-xs);
     overflow-wrap: anywhere;
   }
@@ -509,7 +509,7 @@
     display: flex;
     flex-wrap: wrap;
     justify-content: space-between;
-    gap: var(--space-1_5);
+    gap: var(--space-2);
     color: var(--fg-muted);
     font-size: var(--text-xs);
     font-variant-numeric: tabular-nums;
@@ -523,7 +523,7 @@
   .roles-editor__hints {
     display: flex;
     flex-direction: column;
-    gap: var(--space-0_5);
+    gap: var(--space-1);
     margin: 0;
     padding-left: 1.1em;
     color: var(--fg-muted);

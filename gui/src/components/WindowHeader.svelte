@@ -20,6 +20,7 @@
   import type { WindowActions } from '../session/window-actions';
   import type { WindowEntry } from '../stores/window-registry';
   import { roomNameOf } from '../sidebar/room-groups';
+  import { needsYou } from '../status-tone';
   import type { ThemeStore } from '../theme/theme-store';
   import {
     describeUnknownExplanation,
@@ -97,6 +98,7 @@
     </h2>
     <StatusBadge
       status={entry.detected.status}
+      needsYou={needsYou(entry)}
       variant="label"
       reason={describeUnknownReasonSuffix(entry.detected)}
     />
@@ -239,12 +241,12 @@
   }
 
   :global(.window-header__why:hover) {
-    background-color: var(--bg-hover);
+    background-color: var(--bg-control-strong);
   }
 
   :global(.window-header__why:focus-visible) {
-    outline: var(--line-width-strong) solid var(--ring);
-    outline-offset: 1px;
+    outline: var(--ring-width) solid var(--ring);
+    outline-offset: var(--ring-offset);
   }
 
   /* The marks recede behind the status pill: one muted colour for all of them. */
@@ -267,7 +269,7 @@
     align-items: center;
     min-width: 40px;
     max-width: 40%;
-    padding: 0 var(--space-1_5);
+    padding: 0 var(--space-2);
     border: var(--line-width) solid var(--line);
     border-radius: var(--radius-sm);
     background-color: transparent;
@@ -278,13 +280,13 @@
   }
 
   .window-header__ticket:hover {
-    background-color: var(--bg-hover);
+    background-color: var(--bg-control-strong);
     color: var(--fg-default);
   }
 
   .window-header__ticket:focus-visible {
-    outline: var(--line-width-strong) solid var(--ring);
-    outline-offset: 1px;
+    outline: var(--ring-width) solid var(--ring);
+    outline-offset: var(--ring-offset);
   }
 
   .window-header__ticket-ref {
@@ -372,13 +374,14 @@
     }
 
     .window-header__row :global(.status-badge--label) {
-      padding: 0 var(--space-1_5);
+      min-width: 22px;
+      padding: 0 var(--space-1);
     }
   }
 
   @container canvas-header (inline-size < 288px) {
     .window-header__row {
-      gap: var(--space-1_5);
+      gap: var(--space-1);
     }
 
     .window-header__title {
@@ -421,7 +424,8 @@
     }
 
     .window-header__row :global(.status-badge--label) {
-      padding: 0 var(--space-1_5);
+      min-width: 22px;
+      padding: 0 var(--space-1);
     }
   }
 
@@ -429,7 +433,7 @@
   @container canvas-header (inline-size < 160px) {
     .window-header--canvas .window-header__row {
       gap: var(--space-1);
-      padding: 0 var(--space-0_5) 0 var(--space-1);
+      padding: 0 var(--space-1) 0 var(--space-1);
     }
 
     .window-header__title {
@@ -439,8 +443,9 @@
 
     .window-header__row :global(.status-badge--label) {
       min-width: 0;
+      height: auto;
       padding: 0;
-      background-color: transparent;
+      box-shadow: none;
     }
 
     .window-header__spacer,
@@ -452,8 +457,8 @@
   /* An ellipsis would take the room of the few letters that fit. */
   @container canvas-header (inline-size < 100px) {
     .window-header--canvas .window-header__row {
-      gap: var(--space-0_5);
-      padding: 0 var(--space-0_5);
+      gap: var(--space-1);
+      padding: 0 var(--space-1);
     }
 
     .window-header__title {

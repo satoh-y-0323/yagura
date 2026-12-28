@@ -1,19 +1,18 @@
-/* Design tokens - CSS variables for theme consistency */
+/* The values of the design: every component takes its sizes, radii and durations from here and its
+   colors from the tokens `theme/derive-tokens.ts` makes out of the palette. What each one is for is
+   told in docs/design.md. */
 
 /* Palette colours (--color-*, --term-*) are not defined here: `main.ts` writes the
    selected palette to the root element before the app mounts, and the theme store
    keeps it current afterwards. */
 :root {
   /* Spacing */
-  --space-0_5: 2px;
   --space-1: 4px;
-  --space-1_5: 6px;
   --space-2: 8px;
   --space-3: 12px;
   --space-4: 16px;
-  --space-5: 20px;
   --space-6: 24px;
-  --space-8: 32px;
+  --space-10: 40px;
 
   /* Typography: OS fonts only (nothing is bundled or awaited); system-ui is deliberately not first */
   --font-family-base:
@@ -24,45 +23,41 @@
     ui-monospace, 'Cascadia Mono', 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono',
     'Liberation Mono', 'Noto Sans Mono', monospace;
   --term-font-size: 14px;
-  --text-2xs: 11px;
   --text-xs: 12px;
   --text-sm: 13px;
-  --text-md: 14px;
-  --text-lg: 16px;
+  --text-md: 14.5px;
+  --text-lg: 17px;
   --text-xl: 20px;
-  --leading-2xs: 16px;
-  --leading-xs: 18px;
-  --leading-sm: 20px;
-  --leading-md: 24px;
+  /* The first screen's one sentence only */
+  --text-display: 44px;
+  --leading: 1.5;
+  /* Text that runs on for several lines */
+  --leading-long: 1.65;
   --weight-regular: 400;
   --weight-medium: 500;
   --weight-semibold: 600;
-  --line-height-base: 1.5;
 
-  /* Radii: smaller the deeper they nest */
-  --radius-xs: 3px;
-  --radius-sm: 5px;
-  --radius-md: 8px;
+  /* Radii: a control, a card, a window or a dialog; full is for pills and dots */
+  --radius-sm: 6px;
+  --radius-md: 9px;
   --radius-lg: 12px;
   --radius-full: 999px;
 
-  /* Lines: 1px everywhere; 2px only for focus rings and selection marks */
+  /* Lines: 1px everywhere; 2px for selection marks */
   --line-width: 1px;
   --line-width-strong: 2px;
 
   /* Focus ring: drawn this far outside its control, so it reaches the sum of both */
+  --ring-width: 3px;
   --ring-offset: 2px;
-  --ring-reach: calc(var(--line-width-strong) + var(--ring-offset));
+  --ring-reach: calc(var(--ring-width) + var(--ring-offset));
 
   /* Density */
   --row-height: 28px;
-  --window-header-height: 36px;
-  --canvas-window-header-height: 32px;
   --navigator-header-height: 40px;
   --rail-width: 44px;
   --rail-button-size: 32px;
-  --button-height: 28px;
-  --button-height-primary: 32px;
+  --button-height: 30px;
   --icon-button-size: 28px;
   --icon-button-hit-min: 24px;
 
@@ -85,14 +80,18 @@
   --z-popover: 20;
   --z-tooltip: 30;
 
-  /* Motion */
-  --dur-fast: 100ms;
-  --dur-base: 160ms;
+  /* Motion: something moves only when something changed, and nothing repeats */
+  --dur-color: 120ms;
+  --dur-move: 320ms;
   --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
 
-  /* Non-palette values: not part of the theme contract */
-  --shadow-modal: 0 4px 12px rgba(0, 0, 0, 0.3);
-  --shadow-card: 0 4px 6px rgba(0, 0, 0, 0.1);
+/* Every transition and animation takes its time from the two durations, so this stops them all. */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-color: 0ms;
+    --dur-move: 0ms;
+  }
 }
 
 ::selection {

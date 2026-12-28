@@ -213,57 +213,60 @@
     --lane-card-tone: var(--fg-muted);
     display: flex;
     align-items: center;
-    gap: var(--space-0_5);
+    gap: var(--space-1);
     box-sizing: border-box;
     width: 100%;
     height: 32px;
-    padding: var(--space-0_5) var(--space-1) var(--space-0_5) var(--space-0_5);
+    padding: 0 var(--space-1) 0 var(--space-1);
     border: var(--line-width) solid var(--line);
     border-left: 3px solid var(--lane-card-tone);
     border-radius: var(--radius-md);
-    background-color: var(--bg-raised);
-    box-shadow: var(--shadow-card);
+    background-color: var(--bg-canvas);
     color: var(--fg-default);
   }
 
-  .lane-card[data-tone='warning'],
-  .lane-card[data-status='waiting_approval'] {
-    --lane-card-tone: var(--st-approval);
+  .lane-card[data-tone='warning'] {
+    --lane-card-tone: var(--fg-default);
   }
 
   .lane-card[data-tone='error'] {
     --lane-card-tone: var(--danger);
   }
 
-  .lane-card[data-status='waiting_input'] {
-    --lane-card-tone: var(--st-input);
+  /* A window that calls the user is lit; a notice is not, whatever its tone. */
+  .lane-card[data-status] {
+    --lane-card-tone: var(--lamp);
+    border-color: var(--lamp-weak-line);
+    border-left-color: var(--lane-card-tone);
+    background-color: var(--lamp-weak);
+    color: var(--on-lamp-weak);
   }
 
   .lane-card__body {
     display: flex;
     flex: 1 1 auto;
     align-items: center;
-    gap: var(--space-1_5);
+    gap: var(--space-2);
     min-width: 0;
     height: 100%;
-    padding: 0 var(--space-1) 0 var(--space-1_5);
+    padding: 0 var(--space-1) 0 var(--space-2);
     border: none;
     border-radius: var(--radius-sm);
     background: none;
     color: inherit;
     font: inherit;
     font-size: var(--text-sm);
-    line-height: var(--leading-sm);
+    line-height: var(--leading);
     text-align: start;
     cursor: pointer;
   }
 
-  .lane-card__body:hover {
-    background-color: var(--bg-hover);
+  .lane-card:not([data-status]) .lane-card__body:hover {
+    background-color: var(--bg-control-strong);
   }
 
   .lane-card__body:focus-visible {
-    outline: var(--line-width-strong) solid var(--ring);
+    outline: var(--ring-width) solid var(--ring);
     outline-offset: 0;
   }
 
@@ -291,7 +294,6 @@
   }
 
   .lane-card__line--action {
-    color: var(--accent);
     opacity: 0;
   }
 
@@ -318,7 +320,7 @@
     flex: 0 1 auto;
     flex-wrap: wrap;
     min-width: 0;
-    height: var(--leading-sm);
+    height: 1lh;
     overflow: hidden;
   }
 
@@ -355,8 +357,7 @@
   }
 
   .lane-card__count {
-    margin-inline-start: var(--space-1_5);
-    color: var(--fg-muted);
+    margin-inline-start: var(--space-2);
     font-size: var(--text-xs);
     font-variant-numeric: tabular-nums;
     font-weight: var(--weight-medium);
@@ -377,28 +378,27 @@
     border: none;
     border-radius: var(--radius-sm);
     background: none;
-    color: var(--fg-muted);
+    color: inherit;
     cursor: pointer;
   }
 
   .lane-card :global(.lane-card__close:hover) {
-    background-color: var(--bg-hover);
-    color: var(--fg-default);
+    background-color: var(--bg-control-strong);
   }
 
   .lane-card :global(.lane-card__close:focus-visible) {
-    outline: var(--line-width-strong) solid var(--ring);
+    outline: var(--ring-width) solid var(--ring);
     outline-offset: 0;
   }
 
   /* Only the arrival and the swap move; a replaced sentence or a new count stays still. */
   @media (prefers-reduced-motion: no-preference) {
     .lane-card {
-      animation: lane-card-enter 150ms var(--ease-out);
+      animation: lane-card-enter var(--dur-move) var(--ease-out);
     }
 
     .lane-card__line {
-      transition: opacity var(--dur-fast) var(--ease-out);
+      transition: opacity var(--dur-color) var(--ease-out);
     }
   }
 
@@ -409,7 +409,7 @@
     }
   }
 
-  /* The shadow is dropped in forced colours, so the edge carries the shape. */
+  /* The fill is dropped in forced colours, so the edge carries the shape. */
   @media (forced-colors: active) {
     .lane-card {
       border-color: CanvasText;
