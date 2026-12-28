@@ -298,6 +298,9 @@ pub struct PlanTaskRecord {
     pub user: Option<Assignment>,
     /// The window bound to this task, if any.
     pub window_id: Option<String>,
+    /// Whether a window was ever opened for this task; kept when `window_id`
+    /// is cleared.
+    pub window_opened: bool,
     /// The latest report recorded against this task, if any.
     pub report: Option<PlanTaskReport>,
     /// The task's instruction text, if any.
@@ -394,10 +397,10 @@ fn generate_plan_id() -> String {
 static PLAN_ID_FALLBACK_COUNTER: std::sync::atomic::AtomicU64 =
     std::sync::atomic::AtomicU64::new(0);
 
-/// Survivor state (a surviving task_id's user override, bound window,
-/// report and instruction notice) [`PlanStore::replace_tasks`] carries across
+/// Survivor state (a surviving task_id's user override, bound window and
+/// whether one was ever opened, report and instruction notice) [`PlanStore::replace_tasks`] carries across
 /// the delete-and-reinsert it otherwise shares with [`PlanStore::create_plan`]:
-/// `(user_profile, user_model, user_effort, window_id, report_outcome,
+/// `(user_profile, user_model, user_effort, window_id, window_opened, report_outcome,
 /// report_summary, report_attachment_id, reported_at, instruction_notice_state,
 /// instruction_notice_at)`, kept in their raw stored form so
 /// [`insert_tasks`] can bind them straight back into the same `INSERT`.
@@ -407,6 +410,7 @@ type SurvivorState = (
     Option<String>,
     Option<String>,
     Option<String>,
+    bool,
     Option<String>,
     Option<String>,
     Option<String>,
@@ -443,6 +447,7 @@ type TaskRow = (
     Option<i64>,
     Option<String>,
     Option<String>,
+    bool,
 );
 
 /// Whether a window opened for a task with these is handed a notice to read
@@ -556,6 +561,7 @@ fn insert_tasks(
             user_model,
             user_effort,
             window_id,
+            window_opened,
             report_outcome,
             report_summary,
             report_attachment_id,
@@ -578,9 +584,9 @@ fn insert_tasks(
               parent_effort, user_profile, user_model, user_effort, window_id, \
               report_outcome, report_summary, report_attachment_id, reported_at, instruction, \
               instruction_notice_state, instruction_notice_at, review_mark, \
-              instruction_attachment_id) \
+              instruction_attachment_id, window_opened) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, \
-              ?18, ?19, ?20, ?21)",
+              ?18, ?19, ?20, ?21, ?22)",
             params![
                 plan_id,
                 task.task_id,
@@ -602,7 +608,8 @@ fn insert_tasks(
                 notice_state,
                 notice_at,
                 review_mark,
-                task.instruction_attachment_id
+                task.instruction_attachment_id,
+                window_opened
             ],
         )?;
         // The plan's readers come later, so pointing at the text seals it even
@@ -666,7 +673,7 @@ fn read_plan(conn: &Connection, plan_id: &str) -> Result<Option<PlanDetail>, Sto
          user_profile, user_model, user_effort, window_id, \
          report_outcome, report_summary, report_attachment_id, reported_at, instruction, \
          instruction_notice_state, instruction_notice_at, review_mark, \
-         instruction_attachment_id \
+         instruction_attachment_id, window_opened \
          FROM plan_task WHERE plan_id = ?1 ORDER BY seq ASC",
     )?;
     let task_rows: Vec<TaskRow> = stmt
@@ -692,6 +699,7 @@ fn read_plan(conn: &Connection, plan_id: &str) -> Result<Option<PlanDetail>, Sto
                 row.get(17)?,
                 row.get(18)?,
                 row.get(19)?,
+                row.get(20)?,
             ))
         })?
         .collect::<rusqlite::Result<_>>()?;
@@ -718,6 +726,7 @@ fn read_plan(conn: &Connection, plan_id: &str) -> Result<Option<PlanDetail>, Sto
         notice_at,
         review_mark,
         instruction_attachment_id,
+        window_opened,
     ) in task_rows
     {
         let depends_on = read_task_deps(conn, plan_id, &task_id)?;
@@ -732,6 +741,7 @@ fn read_plan(conn: &Connection, plan_id: &str) -> Result<Option<PlanDetail>, Sto
             parent: assignment_from_columns(parent_profile, parent_model, parent_effort),
             user: assignment_from_columns(user_profile, user_model, user_effort),
             window_id,
+            window_opened,
             report: report_from_columns(
                 report_outcome,
                 report_summary,
@@ -824,7 +834,8 @@ impl PlanStore {
     /// nothing any more, so it must not linger as though it did. A
     /// still-pending instruction notice becomes window-closed, since what
     /// awaited it ended with the previous daemon. Plans, tasks, dependencies,
-    /// write targets and user overrides are all left untouched.
+    /// write targets, user overrides and whether a task ever had a window are
+    /// all left untouched.
     ///
     /// # Errors
     ///
@@ -947,8 +958,8 @@ impl PlanStore {
 
     /// Replaces `permit`'s plan's whole task list with `plan`'s tasks:
     /// surviving `task_id`s (present in both the old and the new set) keep
-    /// their user override and bound window; a `task_id` absent from `plan`
-    /// loses both along with the rest of its row. The new tasks'
+    /// their user override, their bound window and whether one was ever
+    /// opened; a `task_id` absent from `plan` loses all of it along with the rest of its row. The new tasks'
     /// registration order becomes the new `seq` order. The plan's version
     /// advances by one on every call. On an approved plan each task is
     /// marked against its previous version (see [`ReviewMark`]); on any
@@ -1028,7 +1039,7 @@ impl PlanStore {
             let mut stmt = tx
                 .prepare_fixed(
                     "SELECT task_id, user_profile, user_model, user_effort, window_id, \
-                     report_outcome, report_summary, report_attachment_id, reported_at, \
+                     window_opened, report_outcome, report_summary, report_attachment_id, reported_at, \
                      instruction_notice_state, instruction_notice_at \
                      FROM plan_task WHERE plan_id = ?1",
                 )
@@ -1041,12 +1052,13 @@ impl PlanStore {
                         row.get::<_, Option<String>>(2)?,
                         row.get::<_, Option<String>>(3)?,
                         row.get::<_, Option<String>>(4)?,
-                        row.get::<_, Option<String>>(5)?,
+                        row.get::<_, bool>(5)?,
                         row.get::<_, Option<String>>(6)?,
                         row.get::<_, Option<String>>(7)?,
-                        row.get::<_, Option<i64>>(8)?,
-                        row.get::<_, Option<String>>(9)?,
-                        row.get::<_, Option<i64>>(10)?,
+                        row.get::<_, Option<String>>(8)?,
+                        row.get::<_, Option<i64>>(9)?,
+                        row.get::<_, Option<String>>(10)?,
+                        row.get::<_, Option<i64>>(11)?,
                     ))
                 })
                 .map_err(StoreError::from)?;
@@ -1057,6 +1069,7 @@ impl PlanStore {
                     user_model,
                     user_effort,
                     window_id,
+                    window_opened,
                     report_outcome,
                     report_summary,
                     report_attachment_id,
@@ -1071,6 +1084,7 @@ impl PlanStore {
                         user_model,
                         user_effort,
                         window_id,
+                        window_opened,
                         report_outcome,
                         report_summary,
                         report_attachment_id,
@@ -1299,8 +1313,8 @@ impl PlanStore {
         Ok(())
     }
 
-    /// Binds `task_id` (within `permit`'s plan) to `window_id`, clearing
-    /// whatever report the task previously carried: a new binding means a
+    /// Binds `task_id` (within `permit`'s plan) to `window_id`, remembering
+    /// for good that a window was opened for it, and clears whatever report the task previously carried: a new binding means a
     /// new attempt, so a report against the task's old window must not be
     /// read as though it were made under the new one. For the same reason
     /// the instruction notice restarts at pending when the task carries an
@@ -1321,7 +1335,7 @@ impl PlanStore {
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let dropped = report_attachment_id_in(&tx, plan_id, task_id)?;
         tx.execute_fixed(
-            "UPDATE plan_task SET window_id = ?3, report_outcome = NULL, \
+            "UPDATE plan_task SET window_id = ?3, window_opened = 1, report_outcome = NULL, \
              report_summary = NULL, report_attachment_id = NULL, reported_at = NULL, \
              instruction_notice_state = CASE WHEN instruction IS NULL \
              AND instruction_attachment_id IS NULL THEN NULL ELSE ?4 END, \

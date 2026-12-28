@@ -338,6 +338,7 @@ fn plan_task_info_report_none_key_is_absent_not_null_on_the_wire() {
             assignment: None,
         },
         window_id: None,
+        window_opened: false,
         report: None,
         instruction: None,
         instruction_attachment_id: None,

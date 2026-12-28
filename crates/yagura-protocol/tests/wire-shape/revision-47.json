@@ -1133,6 +1133,7 @@
               },
               "wave": "number",
               "window_id": "string",
+              "window_opened": "boolean",
               "writes": [
                 "string"
               ]

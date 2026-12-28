@@ -306,7 +306,7 @@ async fn create_get_list_and_delete_round_trip_a_plan() {
 }
 
 // Opening as a new boot clears owner_window and every task's window binding, but keeps
-// the plan, its tasks and any user override.
+// the plan, its tasks, any user override and which tasks ever had a window.
 
 #[tokio::test]
 async fn opening_as_a_new_boot_clears_owner_and_window_bindings_but_keeps_everything_else() {
@@ -321,7 +321,7 @@ async fn opening_as_a_new_boot_clears_owner_and_window_bindings_but_keeps_everyt
             plan_permit::issue_create(&RequestOrigin::Window(owner.clone()), &registry)
                 .expect("the owner must be able to create a plan");
         let plan_id = store
-            .create_plan(&create_permit, &one_task_plan("t1"), None)
+            .create_plan(&create_permit, &two_task_plan(), None)
             .expect("create_plan must succeed");
 
         let table = LockTable::new();
@@ -353,8 +353,16 @@ async fn opening_as_a_new_boot_clears_owner_and_window_bindings_but_keeps_everyt
         detail.tasks[0].window_id, None,
         "a new boot must clear every task's window binding as well"
     );
-    assert_eq!(detail.title, "single task fixture");
-    assert_eq!(detail.tasks[0].task_id, "t1");
+    let opened: Vec<(&str, bool)> = detail
+        .tasks
+        .iter()
+        .map(|task| (task.task_id.as_str(), task.window_opened))
+        .collect();
+    assert_eq!(
+        opened,
+        [("t1", true), ("t2", false)],
+        "a task that had a window must stay told from one that never started"
+    );
 }
 
 // Replacing a plan's tasks keeps the surviving task_ids' user overrides and window
@@ -502,6 +510,10 @@ async fn replacing_tasks_carries_over_surviving_state_and_drops_the_rest() {
         Some(bound),
         "a surviving task_id must keep its bound window across a replace"
     );
+    assert!(
+        t1.window_opened,
+        "a surviving task_id must stay known to have had a window across a replace"
+    );
 
     let t3 = detail
         .tasks
@@ -513,6 +525,7 @@ async fn replacing_tasks_carries_over_surviving_state_and_drops_the_rest() {
         "a brand-new task_id must start with no user override"
     );
     assert_eq!(t3.window_id, None, "a brand-new task_id starts unbound");
+    assert!(!t3.window_opened, "a brand-new task_id had no window yet");
 }
 
 // Setting and clearing a user override, setting the owner, and binding a task's window
