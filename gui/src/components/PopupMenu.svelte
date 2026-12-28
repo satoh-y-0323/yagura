@@ -189,8 +189,9 @@
     onClose(reason);
   }
 
-  // Hover and keyboard focus are one highlight: pointing at an item focuses it.
-  function handlePointerOver(event: PointerEvent): void {
+  // Hover and keyboard focus are one highlight: pointing at an item focuses it. Only a pointer that
+  // moves points: a menu that opens or scrolls under a resting one leaves the focus to the keyboard.
+  function handlePointerMove(event: PointerEvent): void {
     const item = event.target instanceof Element ? event.target.closest(ITEM) : null;
     if (item instanceof HTMLElement) {
       item.focus({ preventScroll: true });
@@ -217,7 +218,7 @@
     on:keydown={handleKeyDown}
     on:click|capture={handleItemClickCapture}
     on:click={handleItemClick}
-    on:pointerover={handlePointerOver}
+    on:pointermove={handlePointerMove}
   >
     <slot />
   </div>

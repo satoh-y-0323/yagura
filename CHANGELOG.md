@@ -263,6 +263,7 @@ and versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **A menu that opens under a resting mouse pointer keeps to the keyboard.** The item under the pointer took the focus without the mouse being moved, so `Enter` could choose it in place of the one reached with the arrow keys.
 - **On macOS, a yagura shortcut pressed while a dialog is open does nothing at all.** `Shift+Cmd+H` no longer hides the app then. A key that edits text still does so in the dialog's fields.
 - **The mark on the Board button and beside the Board's heading says how many plans wait for your review**, or changed since you approved them. It was an empty circle that said so only when hovered. The marks on the Windows, Board and Chat buttons no longer cover the icons.
 - **Chat opens on the room that needs you.** When the Chat button carries its mark, the drawer shows the room with the newest message addressed to you, whichever room you saw last; it used to open on that last room, or on `main`. **Open chat** on a room in the sidebar still opens that room, and a message that arrives while Chat is open does not switch rooms.
