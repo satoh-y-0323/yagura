@@ -339,6 +339,13 @@
 //! reports no detail. `reads_text` carries what the door can do, not what its
 //! caller wants, so a daemon that drops it loses nothing the door was promised
 //! (R1).
+//!
+//! Revision 46 tells an approver how long a request still waits. An
+//! [`ApprovalRequest`] carries an optional `remaining_ms`, the length left
+//! before the daemon denies the request by itself, counted when the request is
+//! handed over: when it is pushed, and again in the pending list a newly
+//! registered approver is given. An approver that ignores it decides as before
+//! (R1).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -363,7 +370,7 @@ pub use screen_copy::{
 /// anything a peer can observe on the wire. It is what a peer reports when
 /// asked which wire it speaks, and what the GUI compares against before it
 /// uses a daemon at all.
-pub const PROTOCOL_REVISION: u32 = 45;
+pub const PROTOCOL_REVISION: u32 = 46;
 
 /// The largest column count, and the largest row count, a window takes.
 ///
@@ -2749,6 +2756,12 @@ pub struct ApprovalRequest {
     /// keeps decoding every request.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub room: Option<RoomRef>,
+    /// How many milliseconds were left before the daemon denies the request by
+    /// itself, when it handed this value over. A length rather than a time of
+    /// day, so the two sides' clocks need not agree. `None` from a daemon that
+    /// does not say, and omitted from the wire then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remaining_ms: Option<u64>,
 }
 
 /// A room's identifier and the display name it resolved to against the room

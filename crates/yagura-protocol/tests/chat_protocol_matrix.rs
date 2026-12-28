@@ -260,15 +260,16 @@ fn approval_request_option_keys_appear_exactly_when_some_and_round_trip() {
     // One case with every Option absent, one with every Option present; the
     // requester kind alternates so both kinds round trip.
     let cases = [
-        (external_requester(), None, None, None),
+        (external_requester(), None, None, None, None),
         (
             window_requester(),
             Some(sample_target()),
             Some("[yagura chat] hello".to_string()),
             Some(sample_room()),
+            Some(60_000),
         ),
     ];
-    for (requester, target, text, room) in cases {
+    for (requester, target, text, room, remaining_ms) in cases {
         let request = ApprovalRequest {
             request_id: "a1-abc".to_string(),
             tool: "send_chat".to_string(),
@@ -276,6 +277,7 @@ fn approval_request_option_keys_appear_exactly_when_some_and_round_trip() {
             target,
             text,
             room,
+            remaining_ms,
         };
         let value =
             serde_json::to_value(&request).expect("an ApprovalRequest must serialize to JSON");
@@ -296,6 +298,11 @@ fn approval_request_option_keys_appear_exactly_when_some_and_round_trip() {
             object.contains_key("room"),
             request.room.is_some(),
             "room key presence must match Option state, got {value}"
+        );
+        assert_eq!(
+            object.contains_key("remaining_ms"),
+            request.remaining_ms.is_some(),
+            "remaining_ms key presence must match Option state, got {value}"
         );
         let round_tripped: ApprovalRequest =
             serde_json::from_value(value.clone()).expect("an ApprovalRequest must round trip");

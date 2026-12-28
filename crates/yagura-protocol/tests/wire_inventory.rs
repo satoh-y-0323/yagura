@@ -411,6 +411,7 @@ wire_sample!(struct ApprovalRequest {
     target,
     text,
     room,
+    remaining_ms,
 });
 wire_sample!(struct RoomRef { room_id, name });
 wire_sample!(struct ApprovalRequester {

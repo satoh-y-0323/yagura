@@ -10,9 +10,11 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use thiserror::Error;
 use tokio::sync::oneshot;
+use tokio::time::Instant;
 
 use crate::control::DestructiveTool;
 use yagura_protocol::{ApprovalRequest, ApprovalRequester, ApprovalTarget, DaemonPush, RoomRef};
@@ -64,7 +66,8 @@ pub struct ApprovalRoomRef {
     pub name: String,
 }
 
-/// The two caps [`ApprovalBroker::submit`] enforces. Injected rather than
+/// The limits a request is submitted under: the two caps
+/// [`ApprovalBroker::submit`] enforces and how long the request waits. Injected rather than
 /// read from [`crate::config::DaemonConfig`] directly, so the ledger carries
 /// no configuration dependency of its own.
 #[derive(Debug, Clone, Copy)]
@@ -74,6 +77,31 @@ pub struct ApprovalLimits {
     /// Cap on pending requests held by a single requester: a non-window MCP
     /// caller's session, or a direct IPC connection.
     pub max_pending_per_caller: usize,
+    /// How long a request waits for a decision before it is denied.
+    pub timeout: Duration,
+}
+
+/// How long one request waits for a decision, counted from its submission.
+#[derive(Debug, Clone, Copy)]
+struct Wait {
+    since: Instant,
+    timeout: Duration,
+}
+
+impl Wait {
+    /// What is left of the wait; zero once it is over.
+    fn remaining(&self) -> Duration {
+        self.timeout.saturating_sub(self.since.elapsed())
+    }
+
+    /// `request` as it is handed to an approver now: with what is left of the
+    /// wait, which is right only at the moment it is sent.
+    fn stamp(&self, request: &ApprovalRequest) -> ApprovalRequest {
+        ApprovalRequest {
+            remaining_ms: Some(u64::try_from(self.remaining().as_millis()).unwrap_or(u64::MAX)),
+            ..request.clone()
+        }
+    }
 }
 
 /// Why [`ApprovalBroker::submit`] refused a request.
@@ -108,6 +136,7 @@ struct Entry {
     /// or late-joining approver the requests already pending, and so
     /// per-requester caps can be counted without a separate index.
     request: ApprovalRequest,
+    wait: Wait,
     requester_caller: u64,
     /// Submission order, so the pending list can be handed back oldest
     /// first even though the ledger itself is keyed by id.
@@ -198,7 +227,7 @@ pub struct ApproverRegistration {
 
 impl ApproverRegistration {
     /// The requests that were pending when the approver registered, oldest
-    /// first.
+    /// first, each with the time it still had left at the registration.
     #[must_use]
     pub fn into_pending(self) -> Vec<ApprovalRequest> {
         self.pending
@@ -249,7 +278,7 @@ impl ApprovalBroker {
         ApproverRegistration {
             pending: entries
                 .into_iter()
-                .map(|entry| entry.request.clone())
+                .map(|entry| entry.wait.stamp(&entry.request))
                 .collect(),
         }
     }
@@ -332,9 +361,14 @@ impl ApprovalBroker {
                 room_id: room.room_id,
                 name: room.name,
             }),
+            remaining_ms: None,
+        };
+        let wait = Wait {
+            since: Instant::now(),
+            timeout: limits.timeout,
         };
         let msg = DaemonPush::ApprovalRequested {
-            request: request.clone(),
+            request: wait.stamp(&request),
         };
 
         if !self.shared.push_to_every_approver(&msg) {
@@ -346,6 +380,7 @@ impl ApprovalBroker {
             request_id.clone(),
             Entry {
                 request,
+                wait,
                 requester_caller,
                 sequence,
                 settle,
@@ -354,6 +389,7 @@ impl ApprovalBroker {
 
         Ok(Ticket {
             rx,
+            wait,
             request_id,
             shared: Arc::clone(&self.shared),
             withdrawn: AtomicBool::new(false),
@@ -398,6 +434,7 @@ pub struct Ticket {
     /// caller can `select!` on it alongside a timeout and its own connection
     /// close signal.
     pub rx: oneshot::Receiver<bool>,
+    wait: Wait,
     request_id: String,
     shared: Arc<Shared>,
     withdrawn: AtomicBool,
@@ -408,6 +445,14 @@ impl Ticket {
     #[must_use]
     pub fn request_id(&self) -> String {
         self.request_id.clone()
+    }
+
+    /// How much longer this request waits for a decision. Counted from the
+    /// same moment as the time its approvers were told, so what they show and
+    /// when the request ends agree.
+    #[must_use]
+    pub fn remaining(&self) -> Duration {
+        self.wait.remaining()
     }
 
     /// Ends this request with `reason`, notifying every currently

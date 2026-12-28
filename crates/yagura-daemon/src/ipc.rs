@@ -2935,9 +2935,8 @@ impl IpcServer {
         let RequestWatch {
             left: mut closed, ..
         } = RequestWatch::new(&self.registry, outbound, state, open_withdrawn_msg);
-        let config = self.config.clone();
         tokio::spawn(async move {
-            let verdict = await_verdict(ticket, &config, &mut closed).await;
+            let verdict = await_verdict(ticket, &mut closed).await;
             // A requester that left as the decision came in is still gone.
             let requester_left = closed.now().is_some();
             // Dropped before the open runs: a watch that outlives the wait
@@ -6222,9 +6221,8 @@ async fn approve_profile_handoff(job: ProfileHandoffOpen) {
                 &job.closed,
                 open_withdrawn_msg,
             );
-            let config = job.config.clone();
             tokio::spawn(async move {
-                let verdict = await_verdict(ticket, &config, &mut closed).await;
+                let verdict = await_verdict(ticket, &mut closed).await;
                 let requester_left = closed.now().is_some();
                 drop(closed);
                 let job = ProfileHandoffOpen { outbound, ..job };
@@ -6961,11 +6959,8 @@ fn reply_refused(outbound: &Outbound, message: &DaemonMessage) {
 /// consume the connection's `wait_for_status` budget, and it must not be
 /// aborted when the connection ends either, since the ledger entry it owns has
 /// to be withdrawn. The connection's end reaches it through `closed` instead.
-async fn await_approval(
-    ticket: &mut Ticket,
-    deadline: Duration,
-    closed: &mut LeftWatch,
-) -> ApprovalEnd {
+async fn await_approval(ticket: &mut Ticket, closed: &mut LeftWatch) -> ApprovalEnd {
+    let remaining = ticket.remaining();
     tokio::select! {
         decided = &mut ticket.rx => match decided {
             Ok(true) => ApprovalEnd::Approved,
@@ -6975,7 +6970,7 @@ async fn await_approval(
             )),
             Err(_) => timed_out(ticket),
         },
-        () = tokio::time::sleep(deadline) => timed_out(ticket),
+        () = tokio::time::sleep(remaining) => timed_out(ticket),
         left = closed.wait() => {
             ticket.withdraw(left.withdraw_reason());
             ApprovalEnd::RequesterGone(left)
@@ -7003,11 +6998,10 @@ fn spawn_pending(
         outbound,
         left: mut closed,
     } = request;
-    let deadline = Duration::from_secs(config.approval_timeout_secs);
     let tool = action.tool();
 
     tokio::spawn(async move {
-        match await_approval(&mut ticket, deadline, &mut closed).await {
+        match await_approval(&mut ticket, &mut closed).await {
             ApprovalEnd::Approved => {}
             ApprovalEnd::Refused(message) => {
                 drop(action);
@@ -7082,12 +7076,13 @@ fn spawn_pending(
     });
 }
 
-/// The caps [`ApprovalBroker::submit`] enforces, read from the daemon's own
+/// The limits a request for approval is submitted under, read from the daemon's own
 /// configuration.
 fn approval_limits(config: &DaemonConfig) -> ApprovalLimits {
     ApprovalLimits {
         max_pending: config.max_pending_approvals,
         max_pending_per_caller: config.max_pending_approvals_per_caller,
+        timeout: Duration::from_secs(config.approval_timeout_secs),
     }
 }
 

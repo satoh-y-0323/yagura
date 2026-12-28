@@ -834,6 +834,7 @@ mod tests {
             }),
             text: None,
             room: None,
+            remaining_ms: None,
         }
     }
 

@@ -9,14 +9,12 @@
 //! operation's licence cannot be spent on another's.
 
 use std::marker::PhantomData;
-use std::time::Duration;
 
 use yagura_protocol::{
     APPROVAL_TEXT_MAX_BYTES, ApprovalTarget, DaemonMessage, DetectedStatus, window_mark,
 };
 
 use crate::approval::{ApprovalDraft, SubmitError, Ticket};
-use crate::config::DaemonConfig;
 use crate::control::{self, DenyReason, DestructiveTool, GateVerdict};
 use crate::inbox::Sender;
 use crate::live_policy;
@@ -439,11 +437,9 @@ pub(super) type OpenVerdict = Verdict<OpenWindow>;
 /// left (`closed` was raised) first, so nobody is left to answer.
 pub(super) async fn await_verdict<T: GatedTool>(
     mut ticket: Ticket,
-    config: &DaemonConfig,
     closed: &mut LeftWatch,
 ) -> Option<Verdict<T>> {
-    let deadline = Duration::from_secs(config.approval_timeout_secs);
-    match await_approval(&mut ticket, deadline, closed).await {
+    match await_approval(&mut ticket, closed).await {
         ApprovalEnd::Approved => Some(Verdict::Approved(Permit::issue())),
         ApprovalEnd::Refused(message) => Some(Verdict::Refused(message)),
         ApprovalEnd::RequesterGone(_) => None,

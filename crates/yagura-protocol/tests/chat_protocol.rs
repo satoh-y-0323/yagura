@@ -456,6 +456,10 @@ fn approval_request_decodes_with_no_target_key_at_all() {
         decoded.room, None,
         "a request with no room key at all must decode to None, same          discipline as target"
     );
+    assert_eq!(
+        decoded.remaining_ms, None,
+        "a daemon that does not say how long is left must decode to None"
+    );
 }
 
 // =============================================================================

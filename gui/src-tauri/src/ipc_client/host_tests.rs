@@ -100,6 +100,7 @@ fn approval_request(request_id: &str) -> ApprovalRequest {
         }),
         text: None,
         room: None,
+        remaining_ms: None,
     }
 }
 
