@@ -771,7 +771,7 @@ named:
 
 | CLI | How the hooks reach it | `running` | `waiting_approval` | Closes the turn (`waiting_input`) |
 | --- | --- | --- | --- | --- |
-| Claude Code 2.1.285 (`claude-code`, `wsl-claude-code`) | `--settings` at every launch | `UserPromptSubmit`, `PreToolUse`, `PostToolUse` | `PermissionRequest` | `Stop`, `StopFailure` |
+| Claude Code 2.1.285 (`claude-code`, `wsl-claude-code`) | `--settings` at every launch | `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure` (from its documentation) | `PermissionRequest` | `Stop`, `StopFailure` |
 | Codex CLI 0.159.2 on Windows, 0.158.0 in WSL (`codex-cli`, `wsl-codex-cli`) | `-c hooks.<Event>=...` at every launch, while their trust is registered | `UserPromptSubmit`, `PreToolUse`, `PostToolUse` | `PermissionRequest` | `Stop`, `Interrupt` |
 | GitHub Copilot CLI 1.0.101 (`copilot-cli`, `wsl-copilot-cli`) | a plugin directory, `--plugin-dir` at every launch | `userPromptSubmitted`, `preToolUse`, `postToolUse`, `postToolUseFailure` | -- | `agentStop` |
 | Muse Code 1.4.12 (`muse-code`) | on Windows, a managed hooks file named in `%USERPROFILE%\.config\muse\settings.json`, written by registration; on macOS and Linux, `-c managed_hooks_path=...` at every launch | `UserPromptSubmit` | `PermissionRequest` | `Stop`, `StopFailure`, `Interrupt` |

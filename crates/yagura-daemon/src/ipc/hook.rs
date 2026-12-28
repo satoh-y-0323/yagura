@@ -48,7 +48,7 @@ pub(super) enum HookRead<'a> {
 
 /// The values `event` reads from a hook's input, in the order they are asked
 /// for and answered: the profile's `subagent` pointer first, on every event,
-/// and the strings of its line last, only from a door that `reads_text`.
+/// and what its line is made of last, only from a door that `reads_text`.
 fn wanted_pointers(
     subagent: Option<&str>,
     event: &HookEvent,
@@ -69,13 +69,12 @@ fn wanted_pointers(
         kind: HookPointerKind::Equals,
         value: Some(value.clone()),
     });
-    let texts = reads_text.then(|| event.says_pointers()).into_iter();
-    let texts = texts.flatten().map(|pointer| HookPointer {
-        pointer: pointer.to_string(),
-        kind: HookPointerKind::Text,
-        value: None,
-    });
-    subagent.chain(session).chain(when).chain(texts).collect()
+    let says = reads_text.then(|| event.says_pointers()).into_iter();
+    subagent
+        .chain(session)
+        .chain(when)
+        .chain(says.flatten())
+        .collect()
 }
 
 fn warn_status_not_recorded(entry: &WindowEntry, profile_id: &str, name: &str) {
@@ -212,15 +211,9 @@ impl IpcServer {
         let met = conditions
             .iter()
             .all(|value| *value == HookInputValue::Equal(true));
-        // What is left are the strings of the event's line; a door that sends
-        // none leaves the line unsaid.
-        let texts: Vec<_> = event.says_pointers().into_iter().zip(values).collect();
-        let line = event.said_line(|pointer| {
-            texts.iter().find_map(|(at, value)| match value {
-                HookInputValue::Text(text) if *at == pointer => Some(text.as_str()),
-                _ => None,
-            })
-        });
+        // What is left makes the event's line; a door that sends none leaves
+        // the line unsaid.
+        let line = event.said_line(&values.collect::<Vec<_>>());
         let spec = delivery
             .unwrap_or_else(|| entry.inbox().spec().clone())
             .for_event(name);

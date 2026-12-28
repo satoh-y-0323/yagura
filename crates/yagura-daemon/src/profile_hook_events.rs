@@ -9,7 +9,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Deserialize;
 use serde::de::IntoDeserializer;
 use thiserror::Error;
-use yagura_protocol::{WindowStatus, status_detail_line};
+use yagura_protocol::{
+    HookInputValue, HookPointer, HookPointerKind, WindowStatus, status_detail_line,
+};
 
 use crate::window::detail_kind;
 
@@ -127,28 +129,52 @@ pub struct HookEvent {
 }
 
 impl HookEvent {
-    /// The JSON pointers `says` reads, each once.
-    pub(crate) fn says_pointers(&self) -> Vec<&str> {
+    /// What `says` wants to know of the hook's input, each once: the text at
+    /// a pointer, or only whether there is a value.
+    pub(crate) fn says_pointers(&self) -> Vec<HookPointer> {
         let mut pointers = Vec::new();
         for part in self.says.iter().flat_map(|template| &template.0) {
-            if let LinePart::Value(pointer) = part
-                && !pointers.contains(&pointer.as_str())
-            {
-                pointers.push(pointer.as_str());
+            let (pointer, kind) = match part {
+                LinePart::Literal(_) => continue,
+                LinePart::Value(pointer) => (pointer, HookPointerKind::Text),
+                LinePart::Requires(pointer) => (pointer, HookPointerKind::Presence),
+            };
+            let wanted = HookPointer {
+                pointer: pointer.clone(),
+                kind,
+                value: None,
+            };
+            if !pointers.contains(&wanted) {
+                pointers.push(wanted);
             }
         }
         pointers
     }
 
-    /// The line the hook's input makes, `value` giving the string at a
-    /// pointer; `None` when no template has all its values.
-    pub(crate) fn said_line<'a>(&self, value: impl Fn(&str) -> Option<&'a str>) -> Option<String> {
+    /// The line the hook's input makes, `values` answering
+    /// [`HookEvent::says_pointers`] in its order; `None` when no template has
+    /// all its values.
+    pub(crate) fn said_line(&self, values: &[HookInputValue]) -> Option<String> {
+        let wanted = self.says_pointers();
+        let answer = |pointer: &str, kind: HookPointerKind| {
+            wanted
+                .iter()
+                .zip(values)
+                .find(|(wanted, _)| wanted.pointer == pointer && wanted.kind == kind)
+                .map(|(_, value)| value)
+        };
         self.says.iter().find_map(|LineTemplate(parts)| {
             let line: Option<String> = parts
                 .iter()
                 .map(|part| match part {
                     LinePart::Literal(text) => Some(text.as_str()),
-                    LinePart::Value(pointer) => value(pointer),
+                    LinePart::Value(pointer) => match answer(pointer, HookPointerKind::Text) {
+                        Some(HookInputValue::Text(text)) => Some(text.as_str()),
+                        _ => None,
+                    },
+                    LinePart::Requires(pointer) => (answer(pointer, HookPointerKind::Presence)
+                        == Some(&HookInputValue::Present))
+                    .then_some(""),
                 })
                 .collect();
             status_detail_line(&line?)
@@ -157,7 +183,8 @@ impl HookEvent {
 }
 
 /// One line of an event's `says`: text with `{/pointer}` where a string of
-/// the hook's input goes.
+/// the hook's input goes, and `{?/pointer}`, which adds nothing, for a value
+/// the input must have for the line to be used.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LineTemplate(Vec<LinePart>);
 
@@ -165,12 +192,13 @@ pub struct LineTemplate(Vec<LinePart>);
 enum LinePart {
     Literal(String),
     Value(String),
+    Requires(String),
 }
 
 impl LineTemplate {
     /// Reads a template. `None` when a brace is left open or stray, what
-    /// stands between braces is not a pointer, or no value is named: a line
-    /// that reads nothing would be the profile's words, not the CLI's.
+    /// stands between braces is not a pointer, or no string is named: a line
+    /// that takes nothing in would be the profile's words, not the CLI's.
     #[must_use]
     pub fn parse(text: &str) -> Option<Self> {
         if text.chars().count() > MAX_LINE_TEMPLATE_CHARS {
@@ -189,12 +217,19 @@ impl LineTemplate {
             }
             rest = after;
             if !after.is_empty() {
-                let (pointer, tail) = after.split_once('}')?;
+                let (inside, tail) = after.split_once('}')?;
+                let required = inside.strip_prefix('?');
+                let pointer = required.unwrap_or(inside);
                 if !is_pointer(pointer) || pointer.contains('{') {
                     return None;
                 }
-                parts.push(LinePart::Value(pointer.to_string()));
-                reads = true;
+                let pointer = pointer.to_string();
+                parts.push(if required.is_some() {
+                    LinePart::Requires(pointer)
+                } else {
+                    reads = true;
+                    LinePart::Value(pointer)
+                });
                 rest = tail;
             }
         }

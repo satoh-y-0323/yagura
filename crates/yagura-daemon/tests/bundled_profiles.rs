@@ -1005,7 +1005,7 @@ fn hooks_injection_text(spec: &yagura_daemon::profile::InjectionSpec) -> String 
 const HOOK_REGISTRATION_TEXT_SHA256: &[(&str, &str)] = &[
     (
         "claude-code",
-        "7ba102a548675bbdd43787f750fb3af73cb87eaef19bd3b1cf495f447a0ab4e8",
+        "150a03140405771b5b5aabd0f4cdf9cb51d54c20dd8ea0bbe64036cdb89d307f",
     ),
     (
         "codex-cli",
@@ -1025,7 +1025,7 @@ const HOOK_REGISTRATION_TEXT_SHA256: &[(&str, &str)] = &[
     ),
     (
         "wsl-claude-code",
-        "4644a972cf41797f5dcf85d1e570e3685ef7d98a480a39c4f63071ec49ad6f18",
+        "746808e591b1fedbcdb64b8292832afc1e49bccf7d1a6800fa7f40805efc817d",
     ),
     (
         "wsl-codex-cli",

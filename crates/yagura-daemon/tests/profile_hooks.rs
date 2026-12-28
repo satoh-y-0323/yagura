@@ -230,6 +230,7 @@ fn expected_commands(
     let mut expected: BTreeMap<String, Vec<String>> = [
         ("PreToolUse", vec![report("PreToolUse")]),
         ("PostToolUse", vec![report("PostToolUse")]),
+        ("PostToolUseFailure", vec![report("PostToolUseFailure")]),
         ("PermissionRequest", vec![report("PermissionRequest")]),
         ("StopFailure", vec![report("StopFailure")]),
         ("UserPromptSubmit", vec![report("UserPromptSubmit")]),
