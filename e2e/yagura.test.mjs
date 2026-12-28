@@ -243,6 +243,63 @@ test("a renamed window keeps its name and keeps running while the application is
     await app.painted(answer);
   }));
 
+test("the page knows since when a window waits and what for, also after it was closed and opened", () =>
+  withApp("waiting", async (app) => {
+    await app.connected();
+    const orders = join(app.home, "orders");
+    const order = (...said) =>
+      appendFileSync(orders, `${JSON.stringify(said)}\n`);
+    const told = (what, wanted) =>
+      waitFor(what, async () => {
+        const now = await app.told("asker");
+        return wanted(now) && now;
+      });
+    const before = Date.now();
+    await app.openWindow({
+      command: app.program("hooked.mjs", orders),
+      folder: app.project,
+      name: "asker",
+      detection: "claude-code",
+    });
+    const { command } = recorder(app, "ready");
+    await app.openWindow({ command, folder: app.project, name: "silent" });
+
+    const tests = { tool_name: "Bash", tool_input: { command: "npm test" } };
+    order("Working\u2026 (esc to interrupt)", "PreToolUse", tests);
+    const works = await told("what it does", ({ kind }) => kind === "does");
+    assert.equal(works.status, "running");
+    assert.equal(works.text, "Bash: npm test");
+
+    order("Do you want to go on?", "PermissionRequest", {
+      tool_name: "Bash",
+      tool_input: { command: "rm -r\n build" },
+    });
+    const asks = await told("what it asks", ({ kind }) => kind === "asks");
+    assert.equal(asks.status, "waiting_approval");
+    assert.equal(asks.text, "Bash: rm -r build");
+    assert.ok(
+      before <= works.since &&
+        works.since <= asks.since &&
+        asks.since <= Date.now(),
+      `${before}, ${works.since}, ${asks.since}`,
+    );
+    const silent = await app.told("silent");
+    assert.equal(silent.kind, "none", "a program without hooks said something");
+    assert.equal(silent.text, undefined);
+    await app.capture("asked");
+
+    await app.quitGui();
+    await app.start();
+    await app.page.find(row("asker"));
+    assert.deepEqual(await app.told("asker"), asks);
+
+    // The program goes on without saying what with.
+    order("Working\u2026 (esc to interrupt)", "PostToolUse", tests);
+    const goesOn = await told("it to go on", (now) => now.status === "running");
+    assert.equal(goesOn.kind, "none", "the answered question is still told");
+    assert.ok(goesOn.since >= asks.since);
+  }));
+
 test("choosing a window in the list shows it, and typing goes to it alone", () =>
   withApp("switch", async (app) => {
     const { page } = app;

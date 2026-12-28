@@ -133,8 +133,11 @@ export class App {
     await page.waitGone(settings);
   }
 
-  /** Opens a window from the New window form with a custom command. */
-  async openWindow({ command, folder, name }) {
+  /**
+   * Opens a window from the New window form with a custom command. With `detection` its state is told
+   * as that definition says.
+   */
+  async openWindow({ command, folder, name, detection }) {
     const { page } = this;
     await page.click(button("New window", SIDEBAR));
     // The profiles come from the daemon; the form picks one when they arrive.
@@ -146,9 +149,43 @@ export class App {
     );
     await page.fill(part("textbox", "Folder", DIALOG), folder);
     await page.fill(part("textbox", /^Name/, DIALOG), name);
+    if (detection !== undefined) await this.chooseDetection(detection);
     await page.click(button("Open", DIALOG));
     await page.waitGone(DIALOG);
     await page.find(row(name));
+  }
+
+  /** Chooses the detection definition in the New window form, whose list no driver opens alike. */
+  async chooseDetection(name) {
+    await waitFor(`the definition ${name}`, async () =>
+      this.page.run(
+        `const [dialog, name] = arguments;
+         const select = dialog.querySelector("details select");
+         select.closest("details").open = true;
+         if (![...select.options].some(({ value }) => value === name)) {
+           select.dispatchEvent(new FocusEvent("focus"));
+           return false;
+         }
+         select.value = name;
+         select.dispatchEvent(new Event("change", { bubbles: true }));
+         return true;`,
+        await this.page.find(DIALOG),
+        name,
+      ),
+    );
+  }
+
+  /**
+   * What the page is told about the window called `name`: when its state began and what its program
+   * said about it. Nothing on the screen shows these yet, so this asks as the page itself does.
+   */
+  async told(name) {
+    const windows = await this.page.run(
+      `return globalThis.__TAURI_INTERNALS__.invoke("list_windows");`,
+    );
+    const found = windows.find((window) => window.name === name);
+    const { status, status_at_ms: since, status_detail: detail } = found;
+    return { status, since, kind: detail.kind, text: detail.text };
   }
 
   /** A spot in the first line of the terminal of the window called `name`. */
