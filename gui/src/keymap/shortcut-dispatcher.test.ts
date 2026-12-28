@@ -253,6 +253,20 @@ describe('input method composition', () => {
     expect(control.prevented()).toBe(1);
   });
 
+  it('keeps the menu of macOS from a bound chord with Cmd meanwhile, and runs nothing', () => {
+    const h = harness(MAC_BINDINGS, 'mac');
+    const pressed = h.handle({
+      key: 'h',
+      code: 'KeyH',
+      metaKey: true,
+      shiftKey: true,
+      isComposing: true,
+    });
+    expect(pressed.prevented()).toBe(1);
+    expect(pressed.stopped()).toBe(0);
+    expect(h.runs).toEqual([]);
+  });
+
   it('treats keyCode 229 without Ctrl or Meta as composing, even when the key would match', () => {
     const shiftTab: KeyMap = new Map<string, ActionId>([['Shift+Tab', 'focus-previous-window']]);
     const h = harness(shiftTab);
@@ -606,10 +620,12 @@ describe('a press belongs to where it started', () => {
 });
 
 describe('while a modal dialog is open', () => {
-  it('leaves even a bound chord to the dialog, and asks again on every keydown', () => {
+  it('runs nothing for a bound chord, which only the dialog gets, and asks again on every keydown', () => {
     const h = harness();
     h.setModal(true);
-    expectUntouched(h.handle(CTRL_SHIFT_W));
+    const inDialog = h.handle(CTRL_SHIFT_W);
+    expect(inDialog.prevented()).toBe(1);
+    expect(inDialog.stopped()).toBe(0);
     expect(h.runs).toEqual([]);
 
     h.setModal(false);
@@ -617,6 +633,81 @@ describe('while a modal dialog is open', () => {
     expect(afterClose.prevented()).toBe(1);
     const expected: ActionId[] = ['close-window'];
     expect(h.runs).toEqual(expected);
+  });
+
+  const field = { name: 'field' };
+  const checkbox = { name: 'checkbox' };
+  const cmd = (key: string, code: string, over: Partial<KeydownInit> = {}): KeydownInit => ({
+    key,
+    code,
+    metaKey: true,
+    ...over,
+  });
+  const ctrlShift = (key: string, code: string): KeydownInit => ({
+    key,
+    code,
+    ctrlKey: true,
+    shiftKey: true,
+  });
+
+  it.each<[string, KeyboardPlatform, string, KeydownInit, object, boolean]>([
+    ['Shift+Cmd+H', 'mac', 'Shift+Meta+h', cmd('h', 'KeyH', { shiftKey: true }), field, true],
+    [
+      'the same held down',
+      'mac',
+      'Shift+Meta+h',
+      cmd('h', 'KeyH', { shiftKey: true, repeat: true }),
+      field,
+      true,
+    ],
+    ['Cmd+P', 'mac', 'Meta+p', cmd('p', 'KeyP'), field, true],
+    ['Ctrl+Shift+H', 'windows', 'Ctrl+Shift+h', ctrlShift('H', 'KeyH'), field, true],
+    ['redo in a field', 'windows', 'Ctrl+Shift+z', ctrlShift('Z', 'KeyZ'), field, false],
+    ['redo elsewhere', 'windows', 'Ctrl+Shift+z', ctrlShift('Z', 'KeyZ'), checkbox, true],
+    [
+      'paste as text in a field',
+      'mac',
+      'Shift+Meta+v',
+      cmd('v', 'KeyV', { shiftKey: true }),
+      field,
+      false,
+    ],
+    [
+      'the caret in a field',
+      'mac',
+      'Shift+Meta+ArrowLeft',
+      cmd('ArrowLeft', 'ArrowLeft', { shiftKey: true }),
+      field,
+      false,
+    ],
+    [
+      'an arrow elsewhere',
+      'mac',
+      'Shift+Meta+ArrowLeft',
+      cmd('ArrowLeft', 'ArrowLeft', { shiftKey: true }),
+      checkbox,
+      true,
+    ],
+    ['Enter', 'windows', 'Ctrl+Shift+Enter', ctrlShift('Enter', 'Enter'), checkbox, false],
+    ['Tab', 'linux', 'Ctrl+Shift+Tab', ctrlShift('Tab', 'Tab'), field, false],
+  ])(
+    'keeps the system from %s on %s, unless the dialog needs it',
+    (_, platform, chord, init, target, isKept) => {
+      const h = harness(new Map<string, ActionId>([[chord, 'toggle-chat']]), platform);
+      h.facts.set(field, { ...INERT_FACTS, tagName: 'input', type: 'text', inForm: true });
+      h.facts.set(checkbox, { ...INERT_FACTS, tagName: 'input', type: 'checkbox' });
+      h.setModal(true);
+      const pressed = h.handle({ ...init, target });
+      expect(pressed.prevented()).toBe(isKept ? 1 : 0);
+      expect(pressed.stopped()).toBe(0);
+      expect(h.runs).toEqual([]);
+    }
+  );
+
+  it('leaves a chord that is bound to nothing alone', () => {
+    const h = harness(MAC_BINDINGS, 'mac');
+    h.setModal(true);
+    expectUntouched(h.handle(cmd('c', 'KeyC')));
   });
 });
 

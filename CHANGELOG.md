@@ -257,6 +257,7 @@ and versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **On macOS, a yagura shortcut pressed while a dialog is open does nothing at all.** `Shift+Cmd+H` no longer hides the app then. A key that edits text still does so in the dialog's fields.
 - **The mark on the Board button and beside the Board's heading says how many plans wait for your review**, or changed since you approved them. It was an empty circle that said so only when hovered. The marks on the Windows, Board and Chat buttons no longer cover the icons.
 - **Chat opens on the room that needs you.** When the Chat button carries its mark, the drawer shows the room with the newest message addressed to you, whichever room you saw last; it used to open on that last room, or on `main`. **Open chat** on a room in the sidebar still opens that room, and a message that arrives while Chat is open does not switch rooms.
 - **A window's name and its close button stay in its header however narrow the window is.** With 21 windows tiled the names disappeared and the close buttons were cut off. A narrow header now drops its parts in a fixed order: the ID, the room, the marks and the reference badge, the status word (its icon stays), then the buttons used less often. What a dropped button did is in the window's menu, in the header and on its sidebar row: **Interrupt**, **Minimize**, **Maximize** or **Restore**, **Open plan in the Board**, and why a status is unknown.

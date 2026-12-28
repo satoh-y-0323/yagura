@@ -57,7 +57,9 @@ While the card for a window that ended is shown, there is no current window: nex
 card's **Go to** button goes, previous goes to the window before the one that ended, and neither
 wraps around.
 
-A shortcut does nothing while a modal dialog is open or while an input method is composing text.
+A shortcut does nothing while a modal dialog is open or while an input method is composing text. While
+a dialog is open your system does nothing with the key either, so that `Shift+Cmd+H` does not hide the
+app on macOS; a key that edits the text of a field in the dialog still does.
 Holding a shortcut down runs it once.
 
 A key you hold down acts only where you pressed it. If focus moves while you hold it, for example
