@@ -478,9 +478,10 @@
   .plan-board__work {
     position: relative;
     display: flex;
-    flex: 1 1 auto;
+    flex: 1 1 0;
     gap: var(--space-3);
-    min-height: 0;
+    /* The name of a column and two tasks; the page scrolls where that has no room. */
+    min-height: 180px;
   }
 
   .plan-board__columns {

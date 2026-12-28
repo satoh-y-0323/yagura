@@ -201,6 +201,8 @@ details. Pressing any other card opens its details: what it starts after, its re
 change that, its role, the files it writes and its instruction. A card under **Next** says **Can't start with its
 profile** when the profile cannot take the task's instruction at launch, and the details say what to do about it. The details are beside the columns, and over them when
 the page is narrow. Each column scrolls by itself; on a narrow page, or beside the details, the columns follow one another.
+However long the names in the heading are, there is room for two tasks: a heading that would take it scrolls, and on a very
+low page the page does.
 
 While a plan waits for your review, a band above the columns says so and has **Approve plan**. Tasks added or changed
 after the approval open without another one (see [above](#confirming-a-plan)).

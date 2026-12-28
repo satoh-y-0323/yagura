@@ -162,67 +162,69 @@
 </script>
 
 <section class="board-page" data-focus-root="board" use:claimEscape={leave} aria-label={nav.board}>
-  <header class="board-page__header">
-    <div class="board-page__titles">
-      <div class="board-page__name">
-        <h1 class="board-page__heading" tabindex="-1" data-focus-heading>
-          {#if title === null}
-            <span class="board-page__untitled">{nav.board}</span>
-          {:else}
-            <button
-              bind:this={titleButton}
-              type="button"
-              class="board-page__title"
-              class:board-page__title--whole={isTitleWhole}
-              data-focus-part="plans"
-              aria-haspopup="menu"
-              aria-expanded={menu?.kind === 'plans'}
-              use:tooltip={{ text: plans.choosePlan, details: [title] }}
-              on:click={() => toggleMenu('plans', titleButton)}
-            >
-              <span class="board-page__title-text">{title}</span>
-              <Icon name="chevron-down" size="sm" />
-            </button>
+  <header class="board-page__header" class:board-page__header--whole={isTitleWhole}>
+    <div class="board-page__about">
+      <div class="board-page__titles">
+        <div class="board-page__name">
+          <h1 class="board-page__heading" tabindex="-1" data-focus-heading>
+            {#if title === null}
+              <span class="board-page__untitled">{nav.board}</span>
+            {:else}
+              <button
+                bind:this={titleButton}
+                type="button"
+                class="board-page__title"
+                class:board-page__title--whole={isTitleWhole}
+                data-focus-part="plans"
+                aria-haspopup="menu"
+                aria-expanded={menu?.kind === 'plans'}
+                use:tooltip={{ text: plans.choosePlan, details: [title] }}
+                on:click={() => toggleMenu('plans', titleButton)}
+              >
+                <span class="board-page__title-text">{title}</span>
+                <Icon name="chevron-down" size="sm" />
+              </button>
+            {/if}
+          </h1>
+          {#if plansAttention !== null}
+            <PlansAttentionMark attention={plansAttention} />
           {/if}
-        </h1>
-        {#if plansAttention !== null}
-          <PlansAttentionMark attention={plansAttention} />
+        </div>
+        {#if progress !== null}
+          <p class="board-page__line">
+            <span>
+              {plans.progress(progress.done, progress.total, progress.underWay, progress.waiting)}
+            </span>
+            {#if review === 'pending'}
+              <span class="board-page__tag board-page__tag--pending">{plans.planPendingTag}</span>
+            {:else if review === 'approved'}
+              <span class="board-page__approved" tabindex="-1" data-focus-part="approve">
+                <Icon name="check" size="sm" />
+                {plans.planApproved}
+              </span>
+            {/if}
+            {#if owner !== null && owner.kind === 'live'}
+              <span>{plans.ownerLine(owner.displayName)}</span>
+            {/if}
+            {#if ticket !== null}
+              <span>{ticket}</span>
+            {/if}
+          </p>
         {/if}
       </div>
+      {#if firstPending !== null}
+        <button
+          type="button"
+          class="board-page__others"
+          data-focus-part="others"
+          on:click={() => onSelectPlan(firstPending.plan_id)}
+          >{plans.otherPending(othersPending.length)}</button
+        >
+      {/if}
       {#if progress !== null}
-        <p class="board-page__line">
-          <span>
-            {plans.progress(progress.done, progress.total, progress.underWay, progress.waiting)}
-          </span>
-          {#if review === 'pending'}
-            <span class="board-page__tag board-page__tag--pending">{plans.planPendingTag}</span>
-          {:else if review === 'approved'}
-            <span class="board-page__approved" tabindex="-1" data-focus-part="approve">
-              <Icon name="check" size="sm" />
-              {plans.planApproved}
-            </span>
-          {/if}
-          {#if owner !== null && owner.kind === 'live'}
-            <span>{plans.ownerLine(owner.displayName)}</span>
-          {/if}
-          {#if ticket !== null}
-            <span>{ticket}</span>
-          {/if}
-        </p>
+        <PlanProgress {progress} />
       {/if}
     </div>
-    {#if firstPending !== null}
-      <button
-        type="button"
-        class="board-page__others"
-        data-focus-part="others"
-        on:click={() => onSelectPlan(firstPending.plan_id)}
-        >{plans.otherPending(othersPending.length)}</button
-      >
-    {/if}
-    {#if progress !== null}
-      <PlanProgress {progress} />
-    {/if}
     <div class="board-page__buttons">
       {#if plan !== null}
         <IconButton
@@ -378,6 +380,8 @@
     flex-direction: column;
     min-width: 0;
     min-height: 0;
+    /* Only when the page is too low for its heading and two tasks. */
+    overflow: hidden auto;
     background-color: var(--bg-canvas);
     container-type: inline-size;
   }
@@ -391,11 +395,43 @@
     border-bottom: var(--line-width) solid var(--line);
   }
 
+  .board-page__about {
+    display: flex;
+    flex: 1 1 0;
+    align-items: center;
+    gap: var(--space-2) var(--space-4);
+    min-width: 0;
+  }
+
+  /* However long the names in it are, there is room for the tasks: the rest of them scrolls, by
+     the keyboard from the plan's name. The padding holds the focus ring, which would be cut off. */
   .board-page__titles {
+    --ring-room: calc(var(--ring-width) + var(--ring-offset));
+
     display: flex;
     flex: 1 1 0;
     flex-direction: column;
+    box-sizing: border-box;
     min-width: 0;
+    max-height: 30vh;
+    margin: calc(-1 * var(--ring-room));
+    padding: var(--ring-room);
+    overflow: hidden auto;
+  }
+
+  .board-page__titles > * {
+    flex: 0 0 auto;
+  }
+
+  /* What the user is asked to approve is named whole. Names too long to stand beside the rest take
+     the whole line, and the rest goes below them. */
+  .board-page__header--whole .board-page__about {
+    flex-wrap: wrap;
+  }
+
+  .board-page__header--whole .board-page__titles {
+    flex-basis: auto;
+    max-width: calc(100% + 2 * var(--ring-room));
   }
 
   .board-page__name {
@@ -446,11 +482,7 @@
     white-space: nowrap;
   }
 
-  /* The user approves it by this name, so all of it is in view; one that would push the tasks and
-     the button that approves them out of view scrolls instead. */
   .board-page__title--whole .board-page__title-text {
-    max-height: 40vh;
-    overflow-y: auto;
     overflow-wrap: anywhere;
     white-space: normal;
   }
@@ -547,17 +579,28 @@
       flex-wrap: wrap;
     }
 
+    .board-page__about {
+      display: contents;
+    }
+
     /* Room that the rest does not take from it. */
     .board-page__titles {
-      min-width: 60%;
+      min-width: calc(60% + 2 * var(--ring-room));
+    }
+
+    /* Beside the two buttons. */
+    .board-page__header--whole .board-page__titles {
+      max-width: calc(
+        100% + 2 * var(--ring-room) - 2 * var(--icon-button-size) - var(--space-1) - var(--space-4)
+      );
     }
 
     .board-page__others,
-    .board-page__header > :global(.plan-progress) {
+    .board-page__about > :global(.plan-progress) {
       order: 1;
     }
 
-    .board-page__header > :global(.plan-progress) {
+    .board-page__about > :global(.plan-progress) {
       flex: 1 1 160px;
     }
   }
@@ -592,9 +635,8 @@
 
   .board-page__panel {
     display: flex;
-    flex: 1 1 auto;
+    flex: 1 0 auto;
     flex-direction: column;
-    min-height: 0;
     padding: var(--space-3) var(--space-4);
     overflow: hidden;
   }

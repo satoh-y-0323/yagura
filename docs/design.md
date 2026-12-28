@@ -137,6 +137,10 @@ the list of the others.
   its place: you would act on that one for the first.
 
 However many tasks there are, the heading and the names of the columns stay in view and each column scrolls by itself.
+However long the names in the heading are, it takes no more than about a third of the height and scrolls beyond that, so
+that there are tasks in view beside the button that approves them. On a page too low for two tasks the page scrolls. While
+a plan waits for your review, names too long to stand beside the button to the other plans and the pieces take the whole
+line, and those go below them.
 Where three columns have no room, they follow one another in one that scrolls. A card slides to its new place when its
 task moves on.
 
