@@ -439,8 +439,9 @@ describe('in Focus', () => {
 });
 
 describe('next and previous window with the Needs you filter on', () => {
-  it('walk the visible rows in the view order, settled and unknown rows included', async () => {
-    // The view order is measured in needs-you-view.test.ts; here the order the filter shows is given as it stands: b (settled), c, a, then the unknown u.
+  it('walk the rows it shows in their order, and wrap around at the ends', async () => {
+    // window-sections.test.ts measures which rows the filter shows and in what order. Here they are
+    // given: b, c and a wait, the longest wait first, and the status of u is unknown.
     const a = win('a', 1, 'room-x');
     const b = win('b', 2, 'room-x');
     const c = win('c', 3, 'room-x');

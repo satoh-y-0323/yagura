@@ -46,7 +46,8 @@ export function roomOfWindow<T extends RoomMember>(
  */
 export function revealWindow<T extends RoomMember>(deps: RevealDeps<T>, entry: T): void {
   deps.showWindows();
-  // A window inside a collapsed room cannot be reached until the room opens.
+  // Hiding a room takes its working and idle windows out of the list. A window that waits or whose
+  // status is unknown is listed either way, and its room is shown all the same.
   const roomId = roomOfWindow(deps.groups(), entry);
   if (roomId !== null) {
     deps.expandRoom(roomId);
