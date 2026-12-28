@@ -1,0 +1,141 @@
+# Design Guide
+
+How yagura looks, and the rules that keep it that way. Read it before you add a color, a size or a
+moving part to the GUI.
+
+yagura is a watchtower: agents work in many windows, and a lamp is lit when one of them needs you.
+The screen is otherwise calm, so that a lit lamp is the first thing you see.
+
+## Where the Values Live
+
+| What | Where |
+| ---- | ----- |
+| The colors of the built-in themes (the 29 keys a theme file has) | `crates/yagura-protocol/built-in-palettes.json` |
+| Every other color, derived from those keys | `gui/src/theme/derive-tokens.ts` |
+| Text sizes, spacing, radii, lines and durations | `gui/src/styles/tokens.css` |
+| Buttons, fields and selects | `gui/src/styles/components.css` |
+| The switch, the menu, the status mark | `SettingsSwitch.svelte`, `PopupMenu.svelte`, `StatusBadge.svelte` in `gui/src/components/` |
+| The icon and the look of each window status | `gui/src/status-presentation.ts` |
+
+A component names a token and never writes a color, a text size, a radius or a duration of its own.
+`npm run lint` refuses one that does.
+
+## Rules
+
+1. **Amber means it is your turn, and nothing else.** A window waits for your permission or your
+   answer, a request waits for your decision, a plan waits for your review. A warning, a failed setting,
+   an unsaved change or a window waiting for another window is not amber: an icon and words say it.
+2. **Red means it cannot be undone.** Closing a window, deleting something. The one exception is the
+   message of a failure and the frame of the field it is about: red text or a red line, never a filled red area.
+3. **Never color alone.** A status always has an icon with its own shape, and a word or a name that a
+   screen reader reads.
+4. **Two strengths of text.** Text is either the ordinary color or the quiet one. There is no third,
+   fainter one.
+5. **Things move only when something changed, and nothing repeats.** No spinning, pulsing or shimmering.
+   With the system's reduced motion setting, everything changes at once without moving.
+6. **Shadows belong to what lies on top**: dialogs, menus and other overlays. A card or a window in the page
+   has none. The only other glow is that of a strongly lit lamp. Backgrounds are never blurred.
+7. **Everything works from the keyboard**, and the focused control has a 3px frame, 2px away from it.
+8. **Only the system's own fonts.** Nothing is bundled or downloaded.
+
+### How Bright the Lamp Is
+
+The longer you are waited for, the brighter the lamp.
+
+| Waiting | The lamp |
+| ------- | -------- |
+| Less than 4 minutes | Outline only |
+| From 4 minutes | Weak lamp |
+| From 10 minutes | Strong lamp, with a glow |
+
+From six waiting windows on, the three that have waited longest are cards and each of the others is one line.
+Only a permission that yagura itself asks for can be answered on a card; what an agent's CLI asks is
+answered in its window.
+
+The screens do not tell these levels apart yet; each one does when its arrangement is rebuilt (see
+[Samples](#samples)).
+
+## Colors
+
+The table gives the colors of the built-in themes. In a custom theme every color comes from that theme's own
+keys, in the same way.
+
+| Role | Token | Dark | Light | From the theme key |
+| ---- | ----- | ---- | ----- | ------------------ |
+| Ground of the app | `--bg-chrome` | `#0e121b` | `#e6eaf0` | `color-background`, and `color-surface` in a light theme |
+| Ground of a terminal, a page, a dialog | `--bg-canvas` | `#121724` | `#f8fafc` | `color-background` |
+| Control | `--bg-control` | `#1c2230` | `#d6dce6` | `color-surface` |
+| Control, pointed at or selected | `--bg-control-strong` | `#283043` | `#c8d0dd` | `color-surface` |
+| Text | `--fg-default` | `#dfe4ee` | `#1a2233` | `color-text-primary` |
+| Quiet text | `--fg-muted` | `#949db0` | `#4d566b` | `color-text-secondary` |
+| Divider | `--line` | `#1f2635` | `#cfd6e1` | `color-border` |
+| Outline of a control | `--line-strong` | `#6a7490` | `#737d92` | `color-text-secondary` |
+| Main button | `--accent` | `#dfe4ee` | `#1a2233` | `color-primary` |
+| Lamp | `--lamp` | `#ffb84d` | `#ffae1a` | `color-warning` |
+| Text on the lamp | `--on-lamp` | `#231500` | `#261700` | `color-warning` |
+| Weak lamp | `--lamp-weak` | `#3b2c17` | `#ffe0a3` | `color-warning`, `color-background` |
+| Text on the weak lamp | `--on-lamp-weak` | `#ffd18a` | `#4d3100` | `color-warning` |
+| Edge of the weak lamp | `--lamp-weak-line` | `#8f6a31` | `#a87613` | `color-warning` |
+| Cannot be undone | `--danger` | `#ff8f86` | `#b3261e` | `color-error` |
+
+Text on the lamp, on the weak lamp, on the main button and on a red button keeps a contrast of at least 4.5:1
+whatever colors a theme sets: when the derived color is too close to what is behind it, it is moved toward black or
+white until it can be read. The outline of a control and the edge of the weak lamp aim at 3:1 in the same way.
+`gui/src/theme/derive-tokens.test.ts` checks this over a grid of colors.
+
+## Sizes
+
+| What | Values |
+| ---- | ------ |
+| Text | 12, 13, 14.5, 17 and 20px. 44px for the one sentence of the first screen |
+| Line height | 1.5, and 1.65 for text that runs on for several lines |
+| Spacing | 4, 8, 12, 16, 24 and 40px |
+| Radius | 6px for a control, 9px for a card, 12px for a window or a dialog |
+| Motion | 0.12s for a change of color, 0.32s for a change of place |
+
+## Controls
+
+- **Buttons** come in four kinds: main, ordinary, plain and red. A view has one main button at most. The main
+  button has the color of the text, not amber.
+- **Fields and selects** share one frame, drawn in the outline color so that it can be seen on every ground.
+- **A switch** shows its state by the side its knob is on as well as by its fill.
+- **A menu** marks the row that is pointed at or has the focus with the same fill as a selected control.
+- **A status mark** has three looks: a lit lamp when it is your turn, ordinary text while the window works, quiet
+  text for the rest.
+
+## Samples
+
+These pictures are the design yagura is moving toward, not screenshots of the app. The colors, sizes and
+controls in them are in place; the arrangement of the screens follows one screen at a time.
+
+One window at work, two waiting:
+
+![A window at work in the dark theme, with two waiting windows as amber cards on the left](images/design/one-window-dark.png)
+
+![The same screen in the light theme](images/design/one-window-light.png)
+
+All windows at a glance:
+
+![Every window as a tile grouped by project; the three waiting ones are lit in three strengths](images/design/map-dark.png)
+
+The board of a plan:
+
+![A plan's tasks in three columns; the task that waits for the user is amber](images/design/board-light.png)
+
+The chat:
+
+![A room open beside a window; the message that asks the user something is on the weak lamp](images/design/chat-dark.png)
+
+Settings:
+
+![The permissions page, a list of switches](images/design/settings-light.png)
+
+A request that can be undone, and one that cannot:
+
+![A dialog that asks whether to send a message, with an ordinary main button](images/design/permission-dark.png)
+
+![A dialog that asks whether to close a window, with a red button](images/design/close-window-light.png)
+
+The first screen:
+
+![The first screen, with one sentence, the CLI and folder to choose, and a lit lamp](images/design/first-screen-dark.png)
