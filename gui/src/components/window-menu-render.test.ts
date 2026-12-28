@@ -78,6 +78,9 @@ function menuProps(props: Record<string, unknown>) {
     onThemeChange: noop,
     onRename: noop,
     offersSizeControls: true,
+    cliName: null,
+    isAllShown: false,
+    onToggleView: noop,
     ...props,
   };
 }
@@ -109,26 +112,31 @@ const FACTS = { room: { roomId: 'r', displayName: sanitizeForDisplay('main') } }
 
 describe('WindowMenu', () => {
   it('has every operation on a window, whatever its header has a button for', () => {
-    const chip = { ticketChip: CHIP, onOpenTicketChip: noop, onToggleView: noop };
+    const chip = { ticketChip: CHIP, onOpenTicketChip: noop };
     expect(operations(chip)).toEqual([
       menus.rename,
       buttons.interrupt,
       buttons.minimize,
       buttons.maximize,
       menus.openPlan,
-      workArea.showOnlyThisWindow,
+      workArea.seeAllWindows,
       menus.closeWindow,
     ]);
   });
 
   it('offers no size change in Focus, and Restore for a maximized window', () => {
-    expect(operations({ offersSizeControls: false, onToggleView: noop })).toEqual([
+    expect(operations({ offersSizeControls: false })).toEqual([
       menus.rename,
       buttons.interrupt,
       workArea.seeAllWindows,
       menus.closeWindow,
     ]);
     expect(operations({ entry: entryWith({}, true) })).toContain(buttons.restore);
+  });
+
+  it('offers one window alone only while every window is shown', () => {
+    expect(operations({ isAllShown: true })).toContain(workArea.showOnlyThisWindow);
+    expect(operations({ isAllShown: true })).not.toContain(workArea.seeAllWindows);
   });
 
   it('says why the size cannot change now', () => {
@@ -156,12 +164,11 @@ describe('WindowMenu', () => {
   it('tells what the header leaves out: the ID, the whole folder, the room and the marks', () => {
     const entry = entryWith({
       ...FACTS,
-      displayVendor: sanitizeForDisplay('some-cli'),
       queuedCount: 2,
       mcpConnected: true,
       statusReportsMissing: true,
     });
-    const told = itemsOf({ entry }).slice(-7);
+    const told = itemsOf({ entry, cliName: sanitizeForDisplay('Some CLI') }).slice(-7);
 
     expect(told.map(({ label }) => label)).toEqual([
       menus.windowId,
@@ -172,7 +179,7 @@ describe('WindowMenu', () => {
       hints.mcpConnected,
       hints.statusReportsMissing,
     ]);
-    expect(told.slice(1, 4).map(({ reason }) => reason)).toEqual(['some-cli', '/work', 'main']);
+    expect(told.slice(1, 4).map(({ reason }) => reason)).toEqual(['Some CLI', '/work', 'main']);
     expect(render(WindowMenu, { props: menuProps({ entry }) }).body).toContain('>w-a<');
   });
 });

@@ -1089,6 +1089,7 @@ test("with many windows side by side every header keeps its name and its menu", 
     // The menu of its row in the list has them too.
     await page.run("arguments[0].focus()", await page.find(row("Worker 3")));
     await page.chord([KEYS.shift], KEYS.f10);
+    await page.find(part("menuitem", "Show only this window"));
     await page.click(part("menuitem", "Minimize"));
     await page.waitGone(frame("Worker 3"));
 
@@ -2127,6 +2128,11 @@ test("everything in the header of a window can be done with the keyboard alone, 
       await choose(/^Maximize$/);
       await page.waitGone(frame("helper"));
       await choose(/^Restore$/);
+      await page.find(frame("helper"));
+      // A maximized window hides the others as Focus does, so what shows them all ends it.
+      await choose(/^Maximize$/);
+      await page.waitGone(frame("helper"));
+      await choose(/^See all windows$/);
       await page.find(frame("helper"));
       await choose(/^Close…$/);
       const close = part("dialog", "Close “asker”?");

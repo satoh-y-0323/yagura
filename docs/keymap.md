@@ -35,12 +35,12 @@ and Linux share a table; macOS has its own. On macOS `Cmd` is the `Meta` modifie
 
 yagura has two work views. In **Focus** (the default) the current window fills the work area and
 the other windows keep running out of sight. In **Canvas** windows float and can be dragged,
-resized, minimized and maximized. **See all** in a window's header goes from Focus to Canvas, and from
-Canvas back to that window alone; the view menu in the sidebar header switches too. yagura
-remembers your choice. "The current window" is the window on screen in Focus and the front window
-in Canvas. A window's menu, under `⋯` in its header and on its row in the sidebar, has every operation
-on the window, and says its ID, CLI, folder and room. A header too narrow for **See all** drops it, and
-never the `⋯`. The row of an idle
+resized, minimized and maximized. **See all** in a window's header goes from Focus to Canvas, where it
+also gives a maximized window its size back, and from Canvas back to that window alone; the view menu
+in the sidebar header switches too. yagura remembers your choice. "The current window" is the window on
+screen in Focus and the front window in Canvas. A window's menu, under `⋯` in its header and on its
+row in the sidebar, has every operation on the window, and says its ID, CLI, folder and room. A header
+too narrow for **See all** drops it, and never the `⋯`. The row of an idle
 window has no `⋯`: a right click opens the menu there, as on every row. `minimize-window` and
 `toggle-maximize-window` work only in Canvas, and do nothing in Focus. With no window on screen, the
 operations on the current window do nothing.

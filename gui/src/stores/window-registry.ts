@@ -612,6 +612,14 @@ export function waitBeganAtMs(
   return entry.statusDetail?.at_ms ?? entry.statusAtMs ?? null;
 }
 
+/** What the CLI of a window is called: by the profile it was opened from, else by its vendor. */
+export function cliNameOf(
+  { vendor, displayVendor }: Pick<WindowEntry, 'vendor' | 'displayVendor'>,
+  cliNames: ReadonlyMap<string, DisplayLine>
+): DisplayLine | null {
+  return vendor === null ? null : (cliNames.get(vendor) ?? displayVendor);
+}
+
 /**
  * Since when `entry`'s window is as its header says, in milliseconds since the
  * Unix epoch: the beginning of its wait, else of its status; `null` when the

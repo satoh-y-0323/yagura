@@ -45,6 +45,8 @@
   export let cliName: DisplayLine | null;
   /** How long the status has lasted, and how bright its lamp is if it needs the user. */
   export let elapsed: Wait;
+  /** Whether every window is on screen, rather than this one alone. */
+  export let isAllShown: boolean;
   /** Shows every window, or this one alone while every window is shown. */
   export let onToggleView: () => void;
   /** Callback to open the rename dialog for this window. */
@@ -99,7 +101,8 @@
         {onRename}
         {ticketChip}
         {onOpenTicketChip}
-        isAllShown={variant === 'canvas'}
+        {isAllShown}
+        offersSizeControls={variant === 'canvas'}
       />
     </span>
     <span id={descriptionId} hidden

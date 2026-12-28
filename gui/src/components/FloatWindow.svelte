@@ -67,6 +67,8 @@
   export let cliName: DisplayLine | null;
   /** How long the window's status has lasted. */
   export let elapsed: Wait;
+  /** Whether every window is on screen, rather than this one alone. */
+  export let isAllShown: boolean;
   /** Shows every window, or this one alone while every window is shown. */
   export let onToggleView: () => void;
   /** Callback to open the rename dialog for this window. */
@@ -223,6 +225,7 @@
         {themeStore}
         {cliName}
         {elapsed}
+        {isAllShown}
         {onToggleView}
         {onRename}
         {ticketChip}

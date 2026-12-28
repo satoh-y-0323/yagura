@@ -361,7 +361,12 @@
   import { pairPanes, type Pane } from '../session/pane-plan';
   import { openFolderCards } from '../session/open-folders';
   import { createAttentionNavigation } from '../session/attention-navigation';
-  import { currentWindowFor, type Page, type WorkMode } from '../session/current-window';
+  import {
+    currentWindowFor,
+    isEveryWindowShown,
+    type Page,
+    type WorkMode,
+  } from '../session/current-window';
   import {
     diffAppearedWindows,
     diffGoneWindows,
@@ -1013,6 +1018,27 @@
     if (shown !== null) {
       focusTerminalOf(shown.windowId);
     }
+  }
+
+  /**
+   * **See all**: shows every window, or `entry` alone while every window is shown. Focus and a
+   * maximized window both hide the others, so both end.
+   */
+  function toggleAllShown(entry: WindowEntry): void {
+    const wasAllShown = isEveryWindowShown(workViewOf(get(shell)), get(registry).windows);
+    isListOpen = false;
+    showWindows();
+    actions.goTo(entry);
+    if (wasAllShown) {
+      chooseWorkMode('focus');
+      return;
+    }
+    for (const { windowId, display } of get(registry).windows) {
+      if (display.isMaximized) {
+        registry.setWindowMaximized(windowId, false);
+      }
+    }
+    chooseWorkMode('canvas');
   }
 
   function isFocusMode(): boolean {
@@ -4882,6 +4908,9 @@
       onCloseList={(reason: 'escape' | 'away') => void closeSidebarList(reason)}
       {roomActions}
       windowActions={actions}
+      {cliNames}
+      isAllShown={isEveryWindowShown(workView, $registry.windows)}
+      onToggleView={toggleAllShown}
       ticketChips={windowTicketChips}
       onOpenTicketChip={openPlanFromBadge}
       {themeStore}
@@ -4980,10 +5009,7 @@
             trackArea={trackFloatArea}
             {cliNames}
             {nowMs}
-            onToggleView={(entry: WindowEntry) => {
-              actions.goTo(entry);
-              chooseWorkMode(isFocusMode() ? 'canvas' : 'focus');
-            }}
+            onToggleView={toggleAllShown}
             band={bandRequest === null || bandWindowId === null
               ? null
               : {

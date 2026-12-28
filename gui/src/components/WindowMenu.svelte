@@ -48,10 +48,12 @@
   export let themeOptions: readonly ThemeOption[];
   export let onThemeChange: (event: Event & { currentTarget: HTMLSelectElement }) => void;
   export let onRename: (() => void) | undefined;
-  /** What the window's CLI is called; left out, its vendor names it. */
-  export let cliName: DisplayLine | null = null;
-  /** Shows every window, or this one alone on the Canvas; offered only when set. */
-  export let onToggleView: (() => void) | undefined = undefined;
+  /** What the window's CLI is called, `null` when it has none. */
+  export let cliName: DisplayLine | null;
+  /** Whether every window is on screen, rather than one alone. */
+  export let isAllShown: boolean;
+  /** Shows every window, or this one alone while every window is shown. */
+  export let onToggleView: () => void;
   /** Whether minimize and maximize are offered; Focus has no window size to change. */
   export let offersSizeControls: boolean;
   /** Why minimize and maximize cannot act now, `null` while they can. */
@@ -85,12 +87,11 @@
     value: UiText | DisplayLine | null;
   }
 
-  $: cli = cliName ?? entry.displayVendor;
   $: mcpMark = mcpMarkOf(entry.mcpConnected);
   $: reportMark = statusReportMarkOf(entry.statusReportsMissing);
   let facts: readonly Fact[];
   $: facts = [
-    ...(cli === null ? [] : [{ key: 'cli', icon: null, label: menus.cli, value: cli }]),
+    ...(cliName === null ? [] : [{ key: 'cli', icon: null, label: menus.cli, value: cliName }]),
     { key: 'folder', icon: 'folder' as const, label: menus.folder, value: entry.displayCwd },
     ...(entry.room === null
       ? []
@@ -264,13 +265,11 @@
       >
     </button>
   {/if}
-  {#if onToggleView !== undefined}
-    <button type="button" class="popup-menu__item" role="menuitem" on:click={onToggleView}>
-      <span class="popup-menu__label"
-        >{offersSizeControls ? workArea.showOnlyThisWindow : workArea.seeAllWindows}</span
-      >
-    </button>
-  {/if}
+  <button type="button" class="popup-menu__item" role="menuitem" on:click={onToggleView}>
+    <span class="popup-menu__label"
+      >{isAllShown ? workArea.showOnlyThisWindow : workArea.seeAllWindows}</span
+    >
+  </button>
   <button
     type="button"
     class="popup-menu__item"

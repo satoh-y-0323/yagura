@@ -21,6 +21,7 @@
   // The small-size glyph the .ico also uses at 16-32px; the master icon blurs at this size.
   import appMark from '../../src-tauri/icons/icon-small.svg';
   import type { UiText } from '../display/ui-text';
+  import type { DisplayLine } from '../display/untrusted-text';
   import type { ActionVerdict } from '../keymap/action-availability';
   import { ariaKeyShortcutsOf, chordText, isImeKey } from '../keymap/key-chord';
   import type { KeyboardPlatform } from '../keymap/keyboard-platform';
@@ -48,7 +49,7 @@
     type WindowSections,
   } from '../sidebar/window-sections';
   import { shownSidebarWidth, SIDEBAR_STRIP_WIDTH } from '../layout/sidebar-width';
-  import { waitBeganAtMs, type WindowEntry } from '../stores/window-registry';
+  import { cliNameOf, waitBeganAtMs, type WindowEntry } from '../stores/window-registry';
   import type { ThemeStore } from '../theme/theme-store';
   import { windowThemeOptions } from '../theme/window-theme-options';
   import {
@@ -95,6 +96,12 @@
   export let roomActions: RoomActions;
   /** The operations of the row menu. */
   export let windowActions: WindowActions;
+  /** What the CLI of each vendor is called, by vendor. */
+  export let cliNames: ReadonlyMap<string, DisplayLine>;
+  /** Whether every window is on screen, rather than one alone or none. */
+  export let isAllShown: boolean;
+  /** Shows every window, or the one it is called for alone while every window is shown. */
+  export let onToggleView: (entry: WindowEntry) => void;
   /** The reference badge of each owner window, by window id; the row menu opens its plan. */
   export let ticketChips: ReadonlyMap<string, WindowTicketChip>;
   export let onOpenTicketChip: (chip: WindowTicketChip) => void;
@@ -895,6 +902,9 @@
     themeValue={menuThemeValue}
     themeOptions={menuThemeOptions}
     onThemeChange={handleThemeChange}
+    cliName={cliNameOf(menuEntry, cliNames)}
+    {isAllShown}
+    onToggleView={() => chooseFromRowMenu(onToggleView)}
     onRename={() => chooseFromRowMenu(onRenameWindow)}
     onMove={menuMoves === null ? undefined : moveFromRowMenu}
     canMoveUp={menuMoves?.up ?? false}

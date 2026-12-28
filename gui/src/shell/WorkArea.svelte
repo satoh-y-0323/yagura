@@ -16,7 +16,7 @@
   import type { Keys } from '../keymap/keymap-model';
   import type { Size } from '../layout/float-layout';
   import type { ReopenOffer } from '../notices/notice-model';
-  import { isWindowVisibleFor, type WorkView } from '../session/current-window';
+  import { isEveryWindowShown, isWindowVisibleFor, type WorkView } from '../session/current-window';
   import type { FirstWindowListState as FirstWindowList } from '../session/first-window-list';
   import type { Pane } from '../session/pane-plan';
   import type { StartupEnvFailure } from '../session/recovery-types';
@@ -24,6 +24,7 @@
   import type { WindowActions } from '../session/window-actions';
   import { waitAt } from '../sidebar/lamp';
   import {
+    cliNameOf,
     statusBeganAtMs,
     type WindowEntry,
     type WindowRegistry,
@@ -91,6 +92,7 @@
   export let onExitedCardGoTo: () => void;
 
   $: fillsArea = workView.mode === 'focus';
+  $: isAllShown = isEveryWindowShown(workView, windows);
 </script>
 
 <section class="main-content" bind:this={element}>
@@ -132,9 +134,8 @@
         sessionStore={item.pane.sessionStore}
         isVisible={isWindowVisibleFor(workView, item.entry, windows)}
         isCurrent={item.entry.windowId === currentWindowId}
-        cliName={item.entry.vendor === null
-          ? null
-          : (cliNames.get(item.entry.vendor) ?? item.entry.displayVendor)}
+        cliName={cliNameOf(item.entry, cliNames)}
+        {isAllShown}
         elapsed={waitAt(statusBeganAtMs(item.entry), nowMs)}
         onToggleView={() => onToggleView(item.entry)}
         onRename={() => onRename(item.entry)}

@@ -33,8 +33,10 @@
   export let actions: WindowActions;
   /** The application theme store; the menu reads and overrides it. */
   export let themeStore: ThemeStore;
-  /** Whether every window is shown now (Canvas) rather than this one alone (Focus). */
+  /** Whether every window is on screen, rather than this one alone. */
   export let isAllShown: boolean;
+  /** Whether the menu offers minimize and maximize. */
+  export let offersSizeControls: boolean;
   /** Shows every window, or this one alone while every window is shown. */
   export let onToggleView: () => void;
   /** What the menu calls the window's CLI, `null` when it has none. */
@@ -88,7 +90,8 @@
     {entry}
     {actions}
     {cliName}
-    offersSizeControls={isAllShown}
+    {offersSizeControls}
+    {isAllShown}
     {onToggleView}
     {ticketChip}
     {onOpenTicketChip}

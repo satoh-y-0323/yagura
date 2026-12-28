@@ -86,6 +86,9 @@ and the CLI under it, the status with how long it has lasted, **See all**, and `
 window's row in the list. Everything else there is to know or to do about the window is in the `⋯` menu,
 the same in Focus, on the Canvas and on the window's row; do not add a mark or a button to the header.
 
+**See all** shows the windows together on the Canvas. A maximized window gets its size back, as it hides the
+others; a minimized one stays out of sight.
+
 In a narrow window the header drops things in this order: the word on **See all**, the folder and the CLI, the
 time, the word of the status, and **See all** itself. The name, the icon of the status and `⋯` always stay.
 
