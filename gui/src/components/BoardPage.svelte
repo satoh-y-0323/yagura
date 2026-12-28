@@ -407,6 +407,8 @@
      the keyboard from the plan's name. The padding holds the focus ring, which would be cut off. */
   .board-page__titles {
     --ring-room: calc(var(--ring-width) + var(--ring-offset));
+    /* The button of the name begins this much before the words below it. */
+    --start-room: calc(var(--ring-room) + var(--space-1));
 
     display: flex;
     flex: 1 1 0;
@@ -415,7 +417,9 @@
     min-width: 0;
     max-height: 30vh;
     margin: calc(-1 * var(--ring-room));
+    margin-left: calc(-1 * var(--start-room));
     padding: var(--ring-room);
+    padding-left: var(--start-room);
     overflow: hidden auto;
   }
 
@@ -431,7 +435,7 @@
 
   .board-page__header--whole .board-page__titles {
     flex-basis: auto;
-    max-width: calc(100% + 2 * var(--ring-room));
+    max-width: calc(100% + var(--start-room) + var(--ring-room));
   }
 
   .board-page__name {
