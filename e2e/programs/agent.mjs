@@ -1,13 +1,12 @@
-// agent.mjs <bridge> <plan> <window> <vendor> [<plans>]: does through the MCP bridge <bridge> what an
-// agent does: makes a plan called <plan> and opens a window called <window> of the vendor <vendor>.
-// Then it stays: a plan whose window is gone has no owner. With <plans> it asks for the user in every
-// way: it makes that many plans, its window shows a question as the vendor's CLI does, and it calls
-// the user in the chat.
+// agent.mjs <bridge> <plan> <window> <vendor> [<question> [<plans>]]: does through the MCP bridge
+// <bridge> what an agent does: makes a plan called <plan> and opens a window called <window> of the
+// vendor <vendor>. With a <question>, that window shows it, and its state is told as that vendor's
+// CLI's is. With <plans> it makes that many plans, and calls the user in the chat. Then it stays: a
+// plan whose window is gone has no owner.
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 
-const [bridge, plan, window, vendor, plans] = process.argv.slice(2);
-const asks = plans !== undefined;
+const [bridge, plan, window, vendor, question, plans] = process.argv.slice(2);
 const { stdin, stdout } = spawn(bridge, { stdio: ["pipe", "pipe", "inherit"] });
 const replies = createInterface({ input: stdout })[Symbol.asyncIterator]();
 const send = (message) =>
@@ -34,22 +33,22 @@ for (let made = 0; made < Number(plans ?? 1); made += 1) {
     },
   });
 }
-const question = asks ? 'console.log("Do you want to go on?");' : "";
 await request(3, "tools/call", {
   name: "open_window",
   arguments: {
     command: [
       process.execPath,
       "-e",
-      `${question}setInterval(() => {}, 100_000)`,
+      "console.log(process.argv[1] ?? ''); setInterval(() => {}, 100_000)",
+      ...(question === undefined ? [] : [question]),
     ],
     cwd: process.cwd(),
     name: window,
     vendor,
-    ...(asks && { detection: vendor }),
+    ...(question === undefined ? {} : { detection: vendor }),
   },
 });
-if (asks) {
+if (plans !== undefined) {
   await request(4, "tools/call", {
     name: "send_chat",
     arguments: { room_id: "main", body: "@user Which one first?" },

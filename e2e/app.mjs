@@ -76,12 +76,13 @@ export class App {
 
   /**
    * The command that makes the plan `plan` and opens the window `window` of `vendor`, as an agent does.
-   * With `plans` it makes that many, and the window and the chat ask for the user too.
+   * That window asks `question`, if there is one, as the vendor's CLI would. With `plans` the agent makes
+   * that many, and calls the user in the chat.
    */
-  agent({ plan, window, vendor, plans }) {
+  agent({ plan, window, vendor, question, plans }) {
     const bridge = join(E2E_BIN_DIR, "yagura-mcp");
-    const asking = plans === undefined ? [] : [String(plans)];
-    return this.program("agent.mjs", bridge, plan, window, vendor, ...asking);
+    const asked = [question, plans].filter((asks) => asks !== undefined);
+    return this.program("agent.mjs", bridge, plan, window, vendor, ...asked);
   }
 
   /** Chooses the app theme `theme`, "Light" or "Dark", in Settings, and leaves Settings open. */

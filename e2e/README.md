@@ -70,6 +70,8 @@ window's program prints comes later, so wait for its bar with `painted` first.
   screenshot shows behind it. It names no colour, so a new palette that can be read fails no test.
 - **Check that a mark leaves its icon in view** with `marks`, which answers for each mark on a button what
   it says, whether it hides a piece of the icon and whether all of it fits.
+- **Check a small screen** with `layOut`, which gives the page that size; `drawn` answers which words and
+  icons are left of a part and where, and `sticksOut` how far the page reaches past its edge.
 
 ## Adding an operating system
 

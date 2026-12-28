@@ -40,6 +40,7 @@ export class DevTools extends RemotePage {
   #last = 0;
   #waiting = new Map();
   #modifiers = 0;
+  #isPressed = false;
 
   constructor(socket) {
     super();
@@ -139,10 +140,12 @@ export class DevTools extends RemotePage {
   }
 
   async point(type, spot, clicks) {
+    if (type !== "move") this.#isPressed = type === "down";
     await this.call("Input.dispatchMouseEvent", {
       type: MOUSE[type],
       ...spot,
-      button: type === "move" ? "none" : "left",
+      button: type === "move" && !this.#isPressed ? "none" : "left",
+      buttons: this.#isPressed ? 1 : 0,
       clickCount: clicks,
       modifiers: this.#modifiers,
     });
