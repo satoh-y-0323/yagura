@@ -1,7 +1,7 @@
 // Drives the built yagura through its screen. Each test has an application and data of its own.
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
@@ -486,4 +486,123 @@ test("only a request that ends a window's program has an Allow button that warns
         await page.find(row("helper"));
       }
     }
+  }));
+
+test("Chat opens on the room that needs the user, and stays on a room while it is open", () =>
+  withApp("chat-room", async (app) => {
+    const { page } = app;
+    await app.connected();
+    const rail = part("navigation", "");
+    const chat = part("complementary", "Chat");
+    const settings = part("region", "Settings");
+    const input = (room) => part("textbox", `Message to ${room}`, chat);
+    const toggleChat = () => page.click(button("Chat", rail));
+    const closeChat = async () => {
+      await toggleChat();
+      await page.waitGone(chat);
+    };
+    const shows = (text) =>
+      waitFor(`“${text}” in Chat`, async () =>
+        (await page.contrasts(chat)).some((word) => word.text.includes(text)),
+      );
+    const answer = async (room) => {
+      await page.fill(input(room), "Answered");
+      await page.click(button("Send", chat));
+      await shows("Answered");
+    };
+    // The mark on the Chat button is the only sign of a post while Chat is closed.
+    const isMarked = (marked) =>
+      waitFor(
+        `the Chat button ${marked ? "with" : "without"} its mark`,
+        async () =>
+          (await page.run(
+            `return arguments[0].querySelector("[aria-label]") !== null`,
+            await page.find(button("Chat", rail)),
+          )) === marked,
+      );
+
+    const rooms = {};
+    for (const name of ["alpha", "beta"]) {
+      const folder = join(app.home, name);
+      const posts = join(app.home, `${name}-posts`);
+      mkdirSync(folder);
+      await app.openWindow({ command: app.poster(posts), folder, name });
+      rooms[name] = (text) => appendFileSync(posts, `${text}\n`);
+    }
+
+    // Nothing is addressed to the user: the first room.
+    await toggleChat();
+    await page.find(input("main"));
+    await closeChat();
+
+    // One room, while another was seen last.
+    rooms.beta("@user first question");
+    await isMarked(true);
+    await toggleChat();
+    await page.find(input("beta"));
+    await shows("first question");
+    for (const theme of ["Light", "Dark"]) {
+      await page.click(button("Settings", rail));
+      await page.click(button("Appearance", settings));
+      await page.click(
+        part("radio", theme, part("radiogroup", "App theme", settings)),
+      );
+      await waitFor(
+        `a screen in the ${theme} theme`,
+        async () =>
+          (await page.look()).brightness > 0.5 === (theme === "Light"),
+      );
+      await page.click(button("Close", settings));
+      await page.waitGone(settings);
+      await shows("first question");
+      await app.capture(`needing-${theme.toLowerCase()}`);
+    }
+
+    // Posts that arrive while Chat is open move neither the room nor the draft.
+    await page.fill(input("beta"), "half a thought");
+    rooms.alpha("@user second question");
+    await page.click(button(/^beta/, chat));
+    await page.find(part("menuitemradio", /^alpha[^]*needs you/));
+    await app.capture("arrived");
+    await page.click(button(/^beta/, chat));
+    await page.waitGone(part("menuitemradio", /^alpha/));
+    rooms.beta("a remark to nobody");
+    await shows("a remark to nobody");
+    assert.equal(
+      await page.run(
+        "return arguments[0].value",
+        await page.find(input("beta")),
+      ),
+      "half a thought",
+    );
+    await closeChat();
+
+    // Several rooms: the newest message to the user counts, not the newest post.
+    await toggleChat();
+    await page.find(input("alpha"));
+    await shows("second question");
+    await app.capture("newest");
+    await answer("alpha");
+    await closeChat();
+
+    // A room asked for by name is the one shown.
+    // Its menu button shows while the pointer is on its heading.
+    await page.click(button("alpha (1)", part("complementary", "")));
+    await page.click(button("Room actions", part("complementary", "")));
+    await page.click(part("menuitem", "Open chat"));
+    await page.find(input("alpha"));
+    await shows("Answered");
+    await closeChat();
+
+    // Only the first room still waits; once it is answered, the room seen last comes back.
+    await toggleChat();
+    await answer("beta");
+    await isMarked(false);
+    await page.click(button(/^beta/, chat));
+    await page.click(part("menuitemradio", /^alpha/));
+    await page.find(input("alpha"));
+    await closeChat();
+    await toggleChat();
+    await page.find(input("alpha"));
+    await shows("second question");
   }));
