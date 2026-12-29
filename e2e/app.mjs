@@ -9,6 +9,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  rmSync,
   writeFileSync,
 } from "node:fs";
 import { extname, join } from "node:path";
@@ -127,30 +128,38 @@ export class App {
    * `worker.mjs` says. For `beforeStart`: the daemon looks for its profiles as it starts.
    */
   offerWorker() {
-    const profiles = join(this.home, "profiles");
     const orders = join(this.home, "work");
-    for (const directory of [profiles, orders]) mkdirSync(directory);
+    mkdirSync(orders);
     const command = this.program(
       "worker.mjs",
       join(E2E_BIN_DIR, "yagura-mcp"),
       orders,
     );
-    const profile = (...lines) => `${["schema = 1", ...lines].join("\n")}\n`;
-    writeFileSync(
-      join(profiles, "shell.toml"),
-      profile('display_name = "Shell"'),
-    );
-    writeFileSync(
-      join(profiles, "worker.toml"),
-      profile(
+    this.offer({
+      worker: [
         'display_name = "Worker"',
         'detection = "claude-code"',
         "[command]",
         `default = ${JSON.stringify(command)}`,
-      ),
-    );
-    this.isolated.env.YAGURA_PROFILES_DIR = profiles;
+      ],
+    });
     return orders;
+  }
+
+  /**
+   * Has the application offer only the profile `Shell` and `others`, the lines of each profile's file
+   * by its id. For `beforeStart`: the daemon looks for its profiles as it starts.
+   */
+  offer(others) {
+    const profiles = join(this.home, "profiles");
+    mkdirSync(profiles);
+    const all = { shell: ['display_name = "Shell"'], ...others };
+    for (const [id, lines] of Object.entries(all))
+      writeFileSync(
+        join(profiles, `${id}.toml`),
+        `${["schema = 1", ...lines].join("\n")}\n`,
+      );
+    this.isolated.env.YAGURA_PROFILES_DIR = profiles;
   }
 
   /** Chooses the application's theme in Settings and goes back to the windows. */
@@ -185,11 +194,29 @@ export class App {
       command.join(KEYS.enter),
     );
     await page.fill(part("textbox", "Folder", DIALOG), folder);
+    await this.unfoldOptions();
     await page.fill(part("textbox", /^Name/, DIALOG), name);
     if (detection !== undefined) await this.chooseDetection(detection);
     await page.click(button("Open", DIALOG));
     await page.waitGone(DIALOG);
     await page.find(row(name));
+  }
+
+  /** Clicks More options in the New window form unless it is open: no driver gives it a role alike. */
+  async unfoldOptions() {
+    const { page } = this;
+    const heading = await page.run(
+      `const details = arguments[0].querySelector("details");
+       if (details.open) return null;
+       const heading = details.querySelector("summary");
+       heading.scrollIntoView({ block: "nearest" });
+       return heading;`,
+      await page.find(DIALOG),
+    );
+    if (heading === null) return;
+    const { left, top, right, bottom } = await page.boxOf(heading);
+    await page.clickAt((left + right) / 2, (top + bottom) / 2);
+    await page.find(part("textbox", /^Name/, DIALOG));
   }
 
   /** Chooses the detection definition in the New window form, whose list no driver opens alike. */
@@ -279,6 +306,13 @@ export class App {
       }
     } finally {
       await endAtHome(this.home);
+      // Kept until the last test, the homes of all of them could fill a small temporary directory.
+      // What the system still holds on to goes with the directory of the run.
+      try {
+        rmSync(this.home, { recursive: true, force: true, maxRetries: 5 });
+      } catch (error) {
+        console.error(`e2e: ${this.home} stays until the end: ${error}`);
+      }
     }
   }
 }
