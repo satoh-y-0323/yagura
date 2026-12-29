@@ -247,9 +247,18 @@ export async function invokeSendWindowInput(
  * that holds one, which would lose the other inputs with it.
  */
 function wellFormed(input: WindowInput): WindowInput {
-  return input.type === 'text' || input.type === 'paste'
-    ? { ...input, text: input.text.replace(/\p{Surrogate}/gu, '\uFFFD') }
-    : input;
+  if (input.type === 'text' || input.type === 'paste') {
+    return { ...input, text: wellFormedText(input.text) };
+  }
+  if (input.type === 'key') {
+    const { char }: { named?: string; char?: string } = input.key;
+    return char !== undefined ? { ...input, key: { char: wellFormedText(char) } } : input;
+  }
+  return input;
+}
+
+function wellFormedText(text: string): string {
+  return text.replace(/\p{Surrogate}/gu, '\uFFFD');
 }
 
 /**

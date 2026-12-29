@@ -75,6 +75,8 @@ interface WrapperCase {
   expectedReturn: unknown;
 }
 
+const NO_MODS = { shift: false, alt: false, ctrl: false };
+
 const WRAPPER_CASES: WrapperCase[] = [
   {
     label: 'invokeAttachWindow',
@@ -92,6 +94,8 @@ const WRAPPER_CASES: WrapperCase[] = [
         { type: 'text', text: 'ls 😀' },
         // Half of a pair, which the core could not read.
         { type: 'paste', text: 'a\ud83d' },
+        { type: 'key', key: { char: '\ude00' }, mods: NO_MODS },
+        { type: 'key', key: { named: 'enter' }, mods: NO_MODS },
         { type: 'focus', focused: false },
       ]),
     expectedCommand: 'send_window_input',
@@ -100,6 +104,8 @@ const WRAPPER_CASES: WrapperCase[] = [
       inputs: [
         { type: 'text', text: 'ls 😀' },
         { type: 'paste', text: 'a\ufffd' },
+        { type: 'key', key: { char: '\ufffd' }, mods: NO_MODS },
+        { type: 'key', key: { named: 'enter' }, mods: NO_MODS },
         { type: 'focus', focused: false },
       ],
     },
