@@ -79,6 +79,22 @@ async function chooseInMenu(page, name, item) {
   await page.click(part("menuitem", item));
 }
 
+/**
+ * Shows the window called `name` by its row in the list. The row moves when the state of a window
+ * changes, and a click can miss it then, so it is clicked until the list has it as the current one.
+ */
+async function showWindow(page, name) {
+  await waitFor(`the window ${name} to be the current one`, async () => {
+    await page.click(row(name));
+    const said = await page.run(
+      "return arguments[0].ariaCurrent",
+      await page.find(row(name)),
+    );
+    return said === "true";
+  });
+  await page.find(frame(name));
+}
+
 /** Has the windows float side by side, where the user moves them. */
 async function arrangeFreely(page) {
   await page.click(button("View: Focus", SIDEBAR));
@@ -939,7 +955,7 @@ test("choosing a window in the list shows it, and typing goes to it alone", () =
       [first, second],
       [second, first],
     ]) {
-      await page.click(row(chosen.name));
+      await showWindow(page, chosen.name);
 
       await page.waitGone(frame(other.name));
       await isShown(chosen);
@@ -1928,7 +1944,7 @@ test("only a request that ends a window's program has an Allow button that warns
       name: "asker",
     });
     await page.find(row("helper"));
-    await page.click(row("asker"));
+    await showWindow(page, "asker");
 
     const settings = part("region", "Settings");
     /** The fill of `wanted` once it has faded from the one it had for the last question. */
@@ -1959,7 +1975,7 @@ test("only a request that ends a window's program has an Allow button that warns
       // While the window that asks is shown, it asks in place.
       await page.find(part("region", headline, frame("asker")));
       assert.deepEqual(await page.shown(part("dialog")), []);
-      await page.click(row("helper"));
+      await showWindow(page, "helper");
       await page.waitGone(part("region", headline, frame("asker")));
       const card = part("region", headline);
       await page.find(card);
@@ -1977,8 +1993,7 @@ test("only a request that ends a window's program has an Allow button that warns
       await page.click(button(decision, card));
       await page.waitGone(card);
       await waitFor("the answer", () => lines(answers).length > answered);
-      await page.click(row("asker"));
-      await page.find(frame("asker"));
+      await showWindow(page, "asker");
       return lines(answers).at(-1);
     };
 
@@ -2066,7 +2081,7 @@ test("only a request that ends a window's program has an Allow button that warns
     // A plan nobody has to review has no review to tell.
     assert.equal(await reviewOf("Plan without review"), undefined);
     const answered = lines(answers).length;
-    await page.click(row("asker"));
+    await showWindow(page, "asker");
     await app.clickTerminal("asker");
     await page.type(`broadcast_chat${KEYS.enter}`);
     await waitFor("the post", () => lines(answers).length > answered);
@@ -3278,8 +3293,7 @@ async function openAsker(app, name = "asker", helper = "helper") {
     name,
   });
   await app.page.find(row(helper));
-  await app.page.click(row(name));
-  await app.page.find(frame(name));
+  await showWindow(app.page, name);
   /** Waits for the answer after the first `count` and returns it. */
   return async (count) => {
     await waitFor("the answer", () => lines(answers).length > count);
@@ -3410,14 +3424,14 @@ test("what yagura asks for the window in view is allowed or denied in a band ove
         holdsFocus(page, place),
       );
     };
-    await page.click(row("helper"));
+    await showWindow(page, "helper");
     await isAnsweredAt(frame("helper"), "another-window");
-    await page.click(row("asker"));
+    await showWindow(page, "asker");
     await ask();
     await settled(page, post);
     await page.click(button("Settings", SIDEBAR));
     await isAnsweredAt(part("region", "Settings"), "settings");
-    await page.click(row("asker"));
+    await showWindow(page, "asker");
     await chooseInMenu(page, "asker", "Show only this window");
     await page.waitGone(frame("helper"));
 
@@ -3495,8 +3509,7 @@ async function openTypist(app) {
     folder: app.project,
     name: "typist",
   });
-  await app.page.click(row("typist"));
-  await app.page.find(frame("typist"));
+  await showWindow(app.page, "typist");
   await app.clickTerminal("typist");
   /** Whether what is typed still goes to it, wherever the focus was before. */
   typist.isTypedInto = async () => {
@@ -3763,8 +3776,7 @@ test("requests that come together are answered one after the other, the oldest f
     assert.equal(answered("rival"), 0);
 
     // One in the window in view and one elsewhere: both can be answered, from the older one.
-    await page.click(row("asker"));
-    await page.find(frame("asker"));
+    await showWindow(page, "asker");
     await app.clickTerminal("asker");
     order(app, "asker", "broadcast_chat");
     await settled(page, part("region", /^asker wants to post/, frame("asker")));
@@ -3817,7 +3829,7 @@ test("requests that come together are answered one after the other, the oldest f
     const third = await openAsker(app, "third", "scribe");
     const ofThird = part("region", /^third wants to post/);
     const over = part("region", "This request is over");
-    await page.click(row("typist"));
+    await showWindow(page, "typist");
     await app.clickTerminal("typist");
     await typist.isTypedInto();
     order(app, "asker", "broadcast_chat");
@@ -4267,7 +4279,7 @@ test("the map has every window by its folder in the order they were opened, and 
       const { command } = recorder(app, "ready");
       await app.openWindow({ command, folder, name: `Worker ${index + 1}` });
     }
-    await page.click(row("Search"));
+    await showWindow(page, "Search");
     await seeAll();
     const workers = added.map((folder, index) => [
       folder,
