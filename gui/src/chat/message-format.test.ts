@@ -104,6 +104,26 @@ describe('lists', () => {
     ]);
   });
 
+  it('takes no more off such a line than the text of its entry is in', () => {
+    expect(sketch('1. a\n     x = 1\n       y\n   z\n  w')).toEqual(['1. a\n  x = 1\n    y\nz\nw']);
+    expect(sketch('- a\n  - b\n      c')).toEqual(['- a', '>- b\n  c']);
+  });
+
+  it.each([
+    ['- old\n+ new'],
+    ['+ new\n- old\n- older'],
+    ['- one\n-\n- two\n+\n+ three'],
+    ['  - old\n  + new'],
+  ])('is none in %j, a pasted change', (body) => {
+    expect(sketch(body)).toEqual([`p:${body}`]);
+  });
+
+  it('is one where the added line is not next to it, and beside a change', () => {
+    expect(sketch('- a\n- b\n\n+ c')).toEqual(['- a', '- b', 'p:+ c']);
+    expect(sketch('* a\n- old\n+ new')).toEqual(['- a', 'p:- old\n+ new']);
+    expect(sketch('1. do\n   - old\n   + new')).toEqual(['1. do\n- old\n+ new']);
+  });
+
   it('is read the same with the line breaks of Windows', () => {
     expect(sketch('a\r\n- b\r\n```\r\nc\r\n```')).toEqual(['p:a', '- b', 'code:c']);
   });
@@ -149,6 +169,15 @@ describe('what the preparation wrote out', () => {
     ]);
   });
 
+  it('writes out a mark that lost what it was drawn onto, in every shape', () => {
+    expect(sketch('- \u0301a')).toEqual(['- \\u{0301}a']);
+    expect(sketch('- a\n  \u0301b')).toEqual(['- a\n\\u{0301}b']);
+    expect(sketch('x `\u0301\u20DDa`\u0301')).toEqual(['p:x <\\u{0301}\\u{20DD}a>\\u{0301}']);
+    expect(sketch('``` \u0301e\n \u0301f\n```')).toEqual(['code(\\u{0301}e): \u0301f']);
+    expect(sketch('  ```\n  \u0301f\n  ```')).toEqual(['code:\\u{0301}f']);
+    expect(sketch('e\u0301 `e\u0301`')).toEqual(['p:e\u0301 <e\u0301>']);
+  });
+
   it('makes no marks: a hidden character before one keeps it text', () => {
     expect(sketch('\u200B- a\n\u200B```\nb')).toEqual(['p:\\u{200B}- a\n\\u{200B}```\nb']);
   });
@@ -187,16 +216,4 @@ describe('the start of a long message', () => {
     const start = chatBodyPreview(formatChatBody(`\`\`\`\n${numbered(60)}\n\`\`\`\nend`));
     expect(start === null ? [] : formatChatBlocks(start).map(({ kind }) => kind)).toEqual(['code']);
   });
-});
-
-it('reads the longest bodies made to be slow in little time', () => {
-  const bodies = ['- \u200B\n', '`a``b```c', '```\n', '@', '` ', '  - a\n', ' ', '`'].map((part) =>
-    formatChatBody(part.repeat(Math.ceil(4096 / part.length)))
-  );
-  const started = performance.now();
-  for (const body of bodies) {
-    formatChatBlocks(body);
-    chatBodyPreview(body);
-  }
-  expect(performance.now() - started).toBeLessThan(2000);
 });

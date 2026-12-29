@@ -7,7 +7,12 @@
  * parts, so nothing here can bring back what the preparation wrote out. Pure.
  */
 
-import { joinDisplayBlocks, sliceDisplayText, type DisplayBlock } from '../display/untrusted-text';
+import {
+  displayTextPart,
+  joinDisplayBlocks,
+  sliceDisplayText,
+  type DisplayBlock,
+} from '../display/untrusted-text';
 
 /** A run of text drawn in one way. */
 export interface ChatRun {
@@ -52,6 +57,8 @@ interface Range {
 interface OpenItem {
   readonly marker: DisplayBlock | null;
   readonly depth: number;
+  /** How far in the entry's own text starts on its line. */
+  readonly textIndent: number;
   readonly ranges: Range[];
 }
 
@@ -66,8 +73,10 @@ const BLANK = /^\s*$/;
 // The rest of an opening line may hold no backtick, or code within one line would open a block.
 const FENCE = /^( *)(`{3,})([^`]*)$/;
 const FENCE_END = /^ *(`{3,}) *$/;
-// A `+` is left alone: in a pasted change it tells an added line from a removed one.
+// A `+` is left alone: in a pasted change it tells an added line from a removed one, see `inChange`.
 const LIST_ITEM = /^( *)(?:[-*]|((?:0|[1-9]\d{0,8})[.)])) +(?=\S)/;
+const REMOVED_LINE = /^ *-(?: |$)/;
+const ADDED_LINE = /^ *\+(?: |$)/;
 const MENTION = /@(?:"[^"\r\n]*"|[^\s`]+)/y;
 const CODE_OR_MENTION = /[`@]/g;
 const BACKTICKS = /`+/y;
@@ -81,7 +90,8 @@ const BACKTICKS = /`+/y;
  */
 export function formatChatBlocks(body: DisplayBlock): readonly ChatBlock[] {
   const lines = linesOf(body);
-  const textOf = (line: Line): string => body.slice(line.start, line.end);
+  const texts = lines.map(({ start, end }) => body.slice(start, end));
+  const isChange = inChange(texts);
   const blocks: ChatBlock[] = [];
   let paragraph = null as { start: number; end: number } | null;
   let items: OpenItem[] = [];
@@ -111,10 +121,10 @@ export function formatChatBlocks(body: DisplayBlock): readonly ChatBlock[] {
 
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index];
-    if (line === undefined) {
+    const text = texts[index];
+    if (line === undefined || text === undefined) {
       break;
     }
-    const text = textOf(line);
 
     const fence = FENCE.exec(text);
     const code = fence === null ? null : fencedCode(body, lines, index, fence);
@@ -126,7 +136,7 @@ export function formatChatBlocks(body: DisplayBlock): readonly ChatBlock[] {
       continue;
     }
 
-    const item = LIST_ITEM.exec(text);
+    const item = isChange[index] === true ? null : LIST_ITEM.exec(text);
     if (item !== null) {
       endParagraph();
       const indent = item[1]?.length ?? 0;
@@ -136,8 +146,9 @@ export function formatChatBlocks(body: DisplayBlock): readonly ChatBlock[] {
         marker:
           number === undefined
             ? null
-            : sliceDisplayText(body, line.start + indent, line.start + indent + number.length),
+            : displayTextPart(body, line.start + indent, line.start + indent + number.length),
         depth: Math.min(indents.length - 1, MAX_DEPTH),
+        textIndent: item[0].length,
         ranges: inlineRanges(body, line.start + item[0].length, line.end),
       });
       continue;
@@ -155,7 +166,9 @@ export function formatChatBlocks(body: DisplayBlock): readonly ChatBlock[] {
       if (before !== undefined) {
         open.ranges.push({ kind: 'text', start: before.end, end: before.next });
       }
-      open.ranges.push(...inlineRanges(body, line.start + indent, line.end));
+      // What is further in than the entry's own text is meant: steps, or columns.
+      const own = Math.min(indent, open.textIndent);
+      open.ranges.push(...inlineRanges(body, line.start + own, line.end));
       continue;
     }
     endList();
@@ -176,6 +189,24 @@ function linesOf(body: string): Line[] {
   }
   lines.push({ start, end: body.length, next: body.length });
   return lines;
+}
+
+/**
+ * Which lines are the removed ones of a change pasted without a fence: a run of
+ * lines that start with `- ` right before or after one that starts with `+ `.
+ */
+function inChange(texts: readonly string[]): readonly boolean[] {
+  const found = texts.map(() => false);
+  const isAdded = (at: number): boolean => ADDED_LINE.test(texts[at] ?? '');
+  let from = 0;
+  texts.forEach((text, at) => {
+    if (!REMOVED_LINE.test(text)) {
+      from = at + 1;
+    } else if (!REMOVED_LINE.test(texts[at + 1] ?? '') && (isAdded(from - 1) || isAdded(at + 1))) {
+      found.fill(true, from, at + 1);
+    }
+  });
+  return found;
 }
 
 /** The indents of the entries an entry at `indent` is in, its own last. */
@@ -213,12 +244,12 @@ function fencedCode(
     rest.trimStart().length;
   const parts = inside.map(({ start, end }) => {
     const own = body.slice(start, Math.min(end, start + indentation.length));
-    return sliceDisplayText(body, start + own.length - own.trimStart().length, end);
+    return displayTextPart(body, start + own.length - own.trimStart().length, end);
   });
   return {
     block: {
       kind: 'code',
-      info: info === '' ? null : sliceDisplayText(body, infoAt, infoAt + info.length),
+      info: info === '' ? null : displayTextPart(body, infoAt, infoAt + info.length),
       text: joinDisplayBlocks(parts),
     },
     last: closing === -1 ? lines.length - 1 : closing,
@@ -296,7 +327,7 @@ function closingBackticks(body: string, from: number, end: number, marks: number
 function runsOf(body: DisplayBlock, ranges: readonly Range[]): ChatRun[] {
   return ranges.map(({ kind, start, end }) => ({
     kind,
-    text: sliceDisplayText(body, start, end),
+    text: displayTextPart(body, start, end),
   }));
 }
 

@@ -563,6 +563,29 @@ export function sliceDisplayText<T extends DisplayLine | DisplayBlock>(
   return slicePrepared(text, start, end) as T;
 }
 
+/** What a part can begin with that is drawn onto, or belongs to, a character before it. */
+const LEADING_MARKS = /^(?:\p{M}|\u200D)+/u;
+// It takes width and ink of its own.
+const SPACING_MARK = /^\p{Mc}$/u;
+
+/**
+ * Part of prepared text that is drawn apart from what comes before it: cut as
+ * {@link sliceDisplayText} cuts, and with the marks it begins with written out,
+ * as they would draw onto whatever the page puts before the part.
+ * @param text the prepared text
+ * @param start where the part begins
+ * @param end where the part ends; the end of `text` when left out
+ */
+export function displayTextPart<T extends DisplayLine | DisplayBlock>(
+  text: T,
+  start: number,
+  end?: number
+): T {
+  return slicePrepared(text, start, end).replace(LEADING_MARKS, (marks) =>
+    Array.from(marks, (mark) => (SPACING_MARK.test(mark) ? mark : writtenOut(mark))).join('')
+  ) as T;
+}
+
 /**
  * Part of the UI's own text, cut as {@link sliceDisplayText} cuts, as one
  * display line. Only the message resources make `UiText`, so the part is
