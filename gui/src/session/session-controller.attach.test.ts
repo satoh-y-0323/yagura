@@ -73,7 +73,11 @@ describe('SessionController.start', () => {
 
   it('measures the terminal first and attaches at that size', async () => {
     attachResolves();
-    const controller = new SessionController(WINDOW_ID, createWindowSessionStore());
+    const controller = new SessionController(
+      WINDOW_ID,
+      createWindowSessionStore(),
+      () => undefined
+    );
     const sink = sinkMeasuring({ cols: 132, rows: 43 });
     controller.setSink(sink);
 
@@ -87,7 +91,11 @@ describe('SessionController.start', () => {
 
   it('draws the frame the daemon sends and acknowledges it', async () => {
     attachResolves();
-    const controller = new SessionController(WINDOW_ID, createWindowSessionStore());
+    const controller = new SessionController(
+      WINDOW_ID,
+      createWindowSessionStore(),
+      () => undefined
+    );
     const sink = sinkMeasuring({ cols: 132, rows: 43 });
     controller.setSink(sink);
 
@@ -100,7 +108,11 @@ describe('SessionController.start', () => {
   });
 
   it('applies and acknowledges a frame that arrives while no terminal is connected', () => {
-    const controller = new SessionController(WINDOW_ID, createWindowSessionStore());
+    const controller = new SessionController(
+      WINDOW_ID,
+      createWindowSessionStore(),
+      () => undefined
+    );
 
     const ack = controller.eventHandlers().onFrame(SCREEN);
 
@@ -110,7 +122,11 @@ describe('SessionController.start', () => {
 
   it('attaches with no size when the terminal cannot be measured', async () => {
     attachResolves();
-    const controller = new SessionController(WINDOW_ID, createWindowSessionStore());
+    const controller = new SessionController(
+      WINDOW_ID,
+      createWindowSessionStore(),
+      () => undefined
+    );
     controller.setSink(sinkMeasuring(null, false));
     controller.setVisible(false);
 
@@ -121,7 +137,11 @@ describe('SessionController.start', () => {
 
   it('attaches with no size when the measured size is not one a window can take', async () => {
     attachResolves();
-    const controller = new SessionController(WINDOW_ID, createWindowSessionStore());
+    const controller = new SessionController(
+      WINDOW_ID,
+      createWindowSessionStore(),
+      () => undefined
+    );
     controller.setSink(sinkMeasuring({ cols: 0, rows: 24 }));
 
     await controller.start();
@@ -134,7 +154,7 @@ describe('SessionController.start', () => {
       sinkMeasuring({ cols: 132, rows: 43 }, false),
     ]) {
       vi.mocked(invokeAttachWindow).mockClear();
-      const another = new SessionController(WINDOW_ID, createWindowSessionStore());
+      const another = new SessionController(WINDOW_ID, createWindowSessionStore(), () => undefined);
       another.setSink(sink);
 
       await another.start();

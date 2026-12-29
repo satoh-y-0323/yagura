@@ -15,8 +15,8 @@ import type { WindowInput } from '../ipc/session-client';
  */
 export const COPY_HOLD_LIMIT_MS = 2000;
 
-/** A reading that did not end in time, which is not one that found nothing. */
-export const OVERDUE = 'overdue';
+/** A reading that did not succeed, which is not one that found nothing. */
+export const UNREADABLE = 'unreadable';
 
 /** The place of one input, or of one call, in the order. */
 type Slot =
@@ -33,9 +33,9 @@ export class InputQueue {
   constructor(
     /** Hands inputs over; the ones that could not be are given up, not sent again. */
     private readonly send: (inputs: WindowInput[]) => Promise<void>,
-    /** Receives a rejection of `send` or of a reading. What follows is sent all the same. */
+    /** Receives a rejection of `send` or of a reading, and what `onGivenUp` threw. */
     private readonly onFailure: (error: unknown) => void,
-    /** Told when an overdue reading was given up, with what was typed after it so far. */
+    /** Told when an unreadable reading was given up, with what was typed after it so far. */
     private readonly onGivenUp: () => void
   ) {}
 
@@ -47,10 +47,11 @@ export class InputQueue {
   /**
    * Takes the place of an input that is still being read, `null` when it turns
    * out to be none. What is pushed later waits for it. When it is
-   * [`OVERDUE`], what was typed and pasted after it so far is given up too:
-   * without the text it was meant to follow, it could mean something else.
+   * [`UNREADABLE`] or rejects, what was typed and pasted after it so far is
+   * given up too: without the text it was meant to follow, it could mean
+   * something else.
    */
-  pushReading(reading: Promise<WindowInput | null | typeof OVERDUE>): void {
+  pushReading(reading: Promise<WindowInput | null | typeof UNREADABLE>): void {
     const slot: Slot = {
       kind: 'reading',
       ended: reading.then(
@@ -59,7 +60,7 @@ export class InputQueue {
         },
         (error: unknown) => {
           this.onFailure(error);
-          this.settle(slot, null);
+          this.settle(slot, UNREADABLE);
         }
       ),
     };
@@ -93,15 +94,19 @@ export class InputQueue {
   }
 
   /** Puts what was read in the place of its reading, unless that was given up. */
-  private settle(slot: Slot, read: WindowInput | null | typeof OVERDUE): void {
+  private settle(slot: Slot, read: WindowInput | null | typeof UNREADABLE): void {
     const at = this.slots.indexOf(slot);
     if (at === -1) {
       return;
     }
-    if (read === OVERDUE) {
+    if (read === UNREADABLE) {
       const after = this.slots.slice(at + 1).filter((later) => !isTyped(later));
       this.slots.splice(at, this.slots.length - at, ...after);
-      this.onGivenUp();
+      try {
+        this.onGivenUp();
+      } catch (error) {
+        this.onFailure(error);
+      }
       return;
     }
     this.slots.splice(at, 1, ...(read === null ? [] : [{ kind: 'input' as const, input: read }]));

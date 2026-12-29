@@ -36,7 +36,7 @@ import { isSessionInteractive, type SessionStore } from '../stores/session-store
 import type { DirtyRows } from '../terminal/canvas-renderer';
 import { applyFrame, createGrid, type TerminalGrid } from '../terminal/frame-grid';
 import { pasteInput } from '../terminal/window-input';
-import { InputQueue, OVERDUE } from './input-queue';
+import { InputQueue, UNREADABLE } from './input-queue';
 import { canApplyTerminalSize } from './size-report';
 
 /** Measured size of the terminal view, in character cells. */
@@ -76,7 +76,7 @@ export class SessionController {
     readonly windowId: string,
     private readonly store: SessionStore,
     /** Told when a paste, and what was typed after it so far, was given up. */
-    onPasteGivenUp: () => void = () => undefined
+    onPasteGivenUp: () => void
   ) {
     this.input = new InputQueue(
       (inputs) => invokeSendWindowInput(this.windowId, inputs),
@@ -140,12 +140,12 @@ export class SessionController {
 
   /**
    * Pastes the text `reading` resolves to, at this call's place among the input; nothing for empty
-   * text. When the clipboard did not answer in time, what was typed and pasted after this call so
-   * far is given up with it.
+   * text. When the clipboard could not be read, what was typed and pasted after this call so far
+   * is given up with it.
    */
   sendPaste(reading: Promise<ClipboardRead>): void {
     this.input.pushReading(
-      reading.then((read) => (read.kind === 'overdue' ? OVERDUE : pasteInput(read.text)))
+      reading.then((read) => (read.kind === 'unreadable' ? UNREADABLE : pasteInput(read.text)))
     );
   }
 

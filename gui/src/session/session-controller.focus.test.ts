@@ -39,7 +39,11 @@ function recordingSink(): { sink: TerminalSink; calls: string[] } {
 
 describe('SessionController.focusTerminal', () => {
   it('focuses the connected terminal exactly once and touches nothing else on it', () => {
-    const controller = new SessionController(WINDOW_ID, createWindowSessionStore());
+    const controller = new SessionController(
+      WINDOW_ID,
+      createWindowSessionStore(),
+      () => undefined
+    );
     const { sink, calls } = recordingSink();
     controller.setSink(sink);
 
@@ -49,7 +53,11 @@ describe('SessionController.focusTerminal', () => {
   });
 
   it('focuses the terminal most recently connected, not one it replaced', () => {
-    const controller = new SessionController(WINDOW_ID, createWindowSessionStore());
+    const controller = new SessionController(
+      WINDOW_ID,
+      createWindowSessionStore(),
+      () => undefined
+    );
     const first = recordingSink();
     const second = recordingSink();
     controller.setSink(first.sink);
@@ -62,7 +70,11 @@ describe('SessionController.focusTerminal', () => {
   });
 
   it('does nothing before a terminal is connected, and focuses it once one is', () => {
-    const controller = new SessionController(WINDOW_ID, createWindowSessionStore());
+    const controller = new SessionController(
+      WINDOW_ID,
+      createWindowSessionStore(),
+      () => undefined
+    );
 
     expect(() => controller.focusTerminal()).not.toThrow();
 

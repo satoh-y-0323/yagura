@@ -11,12 +11,20 @@ import { readText, writeText } from '@tauri-apps/plugin-clipboard-manager';
  */
 export const CLIPBOARD_READ_LIMIT_MS = 5000;
 
+/**
+ * What the plugin rejects a read with when the clipboard is empty or holds no
+ * text. It hands on nothing but the message of the `arboard` crate, which has
+ * the same one for this on every platform.
+ */
+const NO_TEXT =
+  'The clipboard contents were not available in the requested format or the clipboard is empty.';
+
 /** How a read of the clipboard ended. */
 export type ClipboardRead =
   /** What it holds; empty when it holds no text. */
   | { kind: 'text'; text: string }
-  /** It did not answer within [`CLIPBOARD_READ_LIMIT_MS`]. */
-  | { kind: 'overdue' };
+  /** It could not be read, or did not answer within [`CLIPBOARD_READ_LIMIT_MS`]. */
+  | { kind: 'unreadable' };
 
 /** Reads the clipboard's text. Never rejects. */
 export async function readClipboardText(): Promise<ClipboardRead> {
@@ -24,16 +32,18 @@ export async function readClipboardText(): Promise<ClipboardRead> {
   const overdue = new Promise<ClipboardRead>((resolve) => {
     limit = setTimeout(() => {
       console.warn('the clipboard did not answer in time');
-      resolve({ kind: 'overdue' });
+      resolve({ kind: 'unreadable' });
     }, CLIPBOARD_READ_LIMIT_MS);
   });
   try {
     const answered = readText().then((text): ClipboardRead => ({ kind: 'text', text }));
     return await Promise.race([answered, overdue]);
   } catch (error) {
-    // The plugin rejects when the clipboard holds something other than text.
+    if (error === NO_TEXT) {
+      return { kind: 'text', text: '' };
+    }
     console.warn('failed to read text from the clipboard:', error);
-    return { kind: 'text', text: '' };
+    return { kind: 'unreadable' };
   } finally {
     clearTimeout(limit);
   }

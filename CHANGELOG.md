@@ -287,7 +287,7 @@ and versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
-- **What you type, paste and click in a window reaches its program in the order you did it, also when the machine is busy.** When another application holds the clipboard and does not answer for 5 seconds, neither the paste nor what you typed after it until then is sent, and a notice says so; what you type from then on is sent as usual. A copy takes what was selected when you pressed the key, whatever you type right after it.
+- **What you type, paste and click in a window reaches its program in the order you did it, also when the machine is busy.** When the clipboard cannot be read, for example because another application holds it, or does not answer for 5 seconds, neither the paste nor what you typed after it until then is sent, and a notice names the window and says so; what you type from then on is sent as usual. A copy takes what was selected when you pressed the key, whatever you type right after it.
 - **A menu that opens under a resting mouse pointer keeps to the keyboard.** The item under the pointer took the focus without the mouse being moved, so `Enter` could choose it in place of the one reached with the arrow keys.
 - **On macOS, a yagura shortcut pressed while a dialog is open does nothing at all.** `Shift+Cmd+H` no longer hides the app then. A key that edits text still does so in the dialog's fields.
 - **The mark on the Board button and beside the Board's heading says how many plans wait for your review**, or changed since you approved them. It was an empty circle that said so only when hovered. The marks on the Windows, Board and Chat buttons no longer cover the icons.

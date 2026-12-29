@@ -28,8 +28,8 @@ interface Call {
 let calls: Call[] = [];
 /** What reached each window, in order; a copy shows as `copy`. */
 let reached: Map<string, unknown[]>;
-/** How many pastes the user was told of as given up. */
-let pastesGivenUp = 0;
+/** Tells the user that a paste was given up. */
+const onPasteGivenUp = vi.fn<() => void>();
 
 function arrived(windowId: string): unknown[] {
   return reached.get(windowId) ?? [];
@@ -52,9 +52,7 @@ async function finishAll(): Promise<void> {
 }
 
 function controllerOf(windowId: string): SessionController {
-  return new SessionController(windowId, createWindowSessionStore(), () => {
-    pastesGivenUp += 1;
-  });
+  return new SessionController(windowId, createWindowSessionStore(), onPasteGivenUp);
 }
 
 /** A read of the clipboard, and the function that answers it. */
@@ -69,7 +67,7 @@ function clipboardRead(): {
   return { reading, answer };
 }
 
-const OVERDUE: ClipboardRead = { kind: 'overdue' };
+const UNREADABLE: ClipboardRead = { kind: 'unreadable' };
 const clipboardText = (text: string): ClipboardRead => ({ kind: 'text', text });
 const pasted = (text: string): WindowInput => ({ type: 'paste', text });
 const typed = (text: string): WindowInput => ({ type: 'text', text });
@@ -90,7 +88,7 @@ const BLUR: WindowInput = { type: 'focus', focused: false };
 beforeEach(() => {
   calls = [];
   reached = new Map();
-  pastesGivenUp = 0;
+  onPasteGivenUp.mockReset();
   invokeMock.mockReset();
   invokeMock.mockImplementation(
     (command: string, args: { window_id: string; inputs?: unknown[] }) =>
@@ -146,22 +144,18 @@ describe('the order of input', () => {
     expect(arrived('w1')).toEqual([typed('a'), pasted('pasted'), typed('b')]);
   });
 
-  it('goes on after a paste that had no text or could not be read', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  it('goes on after a paste that had no text', async () => {
     const controller = controllerOf('w1');
 
     controller.sendPaste(Promise.resolve(clipboardText('')));
     controller.sendInput(typed('a'));
-    controller.sendPaste(Promise.reject(new Error('unreadable')));
-    controller.sendInput(typed('b'));
     await finishAll();
 
-    expect(arrived('w1')).toEqual([typed('a'), typed('b')]);
-    expect(warn).toHaveBeenCalledTimes(1);
-    expect(pastesGivenUp).toBe(0);
+    expect(arrived('w1')).toEqual([typed('a')]);
+    expect(onPasteGivenUp).not.toHaveBeenCalled();
   });
 
-  it('gives up what was typed and pasted after a paste the clipboard never answered, but no report of the mouse or the focus', async () => {
+  it('gives up what was typed and pasted after a paste that could not be read, but no report of the mouse or the focus', async () => {
     const controller = controllerOf('w1');
     const [first, second] = [clipboardRead(), clipboardRead()];
 
@@ -171,16 +165,34 @@ describe('the order of input', () => {
       controller.sendInput(input);
     }
     controller.sendPaste(second.reading);
-    first.answer(OVERDUE);
+    first.answer(UNREADABLE);
     await settle();
     // Typed after that, it goes on as usual, also when the second read ends the same way.
     controller.sendInput(typed('d'));
     controller.sendInput(ENTER);
-    second.answer(OVERDUE);
+    second.answer(UNREADABLE);
     await finishAll();
 
     expect(arrived('w1')).toEqual([typed('a'), PRESS, WHEEL, BLUR, typed('d'), ENTER]);
-    expect(pastesGivenUp).toBe(1);
+    expect(onPasteGivenUp).toHaveBeenCalledTimes(1);
+  });
+
+  it('goes on after a paste that was given up, also when its read rejected or telling of it failed', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    onPasteGivenUp.mockImplementation(() => {
+      throw new Error('no notice');
+    });
+    const controller = controllerOf('w1');
+
+    controller.sendPaste(Promise.reject(new Error('unreadable')));
+    controller.sendInput(typed('a'));
+    await finishAll();
+    controller.sendInput(typed('b'));
+    await finishAll();
+
+    expect(arrived('w1')).toEqual([typed('b')]);
+    expect(onPasteGivenUp).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledTimes(2);
   });
 
   it('goes on after a call that was refused, without sending what it carried again', async () => {
