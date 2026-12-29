@@ -118,6 +118,7 @@ describe('names that tell nobody apart', () => {
     ['builder', ' Builder '],
     ['qa lead', 'qa  lead'],
     ['qa lead', 'qa\u00A0lead'],
+    ['qa lead', 'qa\u2800lead'],
     ['qa-lead', 'QA_lead'],
     ['builder', '\uFF42uilder'],
     ['caf\u00E9', 'cafe\u0301'],

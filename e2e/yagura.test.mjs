@@ -3943,12 +3943,12 @@ test("Chat names who writes once, shows lists and code, and lights only what is 
     ]);
     const labels = (await messagesOf(page)).map(({ label }) => label);
     for (const [index, name] of [
-      /^Window builder/,
-      /^Window builder/,
-      /^Window builder/,
-      /^Window reviewer/,
-      /^Asks you: Window builder/,
-      /^Window builder/,
+      /^Window \S+, builder/,
+      /^Window \S+, builder/,
+      /^Window \S+, builder/,
+      /^Window \S+, reviewer/,
+      /^Asks you: Window \S+, builder/,
+      /^Window \S+, builder/,
     ].entries())
       assert.match(labels[index], name);
 
@@ -4244,9 +4244,9 @@ test("everything in Chat can be done with the keyboard alone, and nothing moves 
       await isInComposer();
 
       // One stop for all messages, and the arrow keys from there. The time of each is shown.
-      await tabTo(/^Asks you: Window builder/, back);
+      await tabTo(/^Asks you: Window \S+, builder/, back);
       await press(KEYS.up);
-      await focusIsOn(page, /^Window builder/);
+      await focusIsOn(page, /^Window \S+, builder/);
       assert.match(await focused("at.innerText"), /Now the notes/);
       const timeIsShown = async () => {
         const at = await page.run("return document.activeElement");

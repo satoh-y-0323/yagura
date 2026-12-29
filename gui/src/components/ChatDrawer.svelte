@@ -1200,13 +1200,13 @@
     margin-bottom: calc(-1 * var(--space-2));
   }
 
-  /* Three lines at first and eight at most, fewer in a low application; past that it scrolls. */
   .composer__field {
     position: relative;
     display: flex;
     flex-direction: column;
   }
 
+  /* Three lines at first and eight at most, fewer in a low application; past that it scrolls. */
   .chat-input {
     width: 100%;
     max-height: min(40vh, calc(8 * 1lh + 2 * var(--space-1) + 2 * var(--line-width)));

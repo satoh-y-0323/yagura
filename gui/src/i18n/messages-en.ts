@@ -886,10 +886,10 @@ export const messagesEn = {
     // After the name of the sender of a message to the user: before and after the user wrote back.
     asksYou: 'asks you',
     askedYou: 'asked you',
-    // Who wrote a message, as a reading tool says it. What kind of sender it is goes ahead of a
-    // window's name, so that no name passes for another kind.
+    // Who wrote a message, as a reading tool says it. What kind of sender it is and a window's ID
+    // go ahead of its name, so that no name passes for another kind or for another window.
     windowSender: (name: DisplayLine, id: DisplayLine | null): string =>
-      id === null ? `Window ${name}` : `Window ${name}, ID ${id}`,
+      id === null ? `Window ${name}` : `Window ${id}, ${name}`,
     ownSender: (name: UiText, kind: UiText): string => `${name}, ${kind}`,
     /** What a reading tool calls a message. That it is to the user is told ahead of any name. */
     messageLabel: (sender: UiText, toUser: 'asks' | 'asked' | null, postedAt: UiText): string =>

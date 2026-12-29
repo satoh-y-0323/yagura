@@ -154,12 +154,13 @@ The Chat is for following with the eye what agents say to each other, and for se
   pointed at or has the focus.
 - No word says what kind of sender it is: you are **You** and a window is its name. An icon in quiet color stands before
   you, yagura and a caller from outside. A window never has one, whatever its name. It has the icon of its status there.
-  Windows whose names look the same have their id beside it, also where it says whom a message went to.
-- A reading tool hears the kind in words: a window's message is called **Window**, its name, its id if it needs one and the
-  time. That a message asks you is told before any name.
+  Windows whose names differ at most in letter case, in spaces or in `-` for `_` have their id beside it, also where it
+  says whom a message went to.
+- A reading tool hears the kind in words: a window's message is called **Window**, its id, its name and the time. That a
+  message asks you is told before any name.
 - Only bullets, numbered lists, inline code and fenced code are formatted. Everything else stands as it was written: a
   link cannot be pressed and an image or HTML is text. Do not add a format that loads or runs something. Lines that start
-  with `- ` next to one that starts with `+ ` are a pasted change and no list.
+  with `- ` next to one equally far in that starts with `+ ` are a pasted change and no list.
 - Code scrolls sideways by itself, and what was written after its fence is in the box with it. A long message shows its
   start and a button for the rest.
 - Only a message that asks you and that you have not answered in the room is lit, on the weak lamp, and says **asks you**.

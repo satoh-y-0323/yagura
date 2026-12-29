@@ -256,11 +256,10 @@ export interface ChatRowView extends MessagePlace {
    * that is not a known window.
    */
   readonly status: WindowStatus | undefined;
-  /**
-   * The sending window's id where its name alone does not tell it from another
-   * sender, on every row: what a row is called has it, not only the first of a group.
-   */
+  /** The sending window's id, `null` for a sender that is no window. */
   readonly senderId: DisplayLine | null;
+  /** Whether the sending window's name alone does not tell it from another sender. */
+  readonly isNameShared: boolean;
   /** The body in the parts it is drawn in. */
   readonly blocks: readonly ChatBlock[];
   /** The parts of its start, for a body too long to be shown whole at first; else `null`. */
@@ -300,9 +299,10 @@ export function createChatRowViews(
       const windowId = message.from_window_id;
       // Only one row carries the sender's status, so one change renews one row.
       const status = isLatestOfSender && windowId !== null ? statuses.get(windowId) : undefined;
-      const senderId = windowId === null ? null : idIfShared(message.displayFromName, windowId);
+      const senderId = windowId === null ? null : sanitizeForDisplay(windowId);
+      const isNameShared = windowId !== null && isShared(message.displayFromName);
       const view = rowView(
-        { message, ...place, status, senderId },
+        { message, ...place, status, senderId, isNameShared },
         targetOf,
         previous.get(message.seq)
       );
@@ -396,6 +396,7 @@ function rowView(
     before.message === message &&
     before.status === row.status &&
     before.senderId === row.senderId &&
+    before.isNameShared === row.isNameShared &&
     before.startsGroup === row.startsGroup &&
     before.endsGroup === row.endsGroup &&
     before.toUser === row.toUser &&

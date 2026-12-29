@@ -182,7 +182,7 @@
                 />{/if}
               {@render markOf(sender)}
               <span class="msg__name">{sender.name}</span>
-              {#if view.senderId !== null}<span class="msg__sender-id">{view.senderId}</span>{/if}
+              {#if view.isNameShared}<span class="msg__sender-id">{view.senderId}</span>{/if}
               {#if toUser !== null}<span class="msg__to">{toUser}</span>{/if}
               {#if view.message.broadcast}<span class="msg__to">{chat.broadcastMarker}</span>{/if}
               <time class="msg__time">{postedAt}</time>

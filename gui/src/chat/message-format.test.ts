@@ -118,6 +118,12 @@ describe('lists', () => {
     expect(sketch(body)).toEqual([`p:${body}`]);
   });
 
+  it('is one where a line with `+` is further in, or less, than the entry beside it', () => {
+    expect(sketch('- parent\n  + child')).toEqual(['- parent\n+ child']);
+    expect(sketch('- a\n  - b\n+ c')).toEqual(['- a', '>- b', 'p:+ c']);
+    expect(sketch('- a\n  - old\n  + new\n- b')).toEqual(['- a\n- old\n+ new', '- b']);
+  });
+
   it('is one where the added line is not next to it, and beside a change', () => {
     expect(sketch('- a\n- b\n\n+ c')).toEqual(['- a', '- b', 'p:+ c']);
     expect(sketch('* a\n- old\n+ new')).toEqual(['- a', 'p:- old\n+ new']);

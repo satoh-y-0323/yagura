@@ -91,10 +91,16 @@ export function placeMessages(messages: readonly ChatMessage[]): readonly Placed
 
 /**
  * What two names a reader takes for the same have in common. Letter case, and `-`
- * for `_`, count for as little as they do where the daemon looks up a mention.
+ * for `_`, count for as little as they do where the daemon looks up a mention. The
+ * empty braille pattern U+2800 looks like a space and counts as one.
  */
 function nameKey(name: string): string {
-  return name.normalize('NFKC').replace(/\s+/gu, ' ').trim().toLowerCase().replace(/-/g, '_');
+  return name
+    .normalize('NFKC')
+    .replace(/[\s\u2800]+/gu, ' ')
+    .trim()
+    .toLowerCase()
+    .replace(/-/g, '_');
 }
 
 /**

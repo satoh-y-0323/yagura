@@ -75,8 +75,8 @@ const FENCE = /^( *)(`{3,})([^`]*)$/;
 const FENCE_END = /^ *(`{3,}) *$/;
 // A `+` is left alone: in a pasted change it tells an added line from a removed one, see `inChange`.
 const LIST_ITEM = /^( *)(?:[-*]|((?:0|[1-9]\d{0,8})[.)])) +(?=\S)/;
-const REMOVED_LINE = /^ *-(?: |$)/;
-const ADDED_LINE = /^ *\+(?: |$)/;
+const REMOVED_LINE = /^( *)-(?: |$)/;
+const ADDED_LINE = /^( *)\+(?: |$)/;
 const MENTION = /@(?:"[^"\r\n]*"|[^\s`]+)/y;
 const CODE_OR_MENTION = /[`@]/g;
 const BACKTICKS = /`+/y;
@@ -193,18 +193,26 @@ function linesOf(body: string): Line[] {
 
 /**
  * Which lines are the removed ones of a change pasted without a fence: a run of
- * lines that start with `- ` right before or after one that starts with `+ `.
+ * lines that start with `- ` right before or after one that starts with `+ `, all
+ * of them equally far in. A `+ ` further in is a child of the entry above it.
  */
 function inChange(texts: readonly string[]): readonly boolean[] {
   const found = texts.map(() => false);
-  const isAdded = (at: number): boolean => ADDED_LINE.test(texts[at] ?? '');
+  const indentAs = (sign: RegExp, at: number): number | undefined =>
+    sign.exec(texts[at] ?? '')?.[1]?.length;
   let from = 0;
-  texts.forEach((text, at) => {
-    if (!REMOVED_LINE.test(text)) {
-      from = at + 1;
-    } else if (!REMOVED_LINE.test(texts[at + 1] ?? '') && (isAdded(from - 1) || isAdded(at + 1))) {
+  texts.forEach((_, at) => {
+    const indent = indentAs(REMOVED_LINE, at);
+    if (indent !== undefined && indent === indentAs(REMOVED_LINE, at + 1)) {
+      return;
+    }
+    if (
+      indent !== undefined &&
+      (indent === indentAs(ADDED_LINE, from - 1) || indent === indentAs(ADDED_LINE, at + 1))
+    ) {
       found.fill(true, from, at + 1);
     }
+    from = at + 1;
   });
   return found;
 }

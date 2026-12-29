@@ -714,7 +714,7 @@ describe('createChatRowViews', () => {
     ]);
   });
 
-  it('shows the id of a window only where its name is also that of another sender', () => {
+  it('has the id of every window, and whether its name is also that of another sender', () => {
     const named = (seq: number, windowId: string, name: string): ChatMessage =>
       message(seq, {
         from_window_id: windowId,
@@ -729,21 +729,22 @@ describe('createChatRowViews', () => {
       message(5, { from_kind: 'user', from_window_id: null, from_name: 'user' }),
     ];
     const views = createChatRowViews(['You'])(roomWith(messages), statuses);
-    expect(views.map((view) => view.senderId)).toEqual(['w-a', 'w-old', null, 'w-c', null]);
+    expect(views.map((view) => view.senderId)).toEqual(['w-a', 'w-old', 'w-b', 'w-c', null]);
+    expect(views.map((view) => view.isNameShared)).toEqual([true, true, false, true, false]);
   });
 
-  it('has the id on every row of a group, and beside a window a message went to', () => {
+  it('tells on every row of a group that the name is shared, and beside a window a message went to', () => {
     const roster = ROSTER.map((entry) => ({ ...entry, displayName: sanitizeForDisplay('twin') }));
     const deliveries: ChatMessage['deliveries'] = [{ window_id: 'w-b', state: 'delivered' }];
     const twin = { displayFromName: sanitizeForDisplay('twin'), deliveries };
     const viewsOf = createChatRowViews();
     const apart = roomWith([message(1, twin), message(2, twin)]);
     const before = viewsOf(apart, statuses);
-    expect(before.map((view) => view.senderId)).toEqual([null, null]);
+    expect(before.map((view) => view.isNameShared)).toEqual([false, false]);
     expect(before.map((view) => view.deliveries[0]?.targetId)).toEqual([null, null]);
 
     const after = viewsOf({ ...apart, roster }, statuses);
-    expect(after.map((view) => view.senderId)).toEqual(['w-a', 'w-a']);
+    expect(after.map((view) => view.isNameShared)).toEqual([true, true]);
     expect(after.map((view) => view.deliveries[0]?.targetId)).toEqual(['w-b', 'w-b']);
   });
 

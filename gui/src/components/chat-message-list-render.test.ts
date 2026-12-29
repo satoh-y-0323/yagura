@@ -75,7 +75,7 @@ describe('ChatMessageList', () => {
     const drawn = draw([message(1, 'one'), message(2, 'two'), message(3, 'three')]);
     expect(count(textOf(drawn), 'builder')).toBe(1);
     expect(count(drawn, '<time')).toBe(3);
-    expect(count(drawn, 'aria-label="Window builder, ')).toBe(3);
+    expect(count(drawn, 'aria-label="Window w-a, builder, ')).toBe(3);
   });
 
   it('marks a sender that is no window by its kind, which no name gives a window', () => {
@@ -96,7 +96,7 @@ describe('ChatMessageList', () => {
 
       const called = draw([message(1, 'text', { displayFromName: sanitizeForDisplay(name) })]);
       expect(called).not.toContain('role="img"');
-      expect(called).toContain(`aria-label="Window ${name}, `);
+      expect(called).toContain(`aria-label="Window w-a, ${name}, `);
     }
   });
 
@@ -106,8 +106,9 @@ describe('ChatMessageList', () => {
       message(2, 'two'),
       message(3, 'three'),
     ]);
-    expect(count(drawn, 'aria-label="Window builder, ID w-a, ')).toBe(2);
+    expect(count(drawn, 'aria-label="Window w-a, builder, ')).toBe(2);
     expect(count(textOf(drawn), 'w-a')).toBe(1);
+    expect(textOf(draw([message(1, 'one')]))).not.toContain('w-a');
   });
 
   it('says that a message is to the user ahead of the name', () => {
@@ -116,8 +117,8 @@ describe('ChatMessageList', () => {
       /<article[^>]*aria-label="([^"]*)"/.exec(
         draw([message(1, 'text', { displayFromName: name, mentions })])
       )?.[1] ?? '';
-    expect(label([])).toMatch(/^Window You asks you, /);
-    expect(label(['user'])).toMatch(/^Asks you: Window You asks you, /);
+    expect(label([])).toMatch(/^Window w-a, You asks you, /);
+    expect(label(['user'])).toMatch(/^Asks you: Window w-a, You asks you, /);
   });
 
   it('has what is written after a fence in the box of the code', () => {
