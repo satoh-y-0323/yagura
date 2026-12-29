@@ -189,6 +189,19 @@ describe('openFolderCards: telling apart cards with the same name', () => {
     ]);
   });
 
+  it('writes out whole the folders that would read the same with the folders above them', () => {
+    const windows = [
+      windowAt('w-a', '/work/app'),
+      windowAt('w-b', '/play/app'),
+      windowAt('w-c', '/evil/app · work'),
+    ];
+    expect(openFolderCards(windows, idsOf(windows)).map((card) => card.name)).toEqual([
+      '/work/app',
+      'app · play',
+      '/evil/app · work',
+    ]);
+  });
+
   it('judges collisions among the cards that are shown, not the ones cut off', () => {
     const shown = ['yagura', 'b', 'c', 'd', 'e', 'f'].map((leaf) => `C:\\work\\${leaf}`);
     const windows = [...shown, 'D:\\home\\yagura'].map((cwd, index) => windowAt(`w-${index}`, cwd));

@@ -1,6 +1,7 @@
 /**
- * The "Open folders" cards of the New window dialog: the working directories
- * of the open windows, offered as places to open the next one.
+ * The working directories of the open windows: the "Open folders" cards of the
+ * New window dialog, which offer them as places to open the next one, and the
+ * names that tell them apart.
  */
 
 import {
@@ -53,14 +54,33 @@ export function openFolderCards(
 ): OpenFolderCard[] {
   const ordered = windowsInDisplayOrder(groupByRoom(windows, NO_COLLAPSED_ROOMS, tabOrder));
   const cwds = [...new Set(ordered.map((window) => window.cwd))].slice(0, MAX_OPEN_FOLDER_CARDS);
-  return cwds.map((cwd) => ({
-    cwd,
-    name: nameApart(
+  const names = folderNames(cwds);
+  return cwds.map((cwd) => {
+    const path = formatPathForDisplay(cwd);
+    return { cwd, name: names.get(cwd) ?? path, path };
+  });
+}
+
+/**
+ * What each of `cwds` is called among them: its folder's name, with as many of
+ * the folders above it as tell it from the others. Folders that still read the
+ * same, as one can be named like another with its parent, are written out whole.
+ */
+export function folderNames(cwds: readonly string[]): ReadonlyMap<string, DisplayLine> {
+  const names = new Map(
+    cwds.map((cwd) => [
       cwd,
-      cwds.filter((other) => other !== cwd)
-    ),
-    path: formatPathForDisplay(cwd),
-  }));
+      nameApart(
+        cwd,
+        cwds.filter((other) => other !== cwd)
+      ),
+    ])
+  );
+  const shown = [...names.values()];
+  const isAlone = (name: DisplayLine): boolean => shown.filter((one) => one === name).length === 1;
+  return new Map(
+    Array.from(names, ([cwd, name]) => [cwd, isAlone(name) ? name : formatPathForDisplay(cwd)])
+  );
 }
 
 /** The shortest name of `cwd` none of `others` has at the same depth, or its longest one. */
