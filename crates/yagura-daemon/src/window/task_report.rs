@@ -45,12 +45,12 @@ struct State {
     /// One past the status generation the window last came to rest at
     /// (waiting for input or idle); 0 for none.
     rest_at: u64,
-    /// The status generation at which a line was typed into the window, idle
-    /// and owing nothing, when that alone is why it owes a report now.
+    /// The status generation at which a line was typed into the window, at
+    /// rest and owing nothing, when that alone is why it owes a report now.
     typed_at: Option<u64>,
-    /// The latest status generation at which the window was seen in any status
-    /// but idle or exited.
-    not_idle_at: u64,
+    /// The latest status generation at which the window was seen neither at
+    /// rest nor exited.
+    active_at: u64,
     mark: Option<Mark>,
 }
 
@@ -83,6 +83,11 @@ enum Released {
     NoReader,
 }
 
+/// Whether a CLI in `status` has ended its turn and waits for a next line.
+fn at_rest(status: DetectedStatus) -> bool {
+    matches!(status, DetectedStatus::WaitingInput | DetectedStatus::Idle)
+}
+
 impl TaskReport {
     /// A window that never reported to this daemon; `owed` is whether it owes
     /// a report.
@@ -99,14 +104,14 @@ impl TaskReport {
     }
 
     /// Whether the window, having exited, still owes a report. A line typed
-    /// into it while it was idle, after which it was never seen in another
-    /// status, started no work, so none is owed for it any more.
+    /// into it at rest, after which it was only ever seen at rest, started no
+    /// work, so none is owed for it any more.
     pub(crate) fn owed_at_exit(&self) -> bool {
         let mut state = lock_recover(&self.state);
         if state
             .typed_at
             .take()
-            .is_some_and(|typed_at| state.not_idle_at <= typed_at)
+            .is_some_and(|typed_at| state.active_at <= typed_at)
         {
             self.owe(&mut state, false);
         }
@@ -197,7 +202,7 @@ impl TaskReport {
             DetectedStatus::WaitingApproval | DetectedStatus::Exited
         );
         self.arrived(&mut state, at, work);
-        if at.status == DetectedStatus::Idle {
+        if at_rest(at.status) {
             state.typed_at = if owed {
                 started_nothing
             } else {
@@ -226,14 +231,10 @@ impl TaskReport {
     /// rest ends every instruction typed ahead before it.
     pub(crate) fn confirmed(&self, at: &StatusAt) {
         let mut state = lock_recover(&self.state);
-        if matches!(
-            at.status,
-            DetectedStatus::WaitingInput | DetectedStatus::Idle
-        ) {
+        if at_rest(at.status) {
             state.rest_at = state.rest_at.max(at.generation.saturating_add(1));
-        }
-        if !matches!(at.status, DetectedStatus::Idle | DetectedStatus::Exited) {
-            state.not_idle_at = state.not_idle_at.max(at.generation);
+        } else if at.status != DetectedStatus::Exited {
+            state.active_at = state.active_at.max(at.generation);
         }
     }
 
@@ -421,34 +422,38 @@ mod tests {
     }
 
     #[test]
-    fn a_line_typed_into_an_idle_window_that_never_left_it_owes_no_report_at_the_exit() {
-        let window = Reported::at(DetectedStatus::Idle);
-        window.typed();
-        assert!(window.report.owed(), "it may have started work");
-        window.typed();
-        assert!(!window.owed_once_exited());
+    fn a_line_typed_into_a_window_that_stayed_at_rest_owes_no_report_at_the_exit() {
+        for (typed_at, then) in [
+            (DetectedStatus::Idle, DetectedStatus::WaitingInput),
+            (DetectedStatus::WaitingInput, DetectedStatus::Idle),
+        ] {
+            let mut window = Reported::at(typed_at);
+            window.typed();
+            assert!(window.report.owed(), "it may have started work");
+            window.typed();
+            window.turns(then);
+            window.typed();
+            assert!(!window.owed_once_exited(), "typed at {typed_at:?}");
+        }
     }
 
     #[test]
     fn a_typed_line_owes_a_report_unless_it_surely_started_nothing() {
-        for left_for in [
-            DetectedStatus::Running,
-            DetectedStatus::WaitingApproval,
-            DetectedStatus::WaitingInput,
-            UNKNOWN,
-        ] {
-            let mut window = Reported::at(DetectedStatus::Idle);
-            window.typed();
-            window.turns(left_for);
-            window.turns(DetectedStatus::Idle);
-            window.typed();
-            assert!(window.owed_once_exited(), "left idle for {left_for:?}");
+        for rest in [DetectedStatus::Idle, DetectedStatus::WaitingInput] {
+            for left_for in [
+                DetectedStatus::Running,
+                DetectedStatus::WaitingApproval,
+                UNKNOWN,
+            ] {
+                let mut window = Reported::at(rest);
+                window.typed();
+                window.turns(left_for);
+                window.turns(rest);
+                window.typed();
+                assert!(window.owed_once_exited(), "left {rest:?} for {left_for:?}");
+            }
         }
-        for typed_at in [
-            DetectedStatus::Running,
-            DetectedStatus::WaitingInput,
-            UNKNOWN,
-        ] {
+        for typed_at in [DetectedStatus::Running, UNKNOWN] {
             let mut window = Reported::at(typed_at);
             window.typed();
             window.turns(DetectedStatus::Idle);

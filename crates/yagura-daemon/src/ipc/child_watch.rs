@@ -442,7 +442,9 @@ mod tests {
             runtime.block_on(async {
                 let mut family = Family::open(DELAY).await;
                 let _ = family.child.task_report().reported();
-                family.child_turns(DetectedStatus::Idle, MOMENT).await;
+                family
+                    .child_turns(DetectedStatus::WaitingInput, MOMENT)
+                    .await;
                 let at = *family.child.watch_status().borrow();
                 family.child.task_report().line_typed(&at);
                 assert!(family.child.task_report().owed());
