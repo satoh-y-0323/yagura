@@ -60,7 +60,7 @@ mod status_gate;
 pub(crate) mod task_report;
 
 pub(crate) use approval_wait::ApprovalWait;
-pub(crate) use child_notice::{Closers, child_notice_key};
+pub(crate) use child_notice::{Closers, child_notice_key, is_child_notice_key};
 use status_gate::{Publication, StatusGate};
 pub(crate) use status_gate::{StatusReport, detail_kind};
 use task_report::{ReportChange, TaskReport};

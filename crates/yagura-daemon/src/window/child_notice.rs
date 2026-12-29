@@ -9,7 +9,15 @@ use crate::pty::lock_recover;
 /// under in another window's inbox: one per window, so the newer word of it
 /// replaces the older.
 pub(crate) fn child_notice_key(window_id: &str) -> String {
-    format!("window:{window_id}")
+    format!("{CHILD_NOTICE_PREFIX}{window_id}")
+}
+
+const CHILD_NOTICE_PREFIX: &str = "window:";
+
+/// Whether `key` is one of [`child_notice_key`]'s, which a kept notice is told
+/// from other parcels by.
+pub(crate) fn is_child_notice_key(key: &str) -> bool {
+    key.starts_with(CHILD_NOTICE_PREFIX)
 }
 
 /// The windows that asked for one window's close: they know of its end.

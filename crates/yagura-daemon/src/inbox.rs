@@ -29,6 +29,7 @@ use yagura_protocol::{DaemonMessage, DeliveryStream, WindowStatus, WithdrawOutco
 use crate::parcel_store::{ChatDelivery, InboxKeeper, KeptParcel, RowEnd, Written};
 use crate::role_prompt::{BodyRoom, StartupText};
 use crate::waiter::StatusAt;
+use crate::window::is_child_notice_key;
 use crate::window::task_report::TaskReport;
 
 /// Between two parcels, and between the intro and the first parcel.
@@ -371,7 +372,8 @@ impl Parcel {
 
     /// This parcel as one that only tells what became of other windows: it
     /// hands the CLI no work, so a window that reads it after its report owes
-    /// no other one. A next daemon does not know it of a kept parcel.
+    /// no other one. Not kept with the parcel: a next daemon knows a kept one
+    /// by its key ([`is_child_notice_key`]).
     #[must_use]
     pub(crate) fn news(self) -> Self {
         Self { news: true, ..self }
@@ -1579,11 +1581,11 @@ impl Inbox {
             let id = state.take_id();
             state.parcels.push_back(Held {
                 parcel: Parcel {
+                    news: is_child_notice_key(&parcel.key),
                     key: parcel.key,
                     text: parcel.text,
                     notice: parcel.notice,
                     saved: true,
-                    news: false,
                     sent: None,
                 },
                 seq: parcel.seq,
@@ -2233,4 +2235,46 @@ fn longest_prefix_within(text: &str, limit: usize, printed_len: impl Fn(&str) ->
     // `ends[0]` is 0, and the empty text prints nothing, so it always fits.
     let fitting = ends.partition_point(|&end| printed_len(&text[..end]) <= limit);
     &text[..ends[fitting.saturating_sub(1)]]
+}
+
+#[cfg(test)]
+mod tests {
+    use tokio::time::Instant;
+    use yagura_protocol::DetectedStatus;
+
+    use super::*;
+    use crate::window::child_notice_key;
+
+    #[tokio::test]
+    async fn a_kept_notice_of_another_window_hands_its_reader_no_work() {
+        for (key, work) in [(child_notice_key("w-1"), false), ("m-1".to_owned(), true)] {
+            let now = Instant::now();
+            let (_status, watch) = watch::channel(StatusAt {
+                status: DetectedStatus::Idle,
+                changed_at: now,
+                evidence_since: now,
+                generation: 0,
+            });
+            let task_report = Arc::new(TaskReport::new(false));
+            let kept = KeptParcel {
+                seq: 1,
+                key: key.clone(),
+                notice: true,
+                text: "text".to_owned(),
+            };
+            let inbox = Inbox::kept(
+                4,
+                4,
+                DeliverySpec::default(),
+                "",
+                watch,
+                None,
+                vec![kept],
+                Arc::clone(&task_report),
+            );
+            let push = inbox.begin_push().expect("the kept parcel waits");
+            inbox.finish_push(push.id, PushEnd::Taken);
+            assert_eq!(task_report.owed(), work, "{key}");
+        }
+    }
 }
