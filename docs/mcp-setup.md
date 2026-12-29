@@ -1910,7 +1910,7 @@ When no report is returned -- a wait that timed out or was ended by a window eve
 | `waiting_approval` | The window's CLI has waited for the user's approval for `[limits] approval_wait_notice_secs` (30 seconds by default) and still does. Only the user can answer it |
 | `exited` | The window exited, normally or not, and still owed a report |
 
-- An event ends a wait at once, with `reports` empty; one that is held when you call is returned at once too. A reply has reports or events, never both: events held beside reports come with the next call.
+- An event ends a wait at once, with `reports` empty; one that is held when you call is returned at once too. A reply has reports or events, never both: events held beside reports come with the next call. After a daemon restart, an exit told before it comes only as [the window notice](#window-notice), and no wait returns it.
 - Each event is told once, either here or by [the window notice](#window-notice). One returned here takes its notice back, and never ends another `wait_for_report`. Events of a wait that was cut short because its connection closed are kept, as its reports are.
 - The key is always there and is `[]` when nothing happened.
 
