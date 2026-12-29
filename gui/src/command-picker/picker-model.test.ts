@@ -22,6 +22,7 @@ import {
   typeInput,
 } from './picker-model';
 import type {
+  MarkSpan,
   PickerAction,
   PickerRow,
   PickerSource,
@@ -43,7 +44,10 @@ interface WindowOptions {
   name?: string;
   place?: string;
   cwd?: string;
+  cli?: string | null;
   vendor?: string | null;
+  said?: string;
+  plans?: string[];
   /** A task window whose report still stands: waiting on its owner, not on the user. */
   standing?: boolean;
 }
@@ -55,7 +59,10 @@ function win(id: string, status: WindowStatus, options: WindowOptions = {}): Pic
     name: options.name ?? `name-${id}`,
     place: options.place ?? 'room',
     cwd: options.cwd ?? `/w/${id}`,
+    cli: options.cli ?? null,
     vendor: options.vendor === undefined ? 'vendor' : options.vendor,
+    said: options.said ?? null,
+    plans: options.plans ?? [],
     statusWords: STATUS_WORDS[status],
     detected,
     ...(options.standing === true ? { taskReport: { seq: 1, state: 'standing' as const } } : {}),
@@ -171,6 +178,15 @@ function windowRowOf(state: PickerState<PickerWindow>, id: string) {
   return row;
 }
 
+/** The marks of the part of the row that tells a hit in `field`. */
+function elsewhereMarks(
+  state: PickerState<PickerWindow>,
+  id: string,
+  field: 'cwd' | 'vendor'
+): MarkSpan[] | undefined {
+  return windowRowOf(state, id).elsewhere.find((part) => part.field === field)?.marks;
+}
+
 function actionRowOf(state: PickerState<PickerWindow>, id: ActionId) {
   const row = rowOf(state, id);
   if (row.kind !== 'action') {
@@ -205,7 +221,7 @@ const MIXED: PickerWindow[] = [
 ];
 
 describe('picker-model: the windows with nothing typed', () => {
-  it('lists Needs you by status rank then sidebar order, and the other windows unknown first', () => {
+  it('lists the windows that need the user first, and both parts in sidebar order', () => {
     const state = openPicker('windows', source(MIXED));
 
     expect(state.mode).toBe('windows');
@@ -214,30 +230,42 @@ describe('picker-model: the windows with nothing typed', () => {
       { kind: 'other-windows' },
     ]);
     expect(sectionIds(state)).toEqual([
-      ['w4', 'w9', 'w2', 'w10'],
-      ['w3', 'w6', 'w8', 'w1', 'w5', 'w7'],
+      ['w2', 'w4', 'w9', 'w10'],
+      ['w1', 'w3', 'w5', 'w6', 'w7', 'w8'],
     ]);
     expect(state.empty).toBeNull();
   });
 
-  it('puts the current window last in its own section', () => {
-    expect(sectionIds(openPicker('windows', source(MIXED, 'w4')))).toEqual([
-      ['w9', 'w2', 'w10', 'w4'],
-      ['w3', 'w6', 'w8', 'w1', 'w5', 'w7'],
-    ]);
-    const otherCurrent = openPicker('windows', source(MIXED, 'w3'));
-    expect(sectionIds(otherCurrent)).toEqual([
-      ['w4', 'w9', 'w2', 'w10'],
-      ['w6', 'w8', 'w1', 'w5', 'w7', 'w3'],
-    ]);
-    expect(windowRowOf(otherCurrent, 'w3').isCurrent).toBe(true);
-    expect(windowRowOf(otherCurrent, 'w6').isCurrent).toBe(false);
+  it('leaves the current window at its place, and starts on the first one that is another', () => {
+    const onFirst = openPicker('windows', source(MIXED, 'w2'));
+    expect(sectionIds(onFirst)[0]).toEqual(['w2', 'w4', 'w9', 'w10']);
+    expect(windowRowOf(onFirst, 'w2').isCurrent).toBe(true);
+    expect(windowRowOf(onFirst, 'w4').isCurrent).toBe(false);
+    expect(selectedId(onFirst)).toBe('w4');
+    expect(selectedId(openPicker('windows', source(MIXED, 'w4')))).toBe('w2');
+    // Typed for by name, it is what the user looks for.
+    expect(selectedId(typed(source(MIXED, 'w2'), 'name-w2'))).toBe('w2');
+    expect(selectedId(openPicker('windows', source([win('only', 'idle')], 'only')))).toBe('only');
+  });
+
+  it('says of each window what it said, else its plan, else its status', () => {
+    const state = openPicker(
+      'windows',
+      source([
+        win('said', 'running', { said: 'Fixing the login', plans: ['Checkout'] }),
+        win('plan', 'running', { plans: ['Checkout', 'Older'] }),
+        win('quiet', 'running'),
+      ])
+    );
+    expect(windowRowOf(state, 'said').doing).toEqual({ field: 'said', marks: [] });
+    expect(windowRowOf(state, 'plan').doing).toEqual({ field: 'plan', index: 0, marks: [] });
+    expect(windowRowOf(state, 'quiet').doing).toEqual({ field: 'statusWords', marks: [] });
   });
 
   it('leaves out a section with no window, heading and all', () => {
     const quiet = openPicker('windows', source([win('a', 'idle'), win('b', 'running')]));
     expect(quiet.sections.map((section) => section.heading)).toEqual([{ kind: 'other-windows' }]);
-    expect(sectionIds(quiet)).toEqual([['b', 'a']]);
+    expect(sectionIds(quiet)).toEqual([['a', 'b']]);
 
     const waiting = openPicker('windows', source([win('a', 'waiting_input')]));
     expect(waiting.sections.map((section) => section.heading)).toEqual([{ kind: 'needs-you' }]);
@@ -264,17 +292,19 @@ describe('picker-model: the windows as the user types', () => {
     expect(windowRowOf(state, 'e').marks.place).toEqual([{ start: 0, end: 3 }]);
   });
 
-  it('puts reviewer above a reviewer-2 that needs the user once reviewer is typed in full', () => {
+  it('puts a window that needs the user above a better match, and matches in the name first in each part', () => {
     const src = source([
-      win('r2', 'waiting_approval', { name: 'reviewer-2' }),
+      win('elsewhere', 'idle', { said: 'Reading what the reviewer wrote' }),
       win('r', 'idle', { name: 'reviewer' }),
+      win('waits-elsewhere', 'waiting_input', { said: 'Ask the reviewer?' }),
+      win('waits', 'waiting_approval', { name: 'reviewer-2' }),
     ]);
-    expect(idsOf(typed(src, 'reviewer'))[0]).toBe('r');
+    expect(idsOf(typed(src, 'reviewer'))).toEqual(['waits', 'waits-elsewhere', 'r', 'elsewhere']);
   });
 
   it('matches the whole name with the words as typed, repeated words and runs of spaces included', () => {
     const repeated = source([
-      win('short', 'waiting_approval', { name: 'test' }),
+      win('short', 'idle', { name: 'test' }),
       win('twice', 'idle', { name: 'test test' }),
     ]);
     const twice = typed(repeated, 'test test');
@@ -282,7 +312,7 @@ describe('picker-model: the windows as the user types', () => {
     expect(windowRowOf(twice, 'twice').marks.name).toEqual([{ start: 0, end: 9 }]);
 
     const spaced = source([
-      win('near', 'waiting_approval', { name: 'a bc' }),
+      win('near', 'idle', { name: 'a bc' }),
       win('wide', 'idle', { name: 'a  b' }),
     ]);
     for (const input of ['a b', 'a  b', ' a b ', 'a　b']) {
@@ -294,7 +324,7 @@ describe('picker-model: the windows as the user types', () => {
     }
 
     const hidden = source([
-      win('near', 'waiting_approval', { name: sanitizeForDisplay('a\u200Cbc') }),
+      win('near', 'idle', { name: sanitizeForDisplay('a\u200Cbc') }),
       win('whole', 'idle', { name: sanitizeForDisplay('a\u200Cb') }),
     ]);
     const typedHidden = typed(hidden, 'a\u200Cb');
@@ -316,22 +346,22 @@ describe('picker-model: the windows as the user types', () => {
 
   it('finds every window whose status reads Needs, the ones needing the user first', () => {
     const state = typed(source(MIXED), 'needs');
-    expect(idsOf(state)).toEqual(['w4', 'w9', 'w2', 'w10', 'w6']);
+    expect(idsOf(state)).toEqual(['w2', 'w4', 'w9', 'w10', 'w6']);
   });
 
-  it('orders one stage by fewer words found outside the name, then as needs you, unknown, the reported input wait and the quiet statuses, current last', () => {
+  it('orders what matches alike by fewer words found outside the name, then as the sidebar does', () => {
     const inYagura = MIXED.map((w) => ({ ...w, place: 'yagura' }));
     expect(idsOf(typed(source(inYagura, 'w9'), 'yagura'))).toEqual([
-      'w4',
       'w2',
-      'w10',
-      'w3',
-      'w6',
-      'w8',
-      'w1',
-      'w5',
-      'w7',
+      'w4',
       'w9',
+      'w10',
+      'w1',
+      'w3',
+      'w5',
+      'w6',
+      'w7',
+      'w8',
     ]);
 
     // Both are in stage 4 for "co inf": x finds both words only outside its
@@ -340,8 +370,50 @@ describe('picker-model: the windows as the user types', () => {
     const y = { name: 'codex', place: 'infra', vendor: 'codex' };
     const sameStatus = source([win('x', 'idle', x), win('y', 'idle', y)]);
     expect(idsOf(typed(sameStatus, 'co inf'))).toEqual(['y', 'x']);
-    const xNeedsYou = source([win('x', 'waiting_approval', x), win('y', 'idle', y)]);
-    expect(idsOf(typed(xNeedsYou, 'co inf'))).toEqual(['y', 'x']);
+  });
+
+  it('finds a window by what it does, its plans, its folder, its CLI and its status, and shows where', () => {
+    const w = win('w', 'waiting_input', {
+      name: 'alpha',
+      place: 'room-a',
+      cwd: '/srv/checkout',
+      cli: 'Muse Code',
+      vendor: 'muse-code',
+      said: 'Which port should I use?',
+      plans: ['Payments', 'Port the docs'],
+    });
+    const rowFor = (input: string) => windowRowOf(typed(source([w]), input), 'w');
+
+    // What the row shows is marked there and told nowhere else.
+    expect(rowFor('port').doing).toEqual({ field: 'said', marks: [{ start: 6, end: 10 }] });
+    expect(rowFor('port').elsewhere).toEqual([]);
+
+    const elsewhere = [
+      ['payments', { field: 'plan', index: 0, marks: [{ start: 0, end: 8 }] }],
+      ['docs', { field: 'plan', index: 1, marks: [{ start: 9, end: 13 }] }],
+      ['checkout', { field: 'cwd', marks: [{ start: 5, end: 13 }] }],
+      [
+        'muse co',
+        {
+          field: 'cli',
+          marks: [
+            { start: 0, end: 4 },
+            { start: 5, end: 7 },
+          ],
+        },
+      ],
+      ['muse-code', { field: 'vendor', marks: [{ start: 0, end: 9 }] }],
+      ['needs', { field: 'statusWords', marks: [{ start: 0, end: 5 }] }],
+    ] as const;
+    for (const [input, part] of elsewhere) {
+      expect(rowFor(input).elsewhere, input).toEqual([part]);
+    }
+    // Each word is told once, at the first text that holds it.
+    expect(rowFor('alpha port srv muse').elsewhere).toEqual([
+      { field: 'cwd', marks: [{ start: 1, end: 4 }] },
+      { field: 'cli', marks: [{ start: 0, end: 4 }] },
+    ]);
+    expect(rowsOf(typed(source([w]), 'checkout nowhere'))).toEqual([]);
   });
 
   it('marks the union of the places each word is found at', () => {
@@ -367,13 +439,13 @@ describe('picker-model: folding what is typed and what is shown', () => {
     const query = cwd.includes('ᄀ') ? '각' : 'ガ';
     const state = typed(source([win('a', 'idle', { name: 'alpha', cwd })]), query);
     expect(idsOf(state)).toEqual(['a']);
-    expect(windowRowOf(state, 'a').marks.cwd).toEqual([mark]);
+    expect(elsewhereMarks(state, 'a', 'cwd')).toEqual([mark]);
   });
 
   it('marks by code point on a cwd with a hidden character written out', () => {
     const src = source([win('a', 'idle', { name: 'alpha', cwd: '/tmp/\\u{202E}evil' })]);
-    expect(windowRowOf(typed(src, 'evil'), 'a').marks.cwd).toEqual([{ start: 13, end: 17 }]);
-    expect(windowRowOf(typed(src, '202e'), 'a').marks.cwd).toEqual([{ start: 8, end: 12 }]);
+    expect(elsewhereMarks(typed(src, 'evil'), 'a', 'cwd')).toEqual([{ start: 13, end: 17 }]);
+    expect(elsewhereMarks(typed(src, '202e'), 'a', 'cwd')).toEqual([{ start: 8, end: 12 }]);
 
     // The typed hidden character is prepared like the field it is matched against.
     const zwnj = source([
@@ -382,7 +454,7 @@ describe('picker-model: folding what is typed and what is shown', () => {
     const typedZwnj = typed(zwnj, 'a\u200Cb');
     expect(idsOf(typedZwnj)).toEqual(['a']);
     expect(windowRowOf(typedZwnj, 'a').marks.name).toEqual([]);
-    expect(windowRowOf(typedZwnj, 'a').marks.cwd).toEqual([{ start: 8, end: 18 }]);
+    expect(elsewhereMarks(typedZwnj, 'a', 'cwd')).toEqual([{ start: 8, end: 18 }]);
 
     // U+2800 is drawn on a line and written out on a path, so each field's form tells them apart.
     const forms = source([
@@ -396,13 +468,13 @@ describe('picker-model: folding what is typed and what is shown', () => {
     expect(windowRowOf(typedName, 'name').marks.name).toEqual([{ start: 0, end: 3 }]);
     const typedVendor = typed(forms, 'v\u2800e');
     expect(idsOf(typedVendor)).toEqual(['vendor']);
-    expect(windowRowOf(typedVendor, 'vendor').marks.vendor).toEqual([{ start: 0, end: 3 }]);
+    expect(elsewhereMarks(typedVendor, 'vendor', 'vendor')).toEqual([{ start: 0, end: 3 }]);
     const typedPlace = typed(forms, 'p\u2800l');
     expect(idsOf(typedPlace)).toEqual(['place']);
     expect(windowRowOf(typedPlace, 'place').marks.place).toEqual([{ start: 0, end: 10 }]);
     const typedCwd = typed(forms, 'c\u2800w');
     expect(idsOf(typedCwd)).toEqual(['cwd']);
-    expect(windowRowOf(typedCwd, 'cwd').marks.cwd).toEqual([{ start: 0, end: 10 }]);
+    expect(elsewhereMarks(typedCwd, 'cwd', 'cwd')).toEqual([{ start: 0, end: 10 }]);
   });
 });
 
@@ -436,7 +508,7 @@ describe('picker-model: folding without Intl.Segmenter', () => {
     const src = source([win('a', 'idle', { name: 'alpha', cwd })]);
     const state = model.typeInput(model.openPicker('windows', src), 'ガ', src);
     expect(idsOf(state)).toEqual(['a']);
-    expect(windowRowOf(state, 'a').marks.cwd).toEqual([{ start: 3, end: 5 }]);
+    expect(elsewhereMarks(state, 'a', 'cwd')).toEqual([{ start: 3, end: 5 }]);
   });
 });
 

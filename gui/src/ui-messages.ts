@@ -25,6 +25,7 @@ import {
   describePickerActionRow as renderDescribePickerActionRow,
   describePickerEmpty as renderDescribePickerEmpty,
   describePickerResults as renderDescribePickerResults,
+  describePickerWindowDetails as renderDescribePickerWindowDetails,
   describePickerWindowRow as renderDescribePickerWindowRow,
   describeQueuedMessages as renderDescribeQueuedMessages,
   describeRecordedTime as renderDescribeRecordedTime,
@@ -497,6 +498,16 @@ export type { PickerWindowRowFacts };
  */
 export function describePickerWindowRow(facts: PickerWindowRowFacts): UiText {
   return renderDescribePickerWindowRow(messages, facts);
+}
+
+/**
+ * Describes what a picker window row shows beside its accessible name, `null` with nothing to say.
+ * @param lines what the window does, since when, its queued messages and what else was found
+ */
+export function describePickerWindowDetails(
+  lines: readonly (UiText | DisplayLine)[]
+): UiText | null {
+  return renderDescribePickerWindowDetails(messages, lines);
 }
 
 /**

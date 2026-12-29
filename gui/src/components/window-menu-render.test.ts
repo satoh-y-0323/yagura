@@ -124,6 +124,17 @@ describe('WindowMenu', () => {
     ]);
   });
 
+  it('is headed by the name of its window, and has the theme after the operations', () => {
+    const { body } = render(WindowMenu, { props: menuProps({}) });
+    const heading = /<(\w+)[^>]*class="[^"]*window-menu__heading[^"]*"[^>]*>\s*([^<]*?)\s*</.exec(
+      body
+    );
+    expect(heading?.[2]).toBe('alpha');
+    const theme = body.indexOf('<select');
+    expect(theme).toBeGreaterThan(body.indexOf(menus.closeWindow));
+    expect(theme).toBeLessThan(body.indexOf(menus.windowId));
+  });
+
   it('offers no size change in Focus, and Restore for a maximized window', () => {
     expect(operations({ offersSizeControls: false })).toEqual([
       menus.rename,

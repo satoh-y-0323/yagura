@@ -65,6 +65,13 @@
   --map-tile-max-width: 340px;
   --map-tile-height: 120px;
 
+  /* Dialogs: a question, a form, and the search; each is narrower in a narrow application */
+  --dialog-width: 440px;
+  --dialog-width-form: 560px;
+  --dialog-width-search: 680px;
+  /* Where the search starts; it stays there while the rows below it come and go */
+  --dialog-search-top: 12vh;
+
   /* The notice lane: the shell works out how many cards fit from these, so they stay in px */
   --notice-lane-height: 40px;
   --lane-card-width: 240px;

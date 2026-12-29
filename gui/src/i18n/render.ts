@@ -577,6 +577,17 @@ export function describePickerWindowRow(messages: Messages, facts: PickerWindowR
 }
 
 /**
+ * Describes what a picker window row shows beside its accessible name: what the
+ * window does and since when, and what else was found; `null` with nothing to say.
+ */
+export function describePickerWindowDetails(
+  messages: Messages,
+  lines: readonly (UiText | DisplayLine)[]
+): UiText | null {
+  return lines.length === 0 ? null : messages.formats.sentences(lines);
+}
+
+/**
  * Describes a palette action row as its accessible name: the action's name, and
  * its key when it has one.
  *

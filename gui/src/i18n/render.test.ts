@@ -45,6 +45,7 @@ import {
   describeActionBlock,
   describePickerWindowRow,
   describePickerActionRow,
+  describePickerWindowDetails,
   describePickerEmpty,
   describePickerResults,
   type PickerWindowRowFacts,
@@ -536,6 +537,14 @@ describe('describePickerWindowRow and describePickerActionRow', () => {
     expect(describePickerWindowRow(dummyMessages, { ...facts, isCurrent: true })).toBe(
       dummyMessages.picker.windowRowCurrent(placed)
     );
+  });
+
+  it('reads what a window does, and what else was found, as sentences after its row', () => {
+    const lines = [sanitizeForDisplay('Fixing the login form'), sanitizeForDisplay('3 min')];
+    expect(describePickerWindowDetails(dummyMessages, lines)).toBe(
+      dummyMessages.formats.sentences(lines)
+    );
+    expect(describePickerWindowDetails(dummyMessages, [])).toBeNull();
   });
 
   it('reads an action row as its name, with its key only when it has one', () => {

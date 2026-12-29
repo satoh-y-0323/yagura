@@ -75,7 +75,7 @@ export type PanelReturn<P, E> =
   | { kind: 'panel'; panel: P }
   | { kind: 'move'; move: ResolvedFocusMove };
 
-/** Where focus was when a modal dialog opened, or when it moved to a permission request. */
+/** Where focus was when a modal dialog, a menu or a list opened, or when it moved to a permission request. */
 export interface ModalOrigin<P, E> {
   /** The focused element, or null when focus was on the body. */
   element: E | null;
@@ -99,6 +99,8 @@ export type FocusRequest<P, E> =
   | { kind: 'kept'; snapshot: KeptFocusSnapshot<E> }
   /** A modal dialog about `subject` closed. */
   | { kind: 'after-modal'; subject: string | null; origin: ModalOrigin<P, E> }
+  /** A menu or the Notifications list closed; the focus may have moved on already. */
+  | { kind: 'after-menu'; origin: ModalOrigin<P, E> }
   /**
    * What yagura asked permission for is no longer in view where the focus was: it is settled, or
    * `isStillAsked` in the other place or behind the request there.
@@ -138,6 +140,8 @@ export interface FocusNow<P, E> {
   hasTerminal: (windowId: string) => boolean;
   /** Whether an element is still an input target ({@link isInputTarget}). */
   isUsable: (element: E) => boolean;
+  /** Whether focus can go back to the button that opened something: {@link isInputTarget}, or a window control. */
+  canGoBackTo: (element: E) => boolean;
   isOpen: (panel: P) => boolean;
   /** The Deny button of the oldest request in view, or null. */
   deny: E | null;
@@ -195,7 +199,11 @@ export function resolveFocusRequest<P, E>(
       return element === null ? moveTo({ kind: 'none' }) : { kind: 'element', element };
     }
     case 'after-modal':
-      return afterModal(request.subject, request.origin, now);
+      return afterModal(request.subject, request.origin, now, now.canGoBackTo);
+    case 'after-menu':
+      return hasFallen(now.focus)
+        ? afterModal(null, request.origin, now, now.canGoBackTo)
+        : moveTo({ kind: 'none' });
     case 'after-approval':
       if (!hasFallen(now.focus)) {
         return moveTo({ kind: 'none' });
@@ -203,7 +211,7 @@ export function resolveFocusRequest<P, E>(
       // The user was answering, so what they press next is not for a terminal.
       return request.isStillAsked && now.deny !== null
         ? { kind: 'element', element: now.deny }
-        : afterModal(null, request.origin, now);
+        : afterModal(null, request.origin, now, now.isUsable);
     case 'after-panel':
       return afterPanel(request.closing, request.origin, request.currentWindowId, now);
     case 'return-if-lost':
@@ -244,16 +252,17 @@ function surfaceHome<P, E>(now: FocusNow<P, E>): PanelReturn<P, E> {
 }
 
 /**
- * After a modal dialog: back to where the user was, then the terminal of the
- * window the dialog was about, the panel that held focus, the card of an ended
+ * After a modal dialog or a menu: back to where the user was, then the terminal of
+ * the window it was about, the panel that held focus, the card of an ended
  * window, and last {@link windowsHome} of the window current when it opened.
  */
 function afterModal<P, E>(
   subject: string | null,
   origin: ModalOrigin<P, E>,
-  now: FocusNow<P, E>
+  now: FocusNow<P, E>,
+  isThere: (element: E) => boolean
 ): PanelReturn<P, E> {
-  if (origin.element !== null && now.isUsable(origin.element)) {
+  if (origin.element !== null && isThere(origin.element)) {
     return { kind: 'element', element: origin.element };
   }
   const subjectTerminal =
@@ -401,6 +410,12 @@ function focusHold(focus: FocusFacts): 'fallen' | 'disabled' | 'window-control' 
  */
 export function isInputTarget(focus: FocusFacts): boolean {
   return focusHold(focus) === 'input';
+}
+
+/** Whether an element can take the focus back: {@link isInputTarget}, or a window control, whose window it names. */
+export function canGoBackTo(focus: FocusFacts): boolean {
+  const hold = focusHold(focus);
+  return hold === 'input' || hold === 'window-control';
 }
 
 /** What {@link createPendingFocus} needs from its host. */

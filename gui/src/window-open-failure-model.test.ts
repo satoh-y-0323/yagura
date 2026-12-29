@@ -278,6 +278,19 @@ describe('openFailureField: a refusal is tied to the field the daemon named', ()
     expect(openFailureField(failure)).toBe('name');
   });
 
+  it.each(['model', 'effort'] as const)('ties a refused %s to its field', (argument) => {
+    expect(openFailureField(rejection(argument))).toBe(argument);
+  });
+
+  it('ties a name refused before the daemon was asked to the Name field', () => {
+    const failure: CommandFailure = {
+      kind: 'local',
+      rejectedArgument: 'name',
+      text: 'the name holds a control character',
+    };
+    expect(openFailureField(failure)).toBe('name');
+  });
+
   it('ties a refused role to the Role picker, and does not drop the remembered folder for it', () => {
     const failure = rejection('role', 'no role of that name');
 

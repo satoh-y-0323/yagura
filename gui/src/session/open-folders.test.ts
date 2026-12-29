@@ -163,18 +163,29 @@ describe('openFolderCards: telling apart cards with the same name', () => {
     ]);
   });
 
-  it('adds one parent at most, even when the parents also collide', () => {
+  it('adds as many folders above as it takes when the parents also collide', () => {
     const windows = [
       windowAt('w-a', 'C:\\a\\work\\yagura'),
       windowAt('w-b', 'D:\\b\\work\\yagura'),
+      windowAt('w-c', 'D:\\home\\yagura'),
     ];
+    expect(openFolderCards(windows, idsOf(windows)).map((card) => card.name)).toEqual([
+      'yagura · a\\work',
+      'yagura · b\\work',
+      'yagura · home',
+    ]);
 
-    const cards = openFolderCards(windows, idsOf(windows));
+    // One path ends like the other: the shorter one has nothing more to add.
+    const nested = [windowAt('w-a', '/work/yagura'), windowAt('w-b', '/home/work/yagura')];
+    expect(openFolderCards(nested, idsOf(nested)).map((card) => card.name)).toEqual([
+      'yagura · work',
+      'yagura · home/work',
+    ]);
 
-    expect(cards.map((card) => card.name)).toEqual(['yagura · work', 'yagura · work']);
-    expect(cards.map((card) => card.path)).toEqual([
-      formatPathForDisplay('C:\\a\\work\\yagura'),
-      formatPathForDisplay('D:\\b\\work\\yagura'),
+    const drives = [windowAt('w-a', 'C:\\work\\yagura'), windowAt('w-b', 'D:\\work\\yagura')];
+    expect(openFolderCards(drives, idsOf(drives)).map((card) => card.name)).toEqual([
+      'yagura · C:\\work',
+      'yagura · D:\\work',
     ]);
   });
 

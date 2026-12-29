@@ -26,6 +26,15 @@ const NAME_ARGUMENT = 'name';
 /** The argument name the core reports for a refused role. */
 const ROLE_ARGUMENT = 'role';
 
+/** The argument name the core reports for a refused model. */
+const MODEL_ARGUMENT = 'model';
+
+/** The argument name the core reports for a refused effort. */
+const EFFORT_ARGUMENT = 'effort';
+
+/** The dialog fields a refusal can be told under. */
+export type OpenFailureField = 'cwd' | 'name' | 'role' | 'model' | 'effort';
+
 /**
  * Builds the line shown when a window could not be opened.
  *
@@ -78,13 +87,13 @@ export function shouldDropRememberedCwd(failure: CommandFailure): boolean {
 
 /**
  * The dialog field a failed launch is told under: the one whose argument the
- * daemon named, or `null` when it named none of them. As with
- * {@link shouldDropRememberedCwd}, the reason text is not consulted.
+ * daemon, or the check in front of it, named, or `null` when none was named.
+ * As with {@link shouldDropRememberedCwd}, the reason text is not consulted.
  *
  * @param failure why the attempt failed
  */
-export function openFailureField(failure: CommandFailure): 'cwd' | 'name' | 'role' | null {
-  if (failure.kind !== 'rejected') {
+export function openFailureField(failure: CommandFailure): OpenFailureField | null {
+  if (failure.kind !== 'rejected' && failure.kind !== 'local') {
     return null;
   }
   switch (failure.rejectedArgument) {
@@ -94,6 +103,10 @@ export function openFailureField(failure: CommandFailure): 'cwd' | 'name' | 'rol
       return 'name';
     case ROLE_ARGUMENT:
       return 'role';
+    case MODEL_ARGUMENT:
+      return 'model';
+    case EFFORT_ARGUMENT:
+      return 'effort';
     default:
       return null;
   }

@@ -143,15 +143,14 @@ button[aria-disabled='true']:not([role^='menuitem']) {
   color: var(--fg-muted);
 }
 
-/* A dialog's bottom row: the buttons sit right, and a note given flex: 1 sits
-   left of them. Inside the dialog frame the divider runs edge to edge. */
+/* A dialog's bottom row, drawn by the frame below what scrolls: the buttons sit
+   right, and a note given flex: 1 sits left of them. */
 .dialog-actions {
   display: flex;
   align-items: center;
   justify-content: flex-end;
   gap: var(--space-2);
-  margin-inline: calc(-1 * var(--modal-pad, 0px));
-  padding: var(--space-3) var(--modal-pad, 0px) 0;
+  padding: var(--space-3) var(--modal-pad) var(--space-4);
   border-top: var(--line-width) solid var(--line);
 }
 
@@ -181,6 +180,10 @@ button[aria-disabled='true']:not([role^='menuitem']) {
   color: var(--fg-default);
   font-family: inherit;
   font-size: var(--text-sm);
+}
+
+.dialog-input::placeholder {
+  color: var(--fg-muted);
 }
 
 .dialog-input:focus-visible {
@@ -246,6 +249,22 @@ select[aria-disabled='true'] {
     color: GrayText !important;
     border-color: GrayText !important;
   }
+}
+
+/* Why one field was refused, under that field. */
+.field-error {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  color: var(--danger);
+  font-size: var(--text-xs);
+  line-height: var(--leading);
+  overflow-wrap: anywhere;
+}
+
+.field-error .icon {
+  flex: 0 0 auto;
+  margin-top: calc((1lh - var(--icon-sm)) / 2);
 }
 
 /* The line a dialog shows when the daemon refused what was submitted. */

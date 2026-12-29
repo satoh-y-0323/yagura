@@ -28,7 +28,7 @@ interface OpenFolderSource {
 export interface OpenFolderCard {
   /** The directory as the daemon holds it; what a pressed card puts into the Folder field. */
   cwd: string;
-  /** The folder's name, with its parent's added when another shown card has the same name. */
+  /** The folder's name, with as many of the folders above it as tell it from the other shown cards. */
   name: DisplayLine;
   /** The whole directory, written out. */
   path: DisplayLine;
@@ -53,13 +53,27 @@ export function openFolderCards(
 ): OpenFolderCard[] {
   const ordered = windowsInDisplayOrder(groupByRoom(windows, NO_COLLAPSED_ROOMS, tabOrder));
   const cwds = [...new Set(ordered.map((window) => window.cwd))].slice(0, MAX_OPEN_FOLDER_CARDS);
-  const leaves = cwds.map((cwd) => formatPathLeafForDisplay(cwd));
-  return cwds.map((cwd, index) => {
-    const collides = leaves.filter((leaf) => leaf === leaves[index]).length > 1;
-    return {
+  return cwds.map((cwd) => ({
+    cwd,
+    name: nameApart(
       cwd,
-      name: formatPathLeafForDisplay(cwd, collides),
-      path: formatPathForDisplay(cwd),
-    };
-  });
+      cwds.filter((other) => other !== cwd)
+    ),
+    path: formatPathForDisplay(cwd),
+  }));
+}
+
+/** The shortest name of `cwd` none of `others` has at the same depth, or its longest one. */
+function nameApart(cwd: string, others: readonly string[]): DisplayLine {
+  let levels = 0;
+  let name = formatPathLeafForDisplay(cwd);
+  while (others.some((other) => formatPathLeafForDisplay(other, levels) === name)) {
+    levels += 1;
+    const longer = formatPathLeafForDisplay(cwd, levels);
+    if (longer === name) {
+      return name;
+    }
+    name = longer;
+  }
+  return name;
 }

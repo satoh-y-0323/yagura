@@ -20,9 +20,11 @@ function segmentGraphemes(text: string): string[] {
 // The form `formatPathForDisplay` (`untrusted-text.ts`) writes a hidden character out in.
 const WRITTEN_OUT_CHAR = /(\\u\{[0-9A-F]{4,6}\})/;
 
-// A written-out character stands for one character, so it is one grapheme: cut
-// inside, its tail would read as other text.
-function graphemes(text: string): string[] {
+/**
+ * The graphemes of a text prepared for display. A written-out character stands for one
+ * character, so it is one grapheme: cut inside, its tail would read as other text.
+ */
+export function displayGraphemes(text: string): string[] {
   return text
     .split(WRITTEN_OUT_CHAR)
     .flatMap((part, index) => (index % 2 === 1 ? [part] : segmentGraphemes(part)));
@@ -30,7 +32,7 @@ function graphemes(text: string): string[] {
 
 /** Where the visible tail of `name` starts, as a UTF-16 index; its length when it is shown whole. */
 function tailStart(name: string): number {
-  const parts = graphemes(name);
+  const parts = displayGraphemes(name);
   if (parts.length <= SPLIT_THRESHOLD) {
     return name.length;
   }

@@ -14,8 +14,7 @@ import {
 } from '../display/untrusted-text';
 import type { ActionBlockReason, ActionVerdict } from '../keymap/action-availability';
 import { ACTION_IDS, type ActionId } from '../keymap/key-binding';
-import { STATUS_PRESENTATION } from '../status-presentation';
-import { isProminentWindow, needsYou, type NeedsYouInput } from '../status-tone';
+import { needsYou, type NeedsYouInput } from '../status-tone';
 
 /** Windows are looked up by name; commands are the actions, typed after a leading `>`. */
 export type PickerMode = 'windows' | 'commands';
@@ -24,11 +23,17 @@ export type PickerMode = 'windows' | 'commands';
 export interface PickerWindow extends NeedsYouInput {
   windowId: string;
   name: string;
-  /** The room's name, or the folder for a window in no room. */
+  /** The room's name, or the folder's for a window in no room. */
   place: string;
   cwd: string;
+  /** What the window's CLI is called, and the id of its vendor. */
+  cli: string | null;
   vendor: string | null;
   statusWords: string;
+  /** What the window says it asks or does; untrusted text of its CLI. */
+  said: string | null;
+  /** The titles of the plans the window owns; untrusted text of a window. */
+  plans: readonly string[];
 }
 
 /** One action as its row shows it. */
@@ -58,12 +63,23 @@ export interface MarkSpan {
   end: number;
 }
 
+/** Which text of a window it is. */
+type TextRef =
+  { field: 'said' | 'cwd' | 'cli' | 'vendor' | 'statusWords' } | { field: 'plan'; index: number };
+
+/** One text of a window a row can show beside its name and place, and the marked parts of it. */
+export type PickerText = TextRef & { marks: MarkSpan[] };
+
 export interface PickerWindowRow<W extends PickerWindow> {
   kind: 'window';
   key: string;
   window: W;
   isCurrent: boolean;
-  marks: { name: MarkSpan[]; place: MarkSpan[]; cwd: MarkSpan[]; vendor: MarkSpan[] };
+  marks: { name: MarkSpan[]; place: MarkSpan[] };
+  /** What the window does: what it said, else the title of its plan, else its status in words. */
+  doing: PickerText;
+  /** Where the typed words were found that nothing of the row above shows. */
+  elsewhere: PickerText[];
 }
 
 export interface PickerActionRow<A extends PickerAction = PickerAction> {
@@ -116,7 +132,7 @@ export function openingInput(mode: PickerMode): { input: string; caret: number }
   return mode === 'commands' ? { input: COMMAND_PREFIX, caret: 1 } : { input: '', caret: 0 };
 }
 
-/** The picker as it opens in `mode`, with the first row selected. */
+/** The picker as it opens in `mode`, with the row Enter should run selected. */
 export function openPicker<W extends PickerWindow, A extends PickerAction>(
   mode: PickerMode,
   source: PickerSource<W, A>
@@ -224,7 +240,16 @@ function build<W extends PickerWindow, A extends PickerAction>(
   const query = prepareQuery(input);
   const sections =
     mode === 'commands' ? actionSections(query, source) : windowSections(query, source);
-  return finish(input, mode, sections, source, (rows) => rows[0]?.key ?? null);
+  // With nothing typed the window the user is at can be on top, and going there does nothing.
+  const isFirstChoice = (row: PickerRow<W, A>): boolean =>
+    query.words.length > 0 || row.kind !== 'window' || !row.isCurrent;
+  return finish(
+    input,
+    mode,
+    sections,
+    source,
+    (rows) => (rows.find(isFirstChoice) ?? rows[0])?.key ?? null
+  );
 }
 
 function finish<W extends PickerWindow, A extends PickerAction>(
@@ -273,29 +298,22 @@ function windowSections<W extends PickerWindow, A extends PickerAction>(
     if (source.windows.length === 0) {
       return [{ heading: null, rows: newWindowOffer(source) }];
     }
-    const needing = source.windows.filter(needsYou);
-    const others = source.windows.filter((w) => !needsYou(w));
+    const rowsWhere = (isListed: (w: W) => boolean): PickerRow<W, A>[] =>
+      source.windows.filter(isListed).map((w) => windowRow(w, null, source));
     return [
-      {
-        heading: NEEDS_YOU,
-        rows: sortWindows(needing, source).map((w) => windowRow(w, null, source)),
-      },
-      {
-        heading: OTHER_WINDOWS,
-        rows: sortWindows(others, source).map((w) => windowRow(w, null, source)),
-      },
+      { heading: NEEDS_YOU, rows: rowsWhere(needsYou) },
+      { heading: OTHER_WINDOWS, rows: rowsWhere((w) => !needsYou(w)) },
     ];
   }
   const matched = source.windows.flatMap((w) => {
     const match = matchWindow(w, query);
     return match === null ? [] : [{ w, match }];
   });
-  const order = sidebarOrder(source);
-  matched.sort((a, b) => compareRanks(a.match, b.match) || compareByAttention(a.w, b.w, order));
-  const rows = moveCurrentLast(matched, ({ w }) => w.windowId === source.currentId).map(
-    ({ w, match }) => windowRow(w, match.marks, source)
+  // Array sort is stable, so the sidebar order decides among the rest.
+  matched.sort(
+    (a, b) => Number(needsYou(b.w)) - Number(needsYou(a.w)) || compareRanks(a.match, b.match)
   );
-  return [{ heading: null, rows }];
+  return [{ heading: null, rows: matched.map(({ w, match }) => windowRow(w, match, source)) }];
 }
 
 const NEEDS_YOU = { kind: 'needs-you' } as const;
@@ -309,47 +327,9 @@ function newWindowOffer<W extends PickerWindow, A extends PickerAction>(
   return action === undefined ? [] : [actionRow(action, null, false)];
 }
 
-/** Sorts one section with nothing typed; the current window goes last. */
-function sortWindows<W extends PickerWindow, A extends PickerAction>(
-  windows: readonly W[],
-  source: PickerSource<W, A>
-): W[] {
-  const order = sidebarOrder(source);
-  const sorted = [...windows].sort((a, b) => compareByAttention(a, b, order));
-  return moveCurrentLast(sorted, (w) => w.windowId === source.currentId);
-}
-
-/**
- * Prominent windows first, among them those needing the user, then the status
- * rank and the sidebar order. Ranking unknown above a reported input wait
- * keeps an unconfirmed status from reading as a quiet one.
- */
-function compareByAttention(
-  a: PickerWindow,
-  b: PickerWindow,
-  order: ReadonlyMap<string, number>
-): number {
-  return (
-    Number(isProminentWindow(b)) - Number(isProminentWindow(a)) ||
-    Number(needsYou(b)) - Number(needsYou(a)) ||
-    STATUS_PRESENTATION[a.detected.status].rank - STATUS_PRESENTATION[b.detected.status].rank ||
-    (order.get(a.windowId) ?? 0) - (order.get(b.windowId) ?? 0)
-  );
-}
-
-function sidebarOrder<W extends PickerWindow, A extends PickerAction>(
-  source: PickerSource<W, A>
-): Map<string, number> {
-  return new Map(source.windows.map((w, index) => [w.windowId, index]));
-}
-
-function moveCurrentLast<T>(items: T[], isCurrent: (item: T) => boolean): T[] {
-  return [...items.filter((item) => !isCurrent(item)), ...items.filter(isCurrent)];
-}
-
 function windowRow<W extends PickerWindow, A extends PickerAction>(
   window: W,
-  marks: PickerWindowRow<W>['marks'] | null,
+  match: WindowMatch | null,
   source: PickerSource<W, A>
 ): PickerWindowRow<W> {
   return {
@@ -357,7 +337,9 @@ function windowRow<W extends PickerWindow, A extends PickerAction>(
     key: `window:${window.windowId}`,
     window,
     isCurrent: window.windowId === source.currentId,
-    marks: marks ?? { name: [], place: [], cwd: [], vendor: [] },
+    marks: match?.marks ?? { name: [], place: [] },
+    doing: match?.doing ?? { ...doingOf(window), marks: [] },
+    elsewhere: match?.elsewhere ?? [],
   };
 }
 
@@ -420,8 +402,7 @@ function refreshWindowSections<W extends PickerWindow, A extends PickerAction>(
 ): PickerSection<W, A>[] {
   const query = prepareQuery(state.input);
   const byId = new Map(source.windows.map((w) => [w.windowId, w]));
-  const marksFor = (w: W) =>
-    query.words.length === 0 ? null : (matchWindow(w, query)?.marks ?? null);
+  const matchOf = (w: W) => (query.words.length === 0 ? null : matchWindow(w, query));
   const sections: PickerSection<W, A>[] = state.sections.map((section) => ({
     heading: section.heading,
     rows: section.rows.flatMap((row): PickerRow<W, A>[] => {
@@ -430,7 +411,7 @@ function refreshWindowSections<W extends PickerWindow, A extends PickerAction>(
         return [];
       }
       const now = byId.get(row.window.windowId);
-      return now === undefined ? [] : [windowRow(now, marksFor(now), source)];
+      return now === undefined ? [] : [windowRow(now, matchOf(now), source)];
     }),
   }));
 
@@ -441,7 +422,7 @@ function refreshWindowSections<W extends PickerWindow, A extends PickerAction>(
     if (query.words.length > 0) {
       const match = matchWindow(w, query);
       if (match !== null) {
-        sectionFor(sections, null, sections.length).rows.push(windowRow(w, match.marks, source));
+        sectionFor(sections, null, sections.length).rows.push(windowRow(w, match, source));
       }
       continue;
     }
@@ -516,11 +497,17 @@ type WordForm = keyof typeof WORD_FORMS;
 /** The form each window field is shown in; the status words are UI text. */
 const WINDOW_FIELD_FORMS = {
   name: 'line',
-  vendor: 'line',
   place: 'path',
+  said: 'line',
+  plan: 'line',
   cwd: 'path',
+  cli: 'line',
+  vendor: 'line',
   statusWords: 'typed',
-} as const satisfies Record<keyof PickerWindowRow<PickerWindow>['marks'] | 'statusWords', WordForm>;
+} as const satisfies Record<
+  keyof PickerWindowRow<PickerWindow>['marks'] | TextRef['field'],
+  WordForm
+>;
 
 /** An action's texts are all UI text. */
 const ACTION_FIELD_FORM: WordForm = 'typed';
@@ -585,9 +572,9 @@ interface Rank {
   outsideNameWords: number;
 }
 
-/** A row's match: its rank and the marked parts of its texts. */
-interface Match<M> extends Rank {
-  marks: M;
+/** An action's match: its rank and the marked parts of its name. */
+interface ActionMatch extends Rank {
+  marks: { name: MarkSpan[] };
 }
 
 function compareRanks(a: Rank, b: Rank): number {
@@ -600,32 +587,85 @@ function compareRanks(a: Rank, b: Rank): number {
  */
 const OTHER_FIELD_STAGE = 4;
 
-function matchWindow(
-  w: PickerWindow,
-  query: Query
-): Match<PickerWindowRow<PickerWindow>['marks']> | null {
+interface WindowMatch extends Rank {
+  marks: PickerWindowRow<PickerWindow>['marks'];
+  doing: PickerText;
+  elsewhere: PickerText[];
+}
+
+/** The text `ref` names, `null` when the window has none. */
+export function pickerText<W extends PickerWindow>(
+  w: W,
+  ref: TextRef
+):
+  W['statusWords'] | W['plans'][number] | NonNullable<W['said' | 'cwd' | 'cli' | 'vendor']> | null {
+  return ref.field === 'plan' ? (w.plans[ref.index] ?? null) : w[ref.field];
+}
+
+/** What a row says its window does. */
+function doingOf(w: PickerWindow): TextRef {
+  if (w.said !== null) {
+    return { field: 'said' };
+  }
+  return w.plans.length > 0 ? { field: 'plan', index: 0 } : { field: 'statusWords' };
+}
+
+/** Every text of a window but its name and place, in the order a hit in them is told. */
+function textRefsOf(w: PickerWindow): TextRef[] {
+  return [
+    { field: 'said' },
+    ...w.plans.map((_, index): TextRef => ({ field: 'plan', index })),
+    { field: 'cwd' },
+    { field: 'cli' },
+    { field: 'vendor' },
+    { field: 'statusWords' },
+  ];
+}
+
+function isSameText(a: TextRef, b: TextRef): boolean {
+  return a.field === b.field && (a.field !== 'plan' || b.field !== 'plan' || a.index === b.index);
+}
+
+function matchWindow(w: PickerWindow, query: Query): WindowMatch | null {
   const name = fieldOf(w.name, WINDOW_FIELD_FORMS.name);
   const place = fieldOf(w.place, WINDOW_FIELD_FORMS.place);
-  const cwd = fieldOf(w.cwd, WINDOW_FIELD_FORMS.cwd);
-  const vendor = w.vendor === null ? null : fieldOf(w.vendor, WINDOW_FIELD_FORMS.vendor);
-  const statusWords = fieldOf(w.statusWords, WINDOW_FIELD_FORMS.statusWords);
-  const others = [place, cwd, ...(vendor === null ? [] : [vendor]), statusWords];
-  const rank = stageOf(name, others, query);
+  const texts = textRefsOf(w).flatMap((ref) => {
+    const text = pickerText(w, ref);
+    return text === null ? [] : [{ ref, field: fieldOf(text, WINDOW_FIELD_FORMS[ref.field]) }];
+  });
+  const rank = stageOf(name, [place, ...texts.map(({ field }) => field)], query);
   if (rank === null) {
     return null;
+  }
+  const doing = doingOf(w);
+  const shown = texts.find(({ ref }) => isSameText(ref, doing));
+  const drawn = [name, place, ...(shown === undefined ? [] : [shown.field])];
+  // A word the row shows already is not told a second time, and one it does not show is told once.
+  let untold = query.words.filter((word) => !drawn.some((field) => holds(field, word)));
+  const elsewhere: PickerText[] = [];
+  for (const { ref, field } of texts) {
+    const told = untold.filter((word) => holds(field, word));
+    if (told.length > 0) {
+      elsewhere.push({ ...ref, marks: wordMarks(field, told) });
+      untold = untold.filter((word) => !told.includes(word));
+    }
   }
   return {
     ...rank,
     marks: {
-      name: rank.stage === 0 ? [wholeSpan(name.text)] : fieldMarks(name, query),
-      place: fieldMarks(place, query),
-      cwd: fieldMarks(cwd, query),
-      vendor: vendor === null ? [] : fieldMarks(vendor, query),
+      name: rank.stage === 0 ? [wholeSpan(name.text)] : wordMarks(name, query.words),
+      place: wordMarks(place, query.words),
     },
+    doing: { ...doing, marks: shown === undefined ? [] : wordMarks(shown.field, query.words) },
+    elsewhere,
   };
 }
 
-function matchAction(action: PickerAction, query: Query): Match<{ name: MarkSpan[] }> | null {
+function holds(field: Field, word: Forms): boolean {
+  return field.text.folded.includes(word[field.form]);
+}
+
+function matchAction(action: PickerAction, query: Query): ActionMatch | null {
   const name = fieldOf(action.name, ACTION_FIELD_FORM);
   const others = [
     fieldOf(action.keywords, ACTION_FIELD_FORM),
@@ -637,7 +677,7 @@ function matchAction(action: PickerAction, query: Query): Match<{ name: MarkSpan
   }
   return {
     ...rank,
-    marks: { name: rank.stage === 0 ? [wholeSpan(name.text)] : fieldMarks(name, query) },
+    marks: { name: rank.stage === 0 ? [wholeSpan(name.text)] : wordMarks(name, query.words) },
   };
 }
 
@@ -652,7 +692,7 @@ function stageOf(name: Field, others: readonly Field[], query: Query): Rank | nu
   for (const word of query.words) {
     const inName = nameStage(name.text.folded, word[name.form]);
     if (inName === null) {
-      if (!others.some((field) => field.text.folded.includes(word[field.form]))) {
+      if (!others.some((field) => holds(field, word))) {
         return null;
       }
       outsideNameWords += 1;
@@ -664,10 +704,10 @@ function stageOf(name: Field, others: readonly Field[], query: Query): Rank | nu
     : { stage: worst, outsideNameWords };
 }
 
-function fieldMarks(field: Field, query: Query): MarkSpan[] {
+function wordMarks(field: Field, words: readonly Forms[]): MarkSpan[] {
   return marksOf(
     field.text,
-    query.words.map((word) => word[field.form])
+    words.map((word) => word[field.form])
   );
 }
 
