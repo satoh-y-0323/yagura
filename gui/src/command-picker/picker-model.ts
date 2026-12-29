@@ -6,6 +6,7 @@
  * locale, the IPC or the stores.
  */
 
+import { displayGraphemes } from '../chat/middle-ellipsis';
 import { createGraphemeSegmenter } from '../display/graphemes';
 import {
   formatPathForDisplay,
@@ -25,6 +26,10 @@ export interface PickerWindow extends NeedsYouInput {
   name: string;
   /** The room's name, or the folder's for a window in no room. */
   place: string;
+  /** The folder's name, with as many of the folders above it as tell it from the others in use. */
+  folder: string;
+  /** The window's ID as shown, which no two windows share. */
+  shownId: string;
   cwd: string;
   /** What the window's CLI is called, and the id of its vendor. */
   cli: string | null;
@@ -63,9 +68,12 @@ export interface MarkSpan {
   end: number;
 }
 
-/** Which text of a window it is. */
-type TextRef =
+/** Which of the searched texts of a window it is. */
+type SearchedRef =
   { field: 'said' | 'cwd' | 'cli' | 'vendor' | 'statusWords' } | { field: 'plan'; index: number };
+
+/** Which text of a window it is; the folder's name and the ID only tell windows apart. */
+type TextRef = SearchedRef | { field: 'folder' | 'shownId' };
 
 /** One text of a window a row can show beside its name and place, and the marked parts of it. */
 export type PickerText = TextRef & { marks: MarkSpan[] };
@@ -80,6 +88,8 @@ export interface PickerWindowRow<W extends PickerWindow> {
   doing: PickerText;
   /** Where the typed words were found that nothing of the row above shows. */
   elsewhere: PickerText[];
+  /** What tells the window from another listed one of the same name and place. */
+  apart: PickerText[];
 }
 
 export interface PickerActionRow<A extends PickerAction = PickerAction> {
@@ -259,7 +269,7 @@ function finish<W extends PickerWindow, A extends PickerAction>(
   source: PickerSource<W, A>,
   selectedIn: (rows: PickerRow<W, A>[]) => string | null
 ): PickerState<W, A> {
-  const kept = sections.filter((section) => section.rows.length > 0);
+  const kept = toldApart(sections.filter((section) => section.rows.length > 0));
   const rows = kept.flatMap((section) => section.rows);
   return {
     input,
@@ -269,6 +279,34 @@ function finish<W extends PickerWindow, A extends PickerAction>(
     selected: selectedIn(rows),
     knownWindowIds: new Set(source.windows.map((w) => w.windowId)),
   };
+}
+
+/** Gives the rows that show the same name and place their folder, and their ID where that is one too. */
+function toldApart<W extends PickerWindow, A extends PickerAction>(
+  sections: PickerSection<W, A>[]
+): PickerSection<W, A>[] {
+  const alike = new Map<string, W[]>();
+  const shownAs = ({ name, place }: W): string => JSON.stringify([name, place]);
+  for (const row of sections.flatMap((section) => section.rows)) {
+    if (row.kind === 'window') {
+      const key = shownAs(row.window);
+      alike.set(key, [...(alike.get(key) ?? []), row.window]);
+    }
+  }
+  const apart = (window: W): PickerText[] => {
+    const twins = (alike.get(shownAs(window)) ?? []).filter((other) => other !== window);
+    const inOther = twins.filter((other) => other.folder !== window.folder);
+    return [
+      ...(inOther.length > 0 ? [{ field: 'folder' as const, marks: [] }] : []),
+      ...(inOther.length < twins.length ? [{ field: 'shownId' as const, marks: [] }] : []),
+    ];
+  };
+  return sections.map((section) => ({
+    ...section,
+    rows: section.rows.map((row) =>
+      row.kind === 'window' ? { ...row, apart: apart(row.window) } : row
+    ),
+  }));
 }
 
 function emptyOf<W extends PickerWindow, A extends PickerAction>(
@@ -309,9 +347,13 @@ function windowSections<W extends PickerWindow, A extends PickerAction>(
     const match = matchWindow(w, query);
     return match === null ? [] : [{ w, match }];
   });
+  // A window named in full is the one looked for, so it goes above even one that waits.
   // Array sort is stable, so the sidebar order decides among the rest.
   matched.sort(
-    (a, b) => Number(needsYou(b.w)) - Number(needsYou(a.w)) || compareRanks(a.match, b.match)
+    (a, b) =>
+      Number(isWholeName(b.match)) - Number(isWholeName(a.match)) ||
+      Number(needsYou(b.w)) - Number(needsYou(a.w)) ||
+      compareRanks(a.match, b.match)
   );
   return [{ heading: null, rows: matched.map(({ w, match }) => windowRow(w, match, source)) }];
 }
@@ -340,6 +382,7 @@ function windowRow<W extends PickerWindow, A extends PickerAction>(
     marks: match?.marks ?? { name: [], place: [] },
     doing: match?.doing ?? { ...doingOf(window), marks: [] },
     elsewhere: match?.elsewhere ?? [],
+    apart: [],
   };
 }
 
@@ -505,7 +548,7 @@ const WINDOW_FIELD_FORMS = {
   vendor: 'line',
   statusWords: 'typed',
 } as const satisfies Record<
-  keyof PickerWindowRow<PickerWindow>['marks'] | TextRef['field'],
+  keyof PickerWindowRow<PickerWindow>['marks'] | SearchedRef['field'],
   WordForm
 >;
 
@@ -577,14 +620,19 @@ interface ActionMatch extends Rank {
   marks: { name: MarkSpan[] };
 }
 
+function isWholeName(rank: Rank): boolean {
+  return rank.stage === WHOLE_NAME_STAGE;
+}
+
 function compareRanks(a: Rank, b: Rank): number {
   return a.stage - b.stage || a.outsideNameWords - b.outsideNameWords;
 }
 
 /**
  * Stage 0 is the whole name; 1 its start; 2 a word start in it; 3 its middle.
- * A row takes this stage when any of its words is found only in another field.
+ * A row takes the last stage when any of its words is found only in another field.
  */
+const WHOLE_NAME_STAGE = 0;
 const OTHER_FIELD_STAGE = 4;
 
 interface WindowMatch extends Rank {
@@ -594,16 +642,19 @@ interface WindowMatch extends Rank {
 }
 
 /** The text `ref` names, `null` when the window has none. */
-export function pickerText<W extends PickerWindow>(
+function pickerText<W extends PickerWindow>(
   w: W,
   ref: TextRef
 ):
-  W['statusWords'] | W['plans'][number] | NonNullable<W['said' | 'cwd' | 'cli' | 'vendor']> | null {
+  | W['statusWords']
+  | W['plans'][number]
+  | NonNullable<W['said' | 'cwd' | 'cli' | 'vendor' | 'folder' | 'shownId']>
+  | null {
   return ref.field === 'plan' ? (w.plans[ref.index] ?? null) : w[ref.field];
 }
 
 /** What a row says its window does. */
-function doingOf(w: PickerWindow): TextRef {
+function doingOf(w: PickerWindow): SearchedRef {
   if (w.said !== null) {
     return { field: 'said' };
   }
@@ -611,10 +662,10 @@ function doingOf(w: PickerWindow): TextRef {
 }
 
 /** Every text of a window but its name and place, in the order a hit in them is told. */
-function textRefsOf(w: PickerWindow): TextRef[] {
+function textRefsOf(w: PickerWindow): SearchedRef[] {
   return [
     { field: 'said' },
-    ...w.plans.map((_, index): TextRef => ({ field: 'plan', index })),
+    ...w.plans.map((_, index): SearchedRef => ({ field: 'plan', index })),
     { field: 'cwd' },
     { field: 'cli' },
     { field: 'vendor' },
@@ -653,7 +704,7 @@ function matchWindow(w: PickerWindow, query: Query): WindowMatch | null {
   return {
     ...rank,
     marks: {
-      name: rank.stage === 0 ? [wholeSpan(name.text)] : wordMarks(name, query.words),
+      name: isWholeName(rank) ? [wholeSpan(name.text)] : wordMarks(name, query.words),
       place: wordMarks(place, query.words),
     },
     doing: { ...doing, marks: shown === undefined ? [] : wordMarks(shown.field, query.words) },
@@ -677,7 +728,7 @@ function matchAction(action: PickerAction, query: Query): ActionMatch | null {
   }
   return {
     ...rank,
-    marks: { name: rank.stage === 0 ? [wholeSpan(name.text)] : wordMarks(name, query.words) },
+    marks: { name: isWholeName(rank) ? [wholeSpan(name.text)] : wordMarks(name, query.words) },
   };
 }
 
@@ -700,7 +751,7 @@ function stageOf(name: Field, others: readonly Field[], query: Query): Rank | nu
     worst = Math.max(worst, inName ?? OTHER_FIELD_STAGE);
   }
   return collapseSpaces(name.text.folded) === query.whole[name.form]
-    ? { stage: 0, outsideNameWords: 0 }
+    ? { stage: WHOLE_NAME_STAGE, outsideNameWords: 0 }
     : { stage: worst, outsideNameWords };
 }
 
@@ -772,11 +823,16 @@ interface FoldedText {
 const segmenter = createGraphemeSegmenter();
 const FALLBACK_CLUSTER = /\P{M}[\p{M}\u{FF9E}\u{FF9F}]*|\p{M}+/gu;
 
-function clustersOf(text: string): string[] {
+function segmentClusters(text: string): string[] {
   if (segmenter === null) {
     return text.match(FALLBACK_CLUSTER) ?? [];
   }
   return Array.from(segmenter.segment(text), (part) => part.segment);
+}
+
+/** A written-out character is one cluster, so a word found inside it marks all of it. */
+function clustersOf(text: string): string[] {
+  return displayGraphemes(text, segmentClusters);
 }
 
 function fold(text: string): FoldedText {

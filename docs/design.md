@@ -274,7 +274,8 @@ white until it can be read. The outline of a control and the edge of the weak la
 - **The menu of a window is headed by its name.** Its operations come first, then its theme, then what is only told.
 - **A row of the search is one line**: the status mark as in the list on the left, the name, what the window asks or
   does, the room and how long. Its order is that of the list, with the windows that wait for you on top. What a
-  window or its CLI wrote is cut before the name is, and is kept apart from the words of yagura.
+  window or its CLI wrote is cut before the name is, and is kept apart from the words of yagura, also when it is
+  read out. Rows of the same name and place show what tells them apart.
 
 ## Samples
 

@@ -28,7 +28,6 @@
     moveSelection,
     openPicker,
     openingInput,
-    pickerText,
     pointAt,
     pressOpenKey,
     refreshPicker,
@@ -48,6 +47,7 @@
     sliceDisplayText,
     sliceUiText,
   } from '../display/untrusted-text';
+  import { folderNames } from '../session/open-folders';
   import type { ActionVerdict } from '../keymap/action-availability';
   import { defaultKeysFor } from '../keymap/default-keymap';
   import type { ActionId } from '../keymap/key-binding';
@@ -71,11 +71,13 @@
     describeWaited,
     picker,
     settings,
+    workArea,
   } from '../ui-messages';
   import Icon from './Icon.svelte';
   import ModalDialog from './ModalDialog.svelte';
   import QueuedMark from './QueuedMark.svelte';
   import StatusBadge from './StatusBadge.svelte';
+  import WindowMark from './WindowMark.svelte';
   import { keepFocus } from './focus-keeper';
 
   keepFocus();
@@ -110,6 +112,8 @@
   interface PickerEntry extends PickerWindow {
     name: DisplayLine;
     place: DisplayLine;
+    folder: DisplayLine;
+    shownId: DisplayLine;
     cwd: DisplayLine;
     cli: DisplayLine | null;
     vendor: DisplayLine | null;
@@ -130,6 +134,10 @@
   const PAGE_ROWS = 10;
   // Read once typing pauses; the delay paces the screen reader and nothing else.
   const ANNOUNCE_DELAY_MS = 500;
+  // How many narrow letters a text is sure to show: one with most of the row to itself, and one
+  // whose share of it the style sheet caps, or that gives up width to what stands beside it.
+  const WIDE_ROOM = 20;
+  const NARROW_ROOM = 12;
 
   const instance = instanceCount++;
   const listId = `command-picker-${instance}-list`;
@@ -141,11 +149,16 @@
   let announcement: UiText | null = null;
   let announceTimer: ReturnType<typeof setTimeout> | null = null;
 
-  function pickerWindowOf(entry: WindowEntry): PickerEntry {
+  function pickerWindowOf(
+    entry: WindowEntry,
+    folders: ReadonlyMap<string, DisplayLine>
+  ): PickerEntry {
     return {
       windowId: entry.windowId,
       name: entry.displayName,
       place: entry.room?.displayName ?? formatPathLeafForDisplay(entry.cwd),
+      folder: folders.get(entry.cwd) ?? entry.displayCwd,
+      shownId: entry.displayWindowId,
       cwd: entry.displayCwd,
       cli: cliNames.get(entry.windowId) ?? null,
       vendor: entry.displayVendor,
@@ -171,8 +184,9 @@
   }
 
   function sourceNow(): PickerSource<PickerEntry, PickerEntryAction> {
+    const folders = folderNames([...new Set(windows.map(({ cwd }) => cwd))]);
     return {
-      windows: windows.map(pickerWindowOf),
+      windows: windows.map((entry) => pickerWindowOf(entry, folders)),
       isWindowListRead,
       currentId,
       actions: actionsNow(),
@@ -369,19 +383,20 @@
 
   /**
    * Cuts a shown text into the runs a row draws: what a row could not show for
-   * its width is left out in front of a match, and the matches are marked.
+   * its width, `room` narrow letters, is left out in front of a match, and the matches are marked.
    * `cut` takes the part of the text between two UTF-16 offsets.
    */
   function piecesOf(
     text: string,
     marks: readonly MarkSpan[],
+    room: number,
     cut: (from: number, to: number) => DisplayLine | UiText
   ): TextPiece[] {
     const points = Array.from(text);
     const offset = (point: number): number => points.slice(0, point).join('').length;
     const pieces: TextPiece[] = [];
     let shownTo = 0;
-    for (const part of excerptOf(text, marks)) {
+    for (const part of excerptOf(text, marks, room)) {
       let at = part.start;
       const add = (to: number, marked: boolean): void => {
         if (to > at) {
@@ -401,36 +416,48 @@
     return pieces;
   }
 
-  function markedText(text: DisplayLine, marks: readonly MarkSpan[]): TextPiece[] {
-    return piecesOf(text, marks, (from, to) => sliceDisplayText(text, from, to));
+  function markedText(
+    text: DisplayLine,
+    marks: readonly MarkSpan[],
+    room = WIDE_ROOM
+  ): TextPiece[] {
+    return piecesOf(text, marks, room, (from, to) => sliceDisplayText(text, from, to));
   }
 
-  function markedUiText(text: UiText, marks: readonly MarkSpan[]): TextPiece[] {
-    return piecesOf(text, marks, (from, to) => sliceUiText(text, from, to));
+  function markedUiText(text: UiText, marks: readonly MarkSpan[], room = WIDE_ROOM): TextPiece[] {
+    return piecesOf(text, marks, room, (from, to) => sliceUiText(text, from, to));
   }
 
   /** The runs of one of a window's texts. */
-  function markedPart(w: PickerEntry, part: PickerText): TextPiece[] {
+  function markedPart(w: PickerEntry, part: PickerText, room: number): TextPiece[] {
     if (part.field === 'statusWords') {
-      return markedUiText(w.statusWords, part.marks);
+      return markedUiText(w.statusWords, part.marks, room);
     }
     const text = part.field === 'plan' ? (w.plans[part.index] ?? null) : w[part.field];
-    return text === null ? [] : markedText(text, part.marks);
+    return text === null ? [] : markedText(text, part.marks, room);
   }
 
-  /** What the row's accessible name leaves out: what the window does, since when, and the rest. */
+  /** What the row's accessible name leaves out: since when, what the window does, and the rest. */
   function detailsOf(row: PickerWindowRow<PickerEntry>, lasted: UiText | null): UiText | null {
-    const { entry } = row.window;
-    const told = [row.doing, ...row.elsewhere]
-      .filter(({ field }) => field !== 'statusWords')
-      .map((part) => pickerText(row.window, part));
-    return describePickerWindowDetails(
-      [
-        ...told,
+    const w = row.window;
+    const { queuedCount } = w.entry;
+    const parts = [row.doing, ...row.elsewhere, ...row.apart];
+    const shows = (field: PickerText['field']): boolean =>
+      parts.some((part) => part.field === field);
+    return describePickerWindowDetails({
+      told: [
         lasted,
-        entry.queuedCount === undefined ? null : describeQueuedMessages(entry.queuedCount),
-      ].filter((line) => line !== null)
-    );
+        queuedCount === undefined ? null : describeQueuedMessages(queuedCount),
+        shows('shownId') ? workArea.windowMark(w.shownId) : null,
+        shows('cli') ? w.cli : null,
+        shows('vendor') ? w.vendor : null,
+      ].filter((line) => line !== null),
+      folders: [...(shows('cwd') ? [w.cwd] : []), ...(shows('folder') ? [w.folder] : [])],
+      plans: parts.flatMap((part) =>
+        part.field === 'plan' ? w.plans.slice(part.index, part.index + 1) : []
+      ),
+      said: shows('said') ? w.said : null,
+    });
   }
 
   function keyLabelOf(currentKeys: Keys, action: ActionId): UiText | null {
@@ -525,6 +552,7 @@
               {@const wait = lasting.get(w.windowId) ?? { minutes: null, lamp: 'outline' as const }}
               {@const lasted = wait.minutes === null ? null : describeWaited(wait.minutes)}
               {@const details = detailsOf(row, lasted)}
+              {@const isDoingWide = row.elsewhere.length === 0 && row.apart.length === 0}
               <!-- The combobox's input takes the keys; an option is only pointed at, never focused. -->
               <!-- svelte-ignore a11y_click_events_have_key_events -->
               <div
@@ -567,7 +595,11 @@
                   {#if row.doing.field === 'plan'}
                     <Icon name="square-kanban" size="xs" />
                   {/if}
-                  <bdi class="command-picker__cut">{@render marked(markedPart(w, row.doing))}</bdi>
+                  <bdi class="command-picker__cut"
+                    >{@render marked(
+                      markedPart(w, row.doing, isDoingWide ? WIDE_ROOM : NARROW_ROOM)
+                    )}</bdi
+                  >
                 </span>
                 {#each row.elsewhere as part, index (index)}
                   <span class="command-picker__elsewhere" data-from={part.field}>
@@ -576,13 +608,25 @@
                     {:else if part.field === 'cwd'}
                       <Icon name="folder" size="xs" />
                     {/if}
-                    <bdi class="command-picker__cut">{@render marked(markedPart(w, part))}</bdi>
+                    <bdi class="command-picker__cut"
+                      >{@render marked(markedPart(w, part, NARROW_ROOM))}</bdi
+                    >
+                  </span>
+                {/each}
+                {#each row.apart as part (part.field)}
+                  <span class="command-picker__elsewhere" data-from={part.field}>
+                    {#if part.field === 'shownId'}
+                      <WindowMark mark={w.entry.mark} windowId={w.shownId} />
+                    {:else}
+                      <Icon name="folder" size="xs" />
+                      <bdi class="command-picker__cut">{w.folder}</bdi>
+                    {/if}
                   </span>
                 {/each}
                 <span class="command-picker__place">
                   <Icon name={w.entry.room === null ? 'folder' : 'messages-square'} size="xs" />
                   <span class="command-picker__cut"
-                    >{@render marked(markedText(w.place, row.marks.place))}</span
+                    >{@render marked(markedText(w.place, row.marks.place, NARROW_ROOM))}</span
                   >
                 </span>
                 <span class="command-picker__end">
@@ -795,6 +839,11 @@
   .command-picker__elsewhere {
     flex: 0 1 auto;
     max-width: var(--search-elsewhere-max-width);
+  }
+
+  /* An ID that is cut tells nothing. */
+  .command-picker__elsewhere[data-from='shownId'] {
+    flex-shrink: 0;
   }
 
   .command-picker__place {

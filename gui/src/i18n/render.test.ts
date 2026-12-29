@@ -540,11 +540,23 @@ describe('describePickerWindowRow and describePickerActionRow', () => {
   });
 
   it('reads what a window does, and what else was found, as sentences after its row', () => {
-    const lines = [sanitizeForDisplay('Fixing the login form'), sanitizeForDisplay('3 min')];
-    expect(describePickerWindowDetails(dummyMessages, lines)).toBe(
-      dummyMessages.formats.sentences(lines)
+    const said = sanitizeForDisplay('Fixing the login form');
+    const title = sanitizeForDisplay('Checkout');
+    const told = [sanitizeForDisplay('3 min')];
+    const { picker, formats } = dummyMessages;
+    // What a window wrote is last and announced, so nothing in it is heard as yagura's words.
+    expect(
+      describePickerWindowDetails(dummyMessages, { told, folders: [CWD], plans: [title], said })
+    ).toBe(
+      formats.sentences([
+        ...told,
+        picker.windowFolder(CWD),
+        picker.windowPlan(title),
+        picker.windowSays(said),
+      ])
     );
-    expect(describePickerWindowDetails(dummyMessages, [])).toBeNull();
+    const nothing = { told: [], folders: [], plans: [], said: null };
+    expect(describePickerWindowDetails(dummyMessages, nothing)).toBeNull();
   });
 
   it('reads an action row as its name, with its key only when it has one', () => {

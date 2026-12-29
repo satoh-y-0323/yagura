@@ -48,6 +48,7 @@ import {
   describeWindowLocation as renderDescribeWindowLocation,
   describeWindowRow as renderDescribeWindowRow,
   foldedFailureReason,
+  type PickerWindowDetailsFacts,
   type PickerWindowRowFacts,
   type WindowLocationFacts,
 } from './i18n/render';
@@ -490,7 +491,7 @@ export function describeActionBlock(reason: ActionBlockReason): UiText {
   return renderDescribeActionBlock(messages, reason);
 }
 
-export type { PickerWindowRowFacts };
+export type { PickerWindowDetailsFacts, PickerWindowRowFacts };
 
 /**
  * Describes a picker window row as its accessible name.
@@ -502,12 +503,10 @@ export function describePickerWindowRow(facts: PickerWindowRowFacts): UiText {
 
 /**
  * Describes what a picker window row shows beside its accessible name, `null` with nothing to say.
- * @param lines what the window does, since when, its queued messages and what else was found
+ * @param facts what yagura tells of the window, and what the window or its CLI wrote
  */
-export function describePickerWindowDetails(
-  lines: readonly (UiText | DisplayLine)[]
-): UiText | null {
-  return renderDescribePickerWindowDetails(messages, lines);
+export function describePickerWindowDetails(facts: PickerWindowDetailsFacts): UiText | null {
+  return renderDescribePickerWindowDetails(messages, facts);
 }
 
 /**

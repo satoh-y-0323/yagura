@@ -43,6 +43,7 @@ const STATUS_WORDS: Record<WindowStatus, string> = {
 interface WindowOptions {
   name?: string;
   place?: string;
+  folder?: string;
   cwd?: string;
   cli?: string | null;
   vendor?: string | null;
@@ -58,6 +59,8 @@ function win(id: string, status: WindowStatus, options: WindowOptions = {}): Pic
     windowId: id,
     name: options.name ?? `name-${id}`,
     place: options.place ?? 'room',
+    folder: options.folder ?? id,
+    shownId: id,
     cwd: options.cwd ?? `/w/${id}`,
     cli: options.cli ?? null,
     vendor: options.vendor === undefined ? 'vendor' : options.vendor,
@@ -295,11 +298,65 @@ describe('picker-model: the windows as the user types', () => {
   it('puts a window that needs the user above a better match, and matches in the name first in each part', () => {
     const src = source([
       win('elsewhere', 'idle', { said: 'Reading what the reviewer wrote' }),
-      win('r', 'idle', { name: 'reviewer' }),
+      win('r', 'idle', { name: 'reviewer-1' }),
       win('waits-elsewhere', 'waiting_input', { said: 'Ask the reviewer?' }),
       win('waits', 'waiting_approval', { name: 'reviewer-2' }),
     ]);
     expect(idsOf(typed(src, 'reviewer'))).toEqual(['waits', 'waits-elsewhere', 'r', 'elsewhere']);
+  });
+
+  it('puts a window named in full above one that waits, whatever its letter case', () => {
+    const src = source([
+      win('waits', 'waiting_input', { said: 'Run it against main?' }),
+      win('waits-longer-name', 'waiting_approval', { name: 'main-2' }),
+      win('named', 'idle', { name: 'Main' }),
+    ]);
+    expect(idsOf(typed(src, ' main '))).toEqual(['named', 'waits-longer-name', 'waits']);
+    expect(idsOf(typed(src, 'mai'))).toEqual(['waits-longer-name', 'waits', 'named']);
+
+    const both = source([
+      win('quiet', 'idle', { name: 'main' }),
+      win('waiting', 'waiting_input', { name: 'main' }),
+    ]);
+    expect(idsOf(typed(both, 'main'))).toEqual(['waiting', 'quiet']);
+  });
+
+  it('tells rows of one name and place apart by their folder, and by their ID where that is one too', () => {
+    const api = { name: 'api', place: 'shop' };
+    const src = source([
+      win('a', 'idle', { ...api, folder: 'app · work' }),
+      win('b', 'waiting_input', { ...api, folder: 'app · play' }),
+      win('elsewhere', 'idle', { ...api, place: 'bank' }),
+      win('c', 'idle', { name: 'web', place: 'shop', folder: 'web' }),
+      win('d', 'idle', { name: 'web', place: 'shop', folder: 'web' }),
+    ]);
+    const apartOf = (state: ReturnType<typeof typed>, id: string) =>
+      windowRowOf(state, id).apart.map(({ field }) => field);
+    const state = openPicker('windows', src);
+    expect(['a', 'b', 'elsewhere', 'c', 'd'].map((id) => apartOf(state, id))).toEqual([
+      ['folder'],
+      ['folder'],
+      [],
+      ['shownId'],
+      ['shownId'],
+    ]);
+
+    // Only among the rows that are listed, and still so once one of them is gone.
+    expect(apartOf(typed(src, 'api needs'), 'b')).toEqual([]);
+    const without = source(src.windows.filter(({ windowId }) => windowId !== 'd'));
+    expect(apartOf(refreshPicker(state, without), 'c')).toEqual([]);
+
+    const three = source([
+      win('a', 'idle', { ...api, folder: 'app · work' }),
+      win('b', 'idle', { ...api, folder: 'app · work' }),
+      win('c', 'idle', { ...api, folder: 'app · play' }),
+    ]);
+    const all = openPicker('windows', three);
+    expect(['a', 'b', 'c'].map((id) => apartOf(all, id))).toEqual([
+      ['folder', 'shownId'],
+      ['folder', 'shownId'],
+      ['folder'],
+    ]);
   });
 
   it('matches the whole name with the words as typed, repeated words and runs of spaces included', () => {
@@ -445,7 +502,8 @@ describe('picker-model: folding what is typed and what is shown', () => {
   it('marks by code point on a cwd with a hidden character written out', () => {
     const src = source([win('a', 'idle', { name: 'alpha', cwd: '/tmp/\\u{202E}evil' })]);
     expect(elsewhereMarks(typed(src, 'evil'), 'a', 'cwd')).toEqual([{ start: 13, end: 17 }]);
-    expect(elsewhereMarks(typed(src, '202e'), 'a', 'cwd')).toEqual([{ start: 8, end: 12 }]);
+    // Found inside what is written out, all of it is marked: it stands for one character.
+    expect(elsewhereMarks(typed(src, '202e'), 'a', 'cwd')).toEqual([{ start: 5, end: 13 }]);
 
     // The typed hidden character is prepared like the field it is matched against.
     const zwnj = source([

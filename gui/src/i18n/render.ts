@@ -576,15 +576,34 @@ export function describePickerWindowRow(messages: Messages, facts: PickerWindowR
   return facts.isCurrent ? messages.picker.windowRowCurrent(placed) : placed;
 }
 
+/** What a picker window row shows beside its accessible name; see {@link describePickerWindowDetails}. */
+export interface PickerWindowDetailsFacts {
+  /** What yagura tells of the window: since when, its queued messages, its ID, its CLI. */
+  told: readonly (UiText | DisplayLine)[];
+  folders: readonly DisplayLine[];
+  /** The titles of its plans that are shown; untrusted text. */
+  plans: readonly DisplayLine[];
+  /** What it asks or does, where it is shown; untrusted text. */
+  said: DisplayLine | null;
+}
+
 /**
- * Describes what a picker window row shows beside its accessible name: what the
- * window does and since when, and what else was found; `null` with nothing to say.
+ * Describes what a picker window row shows beside its accessible name, `null`
+ * with nothing to say. What a window or its CLI wrote comes last, as in a
+ * sidebar row, and is announced as that.
  */
 export function describePickerWindowDetails(
   messages: Messages,
-  lines: readonly (UiText | DisplayLine)[]
+  { told, folders, plans, said }: PickerWindowDetailsFacts
 ): UiText | null {
-  return lines.length === 0 ? null : messages.formats.sentences(lines);
+  const { picker, formats } = messages;
+  const lines = [
+    ...told,
+    ...folders.map((folder) => picker.windowFolder(folder)),
+    ...plans.map((title) => picker.windowPlan(title)),
+    ...(said === null ? [] : [picker.windowSays(said)]),
+  ];
+  return lines.length === 0 ? null : formats.sentences(lines);
 }
 
 /**

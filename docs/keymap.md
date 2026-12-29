@@ -119,7 +119,8 @@ of Commands.
 **Windows.** Type to narrow the list. Every word you type has to be found in the window's name, what
 it asks or does, the title of a plan it owns, its room, its folder, its CLI or its status as
 the sidebar words it; case and character width are ignored. What was found is marked, and what a row
-has no place for, such as the folder, is added to it.
+has no place for, such as the folder, is added to it. Listed windows with the same name in the same
+room or folder also show their folder, and those that share it too their window ID.
 
 A window has one row: its status, its name, what it asks or does (else its newest plan, else its
 status in words), its room (else its folder) and how long it has had its status. The current window
@@ -128,10 +129,11 @@ says **Current**.
 - With nothing typed, the windows that need you come first under **Needs you**, then the rest under
   **Other windows**, both in the order of the sidebar. The first window that is not the current one
   is selected.
-- With text typed, the list is one run: first the windows that need you, then the rest. In each, a
-  window whose whole name is what you typed comes first; the others are grouped by their weakest
-  word: names that start with it, names with a word that starts with it, names that contain it, and
-  last the windows where a word is found only outside the name, fewer such words first. Windows that
+- With text typed, the list is one run. A window whose whole name is what you typed comes first,
+  whether it needs you or not; letter case and spaces around it are ignored. Then come the windows
+  that need you, and then the rest. In both, the windows are grouped by their weakest word: names
+  that start with it, names with a word that starts with it, names that contain it, and last the
+  windows where a word is found only outside the name, fewer such words first. Windows that
   are alike in this are in the order of the sidebar.
 - With nothing typed and no window open, the list offers **New window** instead.
 

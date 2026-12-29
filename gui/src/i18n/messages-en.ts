@@ -1665,6 +1665,10 @@ export const messagesEn = {
     /** A window row's accessible name, after the sidebar row's: where the window is. */
     windowRowPlace: (label: UiText, place: DisplayLine): string => `${label}, in ${place}`,
     windowRowCurrent: (label: UiText): string => `${label}, current`,
+    // Before what a window or its CLI wrote, so that it is not heard as yagura's words.
+    windowPlan: (title: DisplayLine): string => `Plan: ${title}`,
+    windowSays: (said: DisplayLine): string => `Says: ${said}`,
+    windowFolder: (folder: DisplayLine): string => `Folder: ${folder}`,
     actionRowKey: (name: UiText, key: UiText): string => `${name}, ${key}`,
     actionKeywords: (action: KebabCase<keyof typeof KEYBOARD_ACTION_NAMES>): string =>
       lookup(PICKER_ACTION_KEYWORDS, action),
