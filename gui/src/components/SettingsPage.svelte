@@ -97,7 +97,7 @@
   export let approvalNotice: UiText | null;
   export let isApprovalReadOnly: boolean;
   export let isApprovalSaving: boolean;
-  export let approvalUpdateFailure: UiText | null;
+  export let approvalFailure: UiText | null;
   export let onSetAutoApprove: (tool: string, autoApprove: boolean) => void;
   export let onSetPlanApprovalRequired: (required: boolean) => void;
   export let integrationsListed: McpRegistrationsListed | null;
@@ -230,7 +230,7 @@
             notice={approvalNotice}
             isReadOnly={isApprovalReadOnly}
             isSaving={isApprovalSaving}
-            updateFailure={approvalUpdateFailure}
+            failure={approvalFailure}
             {onSetAutoApprove}
             {onSetPlanApprovalRequired}
           />

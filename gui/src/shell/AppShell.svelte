@@ -338,12 +338,15 @@
   } from '../plans/plan-drafts';
   import type { ReadingSource } from '../plans/reading-pane-model';
   import {
+    afterApprovalsRead,
+    approvalFailureLine,
     approvalSettingsNotice,
     approvalSwitchBlock,
     approvalToolName,
-    approvalUpdateFailure,
     changeApproval,
     isApprovalSettingsReadOnly,
+    readApprovals,
+    type ApprovalSettingsState,
   } from '../settings/approval-settings-model';
   import { integrationRunName, integrationsNotice } from '../settings/integration-settings-model';
   import {
@@ -922,9 +925,8 @@
   // time the page opens; the one operation it can start (an auto-approve or
   // plan-review switch) shares a save flag and a failure line with every
   // switch in the section, mirroring the Profiles section above.
-  let approvalSettings: ApprovalSettingsInfo | null = null;
+  let approvalSettings: ApprovalSettingsState = { info: null, failure: null };
   let isApprovalSaving = false;
-  let approvalSwitchFailure: UiText | null = null;
 
   // Each profile's Model aliases in the Settings page. They live here, not in
   // the page, so an answer still lands after the page closed and opened again.
@@ -972,8 +974,8 @@
         : null,
     platformName: platformName(keyboardPlatform),
   } satisfies ProfileDetailsState;
-  $: isApprovalReadOnly = isApprovalSettingsReadOnly(approvalSettings);
-  $: approvalNotice = approvalSettingsNotice(approvalSettings);
+  $: isApprovalReadOnly = isApprovalSettingsReadOnly(approvalSettings.info);
+  $: approvalNotice = approvalSettingsNotice(approvalSettings.info);
   $: integrationsNoticeLine = integrationsNotice($integrationsState.listed);
   $: integrationsFailureLine = integrationsFailureText($integrationsState);
 
@@ -1781,7 +1783,7 @@
     switch (page) {
       case 'settings':
         profileUpdateFailure = null;
-        approvalSwitchFailure = null;
+        approvalSettings = { ...approvalSettings, failure: null };
         integrations.pageClosed();
         openProfileDetailId = null;
         profileDetail = null;
@@ -1847,11 +1849,12 @@
 
   async function readSettingsSources(profilesRead: Promise<unknown>): Promise<void> {
     await Promise.all([profilesRead, readRoles()]);
-    try {
-      approvalSettings = await invokeGetApprovalSettings();
-    } catch (error) {
-      console.error('failed to read approval settings:', error);
+    const before = approvalSettings;
+    const read = await readApprovals(invokeGetApprovalSettings);
+    if (read.failure !== null) {
+      console.error('failed to read approval settings:', read.failure.error);
     }
+    approvalSettings = afterApprovalsRead(before, approvalSettings, read);
     await integrations.readList();
   }
 
@@ -1900,16 +1903,10 @@
       return;
     }
     isApprovalSaving = true;
-    approvalSwitchFailure = null;
-    const { info, failure } = await changeApproval(change, invokeGetApprovalSettings);
-    approvalSettings = info;
-    if (failure !== null) {
-      console.error('failed to change an approval setting:', failure.error);
-      const describe = (): UiText =>
-        approvalUpdateFailure(name, foldedFailureReason(failure.error), info !== null);
-      // That the settings are not known is said whatever the failure was.
-      approvalSwitchFailure =
-        info === null ? describe() : commandFailureLine(failure.error, describe);
+    approvalSettings = { ...approvalSettings, failure: null };
+    approvalSettings = await changeApproval(name, change, invokeGetApprovalSettings);
+    if (approvalSettings.failure !== null) {
+      console.error('failed to change an approval setting:', approvalSettings.failure.error);
     }
     isApprovalSaving = false;
   }
@@ -5495,11 +5492,11 @@
               onRefreshModelChoices={refreshModelChoices}
               onSaveModelAliases={(profile: string, aliases: LaunchOptionAlias[]) =>
                 void saveModelAliases(profile, aliases)}
-              {approvalSettings}
+              approvalSettings={approvalSettings.info}
               {approvalNotice}
               {isApprovalReadOnly}
               {isApprovalSaving}
-              approvalUpdateFailure={approvalSwitchFailure}
+              approvalFailure={approvalFailureLine(approvalSettings)}
               onSetAutoApprove={handleSetAutoApprove}
               onSetPlanApprovalRequired={handleSetPlanApprovalRequired}
               integrationsListed={$integrationsState.listed}

@@ -28,7 +28,7 @@
   export let notice: UiText | null;
   export let isReadOnly: boolean;
   export let isSaving: boolean;
-  export let updateFailure: UiText | null;
+  export let failure: UiText | null;
   export let onSetAutoApprove: (tool: string, autoApprove: boolean) => void;
   export let onSetPlanApprovalRequired: (required: boolean) => void;
 
@@ -74,10 +74,10 @@
       <span>{notice}</span>
     </p>
   {/if}
-  {#if updateFailure}
+  {#if failure}
     <p class="settings-notice" role="alert">
       <Icon name="circle-exclamation-point" size="sm" />
-      <span>{updateFailure}</span>
+      <span>{failure}</span>
     </p>
   {/if}
   {#if info}

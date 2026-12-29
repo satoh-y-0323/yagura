@@ -1,14 +1,15 @@
 /**
  * Pure decisions behind the Permissions section's approvals: the rows it shows
  * for each gated tool and for new plans, the one line that
- * explains why the switches are frozen, and the line a failed switch leaves
- * behind. No IPC, no DOM: the component renders these values and hands the
+ * explains why the switches are frozen, and the line a failed switch or read
+ * leaves behind. No IPC, no DOM: the component renders these values and hands the
  * switch back to its caller.
  */
+import { commandFailureLine } from '../command-failure-model';
 import { sanitizeForDisplay, type DisplayLine } from '../display/untrusted-text';
 import type { UiText } from '../display/ui-text';
 import type { ApprovalSettingsInfo } from '../ipc/session-client';
-import { settings } from '../ui-messages';
+import { foldedFailureReason, settings } from '../ui-messages';
 
 /** One tool's known display text, keyed by its wire name in `settings.approvalToolInfo`. */
 type KnownApprovalTool = keyof typeof settings.approvalToolInfo;
@@ -129,47 +130,79 @@ export function approvalSwitchBlock(
   return isReadOnly ? 'read-only' : null;
 }
 
-/** How a switch ended. */
-export interface ApprovalChange {
+/** What the section knows of the approvals. Neither settings nor a failure: not read yet. */
+export interface ApprovalSettingsState {
   /** The settings in force as last read, `null` when that is not known. */
   info: ApprovalSettingsInfo | null;
-  /** What the switch failed with, `null` when it did not. */
-  failure: { error: unknown } | null;
+  failure: ApprovalFailure | null;
+}
+
+/** What failed last. */
+export interface ApprovalFailure {
+  /** The name of the row whose switch failed, `null` when reading the settings did. */
+  switched: UiText | DisplayLine | null;
+  error: unknown;
 }
 
 /**
- * Carries out one switch. A failure does not tell whether the daemon made the change, as only its
- * reply can be lost, so the settings are read again then.
+ * Carries out the switch of the row `name`. A failure does not tell whether the daemon made the
+ * change, as only its reply can be lost, so the settings are read again then.
  *
  * @param change makes the change and returns the settings then in force
  * @param read returns the settings in force
  */
 export async function changeApproval(
+  name: UiText | DisplayLine,
   change: () => Promise<ApprovalSettingsInfo>,
   read: () => Promise<ApprovalSettingsInfo>
-): Promise<ApprovalChange> {
+): Promise<ApprovalSettingsState> {
   try {
     return { info: await change(), failure: null };
   } catch (error) {
-    try {
-      return { info: await read(), failure: { error } };
-    } catch {
-      return { info: null, failure: { error } };
-    }
+    const { info } = await readApprovals(read);
+    return { info, failure: { switched: name, error } };
+  }
+}
+
+/** Reads the settings in force. */
+export async function readApprovals(
+  read: () => Promise<ApprovalSettingsInfo>
+): Promise<ApprovalSettingsState> {
+  try {
+    return { info: await read(), failure: null };
+  } catch (error) {
+    return { info: null, failure: { switched: null, error } };
   }
 }
 
 /**
- * The one line a failed switch leaves behind, naming the row and the daemon's reason.
- *
- * @param isKnown whether the settings could be read again after it
+ * What is known once a read that began at `before` ended, with `now` known by then. Settings that a
+ * switch brought meanwhile are newer than the read, so they stay; a switch that failed keeps its
+ * line unless that says that the settings are not known, which a read that worked ends.
  */
-export function approvalUpdateFailure(
-  name: UiText | DisplayLine,
-  reason: DisplayLine,
-  isKnown: boolean
-): UiText {
-  return isKnown
-    ? settings.approvalUpdateFailure(name, reason)
-    : settings.approvalUpdateFailureUnread(name, reason);
+export function afterApprovalsRead(
+  before: ApprovalSettingsState,
+  now: ApprovalSettingsState,
+  read: ApprovalSettingsState
+): ApprovalSettingsState {
+  if (now.info !== null && now !== before) {
+    return now;
+  }
+  return now.info !== null && read.info !== null ? { ...now, info: read.info } : read;
+}
+
+/** The line of the last failure, `null` without one. It says whether the settings are known now. */
+export function approvalFailureLine({ info, failure }: ApprovalSettingsState): UiText | null {
+  if (failure === null) {
+    return null;
+  }
+  const { switched, error } = failure;
+  const reason = foldedFailureReason(error);
+  if (switched === null) {
+    return settings.approvalReadFailure(reason);
+  }
+  // That the settings are not known is said whatever the failure was.
+  return info === null
+    ? settings.approvalUpdateFailureUnread(switched, reason)
+    : commandFailureLine(error, () => settings.approvalUpdateFailure(switched, reason));
 }

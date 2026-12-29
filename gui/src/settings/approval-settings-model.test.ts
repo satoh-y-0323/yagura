@@ -1,7 +1,7 @@
 /**
  * The pure model behind the Settings page's Permissions section: the rows it shows
  * for each gated tool and for new plans, the one line that explains
- * why the switches are frozen, and the line a failed switch leaves behind.
+ * why the switches are frozen, and the line a failed switch or read leaves behind.
  *
  * Expected wording is read from the i18n resource, never copied here, so these
  * tests pin which message each state picks rather than the message itself.
@@ -9,19 +9,22 @@
 import { describe, it, expect } from 'vitest';
 
 import {
+  afterApprovalsRead,
+  approvalFailureLine,
   approvalSettingsNotice,
   approvalToolRows,
-  approvalUpdateFailure,
   approvalToolName,
   changeApproval,
   isApprovalSettingsReadOnly,
   planWithoutReviewRow,
+  readApprovals,
+  type ApprovalSettingsState,
   type ApprovalToolRow,
   type PermissionRow,
 } from './approval-settings-model';
 import { sanitizeForDisplay } from '../display/untrusted-text';
 import type { ApprovalSettingsInfo, PlaybookState, ToolAutoApprove } from '../ipc/session-client';
-import { settings } from '../ui-messages';
+import { foldedFailureReason, settings } from '../ui-messages';
 
 /** One tool's switch as the boundary hands it on. */
 function setting(tool: string, autoApprove: boolean): ToolAutoApprove {
@@ -210,53 +213,86 @@ describe('isApprovalSettingsReadOnly', () => {
   });
 });
 
-describe('changeApproval', () => {
-  const before = info({ plansRequireApproval: true });
-  const after = info({ plansRequireApproval: false });
+describe('the approvals as switches and reads end', () => {
+  const name = approvalToolName('close_window');
+  const older = info({ plansRequireApproval: true });
+  const newer = info({ plansRequireApproval: false });
   const lost = new Error('the reply was lost');
+  const noDaemon = new Error('no daemon');
   const gives = (value: ApprovalSettingsInfo) => () => Promise.resolve(value);
   const fails = (error: Error) => () => Promise.reject(error);
+  const known = (value: ApprovalSettingsInfo): ApprovalSettingsState => ({
+    info: value,
+    failure: null,
+  });
+  const unread: ApprovalSettingsState = {
+    info: null,
+    failure: { switched: null, error: noDaemon },
+  };
+  const unconfirmed = (value: ApprovalSettingsInfo | null): ApprovalSettingsState => ({
+    info: value,
+    failure: { switched: name, error: lost },
+  });
 
-  it('takes what the daemon answered, without reading again', async () => {
-    const read = fails(new Error('read again'));
-
-    expect(await changeApproval(gives(after), read)).toEqual({ info: after, failure: null });
+  it('takes what the daemon answered to a switch, without reading again', async () => {
+    expect(await changeApproval(name, gives(newer), fails(noDaemon))).toEqual(known(newer));
   });
 
   it.each([
-    ['was made although its reply was lost', after],
-    ['was not made', before],
-  ])('tells what is in force after a failed change that %s', async (_what, inForce) => {
-    expect(await changeApproval(fails(lost), gives(inForce))).toEqual({
-      info: inForce,
-      failure: { error: lost },
-    });
+    ['was made although its reply was lost', newer],
+    ['was not made', older],
+  ])('tells what is in force after a failed switch that %s', async (_what, inForce) => {
+    expect(await changeApproval(name, fails(lost), gives(inForce))).toEqual(unconfirmed(inForce));
   });
 
   it('knows nothing when that cannot be read either', async () => {
-    expect(await changeApproval(fails(lost), fails(new Error('no daemon')))).toEqual({
-      info: null,
-      failure: { error: lost },
-    });
-  });
-});
-
-describe('approvalUpdateFailure', () => {
-  const reason = sanitizeForDisplay('the playbook could not be written');
-
-  it.each(['close_window', 'a_newer_tool'])('names the row of %s and the reason', (tool) => {
-    const name = approvalToolRows(info({ tools: [setting(tool, false)] }))[0]?.name;
-    const line: string = approvalUpdateFailure(approvalToolName(tool), reason, false);
-
-    expect(line).toContain(text(name));
-    expect(line).toContain(reason);
+    expect(await changeApproval(name, fails(lost), fails(noDaemon))).toEqual(unconfirmed(null));
   });
 
-  it('says whether what is in force now is known', () => {
-    const name = approvalToolName('close_window');
+  it('reads the settings, or knows nothing and why', async () => {
+    expect(await readApprovals(gives(newer))).toEqual(known(newer));
+    expect(await readApprovals(fails(noDaemon))).toEqual(unread);
+  });
 
-    expect(approvalUpdateFailure(name, reason, true)).not.toBe(
-      approvalUpdateFailure(name, reason, false)
+  it.each<[string, ApprovalSettingsState, ApprovalSettingsState, ApprovalSettingsState]>([
+    ['takes the first read', { info: null, failure: null }, known(newer), known(newer)],
+    ['drops older settings when they cannot be read', known(older), unread, unread],
+    ['ends that the settings are not known', unconfirmed(null), known(newer), known(newer)],
+    ['keeps why a switch failed', unconfirmed(older), known(newer), unconfirmed(newer)],
+  ])('%s', (_what, before, read, after) => {
+    expect(afterApprovalsRead(before, before, read)).toEqual(after);
+  });
+
+  it('keeps what a switch brought while the settings were read', () => {
+    const now = known(newer);
+
+    expect(afterApprovalsRead(known(older), now, known(older))).toBe(now);
+    expect(afterApprovalsRead(known(older), now, unread)).toBe(now);
+  });
+
+  it('takes a read during which a switch left the settings unknown', () => {
+    expect(afterApprovalsRead(known(older), unconfirmed(null), known(newer))).toEqual(known(newer));
+  });
+
+  it('has no line without a failure, whether or not the settings were read', () => {
+    expect(approvalFailureLine(known(newer))).toBeNull();
+    expect(approvalFailureLine({ info: null, failure: null })).toBeNull();
+  });
+
+  it('says of a failed switch which one, why, and whether the settings are known now', () => {
+    const reason = foldedFailureReason(lost);
+
+    expect(approvalFailureLine(unconfirmed(newer))).toBe(
+      settings.approvalUpdateFailure(name, reason)
+    );
+    expect(approvalFailureLine(unconfirmed(null))).toBe(
+      settings.approvalUpdateFailureUnread(name, reason)
+    );
+  });
+
+  it('says why the settings could not be read', () => {
+    expect(approvalFailureLine(unread)).toBe(
+      settings.approvalReadFailure(foldedFailureReason(noDaemon))
     );
   });
 });

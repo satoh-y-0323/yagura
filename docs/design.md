@@ -245,7 +245,7 @@ heading, not a frame. Only the section scrolls down, never a table or a list ins
   message can follow. A handoff is such a message; the window it may open runs by itself only while **Open a window** is
   on too.
 - **What yagura is not sure of is not shown as sure.** When a switch in Permissions fails, the section reads again what is
-  in force and shows that. When it cannot, it shows no switch and says that it is not known.
+  in force and shows that. When it cannot, then or when Settings opens, it shows no switch and says that it is not known.
 - **A theme is chosen by a sample** with the list, the lamp and the terminal in the colors of that theme, your own themes
   included; System shows the light and the dark one, half each. The chosen one has a check mark and a heavier frame. The
   sample is a picture: a screen reader hears the name and the line under it, nothing of the sample.

@@ -96,7 +96,7 @@ const PERMISSION_REQUEST = 'Permission request';
 const APPROVAL_TOOL_INFO = {
   open_window: {
     name: 'Open a window',
-    whenOn: 'An agent can run any command as you, also for a handoff or a plan task.',
+    whenOn: 'An agent can run any command as you, also for a plan task.',
   },
   send_chat: {
     name: 'Post in a chat room',
@@ -1406,6 +1406,8 @@ export const messagesEn = {
       `Could not confirm the change to “${name}”: ${reason}. The switches show what yagura read again after that.`,
     approvalUpdateFailureUnread: (name: UiText | DisplayLine, reason: DisplayLine): string =>
       `Could not confirm the change to “${name}”: ${reason}. What agents may do without asking could not be read again, so it is not known now. Close Settings and open it again to read it.`,
+    approvalReadFailure: (reason: DisplayLine): string =>
+      `Could not read what agents may do without asking: ${reason}. It is not known now. Close Settings and open it again to read it.`,
 
     // The Integrations section: registering yagura's MCP bridge with a CLI the
     // user starts themselves, so that session can open and drive yagura's

@@ -90,7 +90,7 @@ describe('Settings > Permissions', () => {
         notice: null,
         isReadOnly: false,
         isSaving: false,
-        updateFailure: null,
+        failure: null,
         onSetAutoApprove: noop,
         onSetPlanApprovalRequired: noop,
       },

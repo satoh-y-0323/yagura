@@ -510,6 +510,7 @@ export const dummyMessages = {
       `DUMMY_settings_approvalUpdateFailure(${name},${reason})`,
     approvalUpdateFailureUnread: (name, reason) =>
       `DUMMY_settings_approvalUpdateFailureUnread(${name},${reason})`,
+    approvalReadFailure: (reason) => `DUMMY_settings_approvalReadFailure(${reason})`,
 
     integrationsSection: 'DUMMY_settings_integrationsSection',
     integrationsDescription: 'DUMMY_settings_integrationsDescription',
