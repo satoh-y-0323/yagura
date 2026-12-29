@@ -326,17 +326,20 @@ describe('rolePromptMark: what a folded row says about its prompt', () => {
       ).toEqual({
         text: '1.8 KB',
         tone: 'on',
+        isNone: false,
       });
       expect(rolePromptRowMark(row, null, saved({ state: 'absent' }), profiles)).toEqual({
         text: 'No prompt',
         tone: 'plain',
+        isNone: true,
       });
       expect(
         rolePromptRowMark(row, null, saved({ state: 'unreadable', reason: 'io' }), profiles)
-      ).toEqual({ text: "Can't read", tone: 'warn' });
+      ).toEqual({ text: "Can't read", tone: 'warn', isNone: false });
       expect(rolePromptRowMark(row, null, saved({ state: 'waiting' }), profiles)).toEqual({
         text: 'Waiting',
         tone: 'warn',
+        isNone: false,
       });
     });
 
@@ -352,6 +355,7 @@ describe('rolePromptMark: what a folded row says about its prompt', () => {
       expect(rolePromptRowMark(draftRow('new', { loadedName: null }), null, [], profiles)).toEqual({
         text: 'No prompt',
         tone: 'plain',
+        isNone: true,
       });
       expect(
         rolePromptRowMark(
@@ -363,6 +367,7 @@ describe('rolePromptMark: what a folded row says about its prompt', () => {
       ).toEqual({
         text: 'No prompt',
         tone: 'plain',
+        isNone: true,
       });
     });
 
@@ -372,10 +377,12 @@ describe('rolePromptMark: what a folded row says about its prompt', () => {
       expect(rolePromptRowMark(row, openedOn('x'.repeat(2048)), saved1842, profiles)).toEqual({
         text: '2.0 KB',
         tone: 'on',
+        isNone: false,
       });
       expect(rolePromptRowMark(row, openedOn(''), saved1842, profiles)).toEqual({
         text: 'No prompt',
         tone: 'plain',
+        isNone: true,
       });
     });
 
@@ -385,10 +392,12 @@ describe('rolePromptMark: what a folded row says about its prompt', () => {
       expect(rolePromptRowMark(row, unreadable, [], profiles)).toEqual({
         text: "Can't read",
         tone: 'warn',
+        isNone: false,
       });
       expect(rolePromptRowMark(row, { ...unreadable, text: 'new' }, [], profiles)).toEqual({
         text: '3 B',
         tone: 'on',
+        isNone: false,
       });
     });
 
@@ -422,11 +431,13 @@ describe('rolePromptMark: what a folded row says about its prompt', () => {
         expect(rolePromptRowMark(shell, null, saved(state), profiles)).toEqual({
           text: 'Not read',
           tone: 'plain',
+          isNone: false,
         });
       }
       expect(rolePromptRowMark(shell, openedOn('abc'), [], profiles)).toEqual({
         text: 'Not read',
         tone: 'plain',
+        isNone: false,
       });
     });
   });

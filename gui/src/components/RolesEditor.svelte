@@ -32,7 +32,6 @@
     rolePromptWaitingLine,
     rolePromptWaits,
     roleSummary,
-    type RolePromptRowMark,
   } from '../plans/roles-editor-model';
   import {
     addKeyedRow,
@@ -104,11 +103,6 @@
 
   function toggleEditor(id: string): void {
     openEditors = withId(openEditors, id, !openEditors.has(id));
-  }
-
-  /** What a row's prompt says on the row: "No prompt" says already what it is about. */
-  function promptState(mark: RolePromptRowMark): UiText {
-    return mark.text === plans.rolePromptMarkNone ? mark.text : settings.rolePromptState(mark.text);
   }
 
   // A row the default role named getting deleted or renamed falls it back to
@@ -305,7 +299,7 @@
                 {#if mark.tone === 'warn'}
                   <Icon name="triangle-exclamation-point" size="sm" />
                 {/if}
-                {promptState(mark)}
+                {mark.isNone ? mark.text : settings.rolePromptState(mark.text)}
               </span>
               <button
                 type="button"

@@ -438,6 +438,8 @@ export function rowsAfterRoleSave(
 export interface RolePromptRowMark {
   text: UiText;
   tone: 'on' | 'warn' | 'plain';
+  /** Whether it says that there is no prompt, which needs no word before it. */
+  isNone: boolean;
 }
 
 /**
@@ -466,13 +468,14 @@ export function rolePromptRowMark(
   } else {
     state = { state: 'present', bytes: rolePromptBytes(prompt.text) };
   }
+  const isRead = !givesNoRole(profiles, row.profile);
   const tone =
-    givesNoRole(profiles, row.profile) || state.state === 'absent'
-      ? 'plain'
-      : state.state === 'present'
-        ? 'on'
-        : 'warn';
-  return { text: rolePromptMark(state, profiles, row.profile), tone };
+    !isRead || state.state === 'absent' ? 'plain' : state.state === 'present' ? 'on' : 'warn';
+  return {
+    text: rolePromptMark(state, profiles, row.profile),
+    tone,
+    isNone: isRead && state.state === 'absent',
+  };
 }
 
 /** The state of one saved row's prompt, as the table reports it. */
