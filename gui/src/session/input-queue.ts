@@ -8,55 +8,80 @@
  */
 import type { WindowInput } from '../ipc/session-client';
 
-/** The place of one input in the order. */
-interface Slot {
-  /** What to send; `null` sends nothing. */
-  input: WindowInput | null;
-  /** Resolves once `input` is known; `null` when it is. */
-  reading: Promise<void> | null;
-  /** Called once everything up to this place was handed over. */
-  onPassed: (() => void) | null;
-}
+/**
+ * How long what follows a call of [`InputQueue.pushCall`] waits for its answer.
+ * The daemon reads a window's messages in turn, so a request that reached it is
+ * ahead of the input whether or not it was answered.
+ */
+export const COPY_HOLD_LIMIT_MS = 2000;
+
+/** A reading that did not end in time, which is not one that found nothing. */
+export const OVERDUE = 'overdue';
+
+/** The place of one input, or of one call, in the order. */
+type Slot =
+  | { kind: 'input'; input: WindowInput }
+  /** An input that is still being read; `ended` resolves once its place is settled. */
+  | { kind: 'reading'; ended: Promise<void> }
+  /** Makes the call, and resolves once what follows may go on. Never rejects. */
+  | { kind: 'call'; run: () => Promise<void> };
 
 export class InputQueue {
-  private readonly slots: Slot[] = [];
+  private slots: Slot[] = [];
   private isDraining = false;
 
   constructor(
     /** Hands inputs over; the ones that could not be are given up, not sent again. */
     private readonly send: (inputs: WindowInput[]) => Promise<void>,
     /** Receives a rejection of `send` or of a reading. What follows is sent all the same. */
-    private readonly onFailure: (error: unknown) => void
+    private readonly onFailure: (error: unknown) => void,
+    /** Told when an overdue reading was given up, with what was typed after it so far. */
+    private readonly onGivenUp: () => void
   ) {}
 
   /** Sends `input` after everything pushed before it: at once when nothing is under way. */
   push(input: WindowInput): void {
-    this.add({ input, reading: null, onPassed: null });
+    this.add({ kind: 'input', input });
   }
 
   /**
    * Takes the place of an input that is still being read, `null` when it turns
-   * out to be none. What is pushed later waits for it.
+   * out to be none. What is pushed later waits for it. When it is
+   * [`OVERDUE`], what was typed and pasted after it so far is given up too:
+   * without the text it was meant to follow, it could mean something else.
    */
-  pushReading(reading: Promise<WindowInput | null>): void {
-    const slot: Slot = { input: null, reading: null, onPassed: null };
-    slot.reading = reading
-      .then((input) => {
-        slot.input = input;
-      }, this.onFailure)
-      .then(() => {
-        slot.reading = null;
-      });
+  pushReading(reading: Promise<WindowInput | null | typeof OVERDUE>): void {
+    const slot: Slot = {
+      kind: 'reading',
+      ended: reading.then(
+        (read) => {
+          this.settle(slot, read);
+        },
+        (error: unknown) => {
+          this.onFailure(error);
+          this.settle(slot, null);
+        }
+      ),
+    };
     this.add(slot);
   }
 
-  /** Resolves once everything pushed so far was handed over or given up. */
-  passed(): Promise<void> {
-    if (!this.isDraining) {
-      return Promise.resolve();
-    }
-    return new Promise((resolve) => {
-      this.add({ input: null, reading: null, onPassed: resolve });
+  /**
+   * Makes `call` once everything pushed before it was handed over, and holds
+   * what is pushed later until it ended, for [`COPY_HOLD_LIMIT_MS`] at most.
+   *
+   * @returns what `call` returned, however late.
+   */
+  pushCall<T>(call: () => Promise<T>): Promise<T> {
+    return new Promise((resolve, reject) => {
+      this.add({
+        kind: 'call',
+        run: async () => {
+          const answer = call();
+          answer.then(resolve, reject);
+          await endedWithin(answer, COPY_HOLD_LIMIT_MS);
+        },
+      });
     });
   }
 
@@ -67,32 +92,80 @@ export class InputQueue {
     }
   }
 
+  /** Puts what was read in the place of its reading, unless that was given up. */
+  private settle(slot: Slot, read: WindowInput | null | typeof OVERDUE): void {
+    const at = this.slots.indexOf(slot);
+    if (at === -1) {
+      return;
+    }
+    if (read === OVERDUE) {
+      const after = this.slots.slice(at + 1).filter((later) => !isTyped(later));
+      this.slots.splice(at, this.slots.length - at, ...after);
+      this.onGivenUp();
+      return;
+    }
+    this.slots.splice(at, 1, ...(read === null ? [] : [{ kind: 'input' as const, input: read }]));
+  }
+
   private async drain(): Promise<void> {
     this.isDraining = true;
     for (let head = this.slots[0]; head !== undefined; head = this.slots[0]) {
-      if (head.reading === null) {
-        await this.sendKnown();
-      } else {
-        await head.reading;
+      switch (head.kind) {
+        case 'input':
+          await this.sendKnown();
+          break;
+        case 'reading':
+          await head.ended;
+          break;
+        case 'call':
+          this.slots.shift();
+          await head.run();
+          break;
       }
     }
     this.isDraining = false;
   }
 
-  /** Sends what waits, up to the first input that is still being read. */
+  /** Sends the inputs that wait, up to the first place that is none yet. */
   private async sendKnown(): Promise<void> {
-    const unknown = this.slots.findIndex((slot) => slot.reading !== null);
-    const known = this.slots.splice(0, unknown === -1 ? this.slots.length : unknown);
-    const inputs = known.flatMap(({ input }) => (input === null ? [] : [input]));
-    if (inputs.length > 0) {
-      try {
-        await this.send(inputs);
-      } catch (error) {
-        this.onFailure(error);
-      }
+    const inputs: WindowInput[] = [];
+    for (let head = this.slots[0]; head?.kind === 'input'; head = this.slots[0]) {
+      inputs.push(head.input);
+      this.slots.shift();
     }
-    for (const { onPassed } of known) {
-      onPassed?.();
+    try {
+      await this.send(inputs);
+    } catch (error) {
+      this.onFailure(error);
     }
   }
+}
+
+/**
+ * Whether `slot` is something typed or pasted. The mouse and the focus are
+ * reports of a state, in which a press without its release would go wrong.
+ */
+function isTyped(slot: Slot): boolean {
+  switch (slot.kind) {
+    case 'reading':
+      return true;
+    case 'call':
+      return false;
+    case 'input':
+      return ['text', 'key', 'paste'].includes(slot.input.type);
+  }
+}
+
+/** Resolves once `answer` settled, or after `limitMs`. */
+async function endedWithin(answer: Promise<unknown>, limitMs: number): Promise<void> {
+  let limit: ReturnType<typeof setTimeout> | undefined;
+  const overdue = new Promise<void>((resolve) => {
+    limit = setTimeout(resolve, limitMs);
+  });
+  const ended = answer.then(
+    () => undefined,
+    () => undefined
+  );
+  await Promise.race([ended, overdue]);
+  clearTimeout(limit);
 }

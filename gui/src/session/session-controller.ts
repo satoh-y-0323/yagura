@@ -18,6 +18,7 @@
 
 import { get } from 'svelte/store';
 
+import type { ClipboardRead } from '../ipc/clipboard';
 import { isValidSize, type Frame, type WindowLinkPayload } from '../ipc/session-boundary';
 import {
   invokeAttachWindow,
@@ -35,7 +36,7 @@ import { isSessionInteractive, type SessionStore } from '../stores/session-store
 import type { DirtyRows } from '../terminal/canvas-renderer';
 import { applyFrame, createGrid, type TerminalGrid } from '../terminal/frame-grid';
 import { pasteInput } from '../terminal/window-input';
-import { InputQueue } from './input-queue';
+import { InputQueue, OVERDUE } from './input-queue';
 import { canApplyTerminalSize } from './size-report';
 
 /** Measured size of the terminal view, in character cells. */
@@ -73,13 +74,16 @@ export class SessionController {
   constructor(
     /** The window this controller drives. */
     readonly windowId: string,
-    private readonly store: SessionStore
+    private readonly store: SessionStore,
+    /** Told when a paste, and what was typed after it so far, was given up. */
+    onPasteGivenUp: () => void = () => undefined
   ) {
     this.input = new InputQueue(
       (inputs) => invokeSendWindowInput(this.windowId, inputs),
       (error) => {
         this.warnFailed('forward the input', error);
-      }
+      },
+      onPasteGivenUp
     );
   }
 
@@ -134,15 +138,20 @@ export class SessionController {
     this.input.push(input);
   }
 
-  /** Pastes the text `reading` resolves to, at this call's place among the input; nothing for empty text. */
-  sendPaste(reading: Promise<string>): void {
-    this.input.pushReading(reading.then(pasteInput));
+  /**
+   * Pastes the text `reading` resolves to, at this call's place among the input; nothing for empty
+   * text. When the clipboard did not answer in time, what was typed and pasted after this call so
+   * far is given up with it.
+   */
+  sendPaste(reading: Promise<ClipboardRead>): void {
+    this.input.pushReading(
+      reading.then((read) => (read.kind === 'overdue' ? OVERDUE : pasteInput(read.text)))
+    );
   }
 
   /** The text selected in the window by the input so far, `null` when nothing is. */
-  async copySelection(): Promise<string | null> {
-    await this.input.passed();
-    return invokeCopyWindowSelection(this.windowId);
+  copySelection(): Promise<string | null> {
+    return this.input.pushCall(() => invokeCopyWindowSelection(this.windowId));
   }
 
   /** Clears the selection in the window, unless input is currently disabled. */

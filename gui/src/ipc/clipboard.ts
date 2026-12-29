@@ -11,23 +11,29 @@ import { readText, writeText } from '@tauri-apps/plugin-clipboard-manager';
  */
 export const CLIPBOARD_READ_LIMIT_MS = 5000;
 
-/**
- * The clipboard's text, or an empty string when it holds no text or does not
- * answer within [`CLIPBOARD_READ_LIMIT_MS`].
- */
-export async function readClipboardText(): Promise<string> {
+/** How a read of the clipboard ended. */
+export type ClipboardRead =
+  /** What it holds; empty when it holds no text. */
+  | { kind: 'text'; text: string }
+  /** It did not answer within [`CLIPBOARD_READ_LIMIT_MS`]. */
+  | { kind: 'overdue' };
+
+/** Reads the clipboard's text. Never rejects. */
+export async function readClipboardText(): Promise<ClipboardRead> {
   let limit: ReturnType<typeof setTimeout> | undefined;
-  const overdue = new Promise<never>((_resolve, reject) => {
+  const overdue = new Promise<ClipboardRead>((resolve) => {
     limit = setTimeout(() => {
-      reject(new Error('the clipboard did not answer in time'));
+      console.warn('the clipboard did not answer in time');
+      resolve({ kind: 'overdue' });
     }, CLIPBOARD_READ_LIMIT_MS);
   });
   try {
-    return await Promise.race([readText(), overdue]);
+    const answered = readText().then((text): ClipboardRead => ({ kind: 'text', text }));
+    return await Promise.race([answered, overdue]);
   } catch (error) {
     // The plugin rejects when the clipboard holds something other than text.
     console.warn('failed to read text from the clipboard:', error);
-    return '';
+    return { kind: 'text', text: '' };
   } finally {
     clearTimeout(limit);
   }

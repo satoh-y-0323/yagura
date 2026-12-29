@@ -29,18 +29,18 @@ afterEach(() => {
 describe('readClipboardText', () => {
   it('returns the text the plugin read', async () => {
     readTextMock.mockResolvedValue('hello');
-    await expect(readClipboardText()).resolves.toBe('hello');
+    await expect(readClipboardText()).resolves.toEqual({ kind: 'text', text: 'hello' });
   });
 
-  it('returns an empty string and logs the cause when the clipboard holds no text', async () => {
+  it('returns empty text and logs the cause when the clipboard holds no text', async () => {
     const cause = new Error('not text');
     readTextMock.mockRejectedValue(cause);
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    await expect(readClipboardText()).resolves.toBe('');
+    await expect(readClipboardText()).resolves.toEqual({ kind: 'text', text: '' });
     expect(warn).toHaveBeenCalledWith('failed to read text from the clipboard:', cause);
   });
 
-  it('gives up a read that is never answered, as what is typed after a paste waits for it', async () => {
+  it('gives up a read that is never answered, and tells it from one without text', async () => {
     vi.useFakeTimers();
     readTextMock.mockReturnValue(new Promise(() => undefined));
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -48,7 +48,7 @@ describe('readClipboardText', () => {
 
     await vi.advanceTimersByTimeAsync(CLIPBOARD_READ_LIMIT_MS);
 
-    await expect(reading).resolves.toBe('');
+    await expect(reading).resolves.toEqual({ kind: 'overdue' });
     expect(warn).toHaveBeenCalledTimes(1);
   });
 });

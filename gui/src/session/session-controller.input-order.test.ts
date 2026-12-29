@@ -9,8 +9,10 @@ const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn() }));
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: invokeMock }));
 
+import type { ClipboardRead } from '../ipc/clipboard';
 import type { WindowInput } from '../ipc/session-client';
 import { createWindowSessionStore } from '../stores/session-store';
+import { COPY_HOLD_LIMIT_MS } from './input-queue';
 import { SessionController } from './session-controller';
 
 /** One call the page made and the core has not carried out. */
@@ -26,6 +28,8 @@ interface Call {
 let calls: Call[] = [];
 /** What reached each window, in order; a copy shows as `copy`. */
 let reached: Map<string, unknown[]>;
+/** How many pastes the user was told of as given up. */
+let pastesGivenUp = 0;
 
 function arrived(windowId: string): unknown[] {
   return reached.get(windowId) ?? [];
@@ -48,9 +52,26 @@ async function finishAll(): Promise<void> {
 }
 
 function controllerOf(windowId: string): SessionController {
-  return new SessionController(windowId, createWindowSessionStore());
+  return new SessionController(windowId, createWindowSessionStore(), () => {
+    pastesGivenUp += 1;
+  });
 }
 
+/** A read of the clipboard, and the function that answers it. */
+function clipboardRead(): {
+  reading: Promise<ClipboardRead>;
+  answer: (read: ClipboardRead) => void;
+} {
+  let answer: (read: ClipboardRead) => void = () => undefined;
+  const reading = new Promise<ClipboardRead>((resolve) => {
+    answer = resolve;
+  });
+  return { reading, answer };
+}
+
+const OVERDUE: ClipboardRead = { kind: 'overdue' };
+const clipboardText = (text: string): ClipboardRead => ({ kind: 'text', text });
+const pasted = (text: string): WindowInput => ({ type: 'paste', text });
 const typed = (text: string): WindowInput => ({ type: 'text', text });
 
 const NO_MODS = { shift: false, alt: false, ctrl: false };
@@ -63,11 +84,13 @@ const PRESS: WindowInput = {
   mods: NO_MODS,
   clicks: 1,
 };
+const WHEEL: WindowInput = { type: 'wheel', delta: 1, cell: { col: 1, row: 1 }, mods: NO_MODS };
 const BLUR: WindowInput = { type: 'focus', focused: false };
 
 beforeEach(() => {
   calls = [];
   reached = new Map();
+  pastesGivenUp = 0;
   invokeMock.mockReset();
   invokeMock.mockImplementation(
     (command: string, args: { window_id: string; inputs?: unknown[] }) =>
@@ -90,6 +113,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -108,29 +132,25 @@ describe('the order of input', () => {
 
   it('keeps the place of a paste whose text is still being read', async () => {
     const controller = controllerOf('w1');
-    let answerRead: (text: string) => void = () => undefined;
+    const { reading, answer } = clipboardRead();
 
     controller.sendInput(typed('a'));
-    controller.sendPaste(
-      new Promise((resolve) => {
-        answerRead = resolve;
-      })
-    );
+    controller.sendPaste(reading);
     controller.sendInput(typed('b'));
     await finishAll();
     const beforeRead = arrived('w1');
-    answerRead('pasted');
+    answer(clipboardText('pasted'));
     await finishAll();
 
     expect(beforeRead).toEqual([typed('a')]);
-    expect(arrived('w1')).toEqual([typed('a'), { type: 'paste', text: 'pasted' }, typed('b')]);
+    expect(arrived('w1')).toEqual([typed('a'), pasted('pasted'), typed('b')]);
   });
 
   it('goes on after a paste that had no text or could not be read', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const controller = controllerOf('w1');
 
-    controller.sendPaste(Promise.resolve(''));
+    controller.sendPaste(Promise.resolve(clipboardText('')));
     controller.sendInput(typed('a'));
     controller.sendPaste(Promise.reject(new Error('unreadable')));
     controller.sendInput(typed('b'));
@@ -138,6 +158,29 @@ describe('the order of input', () => {
 
     expect(arrived('w1')).toEqual([typed('a'), typed('b')]);
     expect(warn).toHaveBeenCalledTimes(1);
+    expect(pastesGivenUp).toBe(0);
+  });
+
+  it('gives up what was typed and pasted after a paste the clipboard never answered, but no report of the mouse or the focus', async () => {
+    const controller = controllerOf('w1');
+    const [first, second] = [clipboardRead(), clipboardRead()];
+
+    controller.sendInput(typed('a'));
+    controller.sendPaste(first.reading);
+    for (const input of [PRESS, typed('b'), ENTER, WHEEL, pasted('c'), BLUR]) {
+      controller.sendInput(input);
+    }
+    controller.sendPaste(second.reading);
+    first.answer(OVERDUE);
+    await settle();
+    // Typed after that, it goes on as usual, also when the second read ends the same way.
+    controller.sendInput(typed('d'));
+    controller.sendInput(ENTER);
+    second.answer(OVERDUE);
+    await finishAll();
+
+    expect(arrived('w1')).toEqual([typed('a'), PRESS, WHEEL, BLUR, typed('d'), ENTER]);
+    expect(pastesGivenUp).toBe(1);
   });
 
   it('goes on after a call that was refused, without sending what it carried again', async () => {
@@ -155,7 +198,7 @@ describe('the order of input', () => {
     expect(warn).toHaveBeenCalledTimes(1);
   });
 
-  it('lets a copy see what was selected before it, and holds nothing back for it', async () => {
+  it('is kept by a copy, which reads what was selected before it and not after what follows', async () => {
     const controller = controllerOf('w1');
 
     controller.sendInput(PRESS);
@@ -164,8 +207,37 @@ describe('the order of input', () => {
     controller.sendInput(typed('a'));
     await finishAll();
 
-    expect(arrived('w1').slice(0, 2)).toEqual([PRESS, BLUR]);
-    expect(arrived('w1')).toHaveLength(4);
+    expect(arrived('w1')).toEqual([PRESS, BLUR, 'copy', typed('a')]);
+    await expect(copied).resolves.toBe('selected');
+  });
+
+  it('goes on after a copy that failed', async () => {
+    const controller = controllerOf('w1');
+
+    const copied = controller.copySelection();
+    controller.sendInput(typed('a'));
+    calls.shift()?.refuse();
+    await expect(copied).rejects.toThrow('refused');
+    await finishAll();
+
+    expect(arrived('w1')).toEqual([typed('a')]);
+  });
+
+  it('goes on after a copy that is not answered, whose text still counts when it comes', async () => {
+    vi.useFakeTimers();
+    const controller = controllerOf('w1');
+
+    const copied = controller.copySelection();
+    controller.sendInput(typed('a'));
+    await vi.advanceTimersByTimeAsync(COPY_HOLD_LIMIT_MS - 1);
+    expect(calls.map(({ command }) => command)).toEqual(['copy_window_selection']);
+    await vi.advanceTimersByTimeAsync(1);
+
+    expect(calls.map(({ command }) => command)).toEqual([
+      'copy_window_selection',
+      'send_window_input',
+    ]);
+    calls.shift()?.finish();
     await expect(copied).resolves.toBe('selected');
   });
 });

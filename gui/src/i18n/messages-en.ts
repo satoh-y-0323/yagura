@@ -574,6 +574,8 @@ export const messagesEn = {
     interruptWindowFailed: 'Could not interrupt the process',
     renameWindowFailed: 'Could not rename the window',
     shortcutFailed: 'Could not carry out the keyboard shortcut',
+    pasteGivenUp:
+      'The clipboard did not answer, so the paste and what you typed after it were not sent',
     openWindowFailed: 'Could not open the window',
     openedWindowNotListed:
       'The window opened, but the window list could not be read, so it may not show yet',
