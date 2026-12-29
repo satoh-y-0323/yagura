@@ -11,8 +11,9 @@
    * text sits inside the press target and describes the switch; it is not its
    * name. With `unavailableReason`, or `unavailableReasonId` naming a sentence
    * already shown nearby, it cannot be pressed now but keeps its focus and says
-   * why. The `data-focus-*` keys a row gives it fall through to the `<button>`.
-   * No IPC, no decision and no text of its own.
+   * why. `describedBy` names what else the row says about it. The `data-focus-*`
+   * keys a row gives it fall through to the `<button>`. No IPC, no decision and
+   * no text of its own.
    */
   import type { UiText } from '../display/ui-text';
   import type { DisplayLine } from '../display/untrusted-text';
@@ -34,6 +35,8 @@
       checked: boolean;
       /** Side text; `null` when the row around the switch already says what it does. */
       text: UiText | DisplayLine | null;
+      /** Space-separated ids of shown elements that describe the switch, read before its side text. */
+      describedBy?: string | undefined;
       /** Why it cannot be pressed now; `null` while it can. */
       unavailableReason?: UiText | DisplayLine | null;
       /** The id of a shown sentence that says why it cannot be pressed now; `null` while it can. */
@@ -46,6 +49,7 @@
   /** Space-separated ids of the elements whose text names the switch. */
   export let labelledBy: string | undefined = undefined;
   export let text: UiText | DisplayLine | null;
+  export let describedBy: string | undefined = undefined;
   export let unavailableReason: UiText | DisplayLine | null = null;
   export let unavailableReasonId: string | null = null;
   export let onToggle: () => void;
@@ -75,8 +79,9 @@
   const reasonId = `settings-switch-reason-${instance}`;
 
   $: isUnavailable = unavailableReason !== null || unavailableReasonId !== null;
-  $: describedBy =
+  $: description =
     [
+      describedBy ?? null,
       text === null ? null : textId,
       unavailableReason === null ? null : reasonId,
       unavailableReasonId,
@@ -94,7 +99,7 @@
   aria-checked={checked}
   aria-label={label}
   aria-labelledby={labelledBy}
-  aria-describedby={describedBy}
+  aria-describedby={description}
   aria-disabled={isUnavailable ? 'true' : undefined}
   use:tooltip={unavailableReason === null
     ? undefined

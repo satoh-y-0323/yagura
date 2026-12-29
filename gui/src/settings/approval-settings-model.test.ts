@@ -1,7 +1,7 @@
 /**
- * The pure model behind the Settings page's Approvals section: the rows it shows
- * for each gated tool and for the plan review gate, the one line that explains
- * why the switches are frozen, and the line a failed switch leaves behind.
+ * The pure model behind the Settings page's Permissions section: the rows it shows
+ * for each gated tool and for new plans, the one line that explains
+ * why the switches are frozen, and the line a failed switch or read leaves behind.
  *
  * Expected wording is read from the i18n resource, never copied here, so these
  * tests pin which message each state picks rather than the message itself.
@@ -9,17 +9,22 @@
 import { describe, it, expect } from 'vitest';
 
 import {
+  afterApprovalsRead,
+  approvalFailureLine,
   approvalSettingsNotice,
   approvalToolRows,
-  approvalUpdateFailure,
+  approvalToolName,
+  changeApproval,
   isApprovalSettingsReadOnly,
-  planReviewRow,
+  planWithoutReviewRow,
+  readApprovals,
+  type ApprovalSettingsState,
   type ApprovalToolRow,
-  type PlanReviewRow,
+  type PermissionRow,
 } from './approval-settings-model';
 import { sanitizeForDisplay } from '../display/untrusted-text';
 import type { ApprovalSettingsInfo, PlaybookState, ToolAutoApprove } from '../ipc/session-client';
-import { settings } from '../ui-messages';
+import { foldedFailureReason, settings } from '../ui-messages';
 
 /** One tool's switch as the boundary hands it on. */
 function setting(tool: string, autoApprove: boolean): ToolAutoApprove {
@@ -87,14 +92,13 @@ describe('approvalToolRows', () => {
     expect(rows).toEqual([]);
   });
 
-  it.each(GATED_TOOLS)('gives the known tool %s a name, a description and a risk', (tool) => {
+  it.each(GATED_TOOLS)('gives the known tool %s a name and what happens once it is on', (tool) => {
     const rows: ApprovalToolRow[] = approvalToolRows(info({ tools: [setting(tool, false)] }));
     const row = rows[0];
 
     expect(row?.id).toBe(tool);
     expect(text(row?.name)).not.toBe(tool);
-    text(row?.description);
-    text(row?.risk);
+    expect(text(row?.whenOn)).not.toBe(text(settings.approvalUnknownToolWhenOn));
   });
 
   it('describes every known tool in its own words', () => {
@@ -103,24 +107,22 @@ describe('approvalToolRows', () => {
     );
 
     expect(new Set(rows.map((row) => row.name)).size).toBe(GATED_TOOLS.length);
-    expect(new Set(rows.map((row) => row.description)).size).toBe(GATED_TOOLS.length);
+    expect(new Set(rows.map((row) => row.whenOn)).size).toBe(GATED_TOOLS.length);
   });
 
   it.each(['a_newer_tool', 'toString', 'constructor', '__proto__'])(
-    'shows the unknown tool %s by its id alone',
+    'shows the unknown tool %s by its id',
     (tool) => {
       const rows: ApprovalToolRow[] = approvalToolRows(info({ tools: [setting(tool, true)] }));
 
       expect(rows).toEqual([
         {
           id: tool,
-          displayId: tool,
           name: tool,
-          description: null,
-          risk: null,
-          autoApprove: true,
-          stateLabel: text(settings.approvalRunsAutomatically),
-          isRiskEmphasized: true,
+          whenOn: text(settings.approvalUnknownToolWhenOn),
+          cannotBeUndone: false,
+          isOn: true,
+          stateLabel: text(settings.approvalRunsByItself),
         },
       ]);
     }
@@ -141,30 +143,6 @@ describe('approvalToolRows', () => {
     expect(rows[1]?.name).toBe('a_newer_tool');
   });
 
-  it('labels a tool that runs automatically and emphasizes its risk', () => {
-    const rows: ApprovalToolRow[] = approvalToolRows(
-      info({ tools: [setting('interrupt_window', true)] })
-    );
-
-    expect(rows[0]).toMatchObject({
-      autoApprove: true,
-      stateLabel: text(settings.approvalRunsAutomatically),
-      isRiskEmphasized: true,
-    });
-  });
-
-  it('labels a tool that waits for approval and does not emphasize its risk', () => {
-    const rows: ApprovalToolRow[] = approvalToolRows(
-      info({ tools: [setting('interrupt_window', false)] })
-    );
-
-    expect(rows[0]).toMatchObject({
-      autoApprove: false,
-      stateLabel: text(settings.approvalWaitsForApproval),
-      isRiskEmphasized: false,
-    });
-  });
-
   it('reads each row state from its own entry', () => {
     const rows: ApprovalToolRow[] = approvalToolRows(
       info({
@@ -172,49 +150,29 @@ describe('approvalToolRows', () => {
       })
     );
 
-    expect(rows.map((row) => row.autoApprove)).toEqual([true, false]);
+    expect(rows.map((row) => row.isOn)).toEqual([true, false]);
     expect(rows.map((row) => row.stateLabel)).toEqual([
-      text(settings.approvalRunsAutomatically),
-      text(settings.approvalWaitsForApproval),
+      text(settings.approvalRunsByItself),
+      text(settings.approvalAsksYou),
     ]);
-  });
-
-  it('keeps the same name, description and risk whether the tool is on or off', () => {
-    const [on] = approvalToolRows(info({ tools: [setting('interrupt_window', true)] }));
-    const [off] = approvalToolRows(info({ tools: [setting('interrupt_window', false)] }));
-
-    expect([on?.name, on?.description, on?.risk]).toEqual([off?.name, off?.description, off?.risk]);
   });
 });
 
-describe('planReviewRow', () => {
-  it('reviews new plans first when the gate is on, with no risk line', () => {
-    const row: PlanReviewRow = planReviewRow(info({ plansRequireApproval: true }));
+describe('planWithoutReviewRow', () => {
+  it.each([
+    { required: true, isOn: false, state: () => settings.approvalAsksYou },
+    { required: false, isOn: true, state: () => settings.approvalRunsByItself },
+  ])('is on ($isOn) exactly while no review is required', ({ required, isOn, state }) => {
+    const row: PermissionRow = planWithoutReviewRow(info({ plansRequireApproval: required }));
 
-    expect(row).toEqual({
-      required: true,
-      stateLabel: text(settings.planReviewFirst),
-      risk: null,
-    });
-  });
-
-  it('runs new plans without review when the gate is off, and says what can happen', () => {
-    const row: PlanReviewRow = planReviewRow(info({ plansRequireApproval: false }));
-
-    expect(row).toEqual({
-      required: false,
-      stateLabel: text(settings.planRunsWithoutReview),
-      risk: text(settings.planReviewOffRisk),
-    });
+    expect(row).toMatchObject({ isOn, stateLabel: text(state()) });
   });
 
   it('does not take its state from the tools', () => {
     const allAutomatic = GATED_TOOLS.map((tool) => setting(tool, true));
-    const row: PlanReviewRow = planReviewRow(
-      info({ tools: allAutomatic, plansRequireApproval: true })
-    );
+    const row = planWithoutReviewRow(info({ tools: allAutomatic, plansRequireApproval: true }));
 
-    expect(row.required).toBe(true);
+    expect(row.isOn).toBe(false);
   });
 });
 
@@ -255,30 +213,87 @@ describe('isApprovalSettingsReadOnly', () => {
   });
 });
 
-describe('approvalUpdateFailure', () => {
-  it.each<[string, boolean, 'tool' | 'plan']>([
-    ['interrupt_window', true, 'tool'],
-    ['interrupt_window', false, 'tool'],
-    ['require_approval', true, 'plan'],
-    ['require_approval', false, 'plan'],
-  ])('names %s and the reason (was on: %s, %s)', (id, wasOn, kind) => {
-    const reason = sanitizeForDisplay('the playbook could not be written');
-    const line: string = approvalUpdateFailure(id, reason, wasOn, kind);
-
-    expect(line).toContain(id);
-    expect(line).toContain(reason);
+describe('the approvals as switches and reads end', () => {
+  const name = approvalToolName('close_window');
+  const older = info({ plansRequireApproval: true });
+  const newer = info({ plansRequireApproval: false });
+  const lost = new Error('the reply was lost');
+  const noDaemon = new Error('no daemon');
+  const gives = (value: ApprovalSettingsInfo) => () => Promise.resolve(value);
+  const fails = (error: Error) => () => Promise.reject(error);
+  const known = (value: ApprovalSettingsInfo): ApprovalSettingsState => ({
+    info: value,
+    failure: null,
+  });
+  const unread: ApprovalSettingsState = {
+    info: null,
+    failure: { switched: null, error: noDaemon },
+  };
+  const unconfirmed = (value: ApprovalSettingsInfo | null): ApprovalSettingsState => ({
+    info: value,
+    failure: { switched: name, error: lost },
   });
 
-  it('gives each of the four cases its own line', () => {
-    const reason = sanitizeForDisplay('refused');
-    const lines = [
-      approvalUpdateFailure('interrupt_window', reason, true, 'tool'),
-      approvalUpdateFailure('interrupt_window', reason, false, 'tool'),
-      approvalUpdateFailure('interrupt_window', reason, true, 'plan'),
-      approvalUpdateFailure('interrupt_window', reason, false, 'plan'),
-    ];
+  it('takes what the daemon answered to a switch, without reading again', async () => {
+    expect(await changeApproval(name, gives(newer), fails(noDaemon))).toEqual(known(newer));
+  });
 
-    expect(new Set(lines).size).toBe(lines.length);
+  it.each([
+    ['was made although its reply was lost', newer],
+    ['was not made', older],
+  ])('tells what is in force after a failed switch that %s', async (_what, inForce) => {
+    expect(await changeApproval(name, fails(lost), gives(inForce))).toEqual(unconfirmed(inForce));
+  });
+
+  it('knows nothing when that cannot be read either', async () => {
+    expect(await changeApproval(name, fails(lost), fails(noDaemon))).toEqual(unconfirmed(null));
+  });
+
+  it('reads the settings, or knows nothing and why', async () => {
+    expect(await readApprovals(gives(newer))).toEqual(known(newer));
+    expect(await readApprovals(fails(noDaemon))).toEqual(unread);
+  });
+
+  it.each<[string, ApprovalSettingsState, ApprovalSettingsState, ApprovalSettingsState]>([
+    ['takes the first read', { info: null, failure: null }, known(newer), known(newer)],
+    ['drops older settings when they cannot be read', known(older), unread, unread],
+    ['ends that the settings are not known', unconfirmed(null), known(newer), known(newer)],
+    ['keeps why a switch failed', unconfirmed(older), known(newer), unconfirmed(newer)],
+  ])('%s', (_what, before, read, after) => {
+    expect(afterApprovalsRead(before, before, read)).toEqual(after);
+  });
+
+  it('keeps what a switch brought while the settings were read', () => {
+    const now = known(newer);
+
+    expect(afterApprovalsRead(known(older), now, known(older))).toBe(now);
+    expect(afterApprovalsRead(known(older), now, unread)).toBe(now);
+  });
+
+  it('takes a read during which a switch left the settings unknown', () => {
+    expect(afterApprovalsRead(known(older), unconfirmed(null), known(newer))).toEqual(known(newer));
+  });
+
+  it('has no line without a failure, whether or not the settings were read', () => {
+    expect(approvalFailureLine(known(newer))).toBeNull();
+    expect(approvalFailureLine({ info: null, failure: null })).toBeNull();
+  });
+
+  it('says of a failed switch which one, why, and whether the settings are known now', () => {
+    const reason = foldedFailureReason(lost);
+
+    expect(approvalFailureLine(unconfirmed(newer))).toBe(
+      settings.approvalUpdateFailure(name, reason)
+    );
+    expect(approvalFailureLine(unconfirmed(null))).toBe(
+      settings.approvalUpdateFailureUnread(name, reason)
+    );
+  });
+
+  it('says why the settings could not be read', () => {
+    expect(approvalFailureLine(unread)).toBe(
+      settings.approvalReadFailure(foldedFailureReason(noDaemon))
+    );
   });
 });
 

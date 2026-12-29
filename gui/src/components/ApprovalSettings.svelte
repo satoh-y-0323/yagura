@@ -1,8 +1,12 @@
+<script context="module" lang="ts">
+  let instanceCount = 0;
+</script>
+
 <script lang="ts">
   /**
    * The Permissions section of the Settings page: renders the rows
-   * `approvalToolRows` and `planReviewRow` derive and reports a switch press.
-   * No IPC, no decision of its own -- the shell owns the save state, the
+   * `approvalToolRows` and `planWithoutReviewRow` derive and reports a switch
+   * press. No IPC, no decision of its own -- the shell owns the save state, the
    * failure line, the notice line and every call.
    */
   import type { UiText } from '../display/ui-text';
@@ -12,8 +16,8 @@
   import {
     approvalSwitchBlock,
     approvalToolRows,
-    planReviewRow,
-    PLAN_REVIEW_GATE_DISPLAY_ID,
+    planWithoutReviewRow,
+    type PermissionRow,
   } from '../settings/approval-settings-model';
   import { settings } from '../ui-messages';
   import { keepFocus } from './focus-keeper';
@@ -24,11 +28,32 @@
   export let notice: UiText | null;
   export let isReadOnly: boolean;
   export let isSaving: boolean;
-  export let updateFailure: UiText | null;
+  export let failure: UiText | null;
   export let onSetAutoApprove: (tool: string, autoApprove: boolean) => void;
   export let onSetPlanApprovalRequired: (required: boolean) => void;
 
-  const NOTICE_ID = 'approval-settings-notice';
+  const idBase = `approval-settings-${++instanceCount}`;
+  const noticeId = `${idBase}-notice`;
+
+  interface ShownRow {
+    /** The row's focus scope, which also tells the rows apart. */
+    scope: string;
+    row: PermissionRow;
+    toggle: () => void;
+  }
+
+  function shownRows(current: ApprovalSettingsInfo): ShownRow[] {
+    const plan = planWithoutReviewRow(current);
+    return [
+      ...approvalToolRows(current).map((row) => ({
+        scope: `tool:${row.id}`,
+        row,
+        toggle: () => onSetAutoApprove(row.id, !row.isOn),
+      })),
+      // On means without review, so what is stored is the opposite of the switch.
+      { scope: 'gate:plan-review', row: plan, toggle: () => onSetPlanApprovalRequired(plan.isOn) },
+    ];
+  }
 
   $: switchBlock = approvalSwitchBlock(isSaving, isReadOnly);
   // A read-only switch is described by the notice above; the fallback covers a read-only section without one.
@@ -38,189 +63,64 @@
       : switchBlock === 'read-only' && !notice
         ? settings.approvalPlaybookUnknown
         : null;
-  $: switchReasonId = switchBlock === 'read-only' && notice ? NOTICE_ID : null;
+  $: switchReasonId = switchBlock === 'read-only' && notice ? noticeId : null;
 </script>
 
-<div class="approval-settings">
+<div class="settings-section approval-settings">
+  <p class="settings-intro">{settings.approvalsDescription}</p>
   {#if notice}
-    <p id={NOTICE_ID} class="approval-settings__notice">
+    <p id={noticeId} class="settings-notice">
       <Icon name="info" size="sm" />
       <span>{notice}</span>
     </p>
   {/if}
-  <p class="approval-settings__description">{settings.approvalsDescription}</p>
-  {#if updateFailure}
-    <p class="approval-settings__failure">{updateFailure}</p>
+  {#if failure}
+    <p class="settings-notice" role="alert">
+      <Icon name="circle-exclamation-point" size="sm" />
+      <span>{failure}</span>
+    </p>
   {/if}
   {#if info}
-    {@const toolRows = approvalToolRows(info)}
-    {@const plan = planReviewRow(info)}
-    <div class="approval-settings__group-head">{settings.approvalToolsHeading}</div>
-    <div class="approval-settings__list">
-      {#each toolRows as row (row.id)}
-        <div class="approval-settings__row" data-focus-scope="tool:{row.id}">
-          <div class="approval-settings__name">
-            <b>{row.name}</b>
-            <span class="approval-settings__id">{row.displayId}</span>
+    <div class="settings-rows">
+      {#each shownRows(info) as { scope, row, toggle }, index (scope)}
+        {@const rowId = `${idBase}-${index}`}
+        <div class="settings-row" data-focus-scope={scope}>
+          <div class="settings-row__text">
+            <span class="settings-row__name" id="{rowId}-name">{row.name}</span>
+            <span class="settings-row__what" id="{rowId}-what">{row.whenOn}</span>
           </div>
-          <div class="approval-settings__switch-slot">
+          <div class="settings-row__side">
+            {#if row.cannotBeUndone}
+              <span
+                class="settings-row__state settings-row__state--cannot-be-undone"
+                id="{rowId}-undo">{settings.approvalCannotBeUndone}</span
+              >
+            {/if}
             <SettingsSwitch
-              checked={row.autoApprove}
-              label={settings.approvalToolSwitchLabel(row.name)}
+              checked={row.isOn}
+              labelledBy="{rowId}-name"
+              describedBy={row.cannotBeUndone ? `${rowId}-what ${rowId}-undo` : `${rowId}-what`}
               data-focus-home
-              data-focus-part="auto-approve"
+              data-focus-part="switch"
               text={row.stateLabel}
               unavailableReason={switchReason}
               unavailableReasonId={switchReasonId}
-              onToggle={() => onSetAutoApprove(row.id, !row.autoApprove)}
+              onToggle={toggle}
             />
           </div>
-          <div class="approval-settings__what">{row.description}</div>
-          {#if row.risk}
-            <div
-              class="approval-settings__risk"
-              class:approval-settings__risk--emphasized={row.isRiskEmphasized}
-            >
-              {row.risk}
-            </div>
-          {/if}
         </div>
       {/each}
-    </div>
-    <div class="approval-settings__group-head">{settings.approvalPlansHeading}</div>
-    <div class="approval-settings__list">
-      <div class="approval-settings__row" data-focus-scope="gate:plan-review">
-        <div class="approval-settings__name">
-          <b>{settings.planReviewSwitchLabel}</b>
-          <span class="approval-settings__id">{PLAN_REVIEW_GATE_DISPLAY_ID}</span>
-        </div>
-        <div class="approval-settings__switch-slot">
-          <SettingsSwitch
-            checked={plan.required}
-            label={settings.planReviewSwitchLabel}
-            data-focus-home
-            data-focus-part="required"
-            text={plan.stateLabel}
-            unavailableReason={switchReason}
-            unavailableReasonId={switchReasonId}
-            onToggle={() => onSetPlanApprovalRequired(!plan.required)}
-          />
-        </div>
-        <div class="approval-settings__what">{settings.planReviewDescription}</div>
-        {#if plan.risk}
-          <div class="approval-settings__risk">{plan.risk}</div>
-        {/if}
-      </div>
     </div>
   {/if}
 </div>
 
 <style>
-  .approval-settings {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-2);
-    overflow-y: auto;
-  }
-
-  .approval-settings__description {
-    margin: 0;
-    color: var(--fg-muted);
-    font-size: var(--text-md);
-  }
-
-  /* Why the section cannot be changed: told above it, as information rather than a fault. */
-  .approval-settings__notice {
-    display: flex;
-    gap: var(--space-2);
-    align-items: flex-start;
-    margin: 0;
-    padding: var(--space-2) var(--space-3);
-    border: var(--line-width) solid var(--line);
-    border-left: var(--line-width-strong) solid var(--accent);
-    border-radius: var(--radius-sm);
-    background-color: var(--bg-chrome);
-    color: var(--fg-default);
-    font-size: var(--text-md);
-  }
-
-  .approval-settings__notice :global(.icon) {
-    margin-top: 2px;
-    color: var(--accent);
-  }
-
-  .approval-settings__failure {
-    margin: 0;
-    padding: var(--space-1) var(--space-2);
-    border-radius: var(--radius-sm);
-    background-color: var(--bg-canvas);
-    border: 1px solid var(--line-strong);
-    color: var(--fg-default);
-    font-size: var(--text-md);
-  }
-
-  .approval-settings__group-head {
-    font-size: var(--text-xs);
-    color: var(--fg-muted);
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-  }
-
-  .approval-settings__list {
-    display: flex;
-    flex-direction: column;
-    border: 1px solid var(--line);
-    border-radius: var(--radius-sm);
-  }
-
-  .approval-settings__row {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: var(--space-1) var(--space-2);
-    padding: var(--space-2);
-    border-bottom: 1px solid var(--line);
-    align-items: center;
-  }
-
-  .approval-settings__row:last-child {
-    border-bottom: none;
-  }
-
-  .approval-settings__name {
-    display: flex;
-    align-items: baseline;
-    gap: var(--space-1);
-    flex-wrap: wrap;
-    min-width: 0;
-  }
-
-  .approval-settings__id {
-    font-family: var(--font-mono);
-    font-size: var(--text-xs);
-    color: var(--fg-muted);
-  }
-
-  .approval-settings__switch-slot {
-    grid-column: 2;
-    grid-row: 1 / span 3;
-    display: flex;
-    align-items: center;
-  }
-
-  .approval-settings__what {
-    grid-column: 1;
-    font-size: var(--text-md);
-    color: var(--fg-muted);
-  }
-
-  .approval-settings__risk {
-    grid-column: 1;
-    font-size: var(--text-md);
-    color: var(--fg-muted);
-  }
-
-  .approval-settings__risk--emphasized {
-    color: var(--fg-default);
-    font-weight: var(--weight-medium);
+  /* The words for the state have one width, so that what is written before them lines up. A narrower
+     page leaves that room to the text. */
+  @container settings (inline-size >= 720px) {
+    .approval-settings :global(.settings-switch__text) {
+      min-width: var(--settings-state-column);
+      text-align: right;
+    }
   }
 </style>

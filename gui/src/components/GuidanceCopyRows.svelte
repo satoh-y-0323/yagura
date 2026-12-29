@@ -23,11 +23,9 @@
 {#if command !== null && displayCommand !== null}
   {@const value = command}
   <div class="guidance-copy">
-    <code class="guidance-copy__value">{displayCommand}</code>
-    <button
-      type="button"
-      class="btn btn-secondary guidance-copy__button"
-      on:click={() => onCopy(value)}>{copyCommandLabel}</button
+    <code class="settings-mono guidance-copy__value">{displayCommand}</code>
+    <button type="button" class="btn btn-secondary" on:click={() => onCopy(value)}
+      >{copyCommandLabel}</button
     >
   </div>
 {/if}
@@ -35,11 +33,9 @@
   {@const value = url}
   <span class="guidance-copy__label">{urlLabel}</span>
   <div class="guidance-copy">
-    <code class="guidance-copy__value">{displayUrl}</code>
-    <button
-      type="button"
-      class="btn btn-secondary guidance-copy__button"
-      on:click={() => onCopy(value)}>{copyUrlLabel}</button
+    <code class="settings-mono guidance-copy__value">{displayUrl}</code>
+    <button type="button" class="btn btn-secondary" on:click={() => onCopy(value)}
+      >{copyUrlLabel}</button
     >
   </div>
 {/if}
@@ -51,29 +47,17 @@
 
   .guidance-copy {
     display: flex;
-    gap: var(--space-2);
-    align-items: stretch;
+    gap: var(--space-3);
+    align-items: center;
   }
 
-  /* 44px is the smallest comfortable pointer target. */
   .guidance-copy__value {
     flex: 1;
     min-width: 0;
-    min-height: 44px;
-    box-sizing: border-box;
-    display: flex;
-    align-items: center;
-    padding: 0 var(--space-2);
-    border: 1px solid var(--line);
-    border-radius: var(--radius-sm);
-    font-family: var(--font-mono);
-    overflow-wrap: anywhere;
     user-select: text;
   }
 
-  .guidance-copy__button {
+  .guidance-copy > .btn {
     flex-shrink: 0;
-    min-height: 44px;
-    white-space: nowrap;
   }
 </style>

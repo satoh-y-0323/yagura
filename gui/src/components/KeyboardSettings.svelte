@@ -5,11 +5,12 @@
    * decision of its own -- the shell owns the keys, how the keymap load ended
    * and the calls that record and save.
    */
-  import { onDestroy } from 'svelte';
+  import { onDestroy, tick } from 'svelte';
 
   import { defaultKeysFor } from '../keymap/default-keymap';
+  import type { ActionId } from '../keymap/key-binding';
   import type { KeyboardPlatform } from '../keymap/keyboard-platform';
-  import { chordText as chordTextOf, formatChord } from '../keymap/key-chord';
+  import { chordText as chordTextOf } from '../keymap/key-chord';
   import type { KeymapSaveFailureKind } from '../keymap/keymap-store';
   import type { Keys } from '../keymap/keymap-model';
   import {
@@ -17,12 +18,14 @@
     keyboardRows,
     keymapEditBlock,
     keymapFileLocation,
+    type KeyboardGroup,
+    type KeyboardRow,
     type KeymapLoadStatus,
+    type RowNotice,
   } from '../settings/keyboard-settings-model';
   import type { UiText } from '../display/ui-text';
   import { settings } from '../ui-messages';
   import Icon from './Icon.svelte';
-  import { tooltip } from './tooltip';
   import { keepFocus } from './focus-keeper';
 
   keepFocus();
@@ -49,266 +52,239 @@
 
   onDestroy(() => controller.dispose());
 
-  $: rows = keyboardRows(keys, defaults);
   $: block = keymapEditBlock(loadStatus);
 
   const BLOCKED_ID = 'keyboard-settings-blocked';
   const ROW_ID_PREFIX = 'keyboard-settings-row-';
 
-  /** The id of what says why a row button cannot act: the section's block first, then the row's own. */
-  function reasonIdOf(tabBlock: typeof block, rowReasonId: string | null): string | undefined {
-    return tabBlock !== null ? BLOCKED_ID : (rowReasonId ?? undefined);
+  $: groups = groupsOf(keyboardRows(keys, defaults));
+
+  interface RowGroup {
+    id: KeyboardGroup;
+    rows: KeyboardRow[];
   }
 
-  /** A chord as the sentences of the notices quote it. */
+  /** The rows under the heading of their group; the rows of one group follow each other. */
+  function groupsOf(all: readonly KeyboardRow[]): RowGroup[] {
+    const found: RowGroup[] = [];
+    for (const row of all) {
+      const last = found[found.length - 1];
+      if (last?.id === row.group) {
+        last.rows.push(row);
+      } else {
+        found.push({ id: row.group, rows: [row] });
+      }
+    }
+    return found;
+  }
+
+  /** A chord as the key button and the sentences of the notices show it. */
   function chordText(chord: string): UiText {
     return chordTextOf(chord, platform);
   }
+
+  /**
+   * Brings the answer to a key press into view, which the end of the page may hide under the row.
+   * Svelte calls `update` on every change of the section, so only another answer scrolls.
+   */
+  function intoView(node: HTMLElement, notice: RowNotice): { update: (next: RowNotice) => void } {
+    function show(next: RowNotice): void {
+      if (next.kind !== 'lost') {
+        node.scrollIntoView({ block: 'nearest' });
+      }
+    }
+    let shown = notice;
+    show(shown);
+    return {
+      update: (next) => {
+        if (next !== shown) {
+          shown = next;
+          show(next);
+        }
+      },
+    };
+  }
+
+  /**
+   * Waits for the key of `action`. The rows change their height with it, so the row of `pressed`,
+   * the button that was pressed, is brought back into view.
+   */
+  async function change(action: ActionId, pressed: HTMLElement): Promise<void> {
+    controller.change(action);
+    await tick();
+    pressed.closest('.settings-row')?.scrollIntoView({ block: 'nearest' });
+  }
+
+  /** What the key button of a row says: the key it has, or what pressing it does. */
+  function keyText(row: KeyboardRow, recording: ActionId | null): UiText {
+    if (recording === row.action) {
+      return settings.keyboardRecording;
+    }
+    return row.chord === null ? settings.keyboardSetKey : chordText(row.chord);
+  }
 </script>
 
-<div class="keyboard-settings">
+<div class="settings-section">
+  <p class="settings-intro">{settings.keyboardDescription}</p>
   {#if block !== null}
-    <p id={BLOCKED_ID} class="keyboard-settings__blocked">
+    <p id={BLOCKED_ID} class="settings-notice">
       <Icon name="info" size="sm" />
       <span>{settings.keyboardEditBlocked(block, keymapFileLocation(platform, keyFilePath))}</span>
     </p>
   {/if}
-  <p class="keyboard-settings__description">{settings.keyboardDescription}</p>
   {#if saveFailure !== null}
-    <p class="keyboard-settings__failure">{settings.keyboardSaveFailure(saveFailure)}</p>
+    <p class="settings-notice" role="alert">
+      <Icon name="circle-exclamation-point" size="sm" />
+      <span>{settings.keyboardSaveFailure(saveFailure)}</span>
+    </p>
   {/if}
-  <div class="keyboard-settings__rows">
-    {#each rows as row, index (row.action)}
-      {#if index === 0 || rows[index - 1]?.group !== row.group}
-        <div class="keyboard-settings__group-head">{settings.keyboardGroupHeading(row.group)}</div>
-      {/if}
-      {@const note = settings.keyboardActionNote(row.action)}
-      {@const notice = $controller.notices[row.action]}
-      <div
-        class="keyboard-settings__row"
-        class:keyboard-settings__row--recording={$controller.recording === row.action}
-        data-focus-scope="action:{row.action}"
-      >
-        <div class="keyboard-settings__name">
-          <span>{settings.keyboardActionName(row.action)}</span>
-          {#if note !== null}
-            <span class="keyboard-settings__note">{note}</span>
-          {/if}
-        </div>
-        <div class="keyboard-settings__chord">
-          {#if $controller.recording === row.action}
-            <span class="keyboard-settings__recording">{settings.keyboardRecording}</span>
-          {:else if row.chord === null}
-            <span class="keyboard-settings__none">{settings.keyboardNotAssigned}</span>
-          {:else}
-            {#each formatChord(row.chord, platform) as part, partIndex (partIndex)}
-              {#if partIndex > 0}<span class="keyboard-settings__plus">+</span>{/if}<kbd>{part}</kbd
+  {#each groups as group (group.id)}
+    <div class="settings-group">
+      <h3 class="settings-group__heading">{settings.keyboardGroupHeading(group.id)}</h3>
+      <div class="settings-rows">
+        {#each group.rows as row (row.action)}
+          {@const isRecording = $controller.recording === row.action}
+          {@const notice = $controller.notices[row.action]}
+          {@const rowId = `${ROW_ID_PREFIX}${row.action}`}
+          <div
+            class="settings-row"
+            class:keyboard-settings__row={!isRecording}
+            data-focus-scope="action:{row.action}"
+          >
+            <div class="settings-row__text">
+              <span class="settings-row__name" id="{rowId}-name"
+                >{settings.keyboardActionName(row.action)}</span
               >
-            {/each}
-            {#if row.isChanged}
-              <span class="keyboard-settings__changed">{settings.keyboardChangedMark}</span>
+              <span class="settings-row__what">{settings.keyboardActionNote(row.action)}</span>
+            </div>
+            <div class="settings-row__side keyboard-settings__side">
+              {#if row.isChanged && !isRecording}
+                <span class="settings-row__state">{settings.keyboardChangedMark}</span>
+              {/if}
+              <!-- One button whatever it says, so focus stays on it from the press to the new key. -->
+              <button
+                type="button"
+                class="btn btn-secondary keyboard-settings__key"
+                class:keyboard-settings__key--none={row.chord === null && !isRecording}
+                class:keyboard-settings__key--recording={isRecording}
+                id="{rowId}-key"
+                aria-labelledby="{rowId}-name {rowId}-key"
+                aria-disabled={block !== null ? 'true' : undefined}
+                aria-describedby={block !== null
+                  ? BLOCKED_ID
+                  : notice !== undefined
+                    ? `${rowId}-notice`
+                    : undefined}
+                data-focus-home
+                data-focus-part="key"
+                on:click={(event) => void change(row.action, event.currentTarget)}
+                >{keyText(row, $controller.recording)}</button
+              >
+              {#if !isRecording}
+                <span class="keyboard-settings__others">
+                  {#if row.canRemove}
+                    <button
+                      type="button"
+                      class="btn btn-ghost"
+                      id="{rowId}-remove"
+                      aria-labelledby="{rowId}-name {rowId}-remove"
+                      aria-disabled={block !== null ? 'true' : undefined}
+                      aria-describedby={block !== null ? BLOCKED_ID : undefined}
+                      data-focus-part="remove"
+                      on:click={() => void controller.remove(row.action)}
+                      >{settings.keyboardRemove}</button
+                    >
+                  {/if}
+                  {#if row.canReset}
+                    <button
+                      type="button"
+                      class="btn btn-ghost"
+                      id="{rowId}-reset"
+                      aria-labelledby="{rowId}-name {rowId}-reset"
+                      aria-disabled={block !== null ? 'true' : undefined}
+                      aria-describedby={block !== null ? BLOCKED_ID : undefined}
+                      data-focus-part="reset"
+                      on:click={() => void controller.reset(row.action)}
+                      >{settings.keyboardReset}</button
+                    >
+                  {/if}
+                </span>
+              {/if}
+            </div>
+            {#if notice !== undefined}
+              <p
+                id="{rowId}-notice"
+                class="settings-row__below keyboard-settings__notice"
+                class:keyboard-settings__notice--refused={notice.kind === 'rejected'}
+                role="status"
+                use:intoView={notice}
+              >
+                {#if notice.kind === 'rejected'}
+                  {settings.keyboardRejection(notice.reason, chordText(notice.chord))}
+                {:else if notice.kind === 'took'}
+                  {settings.keyboardTook(
+                    chordText(notice.chord),
+                    settings.keyboardActionName(notice.from)
+                  )}
+                {:else}
+                  {settings.keyboardLost(chordText(notice.chord))}
+                {/if}
+              </p>
             {/if}
-          {/if}
-        </div>
-        <div class="keyboard-settings__actions">
-          <button
-            type="button"
-            class="btn btn-secondary keyboard-settings__button"
-            aria-disabled={block !== null ? 'true' : undefined}
-            aria-describedby={reasonIdOf(block, null)}
-            data-focus-home
-            data-focus-part="change"
-            on:click={() => controller.change(row.action)}>{settings.keyboardChange}</button
-          >
-          <button
-            type="button"
-            class="btn btn-secondary keyboard-settings__button"
-            aria-disabled={block !== null || !row.canReset ? 'true' : undefined}
-            aria-describedby={reasonIdOf(
-              block,
-              row.canReset ? null : `${ROW_ID_PREFIX}${index}-reset`
-            )}
-            data-focus-part="reset"
-            use:tooltip={block === null && !row.canReset
-              ? { text: settings.keyboardAlreadyDefault, announcedElsewhere: true }
-              : undefined}
-            on:click={() => void controller.reset(row.action)}>{settings.keyboardReset}</button
-          >
-          <button
-            type="button"
-            class="btn btn-secondary keyboard-settings__button"
-            aria-disabled={block !== null || !row.canRemove ? 'true' : undefined}
-            aria-describedby={reasonIdOf(
-              block,
-              row.canRemove ? null : `${ROW_ID_PREFIX}${index}-remove`
-            )}
-            data-focus-part="remove"
-            use:tooltip={block === null && !row.canRemove
-              ? { text: settings.keyboardNoKey, announcedElsewhere: true }
-              : undefined}
-            on:click={() => void controller.remove(row.action)}>{settings.keyboardRemove}</button
-          >
-          {#if !row.canReset}
-            <span id="{ROW_ID_PREFIX}{index}-reset" hidden>{settings.keyboardAlreadyDefault}</span>
-          {/if}
-          {#if !row.canRemove}
-            <span id="{ROW_ID_PREFIX}{index}-remove" hidden>{settings.keyboardNoKey}</span>
-          {/if}
-        </div>
-        {#if notice !== undefined}
-          {#if notice.kind === 'rejected'}
-            <p class="keyboard-settings__refusal">
-              {settings.keyboardRejection(notice.reason, chordText(notice.chord))}
-            </p>
-          {:else if notice.kind === 'took'}
-            <p class="keyboard-settings__move">
-              {settings.keyboardTook(
-                chordText(notice.chord),
-                settings.keyboardActionName(notice.from)
-              )}
-            </p>
-          {:else}
-            <p class="keyboard-settings__move">{settings.keyboardLost(chordText(notice.chord))}</p>
-          {/if}
-        {/if}
+          </div>
+        {/each}
       </div>
-    {/each}
-  </div>
+    </div>
+  {/each}
 </div>
 
 <style>
-  .keyboard-settings {
-    display: flex;
-    flex-direction: column;
+  .keyboard-settings__side {
     gap: var(--space-2);
-    overflow-y: auto;
   }
 
-  .keyboard-settings__description {
-    margin: 0;
-    color: var(--fg-muted);
-    font-size: var(--text-md);
-  }
-
-  /* Why the section cannot be changed: told above it, as information rather than a fault. */
-  .keyboard-settings__blocked {
-    display: flex;
-    gap: var(--space-2);
-    align-items: flex-start;
-    margin: 0;
-    padding: var(--space-2) var(--space-3);
-    border: var(--line-width) solid var(--line);
-    border-left: var(--line-width-strong) solid var(--accent);
-    border-radius: var(--radius-sm);
-    background-color: var(--bg-chrome);
-    color: var(--fg-default);
-    font-size: var(--text-md);
-  }
-
-  .keyboard-settings__blocked :global(.icon) {
-    margin-top: 2px;
-    color: var(--accent);
-  }
-
-  .keyboard-settings__failure {
-    margin: 0;
-    padding: var(--space-1) var(--space-2);
-    border-radius: var(--radius-sm);
-    background-color: var(--bg-canvas);
-    border: 1px solid var(--line-strong);
-    color: var(--fg-default);
-    font-size: var(--text-md);
-  }
-
-  .keyboard-settings__rows {
-    display: flex;
-    flex-direction: column;
-  }
-
-  .keyboard-settings__group-head {
-    padding: var(--space-2) var(--space-1) var(--space-1);
-    font-size: var(--text-xs);
-    color: var(--fg-muted);
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-  }
-
-  .keyboard-settings__row {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto auto;
-    gap: var(--space-1) var(--space-2);
-    align-items: center;
-    padding: var(--space-1);
-    border-bottom: 1px solid var(--line);
-  }
-
-  .keyboard-settings__row--recording {
-    background-color: var(--bg-canvas);
-  }
-
-  .keyboard-settings__name {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-  }
-
-  .keyboard-settings__note {
-    color: var(--fg-muted);
-    font-size: var(--text-xs);
-  }
-
-  .keyboard-settings__chord {
-    min-width: 150px;
-    text-align: right;
-    font-size: var(--text-md);
-  }
-
-  .keyboard-settings__chord kbd {
-    padding: 1px 6px;
-    border: 1px solid var(--line);
-    border-radius: var(--radius-sm);
-    background-color: var(--bg-canvas);
-    font-family: inherit;
-    font-size: var(--text-xs);
+  .keyboard-settings__key {
+    border-color: var(--line-strong);
     white-space: nowrap;
   }
 
-  .keyboard-settings__plus {
-    padding: 0 2px;
+  .keyboard-settings__key--none {
+    background-color: transparent;
+    font-weight: var(--weight-regular);
   }
 
-  .keyboard-settings__none {
-    color: var(--fg-muted);
-    font-style: italic;
+  .keyboard-settings__key--recording {
+    border-color: var(--fg-default);
+    background-color: var(--bg-control-strong);
   }
 
-  .keyboard-settings__recording,
-  .keyboard-settings__changed {
-    color: var(--accent);
-  }
-
-  .keyboard-settings__changed {
-    margin-left: var(--space-1);
-    font-size: var(--text-xs);
-  }
-
-  .keyboard-settings__actions {
+  .keyboard-settings__others {
     display: flex;
-    gap: var(--space-1);
+    width: var(--settings-key-actions);
   }
 
-  .keyboard-settings__refusal,
-  .keyboard-settings__move {
-    grid-column: 1 / -1;
+  .keyboard-settings__notice {
     margin: 0;
     font-size: var(--text-xs);
+    line-height: var(--leading);
   }
 
-  .keyboard-settings__refusal {
+  .keyboard-settings__notice--refused {
     color: var(--danger);
   }
 
-  .keyboard-settings__move {
-    color: var(--fg-default);
+  /* The keys line up, so Remove and Reset never go under a long one. A row that waits for a key has
+     neither, and leaves its text the room any other row does. */
+  @container settings (inline-size >= 480px) {
+    .keyboard-settings__row {
+      grid-template-columns: minmax(0, 1fr) auto;
+    }
+  }
+
+  /* No key lines up with another where each stands under its name. */
+  @container settings (inline-size < 480px) {
+    .keyboard-settings__others {
+      width: auto;
+    }
   }
 </style>

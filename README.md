@@ -72,7 +72,8 @@ allow it.
   band over the window that asks while you look at it, else on a card over the work area. Both say
   how long is left until yagura denies it by itself. Turn auto-approval on per tool in
   Settings > Permissions.
-- New plans wait for your approval before any task window opens.
+- New plans wait for your approval before any task window opens, unless you switch **Run a new plan
+  without review** on in the same place.
 - yagura never touches a CLI's credentials. Each CLI signs in the way it always does.
 
 **Make it yours**

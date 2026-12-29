@@ -14,6 +14,7 @@
   } from '../ipc/mcp-registration-boundary';
   import { integrationGroups, resultLines } from '../settings/integration-settings-model';
   import { settings } from '../ui-messages';
+  import Icon from './Icon.svelte';
   import { tooltip } from './tooltip';
   import { keepFocus } from './focus-keeper';
 
@@ -46,286 +47,180 @@
   }
 </script>
 
-<div class="integration-settings">
-  <p class="integration-settings__description">{settings.integrationsDescription}</p>
+<div class="settings-section">
+  <p class="settings-intro">{settings.integrationsDescription}</p>
   {#if notice}
-    <p class="integration-settings__notice">{notice}</p>
+    <p class="settings-notice">
+      <Icon name="info" size="sm" />
+      <span>{notice}</span>
+    </p>
   {/if}
   {#if failure}
-    <p class="integration-settings__failure">{failure}</p>
+    <p class="settings-notice" role="alert">
+      <Icon name="circle-exclamation-point" size="sm" />
+      <span>{failure}</span>
+    </p>
   {/if}
   {#if running !== null}
     <span id={BUSY_ID} hidden>{settings.integrationBusy}</span>
   {/if}
   {#if listed}
     {#each integrationGroups(listed, statuses, running) as group, groupIndex (group.key)}
-      <div class="integration-settings__group-head">{group.heading}</div>
-      <div class="integration-settings__list">
-        {#each group.rows as row, rowIndex (row.profile)}
-          {@const result = results.get(row.profile)}
-          {@const rowId = `integration-${groupIndex}-${rowIndex}`}
-          <div class="integration-settings__row" data-focus-scope="integration:{row.profile}">
-            <div class="integration-settings__name">
-              <span>{row.name}</span>
-              <span
-                id="{rowId}-state"
-                class="integration-settings__state integration-settings__state--{row.stateTone}"
-              >
-                <span class="integration-settings__dot" aria-hidden="true"></span>
-                {row.stateLabel}
-              </span>
-            </div>
-            {#if row.fileWrites !== null}
-              <div class="integration-settings__writes">
-                <span>{settings.integrationFileWritesLead}</span>
-                {#each row.fileWrites as write (write.fileKey)}
-                  <span
-                    ><code>{write.file}</code> —
-                    <code>{settings.integrationFileWriteNames(write.names)}</code></span
-                  >
-                {/each}
+      <div class="settings-group">
+        <h3 class="settings-group__heading">{group.heading}</h3>
+        <div class="settings-rows">
+          {#each group.rows as row, rowIndex (row.profile)}
+            {@const result = results.get(row.profile)}
+            {@const rowId = `integration-${groupIndex}-${rowIndex}`}
+            <div class="settings-row" data-focus-scope="integration:{row.profile}">
+              <div class="settings-row__text">
+                <span class="settings-row__name" id="{rowId}-name">{row.name}</span>
+                <span class="settings-row__what">{settings.integrationRowNote(row.name)}</span>
               </div>
-            {:else}
-              <div class="integration-settings__command">{row.commandTitle}</div>
-            {/if}
-            {#if row.tomlSetNote}
-              <div class="integration-settings__extra">{row.tomlSetNote}</div>
-            {/if}
-            {#if row.entriesNote}
-              <div class="integration-settings__extra">{row.entriesNote}</div>
-              {#if row.entriesTitle}
-                <div class="integration-settings__extra integration-settings__entries">
-                  {#each row.entriesTitle as line, index (index)}
-                    <div>{line}</div>
+              <div class="settings-row__side">
+                <span
+                  id="{rowId}-state"
+                  class="settings-row__state integration-settings__state"
+                  class:integration-settings__state--warn={row.stateTone === 'warn'}
+                >
+                  {#if row.stateTone !== 'none'}
+                    <Icon
+                      name={row.stateTone === 'ok' ? 'check' : 'triangle-exclamation-point'}
+                      size="sm"
+                    />
+                  {/if}
+                  {row.stateLabel}
+                </span>
+                {#if row.primaryAction}
+                  {@const action = row.primaryAction}
+                  <button
+                    type="button"
+                    class="btn btn-secondary"
+                    id="{rowId}-primary"
+                    aria-labelledby="{rowId}-name {rowId}-primary"
+                    data-focus-home
+                    data-focus-part="primary"
+                    aria-disabled={row.isPrimaryDisabled ? 'true' : undefined}
+                    aria-describedby={row.isPrimaryDisabled
+                      ? blockIds(rowId, row.refusal !== null, running !== null)
+                      : undefined}
+                    use:tooltip={row.isPrimaryDisabled && running !== null
+                      ? { text: settings.integrationBusy, announcedElsewhere: true }
+                      : undefined}
+                    on:click={() => onRun(row.profile, action)}>{PRIMARY_LABELS[action]}</button
+                  >
+                {/if}
+                {#if row.canRemove}
+                  <button
+                    type="button"
+                    class="btn btn-secondary"
+                    id="{rowId}-remove"
+                    aria-labelledby="{rowId}-name {rowId}-remove"
+                    data-focus-home={row.primaryAction === null ? '' : undefined}
+                    data-focus-part="remove"
+                    aria-disabled={row.isRemoveDisabled ? 'true' : undefined}
+                    aria-describedby={row.isRemoveDisabled ? BUSY_ID : undefined}
+                    use:tooltip={row.isRemoveDisabled
+                      ? { text: settings.integrationBusy, announcedElsewhere: true }
+                      : undefined}
+                    on:click={() => onRun(row.profile, 'remove')}
+                    >{settings.integrationRemoveButton}</button
+                  >
+                {/if}
+              </div>
+              {#if row.commandTitle !== null}
+                <code class="settings-row__below settings-mono integration-settings__command"
+                  >{row.commandTitle}</code
+                >
+              {/if}
+              {#if row.fileWrites !== null}
+                <div class="settings-row__below integration-settings__extra">
+                  {settings.integrationFileWritesLead}
+                  {#each row.fileWrites as write (write.fileKey)}
+                    <div class="settings-mono">
+                      {write.file} — {settings.integrationFileWriteNames(write.names)}
+                    </div>
                   {/each}
                 </div>
               {/if}
-            {/if}
-            {#if row.reason}
-              <div class="integration-settings__extra">{row.reason}</div>
-            {/if}
-            {#if row.notice}
-              <div class="integration-settings__extra">{row.notice}</div>
-            {/if}
-            <div class="integration-settings__actions">
-              {#if row.primaryAction}
-                <button
-                  type="button"
-                  class="btn btn-primary integration-settings__button"
-                  data-focus-part="primary"
-                  aria-disabled={row.isPrimaryDisabled ? 'true' : undefined}
-                  aria-describedby={row.isPrimaryDisabled
-                    ? blockIds(rowId, row.refusal !== null, running !== null)
-                    : undefined}
-                  use:tooltip={row.isPrimaryDisabled && running !== null
-                    ? { text: settings.integrationBusy, announcedElsewhere: true }
-                    : undefined}
-                  on:click={() => {
-                    // A closure loses the narrowing the enclosing if block gave this property.
-                    if (row.primaryAction !== null) onRun(row.profile, row.primaryAction);
-                  }}>{PRIMARY_LABELS[row.primaryAction]}</button
-                >
+              {#if row.tomlSetNote}
+                <div class="settings-row__below integration-settings__extra">
+                  {row.tomlSetNote}
+                </div>
               {/if}
-              {#if row.canRemove}
-                <button
-                  type="button"
-                  class="btn btn-secondary integration-settings__button"
-                  data-focus-part="remove"
-                  aria-disabled={row.isRemoveDisabled ? 'true' : undefined}
-                  aria-describedby={row.isRemoveDisabled ? BUSY_ID : undefined}
-                  use:tooltip={row.isRemoveDisabled
-                    ? { text: settings.integrationBusy, announcedElsewhere: true }
-                    : undefined}
-                  on:click={() => onRun(row.profile, 'remove')}
-                  >{settings.integrationRemoveButton}</button
-                >
+              {#if row.entriesNote}
+                <div class="settings-row__below integration-settings__extra">
+                  {row.entriesNote}
+                  {#if row.entriesTitle}
+                    <div class="settings-mono integration-settings__entries">
+                      {#each row.entriesTitle as line, index (index)}
+                        <div>{line}</div>
+                      {/each}
+                    </div>
+                  {/if}
+                </div>
+              {/if}
+              {#if row.reason}
+                <div class="settings-row__below integration-settings__extra">{row.reason}</div>
+              {/if}
+              {#if row.notice}
+                <div class="settings-row__below integration-settings__extra">{row.notice}</div>
+              {/if}
+              {#if row.refusal}
+                <p id="{rowId}-refusal" class="settings-row__below settings-notice">
+                  <Icon name="circle-exclamation-point" size="sm" />
+                  <span>{row.refusal}</span>
+                </p>
+              {/if}
+              {#if result !== undefined}
+                {@const outcome = resultLines(result)}
+                <pre
+                  class="settings-row__below settings-mono integration-settings__result"
+                  class:integration-settings__result--failure={outcome.isFailure}>{outcome.text}</pre>
               {/if}
             </div>
-            {#if row.refusal}
-              <p id="{rowId}-refusal" class="integration-settings__refusal">{row.refusal}</p>
-            {/if}
-            {#if result !== undefined}
-              {@const outcome = resultLines(result)}
-              <pre
-                class="integration-settings__result"
-                class:integration-settings__result--failure={outcome.isFailure}>{outcome.text}</pre>
-            {/if}
-          </div>
-        {/each}
+          {/each}
+        </div>
       </div>
     {/each}
     {#if listed.bridge}
-      <p class="integration-settings__footer">{settings.integrationsFooter(listed.bridge)}</p>
+      <p class="settings-intro">{settings.integrationsFooter(listed.bridge)}</p>
     {/if}
   {/if}
 </div>
 
 <style>
-  .integration-settings {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-2);
-    overflow-y: auto;
-  }
-
-  .integration-settings__description {
-    margin: 0;
-    color: var(--fg-muted);
-    font-size: var(--text-md);
-  }
-
-  .integration-settings__notice,
-  .integration-settings__failure {
-    margin: 0;
-    padding: var(--space-1) var(--space-2);
-    border-radius: var(--radius-sm);
-    background-color: var(--bg-canvas);
-    border: 1px solid var(--line-strong);
-    color: var(--fg-default);
-    font-size: var(--text-md);
-  }
-
-  .integration-settings__group-head {
-    font-size: var(--text-xs);
-    color: var(--fg-muted);
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-  }
-
-  .integration-settings__list {
-    display: flex;
-    flex-direction: column;
-    border: 1px solid var(--line);
-    border-radius: var(--radius-sm);
-  }
-
-  .integration-settings__row {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: var(--space-1) var(--space-2);
-    padding: var(--space-2);
-    border-bottom: 1px solid var(--line);
-    align-items: center;
-  }
-
-  .integration-settings__row:last-child {
-    border-bottom: none;
-  }
-
-  .integration-settings__name {
-    display: flex;
-    align-items: baseline;
-    gap: var(--space-2);
-    flex-wrap: wrap;
-    min-width: 0;
+  .integration-settings__command,
+  .integration-settings__entries {
+    white-space: pre-wrap;
   }
 
   .integration-settings__state {
     display: inline-flex;
     align-items: center;
     gap: var(--space-1);
-    font-size: var(--text-md);
-  }
-
-  .integration-settings__dot {
-    flex: none;
-    width: 8px;
-    height: 8px;
-    border-radius: var(--radius-full);
-    background-color: var(--fg-muted);
-  }
-
-  .integration-settings__state--ok .integration-settings__dot {
-    background-color: var(--fg-success);
   }
 
   .integration-settings__state--warn {
     color: var(--fg-default);
   }
 
-  .integration-settings__state--warn .integration-settings__dot {
-    background-color: var(--fg-default);
-  }
-
-  .integration-settings__command {
-    grid-column: 1;
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-    font-family: var(--font-mono);
-    font-size: var(--text-xs);
-    color: var(--fg-muted);
-  }
-
-  .integration-settings__writes {
-    grid-column: 1;
-    display: grid;
-    gap: 2px;
-    font-size: var(--text-xs);
-    color: var(--fg-muted);
-    overflow-wrap: anywhere;
-  }
-
-  .integration-settings__writes code {
-    font-family: var(--font-mono);
-    color: var(--fg-default);
-  }
-
-  .integration-settings__refusal {
-    grid-column: 1 / -1;
-    margin: 0;
-    padding: var(--space-1) var(--space-2);
-    border-radius: var(--radius-sm);
-    border: 1px solid var(--line-strong);
-    color: var(--fg-default);
-    font-size: var(--text-md);
-    overflow-wrap: anywhere;
-  }
-
   .integration-settings__extra {
-    grid-column: 1;
-    font-size: var(--text-xs);
     color: var(--fg-muted);
-  }
-
-  .integration-settings__entries {
-    white-space: pre-wrap;
+    font-size: var(--text-xs);
+    line-height: var(--leading);
     overflow-wrap: anywhere;
-    font-family: var(--font-mono);
-  }
-
-  .integration-settings__actions {
-    grid-column: 2;
-    grid-row: 1 / span 3;
-    display: flex;
-    gap: var(--space-1);
-    align-items: center;
-  }
-
-  .integration-settings__button {
-    white-space: nowrap;
   }
 
   .integration-settings__result {
-    grid-column: 1 / -1;
     margin: var(--space-1) 0 0;
-    padding: var(--space-1) var(--space-2);
-    border: 1px solid var(--line);
+    padding: var(--space-2) var(--space-3);
     border-radius: var(--radius-sm);
-    background-color: var(--bg-canvas);
+    background-color: var(--bg-chrome);
     white-space: pre-wrap;
-    font-family: var(--font-mono);
-    font-size: var(--text-xs);
-    color: var(--fg-muted);
   }
 
   .integration-settings__result--failure {
-    border-color: var(--danger);
     color: var(--danger);
-  }
-
-  .integration-settings__footer {
-    margin: 0;
-    font-size: var(--text-xs);
-    color: var(--fg-muted);
   }
 </style>

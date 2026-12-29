@@ -1,7 +1,7 @@
 <script lang="ts">
   /**
-   * The Roles section of Settings: the role-to-assignment table as editable
-   * rows. An edit is a draft the shell holds, so it outlives the page; the
+   * The Roles section of Settings: the role-to-assignment table, one row per
+   * role that opens to its fields. An edit is a draft the shell holds, so it outlives the page; the
    * rows show the draft while there is one and the saved table otherwise.
    * Nothing reaches the daemon until the draft is saved from the notice above
    * the rows, the one place it is saved or discarded, through the callback the
@@ -19,6 +19,7 @@
   import {
     defaultRoleAfterEdit,
     defaultRoleChoices,
+    editedRoleRows,
     openRolePromptField,
     roleDraftRows,
     roleLaunchNote,
@@ -30,6 +31,7 @@
     rolePromptUnreadableLine,
     rolePromptWaitingLine,
     rolePromptWaits,
+    roleSummary,
   } from '../plans/roles-editor-model';
   import {
     addKeyedRow,
@@ -80,10 +82,12 @@
   export let onShowHome: (scopes: readonly string[]) => void;
 
   const KEY = rolesDraftKey();
+  const DEFAULT_ROLE_ID = 'roles-editor-default';
 
   /** The saved table as rows; a row keeps the id of the row shown with its name. */
-  let saved: RolesDraft = { rows: [], defaultRole: null };
-  let shown: RolesDraft = saved;
+  let shown: RolesDraft = { rows: [], defaultRole: null };
+  let saved: RolesDraft = savedTable(roles, defaultRole);
+  shown = shownValue(drafts, KEY, saved);
   $: saved = savedTable(roles, defaultRole);
   $: shown = shownValue(drafts, KEY, saved);
   $: hasDraft = draftValue(drafts, KEY) !== null;
@@ -92,6 +96,13 @@
   // this table leaves every row under the key it had.
   function savedTable(table: readonly RoleEntry[], role: string | null): RolesDraft {
     return { rows: reloadRowsByName(shown.rows, roleDraftRows(table)), defaultRole: role };
+  }
+
+  // Which rows show their fields. A page opened again starts with those that hold an edit.
+  let openEditors: ReadonlySet<string> = editedRoleRows(shown, saved);
+
+  function toggleEditor(id: string): void {
+    openEditors = withId(openEditors, id, !openEditors.has(id));
   }
 
   // A row the default role named getting deleted or renamed falls it back to
@@ -209,6 +220,7 @@
     editRows(rows);
     const added = rows[rows.length - 1];
     if (added !== undefined) {
+      openEditors = withId(openEditors, added.id, true);
       onShowHome([roleScope(added.id)]);
     }
   }
@@ -245,9 +257,10 @@
   }
 </script>
 
-<div class="roles-editor">
+<div class="settings-section">
+  <p class="settings-intro">{settings.rolesDescription}</p>
   {#if readFailure !== null}
-    <div class="roles-editor__warn" role="alert">
+    <div class="settings-notice" role="alert">
       <Icon name="triangle-exclamation-point" size="sm" />
       <span>{readFailure}</span>
     </div>
@@ -263,172 +276,209 @@
       />
     {/if}
     {#if shown.rows.length > 0}
-      <ul class="roles-editor__rows">
-        {#each shown.rows as row (row.id)}
+      <ul class="settings-rows roles-editor__rows">
+        {#each shown.rows as row, index (row.id)}
           {@const note = roleLaunchNote(profileOptions, row.value.profile)}
           {@const prompt = prompts.get(row.id) ?? null}
           {@const mark = rolePromptRowMark(row.value, prompt, roles, knownProfiles)}
           {@const promptNote = rolePromptNote(knownProfiles, row.value.profile)}
           {@const fieldName = sanitizeForDisplay(row.value.name)}
-          <li class="roles-editor__row" data-focus-scope={roleScope(row.id)}>
-            <label class="dialog-field roles-editor__name"
-              ><span class="dialog-label">{forms.nameLabel}</span><input
-                class="dialog-input"
-                value={row.value.name}
-                on:input={(event) => editRow(row, 'name', typedText(event))}
-                spellcheck="false"
-                data-focus-part="name"
-                data-focus-home
-              /></label
-            >
-            <LaunchProfileFields
-              {profileOptions}
-              profileValue={row.value.profile}
-              onProfileChange={(value: string) => editRow(row, 'profile', value)}
-              modelValue={row.value.model}
-              onModelChange={(value: string) => editRow(row, 'model', value)}
-              effortValue={row.value.effort}
-              onEffortChange={(value: string) => editRow(row, 'effort', value)}
-              customOptionLabel={plans.sourceUnassigned}
-            />
-            <button
-              type="button"
-              class="btn btn-ghost"
-              data-focus-part="remove"
-              on:click={() => editRows(removeKeyedRow(shown.rows, row.id))}
-              >{plans.removeRoleButton}</button
-            >
-            {#if note !== null}
-              <span class="roles-editor__note">{note}</span>
-            {/if}
-            <details
-              class="roles-editor__prompt"
-              open={openRows.has(row.id)}
-              on:toggle={(event) => void togglePrompt(row, event)}
-            >
-              <summary class="roles-editor__prompt-summary" data-focus-part="prompt">
-                <Icon name="chevron-right" size="sm" />
-                {plans.rolePromptSummary}
-                <span
-                  class="roles-editor__chip"
-                  class:is-on={mark.tone === 'on'}
-                  class:is-warn={mark.tone === 'warn'}>{mark.text}</span
-                >
-              </summary>
-              {#if prompt === null}
-                {#if readingRows.has(row.id)}
-                  <p class="roles-editor__hint">{plans.rolePromptReading}</p>
+          {@const rowName = row.value.name === '' ? settings.roleUnnamed : fieldName}
+          {@const isOpen = openEditors.has(row.id)}
+          {@const rowId = `roles-editor-${index}`}
+          <li class="settings-row" data-focus-scope={roleScope(row.id)}>
+            <div class="settings-row__text">
+              <span class="settings-row__name" id="{rowId}-name">{rowName}</span>
+              <span class="settings-row__what">{roleSummary(knownProfiles, row.value)}</span>
+            </div>
+            <div class="settings-row__side">
+              <span
+                class="settings-row__state roles-editor__state"
+                class:roles-editor__state--warn={mark.tone === 'warn'}
+              >
+                {#if mark.tone === 'warn'}
+                  <Icon name="triangle-exclamation-point" size="sm" />
                 {/if}
-              {:else}
-                <div class="roles-editor__prompt-body">
-                  {#if prompt.unreadable !== null}
-                    <div class="roles-editor__warn" role="status">
-                      <Icon name="triangle-exclamation-point" size="sm" />
-                      <span
-                        >{rolePromptUnreadableLine(
-                          sanitizeForDisplay(row.value.loadedName ?? row.value.name),
-                          prompt.unreadable
-                        )}</span
-                      >
-                    </div>
-                  {/if}
-                  {#if rolePromptWaits(row.value, prompt, roles)}
-                    <div class="roles-editor__warn" role="status">
-                      <Icon name="triangle-exclamation-point" size="sm" />
-                      <span
-                        >{rolePromptWaitingLine(
-                          sanitizeForDisplay(row.value.loadedName ?? row.value.name)
-                        )}</span
-                      >
-                    </div>
-                  {/if}
-                  {#if promptNote !== null}
-                    <p class="roles-editor__hint">{promptNote}</p>
-                  {/if}
-                  <textarea
-                    class="dialog-input roles-editor__textarea"
-                    value={prompt.text}
-                    on:input={(event) => typePrompt(row, typedPrompt(event))}
-                    placeholder={plans.rolePromptPlaceholder}
-                    aria-label={plans.rolePromptFieldLabel(fieldName)}
+                {mark.isNone ? mark.text : settings.rolePromptState(mark.text)}
+              </span>
+              <button
+                type="button"
+                class="btn btn-secondary"
+                aria-expanded={isOpen}
+                id="{rowId}-edit"
+                aria-labelledby="{rowId}-name {rowId}-edit"
+                data-focus-part="edit"
+                data-focus-home={isOpen ? undefined : ''}
+                on:click={() => toggleEditor(row.id)}
+                >{isOpen ? settings.roleHideFields : settings.roleShowFields}</button
+              >
+              <button
+                type="button"
+                class="btn btn-ghost"
+                id="{rowId}-remove"
+                aria-labelledby="{rowId}-name {rowId}-remove"
+                data-focus-part="remove"
+                on:click={() => editRows(removeKeyedRow(shown.rows, row.id))}
+                >{plans.removeRoleButton}</button
+              >
+            </div>
+            {#if note !== null}
+              <span class="settings-row__below roles-editor__note">{note}</span>
+            {/if}
+            {#if isOpen}
+              <div class="settings-row__below roles-editor__fields">
+                <label class="dialog-field roles-editor__name"
+                  ><span class="dialog-label">{forms.nameLabel}</span><input
+                    class="dialog-input"
+                    value={row.value.name}
+                    on:input={(event) => editRow(row, 'name', typedText(event))}
                     spellcheck="false"
-                    rows="8"></textarea>
-                  <div class="roles-editor__meta">
-                    <span>{plans.rolePromptSavedAs(fieldName)}</span>
-                    <span class:is-over={rolePromptOverLimit(prompt.text)}
-                      >{rolePromptCounter(prompt.text)}</span
-                    >
-                  </div>
-                  <ul class="roles-editor__hints">
-                    <li>{plans.rolePromptDelivery}</li>
-                    <li>{plans.rolePromptAdvice}</li>
-                    <li>{plans.rolePromptFiles}</li>
-                  </ul>
-                </div>
-              {/if}
-            </details>
+                    data-focus-part="name"
+                    data-focus-home
+                  /></label
+                >
+                <LaunchProfileFields
+                  {profileOptions}
+                  profileValue={row.value.profile}
+                  onProfileChange={(value: string) => editRow(row, 'profile', value)}
+                  modelValue={row.value.model}
+                  onModelChange={(value: string) => editRow(row, 'model', value)}
+                  effortValue={row.value.effort}
+                  onEffortChange={(value: string) => editRow(row, 'effort', value)}
+                  customOptionLabel={plans.sourceUnassigned}
+                />
+                <details
+                  class="settings-more roles-editor__prompt"
+                  open={openRows.has(row.id)}
+                  on:toggle={(event) => void togglePrompt(row, event)}
+                >
+                  <summary class="settings-more__summary" data-focus-part="prompt">
+                    <Icon name="chevron-right" size="sm" />
+                    {plans.rolePromptSummary}
+                  </summary>
+                  {#if prompt === null}
+                    {#if readingRows.has(row.id)}
+                      <p class="settings-intro">{plans.rolePromptReading}</p>
+                    {/if}
+                  {:else}
+                    <div class="settings-more__body">
+                      {#if prompt.unreadable !== null}
+                        <div class="settings-notice" role="status">
+                          <Icon name="triangle-exclamation-point" size="sm" />
+                          <span
+                            >{rolePromptUnreadableLine(
+                              sanitizeForDisplay(row.value.loadedName ?? row.value.name),
+                              prompt.unreadable
+                            )}</span
+                          >
+                        </div>
+                      {/if}
+                      {#if rolePromptWaits(row.value, prompt, roles)}
+                        <div class="settings-notice" role="status">
+                          <Icon name="triangle-exclamation-point" size="sm" />
+                          <span
+                            >{rolePromptWaitingLine(
+                              sanitizeForDisplay(row.value.loadedName ?? row.value.name)
+                            )}</span
+                          >
+                        </div>
+                      {/if}
+                      {#if promptNote !== null}
+                        <p class="settings-intro">{promptNote}</p>
+                      {/if}
+                      <textarea
+                        class="dialog-input roles-editor__textarea"
+                        value={prompt.text}
+                        on:input={(event) => typePrompt(row, typedPrompt(event))}
+                        placeholder={plans.rolePromptPlaceholder}
+                        aria-label={plans.rolePromptFieldLabel(fieldName)}
+                        spellcheck="false"
+                        rows="8"></textarea>
+                      <div class="roles-editor__meta">
+                        <span>{plans.rolePromptSavedAs(fieldName)}</span>
+                        <span class:is-over={rolePromptOverLimit(prompt.text)}
+                          >{rolePromptCounter(prompt.text)}</span
+                        >
+                      </div>
+                      <ul class="roles-editor__hints">
+                        <li>{plans.rolePromptDelivery}</li>
+                        <li>{plans.rolePromptAdvice}</li>
+                        <li>{plans.rolePromptFiles}</li>
+                      </ul>
+                    </div>
+                  {/if}
+                </details>
+              </div>
+            {/if}
           </li>
         {/each}
       </ul>
     {/if}
     <div>
-      <button type="button" class="btn btn-secondary" on:click={addRow}
+      <button type="button" class="btn btn-secondary roles-editor__add" on:click={addRow}
         ><Icon name="plus" size="sm" />{plans.addRoleButton}</button
       >
     </div>
-    <label class="dialog-field roles-editor__default">
-      <span class="dialog-label">{plans.defaultRoleLabel}</span>
-      <select value={shown.defaultRole} on:change={chooseDefaultRole}>
-        <option value={null}>{plans.defaultRoleNone}</option>
-        {#each defaultRoleChoices(keyedValues(shown.rows)) as choice, index (index)}
-          <option value={choice.name}>{choice.label}</option>
-        {/each}
-      </select>
-      <span class="roles-editor__hint">{plans.defaultRoleHint}</span>
-    </label>
+    <div class="settings-rows">
+      <div class="settings-row">
+        <div class="settings-row__text">
+          <label class="settings-row__name" for={DEFAULT_ROLE_ID}>{plans.defaultRoleLabel}</label>
+          <span class="settings-row__what" id="{DEFAULT_ROLE_ID}-what">{plans.defaultRoleHint}</span
+          >
+        </div>
+        <div class="settings-row__side">
+          <select
+            id={DEFAULT_ROLE_ID}
+            class="roles-editor__default"
+            aria-describedby="{DEFAULT_ROLE_ID}-what"
+            value={shown.defaultRole}
+            on:change={chooseDefaultRole}
+          >
+            <option value={null}>{plans.defaultRoleNone}</option>
+            {#each defaultRoleChoices(keyedValues(shown.rows)) as choice, index (index)}
+              <option value={choice.name}>{choice.label}</option>
+            {/each}
+          </select>
+        </div>
+      </div>
+    </div>
   {/if}
 </div>
 
 <style>
-  .roles-editor {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-3);
+  .roles-editor__state {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    font-variant-numeric: tabular-nums;
   }
 
-  .roles-editor__rows {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    border: var(--line-width) solid var(--line);
-    border-radius: var(--radius-md);
-    background-color: var(--bg-chrome);
-  }
-
-  .roles-editor__row {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-2);
-    align-items: flex-end;
-    min-height: 44px;
-    padding: var(--space-2) var(--space-3);
-    border-top: var(--line-width) solid var(--line);
-  }
-
-  .roles-editor__row:first-child {
-    border-top: none;
-  }
-
-  .roles-editor__name {
-    flex: 1 1 10rem;
-    min-width: 0;
+  .roles-editor__state--warn {
+    color: var(--fg-default);
   }
 
   .roles-editor__note {
-    flex: 1 1 100%;
     font-size: var(--text-xs);
-    color: var(--fg-default);
     overflow-wrap: anywhere;
+  }
+
+  .roles-editor__add {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+  }
+
+  .roles-editor__fields {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: var(--space-3);
+    padding-block: var(--space-2);
+  }
+
+  .roles-editor__name {
+    flex: 1 1 30%;
+    min-width: 0;
   }
 
   .roles-editor__prompt {
@@ -436,71 +486,7 @@
     min-width: 0;
   }
 
-  .roles-editor__prompt-summary {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-2);
-    padding: 0 var(--space-1);
-    border-radius: var(--radius-sm);
-    color: var(--fg-muted);
-    font-size: var(--text-xs);
-    list-style: none;
-    cursor: pointer;
-  }
-
-  .roles-editor__prompt-summary::-webkit-details-marker {
-    display: none;
-  }
-
-  .roles-editor__prompt-summary:focus-visible {
-    outline: var(--ring-width) solid var(--ring);
-    outline-offset: var(--ring-offset);
-  }
-
-  .roles-editor__prompt[open] .roles-editor__prompt-summary :global(.icon) {
-    rotate: 90deg;
-  }
-
-  .roles-editor__chip {
-    padding: 0 var(--space-2);
-    border-radius: var(--radius-full);
-    background-color: var(--bg-control);
-    color: var(--fg-muted);
-    font-size: var(--text-xs);
-    font-variant-numeric: tabular-nums;
-  }
-
-  .roles-editor__chip.is-on {
-    background-color: var(--bg-mark);
-    color: var(--accent);
-  }
-
-  .roles-editor__chip.is-warn {
-    background-color: var(--bg-control);
-    color: var(--fg-default);
-  }
-
-  .roles-editor__prompt-body {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-2);
-    margin-top: var(--space-1);
-  }
-
-  .roles-editor__warn {
-    display: flex;
-    align-items: flex-start;
-    gap: var(--space-2);
-    padding: var(--space-1) var(--space-2);
-    border-radius: var(--radius-sm);
-    background-color: var(--bg-control);
-    color: var(--fg-default);
-    font-size: var(--text-xs);
-    overflow-wrap: anywhere;
-  }
-
   .roles-editor__textarea {
-    min-height: 9.5rem;
     resize: vertical;
     font-family: var(--font-mono);
   }
@@ -525,17 +511,13 @@
     flex-direction: column;
     gap: var(--space-1);
     margin: 0;
-    padding-left: 1.1em;
+    padding-left: var(--space-4);
     color: var(--fg-muted);
     font-size: var(--text-xs);
+    line-height: var(--leading);
   }
 
   .roles-editor__default {
-    max-width: 24rem;
-  }
-
-  .roles-editor__hint {
-    font-size: var(--text-xs);
-    color: var(--fg-muted);
+    max-width: 100%;
   }
 </style>

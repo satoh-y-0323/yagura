@@ -4,7 +4,8 @@
    * of the sections beside the section it shows. It owns no section state, no
    * IPC and no decision of its own -- the shell holds the section shown, the
    * save state, the failure lines and every call, and this only renders what
-   * it is handed.
+   * it is handed. The look of a section, its rows included, is in
+   * `styles/components.css`.
    */
   import type { ProfileOption } from './add-window-dialog-types';
   import AppearanceSettings from './AppearanceSettings.svelte';
@@ -52,14 +53,14 @@
     type PutDraft,
     type SettingsDrafts,
   } from '../settings/settings-drafts';
-  import type { ThemeOption } from '../theme/window-theme-options';
+  import type { AppThemeOption } from '../theme/window-theme-options';
   import { buttons, settings } from '../ui-messages';
 
   export let section: SettingsSection;
   export let onSelectSection: (section: SettingsSection) => void;
   export let onClose: () => void;
   export let appThemeValue: string;
-  export let appThemeOptions: readonly ThemeOption[];
+  export let appThemeOptions: readonly AppThemeOption[];
   export let onChooseAppTheme: (value: string) => void;
   export let themesFilePath: string | null;
   export let vendorAssignments: Readonly<Record<string, string>>;
@@ -96,7 +97,7 @@
   export let approvalNotice: UiText | null;
   export let isApprovalReadOnly: boolean;
   export let isApprovalSaving: boolean;
-  export let approvalUpdateFailure: UiText | null;
+  export let approvalFailure: UiText | null;
   export let onSetAutoApprove: (tool: string, autoApprove: boolean) => void;
   export let onSetPlanApprovalRequired: (required: boolean) => void;
   export let integrationsListed: McpRegistrationsListed | null;
@@ -165,7 +166,8 @@
             data-focus-home={section === entry ? '' : undefined}
             on:click={() => onSelectSection(entry)}
             >{SECTION_LABELS[entry]}{#if unsavedSections.has(entry)}
-              <span class="settings-page__unsaved">{settings.unsavedTag}</span>{/if}</button
+              <span class="settings-tag settings-page__unsaved">{settings.unsavedTag}</span
+              >{/if}</button
           >
         {/each}
       </nav>
@@ -228,7 +230,7 @@
             notice={approvalNotice}
             isReadOnly={isApprovalReadOnly}
             isSaving={isApprovalSaving}
-            updateFailure={approvalUpdateFailure}
+            failure={approvalFailure}
             {onSetAutoApprove}
             {onSetPlanApprovalRequired}
           />
@@ -277,7 +279,7 @@
     min-width: 0;
     min-height: 0;
     display: flex;
-    container-type: inline-size;
+    container: settings / inline-size;
     background-color: var(--bg-canvas);
   }
 
@@ -286,7 +288,7 @@
     min-width: 0;
     min-height: 0;
     display: grid;
-    grid-template-columns: 200px minmax(0, 1fr);
+    grid-template-columns: var(--settings-nav-width) minmax(0, 1fr);
   }
 
   .settings-page__side {
@@ -312,7 +314,7 @@
 
   .settings-page__nav-item {
     position: relative;
-    min-height: 32px;
+    min-height: var(--button-height);
     padding: var(--space-1) var(--space-2);
     border: none;
     border-radius: var(--radius-sm);
@@ -325,15 +327,8 @@
     cursor: pointer;
   }
 
-  /* Told in words beside the section's name, so the mark does not rest on its colour. */
   .settings-page__unsaved {
     margin-left: var(--space-1);
-    padding: 0 var(--space-1);
-    border: var(--line-width) solid currentColor;
-    border-radius: var(--radius-sm);
-    color: var(--fg-default);
-    font-size: var(--text-xs);
-    font-weight: var(--weight-semibold);
   }
 
   .settings-page__nav-item:hover {
@@ -365,6 +360,9 @@
   .settings-page__content {
     min-width: 0;
     min-height: 0;
+    /* The one box of the page that scrolls down. What a section takes out of its flow stays in it, or it
+       would stretch the page and give that a bar of its own. */
+    position: relative;
     overflow-y: auto;
   }
 
@@ -372,8 +370,9 @@
     display: flex;
     flex-direction: column;
     gap: var(--space-3);
-    max-width: 720px;
-    padding: var(--space-4) var(--space-6) var(--space-6);
+    max-width: var(--settings-column);
+    /* On the right it keeps clear of the close button, which stays while the section scrolls. */
+    padding: var(--space-4) var(--space-10) var(--space-6) var(--space-6);
   }
 
   .settings-page__heading {
@@ -427,8 +426,8 @@
       position: absolute;
       right: 0;
       bottom: 0;
-      width: 48px;
-      height: 36px;
+      width: var(--space-10);
+      height: var(--space-6);
       background: linear-gradient(to right, transparent, var(--bg-canvas));
       pointer-events: none;
     }

@@ -236,11 +236,14 @@ reflected in the app. You must close and restart yagura to load an updated file.
 
 ### Selecting a Theme
 
-Open **Settings** and choose **Appearance**. Under **App theme**, pick one of:
+Open **Settings** and choose **Appearance**. Each theme under **App theme** has a small sample of the list,
+the lamp and a terminal in its colors. Pick one of:
 
-- **System**, which follows the light or dark setting of your system
+- **System**, which follows the light or dark setting of your system; its sample shows both, half each
 - The built-in themes, **Light** and **Dark**
 - Any custom theme successfully loaded from `themes.toml`, marked "From themes.toml"
+
+The theme in use has a check mark.
 
 The same section shows, under **Themes file**, the path of the `themes.toml` this instance reads, with
 **Copy path** beside it; an instance with no config folder reads no themes file, and the section says

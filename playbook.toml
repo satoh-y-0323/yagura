@@ -19,7 +19,7 @@
 # so this list is the only thing that can skip the dialog for them.
 auto_approve = ["send_chat", "open_window"]
 # This list, and [plans] require_approval below, can also be switched while
-# the daemon is running from the GUI's Settings > Approvals tab; see
+# the daemon is running from the GUI's Settings > Permissions section; see
 # docs/mcp-setup.md's "Changing approvals from the GUI" section.
 
 [plans]

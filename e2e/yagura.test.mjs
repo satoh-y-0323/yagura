@@ -8,7 +8,7 @@ import {
   readFileSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 
 import { frame, row, withApp } from "./app.mjs";
@@ -1190,35 +1190,457 @@ test("the windows lost when the machine went down can be reopened", () =>
     assert.ok(isRunning(Number(again[0])));
   }));
 
+const SETTINGS = part("region", "Settings");
+const SECTIONS = [
+  "Permissions",
+  "Notifications",
+  "Appearance",
+  "Keyboard",
+  "Profiles",
+  "Roles",
+  "Integrations",
+];
+
+/** The text of the elements that describe the control `wanted`, as a screen reader reads it. */
+async function descriptionOf(page, wanted) {
+  return page.run(
+    `// What is seen of a choice is its label, with the control inside.
+     const at = "[aria-describedby]";
+     const control = arguments[0].matches(at) ? arguments[0] : arguments[0].querySelector(at);
+     const ids = (control?.getAttribute("aria-describedby") ?? "").split(" ");
+     return ids.map((id) => document.getElementById(id)?.textContent.trim()).join(" ");`,
+    await page.find(wanted),
+  );
+}
+
+/** Waits until the focus is on the control called exactly `name`, as a screen reader calls it. */
+function focusIsOnControl(page, name) {
+  return waitFor(`the focus on ${name}`, async () => {
+    const now = await focusedControl(page);
+    if (now === name) return true;
+    throw new Error(`it is on ${now}`);
+  });
+}
+
+async function focusedControl(page) {
+  const at = await page.run("return document.activeElement;");
+  return (await page.ask(at, "computedlabel")).trim();
+}
+
+/** A theme of the user's own for `themes.toml`, with the lamp and the terminal's green it is told by. */
+function themeFile(name, lamp, green) {
+  const hex = (rgb) =>
+    `#${rgb.map((value) => value.toString(16).padStart(2, "0")).join("")}`;
+  const ansi = ["black", "red", "yellow", "blue", "magenta", "cyan", "white"];
+  const colours = {
+    "color-background": "#1e1e1e",
+    "color-foreground": "#ffffff",
+    "color-surface": "#2d2d2d",
+    "color-border": "#404040",
+    "color-primary": "#4a9eff",
+    "color-success": "#28a745",
+    "color-warning": hex(lamp),
+    "color-error": "#dc3545",
+    "color-text-primary": "#ffffff",
+    "color-text-secondary": "#a0a0a0",
+    "term-selection-background": "#264f78",
+    "term-selection-foreground": "#ffffff",
+    "term-selection-inactive-background": "#3d3d3d",
+    "term-ansi-green": hex(green),
+    "term-ansi-bright-green": "#23d18b",
+  };
+  for (const one of ansi) {
+    colours[`term-ansi-${one}`] = "#808080";
+    colours[`term-ansi-bright-${one}`] = "#c0c0c0";
+  }
+  const lines = Object.entries(colours).map(
+    ([key, value]) => `${key} = "${value}"`,
+  );
+  return [`[themes.${name}]`, ...lines, ""].join("\n");
+}
+
 test("the theme chosen in Settings changes how the application looks", () =>
   withApp("theme", async (app) => {
-    const { page } = app;
-    const settings = part("region", "Settings");
+    let { page } = app;
+    const settings = SETTINGS;
     const isBright = async () => (await page.look()).brightness > 0.5;
+    const themes = part("radiogroup", "App theme", settings);
 
+    // The first time it opens on what an agent may do; the other sections follow in their order.
     await page.click(button("Settings", SIDEBAR));
+    await page.find(part("heading", "Permissions", settings));
+    const sections = await page.shown(
+      button(undefined, part("navigation", "Settings sections", settings)),
+    );
+    const names = sections.map((one) => page.ask(one, "computedlabel"));
+    assert.deepEqual(await Promise.all(names), SECTIONS);
+    await page.click(button("Appearance", settings));
     await page.find(part("heading", "Appearance", settings));
     await app.capture("settings");
+
+    // The sample of System is the light one and the dark one, each on half of it.
+    const halves = await page.run(
+      `const [sample] = arguments[0].querySelectorAll("[aria-hidden='true']");
+       return [...sample.children].map((half) => ({
+         width: Math.round(half.getBoundingClientRect().width),
+         ground: getComputedStyle(half).backgroundColor,
+       }));`,
+      await page.find(part("radio", "System", themes)),
+    );
+    assert.equal(halves.length, 2);
+    assert.equal(halves[0].width, halves[1].width);
+    const [light, dark] = halves.map(({ ground }) =>
+      Number(ground.match(/\d+/)[0]),
+    );
+    assert.ok(light > 200 && dark < 60, `${light} and ${dark}`);
+
     // Back again as well: whichever theme it starts with, one of the choices changes it.
     for (const [theme, bright] of [
       ["Dark", false],
       ["Light", true],
       ["Dark", false],
     ]) {
-      await page.click(
-        part("radio", theme, part("radiogroup", "App theme", settings)),
-      );
+      await page.click(part("radio", theme, themes));
       await waitFor(
         `a screen in the ${theme} theme`,
         async () => (await isBright()) === bright,
       );
+      // The mark beside the words tells the one chosen without its colour.
+      const marked = await page.run(
+        `return [...arguments[0].querySelectorAll("label")]
+           .filter((label) => label.querySelector("svg") !== null)
+           .map((label) => label.querySelector("input").value);`,
+        await page.find(themes),
+      );
+      assert.deepEqual(marked, [theme.toLowerCase()]);
       await app.capture(theme.toLowerCase());
     }
 
+    const themesFile = await page.run(
+      `return arguments[0].querySelector("code").textContent;`,
+      await page.find(settings),
+    );
     await page.click(button("Close", settings));
     await page.waitGone(settings);
     assert.equal(await isBright(), false, "leaving Settings undid the theme");
+
+    // A theme of the user's own is drawn in its own colours before it is chosen.
+    const [lamp, green] = [randomColour(), randomColour()];
+    mkdirSync(dirname(themesFile), { recursive: true });
+    writeFileSync(themesFile, themeFile("harbour", lamp, green));
+    await app.quitGui();
+    await app.start();
+    ({ page } = app);
+    await page.click(button("Settings", SIDEBAR));
+    await page.click(button("Appearance", settings));
+    const own = part("radio", "harbour", themes);
+    await page.find(own);
+    await app.painted(lamp);
+    assert.ok((await page.look(green)).pixels > 0, "not its terminal's green");
+    assert.match(await descriptionOf(page, own), /themes\.toml/);
+    await page.click(own);
+    await waitFor("its own theme chosen", async () =>
+      page.run(
+        `return arguments[0].querySelector("input").checked;`,
+        await page.find(own),
+      ),
+    );
+    await app.capture("own");
   }));
+
+test("a key is changed, refused and put back in Settings, and opens what it is for", () =>
+  withApp("keys", async (app) => {
+    const { page } = app;
+    const settings = SETTINGS;
+    const chord = [...new Set([...CLIPBOARD_KEYS, KEYS.shift])];
+    const notifications = part("dialog", "Notifications");
+    const saysNothingOf = async (...names) => {
+      for (const name of names)
+        assert.deepEqual(await page.shown(button(name, settings)), [], name);
+    };
+
+    await page.click(button("Settings", SIDEBAR));
+    await page.click(button("Keyboard", settings));
+    // A row without a key has nothing to take away or to put back.
+    const none = "Notifications Set a key…";
+    await page.find(button(none, settings));
+    await saysNothingOf("Notifications Remove", "Notifications Reset");
+
+    // One that the programs in the windows use is refused, and the row says why.
+    await page.click(button(none, settings));
+    await page.find(button(/^Notifications Press the keys/, settings));
+    await app.capture("recording");
+    await page.chord([KEYS.control], "r");
+    await waitFor("why the key is refused", async () =>
+      /^Not saved: .*reaches the shell/.test(
+        await descriptionOf(page, button(none, settings)),
+      ),
+    );
+    assert.ok(
+      (await page.contrasts(settings)).some(({ text }) =>
+        text.startsWith("Not saved: "),
+      ),
+      "the reason is out of view",
+    );
+    await app.capture("refused");
+
+    // The row that is pressed next stays in view, far from the refusal, and its name keeps its room.
+    await page.layOut(730, 600);
+    await page.click(button(/^Go to window… (?!Re|Press)/, settings));
+    const waiting = button(/^Go to window… Press the keys/, settings);
+    const [pressed, around] = [
+      await page.box(waiting),
+      await page.box(settings),
+    ];
+    assert.ok(
+      pressed.top >= around.top && pressed.bottom <= around.bottom,
+      "the row that was pressed is out of view",
+    );
+    const share = await page.run(
+      `const row = arguments[0].closest("[data-focus-scope]");
+       return row.firstElementChild.clientWidth / row.clientWidth;`,
+      await page.find(waiting),
+    );
+    assert.ok(share > 0.3, `the name has ${share} of the row`);
+    await app.capture("recording-narrow");
+    await page.layOut(1200, 800);
+
+    await page.click(button(none, settings));
+    await page.find(button(/^Notifications Press the keys/, settings));
+    await page.chord(chord, "y");
+    await page.find(button("Notifications Remove", settings));
+    await saysNothingOf(none);
+    await app.capture("changed");
+    await page.chord(chord, "y");
+    await page.find(notifications);
+    await page.type(KEYS.escape);
+    await page.waitGone(notifications);
+
+    // While the row waits for a key it has nothing else to press. Esc brings that back, and the focus
+    // stays on the key.
+    await page.run(
+      "arguments[0].focus()",
+      await page.find(button(/^Notifications (?!Re)/, settings)),
+    );
+    await page.chord([], KEYS.enter);
+    await page.find(button(/^Notifications Press the keys/, settings));
+    await saysNothingOf("Notifications Remove", "Notifications Reset");
+    assert.match(await focusedControl(page), /^Notifications Press the keys/);
+    await page.chord([], KEYS.escape);
+    await page.find(button("Notifications Remove", settings));
+    await page.find(button("Notifications Reset", settings));
+    assert.match(await focusedControl(page), /^Notifications (?!Press|Re)/);
+
+    // What was pressed is gone with the change, so the focus goes to the key of the row. It is pressed
+    // with the keyboard: not every webview gives the focus to a button that the mouse presses.
+    const pressFocused = async (name) => {
+      const pressed = await page.find(button(name, settings));
+      await page.run("arguments[0].focus()", pressed);
+      await focusIsOnControl(page, name);
+      await page.chord([], KEYS.enter);
+    };
+    await pressFocused("Notifications Reset");
+    await focusIsOnControl(page, none);
+    await saysNothingOf("Notifications Remove", "Notifications Reset");
+    await pressFocused("Board Remove");
+    await focusIsOnControl(page, "Board Set a key…");
+    await saysNothingOf("Board Remove");
+    await pressFocused("Board Reset");
+    await page.find(button("Board Remove", settings));
+    assert.match(await focusedControl(page), /^Board (?!Set a key|Re)/);
+    await app.capture("put-back");
+  }));
+
+test("everything in Settings can be done with the keyboard alone on the smallest screen, and nothing moves where the system asks for less motion", () =>
+  withApp(
+    "settings-keys",
+    async (app) => {
+      const { page } = app;
+      await app.connected();
+      const settings = SETTINGS;
+      const press = (key, modifiers = []) => page.chord(modifiers, key);
+      const tabTo = async (name, modifiers = []) => {
+        const passed = [];
+        for (let presses = 0; presses < 80; presses += 1) {
+          passed.push(await focusedControl(page));
+          if (passed.at(-1) === name) return;
+          await press(KEYS.tab, modifiers);
+        }
+        assert.fail(`no Tab reaches ${name}: ${passed.join(" | ")}`);
+      };
+      /** One bar at the most scrolls the page down, and nothing is wider than its place. */
+      const fits = async (step) => {
+        assert.equal(await page.sticksOut(), 0, `${step} sticks out`);
+        const found = await page.run(
+          `const all = [arguments[0], ...arguments[0].querySelectorAll("*")];
+           const scrolls = all.filter((one) =>
+             ["auto", "scroll"].includes(getComputedStyle(one).overflowY));
+           return {
+             down: scrolls.filter((one) => one.scrollHeight > one.clientHeight + 1).length,
+             sideways: scrolls.filter((one) => one.scrollWidth > one.clientWidth + 1).length,
+           };`,
+          await page.find(settings),
+        );
+        assert.ok(found.down <= 1, `${found.down} bars in ${step}`);
+        assert.equal(found.sideways, 0, `${step} scrolls sideways`);
+      };
+      /** Goes through the section with Tab and returns the controls it passed by. */
+      const leftOut = async () => {
+        await page.run(
+          `const controls = [...arguments[0].querySelectorAll(
+             "h2 ~ * :is(button, input, select, textarea, summary):not(:disabled)")];
+           // One stop for a group of choices, on the one chosen.
+           globalThis.unreached = new Set(controls.filter(
+             (one) => one.checkVisibility() && (one.type !== "radio" || one.checked)));
+           document.addEventListener("focusin", ({ target }) => globalThis.unreached.delete(target));`,
+          await page.find(settings),
+        );
+        const left = () =>
+          page.run(
+            "return [...globalThis.unreached].map((one) => one.innerText || one.type);",
+          );
+        for (let presses = 0; presses < 120; presses += 1) {
+          if ((await left()).length === 0) break;
+          await press(KEYS.tab);
+        }
+        return left();
+      };
+      const isOn = () =>
+        page.run(
+          `const at = document.activeElement;
+           return (at.getAttribute("aria-checked") ?? String(at.checked)) === "true";`,
+        );
+
+      await page.layOut(800, 568);
+      await page.run(
+        `globalThis.moving = 0;
+         const look = () => {
+           globalThis.moving = Math.max(globalThis.moving, document.getAnimations().length);
+           requestAnimationFrame(look);
+         };
+         look();`,
+      );
+      await tabTo("Settings");
+      await press(KEYS.enter);
+      await page.find(settings);
+      const open = async (section) => {
+        // The section before may have ended the walk anywhere, so back to the start of the page.
+        await page.run(
+          `arguments[0].querySelector("h1").focus();`,
+          await page.find(settings),
+        );
+        await tabTo(section);
+        await press(KEYS.enter);
+        await page.find(part("heading", section, settings));
+      };
+      for (const section of SECTIONS) {
+        await open(section);
+        await fits(section);
+        await app.capture(section.toLowerCase());
+        assert.deepEqual(await leftOut(), [], `out of reach in ${section}`);
+      }
+
+      // A row says in words what it does; its command is under both sides of it.
+      const isRow = async (control, words, state, command) => {
+        const { line, side, below } = await page.run(
+          `const [control, ...texts] = arguments;
+           const all = [...control.closest("[data-focus-scope]").querySelectorAll("*")];
+           const [line, side, below] = texts.map((text) => {
+             const box = all.find((one) => one.childElementCount === 0 &&
+               (one.textContent.trim() + " ").startsWith(text + " "))?.getBoundingClientRect();
+             return box && { left: box.left, right: box.right, top: box.top, bottom: box.bottom };
+           });
+           return { line, side, below };`,
+          await page.find(control),
+          words,
+          state,
+          command,
+        );
+        assert.ok(line && side && below, `${words} ${state} ${command}`);
+        assert.ok(line.right <= side.left, `${state} is not on the right`);
+        assert.ok(below.top >= Math.max(line.bottom, side.bottom), command);
+      };
+      await page.layOut(1200, 800);
+      await open("Profiles");
+      const use = part("switch", "Use Claude Code", settings);
+      const lets = "Lets you and your agents open windows with Claude Code.";
+      const said = await descriptionOf(page, use);
+      assert.ok(said.startsWith(`${lets} `), said);
+      assert.match(said, /\. (Ready|Not found) Enabled$/);
+      await isRow(use, lets, "Enabled", "claude");
+      await app.capture("profiles-wide");
+      await open("Integrations");
+      await isRow(
+        button("Claude Code Register", settings),
+        "Lets Claude Code open and drive windows",
+        "Register",
+        "claude mcp add",
+      );
+      await app.capture("integrations-wide");
+      await page.layOut(800, 568);
+
+      await open("Permissions");
+      await tabTo("Interrupt a window");
+      assert.equal(await isOn(), false);
+      await press(" ");
+      await waitFor("the switch on", isOn);
+      await waitFor("the switch to say so", async () =>
+        /Runs by itself$/.test(
+          await descriptionOf(
+            page,
+            part("switch", "Interrupt a window", settings),
+          ),
+        ),
+      );
+      await focusIsOnControl(page, "Interrupt a window");
+
+      await open("Notifications");
+      const isUnfolded = async () =>
+        page.run(
+          `return arguments[0].querySelector("details").open;`,
+          await page.find(settings),
+        );
+      assert.equal(await isUnfolded(), false);
+      await tabTo("More about notifications");
+      await press(KEYS.enter);
+      await waitFor("the rest about notifications", isUnfolded);
+      await fits("the rest about notifications");
+
+      await open("Appearance");
+      await tabTo("System");
+      await press(KEYS.right);
+      await focusIsOnControl(page, "Light");
+      await waitFor("a bright screen", async () => {
+        const { brightness } = await page.look();
+        return (await isOn()) && brightness > 0.5;
+      });
+      await press(KEYS.right);
+      await focusIsOnControl(page, "Dark");
+      await waitFor(
+        "a dark screen",
+        async () => (await page.look()).brightness < 0.5,
+      );
+
+      await open("Keyboard");
+      await tabTo("Tile windows Set a key…");
+      await press(KEYS.enter);
+      await page.find(button(/^Tile windows Press the keys/, settings));
+      await press("y", [...new Set([...CLIPBOARD_KEYS, KEYS.shift])]);
+      await page.find(button("Tile windows Remove", settings));
+      await tabTo("Tile windows Reset");
+      await press(KEYS.enter);
+      await focusIsOnControl(page, "Tile windows Set a key…");
+
+      await open("Roles");
+      await tabTo("Add role");
+      await press(KEYS.enter);
+      await page.find(part("textbox", undefined, settings));
+      await fits("a new role");
+      await app.capture("new-role");
+      assert.equal(await page.run("return globalThis.moving"), 0);
+    },
+    { reducedMotion: true },
+  ));
 
 test("the quiet words and the warnings can be read in the light theme and in the dark one", () =>
   withApp("contrast", async (app) => {
@@ -1268,7 +1690,25 @@ test("the quiet words and the warnings can be read in the light theme and in the
       await page.click(button("Permissions", settings));
       await areReadable("permissions", settings, [
         /^An agent can run any command/,
+        /^Cannot be undone$/,
+        /^Runs by itself$/,
+        /^Asks you$/,
       ]);
+      for (const section of SECTIONS) {
+        await page.click(button(section, settings));
+        await page.find(part("heading", section, settings));
+        // What is below the edge of the screen as well.
+        for (const end of ["top", "bottom"]) {
+          await page.run(
+            `for (const one of arguments[0].querySelectorAll("*"))
+               if (getComputedStyle(one).overflowY === "auto")
+                 one.scrollTop = arguments[1] === "top" ? 0 : one.scrollHeight;`,
+            await page.find(settings),
+            end,
+          );
+          await areReadable(`${section.toLowerCase()}-${end}`, settings, []);
+        }
+      }
 
       await page.click(button(/^Board/, rail));
       await page.find(button(/^Readable plan/, board));
@@ -1583,6 +2023,61 @@ test("only a request that ends a window's program has an Allow button that warns
         await page.find(row("helper"));
       }
     }
+
+    // What is switched on in Settings happens without asking, and the other rows go on asking.
+    const planner = await openPlanner(app);
+    const reviewOf = async (title) => {
+      const planId = await planner.plan(title, [{ id: "one", title: "One" }]);
+      const { plans } = await planner.use("list_plans", {});
+      return plans.find(({ plan_id }) => plan_id === planId).review;
+    };
+    assert.equal(await reviewOf("Reviewed plan"), "pending");
+    const permission = (name) => part("switch", name, settings);
+    const says = (name, words) =>
+      waitFor(`${name} to say ${words}`, async () =>
+        (await descriptionOf(page, permission(name))).endsWith(words),
+      );
+    await page.click(button(/^Settings/, SIDEBAR));
+    await page.click(button("Permissions", settings));
+    for (const name of [
+      "Broadcast to a chat room",
+      "Run a new plan without review",
+    ]) {
+      await says(name, "Asks you");
+      await page.click(permission(name));
+      await says(name, "Runs by itself");
+    }
+    // The warning is there whether the switch is on or off.
+    for (const [name, words] of [
+      ["Open a window", "Cannot be undone Runs by itself"],
+      ["Close a window", "Cannot be undone Asks you"],
+      ["Run a new plan without review", "Cannot be undone Runs by itself"],
+    ])
+      await says(name, words);
+    for (const name of ["Interrupt a window", "Broadcast to a chat room"])
+      assert.doesNotMatch(
+        await descriptionOf(page, permission(name)),
+        /undone/,
+      );
+    await app.capture("permissions");
+    await page.click(button("Close", settings));
+    await page.waitGone(settings);
+
+    // A plan nobody has to review has no review to tell.
+    assert.equal(await reviewOf("Plan without review"), undefined);
+    const answered = lines(answers).length;
+    await page.click(row("asker"));
+    await app.clickTerminal("asker");
+    await page.type(`broadcast_chat${KEYS.enter}`);
+    await waitFor("the post", () => lines(answers).length > answered);
+    assert.doesNotMatch(lines(answers).at(-1), /denied/);
+
+    // Switched off, it asks again.
+    await page.click(button(/^Settings/, SIDEBAR));
+    await page.find(part("heading", "Permissions", settings));
+    await page.click(permission("Run a new plan without review"));
+    await says("Run a new plan without review", "Cannot be undone Asks you");
+    assert.equal(await reviewOf("Reviewed again"), "pending");
   }));
 
 test("Chat opens on the room that needs the user, and stays on a room while it is open", () =>

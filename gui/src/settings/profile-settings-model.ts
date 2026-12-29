@@ -31,10 +31,11 @@ export interface ProfileSettingsRow {
   /** Whether the profile currently resolves to something launchable. */
   isReady: boolean;
   /**
-   * What the row says when the profile is not ready: "Not found" only for a
+   * The profile's state in words. Not ready reads "Not found" only for a
    * program that could not be found, "Unavailable" for every other reason.
-   * `null` when ready.
    */
+  stateLabel: UiText;
+  /** Why the profile is not ready, `null` when it is or when the daemon gave no reason. */
   unavailableLine: UiText | null;
   /** The profile's own install guidance, shown under the heading; `null` when it has none. */
   guidance: ProfileGuidance | null;
@@ -61,15 +62,25 @@ export function rolesUsingProfile(
   return roles.filter((role) => role.profile === profileId).map((role) => role.displayName);
 }
 
-function unavailableLine(profile: ProfileOption): UiText {
+function stateLabel(profile: ProfileOption): UiText {
+  if (profile.available) {
+    return settings.profileReady;
+  }
+  return profile.unavailableKind === 'not_found'
+    ? settings.profileNotFound
+    : settings.profileUnavailable;
+}
+
+function unavailableLine(profile: ProfileOption): UiText | null {
+  if (profile.available) {
+    return null;
+  }
   const why = unavailableText(
     profile.unavailableKind,
     profile.reason,
     settings.profileUnavailableReason
   );
-  return profile.unavailableKind === 'not_found'
-    ? settings.profileNotFound(why)
-    : settings.profileUnavailable(why);
+  return why === null ? null : settings.profileCannotStart(why);
 }
 
 function limitNoteOf(profile: ProfileOption): ProfileLimitNote | null {
@@ -95,7 +106,8 @@ export function profileSettingsRows(
     displayName: profile.displayName,
     commandLine: profile.displayCommand,
     isReady: profile.available,
-    unavailableLine: profile.available ? null : unavailableLine(profile),
+    stateLabel: stateLabel(profile),
+    unavailableLine: unavailableLine(profile),
     guidance:
       !profile.available && profile.unavailableKind === 'needs_native_program'
         ? profile.guidance

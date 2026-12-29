@@ -4,27 +4,28 @@
 
 <script lang="ts">
   /**
-   * The Appearance section of the Settings page: the app theme, where the
-   * themes file is, and which vendor has a terminal theme of its own. No IPC,
-   * no store and no decision of its own -- the shell owns the selection, the
-   * path and the copy.
+   * The Appearance section of the Settings page: the app theme, chosen by a
+   * sample of each, where the themes file is, and which vendor has a terminal
+   * theme of its own. No IPC, no store and no decision of its own -- the shell
+   * owns the selection, the path and the copy.
    */
   import Icon from './Icon.svelte';
+  import ThemeSample from './ThemeSample.svelte';
   import type { UiText } from '../display/ui-text';
   import {
     formatPathForDisplay,
     sanitizeForDisplay,
     type DisplayLine,
   } from '../display/untrusted-text';
-  import { isBuiltInSelection } from '../theme/theme-resolve';
-  import type { ThemeOption } from '../theme/window-theme-options';
+  import { isBuiltInSelection, type BuiltInSelection } from '../theme/theme-resolve';
+  import type { AppThemeOption } from '../theme/window-theme-options';
   import { describeThemeName, settings } from '../ui-messages';
   import { keepFocus } from './focus-keeper';
 
   keepFocus();
 
   export let appThemeValue: string;
-  export let appThemeOptions: readonly ThemeOption[];
+  export let appThemeOptions: readonly AppThemeOption[];
   export let onChooseAppTheme: (value: string) => void;
   /** Where this instance reads `themes.toml`, `null` when it has no config folder. */
   export let themesFilePath: string | null;
@@ -36,6 +37,12 @@
   const themeHeadingId = `${idBase}-theme`;
   const radioName = `${idBase}-app-theme`;
 
+  const BUILT_IN_NOTES: Record<BuiltInSelection, UiText> = {
+    system: settings.appearanceSystemNote,
+    light: settings.appearanceLightNote,
+    dark: settings.appearanceDarkNote,
+  };
+
   let vendorRows: readonly {
     vendor: string;
     displayVendor: DisplayLine;
@@ -46,221 +53,190 @@
     displayVendor: sanitizeForDisplay(vendor),
     displayTheme: describeThemeName(theme),
   }));
+  $: chosenTheme = appThemeOptions.find((option) => option.value === appThemeValue);
 </script>
 
-<div class="appearance-settings">
-  <p class="appearance-settings__description">{settings.appearanceDescription}</p>
+<div class="settings-section">
+  <p class="settings-intro">{settings.appearanceDescription}</p>
 
-  <div class="appearance-settings__group">
-    <span class="appearance-settings__label" id={themeHeadingId}
-      >{settings.appearanceThemeHeading}</span
-    >
-    <div class="appearance-settings__themes" role="radiogroup" aria-labelledby={themeHeadingId}>
-      {#each appThemeOptions as option (option.value)}
-        {@const note =
-          option.value === 'system'
-            ? settings.appearanceSystemNote
-            : isBuiltInSelection(option.value)
-              ? null
-              : settings.appearanceUserThemeNote}
-        <label class="appearance-settings__theme" data-focus-scope="theme:{option.value}">
-          <input
-            class="appearance-settings__radio"
-            type="radio"
-            name={radioName}
-            value={option.value}
-            checked={option.value === appThemeValue}
-            data-focus-home
-            on:change={() => onChooseAppTheme(option.value)}
-          />
-          <span class="appearance-settings__theme-name">{option.label}</span>
-          {#if note !== null}
-            <span class="appearance-settings__note">{note}</span>
-          {/if}
-          {#if option.value === appThemeValue}
-            <span class="appearance-settings__check"><Icon name="check" size="sm" /></span>
-          {/if}
-        </label>
-      {/each}
+  <div class="settings-rows">
+    <div class="settings-row">
+      <div class="settings-row__text">
+        <span class="settings-row__name" id={themeHeadingId}>{settings.appearanceThemeHeading}</span
+        >
+        <span class="settings-row__what">{settings.appearanceThemeNote}</span>
+      </div>
+      {#if chosenTheme !== undefined}
+        <div class="settings-row__side">
+          <span class="settings-row__state">{chosenTheme.label}</span>
+        </div>
+      {/if}
+      <div
+        class="settings-row__below appearance-settings__themes"
+        role="radiogroup"
+        aria-labelledby={themeHeadingId}
+      >
+        {#each appThemeOptions as option, index (option.value)}
+          {@const noteId = `${idBase}-note-${index}`}
+          <div class="appearance-settings__theme" data-focus-scope="theme:{option.value}">
+            <!-- The description stays out of the label: some screen readers add a label's text to any other name. -->
+            <label class="appearance-settings__choice">
+              <input
+                class="appearance-settings__radio"
+                type="radio"
+                name={radioName}
+                value={option.value}
+                checked={option.value === appThemeValue}
+                aria-describedby={noteId}
+                data-focus-home
+                on:change={() => onChooseAppTheme(option.value)}
+              />
+              <ThemeSample palettes={option.samples} />
+              <span class="appearance-settings__theme-name">{option.label}</span>
+              {#if option.value === appThemeValue}
+                <span class="appearance-settings__check"><Icon name="check" size="sm" /></span>
+              {/if}
+            </label>
+            <span class="settings-row__what appearance-settings__note" id={noteId}
+              >{isBuiltInSelection(option.value)
+                ? BUILT_IN_NOTES[option.value]
+                : settings.appearanceUserThemeNote}</span
+            >
+          </div>
+        {/each}
+      </div>
+    </div>
+
+    <div class="settings-row">
+      <div class="settings-row__text">
+        <span class="settings-row__name">{settings.appearanceThemesFileHeading}</span>
+        <span class="settings-row__what"
+          >{themesFilePath === null
+            ? settings.appearanceNoThemesFile
+            : settings.appearanceThemesFileNote}</span
+        >
+      </div>
+      {#if themesFilePath !== null}
+        {@const path = themesFilePath}
+        <div class="settings-row__side">
+          <button type="button" class="btn btn-secondary" on:click={() => onCopyText(path)}
+            >{settings.appearanceCopyPath}</button
+          >
+        </div>
+        <code class="settings-row__below settings-mono appearance-settings__path"
+          >{formatPathForDisplay(path)}</code
+        >
+      {/if}
     </div>
   </div>
 
-  <div class="appearance-settings__group">
-    <span class="appearance-settings__label">{settings.appearanceThemesFileHeading}</span>
-    {#if themesFilePath !== null}
-      {@const path = themesFilePath}
-      <div class="appearance-settings__path">
-        <code class="appearance-settings__path-value">{formatPathForDisplay(path)}</code>
-        <button
-          type="button"
-          class="btn btn-secondary appearance-settings__copy"
-          on:click={() => onCopyText(path)}>{settings.appearanceCopyPath}</button
-        >
+  <div class="settings-group">
+    <h3 class="settings-group__heading">{settings.appearanceVendorHeading}</h3>
+    <p class="settings-intro">{settings.appearanceVendorNote}</p>
+    {#if vendorRows.length > 0}
+      <div class="settings-rows">
+        {#each vendorRows as row (row.vendor)}
+          <div class="settings-row">
+            <div class="settings-row__text">
+              <span class="settings-row__name">{row.displayVendor}</span>
+              <span class="settings-row__what">{settings.appearanceVendorRowNote}</span>
+            </div>
+            <div class="settings-row__side">
+              <span class="settings-row__state">{row.displayTheme}</span>
+            </div>
+          </div>
+        {/each}
       </div>
     {:else}
-      <p class="appearance-settings__note">{settings.appearanceNoThemesFile}</p>
+      <p class="settings-intro">{settings.appearanceNoVendorThemes}</p>
     {/if}
-  </div>
-
-  <div class="appearance-settings__group">
-    <span class="appearance-settings__label">{settings.appearanceVendorHeading}</span>
-    {#if vendorRows.length > 0}
-      <table class="appearance-settings__table">
-        <thead>
-          <tr>
-            <th scope="col">{settings.appearanceVendorColumn}</th>
-            <th scope="col">{settings.appearanceThemeColumn}</th>
-          </tr>
-        </thead>
-        <tbody>
-          {#each vendorRows as row (row.vendor)}
-            <tr>
-              <td>{row.displayVendor}</td>
-              <td>{row.displayTheme}</td>
-            </tr>
-          {/each}
-        </tbody>
-      </table>
-    {:else}
-      <p class="appearance-settings__note">{settings.appearanceNoVendorThemes}</p>
-    {/if}
-    <p class="appearance-settings__note">{settings.appearanceVendorNote}</p>
   </div>
 </div>
 
 <style>
-  .appearance-settings {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-4);
-  }
-
-  .appearance-settings__description {
-    max-width: 62ch;
-    margin: 0;
-    color: var(--fg-muted);
-    font-size: var(--text-sm);
-  }
-
-  .appearance-settings__group {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-2);
-  }
-
-  .appearance-settings__label {
-    font-size: var(--text-xs);
-    font-weight: var(--weight-semibold);
-  }
-
   .appearance-settings__themes {
-    display: flex;
-    flex-direction: column;
-    border: var(--line-width) solid var(--line);
-    border-radius: var(--radius-md);
-    background-color: var(--bg-chrome);
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(var(--theme-sample-min-width), 100%), 1fr));
+    gap: var(--space-3);
+    margin-top: var(--space-2);
   }
 
-  /* The radio itself is not drawn: the row is the press target, and the check marks the choice. */
+  /* The radio itself is not drawn: the sample is what is pressed, and the check marks the choice. */
   .appearance-settings__theme {
     position: relative;
+    min-width: 0;
+    padding: var(--space-2);
+    border-radius: var(--radius-md);
+    box-shadow: inset 0 0 0 var(--line-width) var(--line-strong);
+  }
+
+  .appearance-settings__choice {
     display: flex;
+    flex-direction: column;
     gap: var(--space-2);
-    align-items: center;
-    min-height: 44px;
-    padding: var(--space-2) var(--space-3);
-    border-top: var(--line-width) solid var(--line);
     cursor: pointer;
   }
 
-  .appearance-settings__theme:first-child {
-    border-top: none;
+  /* The description under it can be pressed as well. */
+  .appearance-settings__choice::after {
+    content: '';
+    position: absolute;
+    inset: 0;
   }
 
   .appearance-settings__theme:hover {
     background-color: var(--bg-control);
   }
 
+  .appearance-settings__theme:has(.appearance-settings__radio:checked) {
+    box-shadow: inset 0 0 0 var(--line-width-strong) var(--fg-default);
+  }
+
   .appearance-settings__theme:has(.appearance-settings__radio:focus-visible) {
     outline: var(--ring-width) solid var(--ring);
-    outline-offset: calc(var(--line-width-strong) * -1);
+    outline-offset: var(--ring-offset);
   }
 
   .appearance-settings__radio {
     position: absolute;
-    width: 1px;
-    height: 1px;
+    width: var(--line-width);
+    height: var(--line-width);
     margin: 0;
     opacity: 0;
   }
 
-  .appearance-settings__theme-name {
-    font-weight: var(--weight-semibold);
+  .appearance-settings__note {
+    /* Clear of the check in the corner. */
+    padding-right: var(--space-4);
   }
 
-  .appearance-settings__note {
-    margin: 0;
-    color: var(--fg-muted);
-    font-size: var(--text-xs);
+  .appearance-settings__theme-name {
+    overflow-wrap: anywhere;
+    font-size: var(--text-sm);
+    font-weight: var(--weight-semibold);
   }
 
   .appearance-settings__check {
+    position: absolute;
+    right: var(--space-2);
+    bottom: var(--space-2);
     display: flex;
-    margin-left: auto;
-    color: var(--accent);
+    color: var(--fg-default);
   }
 
   .appearance-settings__path {
-    display: flex;
-    gap: var(--space-2);
-    align-items: stretch;
-  }
-
-  .appearance-settings__path-value {
-    flex: 1;
-    min-width: 0;
-    min-height: 44px;
-    box-sizing: border-box;
-    display: flex;
-    align-items: center;
-    padding: 0 var(--space-2);
-    border: var(--line-width) solid var(--line);
-    border-radius: var(--radius-sm);
-    background-color: var(--bg-chrome);
-    color: var(--fg-muted);
-    font-family: var(--font-mono);
-    font-size: var(--text-xs);
-    overflow-wrap: anywhere;
     user-select: text;
   }
 
-  .appearance-settings__copy {
-    flex-shrink: 0;
-    min-height: 44px;
-    white-space: nowrap;
-  }
-
-  .appearance-settings__table {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: var(--text-sm);
-  }
-
-  .appearance-settings__table th {
-    padding: var(--space-1) var(--space-2);
-    border-bottom: var(--line-width) solid var(--line);
-    color: var(--fg-muted);
-    font-size: var(--text-xs);
-    font-weight: var(--weight-semibold);
-    text-align: left;
-  }
-
-  .appearance-settings__table td {
-    padding: var(--space-1) var(--space-2);
-    border-bottom: var(--line-width) solid var(--line);
-  }
-
   @media (forced-colors: active) {
+    .appearance-settings__theme {
+      border: var(--line-width) solid CanvasText;
+    }
+
+    .appearance-settings__theme:has(.appearance-settings__radio:checked) {
+      border-color: Highlight;
+    }
+
     .appearance-settings__check {
       color: Highlight;
     }

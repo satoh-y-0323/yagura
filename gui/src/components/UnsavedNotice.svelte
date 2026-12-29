@@ -67,8 +67,6 @@
     gap: var(--space-2) var(--space-3);
     align-items: center;
     padding: var(--space-2) var(--space-3);
-    border: var(--line-width) solid var(--line);
-    border-left: var(--line-width-strong) solid var(--fg-default);
     border-radius: var(--radius-sm);
     background-color: var(--bg-chrome);
     color: var(--fg-default);

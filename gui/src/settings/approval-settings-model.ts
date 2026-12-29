@@ -1,54 +1,45 @@
 /**
  * Pure decisions behind the Permissions section's approvals: the rows it shows
- * for each gated tool and for the plan review gate, the one line that
- * explains why the switches are frozen, and the line a failed switch leaves
- * behind. No IPC, no DOM: the component renders these values and hands the
+ * for each gated tool and for new plans, the one line that
+ * explains why the switches are frozen, and the line a failed switch or read
+ * leaves behind. No IPC, no DOM: the component renders these values and hands the
  * switch back to its caller.
  */
+import { commandFailureLine } from '../command-failure-model';
 import { sanitizeForDisplay, type DisplayLine } from '../display/untrusted-text';
 import type { UiText } from '../display/ui-text';
 import type { ApprovalSettingsInfo } from '../ipc/session-client';
-import { settings } from '../ui-messages';
+import { foldedFailureReason, settings } from '../ui-messages';
 
 /** One tool's known display text, keyed by its wire name in `settings.approvalToolInfo`. */
 type KnownApprovalTool = keyof typeof settings.approvalToolInfo;
 
-/** The playbook key of the plan gate, shown as the plan row's id: the gate has no per-item id on the wire. */
-export const PLAN_REVIEW_GATE_ID = 'require_approval';
-
-/** {@link PLAN_REVIEW_GATE_ID}, prepared for display. */
-export const PLAN_REVIEW_GATE_DISPLAY_ID = sanitizeForDisplay(PLAN_REVIEW_GATE_ID);
-
 const KNOWN_APPROVAL_TOOLS: ReadonlySet<string> = new Set(Object.keys(settings.approvalToolInfo));
 
-/** What one row of the Permissions section's approvals tool list shows. */
-export interface ApprovalToolRow {
-  /** The tool's wire name. */
-  id: string;
-  /** `id`, prepared for display. */
-  displayId: DisplayLine;
-  /** The tool's display name, or its id when this build does not know it. */
+/** The tools that end a program or run one of the agent's choosing: yagura cannot take that back. */
+const TOOLS_THAT_CANNOT_BE_UNDONE: ReadonlySet<string> = new Set<KnownApprovalTool>([
+  'open_window',
+  'close_window',
+]);
+
+/** What one row of the Permissions section shows. Every switch of the section reads alike: on asks nobody. */
+export interface PermissionRow {
+  /** The row's name, or the tool's id when this build does not know the tool. */
   name: UiText | DisplayLine;
-  /** What the tool does, `null` for a tool this build does not know. */
-  description: UiText | null;
-  /** What can happen once the tool runs automatically, `null` when unknown. */
-  risk: UiText | null;
-  /** Whether this tool currently runs without waiting for approval. */
-  autoApprove: boolean;
-  /** "Runs automatically" / "Waits for approval". */
+  /** What happens once the switch is on. */
+  whenOn: UiText;
+  /** Whether what then happens cannot be taken back; told whether the switch is on or off. */
+  cannotBeUndone: boolean;
+  /** Whether it runs without asking the user now. */
+  isOn: boolean;
+  /** "Runs by itself" / "Asks you". */
   stateLabel: UiText;
-  /** Whether the risk line should be shown in its emphasized color. */
-  isRiskEmphasized: boolean;
 }
 
-/** What the Permissions section's plan-review row shows. */
-export interface PlanReviewRow {
-  /** Whether a newly created plan currently waits for review before it runs. */
-  required: boolean;
-  /** "Review first" / "Runs without review". */
-  stateLabel: UiText;
-  /** What can happen once a plan is not reviewed, `null` while it is. */
-  risk: UiText | null;
+/** The row of one gated tool. */
+export interface ApprovalToolRow extends PermissionRow {
+  /** The tool's wire name. */
+  id: string;
 }
 
 /**
@@ -64,34 +55,40 @@ function knownToolInfo(id: string): (typeof settings.approvalToolInfo)[KnownAppr
   return settings.approvalToolInfo[id as KnownApprovalTool];
 }
 
-/** Builds one row per tool, in the order the daemon sent them. */
-export function approvalToolRows(info: ApprovalSettingsInfo): ApprovalToolRow[] {
-  return info.tools.map((tool) => {
-    const known = knownToolInfo(tool.tool);
-    return {
-      id: tool.tool,
-      displayId: tool.displayTool,
-      name: known?.name ?? tool.displayTool,
-      description: known?.description ?? null,
-      risk: known?.risk ?? null,
-      autoApprove: tool.autoApprove,
-      stateLabel: tool.autoApprove
-        ? settings.approvalRunsAutomatically
-        : settings.approvalWaitsForApproval,
-      isRiskEmphasized: tool.autoApprove,
-    };
-  });
+function stateLabelOf(isOn: boolean): UiText {
+  return isOn ? settings.approvalRunsByItself : settings.approvalAsksYou;
 }
 
-/** Builds the plan-review row. Its state is its own, never derived from `tools`. */
-export function planReviewRow(info: ApprovalSettingsInfo): PlanReviewRow {
-  return info.plansRequireApproval
-    ? { required: true, stateLabel: settings.planReviewFirst, risk: null }
-    : {
-        required: false,
-        stateLabel: settings.planRunsWithoutReview,
-        risk: settings.planReviewOffRisk,
-      };
+/** The name `tool` is told by: its own, or its id when this build does not know it. */
+export function approvalToolName(tool: string): UiText | DisplayLine {
+  return knownToolInfo(tool)?.name ?? sanitizeForDisplay(tool);
+}
+
+/** Builds one row per tool, in the order the daemon sent them. */
+export function approvalToolRows(info: ApprovalSettingsInfo): ApprovalToolRow[] {
+  return info.tools.map((tool) => ({
+    id: tool.tool,
+    name: approvalToolName(tool.tool),
+    whenOn: knownToolInfo(tool.tool)?.whenOn ?? settings.approvalUnknownToolWhenOn,
+    cannotBeUndone: TOOLS_THAT_CANNOT_BE_UNDONE.has(tool.tool),
+    isOn: tool.autoApprove,
+    stateLabel: stateLabelOf(tool.autoApprove),
+  }));
+}
+
+/**
+ * Builds the row of a new plan, whose switch is on while plans need no review: the opposite of the
+ * stored `plansRequireApproval`. Its state is its own, never derived from `tools`.
+ */
+export function planWithoutReviewRow(info: ApprovalSettingsInfo): PermissionRow {
+  const isOn = !info.plansRequireApproval;
+  return {
+    name: settings.planWithoutReviewName,
+    whenOn: settings.planWithoutReviewWhenOn,
+    cannotBeUndone: true,
+    isOn,
+    stateLabel: stateLabelOf(isOn),
+  };
 }
 
 /**
@@ -133,18 +130,79 @@ export function approvalSwitchBlock(
   return isReadOnly ? 'read-only' : null;
 }
 
+/** What the section knows of the approvals. Neither settings nor a failure: not read yet. */
+export interface ApprovalSettingsState {
+  /** The settings in force as last read, `null` when that is not known. */
+  info: ApprovalSettingsInfo | null;
+  failure: ApprovalFailure | null;
+}
+
+/** What failed last. */
+export interface ApprovalFailure {
+  /** The name of the row whose switch failed, `null` when reading the settings did. */
+  switched: UiText | DisplayLine | null;
+  error: unknown;
+}
+
 /**
- * The one line a failed switch leaves behind, naming the id, the daemon's
- * reason, and the state the switch stayed in.
+ * Carries out the switch of the row `name`. A failure does not tell whether the daemon made the
+ * change, as only its reply can be lost, so the settings are read again then.
+ *
+ * @param change makes the change and returns the settings then in force
+ * @param read returns the settings in force
  */
-export function approvalUpdateFailure(
-  id: string,
-  reason: DisplayLine,
-  wasOn: boolean,
-  kind: 'tool' | 'plan'
-): UiText {
-  const shownId = sanitizeForDisplay(id);
-  return kind === 'tool'
-    ? settings.approvalToolUpdateFailure(shownId, reason, wasOn)
-    : settings.planUpdateFailure(shownId, reason, wasOn);
+export async function changeApproval(
+  name: UiText | DisplayLine,
+  change: () => Promise<ApprovalSettingsInfo>,
+  read: () => Promise<ApprovalSettingsInfo>
+): Promise<ApprovalSettingsState> {
+  try {
+    return { info: await change(), failure: null };
+  } catch (error) {
+    const { info } = await readApprovals(read);
+    return { info, failure: { switched: name, error } };
+  }
+}
+
+/** Reads the settings in force. */
+export async function readApprovals(
+  read: () => Promise<ApprovalSettingsInfo>
+): Promise<ApprovalSettingsState> {
+  try {
+    return { info: await read(), failure: null };
+  } catch (error) {
+    return { info: null, failure: { switched: null, error } };
+  }
+}
+
+/**
+ * What is known once a read that began at `before` ended, with `now` known by then. Settings that a
+ * switch brought meanwhile are newer than the read, so they stay; a switch that failed keeps its
+ * line unless that says that the settings are not known, which a read that worked ends.
+ */
+export function afterApprovalsRead(
+  before: ApprovalSettingsState,
+  now: ApprovalSettingsState,
+  read: ApprovalSettingsState
+): ApprovalSettingsState {
+  if (now.info !== null && now !== before) {
+    return now;
+  }
+  return now.info !== null && read.info !== null ? { ...now, info: read.info } : read;
+}
+
+/** The line of the last failure, `null` without one. It says whether the settings are known now. */
+export function approvalFailureLine({ info, failure }: ApprovalSettingsState): UiText | null {
+  if (failure === null) {
+    return null;
+  }
+  const { switched, error } = failure;
+  const reason = foldedFailureReason(error);
+  if (switched === null) {
+    return settings.approvalReadFailure(reason);
+  }
+  // That the settings are not known is said whatever the failure was.
+  return info === null
+    ? settings.approvalUpdateFailureUnread(switched, reason)
+    : commandFailureLine(error, () => settings.approvalUpdateFailure(switched, reason));
 }

@@ -10,7 +10,7 @@ import { DESKTOP_CATEGORIES, type DesktopCategory } from '../notices/notificatio
  * One row of the table: a notice kind, or the permission requests, which the
  * app always shows as a dialog and so have no in-app switch.
  */
-export type NotificationTableRow = NoticeCategory | 'permission-requests';
+export type NotificationTableRow = NoticeCategory | DesktopCategory;
 
 /** What one row of the table holds. */
 export interface NotificationTableEntry {
@@ -21,6 +21,10 @@ export interface NotificationTableEntry {
   desktop: DesktopCategory | null;
 }
 
+function isNoticeCategory(row: NotificationTableRow): row is NoticeCategory {
+  return (NOTICE_CATEGORIES as readonly NotificationTableRow[]).includes(row);
+}
+
 function isDesktopCategory(row: NotificationTableRow): row is DesktopCategory {
   return (DESKTOP_CATEGORIES as readonly NotificationTableRow[]).includes(row);
 }
@@ -28,16 +32,36 @@ function isDesktopCategory(row: NotificationTableRow): row is DesktopCategory {
 function entryOf(row: NotificationTableRow): NotificationTableEntry {
   return {
     row,
-    inApp: row === 'permission-requests' ? null : row,
+    inApp: isNoticeCategory(row) ? row : null,
     desktop: isDesktopCategory(row) ? row : null,
   };
 }
 
-/**
- * The table, top to bottom: the rows the desktop can be told about first, in
- * the Desktop column's order, then the other notice kinds in theirs.
- */
-export const NOTIFICATION_TABLE: readonly NotificationTableEntry[] = [
-  ...DESKTOP_CATEGORIES,
-  ...NOTICE_CATEGORIES.filter((row) => !isDesktopCategory(row)),
-].map(entryOf);
+/** The parts of the table: what waits for the user, and what only tells them something. */
+export type NotificationGroupId = 'needs-you' | 'for-your-information';
+
+/** One part of the table and its rows, top to bottom. */
+export interface NotificationGroup {
+  id: NotificationGroupId;
+  entries: readonly NotificationTableEntry[];
+}
+
+const NEEDS_YOU: readonly NotificationTableRow[] = [
+  'permission-requests',
+  'needs-approval',
+  'needs-input',
+];
+
+/** Every kind that has a switch in either column, once. */
+const ALL_ROWS: readonly NotificationTableRow[] = [
+  ...new Set<NotificationTableRow>([...NOTICE_CATEGORIES, ...DESKTOP_CATEGORIES]),
+];
+
+/** The table, top to bottom; a kind that is not named above only tells something. */
+export const NOTIFICATION_GROUPS: readonly NotificationGroup[] = [
+  { id: 'needs-you', entries: NEEDS_YOU.map(entryOf) },
+  {
+    id: 'for-your-information',
+    entries: ALL_ROWS.filter((row) => !NEEDS_YOU.includes(row)).map(entryOf),
+  },
+];

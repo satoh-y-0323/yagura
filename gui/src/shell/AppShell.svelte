@@ -108,7 +108,7 @@
   import { startFramePull, type FramePull } from '../ipc/frame-pull';
   import type { UiText } from '../display/ui-text';
   import type { DisplayLine } from '../display/untrusted-text';
-  import type { ThemeOption } from '../theme/window-theme-options';
+  import { appThemeOptionsOf } from '../theme/window-theme-options';
   import {
     type ApprovalRequest,
     type ChatChanged,
@@ -338,11 +338,15 @@
   } from '../plans/plan-drafts';
   import type { ReadingSource } from '../plans/reading-pane-model';
   import {
+    afterApprovalsRead,
+    approvalFailureLine,
     approvalSettingsNotice,
     approvalSwitchBlock,
-    approvalUpdateFailure,
+    approvalToolName,
+    changeApproval,
     isApprovalSettingsReadOnly,
-    PLAN_REVIEW_GATE_ID,
+    readApprovals,
+    type ApprovalSettingsState,
   } from '../settings/approval-settings-model';
   import { integrationRunName, integrationsNotice } from '../settings/integration-settings-model';
   import {
@@ -512,12 +516,10 @@
     errors,
     banners,
     nav,
-    themes,
     describeDetectionWarning,
     describeDiscardedKeymapEntries,
     describeEventTime,
     describeOperationFailure,
-    describeThemeName,
     foldedFailureReason,
     plans as plansText,
     settings,
@@ -923,9 +925,8 @@
   // time the page opens; the one operation it can start (an auto-approve or
   // plan-review switch) shares a save flag and a failure line with every
   // switch in the section, mirroring the Profiles section above.
-  let approvalSettings: ApprovalSettingsInfo | null = null;
+  let approvalSettings: ApprovalSettingsState = { info: null, failure: null };
   let isApprovalSaving = false;
-  let approvalSwitchFailure: UiText | null = null;
 
   // Each profile's Model aliases in the Settings page. They live here, not in
   // the page, so an answer still lands after the page closed and opened again.
@@ -973,8 +974,8 @@
         : null,
     platformName: platformName(keyboardPlatform),
   } satisfies ProfileDetailsState;
-  $: isApprovalReadOnly = isApprovalSettingsReadOnly(approvalSettings);
-  $: approvalNotice = approvalSettingsNotice(approvalSettings);
+  $: isApprovalReadOnly = isApprovalSettingsReadOnly(approvalSettings.info);
+  $: approvalNotice = approvalSettingsNotice(approvalSettings.info);
   $: integrationsNoticeLine = integrationsNotice($integrationsState.listed);
   $: integrationsFailureLine = integrationsFailureText($integrationsState);
 
@@ -1252,16 +1253,7 @@
   // match) tracks which windows are actually open right now.
   $: restoreOpenWindows = $registry.windows.map((entry) => ({ cwd: entry.cwd, name: entry.name }));
   $: appThemeValue = fromAppThemeSelection($themeStore.selection);
-  let appThemeOptions: readonly ThemeOption[];
-  $: appThemeOptions = [
-    { value: 'system', label: themes.systemOption },
-    { value: 'light', label: describeThemeName('light') },
-    { value: 'dark', label: describeThemeName('dark') },
-    ...Object.keys($themeStore.userPalettes).map((name) => ({
-      value: name,
-      label: describeThemeName(name),
-    })),
-  ];
+  $: appThemeOptions = appThemeOptionsOf($themeStore.userPalettes);
 
   $: currentRoomName = roomDisplayName(chatRooms.get(currentRoomId), currentRoomId);
   $: confirmWording =
@@ -1791,7 +1783,7 @@
     switch (page) {
       case 'settings':
         profileUpdateFailure = null;
-        approvalSwitchFailure = null;
+        approvalSettings = { ...approvalSettings, failure: null };
         integrations.pageClosed();
         openProfileDetailId = null;
         profileDetail = null;
@@ -1857,11 +1849,12 @@
 
   async function readSettingsSources(profilesRead: Promise<unknown>): Promise<void> {
     await Promise.all([profilesRead, readRoles()]);
-    try {
-      approvalSettings = await invokeGetApprovalSettings();
-    } catch (error) {
-      console.error('failed to read approval settings:', error);
+    const before = approvalSettings;
+    const read = await readApprovals(invokeGetApprovalSettings);
+    if (read.failure !== null) {
+      console.error('failed to read approval settings:', read.failure.error);
     }
+    approvalSettings = afterApprovalsRead(before, approvalSettings, read);
     await integrations.readList();
   }
 
@@ -1886,54 +1879,36 @@
     );
   }
 
-  /**
-   * Switches one gated tool's auto-approve on or off from the Permissions
-   * section. Refused, the switch is left as it was and the section shows why;
-   * either way every switch in the section stops showing as saving.
-   */
-  async function handleSetAutoApprove(tool: string, autoApprove: boolean): Promise<void> {
-    if (approvalSwitchBlock(isApprovalSaving, isApprovalReadOnly) !== null) {
-      return;
-    }
-    isApprovalSaving = true;
-    approvalSwitchFailure = null;
-    try {
-      approvalSettings = await invokeSetAutoApprove(tool, autoApprove);
-    } catch (error) {
-      const reason = foldedFailureReason(error);
-      // The request asked for `autoApprove`; a refusal leaves the tool at
-      // the opposite of that.
-      approvalSwitchFailure = commandFailureLine(error, () =>
-        approvalUpdateFailure(tool, reason, !autoApprove, 'tool')
-      );
-    } finally {
-      isApprovalSaving = false;
-    }
+  /** Switches one gated tool's auto-approve on or off from the Permissions section. */
+  function handleSetAutoApprove(tool: string, autoApprove: boolean): Promise<void> {
+    return savePermission(approvalToolName(tool), () => invokeSetAutoApprove(tool, autoApprove));
+  }
+
+  /** Switches the plan-review gate on or off from the Permissions section. */
+  function handleSetPlanApprovalRequired(required: boolean): Promise<void> {
+    return savePermission(settings.planWithoutReviewName, () =>
+      invokeSetPlanApprovalRequired(required)
+    );
   }
 
   /**
-   * Switches the plan-review gate on or off from the Permissions section.
-   * Refused, the switch is left as it was and the section shows why; either
-   * way every switch in the section stops showing as saving.
+   * Carries out the switch of the row `name` in the Permissions section, where every switch shows
+   * as saving meanwhile. When it fails, the section shows why, and what is in force as read again.
    */
-  async function handleSetPlanApprovalRequired(required: boolean): Promise<void> {
+  async function savePermission(
+    name: UiText | DisplayLine,
+    change: () => Promise<ApprovalSettingsInfo>
+  ): Promise<void> {
     if (approvalSwitchBlock(isApprovalSaving, isApprovalReadOnly) !== null) {
       return;
     }
     isApprovalSaving = true;
-    approvalSwitchFailure = null;
-    try {
-      approvalSettings = await invokeSetPlanApprovalRequired(required);
-    } catch (error) {
-      const reason = foldedFailureReason(error);
-      // The request asked for `required`; a refusal leaves the gate at the
-      // opposite of that.
-      approvalSwitchFailure = commandFailureLine(error, () =>
-        approvalUpdateFailure(PLAN_REVIEW_GATE_ID, reason, !required, 'plan')
-      );
-    } finally {
-      isApprovalSaving = false;
+    approvalSettings = { ...approvalSettings, failure: null };
+    approvalSettings = await changeApproval(name, change, invokeGetApprovalSettings);
+    if (approvalSettings.failure !== null) {
+      console.error('failed to change an approval setting:', approvalSettings.failure.error);
     }
+    isApprovalSaving = false;
   }
 
   /**
@@ -5517,11 +5492,11 @@
               onRefreshModelChoices={refreshModelChoices}
               onSaveModelAliases={(profile: string, aliases: LaunchOptionAlias[]) =>
                 void saveModelAliases(profile, aliases)}
-              {approvalSettings}
+              approvalSettings={approvalSettings.info}
               {approvalNotice}
               {isApprovalReadOnly}
               {isApprovalSaving}
-              approvalUpdateFailure={approvalSwitchFailure}
+              approvalFailure={approvalFailureLine(approvalSettings)}
               onSetAutoApprove={handleSetAutoApprove}
               onSetPlanApprovalRequired={handleSetPlanApprovalRequired}
               integrationsListed={$integrationsState.listed}
