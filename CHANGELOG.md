@@ -287,6 +287,7 @@ and versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **What you type, paste and click in a window reaches its program in the order you did it, also when the machine is busy.** With several agents at work, characters typed right after each other could change places, and what was typed right after a paste could come before it. When another application holds the clipboard and does not answer for 5 seconds, the paste is given up, and what you typed after it goes on.
 - **A menu that opens under a resting mouse pointer keeps to the keyboard.** The item under the pointer took the focus without the mouse being moved, so `Enter` could choose it in place of the one reached with the arrow keys.
 - **On macOS, a yagura shortcut pressed while a dialog is open does nothing at all.** `Shift+Cmd+H` no longer hides the app then. A key that edits text still does so in the dialog's fields.
 - **The mark on the Board button and beside the Board's heading says how many plans wait for your review**, or changed since you approved them. It was an empty circle that said so only when hovered. The marks on the Windows, Board and Chat buttons no longer cover the icons.

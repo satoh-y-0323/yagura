@@ -1754,26 +1754,60 @@ pub async fn rename_window(
         .map_err(CommandFailure::from)
 }
 
-/// Forwards one input event to a window: a `key`, `text`, `paste`,
-/// `pointer`, `wheel` or `focus` message, which the daemon turns into bytes
+/// Forwards input events to a window, in their order: `key`, `text`, `paste`,
+/// `pointer`, `wheel` or `focus` messages, which the daemon turns into bytes
 /// with the window's terminal modes. Input typed while the window reconnects
 /// is held and delivered in order once it is attached again.
 ///
+/// Tauri runs calls side by side, so only one call at a time keeps the order
+/// between calls. The WebView sees to that for each window.
+///
 /// # Errors
-/// Returns a [`CommandFailure`] when `input` is another message type or
+/// Returns a [`CommandFailure`] when an input is another message type or
 /// is past its bounds, the window is not one the GUI knows, or the input held
-/// while it reconnects is past its bound.
+/// while it reconnects is past its bound. The inputs after a refused one are
+/// forwarded all the same, and the first refusal is the one returned.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn send_window_input(
     window_id: String,
-    input: ClientMessage,
+    inputs: Vec<serde_json::Value>,
     pool: State<'_, Arc<ConnectionPool>>,
 ) -> Result<(), CommandFailure> {
     validate_window_id(&window_id)?;
-    validate_window_input(&input)?;
-    pool.send_window_input(&window_id, &input)
+    forward_window_inputs(&pool, &window_id, inputs)
         .await
         .map_err(CommandFailure::from)
+}
+
+/// Sends each of `inputs` in turn, and returns the first refusal once all were
+/// tried. Each is read by itself, so one that is no message refuses only itself.
+async fn forward_window_inputs(
+    pool: &ConnectionPool,
+    window_id: &str,
+    inputs: Vec<serde_json::Value>,
+) -> Result<(), IpcError> {
+    let mut outcome = Ok(());
+    for input in inputs {
+        let sent = match read_window_input(input) {
+            Ok(input) => pool.send_window_input(window_id, &input).await,
+            Err(refusal) => Err(refusal),
+        };
+        outcome = outcome.and(sent);
+    }
+    outcome
+}
+
+/// Reads one input event the WebView sent.
+///
+/// # Errors
+/// [`IpcError::InvalidArgument`] when it is no message, or one
+/// [`validate_window_input`] refuses.
+fn read_window_input(input: serde_json::Value) -> Result<ClientMessage, IpcError> {
+    // The parser's own error can quote what the user typed, so it is dropped.
+    let input = serde_json::from_value(input)
+        .map_err(|_| IpcError::InvalidArgument("input is not a message"))?;
+    validate_window_input(&input)?;
+    Ok(input)
 }
 
 /// One acknowledgement the WebView sends with its next `next_frames` request:

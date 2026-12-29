@@ -34,10 +34,9 @@ describe('SessionController.sendInput', () => {
 
     controller.sendInput(SHIFT_ENTER);
 
-    expect(vi.mocked(invokeSendWindowInput)).toHaveBeenCalledExactlyOnceWith(
-      WINDOW_ID,
-      SHIFT_ENTER
-    );
+    expect(vi.mocked(invokeSendWindowInput)).toHaveBeenCalledExactlyOnceWith(WINDOW_ID, [
+      SHIFT_ENTER,
+    ]);
   });
 
   it('forwards the input with the window id when the session is interactive', () => {
@@ -48,7 +47,7 @@ describe('SessionController.sendInput', () => {
     controller.sendInput(SHIFT_ENTER);
 
     expect(vi.mocked(invokeSendWindowInput)).toHaveBeenCalledTimes(1);
-    expect(vi.mocked(invokeSendWindowInput)).toHaveBeenCalledWith(WINDOW_ID, SHIFT_ENTER);
+    expect(vi.mocked(invokeSendWindowInput)).toHaveBeenCalledWith(WINDOW_ID, [SHIFT_ENTER]);
   });
 });
 

@@ -14,7 +14,7 @@ vi.mock('@tauri-apps/plugin-clipboard-manager', () => ({
   writeText: writeTextMock,
 }));
 
-import { readClipboardText, writeClipboardText } from './clipboard';
+import { CLIPBOARD_READ_LIMIT_MS, readClipboardText, writeClipboardText } from './clipboard';
 
 beforeEach(() => {
   readTextMock.mockReset();
@@ -22,6 +22,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -37,6 +38,18 @@ describe('readClipboardText', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     await expect(readClipboardText()).resolves.toBe('');
     expect(warn).toHaveBeenCalledWith('failed to read text from the clipboard:', cause);
+  });
+
+  it('gives up a read that is never answered, as what is typed after a paste waits for it', async () => {
+    vi.useFakeTimers();
+    readTextMock.mockReturnValue(new Promise(() => undefined));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const reading = readClipboardText();
+
+    await vi.advanceTimersByTimeAsync(CLIPBOARD_READ_LIMIT_MS);
+
+    await expect(reading).resolves.toBe('');
+    expect(warn).toHaveBeenCalledTimes(1);
   });
 });
 

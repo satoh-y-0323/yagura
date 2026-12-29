@@ -17,7 +17,7 @@ import { cellsThatFit, inputPlacement } from './pane-fit';
 import { cellAtPoint, type CellPosition } from './pointer-input';
 import { PointerTracker, isMousePointer } from './pointer-tracker';
 import { TextFlow } from './text-flow';
-import { keyDownEffect, pasteEventInput, pasteInput, textInput, wheelInput } from './window-input';
+import { keyDownEffect, pasteEventInput, textInput, wheelInput } from './window-input';
 
 /** What the view needs from the pane around it. */
 export interface TerminalViewOptions {
@@ -173,11 +173,6 @@ export class TerminalView {
 
   focus(): void {
     this.input.focus();
-  }
-
-  /** Sends `text` as a paste; nothing for empty text. */
-  paste(text: string): void {
-    this.send(pasteInput(text));
   }
 
   /** Whether the program in the window asked for mouse reports. */

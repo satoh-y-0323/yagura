@@ -53,15 +53,13 @@
     await copyAndClearSelection(controller, writeClipboardText);
   }
 
-  async function pasteClipboard(): Promise<void> {
-    const text = await readClipboardText();
-    view?.paste(text);
-  }
-
   function runClipboardAction(action: 'copy' | 'paste'): void {
-    const operation = action === 'copy' ? copySelection() : pasteClipboard();
-    operation.catch((error: unknown) => {
-      console.error(`failed to ${action} through the clipboard:`, error);
+    if (action === 'paste') {
+      controller.sendPaste(readClipboardText());
+      return;
+    }
+    copySelection().catch((error: unknown) => {
+      console.error('failed to copy through the clipboard:', error);
     });
   }
 
