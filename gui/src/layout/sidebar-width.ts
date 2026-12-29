@@ -30,15 +30,3 @@ export const SIDEBAR_STRIP_WIDTH = 72;
 
 /** Height at which all the strip holds is in view, however long the longest wait, in CSS pixels. */
 export const SIDEBAR_STRIP_HEIGHT = 424;
-
-/**
- * The narrowest application, in CSS pixels, that shows the list itself. From
- * here on the sidebar at its narrowest fits beside an open Chat drawer and the
- * room that leaves the window.
- */
-const LIST_FROM_WIDTH = 925;
-
-/** Whether the sidebar is a strip in an application `appWidth` wide; `null` while not measured. */
-export function isSidebarStrip(appWidth: number | null): boolean {
-  return appWidth !== null && appWidth < LIST_FROM_WIDTH;
-}

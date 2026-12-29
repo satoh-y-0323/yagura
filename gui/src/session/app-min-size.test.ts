@@ -2,14 +2,9 @@ import { describe, expect, it } from 'vitest';
 
 import { CHAT_DRAWER_WIDTH } from '../chat/chat-drawer-width';
 import { MIN_WINDOW_SIZE } from '../layout/float-layout';
-import {
-  isSidebarStrip,
-  SIDEBAR_STRIP_HEIGHT,
-  SIDEBAR_STRIP_WIDTH,
-  SIDEBAR_WIDTH,
-} from '../layout/sidebar-width';
+import { SIDEBAR_STRIP_HEIGHT, SIDEBAR_STRIP_WIDTH, SIDEBAR_WIDTH } from '../layout/sidebar-width';
 import type { StoredWidthSpec } from '../layout/stored-width';
-import { appMinSize, workRowMinWidth } from './app-min-size';
+import { appMinSize, isSidebarStrip, workRowMinWidth } from './app-min-size';
 
 const DIVIDER = 5;
 
@@ -53,15 +48,27 @@ describe('workRowMinWidth', () => {
 });
 
 describe('isSidebarStrip', () => {
-  it('is a strip at 800px and wherever the narrowest list has no room beside a window and Chat', () => {
+  it('is a strip below 900px while Chat is closed', () => {
+    expect(isSidebarStrip(899, null)).toBe(true);
+    expect(isSidebarStrip(900, null)).toBe(false);
+  });
+
+  it('is a strip beside Chat until the narrowest list has room there', () => {
     const needed = SIDEBAR_WIDTH.min + DIVIDER + workRowMinWidth(CHAT_DRAWER_WIDTH);
 
-    expect(isSidebarStrip(800)).toBe(true);
-    expect(isSidebarStrip(needed - 1)).toBe(true);
-    expect(isSidebarStrip(1200)).toBe(false);
+    expect(needed).toBe(925);
+    expect(isSidebarStrip(needed - 1, CHAT_DRAWER_WIDTH)).toBe(true);
+    expect(isSidebarStrip(needed, CHAT_DRAWER_WIDTH)).toBe(false);
+  });
+
+  it('gives a drawer that needs little room no list below 900px', () => {
+    const narrow = { key: 'k', min: 100, defaultWidth: 100, max: 100 };
+    expect(isSidebarStrip(899, narrow)).toBe(true);
+    expect(isSidebarStrip(900, narrow)).toBe(false);
   });
 
   it('is not one before the application was measured', () => {
-    expect(isSidebarStrip(null)).toBe(false);
+    expect(isSidebarStrip(null, null)).toBe(false);
+    expect(isSidebarStrip(null, CHAT_DRAWER_WIDTH)).toBe(false);
   });
 });

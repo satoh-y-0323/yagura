@@ -19,7 +19,7 @@ import {
   createChatRowChunks,
   createChatRowViews,
   emptyChatRoom,
-  foldChatPage,
+  foldChatRead,
   mergeChatMessages,
   namedRooms,
   roomAfterRemoval,
@@ -112,6 +112,7 @@ describe('emptyChatRoom', () => {
     expect(emptyChatRoom('main')).toEqual({
       roomId: 'main',
       messages: [],
+      skipsEarlier: false,
       nextAfterSeq: 0,
       halted: null,
       needsUser: false,
@@ -731,6 +732,21 @@ describe('createChatRowViews', () => {
     expect(views.map((view) => view.senderId)).toEqual(['w-a', 'w-old', null, 'w-c', null]);
   });
 
+  it('has the id on every row of a group, and beside a window a message went to', () => {
+    const roster = ROSTER.map((entry) => ({ ...entry, displayName: sanitizeForDisplay('twin') }));
+    const deliveries: ChatMessage['deliveries'] = [{ window_id: 'w-b', state: 'delivered' }];
+    const twin = { displayFromName: sanitizeForDisplay('twin'), deliveries };
+    const viewsOf = createChatRowViews();
+    const apart = roomWith([message(1, twin), message(2, twin)]);
+    const before = viewsOf(apart, statuses);
+    expect(before.map((view) => view.senderId)).toEqual([null, null]);
+    expect(before.map((view) => view.deliveries[0]?.targetId)).toEqual([null, null]);
+
+    const after = viewsOf({ ...apart, roster }, statuses);
+    expect(after.map((view) => view.senderId)).toEqual(['w-a', 'w-a']);
+    expect(after.map((view) => view.deliveries[0]?.targetId)).toEqual(['w-b', 'w-b']);
+  });
+
   it('renews only the messages to the user once the user writes, and keeps that they were', () => {
     const viewsOf = createChatRowViews();
     const held = roomWith([message(1), message(2, { mentions: ['user'] })]);
@@ -1148,6 +1164,14 @@ describe('chatDisplayNames: the most recent message wins', () => {
   });
 });
 
+/** The rooms after one page that follows what is held. */
+const foldChatPage = (
+  history: ChatHistory,
+  roomId: string,
+  generation: number,
+  next: ChatMessages
+): Map<string, ChatRoomState> => foldChatRead(history, roomId, generation, { next, newest: null });
+
 /** What the panel holds after reading `pages` into an otherwise empty history. */
 function historyWith(...pages: ChatMessages[]): ChatHistory {
   let history: ChatHistory = { states: new Map(), generations: new Map() };
@@ -1199,7 +1223,7 @@ describe('applyChatHistoryCleared', () => {
   });
 });
 
-describe('foldChatPage', () => {
+describe('foldChatRead', () => {
   it('merges a page read in the current generation into what the room holds', () => {
     const before = historyWith(page({ room_id: 'r-a', messages: [message(1)], next_after_seq: 1 }));
     const states = foldChatPage(
@@ -1246,6 +1270,49 @@ describe('foldChatPage', () => {
     const cleared = applyChatHistoryCleared(before, 'r-a');
     const states = foldChatPage(cleared, 'r-a', issued, page({ room_id: 'r-a' }));
     expect(states.get('r-b')).toEqual(before.states.get('r-b'));
+  });
+});
+
+describe('foldChatRead: the newest page', () => {
+  const pageOf = (...seqs: number[]): ChatMessages =>
+    page({ messages: seqs.map((seq) => message(seq)), next_after_seq: seqs[seqs.length - 1] ?? 0 });
+  const readNewest = (history: ChatHistory, newest: ChatMessages): ChatRoomState | undefined =>
+    foldChatRead(history, 'main', 0, { next: null, newest }).get('main');
+  const seqsOf = (state: ChatRoomState | undefined): number[] | undefined =>
+    state?.messages.map(({ seq }) => seq);
+
+  it('is all there is of a room nothing is held of', () => {
+    const state = readNewest(historyWith(), pageOf(8, 9));
+    expect(seqsOf(state)).toEqual([8, 9]);
+    expect(state?.skipsEarlier).toBe(false);
+  });
+
+  it('joins on to what is held when it follows it', () => {
+    const state = readNewest(historyWith(pageOf(1, 2)), pageOf(3, 4));
+    expect(seqsOf(state)).toEqual([1, 2, 3, 4]);
+    expect(state?.skipsEarlier).toBe(false);
+  });
+
+  it('takes the place of what is held after a gap, says so, and no later read opens a gap', () => {
+    const states = foldChatRead(historyWith(pageOf(1, 2)), 'main', 0, {
+      next: pageOf(3),
+      newest: pageOf(8, 9),
+    });
+    const state = states.get('main');
+    expect(seqsOf(state)).toEqual([8, 9]);
+    expect(state?.nextAfterSeq).toBe(9);
+    expect(state?.skipsEarlier).toBe(true);
+
+    const after = foldChatPage({ states, generations: new Map() }, 'main', 0, pageOf(4, 5, 9, 10));
+    expect(seqsOf(after.get('main'))).toEqual([8, 9, 10]);
+    expect(after.get('main')?.skipsEarlier).toBe(true);
+  });
+
+  it('leaves the rooms as they were when nothing was read', () => {
+    const before = historyWith(pageOf(1));
+    const nothing = { next: null, newest: null };
+    expect(foldChatRead(before, 'main', 0, nothing)).toEqual(before.states);
+    expect(foldChatRead(before, 'other', 0, nothing).has('other')).toBe(false);
   });
 });
 

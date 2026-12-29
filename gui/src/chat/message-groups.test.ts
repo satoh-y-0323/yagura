@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { formatChatBody, sanitizeForDisplay } from '../display/untrusted-text';
 import type { ChatMessage } from '../ipc/session-boundary';
-import { GROUP_PAUSE_MS, isToUser, placeMessages } from './message-groups';
+import { GROUP_PAUSE_MS, isToUser, placeMessages, sharedNames } from './message-groups';
 
 const AT = 1_700_000_000_000;
 
@@ -98,6 +98,41 @@ describe('groups', () => {
       false,
       false,
     ]);
+  });
+});
+
+describe('names that tell nobody apart', () => {
+  const isShared = (name: string, other: string): boolean =>
+    sharedNames(
+      [name, other].map((written, index) =>
+        message(index + 1, {
+          from_window_id: `w-${index}`,
+          displayFromName: sanitizeForDisplay(written),
+        })
+      ),
+      [],
+      ['You']
+    )(name);
+
+  it.each([
+    ['builder', ' Builder '],
+    ['qa lead', 'qa  lead'],
+    ['qa lead', 'qa\u00A0lead'],
+    ['qa-lead', 'QA_lead'],
+    ['builder', '\uFF42uilder'],
+    ['caf\u00E9', 'cafe\u0301'],
+  ])('takes %j and %j for the same', (name, other) => {
+    expect(isShared(name, other)).toBe(true);
+  });
+
+  it('keeps other names apart, and one window under its own name', () => {
+    expect(isShared('builder', 'builder 2')).toBe(false);
+    expect(isShared('qalead', 'qa lead')).toBe(false);
+    expect(sharedNames([message(1), message(2)], [], ['You'])('builder')).toBe(false);
+  });
+
+  it('counts the names of the senders that are no window', () => {
+    expect(isShared('\uFF39ou', 'builder')).toBe(true);
   });
 });
 

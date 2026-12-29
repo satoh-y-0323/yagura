@@ -5,7 +5,7 @@
  */
 
 import { MIN_WINDOW_SIZE, type Size } from '../layout/float-layout';
-import { SIDEBAR_STRIP_HEIGHT, SIDEBAR_STRIP_WIDTH } from '../layout/sidebar-width';
+import { SIDEBAR_STRIP_HEIGHT, SIDEBAR_STRIP_WIDTH, SIDEBAR_WIDTH } from '../layout/sidebar-width';
 import type { StoredWidthSpec } from '../layout/stored-width';
 import { invokeSetMainWindowMinSize } from '../ipc/session-client';
 
@@ -19,6 +19,12 @@ export interface ShellExtents {
 
 /** The narrowest main window the screens are arranged for, in CSS pixels. */
 const APP_MIN_WIDTH = 800;
+
+/** The narrowest application that shows the list itself while no drawer is open, in CSS pixels. */
+const LIST_FROM_WIDTH = 900;
+
+/** Width of `.sidebar-resize`, in CSS pixels. */
+const DIVIDER_WIDTH = 5;
 
 /**
  * The narrowest row the work area and an open `drawer` (`null` while none is
@@ -41,6 +47,17 @@ export function workRowMinWidth(drawer: StoredWidthSpec | null): number {
     MIN_WINDOW_SIZE.width + drawer.min,
     Math.ceil(MIN_WINDOW_SIZE.width / (1 - drawer.max.fraction))
   );
+}
+
+/**
+ * Whether the sidebar is a strip in an application `appWidth` wide; `null` while
+ * not measured. The list gives way sooner beside an open `drawer`, where the
+ * narrowest list has to fit beside the drawer and the window.
+ */
+export function isSidebarStrip(appWidth: number | null, drawer: StoredWidthSpec | null): boolean {
+  const besideDrawer =
+    drawer === null ? 0 : SIDEBAR_WIDTH.min + DIVIDER_WIDTH + workRowMinWidth(drawer);
+  return appWidth !== null && appWidth < Math.max(LIST_FROM_WIDTH, besideDrawer);
 }
 
 /**

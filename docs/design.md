@@ -79,9 +79,9 @@ In the list, from top to bottom, what you may have to do something about comes f
 4. The windows with nothing to do, in quiet text. Only their names are shown, several to a line.
 
 A row says its name first and drops everything else before it cuts the name. In an application narrower than
-925px the list becomes a strip that keeps the number of waiting windows, lit like the longest wait, the
-button to the next one, and the buttons above and below the list as icons. The strip opens the whole list over
-the windows, which keep their size.
+900px, or 925px while Chat is open, the list becomes a strip that keeps the number of waiting windows, lit like
+the longest wait, the button to the next one, and the buttons above and below the list as icons. The strip opens
+the whole list over the windows, which keep their size.
 
 ### The Header of a Window
 
@@ -152,21 +152,29 @@ The Chat is for following with the eye what agents say to each other, and for se
 - What one sender writes within five minutes of the message before is one group, with the name once, on top. A message to
   somebody else (to everyone, or to you) begins a new one. The first time is always shown, the others when a message is
   pointed at or has the focus.
-- No word says what kind of sender it is: you are **You** and a window is its name. Windows with the same name have their
-  id beside it.
+- No word says what kind of sender it is: you are **You** and a window is its name. An icon in quiet color stands before
+  you, yagura and a caller from outside. A window never has one, whatever its name. It has the icon of its status there.
+  Windows whose names look the same have their id beside it, also where it says whom a message went to.
+- A reading tool hears the kind in words: a window's message is called **Window**, its name, its id if it needs one and the
+  time. That a message asks you is told before any name.
 - Only bullets, numbered lists, inline code and fenced code are formatted. Everything else stands as it was written: a
-  link cannot be pressed and an image or HTML is text. Do not add a format that loads or runs something.
-- Code scrolls sideways by itself. A long message shows its start and a button for the rest.
+  link cannot be pressed and an image or HTML is text. Do not add a format that loads or runs something. Lines that start
+  with `- ` next to one that starts with `+ ` are a pasted change and no list.
+- Code scrolls sideways by itself, and what was written after its fence is in the box with it. A long message shows its
+  start and a button for the rest.
 - Only a message that asks you and that you have not answered in the room is lit, on the weak lamp, and says **asks you**.
   Your next message puts the light out, and the words stay as **asked you**. What a text says lights nothing: the daemon
   tells whom a message is to. The marks beside a name and in the line of participants are never lit.
-- That a message was delivered is small text. One that waits or was not delivered has a frame and says why.
+- That a message was delivered is small text, which counts the windows from two on and sets each name apart. One that
+  waits or was not delivered has a frame and says why.
 - What yagura itself says is small and in the middle, whole however long it is.
 - The participants are one line that ends in the number of the others, and it opens to all of them.
 
-The place you read does not move when messages arrive or older ones leave. The field to write in has three lines, grows
-to eight and then scrolls. The terminal beside the Chat keeps at least 400px and the Chat 300px; where the width
-you chose does not fit, the Chat is drawn narrower and is back at that width when there is room.
+The place you read does not move when messages arrive or older ones leave, or when the field to write in grows. When
+more arrived than Chat reads at once, it shows the newest and says on top that earlier ones are not shown. The field to
+write in has three lines, grows to eight and then scrolls. The terminal beside the Chat keeps at least 400px and the
+Chat 300px; where the width you chose does not fit, the Chat is drawn narrower and is back at that width when there is
+room.
 
 ### Where yagura Asks for Permission
 

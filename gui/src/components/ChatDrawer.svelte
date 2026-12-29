@@ -125,6 +125,8 @@
   let draft = '';
   let isPosting = false;
   let inputElement: HTMLTextAreaElement | undefined;
+  /** A copy of the composer's field that nobody sees, always as high as its text needs. */
+  let measureElement: HTMLTextAreaElement | undefined;
   let fittedDraft: string | null = null;
   let fittedWidth = 0;
   let mention: MentionQuery | null = null;
@@ -152,6 +154,8 @@
   let place: HeldPlace | null = null;
   /** Where the list was last scrolled to from here; a scroll event there is no move of the user. */
   let settledTop: number | null = null;
+  /** Whether the room shown was put in its place yet; until then no scroll is the user's. */
+  let isPlaced = false;
   /** The seq of the message the focus is on or in, `null` while it is outside the list. */
   let focusedSeq: number | null = null;
   /** The seqs of the long messages shown whole. */
@@ -257,6 +261,7 @@
       shownMessages = next.messages;
       expanded = new Set();
       place = null;
+      isPlaced = false;
       applyFollow(followShown(next.messages));
       void settleOnceDrawn();
       return;
@@ -291,11 +296,12 @@
       restorePlace(listElement, place);
     }
     settledTop = listElement.scrollTop;
+    isPlaced = true;
   }
 
   /** Takes note of where the user scrolled to, if they did. */
   function noteScroll(): void {
-    if (listElement === undefined || listElement.scrollTop === settledTop) {
+    if (!isPlaced || listElement === undefined || listElement.scrollTop === settledTop) {
       return;
     }
     noteWhereListIs(listElement);
@@ -386,15 +392,23 @@
     }
   }
 
-  /** Grows the composer with its text, up to the height its style allows. */
+  /**
+   * Grows the composer with its text, up to the height its style allows. The messages
+   * give it the room, so where the user is in them is noted before and put back after.
+   */
   function fitInputHeight(): void {
-    if (inputElement === undefined) {
+    if (inputElement === undefined || measureElement === undefined) {
       return;
     }
-    inputElement.style.height = 'auto';
-    // The frame is part of the height but not of `scrollHeight`.
-    const frame = inputElement.offsetHeight - inputElement.clientHeight;
-    inputElement.style.height = `${inputElement.scrollHeight + frame}px`;
+    // Measured on the copy: the field itself would give and take room in between, and the
+    // messages would be scrolled by that. The frame is part of the height but not of `scrollHeight`.
+    const frame = measureElement.offsetHeight - measureElement.clientHeight;
+    const height = `${measureElement.scrollHeight + frame}px`;
+    if (inputElement.style.height !== height) {
+      noteScroll();
+      inputElement.style.height = height;
+      settle();
+    }
   }
 
   function anchorOf(element: HTMLElement | undefined): Rect | null {
@@ -754,6 +768,9 @@
         {#if room.messages.length === 0}
           <p class="chat-drawer__empty">{chat.emptyMessages}</p>
         {/if}
+        {#if room.skipsEarlier}
+          <p class="chat-drawer__empty">{chat.earlierLeftOut}</p>
+        {/if}
         <ChatMessageList
           chunks={rowChunks}
           {tabStop}
@@ -813,20 +830,31 @@
     </div>
 
     <label class="composer__label" for={INPUT_ID}>{chat.inputLabel(currentRoomName)}</label>
-    <textarea
-      id={INPUT_ID}
-      class="chat-input"
-      data-focus-home
-      {...{ [ENTER_ACTS_ATTRIBUTE]: '' }}
-      rows="3"
-      bind:this={inputElement}
-      bind:value={draft}
-      placeholder={chat.inputPlaceholder}
-      spellcheck="false"
-      on:input={syncMention}
-      on:click={syncMention}
-      on:keyup={syncMention}
-      on:keydown={handleInputKeydown}></textarea>
+    <div class="composer__field">
+      <textarea
+        id={INPUT_ID}
+        class="chat-input"
+        data-focus-home
+        {...{ [ENTER_ACTS_ATTRIBUTE]: '' }}
+        rows="3"
+        bind:this={inputElement}
+        bind:value={draft}
+        placeholder={chat.inputPlaceholder}
+        spellcheck="false"
+        on:input={syncMention}
+        on:click={syncMention}
+        on:keyup={syncMention}
+        on:keydown={handleInputKeydown}></textarea>
+      <textarea
+        class="chat-input chat-input--measure"
+        rows="3"
+        bind:this={measureElement}
+        value={draft}
+        readonly
+        tabindex="-1"
+        aria-hidden="true"
+        spellcheck="false"></textarea>
+    </div>
 
     <div class="composer__bar">
       <span id={POST_HINT_ID} class="composer__hint"
@@ -1173,6 +1201,12 @@
   }
 
   /* Three lines at first and eight at most, fewer in a low application; past that it scrolls. */
+  .composer__field {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+  }
+
   .chat-input {
     width: 100%;
     max-height: min(40vh, calc(8 * 1lh + 2 * var(--space-1) + 2 * var(--line-width)));
@@ -1186,6 +1220,15 @@
     font-family: inherit;
     font-size: var(--text-sm);
     line-height: var(--leading);
+  }
+
+  /* It never scrolls: a scroll bar would take width from its text. */
+  .chat-input--measure {
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline-start: 0;
+    visibility: hidden;
+    overflow-y: hidden;
   }
 
   .chat-input::placeholder {

@@ -92,10 +92,10 @@ of them has room, the older is the one that is there. Pressed once more, or once
 focus is back where it was. `Tab` and `Shift+Tab` from beside the band or the card come to **Deny**
 first too.
 
-In a narrow application the sidebar is a strip: how many windows wait for you, **Next**, which goes
-to the next of them, a button for the list, and the sidebar's other buttons as icons. There
-`toggle-sidebar-focus` opens the list over the windows first. `Esc`, choosing a window, or moving
-the focus or clicking outside it closes the list.
+In an application narrower than 900px, or 925px while Chat is open, the sidebar is a strip: how many
+windows wait for you, **Next**, which goes to the next of them, a button for the list, and the
+sidebar's other buttons as icons. There `toggle-sidebar-focus` opens the list over the windows
+first. `Esc`, choosing a window, or moving the focus or clicking outside it closes the list.
 
 The window list in the sidebar is a single `Tab` stop: `Tab` lands on the current window's row (or
 the first row shown), the arrow keys, `Home` and `End` move between the rows and stop at the ends,

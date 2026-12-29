@@ -3943,12 +3943,12 @@ test("Chat names who writes once, shows lists and code, and lights only what is 
     ]);
     const labels = (await messagesOf(page)).map(({ label }) => label);
     for (const [index, name] of [
-      /^builder/,
-      /^builder/,
-      /^builder/,
-      /^reviewer/,
-      /^builder.*asks you/,
-      /^builder/,
+      /^Window builder/,
+      /^Window builder/,
+      /^Window builder/,
+      /^Window reviewer/,
+      /^Asks you: Window builder/,
+      /^Window builder/,
     ].entries())
       assert.match(labels[index], name);
 
@@ -4051,6 +4051,32 @@ test("Chat leaves room for the terminal, its composer grows with the text, and w
     await write(6);
     assert.deepEqual(await composer(), { lines: 6, scrolls: false });
     await app.capture("six-lines");
+
+    // With more messages than fit, the draft grows and is typed into, and the newest stays in view.
+    await post(Array.from({ length: 20 }, (_, at) => `Item ${at}`).join("\n"));
+    const last = "The last of them.";
+    await post(last);
+    await messageWith(page, last);
+    const isAtEnd = async () => {
+      const [{ scrolls, left }] = await page.run(
+        `const [list] = arguments;
+         return new Promise((resolve) =>
+           requestAnimationFrame(() => requestAnimationFrame(() => resolve([{
+             scrolls: list.scrollHeight > list.clientHeight + 1,
+             left: list.scrollHeight - list.clientHeight - list.scrollTop,
+           }]))));`,
+        await page.find(MESSAGES),
+      );
+      assert.ok(scrolls, "every message fits");
+      return left <= 1;
+    };
+    await waitFor("the newest message", isAtEnd);
+    await page.type("x");
+    await page.type("y");
+    assert.ok(await isAtEnd(), "typing scrolled the messages");
+    await post("One more after typing.");
+    await messageWith(page, "One more after typing.");
+    await waitFor("the message that arrived after typing", isAtEnd);
     await write(11);
     assert.deepEqual(await composer(), { lines: 8, scrolls: true });
     await app.capture("eleven-lines");
@@ -4109,6 +4135,28 @@ test("Chat leaves room for the terminal, its composer grows with the text, and w
       "the width that was chosen",
       async () => (await page.box(CHAT)).width === wide,
     );
+
+    // Here the list of windows has room only while Chat is closed, and the focus stays on the button.
+    const showList = button("Show the window list", SIDEBAR);
+    await page.layOut(910, 600);
+    await page.find(showList);
+    await page.run(
+      "arguments[0].focus()",
+      await page.find(button("Chat", SIDEBAR)),
+    );
+    await page.type(KEYS.enter);
+    await page.waitGone(CHAT);
+    await page.waitGone(showList);
+    await focusIsOn(page, /^Chat/);
+    await page.type(KEYS.enter);
+    await page.find(showList);
+    await waitFor("the focus in the composer", async () =>
+      page.run(
+        "return document.activeElement === arguments[0]",
+        await page.find(COMPOSER),
+      ),
+    );
+    await page.layOut(1200, 600);
 
     // Scrolled back, what is read stays where it is; at the end, the newest is shown.
     for (let index = 1; index <= 8; index += 1)
@@ -4196,12 +4244,12 @@ test("everything in Chat can be done with the keyboard alone, and nothing moves 
       await isInComposer();
 
       // One stop for all messages, and the arrow keys from there. The time of each is shown.
-      await tabTo(/^builder.*asks you/, back);
+      await tabTo(/^Asks you: Window builder/, back);
       await press(KEYS.up);
-      await focusIsOn(page, /^builder/);
+      await focusIsOn(page, /^Window builder/);
       assert.match(await focused("at.innerText"), /Now the notes/);
       const timeIsShown = async () => {
-        const [at] = await page.run("return [document.activeElement]");
+        const at = await page.run("return document.activeElement");
         const [{ drawn }] = await page.drawnInEach(
           await page.run("return arguments[0].parentElement", at),
           "article:focus",
@@ -4259,7 +4307,7 @@ test("everything in Chat can be done with the keyboard alone, and nothing moves 
       await press(KEYS.enter);
       await messageWith(page, "Yes.");
       await waitFor("the question answered", async () =>
-        /asked you/.test(
+        /^Asked you: /.test(
           (await messageWith(page, "Shall I publish them?")).label,
         ),
       );
@@ -4339,10 +4387,18 @@ test("a room of twenty is one line in Chat that counts the rest, and opens to ev
       );
       await page.type(KEYS.tab);
       await focusIsOn(page, /^In this room$/);
+      // How far one press scrolls is up to the system, so it goes on until the end is in view.
+      const isAtEnd = () =>
+        page.run(
+          `const { scrollTop, clientHeight, scrollHeight } = document.activeElement;
+           return scrollTop + clientHeight >= scrollHeight - 1;`,
+        );
       const seen = new Set();
-      for (let presses = 0; presses < 60 && seen.size < 20; presses += 1) {
+      for (let presses = 0; presses < 1000; presses += 1) {
+        const ended = await isAtEnd();
         for (const text of wordsOf(await page.drawn(CHAT)))
           if (names.includes(text)) seen.add(text);
+        if (ended) break;
         await page.hold(KEYS.down);
       }
       assert.equal(seen.size, 20, [...seen].join(" "));

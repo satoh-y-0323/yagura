@@ -45,7 +45,7 @@
     chatReloadAfterSeq,
     chatRoomGeneration,
     emptyChatRoom,
-    foldChatPage,
+    foldChatRead,
     roomAfterRemoval,
     roomDisplayName,
     type ChatHistory,
@@ -53,6 +53,7 @@
     type NamedChatRoom,
   } from '../chat/chat-store';
   import { describeRoomRemovalFailure, readRefusedForRemovedRoom } from '../chat/room-actions';
+  import { FIRST_PAGE, readToLatest } from '../chat/read-to-latest';
   import { serializeRefresh } from '../chat/refresh-serializer';
   import { roomNeedingUser } from '../chat/room-needing-user';
   import { daemonProblemNotices } from '../notices/daemon-health';
@@ -257,12 +258,7 @@
     type Rect as WindowRect,
     type Size,
   } from '../layout/float-layout';
-  import {
-    isSidebarStrip,
-    keptSidebarWidth,
-    shownSidebarWidth,
-    SIDEBAR_WIDTH,
-  } from '../layout/sidebar-width';
+  import { keptSidebarWidth, shownSidebarWidth, SIDEBAR_WIDTH } from '../layout/sidebar-width';
   import { createStoredWidth, stepStoredWidth, storedWidthRange } from '../layout/stored-width';
   import { CHAT_DRAWER_WIDTH } from '../chat/chat-drawer-width';
   import {
@@ -286,7 +282,7 @@
   } from '../profile/model-aliases-model';
   import * as approvalQueue from '../session/approval-queue';
   import { appHidden } from '../session/app-visibility';
-  import { fitAppMinSize, workRowMinWidth } from '../session/app-min-size';
+  import { fitAppMinSize, isSidebarStrip, workRowMinWidth } from '../session/app-min-size';
   import {
     approvalCardPlace,
     approvalCardWidths,
@@ -726,8 +722,9 @@
 
   // Measured width of the shell's row, `null` until it is drawn.
   let layoutWidth: number | null = null;
-  // In a narrow application, and beside the map, the sidebar is a strip, from which the list opens over the work area.
-  $: isStrip = isSidebarStrip(layoutWidth) || isMapOpen;
+  // In a narrow application, sooner while Chat is open, and beside the map, the sidebar is a
+  // strip, from which the list opens over the work area.
+  $: isStrip = isSidebarStrip(layoutWidth, isChatOpen ? CHAT_DRAWER_WIDTH : null) || isMapOpen;
   let isListOpen = false;
   $: if (!isStrip) {
     isListOpen = false;
@@ -1475,28 +1472,31 @@
   }
 
   /**
-   * Reads the currently selected room (`currentRoomId`) from `afterSeq`;
-   * omitted, this asks the daemon for its most recent page instead of where
-   * the panel last left off. `onError` decides how a failed read is
-   * surfaced. Does nothing while no room is selected.
+   * Reads the currently selected room (`currentRoomId`) up to its newest message:
+   * from `afterSeq`, or left out from where the panel last left off. A room nothing
+   * is held of is read from its newest page. Does nothing while no room is selected,
+   * and a read of a room that was left or cleared meanwhile is dropped.
    */
-  async function refreshChat(
-    afterSeq?: number,
-    onError: (error: unknown) => void = (error) => reportOperationFailure(chat.panelTitle, error)
-  ): Promise<void> {
+  async function refreshChat(afterSeq?: number): Promise<void> {
     const roomId = currentRoomId;
     if (roomId === '') {
       return;
     }
     const generation = chatRoomGeneration(chatRoomGenerations, roomId);
-    try {
-      const page = await invokeReadChat(roomId, afterSeq);
-      // Folded into what is held once the page is back, not when it was asked for.
-      chatRoomStates = foldChatPage(chatHistory(), roomId, generation, page);
-    } catch (error) {
-      if (!(await giveWayIfRoomRemoved(roomId, error))) {
-        onError(error);
-      }
+    const heldTo = chatRoomStates.get(roomId)?.nextAfterSeq;
+    const read = await readToLatest(
+      (after, limit) => invokeReadChat(roomId, after, limit),
+      heldTo === undefined ? null : { afterSeq: afterSeq ?? heldTo, heldTo },
+      () =>
+        roomId === currentRoomId && generation === chatRoomGeneration(chatRoomGenerations, roomId)
+    );
+    if (read === null) {
+      return;
+    }
+    // Folded into what is held once the read is done, not when it was asked for.
+    chatRoomStates = foldChatRead(chatHistory(), roomId, generation, read);
+    if (read.failure !== null && !(await giveWayIfRoomRemoved(roomId, read.failure.error))) {
+      reportOperationFailure(chat.panelTitle, read.failure.error);
     }
   }
 
@@ -1541,16 +1541,16 @@
    * Selects the room the right-hand column shows, and reads it every time,
    * not only the first time: a room the panel already
    * holds may have moved since it was last shown here (a push that arrived
-   * while it was not the selected room, or while the panel was closed).
-   * The first time a room is selected (nothing held for it in
-   * `chatRoomStates` yet) it is read with the cursor omitted, the same
-   * convention `refreshChat` follows everywhere else; a room already held
-   * is read again from its own `nextAfterSeq`.
+   * while it was not the selected room, or while the panel was closed). The
+   * newest messages held are read with what follows, as their deliveries may
+   * have moved on too.
    */
   function selectChatRoom(roomId: string): void {
     chatRoomSelections += 1;
     currentRoomId = roomId;
-    void refreshChat(chatRoomStates.get(roomId)?.nextAfterSeq);
+    const held = chatRoomStates.get(roomId)?.messages ?? [];
+    const rereadFrom = held[Math.max(0, held.length - FIRST_PAGE)];
+    void refreshChat(rereadFrom === undefined ? undefined : rereadFrom.seq - 1);
   }
 
   /**
@@ -1587,7 +1587,7 @@
       return;
     }
     void refreshChatRooms();
-    void refreshChat(chatRoomStates.get(currentRoomId)?.nextAfterSeq);
+    void refreshChat();
   }
 
   /**

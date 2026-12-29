@@ -89,9 +89,12 @@ export function placeMessages(messages: readonly ChatMessage[]): readonly Placed
   }));
 }
 
-/** What two names a reader takes for the same have in common. */
+/**
+ * What two names a reader takes for the same have in common. Letter case, and `-`
+ * for `_`, count for as little as they do where the daemon looks up a mention.
+ */
 function nameKey(name: string): string {
-  return name.trim().toLowerCase();
+  return name.normalize('NFKC').replace(/\s+/gu, ' ').trim().toLowerCase().replace(/-/g, '_');
 }
 
 /**

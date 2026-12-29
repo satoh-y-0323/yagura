@@ -35,6 +35,8 @@ export interface ChatRoomState {
   roomId: string;
   /** The messages held, ascending by `seq`. */
   messages: ChatMessage[];
+  /** Whether messages right before the oldest held were left out, too many to read them all. */
+  skipsEarlier: boolean;
   /** The cursor to pass as `after_seq` on the next read. */
   nextAfterSeq: number;
   /** The room's halt, `null` while it is not halted. */
@@ -54,6 +56,7 @@ export function emptyChatRoom(roomId: string): ChatRoomState {
   return {
     roomId,
     messages: [],
+    skipsEarlier: false,
     nextAfterSeq: 0,
     halted: null,
     needsUser: false,
@@ -71,7 +74,9 @@ export function emptyChatRoom(roomId: string): ChatRoomState {
  * forward. Within the held room, a re-read message equal in content to the
  * held one keeps the held object and a page that changes nothing keeps the
  * held array, so the rows drawn from them are not drawn again. Only the
- * newest `heldMax` messages are kept.
+ * newest `heldMax` messages are kept. Where messages were left out before the
+ * oldest held, a page brings none from before them, so that what is held has
+ * no gap.
  *
  * @param state what the panel holds now
  * @param page the page the daemon answered with
@@ -86,8 +91,9 @@ export function mergeChatMessages(
   return {
     roomId: page.room_id,
     messages: sameRoom
-      ? mergeIntoHeld(state.messages, page.messages, heldMax)
+      ? mergeIntoHeld(state.messages, withoutSkipped(state, page.messages), heldMax)
       : keepNewest(ascendingBySeq(collapseBySeq(new Map(), page.messages)), heldMax),
+    skipsEarlier: sameRoom && state.skipsEarlier,
     nextAfterSeq: sameRoom
       ? Math.max(state.nextAfterSeq, page.next_after_seq)
       : page.next_after_seq,
@@ -95,6 +101,29 @@ export function mergeChatMessages(
     needsUser: page.needs_user,
     roster: page.roster,
   };
+}
+
+/** Those of `incoming` that join on to what is held; see {@link ChatRoomState.skipsEarlier}. */
+function withoutSkipped(
+  { skipsEarlier, messages }: ChatRoomState,
+  incoming: readonly ChatMessage[]
+): readonly ChatMessage[] {
+  const oldest = messages[0]?.seq;
+  return !skipsEarlier || oldest === undefined
+    ? incoming
+    : incoming.filter((message) => message.seq >= oldest);
+}
+
+/**
+ * Folds the newest page of a room into `state`. A page that starts after a gap
+ * takes the place of what is held, and the state says that messages were left out.
+ */
+function takeNewestPage(state: ChatRoomState, page: ChatMessages): ChatRoomState {
+  const first = page.messages[0]?.seq;
+  if (first === undefined || first <= state.nextAfterSeq + 1) {
+    return mergeChatMessages(state, page);
+  }
+  return { ...mergeChatMessages({ ...state, messages: [] }, page), skipsEarlier: true };
 }
 
 /** Merges a page of the held room into `held`, returning `held` itself when nothing changes. */
@@ -213,6 +242,8 @@ export interface ChatDeliveryView {
   readonly delivery: ChatDeliveryInfo;
   /** The addressed window's name. */
   readonly target: DisplayLine;
+  /** Its id where the name alone does not tell it from another sender. */
+  readonly targetId: DisplayLine | null;
 }
 
 /** Everything one message row draws, so the row reads nothing else. */
@@ -225,7 +256,10 @@ export interface ChatRowView extends MessagePlace {
    * that is not a known window.
    */
   readonly status: WindowStatus | undefined;
-  /** The sending window's id where its name alone does not tell it from another sender. */
+  /**
+   * The sending window's id where its name alone does not tell it from another
+   * sender, on every row: what a row is called has it, not only the first of a group.
+   */
   readonly senderId: DisplayLine | null;
   /** The body in the parts it is drawn in. */
   readonly blocks: readonly ChatBlock[];
@@ -255,18 +289,21 @@ export function createChatRowViews(
     const previous = state.roomId === roomId ? bySeq : new Map<number, ChatRowView>();
     const nameOf = chatDisplayNames(state);
     const isShared = sharedNames(state.messages, state.roster, ownNames);
+    const idIfShared = (name: DisplayLine, windowId: string): DisplayLine | null =>
+      isShared(name) ? sanitizeForDisplay(windowId) : null;
+    const targetOf = (windowId: string): DeliveryTarget => {
+      const target = nameOf(windowId);
+      return { target, targetId: idIfShared(target, windowId) };
+    };
     const next = new Map<number, ChatRowView>();
     const views = placeMessages(state.messages).map(({ message, place, isLatestOfSender }) => {
       const windowId = message.from_window_id;
       // Only one row carries the sender's status, so one change renews one row.
       const status = isLatestOfSender && windowId !== null ? statuses.get(windowId) : undefined;
-      const senderId =
-        place.startsGroup && windowId !== null && isShared(message.displayFromName)
-          ? sanitizeForDisplay(windowId)
-          : null;
+      const senderId = windowId === null ? null : idIfShared(message.displayFromName, windowId);
       const view = rowView(
         { message, ...place, status, senderId },
-        nameOf,
+        targetOf,
         previous.get(message.seq)
       );
       next.set(message.seq, view);
@@ -341,16 +378,18 @@ function rowChunk(
   return { key, views };
 }
 
+type DeliveryTarget = Omit<ChatDeliveryView, 'delivery'>;
+
 /** The view of `row`, `before` itself while nothing it draws has changed. */
 function rowView(
   row: Omit<ChatRowView, 'blocks' | 'preview' | 'deliveries'>,
-  nameOf: (windowId: string) => DisplayLine,
+  targetOf: (windowId: string) => DeliveryTarget,
   before: ChatRowView | undefined
 ): ChatRowView {
   const { message } = row;
   const deliveries = message.deliveries.map((delivery) => ({
     delivery,
-    target: nameOf(delivery.window_id),
+    ...targetOf(delivery.window_id),
   }));
   if (
     before !== undefined &&
@@ -360,7 +399,10 @@ function rowView(
     before.startsGroup === row.startsGroup &&
     before.endsGroup === row.endsGroup &&
     before.toUser === row.toUser &&
-    before.deliveries.every((entry, index) => entry.target === deliveries[index]?.target)
+    before.deliveries.every(
+      ({ target, targetId }, index) =>
+        target === deliveries[index]?.target && targetId === deliveries[index].targetId
+    )
   ) {
     return before;
   }
@@ -521,8 +563,8 @@ export interface ChatHistory {
 }
 
 /**
- * The generation `roomId` is at now; pass it to {@link foldChatPage} with
- * the page read under it.
+ * The generation `roomId` is at now; pass it to {@link foldChatRead} with
+ * what was read under it.
  *
  * @param generations the generations held now
  * @param roomId the room about to be read
@@ -550,27 +592,47 @@ export function applyChatHistoryCleared(history: ChatHistory, roomId: string): C
   return { states, generations };
 }
 
+/** What one read of a room brought; see `readToLatest`. */
+export interface ChatRead {
+  /** The messages that follow those held, read page by page, as one page; `null` for none. */
+  readonly next: ChatMessages | null;
+  /** The room's newest page, read without a cursor; `null` where it was not needed. */
+  readonly newest: ChatMessages | null;
+}
+
 /**
- * Folds a page read for `roomId` into the held rooms and returns them. A
- * page read under an older generation predates a clear, so it would bring
+ * Folds what was read for `roomId` into the held rooms and returns them. A
+ * read under an older generation predates a clear, so it would bring
  * cleared messages back; it is dropped and the rooms are returned unchanged.
  *
  * @param history what the panel holds now, not when the read was sent
  * @param roomId the room the read was sent for
  * @param issuedGeneration the room's generation when the read was sent
- * @param page the page the daemon answered with
+ * @param read what the read brought
  */
-export function foldChatPage(
+export function foldChatRead(
   history: ChatHistory,
   roomId: string,
   issuedGeneration: number,
-  page: ChatMessages
+  { next, newest }: ChatRead
 ): Map<string, ChatRoomState> {
   const states = new Map(history.states);
   if (issuedGeneration !== chatRoomGeneration(history.generations, roomId)) {
     return states;
   }
-  states.set(roomId, mergeChatMessages(states.get(roomId) ?? emptyChatRoom(roomId), page));
+  let state = states.get(roomId);
+  if (next !== null) {
+    state = mergeChatMessages(state ?? emptyChatRoom(roomId), next);
+  }
+  if (newest !== null) {
+    state =
+      state === undefined
+        ? mergeChatMessages(emptyChatRoom(roomId), newest)
+        : takeNewestPage(state, newest);
+  }
+  if (state !== undefined) {
+    states.set(roomId, state);
+  }
   return states;
 }
 

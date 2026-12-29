@@ -282,6 +282,10 @@ export const ICON_SHAPES = {
     { tag: 'path', attrs: { d: 'M5 12h14' } },
     { tag: 'path', attrs: { d: 'm12 5 7 7-7 7' } },
   ],
+  user: [
+    { tag: 'path', attrs: { d: 'M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2' } },
+    { tag: 'circle', attrs: { cx: '12', cy: '7', r: '4' } },
+  ],
   'eye-off': [
     {
       tag: 'path',

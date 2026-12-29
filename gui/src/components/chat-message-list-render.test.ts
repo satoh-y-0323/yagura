@@ -75,7 +75,68 @@ describe('ChatMessageList', () => {
     const drawn = draw([message(1, 'one'), message(2, 'two'), message(3, 'three')]);
     expect(count(textOf(drawn), 'builder')).toBe(1);
     expect(count(drawn, '<time')).toBe(3);
-    expect(count(drawn, 'aria-label="builder, ')).toBe(3);
+    expect(count(drawn, 'aria-label="Window builder, ')).toBe(3);
+  });
+
+  it('marks a sender that is no window by its kind, which no name gives a window', () => {
+    const own = (from_kind: 'user' | 'external' | 'system'): Partial<ChatMessage> => ({
+      from_kind,
+      from_window_id: null,
+      mentions: from_kind === 'user' ? [] : ['user'],
+    });
+    for (const [kind, name, word] of [
+      ['user', chat.senderYou, chat.kindYou],
+      ['external', chat.senderExternal, chat.kindExternal],
+      ['system', chat.senderYagura, chat.kindYagura],
+    ] as const) {
+      const drawn = draw([message(1, 'text', own(kind))]);
+      expect(drawn).toContain(`role="img" aria-label="${word}"`);
+      expect(drawn).toMatch(new RegExp(`<article[^>]*aria-label="[^"]*${name}, ${word}, `));
+      expect(textOf(drawn)).not.toContain(word);
+
+      const called = draw([message(1, 'text', { displayFromName: sanitizeForDisplay(name) })]);
+      expect(called).not.toContain('role="img"');
+      expect(called).toContain(`aria-label="Window ${name}, `);
+    }
+  });
+
+  it('tells windows of one name apart in what every message is called, and once in view', () => {
+    const drawn = draw([
+      message(1, 'one', { from_window_id: 'w-b' }),
+      message(2, 'two'),
+      message(3, 'three'),
+    ]);
+    expect(count(drawn, 'aria-label="Window builder, ID w-a, ')).toBe(2);
+    expect(count(textOf(drawn), 'w-a')).toBe(1);
+  });
+
+  it('says that a message is to the user ahead of the name', () => {
+    const name = sanitizeForDisplay('You asks you');
+    const label = (mentions: string[]): string =>
+      /<article[^>]*aria-label="([^"]*)"/.exec(
+        draw([message(1, 'text', { displayFromName: name, mentions })])
+      )?.[1] ?? '';
+    expect(label([])).toMatch(/^Window You asks you, /);
+    expect(label(['user'])).toMatch(/^Asks you: Window You asks you, /);
+  });
+
+  it('has what is written after a fence in the box of the code', () => {
+    expect(draw([message(1, '```Delivered to all\na\n```')])).toMatch(
+      /<div class="msg__code-box[^"]*">(<!--.*?-->|\s)*<div class="msg__code-info[^"]*">Delivered to all<\/div>(<!--.*?-->|\s)*<pre/
+    );
+  });
+
+  it('counts who a message was delivered to, each name apart', () => {
+    const to = (...ids: string[]): string =>
+      draw([
+        message(1, 'text', {
+          deliveries: ids.map((window_id) => ({ window_id, state: 'delivered' as const })),
+        }),
+      ]);
+    expect(count(to('a and b'), '<li')).toBe(1);
+    expect(textOf(to('a and b'))).toContain(chat.deliveredTo(1));
+    expect(count(to('a', 'b'), '<li')).toBe(2);
+    expect(textOf(to('a', 'b'))).toContain('Delivered to 2:');
   });
 
   it('draws no space of its own where spaces show', () => {
@@ -116,7 +177,7 @@ describe('ChatMessageList', () => {
         }),
       ])
     );
-    expect(shown).toContain(chat.deliveredTo([sanitizeForDisplay('w-b')]));
+    expect(shown).toMatch(/Delivered to\s+w-b/);
     for (const part of [chat.deliveryPending, 'at its next turn', chat.deliveryUndeliveredHalted]) {
       expect(shown).toContain(part);
     }

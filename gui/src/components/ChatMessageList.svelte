@@ -7,12 +7,13 @@
    * One row is a stop for Tab, and what is in it (code, the button of a long
    * message) comes after it; the drawer moves the stop.
    */
+  import Icon from './Icon.svelte';
   import StatusBadge from './StatusBadge.svelte';
-  import type { ChatRowChunk, ChatRowView } from '../chat/chat-store';
+  import type { ChatDeliveryView, ChatRowChunk, ChatRowView } from '../chat/chat-store';
   import type { ChatBlock, ChatRun } from '../chat/message-format';
   import type { UiText } from '../display/ui-text';
   import type { DisplayLine } from '../display/untrusted-text';
-  import type { ChatMessage } from '../ipc/session-boundary';
+  import type { IconName } from '../icons/icon-paths';
   import {
     chat,
     describeChatPostedAt,
@@ -33,16 +34,36 @@
 
   const { chunks, tabStop, expanded, onToggle }: Props = $props();
 
-  function senderName(message: ChatMessage): UiText | DisplayLine {
+  /** Who wrote a message: the name, how it is read out, and the icon of a sender that is no window. */
+  interface Sender {
+    readonly name: UiText | DisplayLine;
+    readonly spoken: UiText;
+    readonly mark: { readonly icon: IconName; readonly kind: UiText } | null;
+  }
+
+  function ownSender(name: UiText, icon: IconName, kind: UiText): Sender {
+    return { name, spoken: chat.ownSender(name, kind), mark: { icon, kind } };
+  }
+
+  // By the kind the daemon gives, never by the name: a window can be called anything.
+  const YOU = ownSender(chat.senderYou, 'user', chat.kindYou);
+  const YAGURA = ownSender(chat.senderYagura, 'info', chat.kindYagura);
+  const EXTERNAL = ownSender(chat.senderExternal, 'plug', chat.kindExternal);
+
+  function senderOf({ message, senderId }: ChatRowView): Sender {
     switch (message.from_kind) {
       case 'user':
-        return chat.senderYou;
+        return YOU;
       case 'window':
-        return message.displayFromName;
+        return {
+          name: message.displayFromName,
+          spoken: chat.windowSender(message.displayFromName, senderId),
+          mark: null,
+        };
       case 'system':
-        return chat.senderYagura;
+        return YAGURA;
       case 'external':
-        return chat.senderExternal;
+        return EXTERNAL;
       default: {
         const unreachable: never = message.from_kind;
         return unreachable;
@@ -61,10 +82,8 @@
     }
   }
 
-  function takenBy(view: ChatRowView): readonly DisplayLine[] {
-    return view.deliveries
-      .filter(({ delivery }) => delivery.state === 'delivered')
-      .map(({ target }) => target);
+  function takenBy(view: ChatRowView): readonly ChatDeliveryView[] {
+    return view.deliveries.filter(({ delivery }) => delivery.state === 'delivered');
   }
 
   /** The stop if it is a row of `chunk`, so that moving it draws nothing in the other chunks. */
@@ -78,6 +97,12 @@
         >{run.text}</code
       >{:else if run.kind === 'mention'}<span class="msg__mention">{run.text}</span
       >{:else}{run.text}{/if}{/each}
+{/snippet}
+
+{#snippet markOf({ mark }: Sender)}
+  {#if mark !== null}<span class="msg__mark"
+      ><Icon name={mark.icon} size="sm" label={mark.kind} /></span
+    >{/if}
 {/snippet}
 
 {#snippet blocksOf(blocks: readonly ChatBlock[], isStop: boolean)}
@@ -99,16 +124,19 @@
         {/each}
       </ul>
     {:else if block.kind === 'code'}
-      {#if block.info !== null}
-        <div class="msg__code-info">{block.info}</div>
-      {/if}
-      <!-- It scrolls sideways, so the keyboard must reach it. -->
-      <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-      <pre
-        class="msg__code-block"
-        role="group"
-        aria-label={chat.codeLabel}
-        tabindex={isStop ? 0 : -1}>{block.text}</pre>
+      <!-- What was written after the fence is in the box, so that it passes for nothing yagura says. -->
+      <div class="msg__code-box">
+        {#if block.info !== null}
+          <div class="msg__code-info">{block.info}</div>
+        {/if}
+        <!-- It scrolls sideways, so the keyboard must reach it. -->
+        <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+        <pre
+          class="msg__code-block"
+          role="group"
+          aria-label={chat.codeLabel}
+          tabindex={isStop ? 0 : -1}>{block.text}</pre>
+      </div>
     {/if}
   {/each}
 {/snippet}
@@ -120,7 +148,7 @@
     {#each chunk.views as view (view.message.seq)}
       {@const seq = view.message.seq}
       {@const isStop = seq === chunkStop}
-      {@const name = senderName(view.message)}
+      {@const sender = senderOf(view)}
       {@const toUser = toUserWords(view)}
       {@const postedAt = describeChatPostedAt(view.message.at_ms)}
       {@const taken = takenBy(view)}
@@ -133,12 +161,14 @@
         data-seq={seq}
         data-from={view.message.from_kind}
         data-to-user={view.toUser}
-        aria-label={chat.messageLabel(name, toUser, postedAt)}
+        aria-label={chat.messageLabel(sender.spoken, view.toUser, postedAt)}
         tabindex={isStop ? 0 : -1}
       >
         {#if view.message.from_kind === 'system'}
           <p class="msg__notice">
-            {#if toUser !== null}<span class="msg__notice-head">{name} {toUser}</span>{/if}
+            {#if toUser !== null}<span class="msg__notice-head"
+                >{@render markOf(sender)}{sender.name} {toUser}</span
+              >{/if}
             <span class="msg__notice-text">{view.message.body}</span>
             <time class="msg__notice-time">{postedAt}</time>
           </p>
@@ -150,7 +180,8 @@
                   variant="icon"
                   needsYou={false}
                 />{/if}
-              <span class="msg__name">{name}</span>
+              {@render markOf(sender)}
+              <span class="msg__name">{sender.name}</span>
               {#if view.senderId !== null}<span class="msg__sender-id">{view.senderId}</span>{/if}
               {#if toUser !== null}<span class="msg__to">{toUser}</span>{/if}
               {#if view.message.broadcast}<span class="msg__to">{chat.broadcastMarker}</span>{/if}
@@ -176,14 +207,26 @@
             {/if}
           </div>
           {#if taken.length > 0}
-            <p class="msg__delivered">{chat.deliveredTo(taken)}</p>
+            <div class="msg__delivered">
+              {chat.deliveredTo(taken.length)}
+              <!-- Safari drops the role of a list drawn without its own marks. -->
+              <ul class="msg__takers" role="list">
+                {#each taken as { delivery, target, targetId } (delivery.window_id)}
+                  <li class="msg__taker">
+                    {target}
+                    {#if targetId !== null}<span class="msg__id">{targetId}</span>{/if}
+                  </li>
+                {/each}
+              </ul>
+            </div>
           {/if}
           {#if view.deliveries.length > taken.length}
             <div class="msg__deliveries">
-              {#each view.deliveries as { delivery, target } (delivery.window_id)}
+              {#each view.deliveries as { delivery, target, targetId } (delivery.window_id)}
                 {#if delivery.state !== 'delivered'}
                   <span class="delivery" class:delivery--failed={delivery.state !== 'queued'}>
                     <span class="delivery__to">{target}</span>
+                    {#if targetId !== null}<span class="msg__id">{targetId}</span>{/if}
                     <span
                       >{delivery.state === 'undelivered_unknown'
                         ? describeUndeliveredUnknownReason(delivery)
@@ -267,7 +310,14 @@
     font-weight: var(--weight-semibold);
   }
 
-  .msg__sender-id {
+  .msg__mark {
+    display: inline-flex;
+    flex: 0 0 auto;
+    color: var(--fg-muted);
+  }
+
+  .msg__sender-id,
+  .msg__id {
     font-family: var(--font-mono);
   }
 
@@ -301,7 +351,7 @@
   }
 
   .msg[data-to-user='asks']
-    :is(.msg__sender-id, .msg__to, .msg__time, .msg__delivered, .msg__code-info) {
+    :is(.msg__mark, .msg__sender-id, .msg__to, .msg__time, .msg__delivered) {
     color: inherit;
   }
 
@@ -366,7 +416,7 @@
   }
 
   .msg__code,
-  .msg__code-block {
+  .msg__code-box {
     border-radius: var(--radius-sm);
     background-color: var(--bg-control);
     color: var(--fg-default);
@@ -374,7 +424,7 @@
     font-size: var(--text-xs);
   }
 
-  .msg[data-from='user'] :is(.msg__code, .msg__code-block) {
+  .msg[data-from='user'] :is(.msg__code, .msg__code-box, .msg__taker) {
     background-color: var(--bg-canvas);
   }
 
@@ -384,8 +434,16 @@
     box-decoration-break: clone;
   }
 
-  .msg__code-block {
+  .msg__code-box {
     margin: var(--space-1) 0;
+  }
+
+  .msg__code-info {
+    padding: var(--space-1) var(--space-2) 0;
+  }
+
+  .msg__code-block {
+    margin: 0;
     padding: var(--space-2);
     overflow-x: auto;
     line-height: var(--leading);
@@ -394,6 +452,7 @@
   }
 
   .msg__code-block:focus-visible {
+    border-radius: var(--radius-sm);
     outline: var(--ring-width) solid var(--ring);
     outline-offset: calc(-1 * var(--ring-width));
   }
@@ -403,8 +462,28 @@
     margin-block: var(--space-1);
   }
 
-  .msg__delivered {
+  .msg__delivered,
+  .msg__takers {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--space-1);
+    min-width: 0;
+  }
+
+  .msg__takers {
     margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  /* A ground of its own, so that it shows where each name ends. */
+  .msg__taker {
+    max-width: 100%;
+    padding: 0 var(--space-1);
+    border-radius: var(--radius-sm);
+    background-color: var(--bg-control);
+    color: var(--fg-default);
     overflow-wrap: anywhere;
   }
 
@@ -450,6 +529,11 @@
   .msg__notice-head {
     display: block;
     font-weight: var(--weight-semibold);
+  }
+
+  .msg__notice-head .msg__mark {
+    margin-inline-end: var(--space-1);
+    vertical-align: middle;
   }
 
   .msg__notice-text {
