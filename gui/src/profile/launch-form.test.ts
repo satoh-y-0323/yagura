@@ -194,6 +194,20 @@ describe('a form that opens a window', () => {
     expect(held().profile).toBe('second');
   });
 
+  it.each([
+    { folder: null, expected: '/first' },
+    { folder: '/mine', expected: '/mine' },
+  ])('takes the folder of the next CLI unless one was entered: $folder', ({ folder, expected }) => {
+    const { form, held } = formOver(LAST);
+    form.open(OFFERED, null);
+    if (folder !== null) {
+      form.edit({ cwd: folder });
+    }
+    form.submitted();
+    form.settleProfile([{ ...offered('first'), cwd: '/first' }]);
+    expect(held()).toMatchObject({ profile: 'first', cwd: expected });
+  });
+
   it('drops a role that is no longer offered without counting it as an edit', () => {
     const { form, held } = formOver(LAST);
     form.open([], null);

@@ -189,7 +189,13 @@ export function createLaunchForm(memory: Pick<ProfileMemory, 'read'>): LaunchFor
       entered = withoutOptions(entered);
       delete entered.profile;
       const next = initialLaunchChoice(offered, memory.read().profileId);
-      values.update((held) => ({ ...held, profile: next, ...rememberedOptions(next) }));
+      // A folder the user did not enter follows the CLI, which may declare its own.
+      const { cwd, ...rest } = choice(offered, next);
+      values.update((held) => ({
+        ...held,
+        ...rest,
+        ...(entered.cwd === undefined ? { cwd } : {}),
+      }));
     },
     submitted: () => {
       submitted = true;
