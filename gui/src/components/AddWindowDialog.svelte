@@ -1,10 +1,5 @@
 <script context="module" lang="ts">
-  import type { OpenFailureField } from '../window-open-failure-model';
-
   let instanceCount = 0;
-
-  /** The field a refused submission is tied to; `null` ties it to none. */
-  type FailedField = OpenFailureField | 'command' | null;
 </script>
 
 <script lang="ts">
@@ -13,19 +8,16 @@
   import { commandFailureOf } from '../command-failure-model';
   import type { UiText } from '../display/ui-text';
   import { sanitizeForDisplay, type DisplayLine } from '../display/untrusted-text';
+  import { launchOptionAxes, type RoleChoice } from '../profile/launch-profile-choices';
+  import { launchSubmission, type LaunchValues } from '../profile/launch-form';
+  import { setOptions } from '../profile/more-options';
+  import { buttons, forms } from '../ui-messages';
   import {
-    launchOptionAxes,
-    mappedLaunchOptionValues,
-    roleOpenRequest,
-    type RoleChoice,
-  } from '../profile/launch-profile-choices';
-  import { setOptions, type SetOption } from '../profile/more-options';
-  import { buttons, errors, forms } from '../ui-messages';
-  import {
-    describeWindowOpenFailure,
-    isFailureOver,
     failureFieldOnForm,
-    openFailureField,
+    isFailureOver,
+    missingCommand,
+    openRefusal,
+    type OpenRefusal,
   } from '../window-open-failure-model';
   import type {
     DetectionChoice,
@@ -33,10 +25,12 @@
     OpenWindowSubmission,
     ProfileOption,
   } from './add-window-dialog-types';
+  import FormNotice from './FormNotice.svelte';
+  import HeldOptions from './HeldOptions.svelte';
   import Icon from './Icon.svelte';
+  import LaunchChoice from './LaunchChoice.svelte';
   import LaunchOptionFields from './LaunchOptionFields.svelte';
   import ModalDialog from './ModalDialog.svelte';
-  import ProfileChoiceList from './ProfileChoiceList.svelte';
   import { tooltip } from './tooltip';
   import { keepFocus } from './focus-keeper';
 
@@ -85,12 +79,14 @@
   export let roleValue: string = '';
   /** Reports a new role selection back to the caller; with no roles to offer nothing calls it. */
   export let onRoleChange: (value: string) => void;
-  /**
-   * Reports that the user edited a value only this dialog holds: the Custom
-   * command or the window name. The caller counts it as the opening's input,
-   * which a reloaded profile list must not overwrite.
-   */
-  export let onFieldEdit: () => void;
+  /** The Custom command currently entered, one token per line, held by the caller. */
+  export let commandValue: string = '';
+  /** Reports a new Custom command back to the caller. */
+  export let onCommandChange: (value: string) => void;
+  /** The window name currently entered, held by the caller. */
+  export let nameValue: string = '';
+  /** Reports a new window name back to the caller. */
+  export let onNameChange: (value: string) => void;
   /**
    * Why the launch profiles could not be enumerated, `null` when nothing is
    * wrong. A channel of its own, separate from `warning`: a profile list that
@@ -118,46 +114,22 @@
   instanceCount += 1;
   const idPrefix = `add-window-${String(instanceCount)}-`;
   const formId = `${idPrefix}form`;
-  const cwdId = `${idPrefix}cwd`;
   const nameId = `${idPrefix}name`;
-  const cwdErrorId = `${idPrefix}cwd-error`;
-  const cwdHelpId = `${idPrefix}cwd-help`;
   const nameErrorId = `${idPrefix}name-error`;
   const roleId = `${idPrefix}role`;
   const roleErrorId = `${idPrefix}role-error`;
-  const commandId = `${idPrefix}command`;
-  const commandErrorId = `${idPrefix}command-error`;
-  const commandHelpId = `${idPrefix}command-help`;
   const foldersLabelId = `${idPrefix}folders`;
   const roleHintId = `${idPrefix}role-hint`;
   const detectionId = `${idPrefix}detection`;
   const detectionErrorId = `${idPrefix}detection-error`;
 
-  const SET_OPTION_LABELS: Readonly<Record<SetOption['key'], UiText>> = {
-    role: forms.roleLabel,
-    model: forms.modelLabel,
-    effort: forms.effortLabel,
-    name: forms.nameLabel,
-    detection: forms.detectionShortLabel,
-  };
-
-  let commandInput = '';
-  let nameInput = '';
   let isSubmitting = false;
   let moreOpen = false;
-  /** Why the last submission failed, and the field it belongs to; `null` names no field. */
-  let failure: {
-    field: FailedField;
-    /** The field the refusal is about, which the form may no longer have; `null` for none. */
-    about: OpenFailureField | null;
-    /** The CLI that was chosen when the refusal came. */
-    profile: string;
-    line: UiText | DisplayLine;
-  } | null = null;
-  let profileList: { focusSelected: () => void } | undefined;
+  /** Why the last submission was refused, and the field it is told under. */
+  let failure: OpenRefusal | null = null;
+  let launchChoice:
+    { focusFirst: () => void; focusField: (field: 'command' | 'cwd') => void } | undefined;
   let launchOptions: { focusField: (key: 'model' | 'effort') => void } | undefined;
-  let commandField: HTMLTextAreaElement | null = null;
-  let cwdField: HTMLInputElement | null = null;
   let nameField: HTMLInputElement | null = null;
   let roleField: HTMLSelectElement | null = null;
   let detectionField: HTMLSelectElement | null = null;
@@ -169,9 +141,7 @@
   $: if (failure !== null && isFailureOver(failure, profileValue)) {
     failure = null;
   }
-  $: cwdFailure = failure?.field === 'cwd' ? failure.line : null;
   $: nameFailure = failure?.field === 'name' ? failure.line : null;
-  $: commandFailure = failure?.field === 'command' ? failure.line : null;
   $: roleFailure = failure?.field === 'role' ? failure.line : null;
   $: detectionFailure = failure?.field === 'detection' ? failure.line : null;
   $: launchOptionFailure =
@@ -182,17 +152,18 @@
   // What the daemon names an unnamed window: the profile's own name, else nothing it can be told.
   $: namePlaceholder = selectedProfile?.displayName ?? forms.namePlaceholder;
 
-  $: held = setOptions(
-    {
-      profile: profileValue,
-      role: roleValue,
-      model: modelValue,
-      effort: effortValue,
-      name: nameInput,
-      detection: detectionValue,
-    },
-    profileOptions
-  );
+  let values: LaunchValues;
+  $: values = {
+    profile: profileValue,
+    command: commandValue,
+    cwd: cwdValue,
+    name: nameValue,
+    role: roleValue,
+    model: modelValue,
+    effort: effortValue,
+    detection: detectionValue,
+  };
+  $: held = setOptions(values, profileOptions);
 
   // Every opening starts with the folded section closed.
   $: if (isOpen) {
@@ -207,66 +178,15 @@
    * this could run, so closing early would abandon the window it opens
    * without telling the user, or a failure with nowhere left to show
    * it. Guarding here keeps the dialog open until that settles.
-   * Dismissing discards what was typed, so the next open starts
-   * from a blank form; a failed submission keeps the dialog open instead,
-   * leaving the input to be corrected.
+   * Dismissing has the caller discard what was typed; a failed submission keeps
+   * the dialog open instead, leaving the input to be corrected.
    */
   function handleCancel(): void {
     if (isSubmitting) {
       return;
     }
     failure = null;
-    commandInput = '';
-    nameInput = '';
     onCancel();
-  }
-
-  /**
-   * What the form submits: the selected profile, which the daemon expands
-   * into a command of its own, or the Custom form's argument vector.
-   *
-   * A blank directory or name is left out: the core tells "not provided"
-   * apart from an empty value, and validates both. `null` means the Custom
-   * form has no command yet, the one refusal this dialog makes by itself.
-   */
-  function buildSubmission(): OpenWindowSubmission | null {
-    const cwd = cwdValue || undefined;
-    const name = nameInput.trim() || undefined;
-    if (profileValue !== '' && roleValue !== '') {
-      // What was entered below wins over the role's own; the role then gives the prompt only.
-      const request = roleOpenRequest(
-        roleValue,
-        { profile: profileValue, model: modelValue, effort: effortValue },
-        profileOptions
-      );
-      return {
-        kind: 'profile',
-        profile: request.profile,
-        cwd,
-        name,
-        model: request.model,
-        effort: request.effort,
-        role: request.role,
-      };
-    }
-    if (profileValue !== '') {
-      // A field is sent only for an axis the profile maps and can take here,
-      // and only when it holds text: a value typed then hidden or disabled by
-      // switching profiles must not slip into a launch that no longer offers it.
-      const mapped = mappedLaunchOptionValues(profileOptions, profileValue, {
-        model: modelValue,
-        effort: effortValue,
-      });
-      const model = mapped.model !== '' ? mapped.model : undefined;
-      const effort = mapped.effort !== '' ? mapped.effort : undefined;
-      return { kind: 'profile', profile: profileValue, cwd, name, model, effort, role: undefined };
-    }
-    // One line is one token, so a path containing spaces needs no quoting.
-    const tokens = commandInput
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter((line) => line !== '');
-    return tokens.length === 0 ? null : { kind: 'custom', tokens, cwd, name };
   }
 
   // The only guard against a second submission: every control stays usable
@@ -277,38 +197,27 @@
     }
     onSubmitAttempt();
     failure = null;
-    const submission = buildSubmission();
+    const submission = launchSubmission(values, profileOptions);
     if (submission === null) {
-      failure = {
-        field: 'command',
-        about: null,
-        profile: profileValue,
-        line: errors.missingCommand,
-      };
-      await focusFailedField('command');
+      failure = missingCommand();
+      await focusFailedField(failure.field);
       return;
     }
 
     isSubmitting = true;
     try {
       await onSubmit(submission);
-      commandInput = '';
-      nameInput = '';
     } catch (error) {
       const refused = commandFailureOf(error);
       // Another CLI can be chosen while the answer is awaited, so the form is asked as it is now.
       await tick();
-      const about = openFailureField(refused);
-      failure = {
-        field: failureFieldOnForm(about, {
+      failure = openRefusal(refused, profileValue, (about) =>
+        failureFieldOnForm(about, {
           isCustom: profileValue === '',
           offersRoles: roleOptions.length > 0,
           axes: launchOptionAxes(profileOptions, profileValue).map(({ key }) => key),
-        }),
-        about,
-        profile: profileValue,
-        line: describeWindowOpenFailure(errors.openWindowFailed, refused),
-      };
+        })
+      );
     } finally {
       isSubmitting = false;
     }
@@ -321,35 +230,21 @@
    * Moves focus to the field a refusal is told under, opening More options when it is
    * in there, and shows why; with no field, focus stays where the user submitted from.
    */
-  async function focusFailedField(field: FailedField): Promise<void> {
+  async function focusFailedField(field: OpenRefusal['field']): Promise<void> {
     if (field !== null && field !== 'cwd' && field !== 'command') {
       moreOpen = true;
     }
     await tick();
     if (field === 'model' || field === 'effort') {
       launchOptions?.focusField(field);
+    } else if (field === 'cwd' || field === 'command') {
+      launchChoice?.focusField(field);
     } else if (field !== null) {
-      const fields = {
-        cwd: cwdField,
-        name: nameField,
-        role: roleField,
-        command: commandField,
-        detection: detectionField,
-      };
+      const fields = { name: nameField, role: roleField, detection: detectionField };
       fields[field]?.focus();
     }
     // The focus scrolls only the field into view, and the reason is below it.
     form?.querySelector('.field-error, .form-error')?.scrollIntoView({ block: 'nearest' });
-  }
-
-  // A radio group is entered at its chosen row, which a static autofocus cannot
-  // name, so the first field takes focus once the dialog shows its values.
-  function focusFirstField(): void {
-    if (profileValue === '') {
-      commandField?.focus();
-    } else {
-      profileList?.focusSelected();
-    }
   }
 
   /**
@@ -374,7 +269,7 @@
       active.value === previous &&
       form?.contains(active) === true;
     if (lost || onPrevious) {
-      focusFirstField();
+      launchChoice?.focusFirst();
     }
   }
 
@@ -396,7 +291,7 @@
   title={forms.addWindowTitle}
   size="form"
   onCancel={handleCancel}
-  onOpened={focusFirstField}
+  onOpened={() => launchChoice?.focusFirst()}
 >
   <form
     id={formId}
@@ -406,79 +301,24 @@
   >
     {#each [warning, profileWarning, roleWarning] as notice, index (index)}
       {#if notice}
-        <div class="dialog-notice" role="alert">
-          <Icon name="triangle-exclamation-point" size="sm" />
-          <span>{notice}</span>
-        </div>
+        <FormNotice text={notice} />
       {/if}
     {/each}
 
-    <ProfileChoiceList
-      bind:this={profileList}
+    <LaunchChoice
+      bind:this={launchChoice}
       {profileOptions}
       {profileValue}
       {onProfileChange}
-      customLabel={forms.customCommand}
       roleChosen={roleValue !== ''}
+      {commandValue}
+      {onCommandChange}
+      {cwdValue}
+      {onCwdChange}
+      {onBrowse}
+      {isDropTarget}
+      refusal={failure}
     />
-
-    {#if profileValue === ''}
-      <!-- A wrapping label would fold the error into the field's name as well as its description. -->
-      <div class="dialog-field">
-        <label class="dialog-label" for={commandId}>{forms.commandLabel}</label>
-        <textarea
-          id={commandId}
-          class="dialog-input form-textarea"
-          placeholder={forms.commandPlaceholder}
-          bind:this={commandField}
-          bind:value={commandInput}
-          on:input={onFieldEdit}
-          aria-invalid={commandFailure !== null ? 'true' : undefined}
-          aria-describedby={commandFailure !== null
-            ? `${commandErrorId} ${commandHelpId}`
-            : commandHelpId}
-          spellcheck="false"
-          rows="3"></textarea>
-        {#if commandFailure !== null}
-          <span class="field-error" id={commandErrorId} role="alert">
-            <Icon name="circle-exclamation-point" size="sm" />
-            <span>{commandFailure}</span>
-          </span>
-        {/if}
-        <span class="form-help" id={commandHelpId}>{forms.commandHelp}</span>
-      </div>
-    {/if}
-
-    <div class="dialog-field">
-      <label class="dialog-label" for={cwdId}>{forms.cwdLabel}</label>
-      <div class="cwd-row">
-        <input
-          id={cwdId}
-          type="text"
-          class="dialog-input form-mono"
-          placeholder={forms.cwdPlaceholder}
-          bind:this={cwdField}
-          value={cwdValue}
-          on:input={(event) => onCwdChange(enteredText(event))}
-          aria-invalid={cwdFailure !== null ? 'true' : undefined}
-          aria-describedby={cwdFailure !== null ? `${cwdErrorId} ${cwdHelpId}` : cwdHelpId}
-          spellcheck="false"
-        />
-        <button type="button" class="btn btn-secondary" on:click={() => onBrowse()}>
-          {forms.browseButton}
-        </button>
-      </div>
-      {#if cwdFailure !== null}
-        <span class="field-error" id={cwdErrorId} role="alert">
-          <Icon name="circle-exclamation-point" size="sm" />
-          <span>{cwdFailure}</span>
-        </span>
-      {/if}
-      <span class="form-help" id={cwdHelpId}>{forms.folderDropAlternative}</span>
-      {#if isDropTarget}
-        <div class="folder-drop-hint">{forms.folderDropHint}</div>
-      {/if}
-    </div>
 
     {#if openFolders.length > 0}
       <div class="dialog-field" role="group" aria-labelledby={foldersLabelId}>
@@ -506,14 +346,7 @@
         <Icon name="chevron-right" size="sm" />
         <span class="more__label">{forms.moreOptionsLabel}</span>
         {#if !moreOpen && held.length > 0}
-          <span class="more__held">
-            {#each held as option (option.key)}
-              <span class="more__held-item">
-                <span class="more__held-label">{SET_OPTION_LABELS[option.key]}</span>
-                <bdi class="more__held-value">{option.value}</bdi>
-              </span>
-            {/each}
-          </span>
+          <HeldOptions options={held} />
         {/if}
       </summary>
       <div class="more__body">
@@ -581,8 +414,8 @@
             class="dialog-input"
             placeholder={namePlaceholder}
             bind:this={nameField}
-            bind:value={nameInput}
-            on:input={onFieldEdit}
+            value={nameValue}
+            on:input={(event) => onNameChange(enteredText(event))}
             aria-invalid={nameFailure !== null ? 'true' : undefined}
             aria-describedby={nameFailure !== null ? nameErrorId : undefined}
             spellcheck="false"
@@ -668,53 +501,11 @@
     gap: var(--space-3);
   }
 
-  .dialog-notice {
-    display: flex;
-    align-items: flex-start;
-    gap: var(--space-2);
-    padding: var(--space-2) var(--space-3);
-    border-radius: var(--radius-md);
-    background-color: var(--bg-control);
-    color: var(--fg-default);
-    font-size: var(--text-sm);
-    line-height: var(--leading);
-    overflow-wrap: anywhere;
-  }
-
-  .dialog-notice :global(.icon) {
-    margin-top: calc((1lh - var(--icon-md)) / 2);
-    color: var(--fg-default);
-  }
-
   /* Model and effort side by side; one column when the dialog is narrow. */
   .launch-options {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
     gap: var(--space-3);
-  }
-
-  .cwd-row {
-    display: flex;
-    gap: var(--space-2);
-  }
-
-  .cwd-row .dialog-input {
-    flex: 1 1 auto;
-    min-width: 0;
-  }
-
-  .form-mono {
-    font-family: var(--font-mono);
-  }
-
-  /* No tinted fill: a tint needs color-mix() or a new token, and color-mix()
-     is avoided for webview support. The dashed border marks the drop target. */
-  .folder-drop-hint {
-    padding: var(--space-1) var(--space-2);
-    border: var(--line-width) dashed var(--accent);
-    border-radius: var(--radius-sm);
-    color: var(--accent);
-    font-size: var(--text-xs);
   }
 
   .open-folders {
@@ -761,17 +552,6 @@
     white-space: nowrap;
   }
 
-  .form-textarea {
-    resize: vertical;
-    font-family: var(--font-mono);
-  }
-
-  .form-help {
-    display: block;
-    font-size: var(--text-xs);
-    color: var(--fg-muted);
-  }
-
   /* The label stays whole; what is set beside it wraps under itself and is cut last. */
   .more__summary {
     display: flex;
@@ -809,32 +589,6 @@
   .more__label {
     flex: 0 0 auto;
     font-weight: var(--weight-semibold);
-  }
-
-  .more__held {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0 var(--space-3);
-    min-width: 0;
-  }
-
-  .more__held-item {
-    display: flex;
-    gap: var(--space-1);
-    min-width: 0;
-    max-width: 100%;
-  }
-
-  .more__held-label {
-    flex: 0 0 auto;
-    color: var(--fg-muted);
-  }
-
-  .more__held-value {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
 
   .more__body {

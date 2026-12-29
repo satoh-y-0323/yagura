@@ -17,6 +17,7 @@ import {
   failureFieldOnForm,
   isFailureOver,
   openFailureField,
+  openRefusal,
   shouldDropRememberedCwd,
 } from './window-open-failure-model';
 import { banners } from './ui-messages';
@@ -327,6 +328,25 @@ describe('openFailureField: a refusal is tied to the field the daemon named', ()
     ],
   ])('ties a %s failure to no field', (_kind, failure) => {
     expect(openFailureField(failure)).toBeNull();
+  });
+});
+
+describe('openRefusal', () => {
+  const refused = rejection('model', 'no such model');
+
+  it('keeps what the refusal is about when the form has no field for it', () => {
+    const refusal = openRefusal(refused, 'painter', () => null);
+    expect(refusal).toMatchObject({ field: null, about: 'model', profile: 'painter' });
+    expect(refusal.line).toContain('no such model');
+  });
+
+  it('is told under the field the form gives for it', () => {
+    expect(openRefusal(refused, 'painter', (about) => about).field).toBe('model');
+  });
+
+  it('ties a refusal that names no argument to nothing', () => {
+    const refusal = openRefusal(rejection(null), 'painter', (about) => about);
+    expect(refusal).toMatchObject({ field: null, about: null });
   });
 });
 

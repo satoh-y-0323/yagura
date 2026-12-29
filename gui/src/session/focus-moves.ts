@@ -17,8 +17,8 @@ export type FocusMove =
   | { kind: 'sidebar-start' }
   /** The card Focus shows in place of a window that ended. */
   | { kind: 'exited-card' }
-  /** The New window button the work area shows while no window is open. */
-  | { kind: 'empty-state' }
+  /** The form the work area shows while no window is open: all of it, where no key opens anything. */
+  | { kind: 'start-form' }
   /** Back to the current window only if focus has no input target; the shell turns it into a `return-if-lost` request. */
   | { kind: 'current-if-lost' }
   | { kind: 'none' };
@@ -148,8 +148,8 @@ export interface FocusNow<P, E> {
   /** The open panels, most recently focused first. */
   recentPanels: readonly P[];
   exitedCardShown: boolean;
-  /** Whether the work area shows its no-window state and its New window button can take focus. */
-  emptyStateShown: boolean;
+  /** Whether the work area shows the form for the first window. */
+  startFormShown: boolean;
   /** Reads the keyed places inside a screen's root. */
   tree: FocusTreeReader<E>;
   /** The root of `screen`, or null when it is not open. */
@@ -317,16 +317,16 @@ function moveTo(move: ResolvedFocusMove): MoveReturn {
 
 /**
  * The home of the windows view, the one place it is decided: `terminal`, else
- * the New window button while no window is open, else the start of the sidebar.
+ * the form for the first window while none is open, else the start of the sidebar.
  */
 function windowsHome(
   terminal: { kind: 'terminal'; windowId: string } | null,
-  now: Pick<FocusNow<unknown, unknown>, 'emptyStateShown'>
+  now: Pick<FocusNow<unknown, unknown>, 'startFormShown'>
 ): MoveReturn {
   if (terminal !== null) {
     return moveTo(terminal);
   }
-  return moveTo(now.emptyStateShown ? { kind: 'empty-state' } : { kind: 'sidebar-start' });
+  return moveTo(now.startFormShown ? { kind: 'start-form' } : { kind: 'sidebar-start' });
 }
 
 /** What a vanished window asks of the focus, and whether it replaces what is held. */

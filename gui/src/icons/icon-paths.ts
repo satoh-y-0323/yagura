@@ -168,11 +168,6 @@ export const ICON_SHAPES = {
     { tag: 'rect', attrs: { x: '14', y: '14', width: '7', height: '7', rx: '1' } },
     { tag: 'rect', attrs: { x: '3', y: '14', width: '7', height: '7', rx: '1' } },
   ],
-  'layout-panel-top': [
-    { tag: 'rect', attrs: { x: '3', y: '3', width: '18', height: '7', rx: '1' } },
-    { tag: 'rect', attrs: { x: '3', y: '14', width: '7', height: '7', rx: '1' } },
-    { tag: 'rect', attrs: { x: '14', y: '14', width: '7', height: '7', rx: '1' } },
-  ],
   search: [
     { tag: 'path', attrs: { d: 'm21 21-4.34-4.34' } },
     { tag: 'circle', attrs: { cx: '11', cy: '11', r: '8' } },

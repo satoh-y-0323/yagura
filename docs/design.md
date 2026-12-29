@@ -16,6 +16,8 @@ The screen is otherwise calm, so that a lit lamp is the first thing you see.
 | Buttons, fields and selects | `gui/src/styles/components.css` |
 | The switch, the menu, the status mark | `SettingsSwitch.svelte`, `PopupMenu.svelte`, `StatusBadge.svelte` in `gui/src/components/` |
 | The frame of every dialog, the form for a new window, the search | `ModalDialog.svelte`, `AddWindowDialog.svelte`, `CommandPicker.svelte` in `gui/src/components/` |
+| The first screen, its form and the watchtower | `FirstScreen.svelte`, `StartForm.svelte`, `Watchtower.svelte` in `gui/src/components/`; when the lamp is lit: `gui/src/shell/WorkArea.svelte` |
+| The choice of CLI and folder, on the first screen and in the form for a new window | `gui/src/components/LaunchChoice.svelte` |
 | The header of a window | `gui/src/components/WindowHeader.svelte` |
 | The band and the card that ask for permission | `gui/src/components/ApprovalDialog.svelte`; where the card is drawn: `gui/src/session/approval-card-place.ts` |
 | The map of every window, and one window on it | `gui/src/shell/MapPage.svelte`, `gui/src/components/MapTile.svelte` |
@@ -60,6 +62,43 @@ answered in its window.
 
 The list of windows on the left, the header of a window, the map and the Board tell these levels apart. A
 message in the Chat is on the weak lamp however long it waits.
+
+### The First Screen
+
+What the work area shows in place of a window is one column on the left, never a centred one. From top to bottom:
+
+1. The one sentence, "When a light comes on, it is your turn.", and under it what yagura is for.
+2. The offer to reopen the windows of the last session, when there is one: how many, since when if that is known, and
+   **Choose windows…**.
+3. The CLI and the folder, the same parts as in the form for a new window. The command stands under the CLI only while
+   **Custom command** is chosen. A CLI that cannot be used says so beside its name.
+4. **Open window**, the one main button, and **More options…**, which opens the form for a new window on what is chosen
+   here. Beside it stands what is set in that form, so nothing is sent unseen.
+5. The main keys.
+
+| The work area shows | The sentence | In the column | The lamp |
+| ------------------- | ------------ | ------------- | -------- |
+| No window, and one can be opened | Yes | All of the above | Lit |
+| The daemon is still being connected to | Yes | That it is connecting, once that has taken a second | Off |
+| The daemon cannot be used | No | The mark of a failure, what is wrong, what to do, and **Retry** where that can help | Off |
+| The last window ended | No | Which window ended, how, and what to do next | Off |
+
+- **The watchtower is the mark of yagura**, large and faint at the bottom right. Its lamp is lit only while it is your turn
+  to open a window, as amber means everywhere else.
+- **The watchtower is ground, not content.** Nothing reads it out and nothing can be pressed on it. It takes only what is
+  free beside the column, gets smaller with it, and is left out where that is too narrow. Text on its light keeps the
+  contrast it has on the plain ground.
+- **The screen takes no focus when it comes up**, so a key that was meant for something else opens no window.
+- **A window that could not be opened says why under the field it is about**, and the focus goes there. A reason about
+  something under **More options** stands under the buttons, and the focus goes to **More options…**. What was entered
+  stays.
+- **An answer moves only a user who still waits for it.** Who has gone elsewhere since pressing **Open window** keeps the
+  focus and what is in view, whether the window opens or not. A window that opened while the list of windows could not be
+  read is told in a notification, and the form starts anew.
+- **What was entered comes back** when a window opened elsewhere took the screen away. After a window was opened from
+  here, and for what was not touched, the screen starts on the last launch.
+- At 800 × 568 everything down to **Open window** is in view with three CLIs and the offer to reopen. A smaller screen
+  scrolls down, never sideways. The sentence gets smaller before it breaks.
 
 ### The Sidebar
 
@@ -244,8 +283,8 @@ white until it can be read. The outline of a control and the edge of the weak la
 
 | What | Values |
 | ---- | ------ |
-| Text | 12, 13, 14.5, 17 and 20px. 44px for the one sentence of the first screen |
-| Line height | 1.5, and 1.65 for text that runs on for several lines |
+| Text | 12, 13, 14.5, 17 and 20px. 44px for the one sentence of the first screen, which is smaller on a narrow one, down to 20px |
+| Line height | 1.5, 1.65 for text that runs on for several lines, and 1.2 for the sentence of the first screen |
 | Spacing | 4, 8, 12, 16, 24 and 40px |
 | Radius | 6px for a control, 9px for a card, 12px for a window or a dialog |
 | Motion | 0.12s for a change of color, 0.32s for a change of place |
@@ -280,9 +319,9 @@ white until it can be read. The outline of a control and the edge of the weak la
 ## Samples
 
 These pictures are the design yagura is moving toward, not screenshots of the app. The colors, sizes and
-controls in them are in place, and so are the list of windows on the left, the header of a window, the Board, the
-Chat, the dialogs, the menus, the search and the map, which has the strip beside it in place of the places on top; the arrangement of the other screens follows one
-screen at a time.
+controls in them are in place, and so are the first screen, the list of windows on the left, the header of a window, the
+Board, the Chat, the dialogs, the menus, the search and the map, which has the strip beside it in place of the places on
+top; the arrangement of the other screens follows one screen at a time.
 
 One window at work, two waiting:
 

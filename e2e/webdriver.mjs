@@ -71,6 +71,7 @@ const CANDIDATES = {
   complementary: "aside",
   dialog: "dialog",
   heading: "h1, h2, h3",
+  main: "main",
   navigation: "nav",
   radio: "input",
   region: "section",

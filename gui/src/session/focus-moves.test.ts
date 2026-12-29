@@ -44,7 +44,7 @@ const KEPT: FocusFacts = {
 
 const TO_SIDEBAR_START = { kind: 'move', move: { kind: 'sidebar-start' } } as const;
 const TO_EXITED_CARD = { kind: 'move', move: { kind: 'exited-card' } } as const;
-const TO_EMPTY_STATE = { kind: 'move', move: { kind: 'empty-state' } } as const;
+const TO_START_FORM = { kind: 'move', move: { kind: 'start-form' } } as const;
 const NO_MOVE = { kind: 'move', move: { kind: 'none' } } as const;
 
 function toTerminalOf(window: { windowId: string }): PanelReturn<never, never> {
@@ -74,7 +74,7 @@ function focusNow<P, E>(overrides: Partial<FocusNow<P, E>> = {}): FocusNow<P, E>
     deny: null,
     recentPanels: [],
     exitedCardShown: false,
-    emptyStateShown: false,
+    startFormShown: false,
     tree: emptyTree<E>(),
     rootOf: () => null,
     surface: { kind: 'windows' },
@@ -116,8 +116,8 @@ describe('resolveFocusRequest: surface-home, the home of what the work area show
 
   it('goes to the New window button while no window is open and the work area shows it', () => {
     expect(
-      resolveFocusRequest(SURFACE_HOME, focusNow({ current: null, emptyStateShown: true }))
-    ).toEqual(TO_EMPTY_STATE);
+      resolveFocusRequest(SURFACE_HOME, focusNow({ current: null, startFormShown: true }))
+    ).toEqual(TO_START_FORM);
   });
 
   it('goes to the element last focused in the Settings page while it can take focus, not to a terminal', () => {
@@ -628,7 +628,7 @@ describe('resolveFocusRequest: after-panel, where focus goes when a panel closes
     current?: { windowId: string } | null;
     openedWith?: string | null;
     hasTerminal?: (windowId: string) => boolean;
-    emptyStateShown?: boolean;
+    startFormShown?: boolean;
   }): PanelReturn<Panel, Element> {
     const usable = options.usable ?? [insideBoard, insideChat];
     const current = options.current === undefined ? CURRENT : options.current;
@@ -646,7 +646,7 @@ describe('resolveFocusRequest: after-panel, where focus goes when a panel closes
         isUsable: (element: Element) => usable.includes(element),
         recentPanels: options.recentPanels,
         hasTerminal: options.hasTerminal ?? ((): boolean => true),
-        emptyStateShown: options.emptyStateShown ?? false,
+        startFormShown: options.startFormShown ?? false,
       })
     );
   }
@@ -796,9 +796,9 @@ describe('resolveFocusRequest: after-panel, where focus goes when a panel closes
           open: ['settings'],
           recentPanels: ['settings'],
           current: null,
-          emptyStateShown: true,
+          startFormShown: true,
         })
-      ).toEqual(TO_EMPTY_STATE);
+      ).toEqual(TO_START_FORM);
     });
   });
 });
@@ -1178,11 +1178,11 @@ describe('resolveFocusRequest: after-window-gone, a window vanished without this
   function decide(
     focus: FocusFacts,
     exitedCardShown: boolean,
-    emptyStateShown = false
+    startFormShown = false
   ): PanelReturn<never, never> {
     return resolveFocusRequest<never, never>(
       { kind: 'after-window-gone' },
-      focusNow<never, never>({ focus, exitedCardShown, emptyStateShown })
+      focusNow<never, never>({ focus, exitedCardShown, startFormShown })
     );
   }
 
@@ -1199,7 +1199,7 @@ describe('resolveFocusRequest: after-window-gone, a window vanished without this
     (_label, focus) => {
       expect(decide(focus, true)).toEqual(TO_EXITED_CARD);
       expect(decide(focus, false)).toEqual(TO_SIDEBAR_START);
-      expect(decide(focus, false, true)).toEqual(TO_EMPTY_STATE);
+      expect(decide(focus, false, true)).toEqual(TO_START_FORM);
     }
   );
 

@@ -1,8 +1,8 @@
 <script lang="ts">
   /**
-   * The work area until the first window list was read: nothing at first, so a
-   * quick connection does not flicker, then that yagura is connecting, or why
-   * it could not and the way to try again. Display only.
+   * The work area until the first window list was read, once that is worth
+   * telling: that yagura is connecting, or why it could not and the way to try
+   * again. Display only.
    */
   import {
     describeFirstWindowListFailure,
@@ -23,7 +23,7 @@
 
 {#if state.kind === 'failed'}
   {@const failure = describeFirstWindowListFailure(state.failure, startupEnvFailure)}
-  <div class="work-state first-window-list">
+  <div class="work-state">
     <!-- A fresh node per failure, so a retry that fails the same way is read out again. -->
     {#key state.failure}
       <div class="work-state" role="alert">
@@ -46,19 +46,14 @@
       </button>
     {/if}
   </div>
-{:else if state.isSlow}
-  <div class="work-state first-window-list" role="status">
-    <span class="work-state__icon"><Icon name="layout-panel-top" size="xl" /></span>
-    <h2 class="work-state__title">{workArea.connectingTitle}</h2>
+{:else}
+  <div class="work-state" role="status">
+    <h3 class="work-state__title">{workArea.connectingTitle}</h3>
     <p class="work-state__body">{workArea.connectingBody}</p>
   </div>
 {/if}
 
 <style>
-  .first-window-list {
-    width: min(440px, 100%);
-  }
-
   .first-window-list__failed {
     color: var(--danger);
   }

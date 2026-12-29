@@ -519,6 +519,8 @@ export const messagesEn = {
     renameWindowFailed: 'Could not rename the window',
     shortcutFailed: 'Could not carry out the keyboard shortcut',
     openWindowFailed: 'Could not open the window',
+    openedWindowNotListed:
+      'The window opened, but the window list could not be read, so it may not show yet',
     /**
      * A `name_taken` refusal when opening a window, followed by how to get past
      * it: the default name is one the daemon numbers. The reason carries no closing period.
@@ -1584,9 +1586,15 @@ export const messagesEn = {
     seeAll: 'See all',
     seeAllWindows: 'See all windows',
     showOnlyThisWindow: 'Show only this window',
-    noWindowsTitle: 'No windows open',
-    noWindowsBody: 'Open a CLI in a project folder to get started.',
+    /** On top of the first screen: the one sentence of yagura, then what it is for. */
+    leadSentence: 'When a light comes on, it is your turn.',
+    leadPurpose:
+      'yagura runs your AI coding agents side by side, keeps watch while they work, and calls you only when one needs you.',
     newWindow: 'New window',
+    /** The first screen's own button, which opens a window without the dialog. */
+    openWindow: 'Open window',
+    /** Opens the New window dialog on what the first screen has chosen. */
+    moreOptions: 'More options…',
     commands: 'Commands',
     settings: 'Settings',
     reopenFromLastSession: (count: number, savedAtEpochS: number | null): string => {

@@ -2,12 +2,13 @@
   /**
    * The work area: Focus fills it with the current window, Canvas floats every
    * window on screen. Every pane stays mounted in both modes, so switching
-   * hides a terminal instead of attaching it again.
+   * hides a terminal instead of attaching it again. What stands there while no
+   * window is open comes in the slot `start`.
    */
   import ApprovalDialog from '../components/ApprovalDialog.svelte';
   import type { BandFit } from '../components/band-fit';
-  import EmptyState from '../components/EmptyState.svelte';
   import ExitedCard from '../components/ExitedCard.svelte';
+  import FirstScreen from '../components/FirstScreen.svelte';
   import FirstWindowListState from '../components/FirstWindowListState.svelte';
   import FloatWindow from '../components/FloatWindow.svelte';
   import type { UiText } from '../display/ui-text';
@@ -90,7 +91,9 @@
   export let onPressed: (entry: WindowEntry, pressOnControl: boolean) => void;
   /** The card standing in for the window Focus showed, `null` while there is none. */
   export let exitedCard: ExitedCardState | null;
-  /** The effective keys, for the keys the empty work area and the card show. */
+  /** Whether a daemon answers now, so that a window can be opened. */
+  export let isConnected: boolean;
+  /** The effective keys, for the keys the card shows. */
   export let keys: Keys;
   export let platform: KeyboardPlatform;
   /** The last session's windows on offer in the work area, `null` while none are. */
@@ -100,27 +103,32 @@
   export let onExitedCardGoTo: () => void;
 
   $: fillsArea = workView.mode === 'focus';
+  // Nothing at first, so a quick connection does not flicker.
+  $: isFirstScreenShown =
+    exitedCard !== null ||
+    (windows.length === 0 && (firstWindowList.kind !== 'waiting' || firstWindowList.isSlow));
+  // The sentence says when to look; it would only stand in the way of what ended or failed.
+  $: hasLead = exitedCard === null && firstWindowList.kind !== 'failed';
+  $: canOpenWindow = exitedCard === null && firstWindowList.kind === 'read' && isConnected;
   $: isAllShown = isEveryWindowShown(workView, windows);
 </script>
 
 <section class="main-content" bind:this={element}>
   <div class="float-area" use:trackArea>
-    {#if exitedCard !== null}
-      <div class="work-area-state">
-        <ExitedCard
-          card={exitedCard}
-          {keys}
-          {platform}
-          {reopen}
-          onGoTo={onExitedCardGoTo}
-          {onNewWindow}
-          {onChooseWindows}
-        />
-      </div>
-    {:else if windows.length === 0}
-      <div class="work-area-state">
-        {#if firstWindowList.kind === 'read'}
-          <EmptyState {keys} {platform} {reopen} {onNewWindow} {onChooseWindows} />
+    {#if isFirstScreenShown}
+      <FirstScreen {hasLead} isLit={canOpenWindow}>
+        {#if exitedCard !== null}
+          <ExitedCard
+            card={exitedCard}
+            {keys}
+            {platform}
+            {reopen}
+            onGoTo={onExitedCardGoTo}
+            {onNewWindow}
+            {onChooseWindows}
+          />
+        {:else if firstWindowList.kind === 'read'}
+          <slot name="start" />
         {:else}
           <FirstWindowListState
             state={firstWindowList}
@@ -128,7 +136,7 @@
             onRetry={onRetryFirstWindowList}
           />
         {/if}
-      </div>
+      </FirstScreen>
     {/if}
     {#each rendered as item (item.entry.windowId)}
       <FloatWindow
@@ -194,16 +202,5 @@
     overflow: hidden;
     /* Keeps the windows' z-order from competing with the overlay layer. */
     isolation: isolate;
-  }
-
-  .work-area-state {
-    position: absolute;
-    inset: 0;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: var(--space-6);
-    overflow: auto;
-    background-color: var(--bg-canvas);
   }
 </style>

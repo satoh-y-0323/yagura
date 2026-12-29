@@ -4,8 +4,8 @@
    * it. Its buttons never take the keyboard focus on their own: a key being
    * typed must not press one. The shell places focus on the card itself when
    * focus fell with the window, so the next Tab reaches its first button rather
-   * than the start of the page. Without a next window it offers what the
-   * empty work area offers.
+   * than the start of the page. Without a next window it offers the windows of
+   * the last session and the main keys, as the first screen does.
    */
   import { chordText } from '../keymap/key-chord';
   import type { KeyboardPlatform } from '../keymap/keyboard-platform';
@@ -13,8 +13,9 @@
   import type { ReopenOffer } from '../notices/notice-model';
   import type { ExitedCard } from '../session/shell-state';
   import { describeExitedWindow, describeGoToWindow, workArea } from '../ui-messages';
-  import EmptyState from './EmptyState.svelte';
   import Icon from './Icon.svelte';
+  import MainKeys from './MainKeys.svelte';
+  import ReopenOfferRow from './ReopenOffer.svelte';
   import { keepFocus } from './focus-keeper';
 
   keepFocus();
@@ -32,6 +33,8 @@
   // Next window goes where the button does, so the button shows its key; a key switched off shows none.
   $: goToChord = keys['focus-next-window'];
   $: goToKey = goToChord === null ? null : chordText(goToChord, platform);
+  $: newWindowChord = keys['open-window-form'];
+  $: newWindowKey = newWindowChord === null ? null : chordText(newWindowChord, platform);
 </script>
 
 <div class="work-state exited-card" role="region" aria-labelledby="exited-card-title" tabindex="-1">
@@ -51,29 +54,35 @@
       </button>
     </div>
   {:else}
-    <EmptyState {keys} {platform} {reopen} {onNewWindow} {onChooseWindows}>
-      <svelte:fragment slot="heading" />
-    </EmptyState>
+    <button type="button" class="btn btn-primary exited-card__new-window" on:click={onNewWindow}>
+      <Icon name="plus" size="sm" />
+      {workArea.newWindow}
+      {#if newWindowKey !== null}
+        <kbd class="key-hint key-hint--on-accent">{newWindowKey}</kbd>
+      {/if}
+    </button>
+    {#if reopen !== null}
+      <ReopenOfferRow offer={reopen} {onChooseWindows} />
+    {/if}
+    <MainKeys {keys} {platform} />
   {/if}
 </div>
 
 <style>
-  .exited-card {
-    max-width: 460px;
-  }
-
   /* The app's ring, not the engine's own (WebKitGTK draws a wide glow). */
   .exited-card:focus-visible {
     outline: var(--ring-width) solid var(--ring);
-    outline-offset: 4px;
+    outline-offset: var(--space-2);
   }
 
   .exited-card__actions {
     display: flex;
+    flex-wrap: wrap;
     gap: var(--space-2);
   }
 
-  .exited-card__go-to {
+  .exited-card__go-to,
+  .exited-card__new-window {
     display: inline-flex;
     align-items: center;
     gap: var(--space-2);

@@ -24,6 +24,7 @@
   import SettingsPage from '../components/SettingsPage.svelte';
   import SidebarPlaces from '../components/SidebarPlaces.svelte';
   import SidebarTools from '../components/SidebarTools.svelte';
+  import StartForm from '../components/StartForm.svelte';
   import Tooltip from '../components/Tooltip.svelte';
   import type { OutsideDismissReason } from '../components/dismiss-on-outside';
   import { focusSiteOf } from '../components/approval-entry';
@@ -262,12 +263,9 @@
   import { keptSidebarWidth, shownSidebarWidth, SIDEBAR_WIDTH } from '../layout/sidebar-width';
   import { createStoredWidth, stepStoredWidth, storedWidthRange } from '../layout/stored-width';
   import { CHAT_DRAWER_WIDTH } from '../chat/chat-drawer-width';
-  import {
-    initialLaunchChoice,
-    profileChoiceAfterReload,
-    roleLaunchValues,
-  } from '../profile/launch-profile-choices';
+  import { roleLaunchValues } from '../profile/launch-profile-choices';
   import { offeredProfiles } from '../profile/offered-profiles';
+  import { createLaunchForm, type LaunchForm } from '../profile/launch-form';
   import {
     createBrowserProfileMemoryDeps,
     createProfileMemory,
@@ -446,6 +444,7 @@
     type ViewContinuationRequest,
   } from '../session/focus-moves';
   import { provideModalFocusPort, type ModalFocusToken } from '../session/modal-focus-port';
+  import { isUserAtForm, openedWindowStep, type OpenedWindowStep } from '../session/opened-window';
   import { revealWindow, type RevealDeps } from '../session/room-navigation';
   import {
     applyLayoutSteps,
@@ -524,39 +523,25 @@
     settings,
     sidebar,
   } from '../ui-messages';
-  import { shouldDropRememberedCwd } from '../window-open-failure-model';
+  import { describeWindowOpenFailure, shouldDropRememberedCwd } from '../window-open-failure-model';
   import Navigator from './Navigator.svelte';
   import MapPage from './MapPage.svelte';
   import WorkArea from './WorkArea.svelte';
 
-  // Add-window dialog state. The detection definition the dialog shows is
-  // held here because the option list is derived from it (below). The working
-  // directory is held here too: `Browse…` and folder drops reach Tauri, and
-  // that side of the boundary is the shell's, not the dialog's.
+  // What was launched last time at this terminal, which is what both forms below open on.
+  const profileMemory = createProfileMemory(createBrowserProfileMemoryDeps());
+
+  // The two forms that open a window: the New window dialog, and the first screen's while no window
+  // is open. Their values are held here because the options are derived from them, and because
+  // `Browse…` and folder drops reach Tauri, which is the shell's side of the boundary.
+  const dialogForm = createLaunchForm(profileMemory);
+  const startForm = createLaunchForm(profileMemory);
   let isAddDialogOpen = false;
-  let detectionInput = '';
-  let cwdInput = '';
-  // The launch profile the dialog shows; `''` is the Custom form.
-  let profileInput = '';
-  // The `model` / `effort` launch options the dialog shows, held here for
-  // the same reason `cwdInput` is: the dialog reports changes back rather
-  // than owning the value itself.
-  let modelInput = '';
-  let effortInput = '';
-  // The role the dialog opens the window with; '' is none.
-  let roleInput = '';
-  // Each opening of the dialog gets its own number, so a profile reload
-  // started from one opening is never applied to a later one.
-  let addDialogOpening = 0;
-  // Whether the user changed a value the dialog sends, or started a
-  // submission, in this opening: a late profile reload must not overwrite either.
-  let addDialogTouched = false;
-  // The folder this opening of the dialog is for, `null` when it was opened for none.
-  let addDialogFolder: string | null = null;
-  let addDialogSubmitted = false;
+  /** Whether the dialog was opened on what the first screen has chosen. */
+  let isDialogFromStart = false;
   let addWindowDialog: { followReplacedChoice: (previous: string) => Promise<void> } | undefined;
 
-  // Folder drag-drop. The subscription only exists while the dialog is open;
+  // Folder drag-drop. The subscription only exists while a form can take a folder;
   // the pending flag keeps a second one from being opened while the
   // first is still coming up.
   let isDropTarget = false;
@@ -578,10 +563,8 @@
   // which is about a different list and a different field.
   let profileOptions: ProfileOption[] = [];
   let profileListWarning: UiText | null = null;
-
-  // What was launched from the dialog last time at this terminal, which is
-  // what it opens on.
-  const profileMemory = createProfileMemory(createBrowserProfileMemoryDeps());
+  // Whether an enumeration has ended, however it did.
+  let isProfileListRead = false;
 
   // Rename dialog state
   let renameDialog: { isOpen: boolean; entry: WindowEntry | null } = {
@@ -1225,10 +1208,8 @@
   $: cliNames = new Map(profileOptions.map(({ id, displayName }) => [id, displayName]));
   // The Role picker lists every role of the table, judged against every listed profile.
   $: roleOffer = newWindowRoleOffer(rolesRead, roles, profileOptions);
-  $: if (roleInput !== chosenRoleIn(roleOffer, roleInput)) {
-    roleInput = chosenRoleIn(roleOffer, roleInput);
-  }
-  $: detectionOptions = detectionChoices(detectionNames, detectionInput);
+  $: dialogForm.settleRole(chosenRoleIn(roleOffer, $dialogForm.role));
+  $: detectionOptions = detectionChoices(detectionNames, $dialogForm.detection);
   $: openFolders = openFolderCards($registry.windows, $registry.tabOrder);
   $: sourceState = {
     ...noticeState,
@@ -1363,13 +1344,28 @@
   // an entry that has none.
   $: renderedPanes = pairPanes($registry.windows, $panes);
 
+  // The form for the first window is there while the list is known to be empty and no card of an
+  // ended window stands in its place.
+  $: isStartFormShown =
+    $firstWindowList.kind === 'read' &&
+    $registry.windows.length === 0 &&
+    $shell.exitedCard === null;
+  $: showStartForm(isStartFormShown);
+  // The form a dropped folder goes to: the one in front.
+  let dropForm: 'dialog' | 'start' | null;
+  $: dropForm = isAddDialogOpen
+    ? 'dialog'
+    : isStartFormShown && !isPageShown && openModalCount === 0
+      ? 'start'
+      : null;
+
   // Delegated to a function rather than written inline: a reactive statement
   // that assigns the subscription handle it also reads is an infinite
   // reactive loop as far as Svelte is concerned.
-  $: void syncFolderDropSubscription(isAddDialogOpen);
+  $: void syncFolderDropSubscription(dropForm !== null);
 
-  async function syncFolderDropSubscription(isDialogOpen: boolean): Promise<void> {
-    if (!isDialogOpen) {
+  async function syncFolderDropSubscription(isWanted: boolean): Promise<void> {
+    if (!isWanted) {
       isDropTarget = false;
       if (unlistenFolderDrop !== null) {
         unlistenFolderDrop();
@@ -1383,7 +1379,7 @@
     isFolderDropPending = true;
     try {
       const unlisten = await subscribeFolderDrop(handleFolderDrop);
-      if (isAddDialogOpen) {
+      if (dropForm !== null) {
         unlistenFolderDrop = unlisten;
       } else {
         unlisten();
@@ -1400,8 +1396,9 @@
   function handleFolderDrop(signal: DropSignal): void {
     isDropTarget = signal?.kind === 'over';
     if (signal?.kind === 'drop') {
-      cwdInput = signal.path;
-      addDialogTouched = true;
+      if (dropForm !== null) {
+        (dropForm === 'dialog' ? dialogForm : startForm).edit({ cwd: signal.path });
+      }
     }
   }
 
@@ -1952,7 +1949,11 @@
     profileUpdateFailure = null;
     try {
       await invokeSetProfileEnabled(profile.id, enabled);
-      await loadProfiles();
+      const loaded = await loadProfiles();
+      // The first screen may stand behind Settings with the CLI that was just switched off chosen.
+      if (!enabled && loaded !== null) {
+        startForm.settleProfile(offeredProfiles(loaded));
+      }
     } catch (error) {
       const reason = foldedFailureReason(error);
       // The request asked for `enabled`; a refusal leaves the profile at the
@@ -3026,13 +3027,9 @@
       case 'exited-card':
         exitedCardElement()?.focus({ preventScroll: true });
         return;
-      case 'empty-state': {
-        const button = emptyStateButton();
-        if (button !== null) {
-          focusAsLastInput(button);
-        }
+      case 'start-form':
+        startFormElement()?.focus({ preventScroll: true });
         return;
-      }
       case 'none':
         return;
     }
@@ -3042,10 +3039,8 @@
     return document.querySelector<HTMLElement>('.exited-card');
   }
 
-  // The no-window state's own button, not the one the card of an ended window repeats.
-  function emptyStateButton(): HTMLElement | null {
-    const found = document.querySelectorAll<HTMLElement>('.empty-state__action');
-    return Array.from(found).find((button) => button.closest('.exited-card') === null) ?? null;
+  function startFormElement(): HTMLElement | null {
+    return document.querySelector<HTMLElement>('.start-form');
   }
 
   /** Whether the terminal inside the window's frame is drawn and can take focus now. */
@@ -3065,7 +3060,7 @@
   /** The one place the DOM is read for a held focus request, when it runs. */
   function focusNow(): FocusNow<PanelId, HTMLElement> {
     const card = exitedCardElement();
-    const emptyState = emptyStateButton();
+    const start = startFormElement();
     return {
       focus: focusFacts(document.activeElement),
       current: currentWindowNow(),
@@ -3076,7 +3071,7 @@
       deny: drawnDenyButtons()[0] ?? null,
       recentPanels,
       exitedCardShown: card !== null && isUsableElement(card),
-      emptyStateShown: emptyState !== null && isUsableElement(emptyState),
+      startFormShown: start !== null && isUsableElement(start),
       tree: focusTree,
       rootOf: focusRootOf,
       surface: focusSurfaceNow(),
@@ -4234,6 +4229,7 @@
         .sort((left, right) => left.displayName.localeCompare(right.displayName));
       profileOptions = loaded;
       settleProfileDrafts(loaded);
+      startForm.reloaded(offeredProfiles(loaded));
       return loaded;
     } catch (error) {
       logBoundaryFailure('profilesList', error);
@@ -4241,6 +4237,8 @@
         describeBoundaryNotice({ operation: 'profilesList', detail: error })
       );
       return null;
+    } finally {
+      isProfileListRead = true;
     }
   }
 
@@ -4473,7 +4471,7 @@
    */
   /**
    * Opens one restore launch: a profile carries no argv of its own, so it is
-   * expanded server-side, the same way {@link handleOpenWindow}'s `'profile'`
+   * expanded server-side, the same way {@link openSubmittedWindow}'s `'profile'`
    * branch does; a saved argv carries its own detection definition and
    * vendor badge, so those come back the way the window went instead of
    * falling back to generic detection.
@@ -4725,12 +4723,63 @@
     });
   }
 
+  /** Opens the window the dialog submitted, which stays open on a refusal: the rejected input is in it. */
+  async function openFromDialog(input: OpenWindowSubmission): Promise<void> {
+    const windowId = await launchSubmitted(input);
+    if (isDialogFromStart) {
+      startForm.launched();
+    }
+    // The dialog is in front until it closes here, so the user is still at it.
+    const step = await showOpened(windowId, () => true);
+    if (step === 'tell' && isDialogFromStart) {
+      restartStartForm();
+    }
+    closeAddDialog();
+  }
+
+  /** Opens the window the first screen submitted, and tells a refusal elsewhere once that is not in view. */
+  async function openFromStart(input: OpenWindowSubmission): Promise<void> {
+    let windowId: string;
+    try {
+      windowId = await launchSubmitted(input);
+    } catch (error) {
+      if (!isStartFormShown || isPageShown) {
+        recordFailure(
+          'operation-failure',
+          describeWindowOpenFailure(errors.openWindowFailed, commandFailureOf(error))
+        );
+      }
+      throw error;
+    }
+    // Before the list is read, which takes the form away.
+    startForm.launched();
+    if ((await showOpened(windowId, isUserAtStartForm)) === 'tell') {
+      restartStartForm();
+    }
+  }
+
+  /** Whether the user is at the first screen's form, or was when it went away. */
+  function isUserAtStartForm(): boolean {
+    const focused = document.activeElement;
+    return isUserAtForm({
+      focus: focusFacts(focused),
+      isFocusInForm: startFormElement()?.contains(focused) ?? false,
+      isCovered: get(shell).surface !== 'windows' || hasOpenModal(),
+    });
+  }
+
+  /** The first screen starts anew where it stays up after a launch, so nothing sent is sent again. */
+  function restartStartForm(): void {
+    if (isStartFormShown) {
+      startForm.open(offeredProfileOptions, null);
+    }
+  }
+
   /**
-   * Opens the window the dialog submitted. A refusal is left to propagate:
-   * the dialog is where the rejected input still is, so that is where it is
-   * shown, and the dialog stays open on it.
+   * Launches a window as a form asked for it, and returns its id. A refusal is left to propagate:
+   * the form is where the rejected input still is, so that is where it is shown.
    */
-  async function handleOpenWindow(input: OpenWindowSubmission): Promise<void> {
+  async function launchSubmitted(input: OpenWindowSubmission): Promise<string> {
     noticeState = { ...noticeState, detectionWarning: null };
     // A blank detection definition is left out of the call: the core tells
     // "not provided" apart from an empty value, and validates both. One call
@@ -4743,9 +4792,9 @@
           command: input.tokens,
           cwd: input.cwd,
           name: input.name,
-          detection: detectionInput.trim() || undefined,
+          detection: input.detection,
         });
-      } else if (input.kind === 'profile') {
+      } else {
         opened = await invokeOpenWindow({
           command: [],
           cwd: input.cwd,
@@ -4755,15 +4804,10 @@
           effort: input.effort,
           role: input.role,
         });
-      } else {
-        // Fail closed: a submission kind this function does not know opens
-        // nothing rather than an approximation of it.
-        isAddDialogOpen = false;
-        return;
       }
     } catch (failed) {
       // A refusal can make the remembered directory not worth offering again.
-      // The refusal itself still reaches the dialog, which stays open on it.
+      // The refusal itself still reaches the form.
       if (shouldDropRememberedCwd(commandFailureOf(failed))) {
         profileMemory.dropCwd();
       }
@@ -4775,14 +4819,8 @@
     if (warning !== null) {
       noticeState = { ...noticeState, detectionWarning: describeDetectionWarning(warning) };
     }
-    // The pane is created from the window list, the same path the core's
-    // poll takes, so opening twice cannot produce two panes for one window.
-    await refreshWindowList();
-    // The user opened it, so go to it and let the keyboard follow.
-    if (get(registry).windows.some((entry) => entry.windowId === windowId)) {
-      dispatchShell({ type: 'openedByUser', windowId });
-    }
-    // What opened is what the dialog offers next time; a profile launch also
+    // What opened is what both forms offer next time, the first screen as soon
+    // as this window is gone; a profile launch also
     // remembers the model/effort it used, keyed by that profile id, so
     // reopening the same profile offers them again. A Custom launch does not
     // remember a profile id (there is none to key the launched options by),
@@ -4797,13 +4835,31 @@
           )
         : { profileId: null, cwd: input.cwd ?? null, options: remembered.options };
     profileMemory.write(next);
-    detectionInput = '';
-    cwdInput = '';
-    profileInput = '';
-    modelInput = '';
-    effortInput = '';
-    roleInput = '';
-    isAddDialogOpen = false;
+    return windowId;
+  }
+
+  /**
+   * Shows a window the user has just opened, and goes to it with the keyboard while they are still
+   * where they opened it from.
+   */
+  async function showOpened(
+    windowId: string,
+    isUserHere: () => boolean
+  ): Promise<OpenedWindowStep> {
+    // The pane is created from the window list, the same path the core's
+    // poll takes, so opening twice cannot produce two panes for one window.
+    const isListRead = await refreshWindowList();
+    const step = openedWindowStep({
+      isShown: get(registry).windows.some((entry) => entry.windowId === windowId),
+      isListRead,
+      isUserHere: isUserHere(),
+    });
+    if (step === 'go') {
+      dispatchShell({ type: 'openedByUser', windowId });
+    } else if (step === 'tell') {
+      recordFailure('operation-failure', errors.openedWindowNotListed);
+    }
+    return step;
   }
 
   /**
@@ -4817,33 +4873,19 @@
 
   /** {@link openAddDialog} with `folder` filled in, whatever the launch profile asks for. */
   function openAddDialogIn(folder: string | null): void {
-    addDialogFolder = folder;
-    addDialogOpening += 1;
-    addDialogTouched = false;
-    addDialogSubmitted = false;
-    applyLaunchChoice(
-      offeredProfileOptions,
-      initialLaunchChoice(offeredProfileOptions, profileMemory.read().profileId)
-    );
-    roleInput = '';
-    isAddDialogOpen = true;
-    void reloadAddDialogProfiles(addDialogOpening);
+    showAddDialog(dialogForm.open(offeredProfileOptions, folder));
   }
 
-  /**
-   * Selects `profileId` (`''` for Custom) with the working directory the dialog
-   * was opened for, else the one that profile declares, else the one used last,
-   * else empty, and the model and effort last launched with it.
-   */
-  function applyLaunchChoice(offered: readonly ProfileOption[], profileId: string): void {
-    const remembered = profileMemory.read();
-    const profile = offered.find((entry) => entry.id === profileId);
-    profileInput = profileId;
-    cwdInput = addDialogFolder ?? profile?.cwd ?? remembered.cwd ?? '';
-    // Custom has no id to look launch-option memory up by.
-    const record = profile !== undefined ? remembered.options[profile.id] : undefined;
-    modelInput = record?.model ?? '';
-    effortInput = record?.effort ?? '';
+  /** Opens the dialog on what the first screen has chosen, which stays as it is there. */
+  function openAddDialogFromStart(): void {
+    showAddDialog(dialogForm.openWith($startForm));
+    isDialogFromStart = true;
+  }
+
+  function showAddDialog(opening: number): void {
+    isAddDialogOpen = true;
+    isDialogFromStart = false;
+    void reloadAddDialogProfiles(opening);
   }
 
   async function reloadAddDialogProfiles(opening: number): Promise<void> {
@@ -4853,89 +4895,48 @@
       return;
     }
     // Read from the answer, not the derived list, which updates a flush later.
-    const offered = offeredProfiles(loaded);
-    const next = profileChoiceAfterReload({
-      profiles: offered,
-      rememberedId: profileMemory.read().profileId,
-      selected: profileInput,
-      requestedIn: opening,
-      openNow: isAddDialogOpen ? addDialogOpening : null,
-      touched: addDialogTouched,
-      submitted: addDialogSubmitted,
-    });
-    if (next === null) {
-      return;
+    const previous = dialogForm.reloaded(offeredProfiles(loaded), opening);
+    if (previous !== null) {
+      await addWindowDialog?.followReplacedChoice(previous);
     }
-    const previous = profileInput;
-    applyLaunchChoice(offered, next);
-    await addWindowDialog?.followReplacedChoice(previous);
   }
 
   /**
-   * Every dismissal reaches here, and dismissing discards what was typed,
-   * including the fields held here on the dialog's behalf.
-   * A refused submission never gets here: it leaves the dialog open on the
+   * The first screen's form starts anew each time it comes up, but for what the user had entered
+   * when a window opened elsewhere took it away. It then reads the profiles itself: at start-up
+   * nothing has yet.
+   */
+  function showStartForm(isShown: boolean): void {
+    if (isShown) {
+      startForm.open(offeredProfileOptions, null);
+      void loadProfiles();
+    } else {
+      startForm.putAside();
+    }
+  }
+
+  /**
+   * Every dismissal reaches here, and dismissing discards what was typed. A
+   * refused submission never gets here: it leaves the dialog open on the
    * input so it can be corrected.
    */
   function closeAddDialog(): void {
-    detectionInput = '';
-    cwdInput = '';
-    profileInput = '';
-    modelInput = '';
-    effortInput = '';
-    roleInput = '';
+    dialogForm.close();
     isAddDialogOpen = false;
   }
 
   // Choosing a role fills the profile, model and effort below; changing any of them
   // afterwards wins, and the role then gives the window its prompt only.
   function handleRoleChange(value: string): void {
-    roleInput = value;
-    addDialogTouched = true;
-    const values = roleLaunchValues(roles, value);
-    if (values !== null) {
-      profileInput = values.profile;
-      modelInput = values.model;
-      effortInput = values.effort;
-    }
+    dialogForm.edit({ role: value, ...roleLaunchValues(roles, value) });
   }
 
-  function handleDetectionChange(value: string): void {
-    detectionInput = value;
-    addDialogTouched = true;
-  }
-
-  function handleProfileChange(value: string): void {
-    addDialogTouched = true;
-    profileInput = value;
-    // Switching to a different profile (or to Custom) loads that profile's
-    // own remembered launch options, never the previous selection's.
-    const record = profileMemory.read().options[value];
-    modelInput = record?.model ?? '';
-    effortInput = record?.effort ?? '';
-  }
-
-  function handleModelChange(value: string): void {
-    modelInput = value;
-    addDialogTouched = true;
-  }
-
-  function handleEffortChange(value: string): void {
-    effortInput = value;
-    addDialogTouched = true;
-  }
-
-  function handleCwdChange(value: string): void {
-    cwdInput = value;
-    addDialogTouched = true;
-  }
-
-  async function handleBrowse(): Promise<void> {
+  /** Runs the native folder picker for `form`, which takes nothing once it is closed. */
+  async function browseFor(form: LaunchForm): Promise<void> {
     try {
       const path = await pickFolder();
       if (path !== null) {
-        cwdInput = path;
-        addDialogTouched = true;
+        form.edit({ cwd: path });
       }
     } catch (error) {
       // The native picker could not be opened. A refusal and a cancel look
@@ -5440,11 +5441,33 @@
               exitedCard={$shell.exitedCard}
               keys={$keymapStore.keys}
               platform={keyboardPlatform}
+              isConnected={noticeState.daemonRecovery === 'idle' &&
+                !noticeState.isDaemonIncompatible}
               reopen={$registry.windows.length === 0 ? restoreOffer : null}
               onNewWindow={openAddDialog}
               onChooseWindows={openRestoreDialog}
               onExitedCardGoTo={() => dispatchShell({ type: 'exitedCardGoTo' })}
-            />
+            >
+              <StartForm
+                slot="start"
+                keys={$keymapStore.keys}
+                platform={keyboardPlatform}
+                reopen={restoreOffer}
+                onChooseWindows={openRestoreDialog}
+                {isProfileListRead}
+                profileWarning={profileListWarning}
+                profileOptions={offeredProfileOptions}
+                values={$startForm}
+                onProfileChange={startForm.chooseProfile}
+                onEdit={startForm.edit}
+                onBrowse={() => void browseFor(startForm)}
+                isDropTarget={isDropTarget && dropForm === 'start'}
+                onSubmitAttempt={startForm.submitted}
+                onSubmit={openFromStart}
+                isUserHere={isUserAtStartForm}
+                onMoreOptions={openAddDialogFromStart}
+              />
+            </WorkArea>
           </div>
           {#if isMapOpen}
             <MapPage
@@ -5599,30 +5622,33 @@
   isOpen={isAddDialogOpen}
   onCancel={closeAddDialog}
   warning={detectionListWarning}
-  cwdValue={cwdInput}
-  onCwdChange={handleCwdChange}
-  onBrowse={handleBrowse}
-  {isDropTarget}
+  commandValue={$dialogForm.command}
+  onCommandChange={(command: string) => dialogForm.edit({ command })}
+  cwdValue={$dialogForm.cwd}
+  onCwdChange={(cwd: string) => dialogForm.edit({ cwd })}
+  onBrowse={() => void browseFor(dialogForm)}
+  isDropTarget={isDropTarget && dropForm === 'dialog'}
   {openFolders}
-  detectionValue={detectionInput}
-  onDetectionChange={handleDetectionChange}
+  detectionValue={$dialogForm.detection}
+  onDetectionChange={(detection: string) => dialogForm.edit({ detection })}
   {detectionOptions}
   onLoadDetections={() => void loadDetections()}
   profileOptions={offeredProfileOptions}
-  profileValue={profileInput}
-  onProfileChange={handleProfileChange}
+  profileValue={$dialogForm.profile}
+  onProfileChange={dialogForm.chooseProfile}
   roleOptions={roleOffer.options}
   roleWarning={roleOffer.warning}
-  roleValue={roleInput}
+  roleValue={$dialogForm.role}
   onRoleChange={handleRoleChange}
-  onFieldEdit={() => (addDialogTouched = true)}
-  onSubmitAttempt={() => (addDialogSubmitted = true)}
+  nameValue={$dialogForm.name}
+  onNameChange={(name: string) => dialogForm.edit({ name })}
+  onSubmitAttempt={dialogForm.submitted}
   profileWarning={profileListWarning}
-  modelValue={modelInput}
-  onModelChange={handleModelChange}
-  effortValue={effortInput}
-  onEffortChange={handleEffortChange}
-  onSubmit={handleOpenWindow}
+  modelValue={$dialogForm.model}
+  onModelChange={(model: string) => dialogForm.edit({ model })}
+  effortValue={$dialogForm.effort}
+  onEffortChange={(effort: string) => dialogForm.edit({ effort })}
+  onSubmit={openFromDialog}
 />
 
 <ConfirmDialog
