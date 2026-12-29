@@ -428,13 +428,13 @@
     return piecesOf(text, marks, room, (from, to) => sliceUiText(text, from, to));
   }
 
-  /** The runs of one of a window's texts. */
-  function markedPart(w: PickerEntry, part: PickerText, room: number): TextPiece[] {
+  /** The runs of one of a window's texts, any of which a long name and place can leave little room. */
+  function markedPart(w: PickerEntry, part: PickerText): TextPiece[] {
     if (part.field === 'statusWords') {
-      return markedUiText(w.statusWords, part.marks, room);
+      return markedUiText(w.statusWords, part.marks, NARROW_ROOM);
     }
     const text = part.field === 'plan' ? (w.plans[part.index] ?? null) : w[part.field];
-    return text === null ? [] : markedText(text, part.marks, room);
+    return text === null ? [] : markedText(text, part.marks, NARROW_ROOM);
   }
 
   /** What the row's accessible name leaves out: since when, what the window does, and the rest. */
@@ -552,7 +552,6 @@
               {@const wait = lasting.get(w.windowId) ?? { minutes: null, lamp: 'outline' as const }}
               {@const lasted = wait.minutes === null ? null : describeWaited(wait.minutes)}
               {@const details = detailsOf(row, lasted)}
-              {@const isDoingWide = row.elsewhere.length === 0 && row.apart.length === 0}
               <!-- The combobox's input takes the keys; an option is only pointed at, never focused. -->
               <!-- svelte-ignore a11y_click_events_have_key_events -->
               <div
@@ -591,15 +590,15 @@
                   >{@render marked(markedText(w.name, row.marks.name))}</span
                 >
                 <!-- What a window or its CLI wrote is kept apart, so it cannot pass for the rest of the row. -->
-                <span class="command-picker__doing" data-from={row.doing.field}>
+                <span
+                  class="command-picker__doing"
+                  data-from={row.doing.field}
+                  data-marked={row.doing.marks.length > 0}
+                >
                   {#if row.doing.field === 'plan'}
                     <Icon name="square-kanban" size="xs" />
                   {/if}
-                  <bdi class="command-picker__cut"
-                    >{@render marked(
-                      markedPart(w, row.doing, isDoingWide ? WIDE_ROOM : NARROW_ROOM)
-                    )}</bdi
-                  >
+                  <bdi class="command-picker__cut">{@render marked(markedPart(w, row.doing))}</bdi>
                 </span>
                 {#each row.elsewhere as part, index (index)}
                   <span class="command-picker__elsewhere" data-from={part.field}>
@@ -608,9 +607,7 @@
                     {:else if part.field === 'cwd'}
                       <Icon name="folder" size="xs" />
                     {/if}
-                    <bdi class="command-picker__cut"
-                      >{@render marked(markedPart(w, part, NARROW_ROOM))}</bdi
-                    >
+                    <bdi class="command-picker__cut">{@render marked(markedPart(w, part))}</bdi>
                   </span>
                 {/each}
                 {#each row.apart as part (part.field)}
@@ -829,6 +826,11 @@
   /* It takes what the others leave, so the places of all rows end in one line. */
   .command-picker__doing {
     flex: 1 1 0;
+  }
+
+  /* A match stays in view: the name, the place and the rest give up their width before it does. */
+  .command-picker__doing[data-marked='true'] {
+    min-width: var(--search-match-min-width);
   }
 
   /* Told by the CLI, not by yagura: its status in words is not drawn like it. */

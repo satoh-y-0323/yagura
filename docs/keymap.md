@@ -130,8 +130,8 @@ says **Current**.
   **Other windows**, both in the order of the sidebar. The first window that is not the current one
   is selected.
 - With text typed, the list is one run. A window whose whole name is what you typed comes first,
-  whether it needs you or not; letter case and spaces around it are ignored. Then come the windows
-  that need you, and then the rest. In both, the windows are grouped by their weakest word: names
+  whether it needs you or not; case, character width and extra spaces are ignored. Then come the
+  windows that need you, and then the rest. In both, the windows are grouped by their weakest word: names
   that start with it, names with a word that starts with it, names that contain it, and last the
   windows where a word is found only outside the name, fewer such words first. Windows that
   are alike in this are in the order of the sidebar.

@@ -76,6 +76,8 @@
   --search-name-max-width: 38%;
   --search-place-max-width: 22%;
   --search-elsewhere-max-width: 30%;
+  /* What is left of what the window does while a match in it is marked */
+  --search-match-min-width: 96px;
   /* How far below the letters a match is underlined, clear of their descenders */
   --match-line-offset: 3px;
 
