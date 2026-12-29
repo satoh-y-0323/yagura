@@ -21,8 +21,9 @@
 
   /**
    * Keeps `shownCount` on the names in the first line of `line`; the others wrap below it,
-   * where they are cut off. The room of the count beside it is always kept, so the
-   * answer does not change what is measured.
+   * where they are cut off. A name changes its width when it gets the mark of its status,
+   * so each is watched as the line is. The room of the count beside it is always kept, so
+   * the answer does not change what is measured.
    */
   function countShown(
     line: HTMLElement,
@@ -33,10 +34,16 @@
       const firstBelow = chips.findIndex((top) => top > (chips[0] ?? 0));
       shownCount = firstBelow === -1 ? chips.length : firstBelow;
     };
-    count();
     const observer = new ResizeObserver(count);
-    observer.observe(line);
-    return { update: count, destroy: () => observer.disconnect() };
+    const watch = (): void => {
+      count();
+      observer.disconnect();
+      for (const watched of [line, ...line.children]) {
+        observer.observe(watched);
+      }
+    };
+    watch();
+    return { update: watch, destroy: () => observer.disconnect() };
   }
 </script>
 
