@@ -4176,8 +4176,11 @@ test("Chat leaves room for the terminal, its composer grows with the text, and w
     const { top, bottom } = await page.box(MESSAGES);
     assert.ok((await placeOf("Step 8")).bottom <= bottom + 1);
     const { top: third } = await placeOf("Step 3");
-    const { top: first } = await placeOf("l11");
-    await scrollMessages(page, third - first);
+    const scrolled = await page.run(
+      "return arguments[0].scrollTop",
+      await page.find(MESSAGES),
+    );
+    await scrollMessages(page, scrolled + third - top);
     const before = await placeOf("Step 3");
     assert.ok(before.top >= top - 30 && before.top < bottom, "it is in view");
     await post("One more");
