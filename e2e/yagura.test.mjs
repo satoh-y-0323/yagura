@@ -3924,7 +3924,8 @@ test("Chat names who writes once, shows lists and code, and lights only what is 
     await post(builder, "Back to the notes.");
     await messageWith(page, "Back to the notes.");
 
-    // Its name is on the first of what one window writes on, and what each is called has it always.
+    // The name is once on each group, and what each message is called has it always. The question is
+    // to the user and the messages around it are not, so it is a group of its own.
     const names = async () =>
       (await page.drawnInEach(await page.find(MESSAGES), "article")).map(
         ({ drawn }) =>
