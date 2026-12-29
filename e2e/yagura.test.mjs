@@ -6,9 +6,10 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  readdirSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { test } from "node:test";
 
 import { frame, row, withApp } from "./app.mjs";
@@ -558,7 +559,10 @@ test("the first window is opened with a CLI and a folder on the screen that says
         isChecked("Custom command", START),
       );
       const [asked, below] = [await page.box(command), await page.box(folder)];
-      assert.ok(asked.bottom < below.top, "the command is not above the folder");
+      assert.ok(
+        asked.bottom < below.top,
+        "the command is not above the folder",
+      );
       await tabTo(/^Open window$/);
       await press(KEYS.enter);
       await isOn(command);
@@ -4544,17 +4548,13 @@ test("a window turns into its tile on the map and back into the window", () =>
 
 const BOARD = part("region", "Board");
 
-/** Opens a window called `name` whose program makes and changes plans. */
-async function openPlanner(app, name = "planner") {
-  const calls = join(app.home, `${name}-calls`);
-  await app.openWindow({
-    command: app.caller(calls),
-    folder: app.project,
-    name,
-  });
+/**
+ * How a test uses yagura's tools through the program `caller.mjs` that reads the file `calls`: the
+ * function returned uses `tool` and returns its answer once it is there.
+ */
+function userOf(calls) {
   let asked = 0;
-  /** Uses `tool` and returns its answer once it is there. */
-  const use = async (tool, args) => {
+  return async (tool, args) => {
     appendFileSync(calls, `${JSON.stringify([tool, args])}\n`);
     const at = asked;
     asked += 1;
@@ -4565,6 +4565,17 @@ async function openPlanner(app, name = "planner") {
     assert.ok(!result.isError, `${tool}: ${text}`);
     return JSON.parse(text);
   };
+}
+
+/** Opens a window called `name` whose program makes and changes plans. */
+async function openPlanner(app, name = "planner") {
+  const calls = join(app.home, `${name}-calls`);
+  await app.openWindow({
+    command: app.caller(calls),
+    folder: app.project,
+    name,
+  });
+  const use = userOf(calls);
   const task = ({ id, after = [], ...rest }) => ({
     task_id: id,
     depends_on: after,
@@ -5774,3 +5785,110 @@ test("a room of twenty is one line in Chat that counts the rest, and opens to ev
       },
     },
   ));
+
+test("an agent is told when a window it opened waits for approval or is closed without a report", () => {
+  let calls;
+  let heard;
+  return withApp(
+    "told-of-child",
+    async (app) => {
+      await app.connected();
+      // The user has it told at once, which takes a restart.
+      const playbook = readdirSync(app.home, { recursive: true }).find(
+        (path) => basename(path) === "playbook.toml",
+      );
+      appendFileSync(
+        join(app.home, playbook),
+        "\n[limits]\napproval_wait_notice_secs = 0\n",
+      );
+      await app.loseEverything();
+      await app.start();
+      await app.connected();
+
+      const { page } = app;
+      const form = part("dialog");
+      await page.click(button("New window", SIDEBAR));
+      await page.click(part("radio", "Listener", form));
+      await page.fill(part("textbox", "Folder", form), app.project);
+      await app.unfoldOptions();
+      await page.fill(part("textbox", /^Name/, form), "opener");
+      await page.click(button("Open", form));
+      await page.waitGone(form);
+      await page.find(row("opener"));
+
+      const use = userOf(calls);
+      const orders = join(app.home, "orders");
+      const order = (...said) =>
+        appendFileSync(orders, `${JSON.stringify(said)}\n`);
+      const { window_id: child } = await use("open_window", {
+        command: app.program("hooked.mjs", orders),
+        cwd: app.project,
+        name: "child",
+        detection: "claude-code",
+      });
+      await page.find(row("child"));
+      const tests = { tool_name: "Bash", tool_input: { command: "npm test" } };
+      const isTold = (status) =>
+        waitFor(`the child to be ${status}`, async () => {
+          return (await app.told("child")).status === status;
+        });
+
+      // An agent that waits for a report gets the answer long before its time is over.
+      const [answer] = await Promise.all([
+        use("wait_for_report", { timeout_sec: 600 }),
+        order("Do you want to go on?", "PermissionRequest", tests),
+      ]);
+      assert.deepEqual(answer.reports, []);
+      assert.deepEqual(answer.window_events, [
+        { window_id: child, event: "waiting_approval" },
+      ]);
+      await isTold("waiting_approval");
+      await app.capture("child-waits");
+
+      // The next time it is at something else, and hears of it as its next turn starts.
+      order("Working… (esc to interrupt)", "PostToolUse", tests);
+      await isTold("running");
+      writeFileSync(heard, "");
+      order("Do you want to go on?", "PermissionRequest", tests);
+      const news = (count) =>
+        waitFor(`${count} notices`, () => {
+          const said = lines(heard).filter((line) => line !== "");
+          return said.length >= count && said;
+        });
+      const [waits] = await news(1);
+      assert.ok(waits.startsWith(`[yagura window] Window ${child} `), waits);
+      assert.match(waits, /waiting for approval/);
+
+      await page.click(NEXT);
+      await chooseInMenu(page, "child", "Close…");
+      await page.click(
+        button("Close window", part("dialog", "Close “child”?")),
+      );
+      await page.waitGone(frame("child"));
+      const told = await news(2);
+      assert.equal(told.length, 2, told.join("\n"));
+      assert.ok(
+        told[1].startsWith(`[yagura window] Window ${child} `),
+        told[1],
+      );
+      assert.match(told[1], /exited without a report/);
+      await app.capture("child-closed");
+    },
+    {
+      beforeStart: (app) => {
+        calls = join(app.home, "opener-calls");
+        heard = join(app.home, "opener-heard");
+        const bridge = join(process.env.E2E_BIN_DIR, "yagura-mcp");
+        const command = app.program("listener.mjs", bridge, calls, heard);
+        app.offer({
+          listener: [
+            'display_name = "Listener"',
+            "[command]",
+            `default = ${JSON.stringify(command)}`,
+            "[delivery]",
+          ],
+        });
+      },
+    },
+  );
+});
