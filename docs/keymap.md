@@ -87,10 +87,10 @@ goes to **See all**, and back to the window's terminal when pressed again.
 While yagura asks for your permission, in the band over the window or on the card at the top right of
 the work area, it moves onto **Deny** there instead, whatever page is shown; `Tab` goes on to
 **Allow** and to the text that would be sent, which the arrow keys scroll. When both the band and the
-card are there it goes to the older request first and to the other when pressed again; where only one
-of them has room, the older is the one that is there. Pressed once more, or once you have answered,
-focus is back where it was. `Tab` and `Shift+Tab` from beside the band or the card come to **Deny**
-first too.
+card are there it goes to the first request in line and to the other when pressed again; where only
+one of them has room, that is the one that is there. Pressed once more, or once you have answered,
+focus is back where it was; from a request that is over it goes back too. `Tab` and `Shift+Tab` from
+beside the band or the card come to **Deny** first too.
 
 In an application narrower than 900px, or 925px while Chat is open, the sidebar is a strip: how many
 windows wait for you, **Next**, which goes to the next of them, a button for the list, and the
@@ -334,8 +334,12 @@ while the app runs: quitting yagura loses them without asking.
   nowhere to type into: it was on the window that went away, on a window's own buttons, or on nothing. A button in
   the sidebar that is still there keeps focus.
 - The band and the card on which yagura asks for your permission never take the focus, and a click on
-  their buttons leaves it where it is. When a request is answered or withdrawn while focus was on it,
-  focus goes back to where it was before, else to the current window's terminal or the page shown.
+  their buttons leaves it where it is. When a request ends without your answer while focus is on it,
+  **This request is over** takes its place and the focus; `Enter`, `Space` or `Esc` closes it, and a
+  key you hold down does not. When its window goes away the focus stays on it. While you are in
+  another application, a request that waits behind it takes its place, with the focus on **Deny**.
+  When you have answered a request or closed **This request is over**, focus goes back to where it was
+  before, else to the current window's terminal or the page shown.
   Opening a dialog or going to another application in between does not change where that is. When
   that request moves or has to wait because the windows changed, focus goes to **Deny** of the one in
   view.

@@ -103,7 +103,7 @@ export type FocusRequest<P, E> =
   | { kind: 'after-menu'; origin: ModalOrigin<P, E> }
   /**
    * What yagura asked permission for is no longer in view where the focus was: it is settled, or
-   * `isStillAsked` in the other place or behind the request there.
+   * `isStillAsked`: in the other place, behind the request there, or over with that still to read.
    */
   | { kind: 'after-approval'; origin: ModalOrigin<P, E>; isStillAsked: boolean }
   /** The panel `closing` closed; `currentWindowId` was current when it opened. */
@@ -143,7 +143,10 @@ export interface FocusNow<P, E> {
   /** Whether focus can go back to the button that opened something: {@link isInputTarget}, or a window control. */
   canGoBackTo: (element: E) => boolean;
   isOpen: (panel: P) => boolean;
-  /** The Deny button of the oldest request in view, or null. */
+  /**
+   * The first button of what is asked in view, or null: Deny, or what leaves one that is over. Of
+   * the request the focus belongs to while that is in view, else of the first one.
+   */
   deny: E | null;
   /** The open panels, most recently focused first. */
   recentPanels: readonly P[];
@@ -181,6 +184,37 @@ export function hasFallen(focus: FocusFacts): boolean {
   return focusHold(focus) === 'fallen';
 }
 
+/**
+ * What `request` comes to while the keyboard belongs to what yagura asks permission for, or to one
+ * of those that is over. A window that went away then takes the focus nowhere else, whichever of
+ * the two is heard first, nor does what was open over it once the button it came from is gone.
+ *
+ * @param asked where the focus goes from what is asked, or null when the keyboard is not there
+ */
+export function towardAsked<P, E>(
+  request: FocusRequest<P, E>,
+  asked: ModalOrigin<P, E> | null,
+  focus: FocusFacts,
+  isGone: (element: E) => boolean
+): FocusRequest<P, E> {
+  if (asked === null || !hasFallen(focus)) {
+    return request;
+  }
+  const toAsked = { kind: 'after-approval', origin: asked, isStillAsked: true } as const;
+  switch (request.kind) {
+    case 'after-window-gone':
+    case 'return-if-lost':
+      return toAsked;
+    case 'after-modal':
+    case 'after-menu': {
+      const { element } = request.origin;
+      return element !== null && isGone(element) ? toAsked : request;
+    }
+    default:
+      return request;
+  }
+}
+
 /** Where a held request sends focus, decided from the facts of the moment it runs. */
 export function resolveFocusRequest<P, E>(
   request: FocusRequest<P, E>,
@@ -211,7 +245,7 @@ export function resolveFocusRequest<P, E>(
       // The user was answering, so what they press next is not for a terminal.
       return request.isStillAsked && now.deny !== null
         ? { kind: 'element', element: now.deny }
-        : afterModal(null, request.origin, now, now.isUsable);
+        : afterModal(null, request.origin, now, now.canGoBackTo);
     case 'after-panel':
       return afterPanel(request.closing, request.origin, request.currentWindowId, now);
     case 'return-if-lost':

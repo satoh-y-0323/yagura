@@ -6,6 +6,7 @@
    * window is open comes in the slot `start`.
    */
   import ApprovalDialog from '../components/ApprovalDialog.svelte';
+  import ApprovalEnded from '../components/ApprovalEnded.svelte';
   import type { BandFit } from '../components/band-fit';
   import ExitedCard from '../components/ExitedCard.svelte';
   import FirstScreen from '../components/FirstScreen.svelte';
@@ -18,6 +19,7 @@
   import type { Keys } from '../keymap/keymap-model';
   import type { Size } from '../layout/float-layout';
   import type { ReopenOffer } from '../notices/notice-model';
+  import type { EndedRequest } from '../session/approval-ended';
   import { isEveryWindowShown, isWindowVisibleFor, type WorkView } from '../session/current-window';
   import type { FirstWindowListState as FirstWindowList } from '../session/first-window-list';
   import type { Pane } from '../session/pane-plan';
@@ -52,6 +54,19 @@
     onFit: (requestId: string, fit: BandFit) => void;
   }
 
+  /** What the band of the window `windowId` says of a request that is over; see `ApprovalEnded`. */
+  interface EndedInBand {
+    windowId: string;
+    ended: EndedRequest;
+    closeLabel: UiText;
+    waitingCount: number;
+    seenAs: string | null;
+    isBehindModal: boolean;
+    onClose: () => void;
+    onLeave: () => void;
+    onFit: (requestId: string, fit: BandFit) => void;
+  }
+
   export let windows: readonly WindowEntry[];
   /** How far reading the first window list has got; until it was read, no window is known. */
   export let firstWindowList: FirstWindowList;
@@ -82,6 +97,8 @@
   export let onShowOnly: (entry: WindowEntry) => void;
   /** What yagura asks, or would with room for it, in the band of a window; `null` if nothing. */
   export let band: AskedInBand | null;
+  /** What the band says in place of that while the keyboard is on a request that is over. */
+  export let endedBand: EndedInBand | null;
   export let onRename: (entry: WindowEntry) => void;
   /** The reference of a plan each owner window's menu opens, by window id. */
   export let ticketChips: ReadonlyMap<string, WindowTicketChip>;
@@ -160,7 +177,20 @@
         onPressed={(pressOnControl: boolean) => onPressed(item.entry, pressOnControl)}
       >
         <svelte:fragment slot="band">
-          {#if band !== null && band.windowId === item.entry.windowId}
+          {#if endedBand !== null && endedBand.windowId === item.entry.windowId}
+            {#key endedBand.ended.requestId}
+              <ApprovalEnded
+                ended={endedBand.ended}
+                closeLabel={endedBand.closeLabel}
+                waitingCount={endedBand.waitingCount}
+                seenAs={endedBand.seenAs}
+                isBehindModal={endedBand.isBehindModal}
+                onClose={endedBand.onClose}
+                onLeave={endedBand.onLeave}
+                onFit={endedBand.onFit}
+              />
+            {/key}
+          {:else if band !== null && band.windowId === item.entry.windowId}
             <!-- Drawn anew for the next request, so that no press on the last one answers it. -->
             {#key band.request.request_id}
               <ApprovalDialog

@@ -2,13 +2,14 @@
 // <bridge>, as an agent does. Then it uses the tool each line it is sent names -- `close_window` on
 // that window, `broadcast_chat` on its room -- and adds each answer as a line to the file <answers>.
 // A line added to the file <answers>-orders is taken like one it is sent, so that it can ask while
-// the user is in another window.
+// the user is in another window. The line `leave` ends the bridge at once, with what is asked.
 import { spawn } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 
 const [bridge, window, answers] = process.argv.slice(2);
-const { stdin, stdout } = spawn(bridge, { stdio: ["pipe", "pipe", "inherit"] });
+const agent = spawn(bridge, { stdio: ["pipe", "pipe", "inherit"] });
+const { stdin, stdout } = agent;
 const replies = createInterface({ input: stdout })[Symbol.asyncIterator]();
 const send = (message) =>
   stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
@@ -16,7 +17,9 @@ const send = (message) =>
 let id = 0;
 async function request(method, params) {
   send({ id: (id += 1), method, params });
-  const { value } = await replies.next();
+  const { value, done } = await replies.next();
+  // Nothing answers any more once the bridge has ended, and the window stays open.
+  if (done) return new Promise(() => {});
   // Shown for the screenshot of a test that waits in vain for what was asked for.
   console.log(value);
   return JSON.parse(value);
@@ -44,6 +47,10 @@ const argumentsOf = {
 let asked = Promise.resolve();
 /** Uses `tool` once what was asked before is answered. */
 function ask(tool) {
+  if (tool === "leave") {
+    agent.kill();
+    return;
+  }
   asked = asked.then(async () => {
     const reply = await use(tool, argumentsOf[tool]);
     appendFileSync(answers, `${JSON.stringify(reply)}\n`);

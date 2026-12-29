@@ -89,7 +89,8 @@ const CASES: ReadonlyArray<[string, () => unknown, () => unknown]> = [
         'send_message',
         null,
         { kind: 'name', name: IMPLEMENTER },
-        REVIEWER
+        REVIEWER,
+        true
       ),
     () =>
       render.describeApprovalHeadline(
@@ -97,7 +98,8 @@ const CASES: ReadonlyArray<[string, () => unknown, () => unknown]> = [
         'send_message',
         null,
         { kind: 'name', name: IMPLEMENTER },
-        REVIEWER
+        REVIEWER,
+        true
       ),
   ],
   [

@@ -6,7 +6,7 @@
  */
 import { describe, it, expect } from 'vitest';
 
-import { approvalFactsOf, describeUntargeted } from './approval-target';
+import { approvalFactsOf, describeUntargeted, headlineOf } from './approval-target';
 import { formatApprovalBody, sanitizeForDisplay } from '../display/untrusted-text';
 import type { ApprovalRequest, WindowStatus } from '../ipc/session-boundary';
 import { partyRuns } from './approval-party-runs';
@@ -311,6 +311,13 @@ describe('approvalFactsOf: the heading', () => {
       expect(facts.headline.sentence).toContain(textOf(describeUntargeted(form)));
     }
   );
+
+  it.each(HEADED_FORMS)('says of the %s request that is over what was wanted', (_label, form) => {
+    const [now, over] = [headlineOf(form, false), headlineOf(form, true)];
+
+    expect(over.sentence).toBe(now.sentence.replace(' wants to ', ' wanted to '));
+    expect([over.from, over.tool, over.to]).toEqual([now.from, now.tool, now.to]);
+  });
 
   it('puts the name of a tool this build does not know in its sentence', () => {
     const onWindow = request({ tool: 'future_tool', target: TARGET });

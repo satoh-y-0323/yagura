@@ -80,7 +80,7 @@ export function approvalFactsOf(request: ApprovalRequest, isRequesterOpen: boole
   const tool = knownTool(request.tool);
   const bodyHeading = tool === null ? 'details' : BODY_HEADING_OF[tool];
   return {
-    headline: headlineOf(request, tool),
+    headline: headlineOf(request, false),
     tool: request.displayTool,
     from: requesterParty(request.requester, isRequesterOpen),
     to: targetParty(request),
@@ -89,7 +89,13 @@ export function approvalFactsOf(request: ApprovalRequest, isRequesterOpen: boole
   };
 }
 
-function headlineOf(request: ApprovalRequest, tool: KnownApprovalTool | null): HeadlineParts {
+/**
+ * Who asks, then what it would do to what.
+ * @param request the request
+ * @param isOver whether it has ended, which words it in the past
+ */
+export function headlineOf(request: ApprovalRequest, isOver: boolean): HeadlineParts {
+  const tool = knownTool(request.tool);
   const from = request.requester.kind === 'window' ? request.requester.name : null;
   const target = request.target;
   if (tool === null) {
@@ -97,12 +103,13 @@ function headlineOf(request: ApprovalRequest, tool: KnownApprovalTool | null): H
       null,
       from,
       target === undefined ? null : { kind: 'name', name: target.name },
-      request.displayTool
+      request.displayTool,
+      isOver
     );
   }
   const to: HeadlineParty =
     target === undefined ? describeUntargeted(request) : { kind: 'name', name: target.name };
-  return describeApprovalHeadline(tool, from, to, request.displayTool);
+  return describeApprovalHeadline(tool, from, to, request.displayTool, isOver);
 }
 
 function requesterParty(requester: ApprovalRequester, isRequesterOpen: boolean): ApprovalParty {

@@ -33,6 +33,7 @@ export const dummyMessages = {
     clearAll: 'DUMMY_clearAll',
     // The approval dialog's two decision buttons.
     approve: 'DUMMY_approve',
+    backToTerminal: 'DUMMY_backToTerminal',
     deny: 'DUMMY_deny',
     // The manual reconnect trigger on the recovery notice.
     reconnect: 'DUMMY_reconnect',
@@ -80,6 +81,29 @@ export const dummyMessages = {
       verb: 'DUMMY_approvalHeadline_other(',
       toolLink: ',',
     }),
+    approvalEndedWords: {
+      open_window: { verb: 'DUMMY_approvalEnded_open_window(', toolLink: ',' },
+      send_chat: { verb: 'DUMMY_approvalEnded_send_chat(', toolLink: ',' },
+      broadcast_chat: { verb: 'DUMMY_approvalEnded_broadcast_chat(', toolLink: ',' },
+      send_message: { verb: 'DUMMY_approvalEnded_send_message(', toolLink: ',' },
+      send_handoff: { verb: 'DUMMY_approvalEnded_send_handoff(', toolLink: ',' },
+      interrupt_window: { verb: 'DUMMY_approvalEnded_interrupt_window(', toolLink: ',' },
+      close_window: { verb: 'DUMMY_approvalEnded_close_window(', toolLink: ',' },
+    },
+    approvalEndedOtherWords: (_hasTarget: boolean) => ({
+      verb: 'DUMMY_approvalEnded_other(',
+      toolLink: ',',
+    }),
+    approvalEndedTitle: 'DUMMY_approvalEndedTitle',
+    approvalEndedStop: 'DUMMY_approvalEndedStop',
+    approvalEndedReasons: {
+      timeout: 'DUMMY_approvalEndedReasons_timeout',
+      resolved: 'DUMMY_approvalEndedReasons_resolved',
+      requester_disconnected: 'DUMMY_approvalEndedReasons_requester_disconnected',
+      unknown: 'DUMMY_approvalEndedReasons_unknown',
+      reconnected: 'DUMMY_approvalEndedReasons_reconnected',
+    },
+    approvalEndedWaiting: (count: number) => `DUMMY_approvalEndedWaiting(${count})`,
     approvalHeadlineExternal: 'DUMMY_external',
     approvalBodyHeadings: {
       message: 'DUMMY_approvalBodyHeadings_message',

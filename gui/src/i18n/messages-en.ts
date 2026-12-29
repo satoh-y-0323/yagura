@@ -136,6 +136,17 @@ const APPROVAL_HEADLINE_WORDS = {
   close_window: { verb: ' wants to close ', toolLink: '' },
 } satisfies Record<keyof typeof APPROVAL_TOOL_INFO, HeadlineWords>;
 
+/** The same of a request that is over. */
+const APPROVAL_ENDED_WORDS = {
+  open_window: { verb: ' wanted to open ', toolLink: '' },
+  send_chat: { verb: ' wanted to post in ', toolLink: '' },
+  broadcast_chat: { verb: ' wanted to post to everyone in ', toolLink: '' },
+  send_message: { verb: ' wanted to send a message to ', toolLink: '' },
+  send_handoff: { verb: ' wanted to hand off work to ', toolLink: '' },
+  interrupt_window: { verb: ' wanted to interrupt ', toolLink: '' },
+  close_window: { verb: ' wanted to close ', toolLink: '' },
+} satisfies Record<keyof typeof APPROVAL_TOOL_INFO, HeadlineWords>;
+
 /**
  * One settings row per table row; a row added to `NotificationTableRow` fails to compile until it
  * is named here. Each description says what turning the row on does.
@@ -341,6 +352,7 @@ export const messagesEn = {
     selectAll: 'Select all',
     clearAll: 'Clear',
     approve: 'Allow',
+    backToTerminal: 'Back to the terminal',
     deny: 'Deny',
     reconnect: 'Reconnect',
     /** Opens a profile's row in Settings, where its install guidance is shown. */
@@ -361,7 +373,7 @@ export const messagesEn = {
     approvalTitle: PERMISSION_REQUEST,
     /**
      * Shown while more than one request awaits an answer where this one is asked. The shown request
-     * is always the oldest of them, so its position is always 1.
+     * is always the first of them, so its position is always 1.
      */
     approvalQueuePosition: (count: number): string => `1 of ${count}`,
     approvalRequesterExternal: 'External client',
@@ -413,6 +425,31 @@ export const messagesEn = {
       verb: ' wants to use ',
       toolLink: hasTarget ? ' on ' : '',
     }),
+
+    /** The same words of a request that is over. */
+    approvalEndedWords: APPROVAL_ENDED_WORDS,
+    approvalEndedOtherWords: (hasTarget: boolean): HeadlineWords => ({
+      verb: ' wanted to use ',
+      toolLink: hasTarget ? ' on ' : '',
+    }),
+
+    /** Heads what is left of a request that ended while the user was about to answer it. */
+    approvalEndedTitle: 'This request is over',
+
+    /** Ends the sentence of what was asked, before the one of how it ended. */
+    approvalEndedStop: '.',
+
+    /** How it ended, keyed by `EndReason`. */
+    approvalEndedReasons: {
+      timeout: 'Time ran out before an answer, so it was denied.',
+      resolved: 'It was already answered somewhere else.',
+      requester_disconnected: 'Whoever asked stopped waiting for an answer, so it was not done.',
+      unknown: 'It was withdrawn before an answer.',
+      reconnected: 'yagura connected to the daemon again, and the request was no longer waiting.',
+    },
+
+    /** How many requests come up here once this is closed. */
+    approvalEndedWaiting: (count: number): string => `${count} more waiting`,
 
     /** Names a requester that is no window, where a heading would name the window. */
     approvalHeadlineExternal: 'An external client',

@@ -104,26 +104,27 @@ export function describeWindowCall(
  * @param from the requesting window's name, or `null` for a client that is no window
  * @param to what the request would act on, or `null` when it names nothing
  * @param displayTool the tool's name, prepared for display; named only for a tool this build does not know
+ * @param isOver whether the request has ended, which words it in the past
  */
 export function describeApprovalHeadline(
   messages: Messages,
   tool: keyof Messages['dialogs']['approvalHeadlineWords'] | null,
   from: DisplayLine | null,
   to: HeadlineParty | null,
-  displayTool: DisplayLine
+  displayTool: DisplayLine,
+  isOver: boolean
 ): HeadlineParts {
+  const { dialogs } = messages;
   const fromParty: HeadlineParty =
     from === null
-      ? { kind: 'words', words: messages.dialogs.approvalHeadlineExternal }
+      ? { kind: 'words', words: dialogs.approvalHeadlineExternal }
       : { kind: 'name', name: from };
-  return tool === null
-    ? headlineParts(
-        messages.dialogs.approvalHeadlineOtherWords(to !== null),
-        fromParty,
-        to,
-        displayTool
-      )
-    : headlineParts(messages.dialogs.approvalHeadlineWords[tool], fromParty, to, null);
+  if (tool === null) {
+    const words = isOver ? dialogs.approvalEndedOtherWords : dialogs.approvalHeadlineOtherWords;
+    return headlineParts(words(to !== null), fromParty, to, displayTool);
+  }
+  const words = isOver ? dialogs.approvalEndedWords : dialogs.approvalHeadlineWords;
+  return headlineParts(words[tool], fromParty, to, null);
 }
 
 /**
