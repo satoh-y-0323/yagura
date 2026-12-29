@@ -1,4 +1,7 @@
-import type { NotificationTableRow } from '../settings/notification-settings-model';
+import type {
+  NotificationGroupId,
+  NotificationTableRow,
+} from '../settings/notification-settings-model';
 import type { DisplayLine } from '../display/untrusted-text';
 import type { UiText } from '../display/ui-text';
 
@@ -11,11 +14,9 @@ import type { UiText } from '../display/ui-text';
 const RESTART_CLOSES_ALL_WINDOWS =
   'Restarting the daemon closes every window that is currently open.';
 
-/** The consequence lines the two update-failure sentences pick from. */
-const APPROVAL_STILL_RUNS_AUTOMATICALLY = 'It still runs automatically.';
-const APPROVAL_STILL_WAITS_FOR_APPROVAL = 'It still waits for your approval.';
-const PLAN_STILL_REVIEWS_FIRST = 'It still reviews new plans before they run.';
-const PLAN_STILL_RUNS_WITHOUT_REVIEW = 'It still runs new plans without review.';
+/** The consequence lines the update-failure sentence of a permission picks from. */
+const PERMISSION_STILL_ON = 'It still runs by itself.';
+const PERMISSION_STILL_OFF = 'It still asks you.';
 
 /** What sets the parts of one line apart, held once so every such line is spelled alike. */
 const PART_SEPARATOR = ' · ';
@@ -92,43 +93,38 @@ function recordedTimeOrNull(epochS: number | null): string | null {
 // What asks for permission and its desktop notice name the same thing.
 const PERMISSION_REQUEST = 'Permission request';
 
-/** One row per gated tool (protocol `DestructiveTool::ALL`), keyed by its wire name. */
+/**
+ * One row per gated tool (protocol `DestructiveTool::ALL`), keyed by its wire name.
+ * `whenOn` says what happens once the tool runs without asking.
+ */
 const APPROVAL_TOOL_INFO = {
   open_window: {
     name: 'Open a window',
-    description:
-      'Starts a new window that runs a command or a profile, including the windows a handoff or a plan task opens.',
-    risk: "An agent can run any command as you, outside its own CLI's permission prompts.",
+    whenOn: 'An agent can run any command as you, without its CLI asking.',
   },
   send_chat: {
     name: 'Post in a chat room',
-    description: "Posts a message to a chat room the agent's window takes part in.",
-    risk: 'Agents can talk to each other without you reading each post first.',
+    whenOn: 'An agent can post in the chat rooms its window is in.',
   },
   broadcast_chat: {
     name: 'Broadcast to a chat room',
-    description: 'Posts a message to every participant of a chat room.',
-    risk: 'One agent can reach every window in the room at once.',
+    whenOn: 'An agent can reach every window of a chat room at once.',
   },
   send_message: {
     name: 'Send a message to a window',
-    description: 'Delivers a message to another window.',
-    risk: 'An agent can give another agent new instructions.',
+    whenOn: 'An agent can give another agent new instructions.',
   },
   send_handoff: {
     name: 'Hand off work to a window',
-    description: 'Sends a reference and a note to another window, or opens a new window for it.',
-    risk: 'An agent can start work in another window or open new ones.',
+    whenOn: 'An agent can start work in another window, or in a new one.',
   },
   interrupt_window: {
     name: 'Interrupt a window',
-    description: 'Sends an interrupt (Ctrl+C unless the playbook sets another) to another window.',
-    risk: "An agent can stop another agent's work in progress.",
+    whenOn: "An agent can stop another agent's work in progress.",
   },
   close_window: {
     name: 'Close a window',
-    description: 'Ends another window and every process it started.',
-    risk: 'An agent can close windows you are still using.',
+    whenOn: 'An agent can end a window you use, and all it started.',
   },
 };
 
@@ -143,44 +139,50 @@ const APPROVAL_HEADLINE_WORDS = {
   close_window: { verb: ' wants to close ', toolLink: '' },
 } satisfies Record<keyof typeof APPROVAL_TOOL_INFO, HeadlineWords>;
 
-/** One settings row per table row; a row added to `NotificationTableRow` fails to compile until it is named here. */
+/**
+ * One settings row per table row; a row added to `NotificationTableRow` fails to compile until it
+ * is named here. Each description says what turning the row on does.
+ */
 const NOTIFICATION_ROWS: Readonly<
   Record<NotificationTableRow, { name: string; description: string }>
 > = {
   'permission-requests': {
     name: 'Permission requests',
-    description: 'An agent asks to open, message, interrupt or close a window, or to post in chat.',
+    description: 'Tells you an agent waits for your permission. yagura itself always asks.',
   },
   'needs-approval': {
     name: 'Needs approval',
-    description:
-      "A window's CLI is waiting for you to allow one of its steps. Its row in the sidebar stays marked.",
+    description: 'Tells you a CLI waits for your permission. In app only reads it aloud.',
   },
   'needs-input': {
     name: 'Needs input',
-    description: 'A window is waiting for your input. Its row in the sidebar stays marked.',
+    description: 'Tells you a window waits for your answer. In app only reads it aloud.',
   },
   'window-exits': {
     name: 'Window exits',
-    description: 'A window ended without you closing it.',
+    description: 'Shows a pop-up when a window ends without you closing it.',
   },
   reconnected: {
     name: 'Reconnected',
-    description: 'The connection to the daemon came back.',
+    description: 'Shows a pop-up when the connection to the daemon is back.',
   },
   'failed-actions': {
     name: 'Failed actions',
-    description: 'Something you asked for could not be done.',
+    description: 'Shows a pop-up when something you asked for could not be done.',
   },
   'setup-problems': {
     name: 'Setup problems',
-    description:
-      'A setting, the keymap, a theme, a profile or a detection file could not be used as written.',
+    description: 'Shows a pop-up when one of your settings files cannot be used as written.',
   },
   'last-session': {
     name: 'Last session',
-    description: 'Windows from your last session can be reopened.',
+    description: 'Shows a pop-up when windows of your last session can be reopened.',
   },
+};
+
+const NOTIFICATION_GROUP_HEADINGS: Readonly<Record<NotificationGroupId, string>> = {
+  'needs-you': 'Needs you',
+  'for-your-information': 'For your information',
 };
 
 const KEYBOARD_GROUP_HEADINGS = {
@@ -242,9 +244,29 @@ const PICKER_ACTION_KEYWORDS: Readonly<Record<keyof typeof KEYBOARD_ACTION_NAMES
   toggleNotifications: 'bell alerts',
 };
 
-/** The one row that says more than its name: the next-window order follows the sidebar. */
-const KEYBOARD_ACTION_NOTES: Readonly<Record<string, string>> = {
-  focusNextWindow: 'In sidebar order',
+/** What each action does, under its name in the Keyboard section. */
+const KEYBOARD_ACTION_NOTES: Readonly<Record<keyof typeof KEYBOARD_ACTION_NAMES, string>> = {
+  openWindowPicker: 'Finds a window by its name or by what it does.',
+  openCommandPalette: 'Finds an operation by its name.',
+  focusNextWindow: 'Goes one window on, in sidebar order.',
+  focusPreviousWindow: 'Goes one window back, in sidebar order.',
+  focusNextAttention: 'Goes to the longest wait first.',
+  openWindowForm: 'Opens the form for a new window.',
+  closeWindow: 'Asks first, then ends the program in it.',
+  interruptWindow: 'Stops what the program in it is doing.',
+  renameWindow: 'Gives the window another name.',
+  minimizeWindow: 'Puts the window away, in Arrange freely.',
+  toggleMaximizeWindow: 'Fills the work area or undoes it, in Arrange freely.',
+  toggleMap: 'Shows a tile for each window, by folder.',
+  toggleWorkMode: 'One window at a time, or all beside each other.',
+  tileWindows: 'Lays the windows out side by side, in Arrange freely.',
+  toggleSidebarFocus: 'Moves the keyboard to the list of windows.',
+  toggleHeaderFocus: 'Moves the keyboard to the header, or to Deny.',
+  toggleNeedsYouFilter: 'Lists only the windows that may need you.',
+  toggleChat: 'Opens or closes the chat rooms.',
+  togglePlans: 'Opens or closes the plans.',
+  toggleSettings: 'Opens or closes this page.',
+  toggleNotifications: 'Opens or closes the list of notifications.',
 };
 
 const KEYBOARD_REJECTIONS = {
@@ -1118,7 +1140,7 @@ export const messagesEn = {
     // The role table's default role picker; the first option picks none.
     defaultRoleLabel: 'Default role',
     defaultRoleNone: 'None',
-    defaultRoleHint: 'Used for any task whose role is missing or not in this table.',
+    defaultRoleHint: 'Used for any task whose role is missing or not in this list.',
     /** Under a role row, and on a task card: the profile cannot take a task's instruction at launch here. */
     roleLaunchLimited: (profile: DisplayLine, guidance: DisplayLine | null): string =>
       `On this computer, tasks with this role can't open a ${profile} window, because their instruction is handed over at launch.${
@@ -1224,24 +1246,35 @@ export const messagesEn = {
     sectionsNav: 'Settings sections',
     appearanceSection: 'Appearance',
     rolesSection: 'Roles',
+    rolesDescription:
+      'A role gives a task or a new window its CLI, its model and a prompt. Changes are kept in roles.toml.',
+    /** Heads the row of a role that has no name yet. */
+    roleUnnamed: 'New role',
+    roleShowFields: 'Edit',
+    roleHideFields: 'Hide fields',
+    /** The state of a role's prompt, on the role's row. */
+    rolePromptState: (mark: UiText): string => `Prompt: ${mark}`,
     appearanceDescription:
       'The app theme colors the frame, the sidebar and the panels. Each window can keep a terminal theme of its own.',
     appearanceThemeHeading: 'App theme',
-    appearanceSystemNote: 'Follows the light or dark setting of your system',
-    appearanceUserThemeNote: 'From themes.toml',
+    appearanceThemeNote: 'Also colors every terminal that has no theme of its own.',
+    appearanceSystemNote: 'Follows the light or dark setting of your system.',
+    appearanceLightNote: 'Dark text on a light ground.',
+    appearanceDarkNote: 'Light text on a dark ground.',
+    appearanceUserThemeNote: 'From themes.toml.',
     appearanceThemesFileHeading: 'Themes file',
+    appearanceThemesFileNote: 'Your own themes, read when yagura starts.',
     appearanceCopyPath: 'Copy path',
     appearanceNoThemesFile: 'This instance has no config folder, so no themes file is read.',
     appearanceVendorHeading: 'Terminal theme by vendor',
-    appearanceVendorColumn: 'Vendor',
-    appearanceThemeColumn: 'Theme',
+    appearanceVendorRowNote: 'What its terminals are colored with',
     appearanceNoVendorThemes:
       'No vendor has a theme of its own, so every window follows the app theme.',
     appearanceVendorNote:
       'Set per vendor in themes.toml. To change one window, use Theme for this window in its window menu.',
     profilesSection: 'Profiles',
     profilesDescription:
-      'Choose which launch profiles yagura uses, and see or change what each one runs. A disabled profile is left out of every profile list, and neither you nor an agent can open a window from it. Your changes are kept in your own file; everything else follows the version of yagura you run.',
+      'A profile says how a CLI is started; neither you nor an agent can open a window from one that is off. Your changes are kept in your own file, and everything else follows the version of yagura you run.',
     profileEnabled: 'Enabled',
     profileDisabled: 'Disabled',
     profileReady: 'Ready',
@@ -1340,24 +1373,19 @@ export const messagesEn = {
 
     permissionsSection: 'Permissions',
     approvalsDescription:
-      'When an agent asks to open a window or to act on another window, yagura waits for your approval unless that action runs automatically. Actions a window takes on itself, and actions you take in this app, never wait.',
-    approvalToolsHeading: 'Agent actions on windows',
-    approvalPlansHeading: 'Plans',
+      'What an agent does to another window waits for you, unless its switch is on. What a window does to itself, and what you do in this app, never waits.',
 
     /** One row per gated tool (protocol `DestructiveTool::ALL`), keyed by its wire name. */
     approvalToolInfo: APPROVAL_TOOL_INFO,
+    /** What a tool this build has no row for does once it is on. */
+    approvalUnknownToolWhenOn: 'An agent can use this action, which this version does not know.',
+    planWithoutReviewName: 'Run a new plan without review',
+    planWithoutReviewWhenOn: 'Its task windows open as soon as an agent asks.',
 
-    approvalToolSwitchLabel: (name: UiText | DisplayLine): string =>
-      `Automatically approve: ${name}`,
-    planReviewSwitchLabel: 'Review new plans before they run',
-    planReviewDescription:
-      'A new plan waits for you to approve it before any of its task windows can open.',
-
-    approvalRunsAutomatically: 'Runs automatically',
-    approvalWaitsForApproval: 'Waits for approval',
-    planReviewFirst: 'Review first',
-    planRunsWithoutReview: 'Runs without review',
-    planReviewOffRisk: 'Task windows of a new plan open as soon as an agent asks.',
+    approvalRunsByItself: 'Runs by itself',
+    approvalAsksYou: 'Asks you',
+    /** Beside the switch of what cannot be taken back once it ran, whether it is on or off. */
+    approvalCannotBeUndone: 'Cannot be undone',
 
     approvalPlaybookFailed:
       'The playbook could not be read when the daemon started, so agents cannot use these ' +
@@ -1370,31 +1398,20 @@ export const messagesEn = {
       'This daemon reported a playbook state this build does not recognize, so approval ' +
       'settings are read-only until you update yagura.',
 
-    /**
-     * Split into a tool line and a plan line, rather than one function taking
-     * a discriminant, so this resource never has to spell out the wire words
-     * that discriminant would need (this file's own literals must not
-     * duplicate a literal already used elsewhere as code, and those two words
-     * are already in use as field names at the IPC boundary).
-     */
-    approvalToolUpdateFailure: (id: DisplayLine, reason: DisplayLine, wasOn: boolean): string =>
-      `Could not update ${id}: ${reason}. ${
-        wasOn ? APPROVAL_STILL_RUNS_AUTOMATICALLY : APPROVAL_STILL_WAITS_FOR_APPROVAL
-      }`,
-    planUpdateFailure: (id: DisplayLine, reason: DisplayLine, wasOn: boolean): string =>
-      `Could not update ${id}: ${reason}. ${
-        wasOn ? PLAN_STILL_REVIEWS_FIRST : PLAN_STILL_RUNS_WITHOUT_REVIEW
-      }`,
+    approvalUpdateFailure: (
+      name: UiText | DisplayLine,
+      reason: DisplayLine,
+      isOn: boolean
+    ): string =>
+      `Could not change “${name}”: ${reason}. ${isOn ? PERMISSION_STILL_ON : PERMISSION_STILL_OFF}`,
 
     // The Integrations section: registering yagura's MCP bridge with a CLI the
     // user starts themselves, so that session can open and drive yagura's
     // windows.
     integrationsSection: 'Integrations',
     integrationsDescription:
-      "Register yagura's MCP server with a CLI you start yourself, so that session can open " +
-      "and drive yagura's windows. A window yagura opens on its own is already connected and " +
-      "needs nothing here. yagura runs the CLI's own registration command, shown here before " +
-      'it runs.',
+      'A CLI you start yourself can open and drive windows once it is registered here; the ones ' +
+      'yagura opens are already connected. Each row shows what its button runs or writes.',
     integrationsHostGroup: 'This computer',
     integrationRegistered: 'Registered',
     integrationNotRegistered: 'Not registered',
@@ -1453,20 +1470,18 @@ export const messagesEn = {
     keyboardDescription:
       'Changes are saved to keymap.toml and apply right away. Keys that reach the programs ' +
       'inside your windows, such as Ctrl+R, are not accepted.',
-    keyboardChange: 'Change',
+    /** On the key button of an action without a key. */
+    keyboardSetKey: 'Set a key…',
     keyboardReset: 'Reset',
     keyboardRemove: 'Remove',
-    keyboardAlreadyDefault: 'Already the default key',
-    keyboardNoKey: 'No key to remove',
-    keyboardNotAssigned: 'Not assigned',
     keyboardChangedMark: 'Changed',
     keyboardRecording: 'Press the keys…  Esc to cancel',
     keyboardGroupHeading: (group: KebabCase<keyof typeof KEYBOARD_GROUP_HEADINGS>): string =>
       lookup(KEYBOARD_GROUP_HEADINGS, group),
     keyboardActionName: (action: KebabCase<keyof typeof KEYBOARD_ACTION_NAMES>): string =>
       lookup(KEYBOARD_ACTION_NAMES, action),
-    keyboardActionNote: (action: KebabCase<keyof typeof KEYBOARD_ACTION_NAMES>): string | null =>
-      KEYBOARD_ACTION_NOTES[camelCase(action)] ?? null,
+    keyboardActionNote: (action: KebabCase<keyof typeof KEYBOARD_ACTION_NAMES>): string =>
+      lookup(KEYBOARD_ACTION_NOTES, action),
     keyboardRejection: (
       reason: KebabCase<keyof typeof KEYBOARD_REJECTIONS>,
       chordText: UiText
@@ -1484,7 +1499,14 @@ export const messagesEn = {
 
     // The Notifications section: where each kind of notification may appear, in the app and on the desktop.
     notificationsSection: 'Notifications',
-    notificationsIntro: 'Choose where each notification appears.',
+    notificationsIntro:
+      "In app is a pop-up in yagura, and Desktop is your system's own notification. Desktop is used only while you are away from yagura.",
+    notificationsGroupHeading: (group: NotificationGroupId): string =>
+      NOTIFICATION_GROUP_HEADINGS[group],
+    notificationsOn: 'On',
+    notificationsOff: 'Off',
+    /** Heads the folded text below the table. */
+    notificationsMore: 'More about notifications',
     notificationsInAppNote:
       'In app shows a pop-up on the notification bar. One you turn off is not read aloud ' +
       'either, and stays in the Notifications list. A window that ends while Focus shows it is ' +

@@ -450,7 +450,7 @@ a plan's write targets and the CLI's own permissions for that.
   lone `\r` are turned into `\n`. Newlines and tabs are allowed; any other control character, and
   any character that could reorder or hide text, is refused (the rule of a task's instruction). A
   file larger than 65536 bytes is not read at all.
-- It is written from Settings > Roles (the **Prompt** field under each row, folded until you open
+- It is written from Settings > Roles (**Edit** in the row of the role, then **Prompt**, folded until you open
   it) and read again every time it is needed, so a file you change by hand takes effect for the
   next window's start-up text and the next `get_role`. Saving from Settings is an approver's
   request; no MCP tool writes a prompt.

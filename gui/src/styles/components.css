@@ -391,3 +391,179 @@ select[aria-disabled='true'] {
   color: inherit;
   opacity: 0.8;
 }
+
+/* The Settings page (SettingsPage.svelte and its sections). Every section is an
+   introduction of two sentences at most and a list of rows without frames, set
+   apart by thin lines: on the left the name and one line on what it does, on
+   the right its state in words and what changes it. What belongs to a row and
+   needs room of its own goes below, across the row. */
+.settings-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.settings-intro {
+  margin: 0;
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading);
+}
+
+.settings-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.settings-group__heading {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+}
+
+.settings-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.settings-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-1) var(--space-4);
+  align-items: center;
+  padding-block: var(--space-3);
+  border-top: var(--line-width) solid var(--line);
+}
+
+.settings-row__text {
+  min-width: 0;
+}
+
+.settings-row__name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-2);
+  font-size: var(--text-md);
+  font-weight: var(--weight-semibold);
+  overflow-wrap: anywhere;
+}
+
+.settings-row__what {
+  display: block;
+  margin: 0;
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-regular);
+  line-height: var(--leading);
+  overflow-wrap: anywhere;
+}
+
+.settings-row__side {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-1) var(--space-3);
+  min-width: 0;
+}
+
+/* The state in words, beside what changes it. */
+.settings-row__state {
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+}
+
+.settings-row__state--cannot-be-undone {
+  color: var(--danger);
+}
+
+.settings-row__below {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+
+/* An id or a command, as the machine writes it. */
+.settings-mono {
+  color: var(--fg-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-regular);
+  overflow-wrap: anywhere;
+}
+
+/* A mark beside a name, such as Unsaved: told in words, so it does not rest on a color. */
+.settings-tag {
+  padding: 0 var(--space-1);
+  border: var(--line-width) solid currentColor;
+  border-radius: var(--radius-sm);
+  color: var(--fg-default);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+}
+
+/* What holds for the whole section, above its rows: why nothing can be changed, or what failed. */
+.settings-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  background-color: var(--bg-chrome);
+  color: var(--fg-default);
+  font-size: var(--text-sm);
+  line-height: var(--leading);
+  overflow-wrap: anywhere;
+}
+
+.settings-notice .icon {
+  margin-top: calc((1lh - var(--icon-sm)) / 2);
+}
+
+/* Text folded under its heading. */
+.settings-more__summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: fit-content;
+  border-radius: var(--radius-sm);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading);
+  list-style: none;
+  cursor: pointer;
+}
+
+.settings-more__summary::-webkit-details-marker {
+  display: none;
+}
+
+.settings-more__summary:focus-visible {
+  outline: var(--ring-width) solid var(--ring);
+  outline-offset: var(--ring-offset);
+}
+
+.settings-more[open] > .settings-more__summary > .icon {
+  rotate: 90deg;
+}
+
+.settings-more__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
+/* No room for two columns: what changes a row goes under its text. */
+@container settings (inline-size < 480px) {
+  .settings-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .settings-row__side {
+    justify-content: flex-start;
+  }
+}

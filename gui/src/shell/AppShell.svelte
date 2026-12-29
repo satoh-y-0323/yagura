@@ -108,7 +108,7 @@
   import { startFramePull, type FramePull } from '../ipc/frame-pull';
   import type { UiText } from '../display/ui-text';
   import type { DisplayLine } from '../display/untrusted-text';
-  import type { ThemeOption } from '../theme/window-theme-options';
+  import { appThemeOptionsOf } from '../theme/window-theme-options';
   import {
     type ApprovalRequest,
     type ChatChanged,
@@ -340,9 +340,9 @@
   import {
     approvalSettingsNotice,
     approvalSwitchBlock,
+    approvalToolName,
     approvalUpdateFailure,
     isApprovalSettingsReadOnly,
-    PLAN_REVIEW_GATE_ID,
   } from '../settings/approval-settings-model';
   import { integrationRunName, integrationsNotice } from '../settings/integration-settings-model';
   import {
@@ -512,12 +512,10 @@
     errors,
     banners,
     nav,
-    themes,
     describeDetectionWarning,
     describeDiscardedKeymapEntries,
     describeEventTime,
     describeOperationFailure,
-    describeThemeName,
     foldedFailureReason,
     plans as plansText,
     settings,
@@ -1252,16 +1250,7 @@
   // match) tracks which windows are actually open right now.
   $: restoreOpenWindows = $registry.windows.map((entry) => ({ cwd: entry.cwd, name: entry.name }));
   $: appThemeValue = fromAppThemeSelection($themeStore.selection);
-  let appThemeOptions: readonly ThemeOption[];
-  $: appThemeOptions = [
-    { value: 'system', label: themes.systemOption },
-    { value: 'light', label: describeThemeName('light') },
-    { value: 'dark', label: describeThemeName('dark') },
-    ...Object.keys($themeStore.userPalettes).map((name) => ({
-      value: name,
-      label: describeThemeName(name),
-    })),
-  ];
+  $: appThemeOptions = appThemeOptionsOf($themeStore.userPalettes);
 
   $: currentRoomName = roomDisplayName(chatRooms.get(currentRoomId), currentRoomId);
   $: confirmWording =
@@ -1904,7 +1893,7 @@
       // The request asked for `autoApprove`; a refusal leaves the tool at
       // the opposite of that.
       approvalSwitchFailure = commandFailureLine(error, () =>
-        approvalUpdateFailure(tool, reason, !autoApprove, 'tool')
+        approvalUpdateFailure(approvalToolName(tool), reason, !autoApprove)
       );
     } finally {
       isApprovalSaving = false;
@@ -1926,10 +1915,10 @@
       approvalSettings = await invokeSetPlanApprovalRequired(required);
     } catch (error) {
       const reason = foldedFailureReason(error);
-      // The request asked for `required`; a refusal leaves the gate at the
-      // opposite of that.
+      // The switch is on while no review is required, so a refusal leaves it
+      // on exactly when the request asked for `required`.
       approvalSwitchFailure = commandFailureLine(error, () =>
-        approvalUpdateFailure(PLAN_REVIEW_GATE_ID, reason, !required, 'plan')
+        approvalUpdateFailure(settings.planWithoutReviewName, reason, required)
       );
     } finally {
       isApprovalSaving = false;

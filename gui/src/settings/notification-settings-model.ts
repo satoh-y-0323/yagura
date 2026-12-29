@@ -33,11 +33,26 @@ function entryOf(row: NotificationTableRow): NotificationTableEntry {
   };
 }
 
-/**
- * The table, top to bottom: the rows the desktop can be told about first, in
- * the Desktop column's order, then the other notice kinds in theirs.
- */
-export const NOTIFICATION_TABLE: readonly NotificationTableEntry[] = [
-  ...DESKTOP_CATEGORIES,
-  ...NOTICE_CATEGORIES.filter((row) => !isDesktopCategory(row)),
-].map(entryOf);
+/** The parts of the table: what waits for the user, and what only tells them something. */
+export type NotificationGroupId = 'needs-you' | 'for-your-information';
+
+/** One part of the table and its rows, top to bottom. */
+export interface NotificationGroup {
+  id: NotificationGroupId;
+  entries: readonly NotificationTableEntry[];
+}
+
+const NEEDS_YOU: readonly NotificationTableRow[] = [
+  'permission-requests',
+  'needs-approval',
+  'needs-input',
+];
+
+/** The table, top to bottom; a notice kind that is not named above only tells something. */
+export const NOTIFICATION_GROUPS: readonly NotificationGroup[] = [
+  { id: 'needs-you', entries: NEEDS_YOU.map(entryOf) },
+  {
+    id: 'for-your-information',
+    entries: NOTICE_CATEGORIES.filter((row) => !NEEDS_YOU.includes(row)).map(entryOf),
+  },
+];

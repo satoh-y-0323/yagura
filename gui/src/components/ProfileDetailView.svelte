@@ -160,7 +160,7 @@
             <div class="profile-detail__arg" data-focus-scope={argumentScope(row.id)}>
               <span class="profile-detail__index">{index}</span>
               <input
-                class="profile-detail__input"
+                class="dialog-input profile-detail__input"
                 value={row.value}
                 aria-label={settings.profileArgumentLabel(index)}
                 aria-describedby={isSavingCommand ? savingId : undefined}
@@ -250,7 +250,10 @@
           {/if}
         </div>
         {#if commandFailure !== null}
-          <p class="profile-detail__failure">{commandFailure}</p>
+          <p class="settings-notice" role="alert">
+            <Icon name="circle-exclamation-point" size="sm" />
+            <span>{commandFailure}</span>
+          </p>
         {/if}
       </section>
 
@@ -359,12 +362,9 @@
 
 <style>
   .profile-detail {
-    grid-column: 1 / -1;
     display: grid;
-    gap: var(--space-2);
-    margin-top: var(--space-1);
-    padding-top: var(--space-2);
-    border-top: 1px dashed var(--line);
+    gap: var(--space-4);
+    padding-block: var(--space-2);
     min-width: 0;
   }
 
@@ -373,12 +373,10 @@
     gap: var(--space-2);
     align-items: center;
     padding: var(--space-2) var(--space-3);
-    border: var(--line-width) solid var(--line);
-    border-left: var(--line-width-strong) solid var(--fg-default);
     border-radius: var(--radius-sm);
     background-color: var(--bg-chrome);
     color: var(--fg-default);
-    font-size: var(--text-md);
+    font-size: var(--text-sm);
   }
 
   .profile-detail__notice :global(.icon) {
@@ -402,18 +400,13 @@
     gap: var(--space-2);
     align-items: center;
     flex-wrap: wrap;
-    font-size: var(--text-xs);
+    font-size: var(--text-sm);
     font-weight: var(--weight-semibold);
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    color: var(--fg-muted);
   }
 
   .profile-detail__chip {
     font-size: var(--text-xs);
     font-weight: var(--weight-regular);
-    letter-spacing: 0;
-    text-transform: none;
     padding: 0 var(--space-1);
     border-radius: var(--radius-sm);
     background-color: var(--bg-control);
@@ -429,8 +422,6 @@
   .profile-detail__link {
     font: inherit;
     font-size: var(--text-xs);
-    letter-spacing: 0;
-    text-transform: none;
     background: none;
     border: none;
     padding: 0;
@@ -451,7 +442,7 @@
   }
 
   .profile-detail__index {
-    width: 1.4rem;
+    width: var(--space-4);
     text-align: right;
     font-size: var(--text-xs);
     color: var(--fg-muted);
@@ -462,16 +453,6 @@
     flex: 1;
     min-width: 0;
     font-family: var(--font-mono);
-    font-size: var(--text-md);
-    background-color: var(--bg-chrome);
-    color: var(--fg-default);
-    border: 1px solid var(--line-strong);
-    border-radius: var(--radius-sm);
-    padding: 2px var(--space-1);
-  }
-
-  .profile-detail__input[readonly] {
-    color: var(--fg-muted);
   }
 
   :global(.profile-detail__remove) {
@@ -500,16 +481,17 @@
 
   .profile-detail__values {
     display: grid;
-    grid-template-columns: minmax(6rem, auto) minmax(0, 1fr) auto;
-    gap: 2px var(--space-2);
+    grid-template-columns: fit-content(40%) minmax(0, 1fr) auto;
+    gap: var(--space-1) var(--space-3);
     align-items: baseline;
-    font-size: var(--text-md);
+    font-size: var(--text-sm);
   }
 
   .profile-detail__key {
     font-family: var(--font-mono);
     font-size: var(--text-xs);
     color: var(--fg-muted);
+    overflow-wrap: anywhere;
   }
 
   .profile-detail__value {
@@ -526,14 +508,5 @@
   .profile-detail__hint {
     margin: 0;
     font-size: var(--text-xs);
-  }
-
-  .profile-detail__failure {
-    margin: 0;
-    padding: var(--space-1) var(--space-2);
-    border-radius: var(--radius-sm);
-    border: 1px solid var(--line-strong);
-    color: var(--fg-default);
-    font-size: var(--text-md);
   }
 </style>

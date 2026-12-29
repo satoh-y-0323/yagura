@@ -1,6 +1,6 @@
 /**
  * Pure decisions behind the Permissions section's approvals: the rows it shows
- * for each gated tool and for the plan review gate, the one line that
+ * for each gated tool and for new plans, the one line that
  * explains why the switches are frozen, and the line a failed switch leaves
  * behind. No IPC, no DOM: the component renders these values and hands the
  * switch back to its caller.
@@ -13,42 +13,32 @@ import { settings } from '../ui-messages';
 /** One tool's known display text, keyed by its wire name in `settings.approvalToolInfo`. */
 type KnownApprovalTool = keyof typeof settings.approvalToolInfo;
 
-/** The playbook key of the plan gate, shown as the plan row's id: the gate has no per-item id on the wire. */
-export const PLAN_REVIEW_GATE_ID = 'require_approval';
-
-/** {@link PLAN_REVIEW_GATE_ID}, prepared for display. */
-export const PLAN_REVIEW_GATE_DISPLAY_ID = sanitizeForDisplay(PLAN_REVIEW_GATE_ID);
-
 const KNOWN_APPROVAL_TOOLS: ReadonlySet<string> = new Set(Object.keys(settings.approvalToolInfo));
 
-/** What one row of the Permissions section's approvals tool list shows. */
-export interface ApprovalToolRow {
-  /** The tool's wire name. */
-  id: string;
-  /** `id`, prepared for display. */
-  displayId: DisplayLine;
-  /** The tool's display name, or its id when this build does not know it. */
+/** The tools that end a program or run one of the agent's choosing: yagura cannot take that back. */
+const TOOLS_THAT_CANNOT_BE_UNDONE: ReadonlySet<string> = new Set<KnownApprovalTool>([
+  'open_window',
+  'close_window',
+]);
+
+/** What one row of the Permissions section shows. Every switch of the section reads alike: on asks nobody. */
+export interface PermissionRow {
+  /** The row's name, or the tool's id when this build does not know the tool. */
   name: UiText | DisplayLine;
-  /** What the tool does, `null` for a tool this build does not know. */
-  description: UiText | null;
-  /** What can happen once the tool runs automatically, `null` when unknown. */
-  risk: UiText | null;
-  /** Whether this tool currently runs without waiting for approval. */
-  autoApprove: boolean;
-  /** "Runs automatically" / "Waits for approval". */
+  /** What happens once the switch is on. */
+  whenOn: UiText;
+  /** Whether what then happens cannot be taken back; told whether the switch is on or off. */
+  cannotBeUndone: boolean;
+  /** Whether it runs without asking the user now. */
+  isOn: boolean;
+  /** "Runs by itself" / "Asks you". */
   stateLabel: UiText;
-  /** Whether the risk line should be shown in its emphasized color. */
-  isRiskEmphasized: boolean;
 }
 
-/** What the Permissions section's plan-review row shows. */
-export interface PlanReviewRow {
-  /** Whether a newly created plan currently waits for review before it runs. */
-  required: boolean;
-  /** "Review first" / "Runs without review". */
-  stateLabel: UiText;
-  /** What can happen once a plan is not reviewed, `null` while it is. */
-  risk: UiText | null;
+/** The row of one gated tool. */
+export interface ApprovalToolRow extends PermissionRow {
+  /** The tool's wire name. */
+  id: string;
 }
 
 /**
@@ -64,34 +54,40 @@ function knownToolInfo(id: string): (typeof settings.approvalToolInfo)[KnownAppr
   return settings.approvalToolInfo[id as KnownApprovalTool];
 }
 
-/** Builds one row per tool, in the order the daemon sent them. */
-export function approvalToolRows(info: ApprovalSettingsInfo): ApprovalToolRow[] {
-  return info.tools.map((tool) => {
-    const known = knownToolInfo(tool.tool);
-    return {
-      id: tool.tool,
-      displayId: tool.displayTool,
-      name: known?.name ?? tool.displayTool,
-      description: known?.description ?? null,
-      risk: known?.risk ?? null,
-      autoApprove: tool.autoApprove,
-      stateLabel: tool.autoApprove
-        ? settings.approvalRunsAutomatically
-        : settings.approvalWaitsForApproval,
-      isRiskEmphasized: tool.autoApprove,
-    };
-  });
+function stateLabelOf(isOn: boolean): UiText {
+  return isOn ? settings.approvalRunsByItself : settings.approvalAsksYou;
 }
 
-/** Builds the plan-review row. Its state is its own, never derived from `tools`. */
-export function planReviewRow(info: ApprovalSettingsInfo): PlanReviewRow {
-  return info.plansRequireApproval
-    ? { required: true, stateLabel: settings.planReviewFirst, risk: null }
-    : {
-        required: false,
-        stateLabel: settings.planRunsWithoutReview,
-        risk: settings.planReviewOffRisk,
-      };
+/** The name `tool` is told by: its own, or its id when this build does not know it. */
+export function approvalToolName(tool: string): UiText | DisplayLine {
+  return knownToolInfo(tool)?.name ?? sanitizeForDisplay(tool);
+}
+
+/** Builds one row per tool, in the order the daemon sent them. */
+export function approvalToolRows(info: ApprovalSettingsInfo): ApprovalToolRow[] {
+  return info.tools.map((tool) => ({
+    id: tool.tool,
+    name: approvalToolName(tool.tool),
+    whenOn: knownToolInfo(tool.tool)?.whenOn ?? settings.approvalUnknownToolWhenOn,
+    cannotBeUndone: TOOLS_THAT_CANNOT_BE_UNDONE.has(tool.tool),
+    isOn: tool.autoApprove,
+    stateLabel: stateLabelOf(tool.autoApprove),
+  }));
+}
+
+/**
+ * Builds the row of a new plan, whose switch is on while plans need no review: the opposite of the
+ * stored `plansRequireApproval`. Its state is its own, never derived from `tools`.
+ */
+export function planWithoutReviewRow(info: ApprovalSettingsInfo): PermissionRow {
+  const isOn = !info.plansRequireApproval;
+  return {
+    name: settings.planWithoutReviewName,
+    whenOn: settings.planWithoutReviewWhenOn,
+    cannotBeUndone: true,
+    isOn,
+    stateLabel: stateLabelOf(isOn),
+  };
 }
 
 /**
@@ -134,17 +130,13 @@ export function approvalSwitchBlock(
 }
 
 /**
- * The one line a failed switch leaves behind, naming the id, the daemon's
+ * The one line a failed switch leaves behind, naming the row, the daemon's
  * reason, and the state the switch stayed in.
  */
 export function approvalUpdateFailure(
-  id: string,
+  name: UiText | DisplayLine,
   reason: DisplayLine,
-  wasOn: boolean,
-  kind: 'tool' | 'plan'
+  isOn: boolean
 ): UiText {
-  const shownId = sanitizeForDisplay(id);
-  return kind === 'tool'
-    ? settings.approvalToolUpdateFailure(shownId, reason, wasOn)
-    : settings.planUpdateFailure(shownId, reason, wasOn);
+  return settings.approvalUpdateFailure(name, reason, isOn);
 }

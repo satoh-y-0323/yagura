@@ -1,6 +1,6 @@
 /**
- * The pure model behind the Settings page's Approvals section: the rows it shows
- * for each gated tool and for the plan review gate, the one line that explains
+ * The pure model behind the Settings page's Permissions section: the rows it shows
+ * for each gated tool and for new plans, the one line that explains
  * why the switches are frozen, and the line a failed switch leaves behind.
  *
  * Expected wording is read from the i18n resource, never copied here, so these
@@ -12,10 +12,11 @@ import {
   approvalSettingsNotice,
   approvalToolRows,
   approvalUpdateFailure,
+  approvalToolName,
   isApprovalSettingsReadOnly,
-  planReviewRow,
+  planWithoutReviewRow,
   type ApprovalToolRow,
-  type PlanReviewRow,
+  type PermissionRow,
 } from './approval-settings-model';
 import { sanitizeForDisplay } from '../display/untrusted-text';
 import type { ApprovalSettingsInfo, PlaybookState, ToolAutoApprove } from '../ipc/session-client';
@@ -87,14 +88,13 @@ describe('approvalToolRows', () => {
     expect(rows).toEqual([]);
   });
 
-  it.each(GATED_TOOLS)('gives the known tool %s a name, a description and a risk', (tool) => {
+  it.each(GATED_TOOLS)('gives the known tool %s a name and what happens once it is on', (tool) => {
     const rows: ApprovalToolRow[] = approvalToolRows(info({ tools: [setting(tool, false)] }));
     const row = rows[0];
 
     expect(row?.id).toBe(tool);
     expect(text(row?.name)).not.toBe(tool);
-    text(row?.description);
-    text(row?.risk);
+    expect(text(row?.whenOn)).not.toBe(text(settings.approvalUnknownToolWhenOn));
   });
 
   it('describes every known tool in its own words', () => {
@@ -103,24 +103,22 @@ describe('approvalToolRows', () => {
     );
 
     expect(new Set(rows.map((row) => row.name)).size).toBe(GATED_TOOLS.length);
-    expect(new Set(rows.map((row) => row.description)).size).toBe(GATED_TOOLS.length);
+    expect(new Set(rows.map((row) => row.whenOn)).size).toBe(GATED_TOOLS.length);
   });
 
   it.each(['a_newer_tool', 'toString', 'constructor', '__proto__'])(
-    'shows the unknown tool %s by its id alone',
+    'shows the unknown tool %s by its id',
     (tool) => {
       const rows: ApprovalToolRow[] = approvalToolRows(info({ tools: [setting(tool, true)] }));
 
       expect(rows).toEqual([
         {
           id: tool,
-          displayId: tool,
           name: tool,
-          description: null,
-          risk: null,
-          autoApprove: true,
-          stateLabel: text(settings.approvalRunsAutomatically),
-          isRiskEmphasized: true,
+          whenOn: text(settings.approvalUnknownToolWhenOn),
+          cannotBeUndone: false,
+          isOn: true,
+          stateLabel: text(settings.approvalRunsByItself),
         },
       ]);
     }
@@ -141,30 +139,6 @@ describe('approvalToolRows', () => {
     expect(rows[1]?.name).toBe('a_newer_tool');
   });
 
-  it('labels a tool that runs automatically and emphasizes its risk', () => {
-    const rows: ApprovalToolRow[] = approvalToolRows(
-      info({ tools: [setting('interrupt_window', true)] })
-    );
-
-    expect(rows[0]).toMatchObject({
-      autoApprove: true,
-      stateLabel: text(settings.approvalRunsAutomatically),
-      isRiskEmphasized: true,
-    });
-  });
-
-  it('labels a tool that waits for approval and does not emphasize its risk', () => {
-    const rows: ApprovalToolRow[] = approvalToolRows(
-      info({ tools: [setting('interrupt_window', false)] })
-    );
-
-    expect(rows[0]).toMatchObject({
-      autoApprove: false,
-      stateLabel: text(settings.approvalWaitsForApproval),
-      isRiskEmphasized: false,
-    });
-  });
-
   it('reads each row state from its own entry', () => {
     const rows: ApprovalToolRow[] = approvalToolRows(
       info({
@@ -172,49 +146,46 @@ describe('approvalToolRows', () => {
       })
     );
 
-    expect(rows.map((row) => row.autoApprove)).toEqual([true, false]);
+    expect(rows.map((row) => row.isOn)).toEqual([true, false]);
     expect(rows.map((row) => row.stateLabel)).toEqual([
-      text(settings.approvalRunsAutomatically),
-      text(settings.approvalWaitsForApproval),
+      text(settings.approvalRunsByItself),
+      text(settings.approvalAsksYou),
     ]);
   });
 
-  it('keeps the same name, description and risk whether the tool is on or off', () => {
-    const [on] = approvalToolRows(info({ tools: [setting('interrupt_window', true)] }));
-    const [off] = approvalToolRows(info({ tools: [setting('interrupt_window', false)] }));
+  it.each([true, false])(
+    'marks opening and closing a window, and no other tool, as not to be undone (on: %s)',
+    (isOn) => {
+      const rows = approvalToolRows(
+        info({ tools: GATED_TOOLS.map((tool) => setting(tool, isOn)) })
+      );
 
-    expect([on?.name, on?.description, on?.risk]).toEqual([off?.name, off?.description, off?.risk]);
-  });
+      expect(rows.filter((row) => row.cannotBeUndone).map((row) => row.id)).toEqual([
+        'open_window',
+        'close_window',
+      ]);
+    }
+  );
 });
 
-describe('planReviewRow', () => {
-  it('reviews new plans first when the gate is on, with no risk line', () => {
-    const row: PlanReviewRow = planReviewRow(info({ plansRequireApproval: true }));
+describe('planWithoutReviewRow', () => {
+  it.each([
+    { required: true, isOn: false, state: () => settings.approvalAsksYou },
+    { required: false, isOn: true, state: () => settings.approvalRunsByItself },
+  ])(
+    'is on ($isOn) exactly while no review is required, and never to be undone',
+    ({ required, isOn, state }) => {
+      const row: PermissionRow = planWithoutReviewRow(info({ plansRequireApproval: required }));
 
-    expect(row).toEqual({
-      required: true,
-      stateLabel: text(settings.planReviewFirst),
-      risk: null,
-    });
-  });
-
-  it('runs new plans without review when the gate is off, and says what can happen', () => {
-    const row: PlanReviewRow = planReviewRow(info({ plansRequireApproval: false }));
-
-    expect(row).toEqual({
-      required: false,
-      stateLabel: text(settings.planRunsWithoutReview),
-      risk: text(settings.planReviewOffRisk),
-    });
-  });
+      expect(row).toMatchObject({ isOn, stateLabel: text(state()), cannotBeUndone: true });
+    }
+  );
 
   it('does not take its state from the tools', () => {
     const allAutomatic = GATED_TOOLS.map((tool) => setting(tool, true));
-    const row: PlanReviewRow = planReviewRow(
-      info({ tools: allAutomatic, plansRequireApproval: true })
-    );
+    const row = planWithoutReviewRow(info({ tools: allAutomatic, plansRequireApproval: true }));
 
-    expect(row.required).toBe(true);
+    expect(row.isOn).toBe(false);
   });
 });
 
@@ -256,29 +227,22 @@ describe('isApprovalSettingsReadOnly', () => {
 });
 
 describe('approvalUpdateFailure', () => {
-  it.each<[string, boolean, 'tool' | 'plan']>([
-    ['interrupt_window', true, 'tool'],
-    ['interrupt_window', false, 'tool'],
-    ['require_approval', true, 'plan'],
-    ['require_approval', false, 'plan'],
-  ])('names %s and the reason (was on: %s, %s)', (id, wasOn, kind) => {
-    const reason = sanitizeForDisplay('the playbook could not be written');
-    const line: string = approvalUpdateFailure(id, reason, wasOn, kind);
+  const reason = sanitizeForDisplay('the playbook could not be written');
 
-    expect(line).toContain(id);
+  it.each(['close_window', 'a_newer_tool'])('names the row of %s and the reason', (tool) => {
+    const name = approvalToolRows(info({ tools: [setting(tool, false)] }))[0]?.name;
+    const line: string = approvalUpdateFailure(approvalToolName(tool), reason, false);
+
+    expect(line).toContain(text(name));
     expect(line).toContain(reason);
   });
 
-  it('gives each of the four cases its own line', () => {
-    const reason = sanitizeForDisplay('refused');
-    const lines = [
-      approvalUpdateFailure('interrupt_window', reason, true, 'tool'),
-      approvalUpdateFailure('interrupt_window', reason, false, 'tool'),
-      approvalUpdateFailure('interrupt_window', reason, true, 'plan'),
-      approvalUpdateFailure('interrupt_window', reason, false, 'plan'),
-    ];
+  it('says in which state the switch stayed', () => {
+    const name = approvalToolName('close_window');
 
-    expect(new Set(lines).size).toBe(lines.length);
+    expect(approvalUpdateFailure(name, reason, true)).not.toBe(
+      approvalUpdateFailure(name, reason, false)
+    );
   });
 });
 

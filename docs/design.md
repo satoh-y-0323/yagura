@@ -22,6 +22,8 @@ The screen is otherwise calm, so that a lit lamp is the first thing you see.
 | The band and the card that ask for permission | `gui/src/components/ApprovalDialog.svelte`; where the card is drawn: `gui/src/session/approval-card-place.ts` |
 | The map of every window, and one window on it | `gui/src/shell/MapPage.svelte`, `gui/src/components/MapTile.svelte` |
 | The Board, one task on it, and its details | `BoardPage.svelte`, `PlanBoard.svelte`, `TaskCard.svelte`, `TaskDetail.svelte` in `gui/src/components/`; the column of a task: `gui/src/plans/task-stages.ts` |
+| The Settings page and its sections | `SettingsPage.svelte` and the component of each section in `gui/src/components/`; the look of a row: the `settings-` classes in `gui/src/styles/components.css`; the order of the sections: `gui/src/settings/settings-sections.ts` |
+| The sample of a theme | `gui/src/components/ThemeSample.svelte` |
 | The Chat, who takes part, and its messages | `ChatDrawer.svelte`, `ChatParticipants.svelte`, `ChatMessageList.svelte` in `gui/src/components/`; what is formatted in a message: `gui/src/chat/message-format.ts`; what makes a group: `gui/src/chat/message-groups.ts` |
 | The icon and the look of each window status | `gui/src/status-presentation.ts` |
 
@@ -32,9 +34,11 @@ A component names a token and never writes a color, a text size, a radius or a d
 
 1. **Amber means it is your turn, and nothing else.** A window waits for your permission or your
    answer, a request waits for your decision, a plan waits for your review. A warning, a failed setting,
-   an unsaved change or a window waiting for another window is not amber: an icon and words say it.
+   an unsaved change or a window waiting for another window is not amber: an icon and words say it. The one
+   exception is the lamp in the sample of a theme, which is a picture of one.
 2. **Red means it cannot be undone.** Closing a window, deleting something. The one exception is the
    message of a failure and the frame of the field it is about: red text or a red line, never a filled red area.
+   The words **Cannot be undone** in [Settings](#the-settings) are red text as well.
 3. **Never color alone.** A status always has an icon with its own shape, and a word or a name that a
    screen reader reads.
 4. **Two strengths of text.** Text is either the ordinary color or the quiet one. There is no third,
@@ -217,6 +221,32 @@ write in has three lines, grows to eight and then scrolls. The terminal beside t
 Chat 300px; where the width you chose does not fit, the Chat is drawn narrower and is back at that width when there is
 room.
 
+### The Settings
+
+The sections start with what agents may do without you: Permissions, Notifications, Appearance, Keyboard, Profiles,
+Roles, Integrations. Permissions is shown first; after that, the section you were in last. A section starts with two
+sentences at most. What takes longer to say is folded below the rows, as **More about notifications** is; why
+something does not work now is never folded.
+
+Every section is made of rows without a frame, with a thin line between them. A row has on the left its name and one
+line that says what the setting does, and on the right the word for its state and then its switch or its buttons.
+What a row unfolds, and what it has to say about a key or a value that was refused, is under it across its whole width.
+Where the section is narrower than 480px, the right side goes under the left one. Rows that belong together have a small
+heading, not a frame. Only the section scrolls down, never a table or a list inside it, so there is one scroll bar.
+
+- **A switch in Permissions that is on means that it happens without asking you**, in every row, and the word beside it
+  is **Runs by itself** or **Asks you**. The line under the name says what an agent can do once it is on.
+- **Cannot be undone** stands in a row when what then runs ends a program or starts work that yagura cannot take back:
+  opening a window, closing a window, and running a plan nobody has read. It is there whether the switch is on or off,
+  and is part of what a screen reader says about the switch. A new row gets it by the same question, not by how often it
+  is used: interrupting an agent or posting a message can be followed by another message, so those do not have it.
+- **A theme is chosen by a sample** with the list, the lamp and the terminal in the colors of that theme, your own themes
+  included; System shows the light and the dark one, half each. The chosen one has a check mark and a heavier frame. The
+  sample is a picture: a screen reader hears the name and the line under it, nothing of the sample.
+- **A key is its own button.** Pressing it waits for the new key, and a row without a key says **Set a key…**. **Reset**
+  is only in a row that was changed and **Remove** only in one that has a key. When the button you pressed goes away, the
+  focus goes to the key of that row.
+
 ### Where yagura Asks for Permission
 
 When the window you are looking at asks, yagura asks you in a band on the weak lamp between its header and its
@@ -320,8 +350,8 @@ white until it can be read. The outline of a control and the edge of the weak la
 
 These pictures are the design yagura is moving toward, not screenshots of the app. The colors, sizes and
 controls in them are in place, and so are the first screen, the list of windows on the left, the header of a window, the
-Board, the Chat, the dialogs, the menus, the search and the map, which has the strip beside it in place of the places on
-top; the arrangement of the other screens follows one screen at a time.
+Board, the Chat, Settings, the dialogs, the menus, the search and the map, which has the strip beside it in place of the
+places on top.
 
 One window at work, two waiting:
 

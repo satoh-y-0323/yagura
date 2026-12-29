@@ -205,6 +205,7 @@
                 </select>
               {:else}
                 <input
+                  class="dialog-input"
                   value={row.value}
                   aria-label={plans.modelForAliasLabel(row.displayAlias)}
                   aria-describedby={isSaving ? savingId : undefined}
@@ -276,11 +277,8 @@
 
   .model-aliases__heading {
     margin: 0;
-    font-size: var(--text-xs);
+    font-size: var(--text-sm);
     font-weight: var(--weight-semibold);
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    color: var(--fg-muted);
   }
 
   .model-aliases__status {
@@ -300,7 +298,7 @@
 
   .model-aliases__failure {
     padding-left: var(--space-2);
-    border-left: 3px solid var(--fg-default);
+    border-left: var(--line-width-strong) solid var(--fg-default);
     color: var(--fg-default);
   }
 
@@ -309,10 +307,10 @@
     flex: 0 0 auto;
     align-items: center;
     justify-content: center;
-    width: 28px;
-    height: 28px;
+    width: var(--icon-button-size);
+    height: var(--icon-button-size);
     padding: 0;
-    border: 1px solid var(--line);
+    border: var(--line-width) solid var(--line-strong);
     border-radius: var(--radius-sm);
     background: none;
     color: var(--fg-default);
@@ -320,8 +318,8 @@
   }
 
   :global(.model-aliases__icon) svg {
-    width: 15px;
-    height: 15px;
+    width: var(--icon-md);
+    height: var(--icon-md);
     fill: none;
     stroke: currentColor;
     stroke-width: 2;
@@ -342,7 +340,7 @@
   .model-aliases__table th,
   .model-aliases__table td {
     padding: var(--space-1) var(--space-2);
-    border-bottom: 1px solid var(--line);
+    border-bottom: var(--line-width) solid var(--line);
     text-align: left;
     vertical-align: middle;
   }
@@ -377,7 +375,8 @@
 
   .model-aliases__value select,
   .model-aliases__value input {
-    flex: 1 1 160px;
+    flex: 1 1 auto;
+    width: 100%;
     min-width: 0;
   }
 

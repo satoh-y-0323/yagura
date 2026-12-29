@@ -1,7 +1,7 @@
 /**
  * The pure model behind the Settings page's Keyboard section: the rows, what a
  * recorded chord does, when editing is refused, the notices a row shows, and
- * the controller that turns a press on Change / Reset / Remove into a save.
+ * the controller that turns a press on a key, Reset or Remove into a save.
  * The component only renders these values.
  */
 import { writable, type Readable } from 'svelte/store';

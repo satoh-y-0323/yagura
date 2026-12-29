@@ -287,7 +287,9 @@ while the app runs: quitting yagura loses them without asking.
   it, with the pointer, `Enter` or `Space`, does nothing, and a menu stays open. A field that cannot
   be changed while it is being saved stays focusable and read only.
 - **Add role** and **Add argument** put focus in the new row's field.
-- A role's **Prompt** sits under its row, folded. `Enter` or `Space` on its heading opens and closes
+- **Edit** in the row of a role opens its fields under it, and **Hide fields** closes them; focus stays on that button.
+  A role you have just added, and one with changes you have not saved, is open from the start.
+- A role's **Prompt** is the last of its fields, folded. `Enter` or `Space` on its heading opens and closes
   it, as for any disclosure, and focus stays on the heading; `Tab` goes on into the text field. The
   text is read from the daemon when the heading is first opened (it reads **Reading the prompt…**
   meanwhile); a prompt you have typed is a draft like the rest of the role table. If the daemon
@@ -295,12 +297,14 @@ while the app runs: quitting yagura loses them without asking.
   and says why, while a prompt is longer than 16,384 bytes.
 - When the row you are in goes away, whether you removed it or an AI or another client changed
   what it shows, focus moves to the next row, else to the row before it, else to the heading of the
-  section. In a row, focus goes to its main control, such as a role's name field or a task's
+  section. In a row, focus goes to its main control, such as the **Edit** button of a role or a task's
   card.
+- When a button goes away because you pressed it, such as **Reset** or **Remove** beside a key, focus moves to the main
+  control of its row, which is the key itself.
 - When rows change order because of a change made elsewhere (a card moves to another column, the
   role table is read again), focus stays on the same control of the same thing.
 - Opening Settings from the sidebar or `toggle-settings` puts focus on the selected section in its
-  nav (**Appearance** the first time; after that, the section last shown while the app runs).
+  nav (**Permissions** the first time; after that, the section last shown while the app runs).
   Choosing a section in the nav leaves focus on it. Opening Chat puts focus in its input.
 - **Notification settings** in the Notifications list opens Settings at the heading of the
   **Notifications** section. **How to install** on a notice opens the **Profiles** section at its
@@ -428,15 +432,16 @@ which cannot tell `Ctrl+Tab` from `Tab` or `Ctrl+Shift+a` from `Ctrl+a`.
 
 ## Changing a Key from Settings
 
-Open Settings and choose the **Keyboard** section. Each operation has a row with **Change**,
-**Reset** (back to the default) and **Remove** (no key). A button that would change nothing (for
-example **Reset** on a key that is already the default) stays in the row, dimmed, and says why.
+Open Settings and choose the **Keyboard** section. Each operation has a row with its key, which is a
+button; an operation without a key has **Set a key…** there. **Remove** (no key) is in the row of an
+operation that has a key, and **Reset** (back to the default) in the row of one whose key is not the
+default, which is marked **Changed**.
 
-- **Change** listens for the next key combination. Press it to assign it; `Esc` cancels.
+- Press the key, and yagura waits for the next key combination. Press that to assign it; `Esc` cancels.
 - A combination that another operation already uses is moved to the operation you are editing, and
-  the other operation is left without a key. The section tells you when this happens.
+  the other operation is left without a key. Both rows tell you when this happens.
 - A combination yagura refuses (see [Keys yagura Refuses](#keys-yagura-refuses)) is not saved, and
-  the section says why.
+  the row says why.
 - A change is saved to `keymap.toml` first and takes effect only once the save has succeeded. If
   saving fails, the section says so and the key stays as it was.
 - Changes apply at once; no restart is needed.

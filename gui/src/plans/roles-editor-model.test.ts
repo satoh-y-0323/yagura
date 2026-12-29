@@ -38,6 +38,7 @@ import {
   rolesReadFailed,
   rolesReadSucceeded,
   defaultRoleAfterEdit,
+  editedRoleRows,
   openRolePromptField,
   roleDraftRows,
   roleLaunchNote,
@@ -52,6 +53,7 @@ import {
   rolePromptUnreadableLine,
   rolePromptWaits,
   rolePromptWrites,
+  roleSummary,
   saveRoleTable,
   type RoleSavePorts,
 } from './roles-editor-model';
@@ -427,6 +429,41 @@ describe('rolePromptMark: what a folded row says about its prompt', () => {
         tone: 'plain',
       });
     });
+  });
+});
+
+describe('roleSummary: what a closed row says the role gives', () => {
+  const profiles = [launchProfile('codex-cli', [])];
+  const name = profiles[0]?.displayName;
+
+  it.each([
+    { row: { profile: '', model: 'big', effort: 'high' }, expected: 'Unassigned' },
+    { row: { profile: 'codex-cli', model: '', effort: '' }, expected: `${name}` },
+    {
+      row: { profile: 'codex-cli', model: 'big', effort: 'high' },
+      expected: `${name} · big · high`,
+    },
+    { row: { profile: 'gone', model: '', effort: 'high' }, expected: 'gone · high' },
+  ])('$expected', ({ row, expected }) => {
+    expect(roleSummary(profiles, row)).toBe(expected);
+  });
+});
+
+describe('editedRoleRows: the rows a page opened again shows open', () => {
+  const saved = { rows: keyedRows([draftRow('owner'), draftRow('tester')]), defaultRole: null };
+  const [owner, tester] = saved.rows;
+
+  it('is empty while the draft reads as the saved table', () => {
+    expect(editedRoleRows(saved, saved).size).toBe(0);
+  });
+
+  it('holds a new row and an edited one, and not the one left as it was', () => {
+    if (owner === undefined || tester === undefined) throw new Error('two rows were saved');
+    const edited = { ...tester, value: { ...tester.value, model: 'big' } };
+    const added = { id: 'new', value: draftRow('', { loadedName: null }) };
+    const draft = { rows: [owner, edited, added], defaultRole: null };
+
+    expect([...editedRoleRows(draft, saved)]).toEqual([tester.id, 'new']);
   });
 });
 

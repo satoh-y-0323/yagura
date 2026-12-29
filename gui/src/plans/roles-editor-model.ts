@@ -16,8 +16,13 @@ import {
   type RoleChoice,
 } from '../profile/launch-profile-choices';
 import type { KeyedRow } from '../settings/keyed-rows';
-import type { RoleDraftPrompt, RoleDraftRow } from '../settings/settings-drafts';
-import { plans } from '../ui-messages';
+import {
+  sameRole,
+  type RoleDraftPrompt,
+  type RoleDraftRow,
+  type RolesDraft,
+} from '../settings/settings-drafts';
+import { describeJoinedParts, plans } from '../ui-messages';
 
 /** The most a role's prompt may hold, in bytes after its line breaks are made single. */
 export const ROLE_PROMPT_LIMIT_BYTES = 16_384;
@@ -75,6 +80,36 @@ export function defaultRoleAfterEdit(
 /** The Default role picker's choices, one per row in row order; a row's name may be one just typed. */
 export function defaultRoleChoices(rows: readonly { name: string }[]): DefaultRoleChoice[] {
   return rows.map((row) => ({ name: row.name, label: sanitizeForDisplay(row.name) }));
+}
+
+/**
+ * What a role gives its windows, in one line: the profile by its name, or its
+ * id when it is not listed, then the model and the effort that are set.
+ */
+export function roleSummary(
+  profiles: readonly Pick<LaunchProfile, 'id' | 'displayName'>[],
+  row: Pick<RoleDraftRow, 'profile' | 'model' | 'effort'>
+): UiText {
+  if (row.profile === '') {
+    return plans.sourceUnassigned;
+  }
+  const profile = profiles.find((entry) => entry.id === row.profile);
+  return (
+    describeJoinedParts([
+      profile?.displayName ?? sanitizeForDisplay(row.profile),
+      sanitizeForDisplay(row.model),
+      sanitizeForDisplay(row.effort),
+    ]) ?? plans.sourceUnassigned
+  );
+}
+
+/** The ids of the rows of a draft that do not read as in the saved table, so a new one or an edited one. */
+export function editedRoleRows(draft: RolesDraft, saved: RolesDraft): ReadonlySet<string> {
+  return new Set(
+    draft.rows
+      .filter((row) => !saved.rows.some((entry) => sameRole(entry.value, row.value)))
+      .map((row) => row.id)
+  );
 }
 
 /** Whether `profileId` is a listed profile that gives its windows no way to read a role. */

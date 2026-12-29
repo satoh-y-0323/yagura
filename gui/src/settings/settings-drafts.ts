@@ -97,7 +97,8 @@ function editedPrompt(row: RoleDraftRow): string | null {
   return row.prompt !== null && row.prompt.text !== row.prompt.base ? row.prompt.text : null;
 }
 
-function sameRole(left: RoleDraftRow, right: RoleDraftRow): boolean {
+/** Whether two rows of the role table read the same, unsaved prompts included. */
+export function sameRole(left: RoleDraftRow, right: RoleDraftRow): boolean {
   return (
     left.name === right.name &&
     left.profile === right.profile &&
