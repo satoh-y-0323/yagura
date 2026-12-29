@@ -519,6 +519,8 @@ export const messagesEn = {
     renameWindowFailed: 'Could not rename the window',
     shortcutFailed: 'Could not carry out the keyboard shortcut',
     openWindowFailed: 'Could not open the window',
+    openedWindowNotListed:
+      'The window opened, but the window list could not be read, so it may not show yet',
     /**
      * A `name_taken` refusal when opening a window, followed by how to get past
      * it: the default name is one the daemon numbers. The reason carries no closing period.

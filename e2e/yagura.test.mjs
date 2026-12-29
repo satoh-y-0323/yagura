@@ -565,6 +565,16 @@ test("the first window is opened with a CLI and a folder on the screen that says
       await areReadable(page, START, "Dark");
       await app.capture("refused");
 
+      // Who has gone elsewhere before the answer stays there. Both in one go, so no answer is between.
+      const elsewhere = button("Chat", SIDEBAR);
+      await page.run(
+        "arguments[0].click(); arguments[1].focus();",
+        await page.find(OPEN_FIRST),
+        await page.find(elsewhere),
+      );
+      await page.find(reason);
+      assert.ok(await holdsFocus(page, elsewhere), "the answer took the focus");
+
       // The dialog starts from what is chosen here, and gives the focus back.
       await page.click(part("radio", "Custom command", START));
       await page.fill(command, "one token");

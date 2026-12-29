@@ -444,6 +444,7 @@
     type ViewContinuationRequest,
   } from '../session/focus-moves';
   import { provideModalFocusPort, type ModalFocusToken } from '../session/modal-focus-port';
+  import { isUserAtForm, openedWindowStep, type OpenedWindowStep } from '../session/opened-window';
   import { revealWindow, type RevealDeps } from '../session/room-navigation';
   import {
     applyLayoutSteps,
@@ -536,6 +537,8 @@
   const dialogForm = createLaunchForm(profileMemory);
   const startForm = createLaunchForm(profileMemory);
   let isAddDialogOpen = false;
+  /** Whether the dialog was opened on what the first screen has chosen. */
+  let isDialogFromStart = false;
   let addWindowDialog: { followReplacedChoice: (previous: string) => Promise<void> } | undefined;
 
   // Folder drag-drop. The subscription only exists while a form can take a folder;
@@ -4724,14 +4727,20 @@
 
   /** Opens the window the dialog submitted, which stays open on a refusal: the rejected input is in it. */
   async function openFromDialog(input: OpenWindowSubmission): Promise<void> {
-    await openSubmittedWindow(input);
+    const windowId = await launchSubmitted(input);
+    // The dialog is in front until it closes here, so the user is still at it.
+    const step = await showOpened(windowId, () => true);
+    if (step === 'tell' && isDialogFromStart) {
+      restartStartForm();
+    }
     closeAddDialog();
   }
 
   /** Opens the window the first screen submitted, and tells a refusal elsewhere once that is not in view. */
   async function openFromStart(input: OpenWindowSubmission): Promise<void> {
+    let windowId: string;
     try {
-      await openSubmittedWindow(input);
+      windowId = await launchSubmitted(input);
     } catch (error) {
       if (!isStartFormShown || isPageShown) {
         recordFailure(
@@ -4741,13 +4750,33 @@
       }
       throw error;
     }
+    if ((await showOpened(windowId, isUserAtStartForm)) === 'tell') {
+      restartStartForm();
+    }
+  }
+
+  /** Whether the user is at the first screen's form, or was when it went away. */
+  function isUserAtStartForm(): boolean {
+    const focused = document.activeElement;
+    return isUserAtForm({
+      focus: focusFacts(focused),
+      isFocusInForm: startFormElement()?.contains(focused) ?? false,
+      isCovered: get(shell).surface !== 'windows' || hasOpenModal(),
+    });
+  }
+
+  /** The first screen starts anew where it stays up after a launch, so nothing sent is sent again. */
+  function restartStartForm(): void {
+    if (isStartFormShown) {
+      startForm.open(offeredProfileOptions, null);
+    }
   }
 
   /**
-   * Opens a window as a form asked for it. A refusal is left to propagate: the
-   * form is where the rejected input still is, so that is where it is shown.
+   * Launches a window as a form asked for it, and returns its id. A refusal is left to propagate:
+   * the form is where the rejected input still is, so that is where it is shown.
    */
-  async function openSubmittedWindow(input: OpenWindowSubmission): Promise<void> {
+  async function launchSubmitted(input: OpenWindowSubmission): Promise<string> {
     noticeState = { ...noticeState, detectionWarning: null };
     // A blank detection definition is left out of the call: the core tells
     // "not provided" apart from an empty value, and validates both. One call
@@ -4803,13 +4832,31 @@
           )
         : { profileId: null, cwd: input.cwd ?? null, options: remembered.options };
     profileMemory.write(next);
+    return windowId;
+  }
+
+  /**
+   * Shows a window the user has just opened, and goes to it with the keyboard while they are still
+   * where they opened it from.
+   */
+  async function showOpened(
+    windowId: string,
+    isUserHere: () => boolean
+  ): Promise<OpenedWindowStep> {
     // The pane is created from the window list, the same path the core's
     // poll takes, so opening twice cannot produce two panes for one window.
-    await refreshWindowList();
-    // The user opened it, so go to it and let the keyboard follow.
-    if (get(registry).windows.some((entry) => entry.windowId === windowId)) {
+    const isListRead = await refreshWindowList();
+    const step = openedWindowStep({
+      isShown: get(registry).windows.some((entry) => entry.windowId === windowId),
+      isListRead,
+      isUserHere: isUserHere(),
+    });
+    if (step === 'go') {
       dispatchShell({ type: 'openedByUser', windowId });
+    } else if (step === 'tell') {
+      recordFailure('operation-failure', errors.openedWindowNotListed);
     }
+    return step;
   }
 
   /**
@@ -4829,10 +4876,12 @@
   /** Opens the dialog on what the first screen has chosen, which stays as it is there. */
   function openAddDialogFromStart(): void {
     showAddDialog(dialogForm.openWith($startForm));
+    isDialogFromStart = true;
   }
 
   function showAddDialog(opening: number): void {
     isAddDialogOpen = true;
+    isDialogFromStart = false;
     void reloadAddDialogProfiles(opening);
   }
 
@@ -5411,6 +5460,7 @@
                 isDropTarget={isDropTarget && dropForm === 'start'}
                 onSubmitAttempt={startForm.submitted}
                 onSubmit={openFromStart}
+                isUserHere={isUserAtStartForm}
                 onMoreOptions={openAddDialogFromStart}
               />
             </WorkArea>

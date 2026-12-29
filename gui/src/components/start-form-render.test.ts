@@ -69,6 +69,7 @@ function drawn(props: Record<string, unknown> = {}): string {
       isDropTarget: false,
       onSubmitAttempt: noop,
       onSubmit: () => Promise.resolve(),
+      isUserHere: () => true,
       onMoreOptions: noop,
       ...props,
     },

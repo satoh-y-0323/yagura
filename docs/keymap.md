@@ -351,7 +351,8 @@ while the app runs: quitting yagura loses them without asking.
   no focus when it comes up. When focus has nowhere else to go, such as after you closed the last window, it goes to the
   screen as a whole, where `Enter` and `Space` open nothing; `Tab` moves on to its first control. **More options…** opens
   New window on what you chose there, and gets the focus back when that closes. When the daemon refuses what you sent,
-  focus moves to the field the reason is about, or to **More options…** when that field is in New window.
+  focus moves to the field the reason is about, or to **More options…** when that field is in New window. When you have
+  moved elsewhere before the daemon answers, focus stays there, also when the window opens.
 - When the daemon refuses what you sent from New window or Rename, or **Custom command** is left
   empty, the dialog stays open, focus moves to the field the reason is about, and the reason is
   read out. **More options** opens by itself when that field is in it. A reason that belongs to no

@@ -62,6 +62,8 @@
   export let onSubmitAttempt: () => void;
   /** Opens the window. Rejects with the reason the attempt was refused. */
   export let onSubmit: (input: OpenWindowSubmission) => Promise<void>;
+  /** Whether the user is still at this form, asked when a refusal comes. */
+  export let isUserHere: () => boolean;
   /** Opens the New window dialog on what is chosen here. */
   export let onMoreOptions: () => void;
 
@@ -75,6 +77,7 @@
   let launchChoice: { focusField: (field: 'command' | 'cwd') => void } | undefined;
   let moreOptionsButton: HTMLButtonElement | null = null;
   let form: HTMLFormElement | null = null;
+  let screen: HTMLDivElement | null = null;
 
   // A reason that is about the CLI it was refused for goes when another one is chosen.
   $: if (refusal !== null && isFailureOver(refusal, values.profile)) {
@@ -89,9 +92,14 @@
   ].filter((id) => id !== null);
 
   // The only guard against a second submission, as an implicit submit from a field lands here too.
-  async function handleSubmit(): Promise<void> {
+  async function handleSubmit(event: SubmitEvent): Promise<void> {
     if (isSubmitting) {
       return;
+    }
+    // Not every web view focuses the button that is pressed, and focus tells whether the user is
+    // still here when the answer comes.
+    if (screen !== null && !screen.contains(document.activeElement)) {
+      event.submitter?.focus();
     }
     onSubmitAttempt();
     refusal = null;
@@ -120,20 +128,29 @@
   /**
    * Moves focus to the field the reason is told under, or to More options when it is about a
    * value in there, and shows why; with neither, focus stays where the user submitted from.
+   * A user who has gone elsewhere meanwhile keeps the focus there.
    */
   async function showRefusal({ field, about }: OpenRefusal): Promise<void> {
     await tick();
-    if (field === 'cwd' || field === 'command') {
-      launchChoice?.focusField(field);
-    } else if (about !== null) {
-      moreOptionsButton?.focus();
+    if (isUserHere()) {
+      if (field === 'cwd' || field === 'command') {
+        launchChoice?.focusField(field);
+      } else if (about !== null) {
+        moreOptionsButton?.focus();
+      }
     }
     // The focus scrolls only the field into view, and the reason is below it.
     form?.querySelector('.field-error, .form-error')?.scrollIntoView({ block: 'nearest' });
   }
 </script>
 
-<div class="start-form" role="region" aria-label={workArea.newWindow} tabindex="-1">
+<div
+  class="start-form"
+  bind:this={screen}
+  role="region"
+  aria-label={workArea.newWindow}
+  tabindex="-1"
+>
   {#if reopen !== null}
     <ReopenOffer offer={reopen} {onChooseWindows} />
   {/if}

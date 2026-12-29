@@ -161,6 +161,7 @@ export const dummyMessages = {
     renameWindowFailed: 'DUMMY_renameWindowFailed',
     shortcutFailed: 'DUMMY_shortcutFailed',
     openWindowFailed: 'DUMMY_openWindowFailed',
+    openedWindowNotListed: 'DUMMY_openedWindowNotListed',
     nameTakenOpenFailure: (reason) => `DUMMY_nameTakenOpenFailure(${reason})`,
     detectionLoadFailed: 'DUMMY_detectionLoadFailed',
     // One summary per boundary-failure call site, plus the prefix that
