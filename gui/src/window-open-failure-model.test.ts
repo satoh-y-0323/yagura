@@ -14,7 +14,8 @@ import { sanitizeForDisplay } from './display/untrusted-text';
 import type { CommandFailure } from './ipc/session-boundary';
 import {
   describeWindowOpenFailure,
-  hasFailureField,
+  failureFieldOnForm,
+  isFailureOver,
   openFailureField,
   shouldDropRememberedCwd,
 } from './window-open-failure-model';
@@ -329,7 +330,7 @@ describe('openFailureField: a refusal is tied to the field the daemon named', ()
   });
 });
 
-describe('hasFailureField', () => {
+describe('failureFieldOnForm', () => {
   const FIELDS = ['cwd', 'name', 'role', 'model', 'effort', 'detection'] as const;
 
   it.each([
@@ -349,6 +350,24 @@ describe('hasFailureField', () => {
       ['cwd', 'name', 'detection'],
     ],
   ] as const)('knows the fields of the form for %s', (_name, facts, expected) => {
-    expect(FIELDS.filter((field) => hasFailureField(field, facts))).toEqual(expected);
+    expect(failureFieldOnForm(null, facts)).toBeNull();
+    expect(FIELDS.filter((field) => failureFieldOnForm(field, facts) === field)).toEqual(expected);
   });
+});
+
+describe('isFailureOver', () => {
+  it.each(['model', 'effort', 'detection'] as const)(
+    'drops a refused %s once another CLI is chosen',
+    (about) => {
+      expect(isFailureOver({ about, profile: 'painter' }, 'painter')).toBe(false);
+      expect(isFailureOver({ about, profile: 'painter' }, 'shell')).toBe(true);
+    }
+  );
+
+  it.each(['cwd', 'name', 'role', null] as const)(
+    'keeps a refusal of %s, which any CLI can meet',
+    (about) => {
+      expect(isFailureOver({ about, profile: 'painter' }, 'shell')).toBe(false);
+    }
+  );
 });

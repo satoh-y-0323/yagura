@@ -23,7 +23,8 @@
   import { buttons, errors, forms } from '../ui-messages';
   import {
     describeWindowOpenFailure,
-    hasFailureField,
+    isFailureOver,
+    failureFieldOnForm,
     openFailureField,
   } from '../window-open-failure-model';
   import type {
@@ -145,7 +146,14 @@
   let isSubmitting = false;
   let moreOpen = false;
   /** Why the last submission failed, and the field it belongs to; `null` names no field. */
-  let failure: { field: FailedField; line: UiText | DisplayLine } | null = null;
+  let failure: {
+    field: FailedField;
+    /** The field the refusal is about, which the form may no longer have; `null` for none. */
+    about: OpenFailureField | null;
+    /** The CLI that was chosen when the refusal came. */
+    profile: string;
+    line: UiText | DisplayLine;
+  } | null = null;
   let profileList: { focusSelected: () => void } | undefined;
   let launchOptions: { focusField: (key: 'model' | 'effort') => void } | undefined;
   let commandField: HTMLTextAreaElement | null = null;
@@ -157,29 +165,20 @@
 
   /** The profile the selection names, `null` while Custom is selected. */
   $: selectedProfile = profileOptions.find((entry) => entry.id === profileValue) ?? null;
-  // The field may be gone by the time the refusal comes, as another CLI can be chosen meanwhile.
-  let shownField: FailedField;
-  $: shownField =
-    failure === null ||
-    failure.field === null ||
-    failure.field === 'command' ||
-    hasFailureField(failure.field, {
-      isCustom: profileValue === '',
-      offersRoles: roleOptions.length > 0,
-      axes: launchOptionAxes(profileOptions, profileValue).map(({ key }) => key),
-    })
-      ? (failure?.field ?? null)
-      : null;
-  $: cwdFailure = failure !== null && shownField === 'cwd' ? failure.line : null;
-  $: nameFailure = failure !== null && shownField === 'name' ? failure.line : null;
-  $: commandFailure = failure !== null && shownField === 'command' ? failure.line : null;
-  $: roleFailure = failure !== null && shownField === 'role' ? failure.line : null;
-  $: detectionFailure = failure !== null && shownField === 'detection' ? failure.line : null;
+  // A reason that is about the CLI it was refused for goes when another one is chosen.
+  $: if (failure !== null && isFailureOver(failure, profileValue)) {
+    failure = null;
+  }
+  $: cwdFailure = failure?.field === 'cwd' ? failure.line : null;
+  $: nameFailure = failure?.field === 'name' ? failure.line : null;
+  $: commandFailure = failure?.field === 'command' ? failure.line : null;
+  $: roleFailure = failure?.field === 'role' ? failure.line : null;
+  $: detectionFailure = failure?.field === 'detection' ? failure.line : null;
   $: launchOptionFailure =
-    failure !== null && (shownField === 'model' || shownField === 'effort')
-      ? { key: shownField, line: failure.line }
+    failure?.field === 'model' || failure?.field === 'effort'
+      ? { key: failure.field, line: failure.line }
       : null;
-  $: formFailure = failure !== null && shownField === null ? failure.line : null;
+  $: formFailure = failure !== null && failure.field === null ? failure.line : null;
   // What the daemon names an unnamed window: the profile's own name, else nothing it can be told.
   $: namePlaceholder = selectedProfile?.displayName ?? forms.namePlaceholder;
 
@@ -280,8 +279,13 @@
     failure = null;
     const submission = buildSubmission();
     if (submission === null) {
-      failure = { field: 'command', line: errors.missingCommand };
-      await focusFailedField();
+      failure = {
+        field: 'command',
+        about: null,
+        profile: profileValue,
+        line: errors.missingCommand,
+      };
+      await focusFailedField('command');
       return;
     }
 
@@ -292,15 +296,24 @@
       nameInput = '';
     } catch (error) {
       const refused = commandFailureOf(error);
+      // Another CLI can be chosen while the answer is awaited, so the form is asked as it is now.
+      await tick();
+      const about = openFailureField(refused);
       failure = {
-        field: openFailureField(refused),
+        field: failureFieldOnForm(about, {
+          isCustom: profileValue === '',
+          offersRoles: roleOptions.length > 0,
+          axes: launchOptionAxes(profileOptions, profileValue).map(({ key }) => key),
+        }),
+        about,
+        profile: profileValue,
         line: describeWindowOpenFailure(errors.openWindowFailed, refused),
       };
     } finally {
       isSubmitting = false;
     }
     if (failure !== null) {
-      await focusFailedField();
+      await focusFailedField(failure.field);
     }
   }
 
@@ -308,10 +321,7 @@
    * Moves focus to the field a refusal is told under, opening More options when it is
    * in there, and shows why; with no field, focus stays where the user submitted from.
    */
-  async function focusFailedField(): Promise<void> {
-    // `shownField` follows the failure and the chosen CLI once they settled.
-    await tick();
-    const field = shownField;
+  async function focusFailedField(field: FailedField): Promise<void> {
     if (field !== null && field !== 'cwd' && field !== 'command') {
       moreOpen = true;
     }

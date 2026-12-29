@@ -128,11 +128,18 @@ export function openFailureField(failure: CommandFailure): OpenFailureField | nu
 }
 
 /**
- * Whether the form has `field` now. Another CLI can be chosen while the answer
- * is awaited, and a refusal of a field that went with the old one has to be
- * told somewhere else.
+ * The field of the form a refusal of `about` is told under, `null` when the form
+ * has none for it: another CLI can be chosen while the answer is awaited, and
+ * the reason then has to be told somewhere else.
  */
-export function hasFailureField(field: OpenFailureField, facts: OpenFormFacts): boolean {
+export function failureFieldOnForm(
+  about: OpenFailureField | null,
+  facts: OpenFormFacts
+): OpenFailureField | null {
+  return about !== null && hasField(about, facts) ? about : null;
+}
+
+function hasField(field: OpenFailureField, facts: OpenFormFacts): boolean {
   switch (field) {
     case 'cwd':
     case 'name':
@@ -145,4 +152,15 @@ export function hasFailureField(field: OpenFailureField, facts: OpenFormFacts): 
     case 'detection':
       return facts.isCustom;
   }
+}
+
+/**
+ * Whether a refusal has nothing to do with the CLI that is `chosen` now: it is
+ * about a value only the CLI that was chosen when it came takes.
+ */
+export function isFailureOver(
+  { about, profile }: { about: OpenFailureField | null; profile: string },
+  chosen: string
+): boolean {
+  return chosen !== profile && (about === 'model' || about === 'effort' || about === 'detection');
 }
