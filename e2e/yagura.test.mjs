@@ -3811,6 +3811,47 @@ test("requests that come together are answered one after the other, the oldest f
     await settled(page, ofRival);
     await page.click(button("Deny", ofRival));
     assert.match(await second(1), DENIED);
+
+    // While another application is in front, one that ends under the keyboard makes room for one
+    // that waits, and for one that comes later, and the way back to the terminal is kept.
+    const third = await openAsker(app, "third", "scribe");
+    const ofThird = part("region", /^third wants to post/);
+    const over = part("region", "This request is over");
+    await page.click(row("typist"));
+    await app.clickTerminal("typist");
+    await typist.isTypedInto();
+    order(app, "asker", "broadcast_chat");
+    await settled(page, ofAsker);
+    order(app, "rival", "broadcast_chat");
+    await waitFor("both to be counted", async () =>
+      wordsOf(await page.drawn(ofAsker)).some((text) => /^1 of 2/.test(text)),
+    );
+    await toHeader(page);
+    await waitFor("the focus on the card", () => holdsFocus(page, ofAsker));
+    const receivedBefore = contents(typist.received);
+    // What the page hears of it, told to it alone, so that no window has to take the front.
+    const hears = (event) =>
+      page.run("window.dispatchEvent(new Event(arguments[0]));", event);
+    await hears("blur");
+    order(app, "asker", "leave");
+    await settled(page, ofRival);
+    await waitFor("the focus on the next", () => holdsFocus(page, ofRival));
+    await focusIsOn(page, /^Deny$/);
+    order(app, "rival", "leave");
+    await settled(page, over);
+    await focusIsOn(page, /^Back to the terminal$/);
+    order(app, "third", "broadcast_chat");
+    await settled(page, ofThird);
+    assert.deepEqual(await page.shown(over), []);
+    await waitFor("the focus on the last", () => holdsFocus(page, ofThird));
+    await focusIsOn(page, /^Deny$/);
+    await hears("focus");
+    await settled(page, ofThird);
+    await page.type(KEYS.enter);
+    assert.match(await third(0), DENIED);
+    await page.waitGone(ofThird);
+    assert.equal(contents(typist.received), receivedBefore);
+    await typist.isTypedInto();
   }));
 
 test("the notification bar tells no waiting window, and is there only as long as it holds a notice", () =>
