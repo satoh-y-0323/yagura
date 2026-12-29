@@ -1384,6 +1384,27 @@ test("a key is changed, refused and put back in Settings, and opens what it is f
     );
     await app.capture("refused");
 
+    // The row that is pressed next stays in view, far from the refusal, and its name keeps its room.
+    await page.layOut(700, 600);
+    await page.click(button(/^Go to window… (?!Re|Press)/, settings));
+    const waiting = button(/^Go to window… Press the keys/, settings);
+    const [pressed, around] = [
+      await page.box(waiting),
+      await page.box(settings),
+    ];
+    assert.ok(
+      pressed.top >= around.top && pressed.bottom <= around.bottom,
+      "the row that was pressed is out of view",
+    );
+    const share = await page.run(
+      `const row = arguments[0].closest("[data-focus-scope]");
+       return row.firstElementChild.clientWidth / row.clientWidth;`,
+      await page.find(waiting),
+    );
+    assert.ok(share > 0.3, `the name has ${share} of the row`);
+    await app.capture("recording-narrow");
+    await page.layOut(1200, 800);
+
     await page.click(button(none, settings));
     await page.find(button(/^Notifications Press the keys/, settings));
     await page.chord(chord, "y");

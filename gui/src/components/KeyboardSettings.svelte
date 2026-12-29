@@ -83,15 +83,26 @@
     return chordTextOf(chord, platform);
   }
 
-  /** Brings the answer to a key press into view, which the end of the page may hide under the row. */
+  /**
+   * Brings the answer to a key press into view, which the end of the page may hide under the row.
+   * Svelte calls `update` on every change of the section, so only another answer scrolls.
+   */
   function intoView(node: HTMLElement, notice: RowNotice): { update: (next: RowNotice) => void } {
     function show(next: RowNotice): void {
       if (next.kind !== 'lost') {
         node.scrollIntoView({ block: 'nearest' });
       }
     }
-    show(notice);
-    return { update: show };
+    let shown = notice;
+    show(shown);
+    return {
+      update: (next) => {
+        if (next !== shown) {
+          shown = next;
+          show(next);
+        }
+      },
+    };
   }
 
   /** What the key button of a row says: the key it has, or what pressing it does. */
@@ -125,7 +136,11 @@
           {@const isRecording = $controller.recording === row.action}
           {@const notice = $controller.notices[row.action]}
           {@const rowId = `${ROW_ID_PREFIX}${row.action}`}
-          <div class="settings-row keyboard-settings__row" data-focus-scope="action:{row.action}">
+          <div
+            class="settings-row"
+            class:keyboard-settings__row={!isRecording}
+            data-focus-scope="action:{row.action}"
+          >
             <div class="settings-row__text">
               <span class="settings-row__name" id="{rowId}-name"
                 >{settings.keyboardActionName(row.action)}</span
@@ -246,7 +261,8 @@
     color: var(--danger);
   }
 
-  /* The keys line up, so Remove and Reset never go under a long one. */
+  /* The keys line up, so Remove and Reset never go under a long one. A row that waits for a key says
+     too much for that, and leaves its text the room any other row does. */
   @container settings (inline-size >= 480px) {
     .keyboard-settings__row {
       grid-template-columns: minmax(0, 1fr) auto;
