@@ -2210,6 +2210,139 @@ async fn a_window_rebuilt_from_its_launch_record_numbers_its_reports_on_and_is_n
     );
 }
 
+/// Whether a window still owes its parent a report outlives the daemon the report was
+/// sent to, and so does the notice of an exit without one, also of an exit while no daemon
+/// was there. An exit is told once, however many daemons find the window exited.
+#[tokio::test]
+async fn an_exit_after_a_daemon_swap_is_told_once_and_only_for_a_window_that_owes_a_report() {
+    const NOTICE: &str = "[yagura window]";
+    let sandbox = Sandbox::new("recover-report-owed");
+    let log = sandbox.tree.path().join("input.log");
+    let detections = write_hooked_profile(&sandbox, &log);
+    write_registered_hooks(&sandbox);
+
+    let mut first = start_hooked(&sandbox, &detections).await;
+    let parent = first.open_profile_window(&sandbox, HOOKED_PROFILE).await;
+    let mut parent_log = ClientLog::new(&sandbox, "parent");
+    let mut children = Vec::new();
+    for tag in ["reported", "silent", "away", "last"] {
+        let child_log = ClientLog::new(&sandbox, tag);
+        let opening = open_as(&mut parent_log, &parent, Some(HOOKED_PROFILE), &child_log);
+        first
+            .start_client_once(&parent, &parent_log, &opening)
+            .await;
+        let child = opened_window(&mut parent_log, &opening, &parent).await;
+        children.push((child, child_log));
+    }
+    let (reported, reported_log) = &mut children[0];
+    assert_eq!(
+        report_from(&mut first, reported_log, reported, "DONE")
+            .await
+            .as_deref(),
+        Some(parent.as_str())
+    );
+    let ids: Vec<String> = children.into_iter().map(|(id, _)| id).collect();
+    let [reported, silent, away, last] = ids.as_slice() else {
+        panic!("four windows were opened: {ids:?}");
+    };
+    until_report_owed(&sandbox, reported, false).await;
+    for window_id in [silent, away, last] {
+        until_report_owed(&sandbox, window_id, true).await;
+    }
+    first.kill_keeping_windows();
+    end_child(&sandbox, away).await;
+
+    let second = start_hooked(&sandbox, &detections).await;
+    for window_id in [reported, silent] {
+        end_child(&sandbox, window_id).await;
+    }
+    for window_id in [silent, away] {
+        until_exit_kept(&sandbox, &parent, window_id).await;
+        until_report_owed(&sandbox, window_id, false).await;
+    }
+    second.kill_keeping_windows();
+
+    let mut third = start_hooked(&sandbox, &detections).await;
+    let told = |printed: &str| -> Vec<String> {
+        printed
+            .lines()
+            .filter(|line| line.starts_with(NOTICE))
+            .map(str::to_owned)
+            .collect()
+    };
+    let lines = told(&door_output(&mut third, &sandbox, &mut parent_log, &parent).await);
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    for window_id in [silent, away] {
+        assert!(
+            lines.iter().any(|line| line.contains(window_id)),
+            "{window_id}: {lines:?}"
+        );
+    }
+    third.kill_keeping_windows();
+
+    // Every window that ended is found exited anew, and only the last end is news.
+    let mut fourth = start_hooked(&sandbox, &detections).await;
+    for window_id in [reported, silent, away] {
+        exited_listing(&mut fourth, &sandbox, window_id).await;
+    }
+    end_child(&sandbox, last).await;
+    until_exit_kept(&sandbox, &parent, last).await;
+    let lines = told(&door_output(&mut fourth, &sandbox, &mut parent_log, &parent).await);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains(last), "{lines:?}");
+}
+
+/// Ends the CLI of `window_id`, as one that ends by itself: no daemon is asked.
+async fn end_child(sandbox: &Sandbox, window_id: &str) {
+    let record = record_of(sandbox, window_id);
+    let child = handle_of(
+        record.child_pid.expect("the record names the child"),
+        record.child_start.as_deref(),
+    );
+    kill_and_wait(&child, "the window's CLI").await;
+}
+
+/// Waits until the notice of `window_id` is kept for `parent`.
+async fn until_exit_kept(sandbox: &Sandbox, parent: &str, window_id: &str) {
+    let deadline = tokio::time::Instant::now() + HANG_GUARD;
+    while !common::store_fixtures::inbox_parcel_keys(&store_db(sandbox), parent)
+        .is_some_and(|keys| keys.iter().any(|key| key.contains(window_id)))
+    {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the exit of {window_id} was never kept for the parent; daemon log:\n{}",
+            sandbox.daemon_log()
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// Waits until `window_id`'s row says whether it owes a report.
+async fn until_report_owed(sandbox: &Sandbox, window_id: &str, expected: bool) {
+    let deadline = tokio::time::Instant::now() + HANG_GUARD;
+    loop {
+        let owed: Option<bool> = store::open_readonly(&store_db(sandbox))
+            .ok()
+            .and_then(|conn| {
+                conn.query_row(
+                    "SELECT report_owed FROM windows WHERE window_id = ?1",
+                    [window_id],
+                    |row| row.get(0),
+                )
+                .ok()
+            })
+            .flatten();
+        if owed == Some(expected) {
+            return;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "{window_id}'s row never said report_owed = {expected}: {owed:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
 /// The session store of the sandbox's instance.
 fn store_db(sandbox: &Sandbox) -> PathBuf {
     sandbox.data_root().join("yagura.db")

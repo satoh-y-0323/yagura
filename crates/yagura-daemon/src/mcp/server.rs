@@ -1306,7 +1306,11 @@ impl<T: DaemonTransport + 'static> YaguraMcpServer<T> {
             timeout_sec of 0 returns right away without waiting. When no report is returned, \
             awaiting lists the windows that have not exited and would report to you, each with \
             window_id, name, status and mcp_connected; one whose mcp_connected is false has no \
-            MCP connection to report through. From an MCP client's point of \
+            MCP connection to report through. The call also returns early, with no report, \
+            when one of those windows keeps waiting for approval or exits without a report \
+            of its latest work: window_events then lists its window_id and event \
+            (waiting_approval or exited). Each event is given once, here or as a one-line \
+            notice starting with \"[yagura window]\". From an MCP client's point of \
             view this is a blocking call, so keep timeout_sec below your own request timeout; \
             a value above the daemon's maximum is rejected as invalid_argument. Only a window \
             can wait for reports; any other connection gets auth_failed.",

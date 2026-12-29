@@ -452,7 +452,7 @@ pub(super) async fn await_verdict<T: GatedTool>(
 pub(super) enum PermittedAction {
     SendText(String, Sender, Permit<SendMessage>),
     Interrupt(InterruptMeans, Permit<InterruptWindow>),
-    Close(bool, Permit<CloseWindow>),
+    Close(super::CloseRequest, Permit<CloseWindow>),
     SendHandoff {
         text: String,
         sender: Sender,
@@ -487,7 +487,7 @@ pub(super) fn gate_approved(action: PendingAction, detected: DetectedStatus) -> 
             PermittedAction::SendText(text, sender, Permit::issue())
         }
         PendingAction::Interrupt(means) => PermittedAction::Interrupt(means, Permit::issue()),
-        PendingAction::Close(force) => PermittedAction::Close(force, Permit::issue()),
+        PendingAction::Close(request) => PermittedAction::Close(request, Permit::issue()),
         PendingAction::SendHandoff {
             text,
             sender,

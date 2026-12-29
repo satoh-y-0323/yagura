@@ -102,8 +102,9 @@ pub async fn send_report<T: DaemonTransport>(
 
 /// `wait_for_report`: `timeout_sec` is required; `0` returns at once. Replies
 /// with `{ "reports": [...] }`, each report carrying the wire's keys with an
-/// absent `attachment_id` or `task` as `null`. An `awaiting` list the daemon sent is
-/// passed through; without one the key is left out.
+/// absent `attachment_id` or `task` as `null`. An `awaiting` or
+/// `window_events` list the daemon sent is passed through; without one the key
+/// is left out.
 ///
 /// # Errors
 ///
@@ -122,12 +123,21 @@ pub async fn wait_for_report<T: DaemonTransport>(
         .await
         .map_err(map_transport_error)?;
     match response {
-        DaemonMessage::Reports { reports, awaiting } => {
+        DaemonMessage::Reports {
+            reports,
+            awaiting,
+            window_events,
+        } => {
             let mut result = json!({ "reports": to_json(reports)? });
             // A daemon that sent no list leaves the key out, so an absent key
-            // never reads as "waiting on nobody".
-            if let (Some(awaiting), Value::Object(fields)) = (awaiting, &mut result) {
-                fields.insert("awaiting".to_string(), to_json(awaiting)?);
+            // never reads as "waiting on nobody" or "nothing happened".
+            if let Value::Object(fields) = &mut result {
+                if let Some(awaiting) = awaiting {
+                    fields.insert("awaiting".to_string(), to_json(awaiting)?);
+                }
+                if let Some(window_events) = window_events {
+                    fields.insert("window_events".to_string(), to_json(window_events)?);
+                }
             }
             Ok(result)
         }

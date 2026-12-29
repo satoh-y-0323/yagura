@@ -238,6 +238,11 @@ pub struct PolicyLimits {
     /// inbox's capacity is warned about by [`apply_limits`], which keeps the
     /// default.
     pub max_queued_per_sender: Option<u64>,
+    /// How long a window waits for approval before the window it reports to
+    /// is told, in seconds ([`DaemonConfig::approval_wait_notice_secs`]).
+    /// Signed, so a negative value reads as one out of range, which
+    /// [`apply_limits`] warns about, keeping the default.
+    pub approval_wait_notice_secs: Option<i64>,
     /// The longest one attachment ([`DaemonConfig::attachment_max_bytes`]).
     /// A value out of range is warned about by [`apply_limits`], which keeps
     /// the default; so are the four attachment keys below.
@@ -752,8 +757,25 @@ pub fn apply_limits(config: &mut DaemonConfig, limits: Option<&PolicyLimits>) {
             ),
         }
     }
+    if let Some(seconds) = limits.approval_wait_notice_secs {
+        match u64::try_from(seconds) {
+            Ok(seconds) if seconds <= APPROVAL_WAIT_NOTICE_MAX_SECS => {
+                config.approval_wait_notice_secs = seconds;
+            }
+            _ => tracing::warn!(
+                key = "approval_wait_notice_secs",
+                value = seconds,
+                default = config.approval_wait_notice_secs,
+                "playbook [limits] approval_wait_notice_secs must be between 0 and \
+                 {APPROVAL_WAIT_NOTICE_MAX_SECS}; the default is used"
+            ),
+        }
+    }
     apply_attachment_limits(config, limits);
 }
+
+/// The longest `[limits] approval_wait_notice_secs` a playbook may name.
+const APPROVAL_WAIT_NOTICE_MAX_SECS: u64 = 3600;
 
 const KIB: usize = 1024;
 

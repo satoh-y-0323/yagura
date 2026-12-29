@@ -1037,6 +1037,25 @@ fn wait_for_report_description_explains_awaiting() {
 }
 
 #[test]
+fn wait_for_report_description_says_a_childs_approval_wait_and_exit_end_it_too() {
+    let response = fetch_tools_list();
+    let tools = tools_array(&response);
+    let description = delivered_description(tools, "wait_for_report");
+
+    for named in [
+        "window_events",
+        "waiting_approval",
+        "exited",
+        "[yagura window]",
+    ] {
+        assert!(
+            description.contains(named),
+            "wait_for_report description must name {named:?}, got: {description:?}"
+        );
+    }
+}
+
+#[test]
 fn get_plan_description_explains_each_instruction_notice_state() {
     let response = fetch_tools_list();
     let tools = tools_array(&response);

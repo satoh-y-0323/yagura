@@ -300,6 +300,12 @@ pub struct DaemonConfig {
     /// with `[limits] max_queued_per_sender`.
     pub max_queued_per_sender: usize,
 
+    /// How long a window is seen to wait for approval, in seconds, before the
+    /// window it reports to is told; 0 tells at once. Defaults to
+    /// [`DEFAULT_APPROVAL_WAIT_NOTICE_SECS`]; a playbook overrides it with
+    /// `[limits] approval_wait_notice_secs`.
+    pub approval_wait_notice_secs: u64,
+
     /// The longest one attachment, in bytes. A playbook overrides it with
     /// `[limits] attachment_max_bytes`.
     pub attachment_max_bytes: usize,
@@ -555,6 +561,9 @@ pub const DEFAULT_INBOX_CAPACITY: usize = 64;
 /// Default value of [`DaemonConfig::max_queued_per_sender`].
 pub const DEFAULT_MAX_QUEUED_PER_SENDER: usize = 8;
 
+/// Default value of [`DaemonConfig::approval_wait_notice_secs`].
+pub const DEFAULT_APPROVAL_WAIT_NOTICE_SECS: u64 = 30;
+
 /// Default value of [`DaemonConfig::attachment_max_bytes`].
 pub const DEFAULT_ATTACHMENT_MAX_BYTES: usize = 256 * 1024;
 
@@ -736,6 +745,7 @@ impl Default for DaemonConfig {
             delivery: DeliverySpec::default(),
             inbox_capacity: DEFAULT_INBOX_CAPACITY,
             max_queued_per_sender: DEFAULT_MAX_QUEUED_PER_SENDER,
+            approval_wait_notice_secs: DEFAULT_APPROVAL_WAIT_NOTICE_SECS,
             attachment_max_bytes: DEFAULT_ATTACHMENT_MAX_BYTES,
             attachments_per_window: DEFAULT_ATTACHMENTS_PER_WINDOW,
             attachment_bytes_per_window: DEFAULT_ATTACHMENT_BYTES_PER_WINDOW,

@@ -353,6 +353,12 @@
 //! [`PlanTaskInfo`] carries `window_opened`, whether a window was ever opened
 //! for the task: a daemon start clears the `window_id` of a window that is
 //! gone, and without this the task read as one that never started.
+//!
+//! Revision 48 lets `wait_for_report` return for a child window that waits for
+//! approval or exited without a report. [`DaemonMessage::Reports`] carries an
+//! optional `window_events` ([`WindowEvent`]): which window, and what
+//! happened. Such an answer carries no report, as one whose wait timed out
+//! does, so a caller that ignores the field waits again as it did before.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -377,7 +383,7 @@ pub use screen_copy::{
 /// anything a peer can observe on the wire. It is what a peer reports when
 /// asked which wire it speaks, and what the GUI compares against before it
 /// uses a daemon at all.
-pub const PROTOCOL_REVISION: u32 = 47;
+pub const PROTOCOL_REVISION: u32 = 48;
 
 /// The largest column count, and the largest row count, a window takes.
 ///
@@ -4662,7 +4668,8 @@ pub enum DaemonMessage {
         note: Option<String>,
     },
     /// Response to [`ClientMessage::WaitForReport`]: every report taken, in
-    /// arrival order; empty when none arrived in time.
+    /// arrival order; empty when none arrived in time, or when the wait
+    /// returned for `window_events`.
     Reports {
         /// The reports taken from the calling window's inbox.
         reports: Vec<ReceivedReport>,
@@ -4672,6 +4679,13 @@ pub enum DaemonMessage {
         /// same as waiting on no window. Omitted from the wire when `None`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         awaiting: Option<Vec<AwaitingWindow>>,
+        /// What happened to the windows that would report to the caller, each
+        /// told once, here or as a notice in the caller's inbox; empty when
+        /// `reports` is not. `None` when the daemon does not report this,
+        /// which is not the same as nothing having happened. Omitted from the
+        /// wire when `None`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        window_events: Option<Vec<WindowEvent>>,
     },
     /// Response to [`ClientMessage::WriteAttachment`].
     AttachmentWritten {
@@ -5459,6 +5473,27 @@ pub struct AwaitingWindow {
     /// [`WindowInfo::mcp_connected`]. Omitted from the wire when `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mcp_connected: Option<bool>,
+}
+
+/// Something that happened to a window which would report to the caller of
+/// [`ClientMessage::WaitForReport`], as listed in
+/// [`DaemonMessage::Reports::window_events`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WindowEvent {
+    /// The window's id.
+    pub window_id: String,
+    /// What happened to it.
+    pub event: WindowEventKind,
+}
+
+/// What a [`WindowEvent`] tells of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WindowEventKind {
+    /// The window's CLI has been waiting for its user's approval.
+    WaitingApproval,
+    /// The window exited with no report of its latest work.
+    Exited,
 }
 
 /// The latest report recorded against a plan task.

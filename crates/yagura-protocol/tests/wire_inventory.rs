@@ -103,8 +103,8 @@ use yagura_protocol::{
     ResolvedAssignment, RestoreCandidate, ReviewMark, RoleEntry, RoleListEntry, RolePromptDetail,
     RolePromptSummary, RolePromptUnreadableReason, RoomRef, StatusBoot, StatusDetail,
     StatusDetailKind, TaskAssignment, TaskReport, TaskReportMark, TerminalSize, ToolAutoApprove,
-    UnknownReason, ViewState, WheelInput, WindowInfo, WindowMark, WindowStatus as WireWindowStatus,
-    WithdrawOutcome, WithdrawReason,
+    UnknownReason, ViewState, WheelInput, WindowEvent, WindowEventKind, WindowInfo, WindowMark,
+    WindowStatus as WireWindowStatus, WithdrawOutcome, WithdrawReason,
 };
 
 // ---------------------------------------------------------------------
@@ -252,6 +252,7 @@ wire_sample!(enum WithdrawReason => Resolved);
 wire_sample!(enum InterruptOutcome => StopRequested);
 wire_sample!(enum WithdrawOutcome => Withdrawn);
 wire_sample!(enum DeliveryState => Delivered);
+wire_sample!(enum WindowEventKind => WaitingApproval);
 wire_sample!(enum AssignmentSource => User);
 wire_sample!(enum ReportOutcome => Succeeded);
 wire_sample!(enum ReportState => Standing);
@@ -502,6 +503,7 @@ wire_sample!(struct AwaitingWindow {
     status,
     mcp_connected,
 });
+wire_sample!(struct WindowEvent { window_id, event });
 wire_sample!(struct ReceivedReport {
     from_window_id,
     from_name,
@@ -1083,7 +1085,11 @@ fn daemon_message_corpus() -> Vec<DaemonMessage> {
             state,
             note
         }),
-        wire_sample!(DaemonMessage::Reports { reports, awaiting }),
+        wire_sample!(DaemonMessage::Reports {
+            reports,
+            awaiting,
+            window_events,
+        }),
         wire_sample!(DaemonMessage::AttachmentWritten {
             attachment_id,
             total_bytes,
@@ -1396,6 +1402,19 @@ fn report_outcome_wire_variants() -> BTreeSet<String> {
                 ReportOutcome::Failed => "failed",
             };
             serde_spelling(&outcome, hand)
+        })
+        .collect()
+}
+
+fn window_event_kind_wire_variants() -> BTreeSet<String> {
+    [WindowEventKind::WaitingApproval, WindowEventKind::Exited]
+        .into_iter()
+        .map(|event| {
+            let hand = match &event {
+                WindowEventKind::WaitingApproval => "waiting_approval",
+                WindowEventKind::Exited => "exited",
+            };
+            serde_spelling(&event, hand)
         })
         .collect()
 }
@@ -1955,6 +1974,10 @@ fn current_enum_wire_variants() -> BTreeMap<String, BTreeSet<String>> {
         ),
         ("ReportOutcome".to_string(), report_outcome_wire_variants()),
         ("ReportState".to_string(), report_state_wire_variants()),
+        (
+            "WindowEventKind".to_string(),
+            window_event_kind_wire_variants(),
+        ),
         (
             "InstructionNoticeState".to_string(),
             instruction_notice_state_wire_variants(),

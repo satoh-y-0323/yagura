@@ -254,6 +254,31 @@ fn max_queued_per_sender_sets_the_bound_and_one_out_of_range_is_warned_about_and
     }
 }
 
+/// `[limits] approval_wait_notice_secs` sets how long an approval wait goes on before it
+/// is told, 0 being at once. A value outside 0 to an hour does not fail the load: merging
+/// it warns naming the key and leaves the default.
+#[test]
+fn approval_wait_notice_secs_sets_the_delay_and_one_out_of_range_is_warned_about() {
+    assert_eq!(DaemonConfig::default().approval_wait_notice_secs, 30);
+    for (value, expected, warns) in [
+        (0, 0, false),
+        (3600, 3600, false),
+        (3601, 30, true),
+        (-1, 30, true),
+    ] {
+        let policy = parse_policy(&format!("[limits]\napproval_wait_notice_secs = {value}\n"))
+            .unwrap_or_else(|err| panic!("{value} must load, got: {err}"));
+        let mut config = DaemonConfig::default();
+        let (events, ()) = capture_warn_events(|| apply_limits(&mut config, policy.limits()));
+        assert_eq!(config.approval_wait_notice_secs, expected, "{value}");
+        assert_eq!(
+            warned_about(&events, "approval_wait_notice_secs"),
+            warns,
+            "{value}"
+        );
+    }
+}
+
 /// `send_keys` in `auto_approve` names a tool that no longer exists: it is warned about
 /// and approves nothing, while the other names in the same list still approve.
 #[test]

@@ -45,6 +45,11 @@ require_approval = true
 #                                     # within 1 and the inbox's capacity (64)
 #                                     # -- a value outside is warned about
 #                                     # and the default 8 is used.
+# approval_wait_notice_secs = 30     # Seconds a window waits for approval in
+#                                     # its own CLI before the window it
+#                                     # reports to is told (0..=3600). 0 tells
+#                                     # it at once. A value outside is warned
+#                                     # about and the default 30 is used.
 # attachment_max_bytes = 262144       # Longest one attachment, in bytes
 #                                     # (1024..=2097152). A value outside a
 #                                     # range below is warned about and the

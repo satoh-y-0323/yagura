@@ -832,7 +832,7 @@ requester (see [Requester Identification](#requester-identification)).
 
 ## How the daemon delivers text
 
-Nothing a window is sent is typed into its CLI's input. A [`send_message`](#send_message), a [`send_handoff`](#send_handoff) to an existing window, a chat post, the chat announcement, the notice a task window starts with, the plan-approved notice and the report notice all go into the window's *inbox*, and the CLI takes them through a door its own extension points open: a hook, the request it is started with, or a command that queues a message on its session. A CLI answers a typed line as a prompt from its user, so typing text nobody wrote into it would leave what the CLI does with it to the model; a door hands it over as text the CLI's own hook or launch supplied.
+Nothing a window is sent is typed into its CLI's input. A [`send_message`](#send_message), a [`send_handoff`](#send_handoff) to an existing window, a chat post, the chat announcement, the notice a task window starts with, the plan-approved notice, the report notice and the [window notice](#window-notice) all go into the window's *inbox*, and the CLI takes them through a door its own extension points open: a hook, the request it is started with, or a command that queues a message on its session. A CLI answers a typed line as a prompt from its user, so typing text nobody wrote into it would leave what the CLI does with it to the model; a door hands it over as text the CLI's own hook or launch supplied.
 
 **Doors.** A window's CLI runs these commands from its hooks. Like `yagura-daemon --emit-status` (see [StatusEvent Authentication](#statusevent-authentication)), each is bound to its window by `YAGURA_WINDOW_ID` and `YAGURA_STATUS_TOKEN` -- or by the credentials file named by `--credentials <path>`, in a window whose profile keeps them out of the environment -- does nothing outside a yagura window (an empty value counts as unset), and can read only its own window's inbox. The credentials alone are not enough: a door speaks for its window only while it runs in that window's process tree (see [Requester Identification](#requester-identification)), and a door started with a window's credentials from anywhere else is refused and prints nothing.
 
@@ -1841,18 +1841,20 @@ There is no `path` argument: a call that passes one is refused as `invalid_argum
 
 A window may report more than once (its parent may hand it more work). Only a window can report: a connection that has not identified as a window gets `auth_failed`. `send_report` is not subject to the approval gate: it writes nothing into any window's terminal itself; what reaches the parent's CLI is only the notice described under [wait_for_report](#wait_for_report).
 
+**A window that does not report**: when a window exits and still owes a report, or keeps waiting for approval, the daemon tells its parent -- the same window `send_report` would address, by the rule above. See [the window notice](#window-notice) for when it does.
+
 To consult someone while the work is still in progress, use the chat ([send_chat](#send_chat) / [broadcast_chat](#broadcast_chat)) rather than stopping at a terminal's own interactive question: it is the room every participant -- other windows, the parent and the user -- can talk in, and `@parent` is one of the addresses it accepts.
 
 ### wait_for_report
 
-Takes every report waiting in the calling window's inbox, oldest first, or waits for one to arrive.
+Takes every report waiting in the calling window's inbox, oldest first, or waits for one to arrive. It also returns when a window that would report to you stops for the user or ends without a report.
 
 **Input:**
 ```json
 { "timeout_sec": 60 }
 ```
 
-- `timeout_sec`: required. `0` returns at once with whatever is waiting (possibly nothing). Any other value waits until a report arrives or the time runs out; the maximum is `wait_timeout_max_secs` (daemon-configured, default 600, shared with [wait_for_status](#wait_for_status); see [Playbooks: Approval and Limits](#playbooks-approval-and-limits)), and a larger value is `invalid_argument`.
+- `timeout_sec`: required. `0` returns at once with whatever is waiting (possibly nothing). Any other value waits until a report arrives, a [window event](#window-events) happens or the time runs out; the maximum is `wait_timeout_max_secs` (daemon-configured, default 600, shared with [wait_for_status](#wait_for_status); see [Playbooks: Approval and Limits](#playbooks-approval-and-limits)), and a larger value is `invalid_argument`.
 
 **Output:**
 ```json
@@ -1867,11 +1869,12 @@ Takes every report waiting in the calling window's inbox, oldest first, or waits
       "task": { "plan_id": "plan-7", "task_id": "build-parser" },
       "at_ms": 1700000000000
     }
-  ]
+  ],
+  "window_events": []
 }
 ```
 
-When no report is returned -- a wait that timed out, or `timeout_sec` `0` with an empty inbox -- the reply also lists who you are waiting on:
+When no report is returned -- a wait that timed out or was ended by a window event, or `timeout_sec` `0` with an empty inbox -- the reply also lists who you are waiting on:
 
 ```json
 {
@@ -1879,13 +1882,39 @@ When no report is returned -- a wait that timed out, or `timeout_sec` `0` with a
   "awaiting": [
     { "window_id": "w-task", "name": "parser", "status": "running", "mcp_connected": true },
     { "window_id": "w-shell", "name": "pwsh", "status": "idle", "mcp_connected": false }
-  ]
+  ],
+  "window_events": []
 }
 ```
 
 `awaiting` holds every window that has not exited and whose report would be delivered to you right now -- decided by the same rule that addresses a report, so it never disagrees with where one would actually go. A window with `mcp_connected: false` has no MCP connection to report through, so no report can come from it until its CLI reaches yagura (see [list_windows](#list_windows) for what the value means). An empty list means no live window would report to you. The key is absent from a reply that returned reports; an absent `awaiting` is not an empty one. Each entry's `mcp_connected` means the same as in [list_windows](#list_windows).
 
 `attachment_id` and `task` are `null` when absent. Reports already waiting are returned at once; a wait that times out returns an empty `reports` list, which is not an error. Every report is handed out exactly once: taking it removes it from the inbox. A report that arrives while a `wait_for_report` is waiting is handed straight to that wait (to the one that started first, when there are several) and never sits in the inbox. A wait cut short because its connection closed puts back anything it had already been handed, so no report is lost that way. A task report stays in the ledger after it is taken, so [get_plan](#get_plan) still shows it.
+
+<a id="window-events"></a>**Window events**: `window_events` says what happened to a window whose report would be delivered to you:
+
+```json
+{
+  "reports": [],
+  "awaiting": [
+    { "window_id": "w-task", "name": "parser", "status": "waiting_approval", "mcp_connected": true }
+  ],
+  "window_events": [
+    { "window_id": "w-task", "event": "waiting_approval" }
+  ]
+}
+```
+
+| `event` | What happened |
+|---|---|
+| `waiting_approval` | The window's CLI has waited for the user's approval for `[limits] approval_wait_notice_secs` (30 seconds by default) and still does. Only the user can answer it |
+| `exited` | The window exited, normally or not, and still owed a report |
+
+- An event ends a wait at once, with `reports` empty; one that is held when you call is returned at once too. A reply has reports or events, never both: events held beside reports come with the next call. After a daemon restart, an exit told before it comes only as [the window notice](#window-notice), and no wait returns it.
+- Each event is told once, either here or by [the window notice](#window-notice). One returned here takes its notice back, and never ends another `wait_for_report`. Events of a wait that was cut short because its connection closed are kept, as its reports are.
+- The key is always there and is `[]` when nothing happened.
+
+[The window notice](#window-notice) says when an event is told and when it is not.
 
 Only a window can wait for reports; any other connection gets `auth_failed`. A waiting `wait_for_report` counts toward the same per-connection limit on outstanding waits as `wait_for_status` (`resource_exhausted` beyond it), and is subject to the same blocking behavior from an MCP client's point of view: keep `timeout_sec` below your client's own request timeout. A report waiting in an inbox is also kept in the session store (`yagura.db`), so it survives a daemon restart for a window the next daemon takes back; it leaves the store once it is taken, or with its window's record. A window that exits or is closed can no longer take its reports.
 
@@ -1901,6 +1930,31 @@ Only a window can wait for reports; any other connection gets `auth_failed`. A w
 - An empty inbox gets no notice, and neither does a report handed straight to a waiting `wait_for_report`.
 
 The notice is not put through the approval gate: its text is the daemon's own fixed line, in which only the count varies and nothing a reporting window wrote ever appears, and it goes only to the window the reports are addressed to -- the window that opened the reporter, or the owner of the plan whose task it runs.
+
+<a id="window-notice"></a>**The window notice**: when a [window event](#window-events) happens with no `wait_for_report` waiting, the daemon hands the parent's CLI one of these lines, in which only the window's ID varies:
+
+```
+[yagura window] Window w-task is waiting for approval; it does not go on until the user answers it.
+[yagura window] Window w-task exited without a report of its latest work.
+```
+
+It travels as the report notice does: through the parent's inbox, never typed, never handed to a parent whose status is `unknown`, and with no approval gate. A parent whose profile declares no `[delivery]`, one that is gone, and a window that no window opened get none; a parent without `[delivery]` is still told in a `wait_for_report` it has open at that moment.
+
+*Waiting for approval* is told when the window's status has been `waiting_approval` for `[limits] approval_wait_notice_secs` (see [Playbooks: Approval and Limits](#playbooks-approval-and-limits)).
+
+- It is the CLI's own question to its user. A request that waits for yagura's approval gate is not one.
+- One wait is told once. A stretch of `unknown` in the middle belongs to the same wait, its time does not count, and nothing is told during it. Any other status ends the wait, and the next one counts from zero.
+- When the wait ends before the notice was taken, the notice is taken back.
+- After a daemon restart a window that still waits may be told once more.
+
+*Exited without a report* is told when the window owes a report. A window owes one from its start, and none once it has called `send_report`, until it is given something new to do: a line submitted in it, by the user or by another program, a message, a handoff or a chat post handed to its CLI. The report notice and the window notice are not work, and neither is a line typed as the answer while the window's status is `waiting_approval`. This is kept over a daemon restart.
+
+- A window its parent closed with [`close_window`](#close_window) is not told to that parent. One closed by the user or by another window is.
+- A line typed into a window that owed nothing and was `idle` or `waiting_input`, such as the command that ends its CLI, is forgiven when the window exits without having been seen in any other status since. Whenever that is not certain, the exit is told: the status was unknown, the CLI showed another one as it ended, or the daemon was restarted in between. Work that the status never showed is forgiven too, such as some that ended with the window within about half a second.
+- An exit is told once. One while no daemon ran is told when the next daemon has taken the window back. If the daemon is ended by force just as an exit is told, the next one may tell it once more.
+- Nothing is told when the daemon stops, or when the parent has ended too.
+
+The inbox holds at most one window notice for each window: an exit takes the place of a wait for approval that was not taken yet.
 
 ### write_attachment
 
@@ -2106,6 +2160,8 @@ interrupt_bytes = [3]                                # byte sequence interrupt_w
 wait_timeout_max_secs = 600                          # upper bound accepted for wait_for_status's timeout_sec
 max_queued_per_sender = 8                            # envelopes one sender may leave waiting in one window
                                                       # (1..=64)
+approval_wait_notice_secs = 30                       # how long a window waits for approval before the window it
+                                                      # reports to is told, in seconds (0..=3600; 0 = at once)
 attachment_max_bytes = 262144                         # longest one attachment, in bytes (1024..=2097152)
 attachments_per_window = 64                           # attachments one window may keep (1..=1024)
 attachment_bytes_per_window = 2097152                 # their total bytes (attachment_max_bytes..=67108864)
@@ -2130,6 +2186,7 @@ exclude_detections = ["generic-shell"]                # detection definition nam
 - `[limits]` is optional. Only the fields actually present override the daemon's built-in defaults; anything omitted (including the whole `[limits]` table) keeps the default.
 - `[limits].approval_timeout_secs`, when present, must be within `1..=600`; a value outside that range fails the **whole playbook** to load, not just this key -- the same as any other schema violation. The daemon's own built-in default is 60s, so omitting the key has the same effect as writing `60`.
 - `[limits].max_queued_per_sender`, when present, is how many envelopes one sender -- a window, or every caller that is no window, together -- may leave waiting in one window's inbox (see [How the daemon delivers text](#how-the-daemon-delivers-text)). A value outside `1..=64` (64 is the inbox's own capacity) does not fail the playbook: the daemon logs a warning naming the key and keeps the built-in default, 8.
+- `[limits].approval_wait_notice_secs`, when present, is how many seconds a window keeps waiting for approval before the window it reports to is told (see [the window notice](#window-notice)); `0` tells it at once, and so again each time the status leaves `waiting_approval` for a known one and comes back, however shortly. A value outside `0..=3600` does not fail the playbook: the daemon logs a warning naming the key and keeps the built-in default, 30.
 - The five `attachment_*` keys of `[limits]` bound [attachments](#write_attachment). A value outside its range does not fail the playbook: the daemon logs a warning naming the key and keeps the built-in default. A default read length longer than the longest allowed read is cut down to it.
 - `[limits].interrupt_bytes` is what [`interrupt_window`](#interrupt_window) writes to a window whose profile declares no `[interrupt]` table, or that was opened without a profile; a profile's `[interrupt]` names its own keys (see [Interrupt](../profiles/README.md#interrupt)).
 - `[limits].handoff_ready_timeout_secs`, `handoff_delivery_timeout_secs` and `chat_delivery_max` are deprecated: nothing is typed into a window any more, and a handoff does not wait for its envelope to be taken. Each still loads, whatever its value, with a warning naming it, and has no effect. `[chat] monologue_max` and `[chat] repetition_distance` are retired the same way: a room no longer halts on consecutive posts from one participant, and posts are compared by character-pair similarity (see [A chat message is untrusted input](#a-chat-message-is-untrusted-input-bounded-to-the-rooms-own-participants)), so `repetition_similarity_percent` replaces the distance.
@@ -2138,7 +2195,7 @@ exclude_detections = ["generic-shell"]                # detection definition nam
 - An empty file, or a file with `[approval]` omitted entirely, is valid TOML and loads successfully -- approval then auto-approves nothing, the same as no playbook at all.
 - **The daemon does not exit when a playbook fails to load or the configured path does not exist.** It logs a warning and continues running with every non-self, non-approver destructive operation denied (fail-closed degrades gracefully; a broken playbook must never take down the windows it would have governed).
 - `[approval].auto_approve` and `[plans].require_approval` take effect the moment they are switched from the GUI's Settings > Permissions section (see [Changing approvals from the GUI](#changing-approvals-from-the-gui) below). Every other setting in this file -- and a change to either of those two made by editing the file directly, rather than through that section -- is still read exactly once, at daemon startup: there is no hot reload for them, and changing them requires restarting the daemon.
-- Operational parameters other than `approval_timeout_secs`, `interrupt_bytes`, `wait_timeout_max_secs`, `max_queued_per_sender`, the `attachment_*` keys and `[chat]` (e.g. the close grace period, rate-limit burst/refill, `read_output` bounds) are built-in defaults and cannot be overridden by a playbook.
+- Operational parameters other than `approval_timeout_secs`, `interrupt_bytes`, `wait_timeout_max_secs`, `max_queued_per_sender`, `approval_wait_notice_secs`, the `attachment_*` keys and `[chat]` (e.g. the close grace period, rate-limit burst/refill, `read_output` bounds) are built-in defaults and cannot be overridden by a playbook.
 
 ### Changing approvals from the GUI
 

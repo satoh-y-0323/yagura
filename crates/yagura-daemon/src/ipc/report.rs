@@ -25,6 +25,9 @@
 //! sent is shown to no waiter and no door until its row is written, and the
 //! reports show in the order they were sent: `send_report` answers for one
 //! whose row could not be written by refusing it, and it never shows.
+//!
+//! What happened to a window that owes a report comes the same way
+//! ([`child_event`]), in an answer that carries no report.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -34,8 +37,8 @@ use std::time::Duration;
 use tokio::sync::oneshot;
 use yagura_protocol::{
     AwaitingWindow, DaemonMessage, DaemonPush, DeliveryState, REPORT_SUMMARY_MAX_BYTES,
-    ReceivedReport, ReportOutcome, ReportTaskRef, WindowStatus, validate_attachment_id,
-    validate_handoff_text,
+    ReceivedReport, ReportOutcome, ReportTaskRef, WindowEvent, WindowStatus,
+    validate_attachment_id, validate_handoff_text,
 };
 
 use crate::approval::ApprovalBroker;
@@ -55,6 +58,11 @@ use super::attachment;
 use super::notice_queue;
 use super::plan::{self, PlanRuntime};
 use super::{ConnectionState, Outbound, error_msg, now_ms};
+
+mod child_event;
+
+pub(super) use child_event::ChildEvent;
+use child_event::HeldEvent;
 
 /// How many reports one window's inbox holds before `send_report` to it is
 /// refused with `resource_exhausted`.
@@ -84,6 +92,8 @@ pub struct ReportInboxes {
     /// Numbers every inbox's stretches. Kept outside the inboxes because an
     /// idle inbox is dropped and recreated, which would reuse its numbers.
     next_stretch: AtomicU64,
+    /// Numbers the notices of the events held.
+    next_notice: AtomicU64,
     /// Each window's places in the store, kept outside the inboxes for the
     /// same reason: a place given once is never given again while the
     /// window's entry lives, so a row is only ever written and forgotten for
@@ -117,6 +127,10 @@ struct Inbox {
     /// entry: a window built again over the same holder has an inbox of its
     /// own, which the notice is put in once more.
     noticed: Option<(u64, Weak<WindowEntry>)>,
+    /// What happened to the windows that report here and was not told yet, by
+    /// window. Empty while a waiter is parked, but for one whose notice is on
+    /// its way to the CLI.
+    events: BTreeMap<String, HeldEvent>,
 }
 
 impl Inbox {
@@ -140,6 +154,7 @@ impl Inbox {
             && self.reserved == 0
             && self.out == 0
             && self.waiters.is_empty()
+            && self.events.is_empty()
     }
 }
 
@@ -208,6 +223,7 @@ impl ReportInboxes {
             inboxes: Mutex::new(HashMap::new()),
             next_waiter_id: AtomicU64::new(0),
             next_stretch: AtomicU64::new(0),
+            next_notice: AtomicU64::new(0),
             places: Mutex::new(HashMap::new()),
             unbound: Mutex::new(HashMap::new()),
         }
@@ -524,11 +540,12 @@ impl ReportInboxes {
         }
     }
 
-    /// Takes what `window_id`'s inbox queues, uncommitted ([`TakenReports`]),
-    /// or -- when it is empty, waiting is asked
-    /// for and the connection may hold one more wait -- parks a waiter on it.
-    /// One lock covers both, so a report can never slip into the inbox
-    /// between the emptiness check and the waiter's registration.
+    /// Takes what `window_id`'s inbox queues, uncommitted ([`TakenReports`]):
+    /// its reports, or the events held when there is none; or -- when it is
+    /// empty, waiting is asked for and the connection may hold one more wait
+    /// -- parks a waiter on it. One lock covers both, so a report can never
+    /// slip into the inbox between the emptiness check and the waiter's
+    /// registration.
     fn take_or_wait(self: &Arc<Self>, window_id: &str, may_wait: bool, budget_left: bool) -> Taken {
         let entry = self.registry.get(window_id);
         let mut inboxes = lock_recover(&self.inboxes);
@@ -542,10 +559,23 @@ impl ReportInboxes {
             if let Some(entry) = &entry {
                 let _ = entry.inbox().withdraw(REPORT_NOTICE_KEY);
             }
-            return Taken::Ready(self.taken(window_id, reports));
+            return Taken::Ready(self.taken(window_id, reports, Vec::new()));
+        }
+        // Told only once no report is left: a report says more, and a caller
+        // that reads reports alone finds them where it always did.
+        if let Some(entry) = &entry
+            && let Some(inbox) = inboxes.get_mut(window_id)
+        {
+            let events = Self::take_events(inbox, window_id, entry);
+            if inbox.is_idle() {
+                inboxes.remove(window_id);
+            }
+            if !events.is_empty() {
+                return Taken::Ready(self.taken(window_id, Vec::new(), events));
+            }
         }
         if !may_wait {
-            return Taken::Ready(self.taken(window_id, Vec::new()));
+            return Taken::Ready(self.taken(window_id, Vec::new(), Vec::new()));
         }
         if !budget_left {
             return Taken::NoWaiterBudget;
@@ -566,16 +596,18 @@ impl ReportInboxes {
         })
     }
 
-    /// `reports`, counted out of `window_id`'s inbox, as a take.
+    /// `reports`, counted out of `window_id`'s inbox, and `events` as a take.
     fn taken(
         self: &Arc<Self>,
         window_id: &str,
         reports: Vec<(i64, ReceivedReport)>,
+        events: Vec<Arc<ChildEvent>>,
     ) -> TakenReports {
         TakenReports {
             inboxes: Arc::clone(self),
             window_id: window_id.to_owned(),
             reports,
+            events,
         }
     }
 
@@ -585,21 +617,33 @@ impl ReportInboxes {
         self: &Arc<Self>,
         inbox: &mut Inbox,
         window_id: &str,
-        mut reports: Vec<(i64, ReceivedReport)>,
+        reports: Vec<(i64, ReceivedReport)>,
     ) -> Option<Vec<(i64, ReceivedReport)>> {
+        self.offer(inbox, window_id, reports, Vec::new())
+            .map(|(reports, _)| reports)
+    }
+
+    /// [`Self::hand_to_waiter`] for `reports` and `events` in one take.
+    fn offer(
+        self: &Arc<Self>,
+        inbox: &mut Inbox,
+        window_id: &str,
+        mut reports: Vec<(i64, ReceivedReport)>,
+        mut events: Vec<Arc<ChildEvent>>,
+    ) -> Option<Taking> {
         while let Some((_, waiter)) = inbox.waiters.pop_front() {
             let count = reports.len();
             inbox.out += count;
-            match waiter.send(self.taken(window_id, reports)) {
+            match waiter.send(self.taken(window_id, reports, events)) {
                 Ok(()) => return None,
                 Err(mut returned) => {
                     // Disarmed here: dropping it would take this same lock.
                     inbox.out = inbox.out.saturating_sub(count);
-                    reports = returned.disarm();
+                    (reports, events) = returned.disarm();
                 }
             }
         }
-        Some(reports)
+        Some((reports, events))
     }
 
     /// Puts `reports`, taken and not committed, back in `window_id`'s inbox
@@ -623,7 +667,7 @@ impl ReportInboxes {
     fn commit_taken(&self, window_id: &str, seqs: Vec<i64>) {
         // Sent once the rows were written, as a report shows only then; and
         // no place is given twice, so this never reaches another report's row.
-        if let Some(store) = self.registry.parcel_store() {
+        if let Some(store) = self.registry.parcel_store().filter(|_| !seqs.is_empty()) {
             store.forget_reports(window_id, seqs.clone());
         }
         let mut inboxes = lock_recover(&self.inboxes);
@@ -643,6 +687,7 @@ impl ReportInboxes {
         if let Some(inbox) = inboxes.get_mut(window_id) {
             inbox.reports.clear();
             inbox.writing.clear();
+            inbox.events.clear();
             inbox.notice = Notice::Lowered;
             if inbox.is_idle() {
                 inboxes.remove(window_id);
@@ -769,7 +814,9 @@ impl std::fmt::Debug for ReportInboxes {
 /// report inboxes' lock, so the notice and the notice state never disagree.
 fn deposit_notice(entry: &WindowEntry, pending: usize) -> crate::inbox::Deposited {
     // Derived from the reports, which are kept, so the notice itself is not.
-    let parcel = crate::inbox::Parcel::notice(REPORT_NOTICE_KEY, notice_text(pending)).unsaved();
+    let parcel = crate::inbox::Parcel::notice(REPORT_NOTICE_KEY, notice_text(pending))
+        .news()
+        .unsaved();
     entry.inbox().deposit_tracked(parcel)
 }
 
@@ -958,7 +1005,11 @@ impl Drop for Placing {
     }
 }
 
-/// Reports taken out of a window's inbox whose rows are still kept.
+/// The reports, each at its place, and the events one take carries.
+type Taking = (Vec<(i64, ReceivedReport)>, Vec<Arc<ChildEvent>>);
+
+/// Reports taken out of a window's inbox whose rows are still kept, or the
+/// events taken when there was none.
 /// Committed ([`TakenReports::commit`]), their rows go; dropped, they go back
 /// to the inbox at their own places, so a take that reaches nobody loses
 /// nothing.
@@ -966,11 +1017,12 @@ pub(crate) struct TakenReports {
     inboxes: Arc<ReportInboxes>,
     window_id: String,
     reports: Vec<(i64, ReceivedReport)>,
+    events: Vec<Arc<ChildEvent>>,
 }
 
 impl TakenReports {
     fn is_empty(&self) -> bool {
-        self.reports.is_empty()
+        self.reports.is_empty() && self.events.is_empty()
     }
 
     /// The reports, as an answer carries them.
@@ -981,30 +1033,46 @@ impl TakenReports {
             .collect()
     }
 
-    /// Forgets the reports' rows: they were received.
+    /// The events, as an answer carries them.
+    fn window_events(&self) -> Vec<WindowEvent> {
+        self.events.iter().map(|event| event.wire()).collect()
+    }
+
+    /// Forgets the reports' rows: they were received. So were the events,
+    /// which no later daemon tells.
     pub(crate) fn commit(mut self) {
-        let seqs = self.disarm().into_iter().map(|(seq, _)| seq).collect();
+        let (reports, events) = self.disarm();
+        for event in &events {
+            self.inboxes.settle(event);
+        }
+        let seqs = reports.into_iter().map(|(seq, _)| seq).collect();
         self.inboxes.commit_taken(&self.window_id, seqs);
     }
 
     /// [`Self::commit`], returning the reports.
     fn into_committed(mut self) -> Vec<ReceivedReport> {
-        let (seqs, reports) = self.disarm().into_iter().unzip();
+        let (seqs, reports) = self.disarm().0.into_iter().unzip();
         self.inboxes.commit_taken(&self.window_id, seqs);
         reports
     }
 
-    /// Takes the reports out, so dropping this puts nothing back.
-    fn disarm(&mut self) -> Vec<(i64, ReceivedReport)> {
-        std::mem::take(&mut self.reports)
+    /// Takes everything out, so dropping this puts nothing back.
+    fn disarm(&mut self) -> Taking {
+        (
+            std::mem::take(&mut self.reports),
+            std::mem::take(&mut self.events),
+        )
     }
 }
 
 impl Drop for TakenReports {
     fn drop(&mut self) {
-        if !self.reports.is_empty() {
-            let reports = self.disarm();
+        let (reports, events) = self.disarm();
+        if !reports.is_empty() {
             self.inboxes.put_back(&self.window_id, reports);
+        }
+        if !events.is_empty() {
+            self.inboxes.put_back_events(&self.window_id, events);
         }
     }
 }
@@ -1086,12 +1154,22 @@ pub async fn resolve_parent(
     window_id: &str,
 ) -> Option<String> {
     let entry = registry.get(window_id)?;
+    resolve_parent_of(ledger, registry, &entry).await
+}
+
+/// [`resolve_parent`] for a window whose entry the caller holds, which the
+/// registry may have let go since.
+pub(super) async fn resolve_parent_of(
+    ledger: &PlanRuntime,
+    registry: &Arc<WindowRegistry>,
+    entry: &WindowEntry,
+) -> Option<String> {
     let Some(origin) = entry.task_origin() else {
-        return live_opener(registry, &entry);
+        return live_opener(registry, entry);
     };
     let plan_id = origin.plan_id.clone();
     let task_id = origin.task_id.clone();
-    let reporter = window_id.to_string();
+    let reporter = entry.window_id().to_string();
     let registry = Arc::clone(registry);
     ledger
         .with_store(move |store| {
@@ -1172,8 +1250,13 @@ async fn send_opener_report(
     let Some(slot) = inboxes.reserve(&parent) else {
         return inbox_full_msg();
     };
+    let sent = entry.task_report().reported();
     let saving = slot.deliver(received_report(entry, body, None));
-    match saving.outcome().await {
+    let outcome = saving.outcome().await;
+    if outcome.0 != SaveOutcome::Saved {
+        entry.task_report().report_refused(sent);
+    }
+    match outcome {
         (SaveOutcome::Saved, landed) => {
             let (state, note) = report_state(registry, Some(&parent), landed);
             DaemonMessage::ReportSent {
@@ -1280,6 +1363,7 @@ async fn send_task_report(
             };
             // Under the plan's lock, so no change to the task's binding or
             // owner can come between the report and its mark.
+            let _ = task_report.reported();
             task_report.place(parent.as_deref());
             Ok((parent, landed))
         })
@@ -1395,7 +1479,19 @@ async fn answer_taken(
     taken: Option<TakenReports>,
     receipt: Option<ReportReceipt>,
 ) {
-    match (taken.filter(|taken| !taken.is_empty()), receipt) {
+    let taken = taken.filter(|taken| !taken.is_empty());
+    let window_events = taken
+        .as_ref()
+        .map(TakenReports::window_events)
+        .unwrap_or_default();
+    // Held uncommitted while the answer is made, so an abort meanwhile puts
+    // the events back.
+    let awaiting = if window_events.is_empty() {
+        None
+    } else {
+        Some(awaiting_windows(ledger, &inboxes.registry, window_id).await)
+    };
+    match (taken, receipt) {
         (Some(taken), Some(receipt)) => {
             #[cfg(feature = "fault-injection")]
             inboxes.registry.config().faults.hold_report_taken().await;
@@ -1404,8 +1500,20 @@ async fn answer_taken(
             receipt.hand(taken);
             outbound.reply(&DaemonMessage::Reports {
                 reports,
-                awaiting: None,
+                awaiting,
+                window_events: Some(window_events),
             });
+        }
+        (Some(taken), None) if !window_events.is_empty() => {
+            outbound.reply(&DaemonMessage::Reports {
+                reports: Vec::new(),
+                awaiting,
+                window_events: Some(window_events),
+            });
+            // Dropped otherwise, which puts the events back.
+            if !outbound.is_broken() {
+                taken.commit();
+            }
         }
         (taken, _) => {
             let reports = taken.map(TakenReports::into_committed).unwrap_or_default();
@@ -1434,6 +1542,7 @@ async fn reply_reports(
     outbound.reply(&DaemonMessage::Reports {
         reports: reports.clone(),
         awaiting,
+        window_events: Some(Vec::new()),
     });
     if outbound.is_broken() && !reports.is_empty() {
         inboxes.put(window_id, reports, false, true);
@@ -1576,6 +1685,74 @@ mod tests {
             .await;
         let entry = registry.get(&opened.window_id).expect("registered");
         (Arc::new(ReportInboxes::new(registry)), entry, holder)
+    }
+
+    /// An event of a window nothing else is told of, for `parent`'s registry.
+    async fn exited_event(inboxes: &ReportInboxes) -> (Arc<ChildEvent>, PlayedHolder) {
+        let (child, holder) = inboxes.registry.open_played(played_request()).await;
+        let event = ChildEvent::new(&child.entry, yagura_protocol::WindowEventKind::Exited);
+        (event, holder)
+    }
+
+    fn ready(taken: Taken) -> TakenReports {
+        match taken {
+            Taken::Ready(taken) => taken,
+            _ => panic!("the inbox must answer at once"),
+        }
+    }
+
+    #[tokio::test]
+    async fn an_event_reaches_a_waiter_or_the_window_s_inbox_and_never_both() {
+        let (inboxes, entry, _holder) = delivering_window().await;
+        let parent = entry.window_id().to_string();
+        let (event, _child) = exited_event(&inboxes).await;
+        let told = vec![event.wire()];
+        let child = inboxes.registry.get(&told[0].window_id).expect("open");
+
+        let Taken::Waiting(wait) = inboxes.take_or_wait(&parent, true, true) else {
+            panic!("nothing happened yet");
+        };
+        inboxes.raise(&parent, event);
+        assert_eq!(entry.inbox().pending_count(), 0);
+        let answer = wait.wait(Duration::from_secs(600)).await.expect("told");
+        assert_eq!(answer.window_events(), told);
+        assert!(answer.reports().is_empty());
+
+        // The answer reached nobody: the event comes the other way.
+        drop(answer);
+        assert_eq!(entry.inbox().pending_count(), 1);
+
+        // A wait that takes it takes its line too.
+        let answer = ready(inboxes.take_or_wait(&parent, true, true));
+        assert_eq!(answer.window_events(), told);
+        assert_eq!(entry.inbox().pending_count(), 0);
+        assert!(child.task_report().owed(), "the answer may still be lost");
+        answer.commit();
+        assert!(!child.task_report().owed());
+        assert!(ready(inboxes.take_or_wait(&parent, false, true)).is_empty());
+        assert_eq!(entry.inbox().pending_count(), 0);
+        assert!(lock_recover(&inboxes.inboxes).is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_line_on_its_way_to_the_cli_is_not_told_to_a_wait_as_well() {
+        let (inboxes, entry, _holder) = delivering_window().await;
+        let parent = entry.window_id().to_string();
+        let (event, _child) = exited_event(&inboxes).await;
+        inboxes.raise(&parent, event);
+        let push = entry.inbox().begin_push().expect("the line waits");
+        assert!(ready(inboxes.take_or_wait(&parent, false, true)).is_empty());
+
+        entry
+            .inbox()
+            .finish_push(push.id, crate::inbox::PushEnd::Failed);
+        assert_eq!(
+            ready(inboxes.take_or_wait(&parent, false, true))
+                .window_events()
+                .len(),
+            1,
+            "the push handed nothing over"
+        );
     }
 
     /// A report put while `wait_for_report` is taking the notice of the
