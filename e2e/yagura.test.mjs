@@ -313,10 +313,15 @@ test("a CLI and a folder alone open a window, and the form for it is in view on 
       await press(KEYS.left);
       await waitFor("the CLI before it", () => isChecked("Painter"));
       await tabTo(/ours/);
-      // The whole place of a folder is told where the focus is.
+      // The whole place of a folder is told where the focus is. It repeats what the button says to
+      // assistive technology, so it is hidden from that.
       await waitFor(
         "the whole place",
-        async () => (await page.shown(part("tooltip"))).length > 0,
+        async () =>
+          (await page.run(
+            `const shown = document.querySelector('[role="tooltip"]');
+             return shown?.checkVisibility() ? shown.textContent.trim() : null`,
+          )) === ours,
       );
       await app.capture("on-a-folder");
       await press(KEYS.enter);
@@ -2332,7 +2337,8 @@ test("the header of a window tells its name, where it runs, its state and since 
     // A press outside closes it as well, and one on nothing gives the focus back.
     await page.click(menu);
     await focusIsOn(page, /^Rename…$/);
-    const nothing = part("heading", "2 windows", SIDEBAR);
+    // WebKitGTK keeps the spaces around the words of a heading.
+    const nothing = part("heading", /^\s*2 windows\s*$/, SIDEBAR);
     await page.clickAt(...middleOf(await page.box(nothing)));
     await page.waitGone(part("menu"));
     await focusIsOn(page, /^Window menu$/);
