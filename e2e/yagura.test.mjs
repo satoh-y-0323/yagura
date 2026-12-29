@@ -559,10 +559,7 @@ test("the first window is opened with a CLI and a folder on the screen that says
         isChecked("Custom command", START),
       );
       const [asked, below] = [await page.box(command), await page.box(folder)];
-      assert.ok(
-        asked.bottom < below.top,
-        "the command is not above the folder",
-      );
+      assert.ok(asked.bottom < below.top, "the command is not above the folder");
       await tabTo(/^Open window$/);
       await press(KEYS.enter);
       await isOn(command);
