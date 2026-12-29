@@ -14,6 +14,7 @@ import {
   sidebarToggleMove,
   windowActivationMove,
   viewContinuation,
+  towardAsked,
   windowGoneFocusRequest,
   type FocusFacts,
   type FocusMove,
@@ -811,7 +812,13 @@ describe('resolveFocusRequest: after-approval, once what held the focus is no lo
     currentWindowId: CURRENT.windowId,
   };
   const deny = { id: 'deny' };
-  const decide = (focus: FocusFacts, isUsable: boolean, isStillAsked = false, isInView = true) =>
+  const decide = (
+    focus: FocusFacts,
+    isUsable: boolean,
+    isStillAsked = false,
+    isInView = true,
+    isWindowControl = false
+  ) =>
     resolveFocusRequest<'chat', typeof field>(
       { kind: 'after-approval', origin, isStillAsked },
       focusNow<'chat', typeof field>({
@@ -819,9 +826,17 @@ describe('resolveFocusRequest: after-approval, once what held the focus is no lo
         focus,
         current: CURRENT,
         isUsable: () => isUsable,
+        canGoBackTo: () => isUsable || isWindowControl,
         hasTerminal: () => true,
       })
     );
+
+  it('goes back to the button of a window it came from, which no other key would be meant for', () => {
+    expect(decide({ ...KEPT, onBody: true }, false, false, true, true)).toEqual({
+      kind: 'element',
+      element: field,
+    });
+  });
 
   it('goes back to where it came from, else as after a modal dialog', () => {
     expect(decide({ ...KEPT, onBody: true }, true)).toEqual({ kind: 'element', element: field });
@@ -839,6 +854,39 @@ describe('resolveFocusRequest: after-approval, once what held the focus is no lo
       expect(decide(focus, true)).toEqual({ kind: 'move', move: { kind: 'none' } });
       expect(decide(focus, true, true)).toEqual({ kind: 'move', move: { kind: 'none' } });
     }
+  });
+});
+
+describe('towardAsked, while the keyboard belongs to what is asked', () => {
+  const place = (id: string): ModalOrigin<'chat', { id: string }> => ({
+    element: { id },
+    panel: null,
+    currentWindowId: CURRENT.windowId,
+  });
+  const asked = place('terminal');
+  const FALLEN = { ...KEPT, onBody: true };
+  const isGone = ({ id }: { id: string }) => id === 'deny';
+  type Request = FocusRequest<'chat', { id: string }>;
+  const TO_ASKED: Request = { kind: 'after-approval', origin: asked, isStillAsked: true };
+
+  it.each<Request>([
+    { kind: 'after-window-gone' },
+    { kind: 'return-if-lost', currentWindowId: 'w2' },
+    { kind: 'after-modal', subject: null, origin: place('deny') },
+    { kind: 'after-menu', origin: place('deny') },
+  ])('keeps it there for $kind', (request) => {
+    expect(towardAsked(request, asked, FALLEN, isGone)).toEqual(TO_ASKED);
+    // Nothing is asked where the keyboard was, or it is somewhere else by now.
+    expect(towardAsked(request, null, FALLEN, isGone)).toBe(request);
+    expect(towardAsked(request, asked, KEPT, isGone)).toBe(request);
+  });
+
+  it.each<Request>([
+    { kind: 'after-modal', subject: null, origin: place('menu button') },
+    { kind: 'move', move: { kind: 'terminal', windowId: 'w2' } },
+    { kind: 'after-approval', origin: asked, isStillAsked: false },
+  ])('leaves alone what the user chose: $kind', (request) => {
+    expect(towardAsked(request, asked, FALLEN, isGone)).toBe(request);
   });
 });
 

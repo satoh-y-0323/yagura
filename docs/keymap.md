@@ -336,8 +336,10 @@ while the app runs: quitting yagura loses them without asking.
 - The band and the card on which yagura asks for your permission never take the focus, and a click on
   their buttons leaves it where it is. When a request ends without your answer while focus is on it,
   **This request is over** takes its place and the focus; `Enter`, `Space` or `Esc` closes it, and a
-  key you hold down does not. When you have answered a request or closed that,
-  focus goes back to where it was before, else to the current window's terminal or the page shown.
+  key you hold down does not. When its window goes away the focus stays on it. While you are in
+  another application, a request that waits behind it takes its place, with the focus on **Deny**.
+  When you have answered a request or closed **This request is over**, focus goes back to where it was
+  before, else to the current window's terminal or the page shown.
   Opening a dialog or going to another application in between does not change where that is. When
   that request moves or has to wait because the windows changed, focus goes to **Deny** of the one in
   view.

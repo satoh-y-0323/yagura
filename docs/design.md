@@ -271,8 +271,8 @@ are there. Where it has no room there it gets wider, then takes the place of the
 work area. In a window too small even for that, **Deny** works and **Allow** does not, and the card says to make the
 window larger; it scrolls, and starts with the buttons.
 
-Those who ask take turns, so that one that asks often does not keep the others waiting; a request that is in view stays
-until it is settled.
+Those who ask take turns in a line, each new one at its end, so that neither one that asks often nor new ones keep the
+others waiting. A request that is in view stays until it is settled, in the band as on the card.
 
 Where the card has no room but that of the band, only the first of the two requests is asked, in its own place. The
 other comes once it is answered, so a new request never takes the place of the one you are reading. The one in view
@@ -289,6 +289,8 @@ A request that ends without an answer while the keyboard is on it leaves **This 
 the key meant for it does not go to the terminal. It waits for nobody, so it lies on the ground of a page and not on
 the lamp: what was asked, how it ended, and one button that says where the focus goes. It is gone once that is pressed
 or the focus moves elsewhere; the next request for that place waits until then, and a small line counts those that do.
+While you are in another application nobody can close it, so there it gives way to a request that waits, and the focus
+is on **Deny** of that one.
 Where the keyboard is anywhere else, the request just goes.
 
 ### The Notification Bar

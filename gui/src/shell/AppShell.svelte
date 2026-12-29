@@ -442,6 +442,7 @@
     resolveViewContinuation,
     sidebarToggleMove,
     windowActivationMove,
+    towardAsked,
     windowGoneFocusRequest,
     type FocusFacts,
     type FocusNow,
@@ -1334,7 +1335,9 @@
           isEndedReady: endedIn === 'band' ? isBandReady : isCardReady,
           haveRoom: !cardPlace.coversBand,
           inView: drawnRequestIds(),
+          isInFront: appFocused,
         });
+  $: giveWayTo(besideEnded?.givesWayTo ?? null);
   $: askedNow =
     besideEnded ??
     approvalQueue.askedAtOnce(approvals, asked, {
@@ -2703,11 +2706,20 @@
     }
   }
 
+  /**
+   * The request the keyboard is on or comes back to, `null` for none. Asked of the page first, as
+   * no move of the focus is heard while another application is in front.
+   */
+  function requestAtKeyboard(): string | null {
+    const at = document.activeElement?.closest<HTMLElement>('[data-approval]') ?? null;
+    return approvalOrigin === null ? null : (at?.dataset['approval'] ?? askedAtFocus);
+  }
+
   /** Leaves word of `requestId` in its place if the keyboard is on it; called before it is dropped. */
   function noteEnded(requestId: string, reason: EndReason): void {
     const request = approvals.items.find((entry) => entry.request_id === requestId);
     const keyboard = {
-      onRequest: approvalOrigin === null ? null : askedAtFocus,
+      onRequest: requestAtKeyboard(),
       site: focusSiteOf(document.activeElement),
     };
     if (
@@ -2756,6 +2768,21 @@
    */
   function takeFocusToEnded(requestId: string | undefined, place: 'band' | 'card' | null): void {
     if (requestId !== undefined && place !== null && approvalOrigin !== null) {
+      pendingFocus.offer({ kind: 'after-approval', origin: approvalOrigin, isStillAsked: true });
+    }
+  }
+
+  /**
+   * Has the request that is over make room for `next`, if there is one it has to give way to. The
+   * keyboard goes on to that one's Deny, so that a key pressed on coming back is not for a terminal.
+   */
+  function giveWayTo(next: string | null): void {
+    if (next === null || ended === null) {
+      return;
+    }
+    ended = null;
+    askedAtFocus = next;
+    if (approvalOrigin !== null) {
       pendingFocus.offer({ kind: 'after-approval', origin: approvalOrigin, isStillAsked: true });
     }
   }
@@ -3172,7 +3199,7 @@
       isUsable: isUsableElement,
       canGoBackTo: (element) => canGoBackTo(focusFacts(element)),
       isOpen: isPanelOpen,
-      deny: drawnDenyButtons()[0] ?? null,
+      deny: denyToReturnTo(),
       recentPanels,
       exitedCardShown: card !== null && isUsableElement(card),
       startFormShown: start !== null && isUsableElement(start),
@@ -3267,16 +3294,11 @@
 
   function resolveHeldFocus(request: HeldFocusRequest): FocusReturn {
     if (request.kind !== 'view-continuation') {
-      const isBackToEnded =
-        ended !== null &&
-        (request.kind === 'after-modal' || request.kind === 'after-menu') &&
-        request.origin.element?.isConnected === false;
+      const now = focusNow();
+      const asked = now.deny === null ? null : approvalOrigin;
       return resolveFocusRequest(
-        // The request was there when that opened, and what is left of it is there now.
-        isBackToEnded
-          ? { kind: 'after-approval', origin: request.origin, isStillAsked: true }
-          : request,
-        focusNow()
+        towardAsked(request, asked, now.focus, (element) => !element.isConnected),
+        now
       );
     }
     const active = document.activeElement;
@@ -3511,6 +3533,14 @@
     );
   }
 
+  /** The button for the focus to come back to; see `FocusNow`. */
+  function denyToReturnTo(): HTMLElement | null {
+    const denyButtons = drawnDenyButtons();
+    const isOfFocused = (button: HTMLElement): boolean =>
+      button.closest<HTMLElement>('[data-approval]')?.dataset['approval'] === askedAtFocus;
+    return denyButtons.find(isOfFocused) ?? denyButtons[0] ?? null;
+  }
+
   /**
    * Moves focus into the current window's header, or back into its terminal from there. While
    * yagura asks something, the answer is the first thing to reach, whatever the work area shows:
@@ -3641,8 +3671,9 @@
     approvalNowMs = performance.now();
     const next = change(approvalNowMs);
     const arrived = approvalQueue.newlyHeld(approvals, next);
-    if (askedAtFocus !== null && !approvalQueue.holds(next, askedAtFocus)) {
-      noteEnded(askedAtFocus, 'reconnected');
+    const atKeyboard = requestAtKeyboard();
+    if (atKeyboard !== null && !approvalQueue.holds(next, atKeyboard)) {
+      noteEnded(atKeyboard, 'reconnected');
     }
     approvals = next;
     if (arrived.length === 0) {

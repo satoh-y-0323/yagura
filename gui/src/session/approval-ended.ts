@@ -54,11 +54,13 @@ export function staysAfterEnd(
 
 /**
  * What the two places ask while one of them holds an ended request: nothing there, and in the
- * other its own first request, unless there is no room for it beside the ended one.
+ * other its own first request, unless there is no room for it beside the ended one. While the user
+ * is in another application nobody can close the ended one, so it gives way to a request it hides.
  * @param endedIn the place of the ended request
  * @param now whether the other place is measured, and the ended request; whether both fit at once;
- *   and the ids of the requests in view until now
- * @returns also how many wait where nothing says so but the ended request
+ *   the ids of the requests in view until now; and whether the application is in front
+ * @returns also how many wait where nothing says so but the ended request, and the request it gives
+ *   way to, `null` for none
  */
 export function askedBesideEnded(
   state: ApprovalQueueState,
@@ -69,18 +71,22 @@ export function askedBesideEnded(
     isEndedReady: boolean;
     haveRoom: boolean;
     inView: readonly (string | null)[];
+    isInFront: boolean;
   }
-): Record<keyof AskedIn, AskedPlace> & { waitingCount: number } {
+): Record<keyof AskedIn, AskedPlace> & { waitingCount: number; givesWayTo: string | null } {
   const other = endedIn === 'band' ? 'card' : 'band';
   const next = head(asked[other]);
   const isShown =
     next !== null &&
     now.isOtherReady &&
     (now.isEndedReady ? now.haveRoom : now.inView.includes(next.request_id));
+  const lacksRoom = now.isOtherReady && now.isEndedReady && !now.haveRoom;
+  const hidden = head(asked[endedIn]) ?? (lacksRoom ? next : null);
   const waitingCount = awaitingAnswerCount(isShown ? asked[endedIn] : state);
   const places = {
     [endedIn]: { isShown: false, awaitingCount: waitingCount },
     [other]: { isShown, awaitingCount: awaitingAnswerCount(asked[other]) },
   } as Record<keyof AskedIn, AskedPlace>;
-  return { ...places, waitingCount };
+  const givesWayTo = now.isInFront ? null : (hidden?.request_id ?? null);
+  return { ...places, waitingCount, givesWayTo };
 }

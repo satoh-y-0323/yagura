@@ -59,18 +59,26 @@ describe('askedBesideEnded', () => {
     requestFrom('other', 'o1')
   );
   const asked = askedIn(state, 'shown');
-  const READY = { isOtherReady: true, isEndedReady: true, haveRoom: true, inView: [] };
+  const READY = {
+    isOtherReady: true,
+    isEndedReady: true,
+    haveRoom: true,
+    inView: [],
+    isInFront: true,
+  };
 
   it('asks nothing in the place of the ended request, and goes on in the other', () => {
     expect(askedBesideEnded(state, asked, 'band', READY)).toEqual({
       band: { isShown: false, awaitingCount: 2 },
       card: { isShown: true, awaitingCount: 1 },
       waitingCount: 2,
+      givesWayTo: null,
     });
     expect(askedBesideEnded(state, asked, 'card', READY)).toEqual({
       band: { isShown: true, awaitingCount: 2 },
       card: { isShown: false, awaitingCount: 1 },
       waitingCount: 1,
+      givesWayTo: null,
     });
   });
 
@@ -79,6 +87,20 @@ describe('askedBesideEnded', () => {
       const { card, waitingCount } = askedBesideEnded(state, asked, 'band', { ...READY, ...now });
       expect([card.isShown, waitingCount]).toEqual([false, 3]);
     }
+  });
+
+  it('gives way to a request it hides, only while the user is in another application', () => {
+    const cardOnly = queueOf(requestFrom('other', 'o1'));
+    const givesWayTo = (queue: typeof state, now: Partial<typeof READY>) =>
+      askedBesideEnded(queue, askedIn(queue, 'shown'), 'band', { ...READY, ...now }).givesWayTo;
+
+    expect(givesWayTo(state, { isInFront: false })).toBe('s1');
+    expect(givesWayTo(state, {})).toBeNull();
+    // One in the other place is only hidden where it has no room.
+    expect(givesWayTo(cardOnly, { isInFront: false })).toBeNull();
+    expect(givesWayTo(cardOnly, { isInFront: false, isOtherReady: false })).toBeNull();
+    expect(givesWayTo(cardOnly, { isInFront: false, haveRoom: false })).toBe('o1');
+    expect(givesWayTo(emptyQueue(), { isInFront: false })).toBeNull();
   });
 
   it('leaves what is in view there until the ended request is measured', () => {
