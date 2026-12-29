@@ -32,8 +32,21 @@ const MODEL_ARGUMENT = 'model';
 /** The argument name the core reports for a refused effort. */
 const EFFORT_ARGUMENT = 'effort';
 
+/** The argument name the core reports for a refused way of telling the state. */
+const DETECTION_ARGUMENT = 'detection';
+
 /** The dialog fields a refusal can be told under. */
-export type OpenFailureField = 'cwd' | 'name' | 'role' | 'model' | 'effort';
+export type OpenFailureField = 'cwd' | 'name' | 'role' | 'model' | 'effort' | 'detection';
+
+/** What decides which fields the form has now. */
+export interface OpenFormFacts {
+  /** Whether the Custom command is chosen, not a profile. */
+  isCustom: boolean;
+  /** Whether there is a role to choose. */
+  offersRoles: boolean;
+  /** The launch options the chosen profile takes. */
+  axes: readonly ('model' | 'effort')[];
+}
 
 /**
  * Builds the line shown when a window could not be opened.
@@ -107,7 +120,29 @@ export function openFailureField(failure: CommandFailure): OpenFailureField | nu
       return 'model';
     case EFFORT_ARGUMENT:
       return 'effort';
+    case DETECTION_ARGUMENT:
+      return 'detection';
     default:
       return null;
+  }
+}
+
+/**
+ * Whether the form has `field` now. Another CLI can be chosen while the answer
+ * is awaited, and a refusal of a field that went with the old one has to be
+ * told somewhere else.
+ */
+export function hasFailureField(field: OpenFailureField, facts: OpenFormFacts): boolean {
+  switch (field) {
+    case 'cwd':
+    case 'name':
+      return true;
+    case 'role':
+      return facts.offersRoles;
+    case 'model':
+    case 'effort':
+      return !facts.isCustom && facts.axes.includes(field);
+    case 'detection':
+      return facts.isCustom;
   }
 }

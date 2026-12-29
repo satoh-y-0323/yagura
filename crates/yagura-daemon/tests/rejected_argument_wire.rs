@@ -142,4 +142,5 @@ fn rejected_argument_wire_name_is_correct() {
     assert_eq!(RejectedArgument::Role.wire_name(), "role");
     assert_eq!(RejectedArgument::Model.wire_name(), "model");
     assert_eq!(RejectedArgument::Effort.wire_name(), "effort");
+    assert_eq!(RejectedArgument::Detection.wire_name(), "detection");
 }

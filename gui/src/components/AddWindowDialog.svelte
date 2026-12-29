@@ -21,7 +21,11 @@
   } from '../profile/launch-profile-choices';
   import { setOptions, type SetOption } from '../profile/more-options';
   import { buttons, errors, forms } from '../ui-messages';
-  import { describeWindowOpenFailure, openFailureField } from '../window-open-failure-model';
+  import {
+    describeWindowOpenFailure,
+    hasFailureField,
+    openFailureField,
+  } from '../window-open-failure-model';
   import type {
     DetectionChoice,
     OpenFolderCard,
@@ -125,6 +129,8 @@
   const commandHelpId = `${idPrefix}command-help`;
   const foldersLabelId = `${idPrefix}folders`;
   const roleHintId = `${idPrefix}role-hint`;
+  const detectionId = `${idPrefix}detection`;
+  const detectionErrorId = `${idPrefix}detection-error`;
 
   const SET_OPTION_LABELS: Readonly<Record<SetOption['key'], UiText>> = {
     role: forms.roleLabel,
@@ -146,19 +152,34 @@
   let cwdField: HTMLInputElement | null = null;
   let nameField: HTMLInputElement | null = null;
   let roleField: HTMLSelectElement | null = null;
+  let detectionField: HTMLSelectElement | null = null;
   let form: HTMLFormElement | null = null;
 
   /** The profile the selection names, `null` while Custom is selected. */
   $: selectedProfile = profileOptions.find((entry) => entry.id === profileValue) ?? null;
-  $: cwdFailure = failure?.field === 'cwd' ? failure.line : null;
-  $: nameFailure = failure?.field === 'name' ? failure.line : null;
-  $: commandFailure = failure?.field === 'command' ? failure.line : null;
-  $: roleFailure = failure?.field === 'role' ? failure.line : null;
-  $: launchOptionFailure =
-    failure?.field === 'model' || failure?.field === 'effort'
-      ? { key: failure.field, line: failure.line }
+  // The field may be gone by the time the refusal comes, as another CLI can be chosen meanwhile.
+  let shownField: FailedField;
+  $: shownField =
+    failure === null ||
+    failure.field === null ||
+    failure.field === 'command' ||
+    hasFailureField(failure.field, {
+      isCustom: profileValue === '',
+      offersRoles: roleOptions.length > 0,
+      axes: launchOptionAxes(profileOptions, profileValue).map(({ key }) => key),
+    })
+      ? (failure?.field ?? null)
       : null;
-  $: formFailure = failure !== null && failure.field === null ? failure.line : null;
+  $: cwdFailure = failure !== null && shownField === 'cwd' ? failure.line : null;
+  $: nameFailure = failure !== null && shownField === 'name' ? failure.line : null;
+  $: commandFailure = failure !== null && shownField === 'command' ? failure.line : null;
+  $: roleFailure = failure !== null && shownField === 'role' ? failure.line : null;
+  $: detectionFailure = failure !== null && shownField === 'detection' ? failure.line : null;
+  $: launchOptionFailure =
+    failure !== null && (shownField === 'model' || shownField === 'effort')
+      ? { key: shownField, line: failure.line }
+      : null;
+  $: formFailure = failure !== null && shownField === null ? failure.line : null;
   // What the daemon names an unnamed window: the profile's own name, else nothing it can be told.
   $: namePlaceholder = selectedProfile?.displayName ?? forms.namePlaceholder;
 
@@ -260,7 +281,7 @@
     const submission = buildSubmission();
     if (submission === null) {
       failure = { field: 'command', line: errors.missingCommand };
-      await focusFailedField('command');
+      await focusFailedField();
       return;
     }
 
@@ -279,15 +300,18 @@
       isSubmitting = false;
     }
     if (failure !== null) {
-      await focusFailedField(failure.field);
+      await focusFailedField();
     }
   }
 
   /**
-   * Moves focus to the field a refusal names, opening More options when it is
+   * Moves focus to the field a refusal is told under, opening More options when it is
    * in there, and shows why; with no field, focus stays where the user submitted from.
    */
-  async function focusFailedField(field: FailedField): Promise<void> {
+  async function focusFailedField(): Promise<void> {
+    // `shownField` follows the failure and the chosen CLI once they settled.
+    await tick();
+    const field = shownField;
     if (field !== null && field !== 'cwd' && field !== 'command') {
       moreOpen = true;
     }
@@ -295,7 +319,13 @@
     if (field === 'model' || field === 'effort') {
       launchOptions?.focusField(field);
     } else if (field !== null) {
-      const fields = { cwd: cwdField, name: nameField, role: roleField, command: commandField };
+      const fields = {
+        cwd: cwdField,
+        name: nameField,
+        role: roleField,
+        command: commandField,
+        detection: detectionField,
+      };
       fields[field]?.focus();
     }
     // The focus scrolls only the field into view, and the reason is below it.
@@ -572,12 +602,16 @@
             {/if}
           </div>
         {:else}
-          <label class="dialog-field">
-            <span class="dialog-label">
+          <div class="dialog-field">
+            <label class="dialog-label" for={detectionId}>
               {forms.detectionLabel}
               <span class="form-optional">{forms.optionalSuffix}</span>
-            </span>
+            </label>
             <select
+              id={detectionId}
+              bind:this={detectionField}
+              aria-invalid={detectionFailure !== null ? 'true' : undefined}
+              aria-describedby={detectionFailure !== null ? detectionErrorId : undefined}
               value={detectionValue}
               on:change={(event) => onDetectionChange(selectedValue(event))}
               on:focus={onLoadDetections}
@@ -587,7 +621,13 @@
                 <option value={option.name}>{option.displayName}</option>
               {/each}
             </select>
-          </label>
+            {#if detectionFailure !== null}
+              <span class="field-error" id={detectionErrorId} role="alert">
+                <Icon name="circle-exclamation-point" size="sm" />
+                <span>{detectionFailure}</span>
+              </span>
+            {/if}
+          </div>
         {/if}
       </div>
     </details>

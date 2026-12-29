@@ -14,6 +14,7 @@ import { sanitizeForDisplay } from './display/untrusted-text';
 import type { CommandFailure } from './ipc/session-boundary';
 import {
   describeWindowOpenFailure,
+  hasFailureField,
   openFailureField,
   shouldDropRememberedCwd,
 } from './window-open-failure-model';
@@ -278,9 +279,12 @@ describe('openFailureField: a refusal is tied to the field the daemon named', ()
     expect(openFailureField(failure)).toBe('name');
   });
 
-  it.each(['model', 'effort'] as const)('ties a refused %s to its field', (argument) => {
-    expect(openFailureField(rejection(argument))).toBe(argument);
-  });
+  it.each(['model', 'effort', 'detection'] as const)(
+    'ties a refused %s to its field',
+    (argument) => {
+      expect(openFailureField(rejection(argument))).toBe(argument);
+    }
+  );
 
   it('ties a name refused before the daemon was asked to the Name field', () => {
     const failure: CommandFailure = {
@@ -298,7 +302,7 @@ describe('openFailureField: a refusal is tied to the field the daemon named', ()
     expect(shouldDropRememberedCwd(failure)).toBe(false);
   });
 
-  it.each([['command'], ['detection'], ['profile'], ['vendor']])(
+  it.each([['command'], ['profile'], ['vendor']])(
     'ties a refusal of %s to no field',
     (argument) => {
       expect(openFailureField(rejection(argument))).toBeNull();
@@ -322,5 +326,29 @@ describe('openFailureField: a refusal is tied to the field the daemon named', ()
     ],
   ])('ties a %s failure to no field', (_kind, failure) => {
     expect(openFailureField(failure)).toBeNull();
+  });
+});
+
+describe('hasFailureField', () => {
+  const FIELDS = ['cwd', 'name', 'role', 'model', 'effort', 'detection'] as const;
+
+  it.each([
+    [
+      'a profile that takes a model',
+      { isCustom: false, offersRoles: true, axes: ['model'] },
+      ['cwd', 'name', 'role', 'model'],
+    ],
+    [
+      'a profile that takes neither, with no roles',
+      { isCustom: false, offersRoles: false, axes: [] },
+      ['cwd', 'name'],
+    ],
+    [
+      'the Custom command',
+      { isCustom: true, offersRoles: false, axes: [] },
+      ['cwd', 'name', 'detection'],
+    ],
+  ] as const)('knows the fields of the form for %s', (_name, facts, expected) => {
+    expect(FIELDS.filter((field) => hasFailureField(field, facts))).toEqual(expected);
   });
 });

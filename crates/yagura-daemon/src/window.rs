@@ -696,6 +696,8 @@ pub enum RejectedArgument {
     Model,
     /// The request's `effort` launch option.
     Effort,
+    /// The request's detection definition name.
+    Detection,
 }
 
 impl From<crate::profile::LaunchOptionAxis> for RejectedArgument {
@@ -716,6 +718,7 @@ impl RejectedArgument {
             Self::Role => "role",
             Self::Model => "model",
             Self::Effort => "effort",
+            Self::Detection => "detection",
         }
     }
 }
@@ -4491,13 +4494,14 @@ fn validate_open_request(
     }
 
     // CWE-22: the detection name becomes a path component before it is ever
-    // used, so it is validated up front with the single charset check.
+    // used, so it is validated up front with the single charset check. Only a
+    // request can carry a bad one: a profile that names one is not launched.
     if let Some(detection) = detection.as_deref()
         && !is_valid_detection_name(detection)
     {
         return Err(WindowOpenError::InvalidArgument {
             reason: "the detection definition name is not valid".to_string(),
-            argument: None,
+            argument: Some(RejectedArgument::Detection),
         });
     }
 

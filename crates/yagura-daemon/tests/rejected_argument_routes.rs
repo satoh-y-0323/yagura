@@ -273,9 +273,9 @@ async fn open_window_with_an_invalid_vendor_omits_the_argument_key_on_the_wire()
     );
 }
 
-/// A refused detection name does not name cwd.
+/// A refused detection name is named, so the form can show why at its field.
 #[tokio::test]
-async fn open_window_with_an_invalid_detection_name_omits_the_argument_key_on_the_wire() {
+async fn open_window_with_an_invalid_detection_name_names_it_on_the_wire() {
     let h = Harness::start("rejected-arg-bad-detection", common::opening_config()).await;
     let mut client = h.connect().await;
 
@@ -293,10 +293,10 @@ async fn open_window_with_an_invalid_detection_name_omits_the_argument_key_on_th
     .await;
 
     let frame = read_invalid_argument_frame(&mut client).await;
-    assert!(
-        !frame.contains_key(ARGUMENT_KEY),
-        "a refused detection name must not name cwd, got {:?}",
-        frame.get(ARGUMENT_KEY)
+    assert_eq!(
+        frame.get(ARGUMENT_KEY).and_then(Value::as_str),
+        Some("detection"),
+        "{frame:?}"
     );
 }
 
