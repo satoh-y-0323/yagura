@@ -282,8 +282,8 @@ Neither takes the focus when it comes up, so a key typed into a terminal never a
 **Deny**, the first request first, and once it is answered the focus is back where it was, also when you were in a
 dialog or another application in between. When the request you are on moves or has to wait because the windows changed,
 the focus goes to **Deny** of the one in view. `Tab` and `Shift+Tab` come in at **Deny** too. The buttons do nothing until
-they have been in view in one place for half a second, so that a click or a key meant for something else, or for the
-request before, does not answer.
+they have been in view in one place for half a second, counted anew when you come back to one from another
+application, so that a click or a key meant for something else, or for the request before, does not answer.
 
 A request that ends without an answer while the keyboard is on it leaves **This request is over** in its place, so that
 the key meant for it does not go to the terminal. It waits for nobody, so it lies on the ground of a page and not on

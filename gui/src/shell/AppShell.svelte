@@ -1005,6 +1005,8 @@
   let ended: EndedRequest | null = null;
   /** Whether the focus goes from it to a terminal. */
   let isEndedOverTerminal = false;
+  /** How often the user came back from another application to the button of what is asked. */
+  let returnsToAsked = 0;
   // Never set back, unlike the time of day; it runs only while something is asked.
   const APPROVAL_TICK_MS = 1_000;
   let approvalNowMs = performance.now();
@@ -1337,7 +1339,7 @@
           inView: drawnRequestIds(),
           isInFront: appFocused,
         });
-  $: giveWayTo(besideEnded?.givesWayTo ?? null);
+  $: void giveWayTo(besideEnded?.givesWayTo ?? null);
   $: askedNow =
     besideEnded ??
     approvalQueue.askedAtOnce(approvals, asked, {
@@ -1354,10 +1356,11 @@
     isNoticeListOpen: isNoticeCenterOpen,
     isWindowListOpen: isListOpen,
   });
+  // Coming back to a button counts as a move, as what it answers may have changed meanwhile.
   // The size of the area too, as what changes it can also move the area.
-  $: bandSpot = JSON.stringify([area, currentRect, measuredFit?.top]);
+  $: bandSpot = JSON.stringify([area, currentRect, measuredFit?.top, returnsToAsked]);
   // What the work area shows under it does not move it.
-  $: cardSpot = JSON.stringify([workSurface, cardPlace.top, cardPlace.width]);
+  $: cardSpot = JSON.stringify([workSurface, cardPlace.top, cardPlace.width, returnsToAsked]);
   $: syncBandDisplay({
     requestId: askedNow.band.isShown ? (bandRequest?.request_id ?? null) : null,
     isCovered,
@@ -2775,9 +2778,18 @@
   /**
    * Has the request that is over make room for `next`, if there is one it has to give way to. The
    * keyboard goes on to that one's Deny, so that a key pressed on coming back is not for a terminal.
+   *
+   * It is called from a reactive statement, whose own change would not reach the ones that ran before
+   * it. So it waits until what is drawn and the focus have settled, and acts if that still holds.
    */
-  function giveWayTo(next: string | null): void {
-    if (next === null || ended === null) {
+  async function giveWayTo(next: string | null): Promise<void> {
+    const over = ended;
+    if (next === null || over === null) {
+      return;
+    }
+    await tick();
+    await pendingFocus.settled();
+    if (ended !== over || besideEnded?.givesWayTo !== next) {
       return;
     }
     ended = null;
@@ -5378,7 +5390,12 @@
 <svelte:window
   on:keydown|capture={handleWindowKeydown}
   on:keyup|capture={shortcutDispatcher.handleKeyup}
-  on:focus={() => (appFocused = true)}
+  on:focus={() => {
+    appFocused = true;
+    if (requestAtKeyboard() !== null) {
+      returnsToAsked += 1;
+    }
+  }}
   on:blur={() => {
     appFocused = false;
     shortcutDispatcher.handleBlur();

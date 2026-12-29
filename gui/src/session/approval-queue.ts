@@ -478,9 +478,10 @@ export function settleDecision(
 /**
  * Records that a request's decision certainly did not take effect: the daemon
  * could not be reached nor started, or it refused the decision. The request
- * is offered again, behind what is on screen by now, and remembered as failed. An id that is not in flight is
- * ignored, so a failure landing after the request was decided or withdrawn
- * cannot mark a later request that reuses the id.
+ * is offered again, behind what is on screen by now, and remembered as failed.
+ * An id that is not in flight is ignored, so a failure landing after the
+ * request was decided or withdrawn cannot mark a later request that reuses the
+ * id.
  * @param state the current queue
  * @param requestId the request whose decision failed
  * @param line the line shown for the failure
