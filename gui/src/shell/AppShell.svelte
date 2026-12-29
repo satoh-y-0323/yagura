@@ -36,6 +36,7 @@
   import { bodyEscapePanel, closeOnEscape } from '../components/panel-focus';
   import { moveWindows, windowBoxes, type WindowBoxes } from '../components/map-motion';
   import { pointerDrag, type PointerDragOptions } from '../components/pointer-drag';
+  import { followPressedControl } from '../components/pressed-control';
   import { installUnavailableGuard } from '../components/unavailable-guard';
   import {
     anyNeedsUser,
@@ -424,6 +425,7 @@
   } from '../notices/desktop-notices';
   import { createRoomActions } from '../session/room-actions';
   import {
+    canGoBackTo,
     createPendingFocus,
     findFocusPlace,
     isInputTarget,
@@ -479,6 +481,7 @@
     type WindowActions,
   } from '../session/window-actions';
   import { syncWindows } from '../session/window-sync';
+  import { waitAt, type Wait } from '../sidebar/lamp';
   import {
     attentionCount,
     beginAttentionSend,
@@ -493,7 +496,9 @@
   import {
     applyListedWindow,
     applyStatusPush,
+    cliNameOf,
     createWindowRegistry,
+    statusBeganAtMs,
     type WindowEntry,
     type WindowRegistryState,
   } from '../stores/window-registry';
@@ -651,6 +656,8 @@
   let laneFit: LaneCapacity | null = null;
 
   let isNoticeCenterOpen = false;
+  /** What the Notifications list was opened from. */
+  let noticeCenterOrigin: ModalOrigin<PanelId, HTMLElement> | null = null;
   let noticeCenterAnchor: Rect | null = null;
   // Fixed for one opening, so what came after the last opening stays marked new while it is open.
   let noticeCenterNewerThan = Number.POSITIVE_INFINITY;
@@ -1173,6 +1180,8 @@
 
   // The one stop for presses on controls that cannot act; each keeps its focus and its reason.
   const removeUnavailableGuard = installUnavailableGuard(document);
+  // After the guard, so a press it stops is none here.
+  const pressedControl = followPressedControl(document);
 
   // Reports live layout changes back to the daemon: one
   // subscription for the whole application, mirroring `layout`
@@ -3062,6 +3071,7 @@
       current: currentWindowNow(),
       hasTerminal,
       isUsable: isUsableElement,
+      canGoBackTo: (element) => canGoBackTo(focusFacts(element)),
       isOpen: isPanelOpen,
       deny: drawnDenyButtons()[0] ?? null,
       recentPanels,
@@ -3272,8 +3282,13 @@
     activateWindow({ byUser: true, target: null, pressOnControl: false });
   }
 
-  /** Where focus was, and the current window, remembered by a modal dialog that is opening. */
-  function modalOrigin(element = document.activeElement): ModalOrigin<PanelId, HTMLElement> {
+  /**
+   * Where to go back to, and the current window, remembered by a modal dialog that is opening: the
+   * button whose press opens it, which need not have taken focus, else where focus is.
+   */
+  function modalOrigin(
+    element = pressedControl.current() ?? document.activeElement
+  ): ModalOrigin<PanelId, HTMLElement> {
     const currentWindowId = currentWindowNow()?.windowId ?? null;
     if (!(element instanceof HTMLElement) || element === document.body) {
       return { element: null, panel: lastFocusedPanel, currentWindowId };
@@ -3307,7 +3322,48 @@
       // a dialog that closed before it, wins.
       pendingFocus.offer({ kind: 'after-modal', subject: opened.subject, origin: opened.origin });
     },
+    menuOpened: (opener) => {
+      const origin = modalOrigin(opener ?? document.activeElement);
+      return (isPressed) => {
+        void returnAfterMenu(origin, isPressed);
+      };
+    },
   });
+
+  /**
+   * Once a menu or the Notifications list is gone, takes focus back to `origin` if it was left on
+   * nothing. A press outside gives focus to what it lands on, so its end is waited for.
+   */
+  async function returnAfterMenu(
+    origin: ModalOrigin<PanelId, HTMLElement>,
+    isPressed: boolean
+  ): Promise<void> {
+    if (isPressed) {
+      await pressEnd();
+    }
+    await tick();
+    // What the menu opened gives focus back itself, to the place the menu left it at.
+    if (!hasOpenModal()) {
+      pendingFocus.offer({ kind: 'after-menu', origin });
+    }
+  }
+
+  /** Resolves when the press going on ends, whatever it becomes. */
+  function pressEnd(): Promise<void> {
+    return new Promise((resolve) => {
+      const ends = new AbortController();
+      for (const type of ['pointerup', 'pointercancel', 'dragend'] as const) {
+        window.addEventListener(
+          type,
+          () => {
+            ends.abort();
+            resolve();
+          },
+          { capture: true, signal: ends.signal }
+        );
+      }
+    });
+  }
 
   /**
    * Moves focus between the sidebar and what the work area shows; it depends
@@ -3620,6 +3676,27 @@
 
   $: pickerWindows = listedWindows(sectionsNow);
 
+  // The newest plan first: it is what its owner is at.
+  let ownedPlans: ReadonlyMap<string, readonly DisplayLine[]>;
+  $: ownedPlans = new Map(
+    $registry.windows.map(({ windowId }) => [
+      windowId,
+      planList
+        .filter((plan) => plan.owner_window === windowId)
+        .map((plan) => plan.title)
+        .reverse(),
+    ])
+  );
+
+  let pickerCliNames: ReadonlyMap<string, DisplayLine | null>;
+  $: pickerCliNames = new Map(
+    pickerWindows.map((entry) => [entry.windowId, cliNameOf(entry, cliNames)])
+  );
+  let pickerLasting: ReadonlyMap<string, Wait>;
+  $: pickerLasting = new Map(
+    pickerWindows.map((entry) => [entry.windowId, waitAt(statusBeganAtMs(entry), nowMs)])
+  );
+
   type PickerChoice = { kind: 'window'; windowId: string } | { kind: 'action'; action: ActionId };
 
   /**
@@ -3837,6 +3914,7 @@
 
   onDestroy(() => {
     removeUnavailableGuard();
+    pressedControl.stop();
     unsubscribeListObservation();
     unsubscribeArrivals();
     unbindAppPalette();
@@ -4954,7 +5032,11 @@
    * Opens the Notifications list on the row of `initialSeq` (`null` for the list's own first
    * focus); opening marks everything listed so far as seen.
    */
-  function openNoticeCenterAt(initialSeq: number | null): void {
+  function openNoticeCenterAt(
+    initialSeq: number | null,
+    origin: ModalOrigin<PanelId, HTMLElement> = modalOrigin()
+  ): void {
+    noticeCenterOrigin = origin;
     noticeCenterAnchor = noticeCenterPlace();
     noticeCenterNewerThan = seenThrough;
     noticeCenterInitialSeq = initialSeq;
@@ -4971,6 +5053,15 @@
     openNoticeCenterAt(null);
   }
 
+  /** The same from the bell, which a press need not have focused. */
+  function toggleNoticeCenterByBell(): void {
+    if (isNoticeCenterOpen || notificationsButton === undefined) {
+      toggleNoticeCenter();
+      return;
+    }
+    openNoticeCenterAt(null, modalOrigin(notificationsButton));
+  }
+
   function openNoticeCenter(): void {
     if (!isNoticeCenterOpen) {
       openNoticeCenterAt(null);
@@ -4982,26 +5073,31 @@
    * list places its first focus once per opening.
    */
   async function showNoticeInCenter(seq: number | null): Promise<void> {
-    // Not `closeNoticeCenter`, which would hand focus back to the bell before the list takes it.
-    if (isNoticeCenterOpen) {
+    // Not `closeNoticeCenter`, which would hand focus back before the list takes it.
+    if (isNoticeCenterOpen && noticeCenterOrigin !== null) {
       isNoticeCenterOpen = false;
       await tick();
+      openNoticeCenterAt(seq, noticeCenterOrigin);
+      return;
     }
     openNoticeCenterAt(seq);
   }
 
   /**
-   * Closes the Notifications list. Focus goes back to the bell when the list held it, except
-   * after a press outside, which put focus where the user pressed.
+   * Closes the Notifications list. Focus goes back to where it was opened from when the list
+   * held it, unless a press outside or Tab puts it somewhere else.
    */
   function closeNoticeCenter(
     reason: OutsideDismissReason | 'escape' | 'tab' | 'close-button'
   ): void {
-    const shouldReturnFocus =
-      reason !== 'outside' && (panelHoldsFocus('.notice-center') || isFocusOnBody());
+    const heldFocus = panelHoldsFocus('.notice-center') || isFocusOnBody();
     isNoticeCenterOpen = false;
-    if (shouldReturnFocus) {
-      notificationsButton?.focus();
+    if (heldFocus && noticeCenterOrigin !== null) {
+      if (reason === 'tab') {
+        // The key is let through, and goes on from the bell the list is drawn beside.
+        notificationsButton?.focus();
+      }
+      void returnAfterMenu(noticeCenterOrigin, reason === 'outside');
     }
   }
 
@@ -5223,7 +5319,7 @@
         surface={$shell.surface}
         notificationsUnseen={feed.unseen}
         isNotificationsOpen={isNoticeCenterOpen}
-        onNotificationsToggle={toggleNoticeCenter}
+        onNotificationsToggle={toggleNoticeCenterByBell}
         onNotificationsButton={holdNotificationsButton}
         {hasUnsavedSettings}
         onSettingsToggle={() => void toggleSettings()}
@@ -5547,6 +5643,9 @@
   windows={pickerWindows}
   isWindowListRead={$firstWindowList.kind === 'read'}
   currentId={current?.windowId ?? null}
+  {ownedPlans}
+  cliNames={pickerCliNames}
+  lasting={pickerLasting}
   awaitingPermission={permissionWaiters}
   keys={$keymapStore.keys}
   platform={keyboardPlatform}

@@ -24,7 +24,7 @@
   export let reason: UiText | null = null;
   /** How long the status has lasted, for `label`; `null` when nothing told. */
   export let lasted: UiText | null = null;
-  /** How bright a `label` that needs the user is lit. */
+  /** How bright the mark is lit while the window needs the user. */
   export let lamp: LampLevel = 'strong';
   /**
    * Whether the window needs the user; left out, the status alone decides. A place that
@@ -38,7 +38,7 @@
 </script>
 
 {#if variant === 'icon'}
-  <span class="status-badge" data-look={look}>
+  <span class="status-badge" data-look={look} data-lamp={look === 'lit' ? lamp : undefined}>
     <span class="status-badge__icon">
       <Icon name={presentation.icon} size="sm" label={text} />
     </span>
@@ -80,7 +80,26 @@
 
   /* The bare icon keeps its size beside the unlit ones; its disc grows around it. */
   .status-badge[data-look='lit']:not(.status-badge--label) {
-    box-shadow: 0 0 0 2px var(--lamp);
+    box-shadow: 0 0 0 var(--line-width-strong) var(--lamp);
+  }
+
+  /* The three strengths of the bare mark, in the colors a waiting row of the sidebar has. */
+  .status-badge[data-lamp='outline']:not(.status-badge--label),
+  .status-badge[data-lamp='weak']:not(.status-badge--label) {
+    outline: var(--line-width) solid var(--lamp-weak-line);
+    outline-offset: var(--line-width-strong);
+  }
+
+  .status-badge[data-lamp='outline']:not(.status-badge--label) {
+    background-color: transparent;
+    box-shadow: none;
+    color: var(--on-lamp-weak);
+  }
+
+  .status-badge[data-lamp='weak']:not(.status-badge--label) {
+    background-color: var(--lamp-weak);
+    box-shadow: 0 0 0 var(--line-width-strong) var(--lamp-weak);
+    color: var(--on-lamp-weak);
   }
 
   .status-badge--label {
@@ -125,7 +144,7 @@
   /* System colors drop the fill, so the frame alone tells the lit mark apart. */
   @media (forced-colors: active) {
     .status-badge[data-look='lit'] {
-      outline: 2px solid Highlight;
+      outline: var(--line-width-strong) solid Highlight;
     }
   }
 </style>

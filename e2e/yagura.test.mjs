@@ -220,6 +220,212 @@ test("a new window runs its command in the chosen folder and draws what it print
     await app.capture("drawn");
   }));
 
+test("a CLI and a folder alone open a window, and the form for it is in view on the smallest screen", () => {
+  const colour = randomColour();
+  const files = {};
+  return withApp(
+    "new-window",
+    async (app) => {
+      const { page } = app;
+      await app.connected();
+      const form = part("dialog", "New window");
+      const press = (key, modifiers = []) => page.chord(modifiers, key);
+      const folders = ["docs", "web", "ios", "infra"].map((name) =>
+        join(app.project, name),
+      );
+      const [ours, theirs] = ["ours", "theirs"].map((name) =>
+        join(app.project, name, "api"),
+      );
+      for (const [index, folder] of [...folders, ours, theirs].entries()) {
+        mkdirSync(folder, { recursive: true });
+        const { command } = recorder(app, "ready");
+        await app.openWindow({ command, folder, name: `window ${index}` });
+      }
+
+      const valueOf = async (field) =>
+        page.run("return arguments[0].value", await page.find(field));
+      const folder = part("textbox", "Folder", form);
+      const isChecked = async (name) =>
+        page.run(
+          'return arguments[0].querySelector("input")?.checked ?? arguments[0].checked',
+          await page.find(part("radio", name, form)),
+        );
+      /**
+       * Gives the open form the room it has on a screen 800 by 568, which laying out the page does
+       * not. Returns whether what is between its title and its buttons has to be scrolled.
+       */
+      const onSmallScreen = async () =>
+        page.run(
+          `const [dialog] = arguments;
+           const { maxHeight } = getComputedStyle(dialog);
+           dialog.style.maxHeight ||= 568 - (innerHeight - parseFloat(maxHeight)) + "px";
+           const { width, height } = dialog.getBoundingClientRect();
+           if (width > 800 || height > 568) throw new Error(width + " by " + height);
+           return [...dialog.querySelectorAll("*")].some((part) =>
+             getComputedStyle(part).overflowY === "auto" && part.scrollHeight > part.clientHeight);`,
+          await page.find(form),
+        );
+      const NAMES = ["docs", "web", "ios", "infra", "ours", "theirs"];
+
+      for (const theme of ["Light", "Dark"]) {
+        await app.chooseTheme(theme);
+        await page.click(button("New window", SIDEBAR));
+        await page.click(part("radio", "Painter", form));
+        assert.equal(await onSmallScreen(), false, "the form scrolls");
+        const drawn = await page.drawn(form);
+        for (const said of drawn) assert.ok(isWhole(said), `${said.text}: cut`);
+        const words = wordsOf(drawn);
+        for (const word of ["New window", "CLI", "Shell", "Painter", "Folder"])
+          assert.ok(words.includes(word), `no ${word} in ${words}`);
+        for (const word of ["More options", "Cancel", "Open"])
+          assert.ok(words.includes(word), `no ${word} in ${words}`);
+        // What cannot be found says so, and two folders of one name can be told apart.
+        assert.ok(words.some((word) => /not found/.test(word)));
+        for (const name of NAMES)
+          assert.ok(
+            words.some((word) => word.includes(name)),
+            `no ${name} in ${words}`,
+          );
+        for (const hidden of ["Role", "Model", "Name", "Command"])
+          assert.ok(!words.includes(hidden), `${hidden} is shown at first`);
+        await areReadable(page, form, theme, { withUnavailable: true });
+        await app.capture(theme.toLowerCase());
+        await press(KEYS.escape);
+        await page.waitGone(form);
+        // Back where the form was opened from.
+        await focusIsOn(page, /^New window$/);
+      }
+
+      // By the keyboard alone: the CLI is chosen, a folder is taken, and Enter opens.
+      await press(KEYS.enter);
+      await page.find(part("radio", "Painter", form));
+      const tabTo = async (what) => {
+        for (let presses = 0; presses < 20; presses += 1) {
+          if (what.test(await focusedOn(page))) return;
+          await press(KEYS.tab);
+        }
+        assert.fail(`Tab does not reach ${what}`);
+      };
+      await focusIsOn(page, /^$/);
+      assert.ok(await isChecked("Painter"));
+      await press(KEYS.right);
+      await waitFor("the next CLI", () => isChecked("Shell"));
+      await press(KEYS.left);
+      await waitFor("the CLI before it", () => isChecked("Painter"));
+      await tabTo(/ours/);
+      // The whole place of a folder is told where the focus is. It repeats what the button says to
+      // assistive technology, so it is hidden from that.
+      await waitFor(
+        "the whole place",
+        async () =>
+          (await page.run(
+            `const shown = document.querySelector('[role="tooltip"]');
+             return shown?.checkVisibility() ? shown.textContent.trim() : null`,
+          )) === ours,
+      );
+      await app.capture("on-a-folder");
+      await press(KEYS.enter);
+      await waitFor("the folder", async () => (await valueOf(folder)) === ours);
+      await tabTo(/^Open$/);
+      await press(KEYS.enter);
+      await page.waitGone(form);
+      await page.find(row("Painter"));
+      await waitFor("the program", () => lines(files.starts).length === 1);
+      assert.equal(lines(files.starts)[0].split(" ")[1], ours);
+      await app.painted(colour);
+      await app.capture("opened");
+
+      // The next time the form starts from both, with nothing said beside More options.
+      const heading = async () =>
+        wordsOf(await page.drawn(form)).filter((word) =>
+          /^(More options|Model|Name|large|n+)$/.test(word),
+        );
+      await page.click(button("New window", SIDEBAR));
+      await waitFor("the CLI of the last time", () => isChecked("Painter"));
+      assert.equal(await valueOf(folder), ours);
+      assert.deepEqual(await heading(), ["More options"]);
+
+      // What is in it is told while it is folded, and its field comes up when that is refused.
+      await app.unfoldOptions();
+      const name = part("textbox", /^Name/, form);
+      await page.fill(part("textbox", /^Model/, form), "large");
+      await page.fill(name, "n".repeat(200));
+      assert.equal(await onSmallScreen(), true, "nothing to scroll");
+      const { top, bottom } = await page.box(form);
+      for (const label of ["Cancel", "Open"]) {
+        const box = await page.box(button(label, form));
+        assert.ok(box.top > top && box.bottom < bottom, `${label} is away`);
+      }
+      await app.capture("unfolded");
+      await press(KEYS.tab, [KEYS.shift]);
+      await press(KEYS.tab, [KEYS.shift]);
+      await focusIsOn(page, /^More options/);
+      await press(KEYS.enter);
+      await waitFor("the values beside it", async () =>
+        (await heading()).includes("large"),
+      );
+      await app.capture("folded");
+      await page.click(button("Open", form));
+      await waitFor("the focus on the refused field", async () =>
+        page.run(
+          "return document.activeElement === arguments[0]",
+          await page.find(name),
+        ),
+      );
+      const reason = await page.box(part("alert", undefined, form));
+      const buttons = await page.box(button("Open", form));
+      assert.ok(reason.bottom <= buttons.top, "why is out of view");
+      await app.capture("refused");
+
+      // The daemon refuses the next one, and names the field too.
+      const model = part("textbox", /^Model/, form);
+      await page.fill(model, "two words");
+      await page.fill(name, "large one");
+      await press(KEYS.enter);
+      await waitFor("the focus on what the daemon refused", async () =>
+        page.run(
+          "return document.activeElement === arguments[0]",
+          await page.find(model),
+        ),
+      );
+      await page.find(part("alert", undefined, form));
+      await app.capture("refused-by-the-daemon");
+      await page.fill(model, "large");
+      await page.click(button("Open", form));
+      await page.waitGone(form);
+      await page.find(row("large one"));
+
+      // The model that was used is there again, and is told without unfolding.
+      await page.click(button("New window", SIDEBAR));
+      await waitFor("the model of the last time", async () =>
+        (await heading()).includes("large"),
+      );
+      await page.click(button("Close dialog", form));
+      await page.waitGone(form);
+    },
+    {
+      beforeStart: (app) => {
+        const { command, ...rest } = recorder(app, paint(colour));
+        Object.assign(files, rest);
+        app.offer({
+          painter: [
+            'display_name = "Painter"',
+            "[command]",
+            `default = ${JSON.stringify(command)}`,
+            "[model]",
+            'args = ["--model", "{value}"]',
+          ],
+          zeppelin: [
+            'display_name = "Zeppelin"',
+            "[command]",
+            `default = ${JSON.stringify([`missing-${token()}`])}`,
+          ],
+        });
+      },
+    },
+  );
+});
+
 test("text typed into a window and text copied from it reach its program, and its answer the screen", () =>
   withApp(
     "input",
@@ -399,6 +605,188 @@ test("choosing a window in the list shows it, and typing goes to it alone", () =
     }
     assert.deepEqual(lines(first.received), ["for first"]);
   }));
+
+test("a window is found by what it does and gone to with the keyboard alone, and nothing moves where the system asks for less motion", () =>
+  withApp(
+    "search",
+    async (app) => {
+      const { page } = app;
+      await app.connected();
+      const { open, works, asks } = speakers(app);
+      const search = part("dialog", "Go to window");
+      const press = (key, modifiers = []) => page.chord(modifiers, key);
+      const planned = `Migrate ${token()}`;
+      await app.openWindow({
+        command: app.agent({
+          plan: planned,
+          window: "helper",
+          vendor: "claude-code",
+        }),
+        folder: app.project,
+        name: "planner",
+      });
+      await page.find(row("helper"));
+      for (const name of ["asker", "builder"]) {
+        await open(name);
+        await works(name, "npm test");
+      }
+      await works("builder", "cargo doc");
+      // More than a line has room for.
+      await asks("asker", `deploy ${"every service ".repeat(20)}`);
+      const { command, starts, received } = recorder(app, "ready");
+      await app.openWindow({ command, folder: app.project, name: "typist" });
+      await waitFor("the program", () => lines(starts).length === 1);
+      // The order of the list is compared, so the windows without work are idle first.
+      await waitFor("the others to be idle", async () => {
+        const rows = await listed(page);
+        return rows.filter(({ status }) => status === "Idle").length === 3;
+      });
+      const { asked } = await app.told("asker");
+      await stopClock(page, asked + 12 * 60_000);
+      await page.run(
+        `globalThis.moving = 0;
+         const look = () => {
+           globalThis.moving = Math.max(globalThis.moving, document.getAnimations().length);
+           requestAnimationFrame(look);
+         };
+         look();`,
+      );
+
+      /** What each row of the search shows, top to bottom, and what of it is marked. */
+      const found = async () =>
+        page.run(
+          `return [...arguments[0].querySelectorAll('[role="option"]')].map((option) => ({
+             words: option.innerText.trim().split(/\\s*\\n\\s*/),
+             marked: [...option.querySelectorAll("mark")].map((mark) => mark.textContent),
+             isChosen: option.getAttribute("aria-selected") === "true",
+           }));`,
+          await page.find(search),
+        );
+      const names = async () => (await found()).map(({ words }) => words[0]);
+      /** The mark of the window `name` in the list on the left and in the search: its shape and colors. */
+      const marksOf = async (name) =>
+        page.run(
+          `const [search, name] = arguments;
+           const rowIn = (rows) => [...rows].find((row) =>
+             row.innerText.trim().split(/\\s*\\n\\s*/)[0] === name);
+           const row = rowIn(document.querySelectorAll("aside li button[aria-labelledby]"));
+           const option = rowIn(search.querySelectorAll('[role="option"]'));
+           // A row of the list is lit as a whole, a row of the search only around its icon.
+           return [[row, row], [option, option.querySelector("[data-look]")]].map(([within, lit]) => {
+             const icon = within.querySelector("svg");
+             return {
+               shape: [...icon.children].map((line) => line.getAttribute("d") ?? line.outerHTML),
+               colour: getComputedStyle(icon).color,
+               fill: getComputedStyle(lit).backgroundColor,
+             };
+           });`,
+          await page.find(search),
+          name,
+        );
+
+      // With nothing typed: what waits first, and the order of the list on the left.
+      for (const theme of ["Light", "Dark"]) {
+        await app.chooseTheme(theme);
+        const order = namesOf(await listed(page));
+        assert.equal(order[0], "asker");
+        assert.equal(order.length, 5);
+        await page.click(button(/^Go to window…/, SIDEBAR));
+        await waitFor("the rows", async () => (await names()).length === 5);
+        assert.deepEqual(await names(), order);
+        const rows = await page.drawnInEach(
+          await page.find(search),
+          '[role="option"]',
+        );
+        for (const { box, drawn } of rows) {
+          const [first] = wordsOf(drawn);
+          const said = drawn.filter(({ text }) => text !== "");
+          const middles = said.map((each) => middleOf(each.box)[1]);
+          assert.ok(
+            Math.max(...middles) - Math.min(...middles) < 6,
+            `${first} takes more than a line`,
+          );
+          for (const each of said)
+            assert.ok(each.box.right <= box.right, `${each.text} sticks out`);
+        }
+        await waitFor("the time", async () =>
+          (await found())[0].words.includes("12 min"),
+        );
+        const [asker] = await found();
+        for (const word of [/deploy/, /^project$/])
+          assert.ok(
+            asker.words.some((text) => word.test(text)),
+            `no ${word} in ${asker.words}`,
+          );
+        const typist = (await found()).find(
+          ({ words }) => words[0] === "typist",
+        );
+        assert.ok(typist.words.includes("Current"));
+        // However long it waits, its mark is the one it has in the list on the left.
+        for (const minutes of [1, 5, 12]) {
+          await stopClock(page, asked + minutes * 60_000);
+          await waitFor("the time", async () =>
+            (await found())[0].words.includes(`${minutes} min`),
+          );
+          const [inList, inSearch] = await marksOf("asker");
+          assert.deepEqual(inSearch, inList, `${theme}, ${minutes} min`);
+          await areReadable(page, search, theme);
+          await app.capture(`${theme.toLowerCase()}-${minutes}`);
+        }
+        const [inList, inSearch] = await marksOf("builder");
+        assert.deepEqual(inSearch, inList, theme);
+        await app.capture(`${theme.toLowerCase()}-all`);
+        await press(KEYS.escape);
+        await page.waitGone(search);
+        await focusIsOn(page, /^Go to window…/);
+      }
+
+      // By the title of a plan its window owns.
+      await press(KEYS.enter);
+      await page.find(search);
+      await page.type("migrate");
+      await waitFor(
+        "the window with the plan",
+        async () => (await names()).join() === "planner",
+      );
+      assert.ok((await found())[0].marked.includes("Migrate"));
+      await app.capture("by-its-plan");
+      await press(KEYS.enter);
+      await page.waitGone(search);
+      await page.find(frame("planner"));
+
+      // By what it does, and by what its row has no place for, which is then told.
+      await page.click(button(/^Go to window…/, SIDEBAR));
+      await page.find(search);
+      await page.type("cargo");
+      await waitFor(
+        "the window at work",
+        async () => (await names()).join() === "builder",
+      );
+      const [builder] = await found();
+      assert.deepEqual(builder.marked, ["cargo"]);
+      assert.ok(builder.isChosen);
+      await app.capture("by-what-it-does");
+      await press(KEYS.enter);
+      await page.waitGone(search);
+      await page.find(frame("builder"));
+
+      // The keyboard is in the window that was found.
+      await page.click(button(/^Go to window…/, SIDEBAR));
+      await page.find(search);
+      await page.type("typist");
+      await waitFor(
+        "the window by its name",
+        async () => (await names()).join() === "typist",
+      );
+      await press(KEYS.enter);
+      await page.find(frame("typist"));
+      await page.waitGone(search);
+      await page.type("here");
+      await waitFor("the typing", () => contents(received) === "here");
+      assert.equal(await page.run("return globalThis.moving"), 0);
+    },
+    { reducedMotion: true },
+  ));
 
 test("closing a window asks first, then ends the window and every process it started", () =>
   withApp("close", async (app) => {
@@ -1919,6 +2307,7 @@ test("the header of a window tells its name, where it runs, its state and since 
 
     // What went from the header, and every operation there is.
     await page.click(menu);
+    await focusIsOn(page, /^Rename…$/);
     const items = wordsOf(await page.drawn(part("menu")));
     for (const item of [
       "Theme",
@@ -1933,9 +2322,25 @@ test("the header of a window tells its name, where it runs, its state and since 
     ])
       assert.ok(items.includes(item), `no ${item} in ${items}`);
     assert.ok(items.some((item) => /^w[0-9a-z]{8}$/.test(item)));
+    // It is headed by the window, and the theme is below what is done with it.
+    assert.equal(items[0], name);
+    const order = ["Rename…", "Close…", "Theme", "Window ID"];
+    assert.deepEqual(
+      items.filter((item) => order.includes(item)),
+      order,
+    );
     await app.capture("menu");
     await page.type(KEYS.escape);
     await page.waitGone(part("menu"));
+    await focusIsOn(page, /^Window menu$/);
+
+    // A press outside closes it as well, and one on nothing gives the focus back.
+    await page.click(menu);
+    await focusIsOn(page, /^Rename…$/);
+    const nothing = part("heading", "Rooms", SIDEBAR);
+    await page.clickAt(...middleOf(await page.box(nothing)));
+    await page.waitGone(part("menu"));
+    await focusIsOn(page, /^Window menu$/);
 
     // The longer it waits, the brighter its state is lit.
     await asks(name, "deploy");
@@ -2665,6 +3070,9 @@ test("everything in the header of a window can be done with the keyboard alone, 
       await page.find(rename);
       await press(KEYS.escape);
       await page.waitGone(rename);
+      // Back where the dialog was opened from, and from there to the terminal.
+      await focusIsOn(page, /^Window menu$/);
+      await toHeader(page);
       await choose(/^See all windows$/);
       await page.find(MAP);
       await focusIsOn(page, /^asker/);
@@ -3075,6 +3483,7 @@ test("everything on the map can be done with the keyboard alone, and Escape in a
       part("textbox", /^Command/, form),
       four.command.join(KEYS.enter),
     );
+    await app.unfoldOptions();
     await page.fill(part("textbox", /^Name/, form), "four");
     await page.click(button("Open", form));
     await page.waitGone(form);

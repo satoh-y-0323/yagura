@@ -7,6 +7,7 @@
  * parts, so nothing here can bring back what the preparation wrote out. Pure.
  */
 
+import { letterWidth } from '../display/text-width';
 import {
   displayTextPart,
   joinDisplayBlocks,
@@ -348,9 +349,6 @@ export const PREVIEW_ROWS = 14;
 /** About how many narrow letters fit in a row of the narrowest drawer. */
 const ROW_LETTERS = 40;
 
-// From the CJK radicals on, letters are about twice as wide.
-const FIRST_WIDE_CODE_POINT = 0x2e80;
-
 /**
  * The start of a body so long that it would push the other messages out of view,
  * `null` for one that is shown whole. How many rows it takes is estimated from the
@@ -373,21 +371,13 @@ export function chatBodyPreview(body: DisplayBlock): DisplayBlock | null {
   return rows <= LONG_BODY_ROWS || cut === null ? null : sliceDisplayText(body, 0, cut);
 }
 
-function letterWidth(text: string): number {
-  let width = 0;
-  for (const letter of text) {
-    width += (letter.codePointAt(0) ?? 0) >= FIRST_WIDE_CODE_POINT ? 2 : 1;
-  }
-  return width;
-}
-
 /** Where to cut `line` so that `room` letters fit: between words, unless that leaves too little. */
 function wordEnd(line: string, room: number): number {
   let width = 0;
   let at = 0;
   let word = 0;
   for (const letter of line) {
-    width += (letter.codePointAt(0) ?? 0) >= FIRST_WIDE_CODE_POINT ? 2 : 1;
+    width += letterWidth(letter);
     if (width > room) {
       return word > at / 2 ? word : at;
     }

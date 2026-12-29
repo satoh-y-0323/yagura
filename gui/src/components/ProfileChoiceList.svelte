@@ -4,7 +4,7 @@
 
 <script lang="ts">
   /**
-   * The launch profiles as one radio per row, then the Custom command row. A
+   * The launch profiles as radios side by side, then the Custom command. A
    * profile that cannot be chosen says why in visible text and is disabled,
    * unless it is the chosen one: that one keeps its focus (`aria-disabled`).
    * It holds no state of its own; a choice is reported through the callback.
@@ -26,13 +26,13 @@
 
   /** The launch profiles to offer, in the order they are shown. */
   export let profileOptions: ProfileOption[] = [];
-  /** The profile id currently chosen, held by the caller; `''` is the Custom row. */
+  /** The profile id currently chosen, held by the caller; `''` is Custom. */
   export let profileValue: string = '';
   /** Reports a new choice back to the caller. */
   export let onProfileChange: (value: string) => void;
-  /** The label of the trailing Custom row. */
+  /** The label of the trailing Custom choice. */
   export let customLabel: UiText;
-  /** Whether a role is chosen, which leaves out the profiles and the Custom row that cannot take one. */
+  /** Whether a role is chosen, which leaves out the profiles and the Custom choice that cannot take one. */
   export let roleChosen: boolean = false;
 
   instanceCount += 1;
@@ -40,7 +40,7 @@
 
   let fieldset: HTMLFieldSetElement | null = null;
 
-  /** Moves focus to the chosen row, the entry point of a radio group. */
+  /** Moves focus to the chosen radio, the entry point of a radio group. */
   export function focusSelected(): void {
     fieldset?.querySelector<HTMLInputElement>('input[type="radio"]:checked')?.focus();
   }
@@ -48,7 +48,7 @@
 
 <fieldset class="profile-choice-list" bind:this={fieldset}>
   <legend class="dialog-label profile-choice-list__legend">{forms.profileLegend}</legend>
-  <div class="profile-choice-list__rows">
+  <div class="profile-choice-list__choices">
     {#each profileChoices(profileOptions, profileValue) as choice, index (choice.id)}
       {@const why = unavailableText(
         choice.unavailableKind,
@@ -85,7 +85,7 @@
       </label>
     {/each}
     <label
-      class="profile-choice profile-choice--custom"
+      class="profile-choice"
       class:is-selected={profileValue === ''}
       class:is-unavailable={roleChosen}
     >
@@ -112,7 +112,6 @@
 
 <style>
   .profile-choice-list {
-    --profile-row-height: 32px;
     min-width: 0;
     margin: 0;
     padding: 0;
@@ -120,7 +119,7 @@
   }
 
   /* Floated, so it is laid out as an ordinary box. WebKitGTK can count a legend's own height
-     twice until the next layout, which then moves the rows from under a press. */
+     twice until the next layout, which then moves the choices from under a press. */
   .profile-choice-list__legend {
     float: left;
     width: 100%;
@@ -128,34 +127,24 @@
     margin-bottom: var(--space-1);
   }
 
-  /* Six rows show at most; the rest scroll inside the frame. */
-  .profile-choice-list__rows {
+  .profile-choice-list__choices {
     clear: both;
     display: flex;
-    flex-direction: column;
-    gap: var(--space-1);
-    max-height: calc(
-      6 * var(--profile-row-height) + 5 * var(--space-1) + 2 * var(--space-1) + 2 *
-        var(--line-width)
-    );
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    padding: var(--space-1);
-    border: var(--line-width) solid var(--line);
-    border-radius: var(--radius-md);
+    flex-wrap: wrap;
+    gap: var(--space-2);
   }
 
   .profile-choice {
     display: flex;
-    flex: 0 0 auto;
     align-items: center;
     gap: var(--space-2);
     min-width: 0;
-    min-height: var(--profile-row-height);
-    padding: var(--space-1) var(--space-2);
+    max-width: 100%;
+    min-height: var(--button-height);
+    padding: var(--space-1) var(--space-3);
+    border: var(--line-width) solid var(--line-strong);
     border-radius: var(--radius-sm);
     font-size: var(--text-sm);
-    line-height: var(--leading);
     cursor: pointer;
   }
 
@@ -164,10 +153,13 @@
   }
 
   .profile-choice.is-selected {
-    background-color: var(--bg-control-strong);
+    border-color: var(--accent);
+    background-color: var(--bg-control);
   }
 
+  /* Dashed as every control that cannot act now is, so it is told by shape too. */
   .profile-choice.is-unavailable {
+    border-style: dashed;
     color: var(--fg-muted);
     cursor: not-allowed;
   }
@@ -189,23 +181,17 @@
     overflow-wrap: anywhere;
   }
 
-  .profile-choice--custom .profile-choice__name {
-    color: var(--fg-muted);
-  }
-
   .profile-choice__why {
     display: flex;
     align-items: center;
     gap: var(--space-1);
-    margin-left: auto;
     min-width: 0;
     color: var(--fg-muted);
     font-size: var(--text-xs);
-    text-align: right;
     overflow-wrap: anywhere;
   }
 
   .profile-choice__why :global(.icon) {
-    color: var(--fg-default);
+    flex: 0 0 auto;
   }
 </style>

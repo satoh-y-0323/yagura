@@ -417,6 +417,8 @@ export const messagesEn = {
     nameLabel: 'Name',
     namePlaceholder: 'e.g. builder',
     detectionLabel: 'Detection definition',
+    /** The same beside More options, where there is one line for all that is set. */
+    detectionShortLabel: 'Detection',
     detectionDefaultOption: 'Use the default detection definition',
     profileLabel: 'Launch profile',
     /** Why a profile cannot be chosen, short enough to follow its name in a select. */
@@ -431,14 +433,14 @@ export const messagesEn = {
     /** A profile option that cannot be chosen: its name, then why. */
     profileChoiceUnavailable: (name: DisplayLine, why: UiText | DisplayLine): string =>
       `${name} — ${why}`,
-    /** The New window dialog's last profile row, for a command typed by hand. */
+    /** The New window dialog's last choice beside the CLIs, for a command typed by hand. */
     customCommand: 'Custom command',
-    /** Heads the New window dialog's profile rows. */
-    profileLegend: 'Profile',
+    /** Heads the launch profiles of the New window dialog, one for each CLI. */
+    profileLegend: 'CLI',
     /** Heads the folders of the open windows, offered as the next one's folder. */
     openFoldersLabel: 'Open folders',
-    /** The New window dialog's folded section of what a launch runs and how it is watched. */
-    advancedLabel: 'Advanced',
+    /** The New window dialog's folded section: all that a window opens without. */
+    moreOptionsLabel: 'More options',
     profileSummaryCommandLabel: 'Command:',
     profileSummaryCommandUnavailable: 'Provided by the daemon at launch',
     profileSummaryDetectionLabel: 'Detection definition:',
@@ -456,7 +458,7 @@ export const messagesEn = {
     /** Under a disabled launch-option field: why it cannot be used with the chosen profile here. */
     modelLimited: "A model can't be set for this profile on this computer.",
     effortLimited: "An effort level can't be set for this profile on this computer.",
-    /** The New window dialog's Role picker, which comes before the launch profiles. */
+    /** The New window dialog's Role picker. */
     roleLabel: 'Role',
     roleNoneOption: 'None',
     /** A role option: its name, the profile and options it opens with, then whether it has a prompt. */
@@ -483,9 +485,9 @@ export const messagesEn = {
       why: UiText | DisplayLine
     ): string => `${name}${PART_SEPARATOR}${profile} — ${why}`,
     roleUnavailableReason: "its profile doesn't set up yagura's MCP, which roles are read through",
-    /** Under the launch fields once a role is chosen. */
+    /** Under the Role picker once a role is chosen. */
     roleFilledHint: (role: DisplayLine): string =>
-      `Filled in from the ${role} role. Change them to open with your choice; the role still gives the window its prompt.`,
+      `The ${role} role filled in the CLI, model and effort. Change them to open with your choice; the role still gives the window its prompt.`,
     /** Beside a launch profile that cannot be chosen while a role is. */
     profileRoleBlockShort: "Can't take a role",
     profileRoleBlockWhy:
@@ -826,7 +828,6 @@ export const messagesEn = {
     moveUp: 'Move up',
     moveDown: 'Move down',
     openPlan: 'Open plan in the Board',
-    sectionLabel: 'This window',
     // Names what the menu only tells about the window.
     cli: 'CLI',
     folder: 'Folder',
@@ -1647,7 +1648,7 @@ export const messagesEn = {
   picker: {
     windowsTitle: 'Go to window',
     commandsTitle: 'Commands',
-    placeholder: 'Search windows by name, room, folder, or status',
+    placeholder: 'Search by name, what it does, room, folder, CLI or status',
     windowsFooter: ['↑↓ Move', 'Enter Open', 'Esc Close', '> Commands'].join(PART_SEPARATOR),
     commandsFooter: ['↑↓ Move', 'Enter Run', 'Esc Close'].join(PART_SEPARATOR),
     needsYouHeading: 'Needs you',
@@ -1664,6 +1665,10 @@ export const messagesEn = {
     /** A window row's accessible name, after the sidebar row's: where the window is. */
     windowRowPlace: (label: UiText, place: DisplayLine): string => `${label}, in ${place}`,
     windowRowCurrent: (label: UiText): string => `${label}, current`,
+    // Before what a window or its CLI wrote, so that it is not heard as yagura's words.
+    windowPlan: (title: DisplayLine): string => `Plan: ${title}`,
+    windowSays: (said: DisplayLine): string => `Says: ${said}`,
+    windowFolder: (folder: DisplayLine): string => `Folder: ${folder}`,
     actionRowKey: (name: UiText, key: UiText): string => `${name}, ${key}`,
     actionKeywords: (action: KebabCase<keyof typeof KEYBOARD_ACTION_NAMES>): string =>
       lookup(PICKER_ACTION_KEYWORDS, action),

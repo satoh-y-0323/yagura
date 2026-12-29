@@ -861,6 +861,8 @@ export type CommandFailure =
   | {
       /** The core's Rust layer refused the request or could not carry it out. */
       kind: 'local';
+      /** The argument the refusal points at, absent when it names none. */
+      rejectedArgument?: string;
       /** The sentence the failure is told by. */
       text: string;
     }
@@ -2020,7 +2022,12 @@ export function narrowCommandFailure(value: unknown): CommandFailure {
     };
   }
   if (kind === 'local') {
-    return { kind: 'local', text: requireString(value, 'text', context) };
+    const rejectedArgument = readOptionalString(value, 'rejected_argument', context);
+    return {
+      kind: 'local',
+      text: requireString(value, 'text', context),
+      ...(rejectedArgument === null ? {} : { rejectedArgument }),
+    };
   }
   if (kind === 'unsupported') {
     return {

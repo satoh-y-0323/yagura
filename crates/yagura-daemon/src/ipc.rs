@@ -2989,7 +2989,8 @@ impl IpcServer {
     /// ([`crate::profile::shim_limits`]), `invalid_argument` for every other
     /// rejection here, none of which depends on who is asking. A
     /// refused launch option value is reported as `"{axis}: {reason}"` so a
-    /// caller supplying two values knows which one.
+    /// caller supplying two values knows which one, and every refusal of a
+    /// launch option names its argument when `options_from` is the caller.
     // The error is the wire message itself, which every other refusal in this
     // module also builds and hands straight to `reply`; boxing it here would
     // buy an allocation on the refusal path and nothing else.
@@ -3001,6 +3002,7 @@ impl IpcServer {
         name: Option<String>,
         on_name_taken: OnNameTaken,
         options: crate::profile::LaunchOptionValues,
+        options_from: OptionsFrom,
     ) -> Result<PlannedOpen, DaemonMessage> {
         // The profile's display name is a default, never a name the caller
         // chose, so it is numbered rather than refused when taken.
@@ -3012,7 +3014,8 @@ impl IpcServer {
         for axis in crate::profile::LaunchOptionAxis::ALL {
             if let Some(value) = options.get(axis) {
                 validate_launch_option_value(value).map_err(|err| {
-                    error_msg("invalid_argument", &format!("{}: {err}", axis.name()))
+                    let reason = format!("{}: {err}", axis.name());
+                    options_from.refusal(axis, error_msg("invalid_argument", &reason))
                 })?;
             }
         }
@@ -3023,14 +3026,22 @@ impl IpcServer {
             name,
             &options,
         )
-        .map_err(|err| profile_launch_error_msg(&err))?;
+        .map_err(|err| {
+            let refusal = profile_launch_error_msg(&err);
+            match err {
+                crate::profile::ProfileLaunchError::UnsupportedLaunchOption(axis) => {
+                    options_from.refusal(axis, refusal)
+                }
+                _ => refusal,
+            }
+        })?;
         for axis in crate::profile::LaunchOptionAxis::ALL {
             let limited = launch
                 .limits
                 .iter()
                 .find(|limit| limit.capability == axis.capability());
             if let (Some(_), Some(limit)) = (options.get(axis), limited) {
-                return Err(limit_refusal_msg(limit));
+                return Err(options_from.refusal(axis, limit_refusal_msg(limit)));
             }
         }
         if let Some(cwd) = launch.cwd.as_ref() {
@@ -3252,6 +3263,11 @@ impl IpcServer {
         on_name_taken: OnNameTaken,
         options: crate::profile::LaunchOptionValues,
     ) {
+        let options_from = if profile.is_some() {
+            OptionsFrom::Caller
+        } else {
+            OptionsFrom::Table
+        };
         let (profile, options) = match self
             .profile_and_options_for_open(state, profile, role.as_deref(), options)
             .await
@@ -3263,7 +3279,7 @@ impl IpcServer {
             }
         };
         let mut planned = match self
-            .plan_from_profile(&profile, cwd, name, on_name_taken, options)
+            .plan_from_profile(&profile, cwd, name, on_name_taken, options, options_from)
             .await
         {
             Ok(planned) => planned,
@@ -3536,6 +3552,7 @@ impl IpcServer {
                 name,
                 on_name_taken,
                 options,
+                OptionsFrom::Table,
             )
             .await
         {
@@ -4099,7 +4116,14 @@ impl IpcServer {
                 // requester's own window is the default working directory.
                 let cwd = cwd.or_else(|| requester.map(|info| info.cwd));
                 let planned = match self
-                    .plan_from_profile(&profile, cwd, name, OnNameTaken::Refuse, options)
+                    .plan_from_profile(
+                        &profile,
+                        cwd,
+                        name,
+                        OnNameTaken::Refuse,
+                        options,
+                        OptionsFrom::Caller,
+                    )
                     .await
                 {
                     Ok(planned) => planned,
@@ -6181,6 +6205,34 @@ fn abandon_handoff(outbound: &Outbound, slot: HandoffSlot, message: &DaemonMessa
 /// profile declares no way to.
 fn no_launch_prompt_msg() -> DaemonMessage {
     error_msg("no_composer", NO_LAUNCH_PROMPT_MESSAGE)
+}
+
+/// Whose the launch options of a planned launch are, which decides whether a
+/// refusal of one names its argument: only a value the caller sent is named.
+#[derive(Clone, Copy)]
+enum OptionsFrom {
+    /// The request itself.
+    Caller,
+    /// The role table or a plan's assignment.
+    Table,
+}
+
+impl OptionsFrom {
+    /// `refusal` of the option on `axis`, naming the argument when the caller sent it.
+    fn refusal(
+        self,
+        axis: crate::profile::LaunchOptionAxis,
+        refusal: DaemonMessage,
+    ) -> DaemonMessage {
+        match (self, refusal) {
+            (Self::Caller, DaemonMessage::Error { code, message, .. }) => DaemonMessage::Error {
+                code,
+                message,
+                rejected_argument: Some(RejectedArgument::from(axis).wire_name().to_string()),
+            },
+            (_, refusal) => refusal,
+        }
+    }
 }
 
 /// The refusal for a launch that needs a capability its profile cannot offer

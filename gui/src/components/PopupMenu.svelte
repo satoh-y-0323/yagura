@@ -23,10 +23,16 @@
    * (`on:click`) that lets the click bubble. Whether the item was usable is
    * judged before its handler runs, so a handler that makes its own item
    * unavailable (such as one that starts sending) still closes the menu.
+   *
+   * However it closes, and also when that button is gone, the focus port sees to
+   * it that focus is not left on nothing.
    */
-  import { afterUpdate, tick } from 'svelte';
+  import { afterUpdate, onDestroy, tick } from 'svelte';
 
+  import type { UiText } from '../display/ui-text';
+  import type { DisplayLine } from '../display/untrusted-text';
   import { isImeKey } from '../keymap/key-chord';
+  import { modalFocusPort } from '../session/modal-focus-port';
   import { createButtonGuard } from './answer-guard';
   import { dismissOnOutside } from './dismiss-on-outside';
   import { handleMenuKey, openingEntry, type MenuEntry } from './menu-navigation';
@@ -43,6 +49,8 @@
   const MENU_KEYS_ON_SELECT = new Set(['ArrowUp', 'ArrowDown', 'Home', 'End', 'Escape', 'Tab']);
 
   export let isOpen = false;
+  /** The menu's accessible name, for one that is about something with a name. */
+  export let label: UiText | DisplayLine | null = null;
   /** Viewport-relative box the menu opens next to; a point is a zero-size box. */
   export let anchor: Rect | null;
   /** The button that opens the menu: a press on it is not outside, and Tab leaves from it. */
@@ -67,6 +75,31 @@
   $: if (!isOpen) {
     isPlaced = false;
   }
+
+  const focusPort = modalFocusPort();
+  let reportGone: ((isPressed: boolean) => void) | null = null;
+  let isClosedByPress = false;
+  /** Whether an item was chosen: the menu is closing, and focus belongs to what the item does. */
+  let isChosen = false;
+
+  function followOpen(open: boolean): void {
+    if (open === (reportGone !== null)) {
+      return;
+    }
+    if (open) {
+      isClosedByPress = false;
+      isChosen = false;
+      reportGone = focusPort?.menuOpened(keepOpenWithin ?? null) ?? null;
+      return;
+    }
+    reportGone?.(isClosedByPress);
+    reportGone = null;
+  }
+
+  $: followOpen(isOpen);
+
+  // An owner that goes away takes its open menu with it.
+  onDestroy(() => followOpen(false));
 
   // After the DOM update, so the menu is measured where it finally lives (the
   // overlay host may give it other inherited styles than where it is declared).
@@ -96,7 +129,12 @@
   // checked choice, else the first item; the menu itself takes it only when it
   // has no item, so Escape still reaches it.
   function focusMenu(): void {
-    if (!isOpen || menuElement === undefined || menuElement.contains(document.activeElement)) {
+    if (
+      !isOpen ||
+      isChosen ||
+      menuElement === undefined ||
+      menuElement.contains(document.activeElement)
+    ) {
       return;
     }
     const elements = navigable();
@@ -170,6 +208,7 @@
       return;
     }
     chosenClicks.add(event);
+    isChosen = true;
     keepOpenWithin?.focus();
   }
 
@@ -186,6 +225,7 @@
     if (reason === 'resize') {
       keepOpenWithin?.focus();
     }
+    isClosedByPress = reason === 'outside';
     onClose(reason);
   }
 
@@ -206,6 +246,7 @@
     class="popup-menu"
     bind:this={menuElement}
     role="menu"
+    aria-label={label ?? undefined}
     tabindex="-1"
     style="left: {menuPosition.left}px; top: {menuPosition.top}px; visibility: {isPlaced ||
     anchor === null
@@ -230,7 +271,7 @@
     display: flex;
     flex-direction: column;
     gap: var(--space-1);
-    min-width: 200px;
+    min-width: var(--menu-min-width);
     max-height: 100vh;
     padding: var(--space-1);
     overflow-y: auto;

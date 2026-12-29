@@ -69,6 +69,7 @@ function focusNow<P, E>(overrides: Partial<FocusNow<P, E>> = {}): FocusNow<P, E>
     current: CURRENT,
     hasTerminal: () => true,
     isUsable: () => false,
+    canGoBackTo: () => false,
     isOpen: () => false,
     deny: null,
     recentPanels: [],
@@ -865,10 +866,20 @@ describe('resolveFocusRequest: after-modal, where focus goes when a modal dialog
     open: Panel[];
     hasTerminal?: (windowId: string) => boolean;
     exitedCardShown?: boolean;
+    /** What closed; a dialog when left out. */
+    closed?: 'after-modal' | 'after-menu';
+    focus?: FocusFacts;
+    /** Drawn window controls, which focus goes back to though it cannot rest there. */
+    controls?: Element[];
   }): PanelReturn<Panel, Element> {
     return resolveFocusRequest<Panel, Element>(
-      { kind: 'after-modal', subject: options.subject, origin: options.origin },
+      options.closed === 'after-menu'
+        ? { kind: 'after-menu', origin: options.origin }
+        : { kind: 'after-modal', subject: options.subject, origin: options.origin },
       focusNow<Panel, Element>({
+        focus: options.focus ?? KEPT,
+        canGoBackTo: (element: Element) =>
+          options.usable.includes(element) || options.controls?.includes(element) === true,
         current: options.current,
         isUsable: (element: Element) => options.usable.includes(element),
         isOpen: (panel: Panel) => options.open.includes(panel),
@@ -890,7 +901,42 @@ describe('resolveFocusRequest: after-modal, where focus goes when a modal dialog
     ).toEqual({ kind: 'element', element: chatInput });
   });
 
-  it('goes to the terminal of the window the dialog was about when the element it opened from is not usable, such as a button of that window', () => {
+  it('goes back to the button of a window it was opened from', () => {
+    expect(
+      decide({
+        subject: CURRENT.windowId,
+        origin: { element: windowButton, panel: null, currentWindowId: CURRENT.windowId },
+        current: CURRENT,
+        usable: [],
+        controls: [windowButton],
+        open: [],
+      })
+    ).toEqual({ kind: 'element', element: windowButton });
+  });
+
+  it('after a menu: goes back to its button, else to the current window, unless the focus is somewhere already', () => {
+    const closed = {
+      subject: null,
+      closed: 'after-menu',
+      origin: { element: windowButton, panel: null, currentWindowId: CURRENT.windowId },
+      current: CURRENT,
+      usable: [],
+      open: [],
+    } as const;
+    const fallen = { ...KEPT, onBody: true };
+    expect(
+      decide({ ...closed, usable: [], open: [], controls: [windowButton], focus: fallen })
+    ).toEqual({ kind: 'element', element: windowButton });
+    expect(decide({ ...closed, usable: [], open: [], focus: fallen })).toEqual(
+      toTerminalOf(CURRENT)
+    );
+    expect(decide({ ...closed, usable: [], open: [], controls: [windowButton] })).toEqual({
+      kind: 'move',
+      move: { kind: 'none' },
+    });
+  });
+
+  it('goes to the terminal of the window the dialog was about when the element it opened from is gone', () => {
     expect(
       decide({
         subject: CURRENT.windowId,

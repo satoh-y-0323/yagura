@@ -114,6 +114,12 @@ describe('narrowCommandFailure: the kinds of value it accepts', () => {
     });
   });
 
+  it('carries the argument such a refusal names', () => {
+    expect(
+      narrowCommandFailure({ kind: 'local', rejected_argument: 'name', text: LOCAL_TEXT })
+    ).toEqual({ kind: 'local', rejectedArgument: 'name', text: LOCAL_TEXT });
+  });
+
   it.each(['not_found', 'spawn_failed', 'no_answer'] as const)(
     'accepts a daemon that could not be brought up: %s',
     (reason) => {

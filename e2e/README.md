@@ -72,6 +72,8 @@ window's program prints comes later, so wait for its bar with `painted` first.
   it says, whether it hides a piece of the icon or of the word beside it and whether all of it fits.
 - **Have a plan with windows at work on it** by `offerWorker` before the application starts: a task with the profile
   `worker` opens a window whose hooks and reports the test writes line by line, and `app.caller` makes the plan.
+- **Have CLIs of the test's own in the New window form** by `offer` before the application starts, with the lines of
+  each profile. `unfoldOptions` opens **More options** of that form.
 - **Check a small screen** with `layOut`, which gives the page that size; `drawn` answers which words and
   icons are left of a part and where, and `sticksOut` how far the page reaches past its edge.
 

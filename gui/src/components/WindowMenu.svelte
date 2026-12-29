@@ -5,7 +5,8 @@
 <script lang="ts">
   /**
    * The `⋯` menu of one window, the same in its header and on its row of the
-   * sidebar: every operation on the window, then what is worth knowing of it.
+   * sidebar, under the window's name: every operation on the window, its theme,
+   * then what is worth knowing of it.
    */
   import type { UiText } from '../display/ui-text';
   import type { DisplayLine } from '../display/untrusted-text';
@@ -139,24 +140,8 @@
   ];
 </script>
 
-<PopupMenu {isOpen} anchor={anchorRect} keepOpenWithin={anchor} {onClose}>
-  <div class="window-menu__label">{menus.sectionLabel}</div>
-  <div class="window-menu__theme-item">
-    <span class="window-menu__theme-label">{menus.theme}</span>
-    <select
-      class="window-theme-select"
-      aria-label={themes.windowSelectLabel}
-      value={themeValue}
-      on:change={onThemeChange}
-    >
-      <option value="">{themeOptions.find((o) => o.value === '')?.label}</option>
-      {#each themeOptions as option (option.value)}
-        {#if option.value !== ''}
-          <option value={option.value}>{option.label}</option>
-        {/if}
-      {/each}
-    </select>
-  </div>
+<PopupMenu {isOpen} label={entry.displayName} anchor={anchorRect} keepOpenWithin={anchor} {onClose}>
+  <div class="window-menu__heading" aria-hidden="true">{entry.displayName}</div>
   <button
     type="button"
     class="popup-menu__item"
@@ -286,6 +271,23 @@
     <span class="popup-menu__label">{menus.closeWindow}</span>
   </button>
   <hr class="popup-menu__divider" />
+  <div class="window-menu__theme-item">
+    <span class="window-menu__theme-label">{menus.theme}</span>
+    <select
+      class="window-theme-select"
+      aria-label={themes.windowSelectLabel}
+      value={themeValue}
+      on:change={onThemeChange}
+    >
+      <option value="">{themeOptions.find((o) => o.value === '')?.label}</option>
+      {#each themeOptions as option (option.value)}
+        {#if option.value !== ''}
+          <option value={option.value}>{option.label}</option>
+        {/if}
+      {/each}
+    </select>
+  </div>
+  <hr class="popup-menu__divider" />
   <!-- Nothing to choose from here on: each item is a stop for the arrows, so its text can be read. -->
   <button
     type="button"
@@ -324,13 +326,15 @@
 </PopupMenu>
 
 <style>
-  .window-menu__label {
-    font-size: var(--text-xs);
+  /* The menu is as wide as its operations: a long name goes on below. */
+  .window-menu__heading {
+    width: 0;
+    min-width: 100%;
+    padding: var(--space-1) var(--space-2);
+    color: var(--fg-default);
+    font-size: var(--text-sm);
     font-weight: var(--weight-semibold);
-    letter-spacing: 0.05em;
-    text-transform: uppercase;
-    color: var(--fg-muted);
-    padding: 0 var(--space-2);
+    overflow-wrap: anywhere;
   }
 
   .window-menu__theme-item {
@@ -339,12 +343,12 @@
 
   .window-menu__theme-label {
     color: var(--fg-default);
-    font-size: var(--text-md);
+    font-size: var(--text-sm);
   }
 
   .window-menu__plan {
     display: flex;
-    max-width: 240px;
+    max-width: var(--menu-value-max-width);
   }
 
   /* The plan's title gives way; "+N" stays whole. */
@@ -365,7 +369,7 @@
   }
 
   .popup-menu__badge.window-menu__value {
-    max-width: 240px;
+    max-width: var(--menu-value-max-width);
     color: var(--fg-default);
     overflow-wrap: anywhere;
   }
@@ -374,7 +378,7 @@
   .window-menu__fact--whole .popup-menu__label,
   .window-menu__fact--whole .window-menu__value {
     grid-column: 2 / -1;
-    max-width: 320px;
+    max-width: var(--menu-sentence-max-width);
   }
 
   .window-theme-select {

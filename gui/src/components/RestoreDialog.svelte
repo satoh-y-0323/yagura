@@ -38,8 +38,8 @@
   const CHOOSE_FIRST_ID = 'restore-choose-first';
 </script>
 
-<ModalDialog {isOpen} {onCancel} title={forms.reopenTitle} maxWidth="560px">
-  <div class="restore-dialog-content">
+<ModalDialog {isOpen} {onCancel} title={forms.reopenTitle} size="form">
+  <div class="dialog-content">
     <div class="restore-bulk-actions">
       <button type="button" class="btn btn-secondary" on:click={onSelectAll}>
         {buttons.selectAll}
@@ -87,28 +87,27 @@
 
     <p class="restore-note">{hints.restoreNoteExecution}</p>
     <p class="restore-note">{hints.restoreNoteUnselected}</p>
-
-    <div class="dialog-actions">
-      <button type="button" class="btn btn-secondary" on:click={onCancel}>
-        {buttons.cancel}
-      </button>
-      <button
-        type="button"
-        class="btn btn-primary"
-        aria-disabled={selected.size === 0 ? 'true' : undefined}
-        aria-describedby={selected.size === 0 ? CHOOSE_FIRST_ID : undefined}
-        use:tooltip={selected.size === 0
-          ? { text: hints.restoreChooseFirst, announcedElsewhere: true }
-          : undefined}
-        on:click={onRestore}
-      >
-        {describeRestoreConfirm(selected.size)}
-      </button>
-      {#if selected.size === 0}
-        <span id={CHOOSE_FIRST_ID} hidden>{hints.restoreChooseFirst}</span>
-      {/if}
-    </div>
   </div>
+  <svelte:fragment slot="actions">
+    <button type="button" class="btn btn-secondary" on:click={onCancel}>
+      {buttons.cancel}
+    </button>
+    <button
+      type="button"
+      class="btn btn-primary"
+      aria-disabled={selected.size === 0 ? 'true' : undefined}
+      aria-describedby={selected.size === 0 ? CHOOSE_FIRST_ID : undefined}
+      use:tooltip={selected.size === 0
+        ? { text: hints.restoreChooseFirst, announcedElsewhere: true }
+        : undefined}
+      on:click={onRestore}
+    >
+      {describeRestoreConfirm(selected.size)}
+    </button>
+    {#if selected.size === 0}
+      <span id={CHOOSE_FIRST_ID} hidden>{hints.restoreChooseFirst}</span>
+    {/if}
+  </svelte:fragment>
 </ModalDialog>
 
 <style>

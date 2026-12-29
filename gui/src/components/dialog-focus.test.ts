@@ -10,11 +10,13 @@ import { describe, it, expect } from 'vitest';
 
 import { formatApprovalBody, sanitizeForDisplay } from '../display/untrusted-text';
 import type { ApprovalRequest, RestoreEntry } from '../ipc/session-boundary';
+import { defaultKeysFor } from '../keymap/default-keymap';
 import type { ConfirmOperation } from '../session/confirm-target';
-import { buttons, chat, dialogs, forms } from '../ui-messages';
+import { buttons, chat, dialogs, forms, picker } from '../ui-messages';
 
 import AddWindowDialog from './AddWindowDialog.svelte';
 import ApprovalDialog from './ApprovalDialog.svelte';
+import CommandPicker from './CommandPicker.svelte';
 import ConfirmDialog from './ConfirmDialog.svelte';
 import RenameDialog from './RenameDialog.svelte';
 import RestoreDialog from './RestoreDialog.svelte';
@@ -320,6 +322,28 @@ function renderAddWindow(): string {
   }).body;
 }
 
+function renderPicker(): string {
+  return render(CommandPicker, {
+    props: {
+      isOpen: true,
+      mode: 'windows',
+      windows: [],
+      isWindowListRead: true,
+      currentId: null,
+      ownedPlans: new Map(),
+      cliNames: new Map(),
+      lasting: new Map(),
+      awaitingPermission: new Set<string>(),
+      keys: defaultKeysFor('linux'),
+      platform: 'linux',
+      actionVerdict: () => ({ ok: true as const }),
+      onChooseWindow: noop,
+      onChooseAction: noop,
+      onCancel: noop,
+    },
+  }).body;
+}
+
 describe('the confirm button', () => {
   it.each<[ConfirmOperation, string]>([
     ['close', 'btn-danger'],
@@ -375,6 +399,30 @@ describe('dialogs the user may dismiss: where focus goes on opening', () => {
     expect(close).toHaveLength(1);
     const focusable = elements.filter(isFocusable);
     expect(focusable[focusable.length - 1]).toBe(close[0]);
+  });
+});
+
+describe('dialogs the user may dismiss: one frame', () => {
+  it.each([
+    ['Confirm', renderConfirm],
+    ['Rename', renderRename],
+    ['AddWindow', renderAddWindow],
+    ['Restore', renderRestore],
+    ['Search', renderPicker],
+  ])('%s: one close button, the last thing the keyboard reaches', (_name, draw) => {
+    const elements = elementsOf(draw());
+    const close = closeButtonsOf(elements);
+    expect(close).toHaveLength(1);
+    const focusable = elements.filter(isFocusable);
+    expect(focusable[focusable.length - 1]).toBe(close[0]);
+  });
+
+  it('Search: its field takes the place of the heading, takes the focus, and names the dialog', () => {
+    const elements = elementsOf(renderPicker());
+    const dialog = elements.find(({ tag }) => tag === 'dialog');
+    expect(attributeOf(dialog?.attributes ?? '', 'aria-label')).toBe(picker.windowsTitle);
+    expect(autofocusOf(elements).map(({ tag }) => tag)).toEqual(['input']);
+    expect(elements.some(({ tag }) => tag === 'h2')).toBe(false);
   });
 });
 

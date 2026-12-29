@@ -21,23 +21,21 @@
 </script>
 
 <ModalDialog {isOpen} {subject} {title} {onCancel}>
-  <div class="dialog-content">
-    <p class="dialog-message">{message}</p>
-    <div class="dialog-actions">
-      <!-- The opening focus is on Cancel, so a reflexive Enter does not carry the
-           operation out. -->
-      <!-- svelte-ignore a11y_autofocus -->
-      <button type="button" class="btn btn-secondary" autofocus on:click={() => onCancel()}>
-        {buttons.cancel}
-      </button>
-      <button
-        type="button"
-        class="btn {CANNOT_BE_UNDONE[operation] ? 'btn-danger' : 'btn-primary'}"
-        data-operation={operation}
-        on:click={() => onConfirm()}
-      >
-        {confirmLabel}
-      </button>
-    </div>
-  </div>
+  <p class="dialog-message">{message}</p>
+  <svelte:fragment slot="actions">
+    <!-- The opening focus is on Cancel, so a reflexive Enter does not carry the
+         operation out. -->
+    <!-- svelte-ignore a11y_autofocus -->
+    <button type="button" class="btn btn-secondary" autofocus on:click={() => onCancel()}>
+      {buttons.cancel}
+    </button>
+    <button
+      type="button"
+      class="btn {CANNOT_BE_UNDONE[operation] ? 'btn-danger' : 'btn-primary'}"
+      data-operation={operation}
+      on:click={() => onConfirm()}
+    >
+      {confirmLabel}
+    </button>
+  </svelte:fragment>
 </ModalDialog>

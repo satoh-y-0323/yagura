@@ -26,6 +26,28 @@ const NAME_ARGUMENT = 'name';
 /** The argument name the core reports for a refused role. */
 const ROLE_ARGUMENT = 'role';
 
+/** The argument name the core reports for a refused model. */
+const MODEL_ARGUMENT = 'model';
+
+/** The argument name the core reports for a refused effort. */
+const EFFORT_ARGUMENT = 'effort';
+
+/** The argument name the core reports for a refused way of telling the state. */
+const DETECTION_ARGUMENT = 'detection';
+
+/** The dialog fields a refusal can be told under. */
+export type OpenFailureField = 'cwd' | 'name' | 'role' | 'model' | 'effort' | 'detection';
+
+/** What decides which fields the form has now. */
+export interface OpenFormFacts {
+  /** Whether the Custom command is chosen, not a profile. */
+  isCustom: boolean;
+  /** Whether there is a role to choose. */
+  offersRoles: boolean;
+  /** The launch options the chosen profile takes. */
+  axes: readonly ('model' | 'effort')[];
+}
+
 /**
  * Builds the line shown when a window could not be opened.
  *
@@ -78,13 +100,13 @@ export function shouldDropRememberedCwd(failure: CommandFailure): boolean {
 
 /**
  * The dialog field a failed launch is told under: the one whose argument the
- * daemon named, or `null` when it named none of them. As with
- * {@link shouldDropRememberedCwd}, the reason text is not consulted.
+ * daemon, or the check in front of it, named, or `null` when none was named.
+ * As with {@link shouldDropRememberedCwd}, the reason text is not consulted.
  *
  * @param failure why the attempt failed
  */
-export function openFailureField(failure: CommandFailure): 'cwd' | 'name' | 'role' | null {
-  if (failure.kind !== 'rejected') {
+export function openFailureField(failure: CommandFailure): OpenFailureField | null {
+  if (failure.kind !== 'rejected' && failure.kind !== 'local') {
     return null;
   }
   switch (failure.rejectedArgument) {
@@ -94,7 +116,51 @@ export function openFailureField(failure: CommandFailure): 'cwd' | 'name' | 'rol
       return 'name';
     case ROLE_ARGUMENT:
       return 'role';
+    case MODEL_ARGUMENT:
+      return 'model';
+    case EFFORT_ARGUMENT:
+      return 'effort';
+    case DETECTION_ARGUMENT:
+      return 'detection';
     default:
       return null;
   }
+}
+
+/**
+ * The field of the form a refusal of `about` is told under, `null` when the form
+ * has none for it: another CLI can be chosen while the answer is awaited, and
+ * the reason then has to be told somewhere else.
+ */
+export function failureFieldOnForm(
+  about: OpenFailureField | null,
+  facts: OpenFormFacts
+): OpenFailureField | null {
+  return about !== null && hasField(about, facts) ? about : null;
+}
+
+function hasField(field: OpenFailureField, facts: OpenFormFacts): boolean {
+  switch (field) {
+    case 'cwd':
+    case 'name':
+      return true;
+    case 'role':
+      return facts.offersRoles;
+    case 'model':
+    case 'effort':
+      return !facts.isCustom && facts.axes.includes(field);
+    case 'detection':
+      return facts.isCustom;
+  }
+}
+
+/**
+ * Whether a refusal has nothing to do with the CLI that is `chosen` now: it is
+ * about a value only the CLI that was chosen when it came takes.
+ */
+export function isFailureOver(
+  { about, profile }: { about: OpenFailureField | null; profile: string },
+  chosen: string
+): boolean {
+  return chosen !== profile && (about === 'model' || about === 'effort' || about === 'detection');
 }

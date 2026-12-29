@@ -350,7 +350,7 @@ export function formatPathForDisplay(value: string): DisplayLine {
   return formatPlace(value, MAX_DISPLAY_FIELD_CHARS) as DisplayLine;
 }
 
-/** Sets a folder's name apart from the parent added to tell it from another of the same name. */
+/** Sets a folder's name apart from the folders above it, added to tell it from another of the same name. */
 const PATH_LEAF_PARENT_SEPARATOR = ' · ';
 
 /**
@@ -360,22 +360,25 @@ const PATH_LEAF_PARENT_SEPARATOR = ' · ';
  * since a written-out character starts with a backslash. A path with no part
  * is written out whole.
  *
- * With `withParent`, the part before it follows (`yagura · work`), written
- * out the same way, when the path has one.
+ * With `parentLevels`, up to that many of the parts before it follow
+ * (`yagura · work`, `yagura · home/work`), written out the same way.
  * @param path the raw path
- * @param withParent whether to add the parent's name
+ * @param parentLevels how many of the folders above it to add
  */
-export function formatPathLeafForDisplay(path: string, withParent = false): DisplayLine {
+export function formatPathLeafForDisplay(path: string, parentLevels = 0): DisplayLine {
   const parts = path.split(/[\\/]/).filter((part) => part !== '');
   const leaf = parts[parts.length - 1];
   if (leaf === undefined) {
     return formatPathForDisplay(path);
   }
   const name = formatPathForDisplay(leaf);
-  const parent = withParent ? parts[parts.length - 2] : undefined;
-  return parent === undefined
-    ? name
-    : (`${name}${PATH_LEAF_PARENT_SEPARATOR}${formatPathForDisplay(parent)}` as DisplayLine);
+  const parents = parts.slice(Math.max(0, parts.length - 1 - parentLevels), -1);
+  if (parents.length === 0) {
+    return name;
+  }
+  const separator = /[\\/]/.exec(path)?.[0] ?? '/';
+  const above = formatPathForDisplay(parents.join(separator));
+  return `${name}${PATH_LEAF_PARENT_SEPARATOR}${above}` as DisplayLine;
 }
 
 function formatPlace(value: string, maxChars: number, cutShort = false): string {

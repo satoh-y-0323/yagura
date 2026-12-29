@@ -295,9 +295,12 @@ describe('the failure wire shape is read out of the Rust source', () => {
     expect(ownKeys.length).toBeGreaterThan(0);
   });
 
-  it('finds exactly one arm that may omit a key', () => {
+  it('finds the arms that may omit a key: a refusal, which may name no argument', () => {
     const withOptional = realWireShape().variants.filter((variant) => variant.optional.length > 0);
-    expect(withOptional).toHaveLength(1);
+    expect(withOptional.map(({ tagValue, optional }) => [tagValue, optional])).toEqual([
+      ['rejected', ['rejected_argument']],
+      ['local', ['rejected_argument']],
+    ]);
   });
 });
 

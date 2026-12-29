@@ -7,7 +7,8 @@
    *
    * Each button carries `data-window-control`: focus left on one is not an
    * input target (`isInputTarget` in `focus-moves.ts`), because the window it
-   * acts on can change under it. The menu items do not carry it.
+   * acts on can change under it. What was opened from one gives focus back to it.
+   * The menu items do not carry it.
    */
   import type { DisplayLine } from '../display/untrusted-text';
   import type { WindowActions } from '../session/window-actions';

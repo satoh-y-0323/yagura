@@ -27,7 +27,9 @@
   /** The parent closes the dialog. */
   export let onCancel: () => void;
 
-  const errorId = `rename-dialog-error-${instanceCount++}`;
+  instanceCount += 1;
+  const formId = `rename-dialog-${instanceCount}`;
+  const errorId = `${formId}-error`;
   let field: HTMLInputElement | null = null;
   let value = initialValue;
   let formError: UiText | null = null;
@@ -86,7 +88,7 @@
 </script>
 
 <ModalDialog {isOpen} {subject} {title} onCancel={handleCancel} onOpened={selectName}>
-  <form class="dialog-content" on:submit|preventDefault={handleConfirm}>
+  <form id={formId} class="dialog-content" on:submit|preventDefault={handleConfirm}>
     <label class="dialog-field">
       <span class="dialog-label">{label}</span>
       <!-- The name is what the dialog is for, so it takes the opening focus. -->
@@ -105,17 +107,18 @@
     {#if formError}
       <div class="form-error" id={errorId} role="alert">{formError}</div>
     {/if}
-    <div class="dialog-actions">
-      <button type="button" class="btn btn-secondary" on:click={handleCancel}>
-        {buttons.cancel}
-      </button>
-      <button
-        type="submit"
-        class="btn btn-primary"
-        aria-disabled={isSubmitting ? 'true' : undefined}
-      >
-        {buttons.rename}
-      </button>
-    </div>
   </form>
+  <svelte:fragment slot="actions">
+    <button type="button" class="btn btn-secondary" on:click={handleCancel}>
+      {buttons.cancel}
+    </button>
+    <button
+      type="submit"
+      form={formId}
+      class="btn btn-primary"
+      aria-disabled={isSubmitting ? 'true' : undefined}
+    >
+      {buttons.rename}
+    </button>
+  </svelte:fragment>
 </ModalDialog>

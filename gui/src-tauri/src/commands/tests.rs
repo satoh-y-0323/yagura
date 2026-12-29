@@ -389,9 +389,14 @@ fn open_window_arguments_reject_an_empty_window_name() {
         None,
     );
     let reason = validate_window_name("").expect_err("an empty name is refused");
+    // Named, so the New window dialog can show the refusal under its Name field.
     assert_eq!(
-        kind_and_text(checked.expect_err("refused")),
-        refused_here(reason)
+        serde_json::to_value(checked.expect_err("refused")).expect("a failure serializes"),
+        serde_json::json!({
+            "kind": "local",
+            "rejected_argument": "name",
+            "text": reason.to_string(),
+        })
     );
 }
 

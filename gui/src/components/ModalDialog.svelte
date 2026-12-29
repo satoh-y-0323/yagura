@@ -19,26 +19,20 @@
 
   export let isOpen: boolean = false;
   export let onCancel: () => void;
+  /** How wide the dialog is: a question, a form with several fields, or the search. */
+  export let size: 'default' | 'form' | 'search' = 'default';
   /**
-   * Overrides the dialog's max-width; `null`/unset keeps the
-   * 440px default set in `.modal-dialog` below. It is inline, so it wins over
-   * the width a `variant` sets.
-   */
-  export let maxWidth: string | null = null;
-  /**
-   * The heading the frame draws and names the dialog by. A dialog with a title
-   * is one the user may dismiss, so the frame also draws its close button.
+   * The heading the frame draws and names the dialog by. The search puts its
+   * field there instead (the `heading` slot) and gives a `label`.
    */
   export let title: UiText | DisplayLine | null = null;
-  /** The dialog's accessible name; `null` leaves the dialog without one. */
+  /** The dialog's accessible name when it has no `title`. */
   export let label: UiText | DisplayLine | null = null;
   /**
    * Called once per opening, after the slot shows the values it was opened
    * with; for what autofocus cannot do, such as selecting a field's text.
    */
   export let onOpened: (() => void) | null = null;
-  /** `picker` is the command picker's frame: wider, near the top, and edge to edge inside. */
-  export let variant: 'form' | 'picker' = 'form';
   /** The window the dialog is about, or null; decides where focus goes once it closes. */
   export let subject: string | null = null;
 
@@ -152,31 +146,37 @@
 
 <dialog
   class="modal-dialog"
-  data-variant={variant}
-  aria-label={label ?? undefined}
+  data-size={size}
+  aria-label={title === null ? (label ?? undefined) : undefined}
   aria-labelledby={title === null ? undefined : titleId}
   bind:this={dialogElement}
-  style:max-width={maxWidth}
   on:keydown={handleKeydown}
   on:cancel|preventDefault={handleCancel}
   on:pointerdown={handlePointerdown}
   on:pointerup={handlePointerup}
   on:pointercancel={handlePointercancel}
 >
-  <div class="modal-body" data-variant={variant}>
-    {#if title !== null}
-      <h2 class="modal-dialog__title" id={titleId}>{title}</h2>
-    {/if}
+  <div class="modal-body">
+    <div class="modal-dialog__head">
+      {#if title !== null}
+        <h2 class="modal-dialog__title" id={titleId}>{title}</h2>
+      {:else}
+        <slot name="heading" />
+      {/if}
+    </div>
     <div class="modal-dialog__content">
       <slot />
     </div>
-    {#if title !== null}
-      <!-- After the body in the DOM, so it is last in Tab order and never the
-           first focusable element; the grid draws it in the top corner. -->
-      <IconButton class="modal-dialog__close" label={forms.closeDialog} on:click={onCancel}>
-        <Icon name="x" />
-      </IconButton>
+    {#if $$slots.actions}
+      <div class="dialog-actions">
+        <slot name="actions" />
+      </div>
     {/if}
+    <!-- After the body in the DOM, so it is last in Tab order and never the
+         first focusable element; the grid draws it in the top corner. -->
+    <IconButton class="modal-dialog__close" label={forms.closeDialog} on:click={onCancel}>
+      <Icon name="x" />
+    </IconButton>
   </div>
   <!-- Where tooltips and menus opened from inside this dialog are drawn: the dialog
        makes everything outside it inert, so they cannot live anywhere else. -->
@@ -189,14 +189,36 @@
      tooltips and menus in .modal-overlay-host, which are placed in viewport
      coordinates. */
   .modal-dialog {
+    --modal-pad: var(--space-6);
+    --modal-width: var(--dialog-width);
+    --modal-top: var(--space-4);
+    width: min(var(--modal-width), 100vw - 2 * var(--space-4));
+    max-width: none;
+    max-height: calc(100vh - var(--modal-top) - var(--space-4));
+    padding: 0;
+    overflow: hidden;
     border: var(--line-width) solid var(--line);
     border-radius: var(--radius-lg);
     background-color: var(--bg-canvas);
     color: var(--fg-default);
-    padding: 0;
     box-shadow: var(--shadow-overlay);
-    max-width: 440px;
-    width: 90%;
+  }
+
+  .modal-dialog[open] {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .modal-dialog[data-size='form'] {
+    --modal-width: var(--dialog-width-form);
+  }
+
+  /* The top margin is fixed and the bottom one is not, so the frame stays put
+     while the rows below the field are filtered. */
+  .modal-dialog[data-size='search'] {
+    --modal-width: var(--dialog-width-search);
+    --modal-top: var(--dialog-search-top);
+    margin-top: var(--modal-top);
   }
 
   .modal-dialog:modal {
@@ -209,20 +231,28 @@
     background-color: var(--backdrop);
   }
 
-  /* --modal-pad lets the shared .dialog-actions rule run its divider edge to edge. */
-  .modal-body[data-variant='form'] {
-    --modal-pad: var(--space-6);
+  /* The middle row takes what the application leaves and scrolls, so the title
+     and the buttons stay in view however long the content is. */
+  .modal-body {
     display: grid;
+    flex: 0 1 auto;
     grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: auto minmax(0, 1fr) auto;
     grid-template-areas:
-      'title close'
-      'content content';
-    padding: var(--space-6) var(--modal-pad) var(--space-4);
+      'head close'
+      'content content'
+      'actions actions';
+    min-height: 0;
+  }
+
+  .modal-dialog__head {
+    grid-area: head;
+    min-width: 0;
+    padding: var(--space-4) 0 var(--space-2) var(--modal-pad);
   }
 
   .modal-dialog__title {
-    grid-area: title;
-    margin: 0 0 var(--space-3);
+    margin: 0;
     font-size: var(--text-lg);
     font-weight: var(--weight-semibold);
     line-height: var(--leading);
@@ -230,9 +260,23 @@
     text-wrap: balance;
   }
 
+  /* The room above and below is a focus ring's reach at least: a scrolling box clips it. */
   .modal-dialog__content {
     grid-area: content;
     min-width: 0;
+    padding: var(--space-2) var(--modal-pad) var(--space-4);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  /* The rows of the search are drawn wider than the texts in them, which line up with the field. */
+  .modal-dialog[data-size='search'] .modal-dialog__content {
+    padding-inline: calc(var(--modal-pad) - var(--space-2));
+    padding-bottom: var(--space-2);
+  }
+
+  .modal-body > .dialog-actions {
+    grid-area: actions;
   }
 
   .modal-body :global(.modal-dialog__close) {
@@ -243,7 +287,7 @@
     justify-content: center;
     width: var(--button-height);
     height: var(--button-height);
-    margin: calc(-1 * var(--space-1)) calc(-1 * var(--space-2)) 0 var(--space-2);
+    margin: var(--space-4) var(--space-4) 0 var(--space-2);
     padding: 0;
     border: none;
     border-radius: var(--radius-sm);
@@ -260,22 +304,5 @@
   .modal-body :global(.modal-dialog__close:focus-visible) {
     outline: var(--ring-width) solid var(--ring);
     outline-offset: var(--ring-offset);
-  }
-
-  /* The top margin is fixed and the bottom one is not, so the frame stays put
-     while the rows below it are filtered. */
-  .modal-dialog[data-variant='picker'] {
-    width: min(560px, 100vw - 32px);
-    max-width: none;
-    margin: 15vh auto auto;
-    border: var(--line-width) solid var(--line);
-    border-radius: var(--radius-lg);
-    background-color: var(--bg-canvas);
-    color: var(--fg-default);
-    box-shadow: var(--shadow-overlay);
-  }
-
-  .modal-body[data-variant='picker'] {
-    padding: 0;
   }
 </style>
