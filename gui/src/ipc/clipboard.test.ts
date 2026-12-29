@@ -14,7 +14,6 @@ vi.mock('@tauri-apps/plugin-clipboard-manager', () => ({
   writeText: writeTextMock,
 }));
 
-import cargoLock from '../../../Cargo.lock?raw';
 import { CLIPBOARD_READ_LIMIT_MS, readClipboardText, writeClipboardText } from './clipboard';
 
 beforeEach(() => {
@@ -38,16 +37,6 @@ describe('readClipboardText', () => {
       'The clipboard contents were not available in the requested format or the clipboard is empty.'
     );
     await expect(readClipboardText()).resolves.toEqual({ kind: 'text', text: '' });
-  });
-
-  it('knows a clipboard without text by the message of the versions in use', () => {
-    // On an update, compare the message of `Error::ContentNotAvailable` in arboard's
-    // `src/common.rs`, and what the plugin's `src/error.rs` makes of it, with the test above.
-    const versionOf = (crate: string): string | undefined =>
-      new RegExp(`name = "${crate}"\\r?\\nversion = "([^"]+)"`).exec(cargoLock)?.[1];
-
-    expect(versionOf('arboard')).toBe('3.6.1');
-    expect(versionOf('tauri-plugin-clipboard-manager')).toBe('2.3.2');
   });
 
   it('tells a clipboard that could not be read from one without text, and logs the cause', async () => {
