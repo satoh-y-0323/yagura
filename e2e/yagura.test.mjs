@@ -3657,6 +3657,32 @@ test("what another window asks is answered on a card by the keyboard alone, whic
           await page.waitGone(asked);
         }
       }
+
+      // One that ends while the keyboard is on it says so there, and the key that closes that goes
+      // no further.
+      await page.layOut(1200, 600);
+      await app.clickTerminal("typist");
+      await typist.isTypedInto();
+      order(app, "asker", "broadcast_chat");
+      await settled(page, asked);
+      await toHeader(page);
+      await focusIsOn(page, /^Deny$/);
+      order(app, "asker", "leave");
+      const over = part("region", "This request is over");
+      await settled(page, over);
+      assert.deepEqual(await page.shown(asked), []);
+      await focusIsOn(page, /^Back to the terminal$/);
+      await app.capture("over");
+      await areReadable(page, over, "Dark");
+      const receivedBefore = contents(typist.received);
+      await press(KEYS.enter);
+      await page.waitGone(over);
+      const typed = token();
+      await page.type(typed);
+      await waitFor("the typing in the terminal", () =>
+        contents(typist.received).endsWith(typed),
+      );
+      assert.equal(contents(typist.received), receivedBefore + typed);
       assert.equal(await page.run("return globalThis.moving"), 0);
     },
     { reducedMotion: true },
