@@ -1268,10 +1268,13 @@
   // whether it fits, and what does not fit is asked in the card; until it is measured, neither
   // place shows the request.
   $: currentId = current?.windowId ?? null;
-  $: askedInPlace = approvalQueue.askedIn(approvals, currentId);
+  $: askedInPlace = approvalQueue.askedIn(approvals, currentId, drawnInCard());
   $: bandRequest = approvalQueue.head(askedInPlace.band);
   $: measuredFit = bandFit?.requestId === bandRequest?.request_id ? (bandFit?.fit ?? null) : null;
-  $: asked = measuredFit?.fits === false ? approvalQueue.askedIn(approvals, null) : askedInPlace;
+  $: asked =
+    measuredFit?.fits === false
+      ? approvalQueue.askedIn(approvals, null, drawnInCard())
+      : askedInPlace;
   $: cardRequest = approvalQueue.head(asked.card);
   let currentRect: WindowRect | null;
   $: currentRect =
@@ -2612,6 +2615,11 @@
     return [bandDisplay.drawnId, cardDisplay.drawnId];
   }
 
+  /** What the card shows; a function for the same reason. */
+  function drawnInCard(): string | null {
+    return cardDisplay.drawnId;
+  }
+
   function syncBandDisplay(now: ApprovalDisplayNow): void {
     const before = bandDisplay;
     bandDisplay = stepApprovalDisplay(before, now);
@@ -2628,8 +2636,8 @@
    * Follows one place from one step to the next. The buttons go with the request they were
    * about, however that ended, so the keyboard goes back to where it came from if it was on one
    * of them, unless the user has already sent it elsewhere or to the other request. While that
-   * request only waits out of view, the keyboard stays with what is asked. A request the user has
-   * seen is recorded as such.
+   * request only waits out of view, the keyboard stays with what is asked. A request that is
+   * drawn, and one the user has seen, is recorded as such.
    */
   function noteAsked(before: ApprovalDisplay, after: ApprovalDisplay): void {
     const isGone = before.drawnId !== null && before.drawnId !== after.drawnId;
@@ -2642,6 +2650,9 @@
       }
     }
     const { drawnId, seenAs } = after;
+    if (drawnId !== null && drawnId !== before.drawnId) {
+      approvals = approvalQueue.markDrawn(approvals, drawnId);
+    }
     if (drawnId !== null && seenAs !== null && !approvalQueue.wasShown(approvals, drawnId)) {
       approvals = approvalQueue.markShown(approvals, drawnId);
     }
@@ -3354,7 +3365,7 @@
     pendingFocus.request(move.kind === 'surface-home' ? move : { kind: 'move', move });
   }
 
-  /** The Deny button of each request that is drawn, the oldest request first. */
+  /** The Deny button of each request that is drawn, in the order they are asked. */
   function drawnDenyButtons(): HTMLElement[] {
     const drawn = drawnRequestIds();
     return approvals.items.flatMap(({ request_id }) => {
@@ -3370,7 +3381,7 @@
   /**
    * Moves focus into the current window's header, or back into its terminal from there. While
    * yagura asks something, the answer is the first thing to reach, whatever the work area shows:
-   * of the oldest request, then of the other one if two are drawn, then back to where it was.
+   * of the first request, then of the other one if two are drawn, then back to where it was.
    */
   function toggleHeaderFocus(): void {
     const active = document.activeElement;

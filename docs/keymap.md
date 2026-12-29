@@ -87,8 +87,8 @@ goes to **See all**, and back to the window's terminal when pressed again.
 While yagura asks for your permission, in the band over the window or on the card at the top right of
 the work area, it moves onto **Deny** there instead, whatever page is shown; `Tab` goes on to
 **Allow** and to the text that would be sent, which the arrow keys scroll. When both the band and the
-card are there it goes to the older request first and to the other when pressed again; where only one
-of them has room, the older is the one that is there. Pressed once more, or once you have answered,
+card are there it goes to the first request in line and to the other when pressed again; where only
+one of them has room, that is the one that is there. Pressed once more, or once you have answered,
 focus is back where it was. `Tab` and `Shift+Tab` from beside the band or the card come to **Deny**
 first too.
 

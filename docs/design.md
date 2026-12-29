@@ -271,12 +271,15 @@ are there. Where it has no room there it gets wider, then takes the place of the
 work area. In a window too small even for that, **Deny** works and **Allow** does not, and the card says to make the
 window larger; it scrolls, and starts with the buttons.
 
-Where the card has no room but that of the band, only the older of the two requests is asked, in its own place. The
+Those who ask take turns, so that one that asks often does not keep the others waiting; a request that is in view stays
+until it is settled.
+
+Where the card has no room but that of the band, only the first of the two requests is asked, in its own place. The
 other comes once it is answered, so a new request never takes the place of the one you are reading. The one in view
 counts both in its `1 of N`; while both are in view, each counts its own.
 
 Neither takes the focus when it comes up, so a key typed into a terminal never answers. `toggle-header-focus` goes to
-**Deny**, the older request first, and once it is answered the focus is back where it was, also when you were in a
+**Deny**, the first request first, and once it is answered the focus is back where it was, also when you were in a
 dialog or another application in between. When the request you are on moves or has to wait because the windows changed,
 the focus goes to **Deny** of the one in view. `Tab` and `Shift+Tab` come in at **Deny** too. The buttons do nothing until
 they have been in view in one place for half a second, so that a click or a key meant for something else, or for the

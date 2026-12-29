@@ -361,7 +361,7 @@ export const messagesEn = {
     approvalTitle: PERMISSION_REQUEST,
     /**
      * Shown while more than one request awaits an answer where this one is asked. The shown request
-     * is always the oldest of them, so its position is always 1.
+     * is always the first of them, so its position is always 1.
      */
     approvalQueuePosition: (count: number): string => `1 of ${count}`,
     approvalRequesterExternal: 'External client',
