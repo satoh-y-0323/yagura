@@ -5,7 +5,7 @@
    * decision of its own -- the shell owns the keys, how the keymap load ended
    * and the calls that record and save.
    */
-  import { onDestroy } from 'svelte';
+  import { onDestroy, tick } from 'svelte';
 
   import { defaultKeysFor } from '../keymap/default-keymap';
   import type { ActionId } from '../keymap/key-binding';
@@ -105,6 +105,16 @@
     };
   }
 
+  /**
+   * Waits for the key of `action`. The rows change their height with it, so the row of `pressed`,
+   * the button that was pressed, is brought back into view.
+   */
+  async function change(action: ActionId, pressed: HTMLElement): Promise<void> {
+    controller.change(action);
+    await tick();
+    pressed.closest('.settings-row')?.scrollIntoView({ block: 'nearest' });
+  }
+
   /** What the key button of a row says: the key it has, or what pressing it does. */
   function keyText(row: KeyboardRow, recording: ActionId | null): UiText {
     if (recording === row.action) {
@@ -167,37 +177,39 @@
                     : undefined}
                 data-focus-home
                 data-focus-part="key"
-                on:click={() => controller.change(row.action)}
+                on:click={(event) => void change(row.action, event.currentTarget)}
                 >{keyText(row, $controller.recording)}</button
               >
-              <span class="keyboard-settings__others">
-                {#if row.canRemove}
-                  <button
-                    type="button"
-                    class="btn btn-ghost"
-                    id="{rowId}-remove"
-                    aria-labelledby="{rowId}-name {rowId}-remove"
-                    aria-disabled={block !== null ? 'true' : undefined}
-                    aria-describedby={block !== null ? BLOCKED_ID : undefined}
-                    data-focus-part="remove"
-                    on:click={() => void controller.remove(row.action)}
-                    >{settings.keyboardRemove}</button
-                  >
-                {/if}
-                {#if row.canReset}
-                  <button
-                    type="button"
-                    class="btn btn-ghost"
-                    id="{rowId}-reset"
-                    aria-labelledby="{rowId}-name {rowId}-reset"
-                    aria-disabled={block !== null ? 'true' : undefined}
-                    aria-describedby={block !== null ? BLOCKED_ID : undefined}
-                    data-focus-part="reset"
-                    on:click={() => void controller.reset(row.action)}
-                    >{settings.keyboardReset}</button
-                  >
-                {/if}
-              </span>
+              {#if !isRecording}
+                <span class="keyboard-settings__others">
+                  {#if row.canRemove}
+                    <button
+                      type="button"
+                      class="btn btn-ghost"
+                      id="{rowId}-remove"
+                      aria-labelledby="{rowId}-name {rowId}-remove"
+                      aria-disabled={block !== null ? 'true' : undefined}
+                      aria-describedby={block !== null ? BLOCKED_ID : undefined}
+                      data-focus-part="remove"
+                      on:click={() => void controller.remove(row.action)}
+                      >{settings.keyboardRemove}</button
+                    >
+                  {/if}
+                  {#if row.canReset}
+                    <button
+                      type="button"
+                      class="btn btn-ghost"
+                      id="{rowId}-reset"
+                      aria-labelledby="{rowId}-name {rowId}-reset"
+                      aria-disabled={block !== null ? 'true' : undefined}
+                      aria-describedby={block !== null ? BLOCKED_ID : undefined}
+                      data-focus-part="reset"
+                      on:click={() => void controller.reset(row.action)}
+                      >{settings.keyboardReset}</button
+                    >
+                  {/if}
+                </span>
+              {/if}
             </div>
             {#if notice !== undefined}
               <p
@@ -261,8 +273,8 @@
     color: var(--danger);
   }
 
-  /* The keys line up, so Remove and Reset never go under a long one. A row that waits for a key says
-     too much for that, and leaves its text the room any other row does. */
+  /* The keys line up, so Remove and Reset never go under a long one. A row that waits for a key has
+     neither, and leaves its text the room any other row does. */
   @container settings (inline-size >= 480px) {
     .keyboard-settings__row {
       grid-template-columns: minmax(0, 1fr) auto;

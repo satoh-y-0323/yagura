@@ -438,6 +438,7 @@ operation that has a key, and **Reset** (back to the default) in the row of one 
 default, which is marked **Changed**.
 
 - Press the key, and yagura waits for the next key combination. Press that to assign it; `Esc` cancels.
+  Until then the row has no **Remove** or **Reset**.
 - A combination that another operation already uses is moved to the operation you are editing, and
   the other operation is left without a key. Both rows tell you when this happens.
 - A combination yagura refuses (see [Keys yagura Refuses](#keys-yagura-refuses)) is not saved, and

@@ -1416,6 +1416,21 @@ test("a key is changed, refused and put back in Settings, and opens what it is f
     await page.type(KEYS.escape);
     await page.waitGone(notifications);
 
+    // While the row waits for a key it has nothing else to press. Esc brings that back, and the focus
+    // stays on the key.
+    await page.run(
+      "arguments[0].focus()",
+      await page.find(button(/^Notifications (?!Re)/, settings)),
+    );
+    await page.chord([], KEYS.enter);
+    await page.find(button(/^Notifications Press the keys/, settings));
+    await saysNothingOf("Notifications Remove", "Notifications Reset");
+    assert.match(await focusedControl(page), /^Notifications Press the keys/);
+    await page.chord([], KEYS.escape);
+    await page.find(button("Notifications Remove", settings));
+    await page.find(button("Notifications Reset", settings));
+    assert.match(await focusedControl(page), /^Notifications (?!Press|Re)/);
+
     // What was pressed is gone with the change, so the focus goes to the key of the row. It is pressed
     // with the keyboard: not every webview gives the focus to a button that the mouse presses.
     const pressFocused = async (name) => {
