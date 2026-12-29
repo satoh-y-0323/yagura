@@ -4473,6 +4473,8 @@ test("everything on the Board can be done with the keyboard alone, and nothing m
       // The name of the plan is the heading; the list of plans opens from it.
       await toggleBoard();
       await focusIsOn(page, /^Another plan/);
+      // The plan is read once the page is open, and no Tab reaches what is not there yet.
+      await page.find(button("Approve plan", BOARD));
       await tabTo(/^Approve plan$/);
       await settled(page, BOARD);
       await press(KEYS.enter);
