@@ -955,7 +955,8 @@ test("choosing a window in the list shows it, and typing goes to it alone", () =
       [first, second],
       [second, first],
     ]) {
-      await showWindow(page, chosen.name);
+      // Once, as this is what the test is about.
+      await page.click(row(chosen.name));
 
       await page.waitGone(frame(other.name));
       await isShown(chosen);
