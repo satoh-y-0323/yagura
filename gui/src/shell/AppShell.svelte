@@ -263,7 +263,7 @@
   import { keptSidebarWidth, shownSidebarWidth, SIDEBAR_WIDTH } from '../layout/sidebar-width';
   import { createStoredWidth, stepStoredWidth, storedWidthRange } from '../layout/stored-width';
   import { CHAT_DRAWER_WIDTH } from '../chat/chat-drawer-width';
-  import { initialLaunchChoice, roleLaunchValues } from '../profile/launch-profile-choices';
+  import { roleLaunchValues } from '../profile/launch-profile-choices';
   import { offeredProfiles } from '../profile/offered-profiles';
   import { createLaunchForm, type LaunchForm } from '../profile/launch-form';
   import {
@@ -1951,10 +1951,8 @@
       await invokeSetProfileEnabled(profile.id, enabled);
       const loaded = await loadProfiles();
       // The first screen may stand behind Settings with the CLI that was just switched off chosen.
-      if (!enabled && loaded !== null && get(startForm).profile === profile.id) {
-        startForm.chooseProfile(
-          initialLaunchChoice(offeredProfiles(loaded), profileMemory.read().profileId)
-        );
+      if (!enabled && loaded !== null) {
+        startForm.settleProfile(offeredProfiles(loaded));
       }
     } catch (error) {
       const reason = foldedFailureReason(error);
@@ -4728,6 +4726,9 @@
   /** Opens the window the dialog submitted, which stays open on a refusal: the rejected input is in it. */
   async function openFromDialog(input: OpenWindowSubmission): Promise<void> {
     const windowId = await launchSubmitted(input);
+    if (isDialogFromStart) {
+      startForm.launched();
+    }
     // The dialog is in front until it closes here, so the user is still at it.
     const step = await showOpened(windowId, () => true);
     if (step === 'tell' && isDialogFromStart) {
@@ -4750,6 +4751,8 @@
       }
       throw error;
     }
+    // Before the list is read, which takes the form away.
+    startForm.launched();
     if ((await showOpened(windowId, isUserAtStartForm)) === 'tell') {
       restartStartForm();
     }
@@ -4899,15 +4902,16 @@
   }
 
   /**
-   * The first screen's form starts anew each time it comes up, as the dialog
-   * does, and then reads the profiles itself: at start-up nothing has yet.
+   * The first screen's form starts anew each time it comes up, but for what the user had entered
+   * when a window opened elsewhere took it away. It then reads the profiles itself: at start-up
+   * nothing has yet.
    */
   function showStartForm(isShown: boolean): void {
     if (isShown) {
       startForm.open(offeredProfileOptions, null);
       void loadProfiles();
     } else {
-      startForm.close();
+      startForm.putAside();
     }
   }
 

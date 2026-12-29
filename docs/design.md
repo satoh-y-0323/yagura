@@ -95,6 +95,8 @@ What the work area shows in place of a window is one column on the left, never a
 - **An answer moves only a user who still waits for it.** Who has gone elsewhere since pressing **Open window** keeps the
   focus and what is in view, whether the window opens or not. A window that opened while the list of windows could not be
   read is told in a notification, and the form starts anew.
+- **What was entered comes back** when a window opened elsewhere took the screen away. After a window was opened from
+  here, and for what was not touched, the screen starts on the last launch.
 - At 800 × 568 everything down to **Open window** is in view with three CLIs and the offer to reopen. A smaller screen
   scrolls down, never sideways. The sentence gets smaller before it breaks.
 

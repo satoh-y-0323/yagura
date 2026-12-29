@@ -42,12 +42,21 @@ export interface LaunchForm extends Readable<LaunchValues> {
   openWith: (values: LaunchValues) => number;
   /** Forgets every value; until it is opened again, the form takes none. */
   close: () => void;
+  /**
+   * Closes the form as the screen it is on goes away: what the user entered comes back when it is
+   * opened next, the rest is read anew then.
+   */
+  putAside: () => void;
+  /** What the form holds was launched, so nothing of it comes back. */
+  launched: () => void;
   /** Takes what the user entered. */
   edit: (values: Partial<LaunchValues>) => void;
   /** The user chose `profile` (`''` for Custom), which brings the options last launched with it. */
   chooseProfile: (profile: string) => void;
   /** Takes a role the form no longer offers out, without counting it as the user's edit. */
   settleRole: (role: string) => void;
+  /** Takes a profile the form no longer offers out, for the one it would start on. */
+  settleProfile: (offered: readonly OfferedProfile[]) => void;
   /** The user submitted, whatever becomes of it. */
   submitted: () => void;
   /**
@@ -71,22 +80,45 @@ const NO_VALUES: LaunchValues = {
   detection: '',
 };
 
+/** Whether `profile` can be chosen from `offered`; Custom always can. */
+function canStartOn(offered: readonly OfferedProfile[], profile: string): boolean {
+  return profile === '' || offered.some((entry) => entry.id === profile && entry.available);
+}
+
+/** `values` but for the model and effort, which belong to one CLI. */
+function withoutOptions(values: Partial<LaunchValues>): Partial<LaunchValues> {
+  const rest = { ...values };
+  delete rest.model;
+  delete rest.effort;
+  return rest;
+}
+
 /** Creates a closed form that starts from what `memory` has of the last launch. */
 export function createLaunchForm(memory: Pick<ProfileMemory, 'read'>): LaunchForm {
   const values = writable<LaunchValues>(NO_VALUES);
   let openings = 0;
   let isOpen = false;
-  let touched = false;
+  // What the user entered in this opening, and what they had entered when it was put aside.
+  let entered: Partial<LaunchValues> = {};
+  let aside: Partial<LaunchValues> = {};
   let submitted = false;
   let folderAsked: string | null = null;
 
-  function begin(first: LaunchValues, isUsers: boolean): number {
+  function begin(first: LaunchValues, users: Partial<LaunchValues>): number {
     openings += 1;
     isOpen = true;
-    touched = isUsers;
+    entered = users;
+    aside = {};
     submitted = false;
-    values.set(first);
+    values.set({ ...first, ...users });
     return openings;
+  }
+
+  function end(kept: Partial<LaunchValues>): void {
+    isOpen = false;
+    entered = {};
+    aside = kept;
+    values.set(NO_VALUES);
   }
 
   /** The model and effort last launched with `profile`; Custom has no id to look them up by. */
@@ -110,25 +142,38 @@ export function createLaunchForm(memory: Pick<ProfileMemory, 'read'>): LaunchFor
     open: (offered, folder) => {
       folderAsked = folder;
       const first = initialLaunchChoice(offered, memory.read().profileId);
-      return begin({ ...NO_VALUES, ...choice(offered, first) }, false);
+      const { profile, ...rest } = aside;
+      const start = { ...NO_VALUES, ...choice(offered, first) };
+      return profile === undefined || !canStartOn(offered, profile)
+        ? begin(start, rest)
+        : begin({ ...start, ...rememberedOptions(profile) }, aside);
     },
     openWith: (given) => {
       folderAsked = null;
-      return begin(given, true);
+      return begin(given, given);
     },
     close: () => {
-      isOpen = false;
-      values.set(NO_VALUES);
+      end({});
     },
-    edit: (entered) => {
+    putAside: () => {
       if (isOpen) {
-        touched = true;
-        values.update((held) => ({ ...held, ...entered }));
+        end(entered);
+      }
+    },
+    launched: () => {
+      entered = {};
+      aside = {};
+    },
+    edit: (given) => {
+      if (isOpen) {
+        entered = { ...entered, ...given };
+        values.update((held) => ({ ...held, ...given }));
       }
     },
     chooseProfile: (profile) => {
       if (isOpen) {
-        touched = true;
+        // The options come from the last launch with it, not from the user.
+        entered = { ...withoutOptions(entered), profile };
         values.update((held) => ({ ...held, profile, ...rememberedOptions(profile) }));
       }
     },
@@ -136,6 +181,15 @@ export function createLaunchForm(memory: Pick<ProfileMemory, 'read'>): LaunchFor
       if (get(values).role !== role) {
         values.update((held) => ({ ...held, role }));
       }
+    },
+    settleProfile: (offered) => {
+      if (!isOpen || canStartOn(offered, get(values).profile)) {
+        return;
+      }
+      entered = withoutOptions(entered);
+      delete entered.profile;
+      const next = initialLaunchChoice(offered, memory.read().profileId);
+      values.update((held) => ({ ...held, profile: next, ...rememberedOptions(next) }));
     },
     submitted: () => {
       submitted = true;
@@ -148,7 +202,7 @@ export function createLaunchForm(memory: Pick<ProfileMemory, 'read'>): LaunchFor
         selected: previous,
         requestedIn: opening,
         openNow: isOpen ? openings : null,
-        touched,
+        touched: Object.keys(entered).length > 0,
         submitted,
       });
       if (next === null) {

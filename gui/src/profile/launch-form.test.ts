@@ -125,6 +125,75 @@ describe('a form that opens a window', () => {
     expect(held()).toMatchObject({ profile: '', cwd: '', model: '' });
   });
 
+  it('gives back what the user entered once it was put aside, and reads the rest anew', () => {
+    const remembered: Partial<RememberedProfile> = { ...LAST };
+    const { form, held } = formOver(remembered);
+    form.open(OFFERED, null);
+    form.chooseProfile('');
+    form.edit({ command: 'python' });
+    form.putAside();
+    expect(held()).toMatchObject({ profile: '', command: '', cwd: '' });
+
+    form.open(OFFERED, null);
+    expect(held()).toMatchObject({ profile: '', command: 'python', cwd: '/last', model: '' });
+    // They are still the user's own: a list keeps them, and so does going away once more.
+    expect(form.reloaded(OFFERED)).toBeNull();
+    form.putAside();
+    form.open(OFFERED, null);
+    expect(held()).toMatchObject({ profile: '', command: 'python' });
+  });
+
+  it('starts anew after it was put aside when the user had entered nothing', () => {
+    const { form, held } = formOver(LAST);
+    form.open([], null);
+    form.submitted();
+    form.putAside();
+    form.open([], null);
+    expect(form.reloaded(OFFERED)).toBe('');
+    expect(held()).toMatchObject({ profile: 'second', cwd: '/last' });
+  });
+
+  it('gives back the rest when the CLI the user chose is no longer offered', () => {
+    const { form, held } = formOver(LAST);
+    form.open(OFFERED, null);
+    form.chooseProfile('first');
+    form.edit({ cwd: '/typed' });
+    form.putAside();
+    form.open([offered('second')], null);
+    expect(held()).toMatchObject({ profile: 'second', cwd: '/typed', model: 'large' });
+  });
+
+  it.each([
+    ['before', 'it went away'],
+    ['after', 'it had gone away'],
+  ])('gives nothing back of what was launched, told %s %s', (when) => {
+    const { form, held } = formOver(LAST);
+    form.open(OFFERED, null);
+    form.chooseProfile('');
+    form.edit({ command: 'python', cwd: '/typed' });
+    if (when === 'before') {
+      form.launched();
+      form.putAside();
+    } else {
+      form.putAside();
+      form.launched();
+    }
+    form.open(OFFERED, null);
+    expect(held()).toMatchObject({ profile: 'second', command: '', cwd: '/last' });
+  });
+
+  it('takes a CLI that is no longer offered out, without counting it as an edit', () => {
+    const { form, held } = formOver(LAST);
+    form.open(OFFERED, null);
+    form.settleProfile([offered('first'), offered('second')]);
+    expect(held().profile).toBe('second');
+    form.settleProfile([offered('first')]);
+    expect(held()).toMatchObject({ profile: 'first', cwd: '/last', model: '' });
+    form.putAside();
+    form.open(OFFERED, null);
+    expect(held().profile).toBe('second');
+  });
+
   it('drops a role that is no longer offered without counting it as an edit', () => {
     const { form, held } = formOver(LAST);
     form.open([], null);
