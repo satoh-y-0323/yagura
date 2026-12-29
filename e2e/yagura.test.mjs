@@ -1416,14 +1416,21 @@ test("a key is changed, refused and put back in Settings, and opens what it is f
     await page.type(KEYS.escape);
     await page.waitGone(notifications);
 
-    // What was pressed is gone with the change, so the focus goes to the key of the row.
-    await page.click(button("Notifications Reset", settings));
+    // What was pressed is gone with the change, so the focus goes to the key of the row. It is pressed
+    // with the keyboard: not every webview gives the focus to a button that the mouse presses.
+    const pressFocused = async (name) => {
+      const pressed = await page.find(button(name, settings));
+      await page.run("arguments[0].focus()", pressed);
+      await focusIsOnControl(page, name);
+      await page.chord([], KEYS.enter);
+    };
+    await pressFocused("Notifications Reset");
     await focusIsOnControl(page, none);
     await saysNothingOf("Notifications Remove", "Notifications Reset");
-    await page.click(button("Board Remove", settings));
+    await pressFocused("Board Remove");
     await focusIsOnControl(page, "Board Set a key…");
     await saysNothingOf("Board Remove");
-    await page.click(button("Board Reset", settings));
+    await pressFocused("Board Reset");
     await page.find(button("Board Remove", settings));
     assert.match(await focusedControl(page), /^Board (?!Set a key|Re)/);
     await app.capture("put-back");
