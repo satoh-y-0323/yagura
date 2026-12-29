@@ -10,12 +10,15 @@ const KEYBOARD_STEP = 16;
 export interface StoredWidthSpec {
   /** The `localStorage` key the width is persisted under. */
   readonly key: string;
-  /** The narrowest width, in CSS pixels, unless the maximum is smaller. */
+  /** The narrowest width, in CSS pixels, unless a fractional maximum is smaller. */
   readonly min: number;
   /** The width used when nothing usable is stored, in CSS pixels. */
   readonly defaultWidth: number;
-  /** The widest width: fixed CSS pixels, or a fraction of the width the column shares. */
-  readonly max: number | { readonly fraction: number };
+  /**
+   * The widest width: fixed CSS pixels, a fraction of the width the column
+   * shares, or what leaves so many CSS pixels of it to the rest.
+   */
+  readonly max: number | { readonly fraction: number } | { readonly leaves: number };
 }
 
 /** The range a width is drawn in; `min` never exceeds `max`. */
@@ -25,19 +28,24 @@ export interface StoredWidthRange {
 }
 
 /**
- * The range `spec` allows in a context `contextWidth` wide. A fractional
- * maximum is `floor(contextWidth * fraction)`, and has no upper bound when the
- * context is not given. When the maximum is below `spec.min`, the maximum wins,
- * so a separator never reports a minimum above its maximum. Never throws.
+ * The range `spec` allows in a context `contextWidth` wide. A maximum that
+ * depends on the context has no upper bound when the context is not given. When
+ * `floor(contextWidth * fraction)` is below `spec.min`, the maximum wins, while
+ * `floor(contextWidth - leaves)` never goes below it; either way a separator
+ * never reports a minimum above its maximum. Never throws.
  */
 export function storedWidthRange(spec: StoredWidthSpec, contextWidth?: number): StoredWidthRange {
-  const max =
-    typeof spec.max === 'number'
-      ? spec.max
-      : contextWidth === undefined
-        ? Infinity
-        : Math.floor(contextWidth * spec.max.fraction);
+  const max = widest(spec, contextWidth ?? Infinity);
   return { min: Math.min(spec.min, max), max };
+}
+
+function widest({ min, max }: StoredWidthSpec, contextWidth: number): number {
+  if (typeof max === 'number') {
+    return max;
+  }
+  return 'fraction' in max
+    ? Math.floor(contextWidth * max.fraction)
+    : Math.max(min, Math.floor(contextWidth - max.leaves));
 }
 
 /**
@@ -78,6 +86,21 @@ export function stepStoredWidth(
 ): number {
   const step = direction === 'wider' ? KEYBOARD_STEP : -KEYBOARD_STEP;
   return clampStoredWidth(spec, px + step, contextWidth);
+}
+
+/**
+ * The width to keep when the user moves a column's edge from `shown` to `wanted`.
+ * A column drawn narrower than `kept` has no room to widen, so nothing moves and
+ * `kept` stays. Never throws.
+ */
+export function keptWidth(
+  spec: StoredWidthSpec,
+  kept: number,
+  shown: number,
+  wanted: number,
+  contextWidth?: number
+): number {
+  return shown < kept && wanted >= shown ? kept : clampStoredWidth(spec, wanted, contextWidth);
 }
 
 /** A width as it survives a restart. */

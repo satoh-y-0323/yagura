@@ -19,7 +19,7 @@ import {
   createChatRowChunks,
   createChatRowViews,
   emptyChatRoom,
-  foldChatPage,
+  foldChatRead,
   mergeChatMessages,
   namedRooms,
   roomAfterRemoval,
@@ -112,6 +112,7 @@ describe('emptyChatRoom', () => {
     expect(emptyChatRoom('main')).toEqual({
       roomId: 'main',
       messages: [],
+      skipsEarlier: false,
       nextAfterSeq: 0,
       halted: null,
       needsUser: false,
@@ -658,7 +659,7 @@ describe('createChatRowViews', () => {
     expect(second.map((view) => view.status)).toEqual([undefined, 'idle', 'waiting_input']);
   });
 
-  it('replaces only the row whose delivery moved on and reuses its body runs', () => {
+  it('replaces only the row whose delivery moved on and reuses the parts of its body', () => {
     const viewsOf = createChatRowViews();
     const held = roomWith(rows());
     const first = viewsOf(held, statuses);
@@ -672,20 +673,107 @@ describe('createChatRowViews', () => {
     );
     const second = viewsOf(moved, statuses);
     expect(replacedSeqs(first, second)).toEqual([3]);
-    expect(second[2]?.runs).toBe(first[2]?.runs);
+    expect(second[2]?.blocks).toBe(first[2]?.blocks);
   });
 
-  it('splits a body into plain text and mentions, bare or quoted, including one at the end', () => {
-    const body = formatChatBody('hi @builder, and @"qa lead" please @reviewer');
-    const [view] = createChatRowViews()(roomWith([message(1, { body })]), statuses);
-    expect(view?.runs).toEqual([
-      { text: 'hi ', isMention: false },
-      { text: '@builder,', isMention: true },
-      { text: ' and ', isMention: false },
-      { text: '@"qa lead"', isMention: true },
-      { text: ' please ', isMention: false },
-      { text: '@reviewer', isMention: true },
+  it('marks the first and the last row of a group, and renews the rows an arrival or a loss makes other', () => {
+    const viewsOf = createChatRowViews();
+    const flagsOf = (views: readonly ChatRowView[]): [boolean, boolean][] =>
+      views.map((view) => [view.startsGroup, view.endsGroup]);
+    const held = roomWith([message(1), message(2)]);
+    const first = viewsOf(held, statuses);
+    expect(flagsOf(first)).toEqual([
+      [true, false],
+      [false, true],
     ]);
+
+    const arrived = viewsOf(
+      mergeChatMessages(
+        held,
+        page({ messages: [message(3)], next_after_seq: 3, roster: ROSTER }),
+        2
+      ),
+      statuses
+    );
+    expect(flagsOf(arrived)).toEqual([
+      [true, false],
+      [false, true],
+    ]);
+    expect(replacedSeqs(first, arrived)).toEqual([2, 3]);
+  });
+
+  it("puts a sender's status on the first row of its latest group, where its name is", () => {
+    const messages = [...rows(), message(4), message(5)];
+    const views = createChatRowViews()(roomWith(messages), statuses);
+    expect(views.map((view) => view.status)).toEqual([
+      undefined,
+      'idle',
+      'running',
+      undefined,
+      undefined,
+    ]);
+  });
+
+  it('has the id of every window, and whether its name is also that of another sender', () => {
+    const named = (seq: number, windowId: string, name: string): ChatMessage =>
+      message(seq, {
+        from_window_id: windowId,
+        from_name: name,
+        displayFromName: sanitizeForDisplay(name),
+      });
+    const messages = [
+      named(1, 'w-a', 'builder'),
+      named(2, 'w-old', 'Builder '),
+      named(3, 'w-b', 'reviewer'),
+      named(4, 'w-c', 'You'),
+      message(5, { from_kind: 'user', from_window_id: null, from_name: 'user' }),
+    ];
+    const views = createChatRowViews(['You'])(roomWith(messages), statuses);
+    expect(views.map((view) => view.senderId)).toEqual(['w-a', 'w-old', 'w-b', 'w-c', null]);
+    expect(views.map((view) => view.isNameShared)).toEqual([true, true, false, true, false]);
+  });
+
+  it('tells on every row of a group that the name is shared, and beside a window a message went to', () => {
+    const roster = ROSTER.map((entry) => ({ ...entry, displayName: sanitizeForDisplay('twin') }));
+    const deliveries: ChatMessage['deliveries'] = [{ window_id: 'w-b', state: 'delivered' }];
+    const twin = { displayFromName: sanitizeForDisplay('twin'), deliveries };
+    const viewsOf = createChatRowViews();
+    const apart = roomWith([message(1, twin), message(2, twin)]);
+    const before = viewsOf(apart, statuses);
+    expect(before.map((view) => view.isNameShared)).toEqual([false, false]);
+    expect(before.map((view) => view.deliveries[0]?.targetId)).toEqual([null, null]);
+
+    const after = viewsOf({ ...apart, roster }, statuses);
+    expect(after.map((view) => view.isNameShared)).toEqual([true, true]);
+    expect(after.map((view) => view.deliveries[0]?.targetId)).toEqual(['w-b', 'w-b']);
+  });
+
+  it('renews only the messages to the user once the user writes, and keeps that they were', () => {
+    const viewsOf = createChatRowViews();
+    const held = roomWith([message(1), message(2, { mentions: ['user'] })]);
+    const first = viewsOf(held, statuses);
+    expect(first.map((view) => view.toUser)).toEqual([null, 'asks']);
+    const reply = message(3, { from_kind: 'user', from_window_id: null, from_name: 'user' });
+    const second = viewsOf(
+      mergeChatMessages(held, page({ messages: [reply], next_after_seq: 3, roster: ROSTER })),
+      statuses
+    );
+    expect(second.map((view) => view.toUser)).toEqual([null, 'asked', null]);
+    expect(replacedSeqs(first, second)).toEqual([2, 3]);
+  });
+
+  it('holds the start of a long body beside the whole, and none for a short one', () => {
+    const long = formatChatBody(Array.from({ length: 40 }, (_, at) => `line ${at}`).join('\n'));
+    const views = createChatRowViews()(
+      roomWith([message(1), message(2, { body: long })]),
+      statuses
+    );
+    expect(views[0]?.preview).toBeNull();
+    const [start] = views[1]?.preview ?? [];
+    const [whole] = views[1]?.blocks ?? [];
+    expect(JSON.stringify(start)).toContain('line 13');
+    expect(JSON.stringify(start)).not.toContain('line 14');
+    expect(JSON.stringify(whole)).toContain('line 39');
   });
 
   it('keeps no view for a message the cap dropped: handing its seq back builds a new view', () => {
@@ -1077,6 +1165,14 @@ describe('chatDisplayNames: the most recent message wins', () => {
   });
 });
 
+/** The rooms after one page that follows what is held. */
+const foldChatPage = (
+  history: ChatHistory,
+  roomId: string,
+  generation: number,
+  next: ChatMessages
+): Map<string, ChatRoomState> => foldChatRead(history, roomId, generation, { next, newest: null });
+
 /** What the panel holds after reading `pages` into an otherwise empty history. */
 function historyWith(...pages: ChatMessages[]): ChatHistory {
   let history: ChatHistory = { states: new Map(), generations: new Map() };
@@ -1128,7 +1224,7 @@ describe('applyChatHistoryCleared', () => {
   });
 });
 
-describe('foldChatPage', () => {
+describe('foldChatRead', () => {
   it('merges a page read in the current generation into what the room holds', () => {
     const before = historyWith(page({ room_id: 'r-a', messages: [message(1)], next_after_seq: 1 }));
     const states = foldChatPage(
@@ -1175,6 +1271,49 @@ describe('foldChatPage', () => {
     const cleared = applyChatHistoryCleared(before, 'r-a');
     const states = foldChatPage(cleared, 'r-a', issued, page({ room_id: 'r-a' }));
     expect(states.get('r-b')).toEqual(before.states.get('r-b'));
+  });
+});
+
+describe('foldChatRead: the newest page', () => {
+  const pageOf = (...seqs: number[]): ChatMessages =>
+    page({ messages: seqs.map((seq) => message(seq)), next_after_seq: seqs[seqs.length - 1] ?? 0 });
+  const readNewest = (history: ChatHistory, newest: ChatMessages): ChatRoomState | undefined =>
+    foldChatRead(history, 'main', 0, { next: null, newest }).get('main');
+  const seqsOf = (state: ChatRoomState | undefined): number[] | undefined =>
+    state?.messages.map(({ seq }) => seq);
+
+  it('is all there is of a room nothing is held of', () => {
+    const state = readNewest(historyWith(), pageOf(8, 9));
+    expect(seqsOf(state)).toEqual([8, 9]);
+    expect(state?.skipsEarlier).toBe(false);
+  });
+
+  it('joins on to what is held when it follows it', () => {
+    const state = readNewest(historyWith(pageOf(1, 2)), pageOf(3, 4));
+    expect(seqsOf(state)).toEqual([1, 2, 3, 4]);
+    expect(state?.skipsEarlier).toBe(false);
+  });
+
+  it('takes the place of what is held after a gap, says so, and no later read opens a gap', () => {
+    const states = foldChatRead(historyWith(pageOf(1, 2)), 'main', 0, {
+      next: pageOf(3),
+      newest: pageOf(8, 9),
+    });
+    const state = states.get('main');
+    expect(seqsOf(state)).toEqual([8, 9]);
+    expect(state?.nextAfterSeq).toBe(9);
+    expect(state?.skipsEarlier).toBe(true);
+
+    const after = foldChatPage({ states, generations: new Map() }, 'main', 0, pageOf(4, 5, 9, 10));
+    expect(seqsOf(after.get('main'))).toEqual([8, 9, 10]);
+    expect(after.get('main')?.skipsEarlier).toBe(true);
+  });
+
+  it('leaves the rooms as they were when nothing was read', () => {
+    const before = historyWith(pageOf(1));
+    const nothing = { next: null, newest: null };
+    expect(foldChatRead(before, 'main', 0, nothing)).toEqual(before.states);
+    expect(foldChatRead(before, 'other', 0, nothing).has('other')).toBe(false);
   });
 });
 

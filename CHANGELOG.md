@@ -17,6 +17,12 @@ and versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **Chat is easier to read.** What one sender writes in a row has the name once, on top, and the time of each message shows when you point at it or move to it. Lists, inline code and code blocks are drawn as such; links, images and HTML stay plain text. A long message shows its start and **Show all**. **Window** and **You** no longer stand beside every name: you are **You**, a window is its name, and windows whose names differ at most in letter case, in spaces or in `-` for `_` have their ID beside it. An icon marks you, yagura and a caller from outside, and never a window.
+- **Only a message that asks you is lit in Chat**, and it says **asks you**. Your next message in the room puts the light out. That a message was delivered is small text; one that waits or was not delivered still says why.
+- **The input of Chat has three lines and grows to eight.** The participants are one line that says how many more there are and opens to all of them.
+- **Chat leaves the window beside it at least 400px**, also in an application 800px wide. A width that does not fit is drawn narrower and comes back when there is room. The sidebar becomes a strip below 900px, and below 925px while Chat is open, so that Chat has room beside it.
+- **Chat reads on to the newest message** when many arrived while it was closed. After more than it reads at once it shows the newest ones and says that earlier ones are not shown.
+- **Everything in Chat can be reached from the keyboard**, also each message and the code in it. See [`docs/keymap.md`](docs/keymap.md#while-chat-is-open).
 - **The header of a window says its name and its status first.** It has the name, the folder and the CLI under it, the status with how long it has lasted, **See all**, and `⋯`. The status is lit like the window's row in the sidebar while the window waits for you. `⋯` stays in view however narrow the window is, also beside Chat.
 - **Canvas is now called Arrange freely**, in the view menu of the sidebar and everywhere else. It works as it did, and yagura still remembers which of the two views you use.
 - **Everything else about a window is in its `⋯` menu**, in the header and on its row in the sidebar: rename, **See all windows**, **Show only this window** in Arrange freely, interrupt, minimize, maximize and close, its plan in the Board, and its window ID with the mark, CLI, folder, room, queued messages, connection to yagura and why its status is unknown.

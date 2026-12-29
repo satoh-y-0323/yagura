@@ -3,9 +3,7 @@
  */
 
 import type { ChatMessages, ChatRoomInfo } from '../ipc/session-boundary';
-
-/** How `ChatMessage.mentions` names the user. */
-const USER_MENTION = 'user';
+import { isToUser } from './message-groups';
 
 /**
  * The room holding the newest message addressed to the user, among the rooms
@@ -37,6 +35,6 @@ export async function roomNeedingUser(
 /** When someone else last addressed the user on `page`, `-Infinity` when no one did. */
 function lastCallAtMs(page: ChatMessages): number {
   return page.messages
-    .filter((message) => message.from_kind !== 'user' && message.mentions.includes(USER_MENTION))
+    .filter(isToUser)
     .reduce((latest, message) => Math.max(latest, message.at_ms), Number.NEGATIVE_INFINITY);
 }

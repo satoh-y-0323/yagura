@@ -84,6 +84,7 @@ const BASE_CHAR = /^[\p{L}\p{N}\p{P}\p{S}\p{Zs}]$/u;
 
 /** The form {@link writtenOut} gives a character. */
 const WRITTEN_OUT_FORM = /\\u\{[0-9A-F]{4,6}\}/g;
+const WRITTEN_OUT_MAX_LENGTH = '\\u{10FFFF}'.length;
 
 const NO_CONTROLS: ReadonlySet<string> = new Set();
 const APPROVAL_BODY_KEPT_CONTROLS: ReadonlySet<string> = new Set(['\n']);
@@ -519,11 +520,17 @@ export function foldExternalText(text: string): DisplayLine {
   return prepareLine(folded, EXTERNAL_TEXT_MAX_CODE_POINTS);
 }
 
-/** `index`, moved back to the start of a written-out character or a code point it falls inside. */
+/**
+ * `index`, moved back to the start of a written-out character or a code point it falls inside.
+ * Only the text a written-out character around `index` can take is read, so that cutting a
+ * long text into many parts does not read all of it for each.
+ */
 function unsplitIndex(text: string, index: number): number {
-  for (const match of text.matchAll(WRITTEN_OUT_FORM)) {
-    if (match.index < index && index < match.index + match[0].length) {
-      return match.index;
+  const from = Math.max(0, index - WRITTEN_OUT_MAX_LENGTH);
+  for (const match of text.slice(from, index + WRITTEN_OUT_MAX_LENGTH).matchAll(WRITTEN_OUT_FORM)) {
+    const start = from + match.index;
+    if (start < index && index < start + match[0].length) {
+      return start;
     }
   }
   return isSurrogatePair(text.charCodeAt(index - 1), text.charCodeAt(index)) ? index - 1 : index;
@@ -554,6 +561,29 @@ export function sliceDisplayText<T extends DisplayLine | DisplayBlock>(
   end?: number
 ): T {
   return slicePrepared(text, start, end) as T;
+}
+
+/** What a part can begin with that is drawn onto, or belongs to, a character before it. */
+const LEADING_MARKS = /^(?:\p{M}|\u200D)+/u;
+// It takes width and ink of its own.
+const SPACING_MARK = /^\p{Mc}$/u;
+
+/**
+ * Part of prepared text that is drawn apart from what comes before it: cut as
+ * {@link sliceDisplayText} cuts, and with the marks it begins with written out,
+ * as they would draw onto whatever the page puts before the part.
+ * @param text the prepared text
+ * @param start where the part begins
+ * @param end where the part ends; the end of `text` when left out
+ */
+export function displayTextPart<T extends DisplayLine | DisplayBlock>(
+  text: T,
+  start: number,
+  end?: number
+): T {
+  return slicePrepared(text, start, end).replace(LEADING_MARKS, (marks) =>
+    Array.from(marks, (mark) => (SPACING_MARK.test(mark) ? mark : writtenOut(mark))).join('')
+  ) as T;
 }
 
 /**
