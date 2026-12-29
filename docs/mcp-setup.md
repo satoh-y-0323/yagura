@@ -1950,7 +1950,8 @@ It travels as the report notice does: through the parent's inbox, never typed, n
 *Exited without a report* is told when the window owes a report. A window owes one from its start, and none once it has called `send_report`, until it is given something new to do: a line submitted in it, by the user or by another program, a message, a handoff or a chat post handed to its CLI. The report notice and the window notice are not work. This is kept over a daemon restart.
 
 - A window its parent closed with [`close_window`](#close_window) is not told to that parent. One closed by the user or by another window is.
-- Nothing is told when the daemon stops, when the parent has ended too, or of a window that ended while no daemon ran.
+- An exit is told once. One while no daemon ran is told when the next daemon has taken the window back. If the daemon is ended by force just as an exit is told, the next one may tell it once more.
+- Nothing is told when the daemon stops, or when the parent has ended too.
 
 The inbox holds at most one window notice for each window: an exit takes the place of a wait for approval that was not taken yet.
 

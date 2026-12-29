@@ -17,9 +17,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::sync::oneshot;
 use yagura_protocol::{WindowEvent, WindowEventKind};
 
-use crate::inbox::{Deposited, Parcel, ParcelEnd, Withdrawal};
+use crate::inbox::{Deposited, Parcel, ParcelEnd, SaveOutcome, Saving, Withdrawal};
 use crate::ipc::notice_queue;
 use crate::pty::lock_recover;
+use crate::window::task_report::TaskReport;
 use crate::window::{Closers, WindowEntry, WindowLiveness, child_notice_key};
 
 use super::{Inbox, ReportInboxes};
@@ -33,6 +34,8 @@ pub(in crate::ipc) struct ChildEvent {
     /// nobody after that.
     stands: AtomicBool,
     closers: Arc<Closers>,
+    /// Where the window's exit is recorded as told.
+    task_report: Arc<TaskReport>,
 }
 
 impl ChildEvent {
@@ -42,6 +45,7 @@ impl ChildEvent {
             kind,
             stands: AtomicBool::new(true),
             closers: Arc::clone(entry.closers()),
+            task_report: Arc::clone(entry.task_report()),
         })
     }
 
@@ -80,12 +84,30 @@ impl ChildEvent {
     }
 }
 
+/// The line put in a reader's inbox for an event.
+struct Line {
+    deposited: Deposited,
+    saving: Saving,
+    event: Arc<ChildEvent>,
+    /// Its number, as in [`HeldEvent`].
+    notice: u64,
+}
+
 /// An event held for its reader's next wait.
 pub(super) struct HeldEvent {
     event: Arc<ChildEvent>,
     /// The line put in the reader's inbox for it, by its number; `None` when
     /// there is none.
     notice: Option<u64>,
+}
+
+impl Inbox {
+    /// Whether `event` is held with its line `notice`.
+    fn holds_line(&self, event: &ChildEvent, notice: u64) -> bool {
+        self.events
+            .get(&event.window_id)
+            .is_some_and(|held| held.notice == Some(notice))
+    }
 }
 
 impl ReportInboxes {
@@ -108,11 +130,20 @@ impl ReportInboxes {
         // Looked up before the inboxes' lock, which the registry's is never
         // taken under.
         let WindowLiveness::Alive(entry) = self.registry.liveness(parent) else {
+            for event in &events {
+                self.settle(event);
+            }
             return;
         };
-        let deposited = {
+        let lines = {
             let mut inboxes = lock_recover(&self.inboxes);
-            events.retain(|event| event.concerns(parent));
+            events.retain(|event| {
+                let concerns = event.concerns(parent);
+                if !concerns {
+                    self.settle(event);
+                }
+                concerns
+            });
             if events.is_empty() {
                 return;
             }
@@ -120,22 +151,38 @@ impl ReportInboxes {
             let Some((_, events)) = self.offer(inbox, parent, Vec::new(), events) else {
                 return;
             };
-            let deposited = self.hold_events(inbox, &entry, events, keep);
+            let lines = self.hold_events(inbox, &entry, events, keep);
             if inbox.is_idle() {
                 inboxes.remove(parent);
             }
-            deposited
+            lines
         };
-        for (deposited, event, notice) in deposited {
+        for line in lines {
+            let Line {
+                deposited,
+                saving,
+                event,
+                notice,
+            } = line;
             if let Ok(end) = notice_queue::after_deposit(&self.registry, &entry, deposited) {
-                self.forget_when_told(parent, event, notice, end);
+                self.follow_line(parent, event, notice, saving, end);
             } else {
                 self.forget_event(parent, &event, notice);
+                self.settle(&event);
             }
         }
         // Woken even for a window that is handed no line: its agent discards
         // what is held once the window ends.
         self.registry.wake_notices(&entry);
+    }
+
+    /// Records that `event` needs no telling by a later daemon: its reader has
+    /// it, or it has none. An exit that comes with the daemon's own stop is
+    /// recorded as nothing.
+    pub(super) fn settle(&self, event: &ChildEvent) {
+        if event.kind == WindowEventKind::Exited && !self.registry.is_shutting_down() {
+            event.task_report.exit_told();
+        }
     }
 
     /// Holds `events` in `inbox` for a later wait of `entry`, each with the
@@ -147,38 +194,60 @@ impl ReportInboxes {
         entry: &WindowEntry,
         events: Vec<Arc<ChildEvent>>,
         keep: bool,
-    ) -> Vec<(Deposited, Arc<ChildEvent>, u64)> {
+    ) -> Vec<Line> {
         let mut lines = Vec::new();
         for event in events {
             let notice = entry.delivers().then(|| {
                 let notice = self.next_notice.fetch_add(1, Ordering::Relaxed);
-                let deposited = entry.inbox().deposit_tracked(event.notice());
-                lines.push((deposited, Arc::clone(&event), notice));
+                let (deposited, saving) = entry.inbox().deposit_saved(event.notice());
+                lines.push(Line {
+                    deposited,
+                    saving,
+                    event: Arc::clone(&event),
+                    notice,
+                });
                 notice
             });
             if notice.is_some() || keep {
                 inbox
                     .events
                     .insert(event.window_id.clone(), HeldEvent { event, notice });
+            } else {
+                self.settle(&event);
             }
         }
         lines
     }
 
-    /// Stops holding `event` once its line, `notice`, left the inbox: the CLI
-    /// took it, or it was withdrawn.
-    fn forget_when_told(
+    /// Records `event` as told once its line, `notice`, is kept, which a next
+    /// daemon hands over, or at the latest when the CLI took it; and stops holding it once the line left the inbox:
+    /// the CLI took it, or it was withdrawn.
+    fn follow_line(
         self: &Arc<Self>,
         parent: &str,
         event: Arc<ChildEvent>,
         notice: u64,
+        saving: Saving,
         end: oneshot::Receiver<ParcelEnd>,
     ) {
         let inboxes = Arc::clone(self);
         let parent = parent.to_string();
         tokio::spawn(async move {
+            // One a wait has taken meanwhile is told by that wait's answer.
+            if saving.outcome().await == SaveOutcome::Saved
+                && lock_recover(&inboxes.inboxes)
+                    .get(&parent)
+                    .is_some_and(|inbox| inbox.holds_line(&event, notice))
+            {
+                inboxes.settle(&event);
+            }
             // Whatever the end is, the line waits no more.
-            let _ = end.await;
+            if matches!(
+                end.await,
+                Ok(ParcelEnd::Taken | ParcelEnd::TakenRecorded | ParcelEnd::Closed)
+            ) {
+                inboxes.settle(&event);
+            }
             inboxes.forget_event(&parent, &event, notice);
         });
     }
@@ -186,10 +255,7 @@ impl ReportInboxes {
     fn forget_event(&self, parent: &str, event: &ChildEvent, notice: u64) {
         let mut inboxes = lock_recover(&self.inboxes);
         if let Some(inbox) = inboxes.get_mut(parent)
-            && inbox
-                .events
-                .get(&event.window_id)
-                .is_some_and(|held| held.notice == Some(notice))
+            && inbox.holds_line(event, notice)
         {
             inbox.events.remove(&event.window_id);
             if inbox.is_idle() {
@@ -239,6 +305,10 @@ impl ReportInboxes {
                 }
             }
             if held.event.concerns(parent) {
+                // Its line is gone, and the answer may not arrive.
+                if held.event.kind == WindowEventKind::Exited {
+                    held.event.task_report.exit_untold();
+                }
                 taken.push(Arc::clone(&held.event));
             }
             false

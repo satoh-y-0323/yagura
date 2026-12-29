@@ -80,22 +80,28 @@ impl ChildWatch {
     }
 
     /// Tells the window `entry` reported to that `entry` exited, when it
-    /// still owes a report.
-    async fn tell_exited(&self, entry: &WindowEntry) {
+    /// still owes a report. Returns whether that is done, also when there was
+    /// nobody to tell.
+    async fn tell_exited(&self, entry: &WindowEntry) -> bool {
         // A daemon that stops ends its windows with it.
         let untold = || !self.registry.is_shutting_down() && entry.task_report().owed();
         if !untold() {
-            return;
+            return false;
         }
         let parent = resolve_parent_of(&self.ledger, &self.registry, entry).await;
         // Asked again: a report on its way as the window exited may have
         // arrived meanwhile.
-        if let Some(parent) = parent
-            && untold()
-        {
-            let event = ChildEvent::new(entry, WindowEventKind::Exited);
-            self.reports.raise(&parent, event);
+        if !untold() {
+            return false;
         }
+        match parent {
+            Some(parent) => {
+                let event = ChildEvent::new(entry, WindowEventKind::Exited);
+                self.reports.raise(&parent, event);
+            }
+            None => entry.task_report().exit_told(),
+        }
+        true
     }
 
     /// Takes back what `told` told, once its wait is over.
@@ -106,9 +112,11 @@ impl ChildWatch {
     }
 }
 
-/// Follows one window until it exits or its entry is gone, telling an
-/// approval wait once it was seen to wait for `delay`. Holds the entry only
-/// for a moment at a time, so it never keeps a window alive.
+/// Follows one window until its entry is gone, telling an approval wait once
+/// it was seen to wait for `delay`, and its exit once it owes a report. Keeps
+/// whether it owes one in its row, for the next daemon that takes the window
+/// back. Holds the entry only for a moment at a time, so it never keeps a
+/// window alive.
 async fn follow(watch: Weak<ChildWatch>, entry: Weak<WindowEntry>, delay: Duration) {
     let Some((mut approval, mut owed)) = entry
         .upgrade()
@@ -117,6 +125,7 @@ async fn follow(watch: Weak<ChildWatch>, entry: Weak<WindowEntry>, delay: Durati
         return;
     };
     let mut told: Option<Told> = None;
+    let mut exit_told = false;
     loop {
         let stands = *approval.borrow_and_update();
         if told
@@ -127,11 +136,14 @@ async fn follow(watch: Weak<ChildWatch>, entry: Weak<WindowEntry>, delay: Durati
             watch.retract(told.take());
         }
         let due = match stands {
-            ApprovalWait::Exited => {
-                if let (Some(watch), Some(entry)) = (watch.upgrade(), entry.upgrade()) {
-                    watch.tell_exited(&entry).await;
-                }
-                return;
+            // One that owes no report may yet: the report it sent last can
+            // still be refused.
+            ApprovalWait::Exited if !exit_told => {
+                let (Some(watch), Some(entry)) = (watch.upgrade(), entry.upgrade()) else {
+                    return;
+                };
+                exit_told = watch.tell_exited(&entry).await;
+                None
             }
             ApprovalWait::Waiting {
                 wait,
@@ -155,7 +167,6 @@ async fn follow(watch: Weak<ChildWatch>, entry: Weak<WindowEntry>, delay: Durati
                 let Some(entry) = entry.upgrade().filter(|_| changed.is_ok()) else {
                     return;
                 };
-                // A next daemon that takes the window back tells its end by it.
                 entry.update_row();
             }
             wait = async {
@@ -383,6 +394,7 @@ mod tests {
         family.registry.terminate_all().await;
         family.child_exits().await;
         assert_eq!(family.parent.inbox().pending_count(), 0);
+        assert!(family.child.task_report().owed());
         let probe = crate::inbox::Parcel::new("probe", "probe");
         assert!(
             family.parent.inbox().deposit(probe).is_empty(),
@@ -390,12 +402,43 @@ mod tests {
         );
     }
 
+    /// A next daemon finds the window exited too, and tells what it owes.
     #[tokio::test]
-    async fn a_delay_of_zero_tells_at_once() {
-        let family = Family::open(Duration::ZERO).await;
-        family
-            .child_turns(DetectedStatus::WaitingApproval, MOMENT)
-            .await;
+    async fn an_exit_that_was_told_or_has_nobody_to_tell_is_owed_no_more() {
+        let mut told = Family::open(DELAY).await;
+        assert!(told.child.task_report().owed());
+        told.child_exits().await;
+        assert_eq!(told.parent.inbox().pending_count(), 1);
+        assert!(!told.child.task_report().owed(), "told");
+        tokio::time::resume();
+
+        let mut closed = Family::open(DELAY).await;
+        closed.child.closers().add(closed.parent.window_id());
+        closed.child_exits().await;
+        assert_eq!(closed.parent.inbox().pending_count(), 0);
+        assert!(!closed.child.task_report().owed(), "closed by its parent");
+        tokio::time::resume();
+
+        let alone = Family::open(DELAY).await;
+        // Opening a window takes real time, which a paused clock runs ahead of.
+        tokio::time::resume();
+        let (orphan, holder) = alone.registry.open_played(played()).await;
+        assert!(orphan.entry.task_report().owed());
+        drop(holder);
+        let mut owed = orphan.entry.task_report().watch_owed();
+        owed.wait_for(|owed| !owed).await.expect("nobody to tell");
+    }
+
+    #[tokio::test]
+    async fn an_exit_is_told_when_the_last_report_is_refused_after_it() {
+        let mut family = Family::open(DELAY).await;
+        let sent = family.child.task_report().reported();
+        family.child_exits().await;
+        assert_eq!(family.waiting_after(DELAY).await, 0);
+
+        family.child.task_report().report_refused(sent);
         assert_eq!(family.waiting_after(MOMENT).await, 1);
+        family.take();
+        assert_eq!(family.waiting_after(DELAY).await, 0, "told once");
     }
 }

@@ -1038,9 +1038,14 @@ impl TakenReports {
         self.events.iter().map(|event| event.wire()).collect()
     }
 
-    /// Forgets the reports' rows: they were received. So were the events.
+    /// Forgets the reports' rows: they were received. So were the events,
+    /// which no later daemon tells.
     pub(crate) fn commit(mut self) {
-        let seqs = self.disarm().0.into_iter().map(|(seq, _)| seq).collect();
+        let (reports, events) = self.disarm();
+        for event in &events {
+            self.inboxes.settle(event);
+        }
+        let seqs = reports.into_iter().map(|(seq, _)| seq).collect();
         self.inboxes.commit_taken(&self.window_id, seqs);
     }
 
@@ -1702,6 +1707,7 @@ mod tests {
         let parent = entry.window_id().to_string();
         let (event, _child) = exited_event(&inboxes).await;
         let told = vec![event.wire()];
+        let child = inboxes.registry.get(&told[0].window_id).expect("open");
 
         let Taken::Waiting(wait) = inboxes.take_or_wait(&parent, true, true) else {
             panic!("nothing happened yet");
@@ -1720,7 +1726,9 @@ mod tests {
         let answer = ready(inboxes.take_or_wait(&parent, true, true));
         assert_eq!(answer.window_events(), told);
         assert_eq!(entry.inbox().pending_count(), 0);
+        assert!(child.task_report().owed(), "the answer may still be lost");
         answer.commit();
+        assert!(!child.task_report().owed());
         assert!(ready(inboxes.take_or_wait(&parent, false, true)).is_empty());
         assert_eq!(entry.inbox().pending_count(), 0);
         assert!(lock_recover(&inboxes.inboxes).is_empty());

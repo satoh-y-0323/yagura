@@ -110,6 +110,20 @@ impl TaskReport {
         }
     }
 
+    /// Records that the exit of the window, which owed a report, was told, or
+    /// that there is nobody to tell: no other daemon tells it again.
+    pub(crate) fn exit_told(&self) {
+        let _state = lock_recover(&self.state);
+        self.owed.send_replace(false);
+    }
+
+    /// Takes back [`Self::exit_told`]: the exit is on its way anew, and lost
+    /// if the daemon ends before it arrives.
+    pub(crate) fn exit_untold(&self) {
+        let _state = lock_recover(&self.state);
+        self.owed.send_replace(true);
+    }
+
     /// Takes back what [`Self::reported`] recorded as `sent`, unless an
     /// instruction since then already did.
     pub(crate) fn report_refused(&self, sent: SentReport) {
