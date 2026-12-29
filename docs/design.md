@@ -230,7 +230,9 @@ something does not work now is never folded.
 
 Every section is made of rows without a frame, with a thin line between them. A row has on the left its name and one
 line that says what the setting does, and on the right the word for its state and then its switch or its buttons.
-What a row unfolds, and what it has to say about a key or a value that was refused, is under it across its whole width.
+A command, a path or an id is not that line: the line says it in words, in the same way for every row of a section, and
+the command or the path is under the row across its whole width. So is what a row unfolds, and what it has to say about a
+key or a value that was refused, or about why a program cannot start.
 Where the section is narrower than 480px, the right side goes under the left one. Rows that belong together have a small
 heading, not a frame. Only the section scrolls down, never a table or a list inside it, so there is one scroll bar.
 

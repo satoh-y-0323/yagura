@@ -1,20 +1,31 @@
 /**
- * What the rows of Settings > Permissions and Settings > Keyboard hold in each of
- * their states, on the rendered HTML. The Permissions rows say what an agent may do
+ * What the rows of the Settings sections hold in each of their states, on the
+ * rendered HTML. The Permissions rows say what an agent may do
  * without asking, so what is said of them is measured with the switch on and off.
  */
 import { render } from 'svelte/server';
 import { describe, expect, it } from 'vitest';
 
-import { sanitizeForDisplay } from '../display/untrusted-text';
+import {
+  formatCommandLine,
+  formatPathForDisplay,
+  sanitizeForDisplay,
+} from '../display/untrusted-text';
+import type { McpRegistrationRow, McpRegistrationState } from '../ipc/mcp-registration-boundary';
 import { defaultKeysFor } from '../keymap/default-keymap';
 import type { ActionId } from '../keymap/key-binding';
 import { effectiveKeys, removeAction, type Keys } from '../keymap/keymap-model';
+import { platformName } from '../settings/profile-detail-model';
+import { noProfileSaves, profileRowScope } from '../settings/profile-settings-model';
+import { emptySettingsDrafts } from '../settings/settings-drafts';
 import type { KeymapLoadStatus } from '../settings/keyboard-settings-model';
 import { settings } from '../ui-messages';
 
 import ApprovalSettings from './ApprovalSettings.svelte';
+import IntegrationSettings from './IntegrationSettings.svelte';
 import KeyboardSettings from './KeyboardSettings.svelte';
+import ProfileSettings from './ProfileSettings.svelte';
+import type { ProfileOption } from './add-window-dialog-types';
 
 const noop = (): void => undefined;
 
@@ -29,6 +40,27 @@ function rowOf(html: string, scope: string): string {
 function namedBy(html: string, row: string, attribute: string): string[] {
   const ids = new RegExp(`${attribute}="([^"]*)"`).exec(row)?.[1]?.split(' ') ?? [];
   return ids.map((id) => new RegExp(`id="${id}"[^>]*>([^<]*)<`).exec(html)?.[1]?.trim() ?? '');
+}
+
+/**
+ * Asserts that `row` holds `left` on its left side, then `right` beside what
+ * changes it, then `below` across its width, in that order.
+ */
+function expectRow(row: string, sides: Record<'left' | 'right' | 'below', string[]>): void {
+  const wanted = [
+    ...sides.left.map((text) => `>${text}<`),
+    'settings-row__side',
+    ...sides.right.map((text) => `${text}<`),
+    ...sides.below.flatMap((text) => ['settings-row__below', text]),
+  ];
+  // Rendering puts line breaks around the text of an element.
+  const drawn = row.replace(/<!--.*?-->/g, '').replace(/\s*([<>])\s*/g, '$1');
+  let from = 0;
+  for (const part of wanted) {
+    const at = drawn.indexOf(part, from);
+    expect(at, `${part} in its place`).toBeGreaterThanOrEqual(from);
+    from = at + 1;
+  }
 }
 
 describe('Settings > Permissions', () => {
@@ -138,5 +170,163 @@ describe('Settings > Keyboard', () => {
 
     expect(row.match(/aria-disabled="true"/g)).toHaveLength(2);
     expect(row.match(/aria-describedby="keyboard-settings-blocked"/g)).toHaveLength(2);
+  });
+});
+
+describe('Settings > Profiles', () => {
+  const NAME = sanitizeForDisplay('Alpha CLI');
+
+  function rowWith(overrides: Partial<ProfileOption>): string {
+    const id = 'alpha';
+    const option: ProfileOption = {
+      id,
+      displayId: sanitizeForDisplay(id),
+      displayName: NAME,
+      displayDetection: null,
+      displayDetectionWarning: null,
+      cwd: null,
+      displayCommand: formatCommandLine(['alpha', '--fast']),
+      available: true,
+      reason: null,
+      unavailableKind: null,
+      guidance: null,
+      model: null,
+      effort: null,
+      enabled: true,
+      limits: [],
+      takesRole: true,
+      ...overrides,
+    };
+    const html = render(ProfileSettings, {
+      props: {
+        profileOptions: [option],
+        roles: [],
+        profileSaves: noProfileSaves,
+        updateFailure: null,
+        onSetEnabled: noop,
+        details: {
+          openId: null,
+          detail: null,
+          failure: null,
+          isSavingCommand: false,
+          commandFailure: null,
+          platformName: platformName('linux'),
+        },
+        detailActions: {
+          onToggle: noop,
+          onSaveCommand: noop,
+          onResetCommand: noop,
+          onRetryDetail: noop,
+          onCopyText: noop,
+        },
+        shippedModels: {},
+        modelChoices: new Map(),
+        modelAliasSaves: noProfileSaves,
+        onSelectModelProfile: noop,
+        onRefreshModelChoices: noop,
+        onSaveModelAliases: noop,
+        drafts: emptySettingsDrafts(),
+        onPutDraft: noop,
+        onDiscardDraft: noop,
+        onShowHome: noop,
+      },
+    }).body;
+    return rowOf(html, profileRowScope(id));
+  }
+
+  it('says what the row does on the left and Ready on the right, over the command', () => {
+    expectRow(rowWith({}), {
+      left: [NAME, settings.profileRowNote(NAME)],
+      right: [settings.profileReady, settings.profileEnabled],
+      below: ['alpha --fast'],
+    });
+  });
+
+  it('says on the right that the program is not found, and why under the row', () => {
+    expectRow(rowWith({ available: false, unavailableKind: 'not_found' }), {
+      left: [NAME, settings.profileRowNote(NAME)],
+      right: [settings.profileNotFound],
+      below: ['alpha --fast', settings.profileUnavailableReason.not_found],
+    });
+  });
+});
+
+describe('Settings > Integrations', () => {
+  const NAME = sanitizeForDisplay('Alpha CLI');
+  const ADD = formatCommandLine(['alpha', 'mcp', 'add', 'yagura']);
+  const REMOVE = formatCommandLine(['alpha', 'mcp', 'remove', 'yagura']);
+
+  function rowIn(state: McpRegistrationState, overrides: Partial<McpRegistrationRow> = {}): string {
+    const html = render(IntegrationSettings, {
+      props: {
+        listed: {
+          requestId: 1,
+          bridge: formatPathForDisplay('/opt/bridge'),
+          running: null,
+          rows: [
+            {
+              profile: 'alpha',
+              displayName: NAME,
+              group: null,
+              add: { displayCommand: ADD, displayArgv: ADD },
+              remove: { displayCommand: REMOVE, displayArgv: REMOVE },
+              tomlSet: null,
+              entries: [],
+              ...overrides,
+            },
+          ],
+        },
+        statuses: new Map([
+          [
+            'alpha',
+            {
+              profile: 'alpha',
+              state,
+              differsIn: [],
+              displayDiffersIn: [],
+              reason: null,
+              add: null,
+              remove: null,
+              refusedByClaim: null,
+            },
+          ],
+        ]),
+        running: null,
+        results: new Map(),
+        notice: null,
+        failure: null,
+        onRun: noop,
+      },
+    }).body;
+    return rowOf(html, 'integration:alpha');
+  }
+
+  it.each([
+    ['not_registered', settings.integrationNotRegistered, ADD],
+    ['registered', settings.integrationRegistered, REMOVE],
+  ] as const)(
+    '%s: a line on what it does, its state, and the command below',
+    (state, label, command) => {
+      expectRow(rowIn(state), {
+        left: [NAME, settings.integrationRowNote(NAME)],
+        right: [label],
+        below: [command],
+      });
+    }
+  );
+
+  it('has the same form where files are written in place of a command', () => {
+    const entry = {
+      fileKey: 'settings.json',
+      file: formatPathForDisplay('settings.json'),
+      name: formatPathForDisplay('mcp.yagura'),
+      content: formatPathForDisplay('{}'),
+    };
+
+    expectRow(rowIn('not_registered', { add: null, remove: null, entries: [entry] }), {
+      left: [NAME, settings.integrationRowNote(NAME)],
+      right: [settings.integrationNotRegistered],
+      below: [settings.integrationFileWritesLead],
+    });
   });
 });

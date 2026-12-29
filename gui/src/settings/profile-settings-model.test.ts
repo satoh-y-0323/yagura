@@ -115,6 +115,7 @@ describe('profileSettingsRows', () => {
         displayName: 'Codex CLI',
         commandLine: 'codex --sandbox workspace-write',
         isReady: true,
+        stateLabel: settings.profileReady,
         unavailableLine: null,
         guidance: null,
         enabled: false,
@@ -145,7 +146,8 @@ describe('profileSettingsRows', () => {
 
     expect(rows[0]).toMatchObject({
       isReady: false,
-      unavailableLine: settings.profileUnavailable(foldExternalText('executable not found')),
+      stateLabel: settings.profileUnavailable,
+      unavailableLine: settings.profileCannotStart(foldExternalText('executable not found')),
     });
   });
 
@@ -162,7 +164,7 @@ describe('profileSettingsRows', () => {
     );
 
     expect(rows[0]?.unavailableLine).toBe(
-      settings.profileUnavailable(foldExternalText('some new reason'))
+      settings.profileCannotStart(foldExternalText('some new reason'))
     );
   });
 
@@ -185,9 +187,15 @@ describe('profileSettingsRows', () => {
       []
     );
 
-    expect(rows.map((row) => row.unavailableLine)).toEqual([
-      settings.profileNotFound(settings.profileUnavailableReason.not_found),
-      settings.profileUnavailable(settings.profileUnavailableReason.no_command),
+    expect(rows.map((row) => [row.stateLabel, row.unavailableLine])).toEqual([
+      [
+        settings.profileNotFound,
+        settings.profileCannotStart(settings.profileUnavailableReason.not_found),
+      ],
+      [
+        settings.profileUnavailable,
+        settings.profileCannotStart(settings.profileUnavailableReason.no_command),
+      ],
     ]);
   });
 
@@ -205,7 +213,7 @@ describe('profileSettingsRows', () => {
     );
 
     expect(rows[0]).toMatchObject({
-      unavailableLine: settings.profileUnavailable(
+      unavailableLine: settings.profileCannotStart(
         settings.profileUnavailableReason.needs_native_program
       ),
       guidance: GUIDANCE,

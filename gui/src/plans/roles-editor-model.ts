@@ -22,7 +22,7 @@ import {
   type RoleDraftRow,
   type RolesDraft,
 } from '../settings/settings-drafts';
-import { describeJoinedParts, plans } from '../ui-messages';
+import { describeJoinedParts, plans, settings } from '../ui-messages';
 
 /** The most a role's prompt may hold, in bytes after its line breaks are made single. */
 export const ROLE_PROMPT_LIMIT_BYTES = 16_384;
@@ -83,7 +83,7 @@ export function defaultRoleChoices(rows: readonly { name: string }[]): DefaultRo
 }
 
 /**
- * What a role gives its windows, in one line: the profile by its name, or its
+ * What a role does, in one line. It names what the role gives its windows: the profile by its name, or its
  * id when it is not listed, then the model and the effort that are set.
  */
 export function roleSummary(
@@ -91,16 +91,15 @@ export function roleSummary(
   row: Pick<RoleDraftRow, 'profile' | 'model' | 'effort'>
 ): UiText {
   if (row.profile === '') {
-    return plans.sourceUnassigned;
+    return settings.roleWithoutCli;
   }
   const profile = profiles.find((entry) => entry.id === row.profile);
-  return (
-    describeJoinedParts([
-      profile?.displayName ?? sanitizeForDisplay(row.profile),
-      sanitizeForDisplay(row.model),
-      sanitizeForDisplay(row.effort),
-    ]) ?? plans.sourceUnassigned
-  );
+  const assignment = describeJoinedParts([
+    profile?.displayName ?? sanitizeForDisplay(row.profile),
+    sanitizeForDisplay(row.model),
+    sanitizeForDisplay(row.effort),
+  ]);
+  return assignment === null ? settings.roleWithoutCli : settings.roleOpensWith(assignment);
 }
 
 /** The ids of the rows of a draft that do not read as in the saved table, so a new one or an edited one. */

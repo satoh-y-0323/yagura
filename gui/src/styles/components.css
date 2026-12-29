@@ -430,7 +430,8 @@ select[aria-disabled='true'] {
 
 .settings-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  /* A long state goes above the buttons rather than squeeze the text. */
+  grid-template-columns: minmax(0, 1fr) fit-content(60%);
   gap: var(--space-1) var(--space-4);
   align-items: center;
   padding-block: var(--space-3);
@@ -494,7 +495,7 @@ select[aria-disabled='true'] {
   overflow-wrap: anywhere;
 }
 
-/* A mark beside a name, such as Unsaved: told in words, so it does not rest on a color. */
+/* The mark Unsaved: told in words, so it does not rest on a color. */
 .settings-tag {
   padding: 0 var(--space-1);
   border: var(--line-width) solid currentColor;

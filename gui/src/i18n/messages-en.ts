@@ -1250,6 +1250,9 @@ export const messagesEn = {
       'A role gives a task or a new window its CLI, its model and a prompt. Changes are kept in roles.toml.',
     /** Heads the row of a role that has no name yet. */
     roleUnnamed: 'New role',
+    /** What a role does: its CLI, then the model and the effort that are set. */
+    roleOpensWith: (assignment: UiText): string => `Opens its windows with ${assignment}.`,
+    roleWithoutCli: 'Has no CLI yet; choose one in its fields.',
     roleShowFields: 'Edit',
     roleHideFields: 'Hide fields',
     /** The state of a role's prompt, on the role's row. */
@@ -1278,11 +1281,13 @@ export const messagesEn = {
     profileEnabled: 'Enabled',
     profileDisabled: 'Disabled',
     profileReady: 'Ready',
-    profileNotFound: (reason: UiText | DisplayLine | null): string =>
-      reason === null ? 'Not found' : `Not found — ${reason}`,
-    profileUnavailable: (reason: UiText | DisplayLine | null): string =>
-      reason === null ? 'Unavailable' : `Unavailable — ${reason}`,
-    /** Why a profile cannot be launched, after the row's "Not found" / "Unavailable" heading. */
+    profileNotFound: 'Not found',
+    profileUnavailable: 'Unavailable',
+    /** What the row of a profile does, whatever its state. */
+    profileRowNote: (name: DisplayLine): string =>
+      `Lets you and your agents open windows with ${name}.`,
+    profileCannotStart: (reason: UiText | DisplayLine): string => `Can't start: ${reason}`,
+    /** Why a profile cannot be launched, as `profileCannotStart` tells it. */
     profileUnavailableReason: {
       not_found: 'the program this profile runs could not be found',
       metacharacter:
@@ -1413,6 +1418,9 @@ export const messagesEn = {
       'A CLI you start yourself can open and drive windows once it is registered here; the ones ' +
       'yagura opens are already connected. Each row shows what its button runs or writes.',
     integrationsHostGroup: 'This computer',
+    /** What the registration of a CLI does, whatever its state. */
+    integrationRowNote: (name: DisplayLine): string =>
+      `Lets ${name} open and drive windows when you start it yourself.`,
     integrationRegistered: 'Registered',
     integrationNotRegistered: 'Not registered',
     integrationDiffers: 'Registered to a different bridge',

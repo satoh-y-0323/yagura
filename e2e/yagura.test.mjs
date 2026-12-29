@@ -1497,6 +1497,45 @@ test("everything in Settings can be done with the keyboard alone on the smallest
         assert.deepEqual(await leftOut(), [], `out of reach in ${section}`);
       }
 
+      // A row says in words what it does; its command is under both sides of it.
+      const isRow = async (control, words, state, command) => {
+        const { line, side, below } = await page.run(
+          `const [control, ...texts] = arguments;
+           const all = [...control.closest("[data-focus-scope]").querySelectorAll("*")];
+           const [line, side, below] = texts.map((text) => {
+             const box = all.find((one) => one.childElementCount === 0 &&
+               (one.textContent.trim() + " ").startsWith(text + " "))?.getBoundingClientRect();
+             return box && { left: box.left, right: box.right, top: box.top, bottom: box.bottom };
+           });
+           return { line, side, below };`,
+          await page.find(control),
+          words,
+          state,
+          command,
+        );
+        assert.ok(line && side && below, `${words} ${state} ${command}`);
+        assert.ok(line.right <= side.left, `${state} is not on the right`);
+        assert.ok(below.top >= Math.max(line.bottom, side.bottom), command);
+      };
+      await page.layOut(1200, 800);
+      await open("Profiles");
+      const use = part("switch", "Use Claude Code", settings);
+      const lets = "Lets you and your agents open windows with Claude Code.";
+      const said = await descriptionOf(page, use);
+      assert.ok(said.startsWith(`${lets} `), said);
+      assert.match(said, /\. (Ready|Not found) Enabled$/);
+      await isRow(use, lets, "Enabled", "claude");
+      await app.capture("profiles-wide");
+      await open("Integrations");
+      await isRow(
+        button("Claude Code Register", settings),
+        "Lets Claude Code open and drive windows",
+        "Register",
+        "claude mcp add",
+      );
+      await app.capture("integrations-wide");
+      await page.layOut(800, 568);
+
       await open("Permissions");
       await tabTo("Interrupt a window");
       assert.equal(await isOn(), false);

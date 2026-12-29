@@ -75,12 +75,7 @@
             <div class="settings-row" data-focus-scope="integration:{row.profile}">
               <div class="settings-row__text">
                 <span class="settings-row__name" id="{rowId}-name">{row.name}</span>
-                {#if row.fileWrites !== null}
-                  <span class="settings-row__what">{settings.integrationFileWritesLead}</span>
-                {:else}
-                  <code class="settings-mono integration-settings__command">{row.commandTitle}</code
-                  >
-                {/if}
+                <span class="settings-row__what">{settings.integrationRowNote(row.name)}</span>
               </div>
               <div class="settings-row__side">
                 <span
@@ -133,8 +128,14 @@
                   >
                 {/if}
               </div>
+              {#if row.commandTitle !== null}
+                <code class="settings-row__below settings-mono integration-settings__command"
+                  >{row.commandTitle}</code
+                >
+              {/if}
               {#if row.fileWrites !== null}
                 <div class="settings-row__below integration-settings__extra">
+                  {settings.integrationFileWritesLead}
                   {#each row.fileWrites as write (write.fileKey)}
                     <div class="settings-mono">
                       {write.file} — {settings.integrationFileWriteNames(write.names)}

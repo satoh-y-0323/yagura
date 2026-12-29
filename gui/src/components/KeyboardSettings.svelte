@@ -125,17 +125,17 @@
           {@const isRecording = $controller.recording === row.action}
           {@const notice = $controller.notices[row.action]}
           {@const rowId = `${ROW_ID_PREFIX}${row.action}`}
-          <div class="settings-row" data-focus-scope="action:{row.action}">
+          <div class="settings-row keyboard-settings__row" data-focus-scope="action:{row.action}">
             <div class="settings-row__text">
-              <span class="settings-row__name">
-                <span id="{rowId}-name">{settings.keyboardActionName(row.action)}</span>
-                {#if row.isChanged}
-                  <span class="settings-row__state">{settings.keyboardChangedMark}</span>
-                {/if}
-              </span>
+              <span class="settings-row__name" id="{rowId}-name"
+                >{settings.keyboardActionName(row.action)}</span
+              >
               <span class="settings-row__what">{settings.keyboardActionNote(row.action)}</span>
             </div>
             <div class="settings-row__side keyboard-settings__side">
+              {#if row.isChanged && !isRecording}
+                <span class="settings-row__state">{settings.keyboardChangedMark}</span>
+              {/if}
               <!-- One button whatever it says, so focus stays on it from the press to the new key. -->
               <button
                 type="button"
@@ -244,6 +244,13 @@
 
   .keyboard-settings__notice--refused {
     color: var(--danger);
+  }
+
+  /* The keys line up, so Remove and Reset never go under a long one. */
+  @container settings (inline-size >= 480px) {
+    .keyboard-settings__row {
+      grid-template-columns: minmax(0, 1fr) auto;
+    }
   }
 
   /* No key lines up with another where each stands under its name. */

@@ -437,13 +437,22 @@ describe('roleSummary: what a closed row says the role gives', () => {
   const name = profiles[0]?.displayName;
 
   it.each([
-    { row: { profile: '', model: 'big', effort: 'high' }, expected: 'Unassigned' },
-    { row: { profile: 'codex-cli', model: '', effort: '' }, expected: `${name}` },
+    {
+      row: { profile: '', model: 'big', effort: 'high' },
+      expected: 'Has no CLI yet; choose one in its fields.',
+    },
+    {
+      row: { profile: 'codex-cli', model: '', effort: '' },
+      expected: `Opens its windows with ${name}.`,
+    },
     {
       row: { profile: 'codex-cli', model: 'big', effort: 'high' },
-      expected: `${name} · big · high`,
+      expected: `Opens its windows with ${name} · big · high.`,
     },
-    { row: { profile: 'gone', model: '', effort: 'high' }, expected: 'gone · high' },
+    {
+      row: { profile: 'gone', model: '', effort: 'high' },
+      expected: 'Opens its windows with gone · high.',
+    },
   ])('$expected', ({ row, expected }) => {
     expect(roleSummary(profiles, row)).toBe(expected);
   });

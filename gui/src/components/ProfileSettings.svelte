@@ -96,16 +96,25 @@
           <div class="settings-row__name">
             <span id="{rowId}-name">{row.displayName}</span>
             <span class="settings-mono">{row.displayId}</span>
-            {#if row.isReady}
-              <span class="settings-row__state">{settings.profileReady}</span>
-            {/if}
-            {#if unsavedProfiles.has(row.id)}
-              <span class="settings-tag">{settings.unsavedTag}</span>
-            {/if}
           </div>
-          <code class="settings-mono">{row.commandLine}</code>
+          <span class="settings-row__what" id="{rowId}-what"
+            >{settings.profileRowNote(row.displayName)}</span
+          >
         </div>
         <div class="settings-row__side">
+          {#if unsavedProfiles.has(row.id)}
+            <span class="settings-tag">{settings.unsavedTag}</span>
+          {/if}
+          <span
+            id="{rowId}-state"
+            class="settings-row__state profile-settings__state"
+            class:profile-settings__state--warn={!row.isReady}
+          >
+            {#if !row.isReady}
+              <Icon name="triangle-exclamation-point" size="sm" />
+            {/if}
+            {row.stateLabel}
+          </span>
           {#if isSaving}
             <span id="{rowId}-saving" class="settings-row__state">{settings.saving}</span>
           {/if}
@@ -124,16 +133,15 @@
             checked={row.enabled}
             label={settings.profileSwitchLabel(row.displayName)}
             data-focus-part="enabled"
+            describedBy="{rowId}-what {rowId}-state"
             text={row.enabled ? settings.profileEnabled : settings.profileDisabled}
             unavailableReasonId={isSaving ? `${rowId}-saving` : null}
             onToggle={() => onSetEnabled(row, !row.enabled)}
           />
         </div>
-        {#if !row.isReady}
-          <p class="settings-row__below profile-settings__note">
-            <Icon name="triangle-exclamation-point" size="sm" />
-            <span>{row.unavailableLine}</span>
-          </p>
+        <code class="settings-row__below settings-mono">{row.commandLine}</code>
+        {#if row.unavailableLine !== null}
+          <p class="settings-row__below profile-settings__note">{row.unavailableLine}</p>
         {/if}
         {#if row.guidance !== null}
           {@const guidance = row.guidance}
@@ -216,6 +224,16 @@
 </div>
 
 <style>
+  .profile-settings__state {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+  }
+
+  .profile-settings__state--warn {
+    color: var(--fg-default);
+  }
+
   .profile-settings__note {
     display: flex;
     align-items: flex-start;
