@@ -28,9 +28,11 @@
   --text-md: 14.5px;
   --text-lg: 17px;
   --text-xl: 20px;
-  /* The first screen's one sentence only */
+  /* The first screen's one sentence only; on a narrow screen it is as large as fits on a line */
   --text-display: 44px;
+  --text-display-fit: clamp(var(--text-xl), 4.6cqi, var(--text-display));
   --leading: 1.5;
+  --leading-display: 1.2;
   /* Text that runs on for several lines */
   --leading-long: 1.65;
   --weight-regular: 400;
@@ -64,6 +66,11 @@
   --map-tile-min-width: 192px;
   --map-tile-max-width: 340px;
   --map-tile-height: 120px;
+
+  /* The first screen: its column, the watchtower at its largest, and how far both are from the edge */
+  --first-screen-column: 560px;
+  --first-screen-tower: 600px;
+  --first-screen-inset: clamp(var(--space-6), 4cqi, var(--space-10));
 
   /* Dialogs: a question, a form, and the search; each is narrower in a narrow application */
   --dialog-width: 440px;

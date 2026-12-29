@@ -1584,9 +1584,15 @@ export const messagesEn = {
     seeAll: 'See all',
     seeAllWindows: 'See all windows',
     showOnlyThisWindow: 'Show only this window',
-    noWindowsTitle: 'No windows open',
-    noWindowsBody: 'Open a CLI in a project folder to get started.',
+    /** On top of the first screen: the one sentence of yagura, then what it is for. */
+    leadSentence: 'When a light comes on, it is your turn.',
+    leadPurpose:
+      'yagura runs your AI coding agents side by side, keeps watch while they work, and calls you only when one needs you.',
     newWindow: 'New window',
+    /** The first screen's own button, which opens a window without the dialog. */
+    openWindow: 'Open window',
+    /** Opens the New window dialog on what the first screen has chosen. */
+    moreOptions: 'More options…',
     commands: 'Commands',
     settings: 'Settings',
     reopenFromLastSession: (count: number, savedAtEpochS: number | null): string => {

@@ -113,8 +113,8 @@ the keyboard to the current window's terminal.
 
 One search box does two jobs. `open-window-picker` opens it to find a window; `open-command-palette`
 opens it already in the commands mode. The **Go to window…** button at the bottom of the sidebar opens
-it for windows too (it is left out while no window is open), and the empty work area shows the key
-of Commands.
+it for windows too (it is left out while no window is open), and the first screen, which the
+work area shows while no window is open, tells the key of Commands.
 
 **Windows.** Type to narrow the list. Every word you type has to be found in the window's name, what
 it asks or does, the title of a plan it owns, its room, its folder, its CLI or its status as
@@ -178,7 +178,7 @@ window still goes to the program running there.
   of them that is still open (the Chat drawer can stay open beside a page), or the window or sidebar
   row. One opened from its button in the sidebar returns focus to the open one you used most
   recently; with no other one open, focus goes to the current window if it is still the one you
-  opened from, else to **New window** when no window is open, else to the start of the sidebar.
+  opened from, else to the first screen when no window is open, else to the start of the sidebar.
 - Opening the Board while the Settings page is shown, or Settings while the Board is shown, replaces
   the page. Closing the new one then returns focus to where you were before you opened the first,
   not into the page that went away.
@@ -347,6 +347,11 @@ while the app runs: quitting yagura loses them without asking.
   closes. A menu or the **Notifications** list that you close without choosing goes back to where you
   opened it from in the same way; when you press outside it, focus stays on what you pressed, if that takes it. The menu you open by right-clicking in a window's terminal gives focus back to the
   terminal.
+- While no window is open, the work area shows the first screen, with the CLI and the folder to open one with. It takes
+  no focus when it comes up. When focus has nowhere else to go, such as after you closed the last window, it goes to the
+  screen as a whole, where `Enter` and `Space` open nothing; `Tab` moves on to its first control. **More options…** opens
+  New window on what you chose there, and gets the focus back when that closes. When the daemon refuses what you sent,
+  focus moves to the field the reason is about, or to **More options…** when that field is in New window.
 - When the daemon refuses what you sent from New window or Rename, or **Custom command** is left
   empty, the dialog stays open, focus moves to the field the reason is about, and the reason is
   read out. **More options** opens by itself when that field is in it. A reason that belongs to no
@@ -364,7 +369,7 @@ while the app runs: quitting yagura loses them without asking.
   and a CLI that cannot take a role are disabled and say why beside them, and a role
   whose own profile cannot take one cannot be chosen. When the daemon refuses the role (there is no
   such row any more), the dialog stays open and focus moves to the **Role** choice.
-- New window opens on the CLI of the last window you opened from it if that CLI can
+- New window and the first screen start on the CLI of the last window you opened from either if that CLI can
   be used, else on the first one in the list that can be used, else on **Custom command**. Right after
   it opens, yagura reads the launch profiles, which the list is made of, again; if you have not changed anything in the dialog or
   pressed **Open** yet, even when it was refused, it picks again by the same rule from the list it

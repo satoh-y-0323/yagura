@@ -118,7 +118,11 @@ test("the application starts and shows its main window", () =>
     await page.find(button("Windows", part("navigation")));
   }));
 
-const NO_WINDOWS = part("heading", "No windows open");
+/** What yagura says first, where it can say it. */
+const LEAD = part("heading", "When a light comes on, it is your turn.");
+/** The form for the first window, which is there while none is open, and what opens it. */
+const START = part("region", "New window");
+const OPEN_FIRST = button("Open window", START);
 const CANNOT_START = part("heading", "Can't start the daemon");
 
 test("without its daemon the application says why and what to do, and works as usual once a retry reaches one", () =>
@@ -141,7 +145,8 @@ test("without its daemon the application says why and what to do, and works as u
           ),
           "the reason is not on screen",
         );
-        assert.deepEqual(await page.shown(NO_WINDOWS), []);
+        assert.deepEqual(await page.shown(OPEN_FIRST), []);
+        assert.deepEqual(await page.shown(LEAD), []);
         return words;
       };
       await saysWhy();
@@ -161,7 +166,7 @@ test("without its daemon the application says why and what to do, and works as u
 
       app.installDaemon();
       await page.click(retry);
-      await page.find(NO_WINDOWS);
+      await page.find(OPEN_FIRST);
       await app.connected();
       assert.deepEqual(await page.shown(CANNOT_START), []);
       assert.deepEqual(await page.shown(reason), []);
@@ -183,7 +188,8 @@ test("while its daemon does not answer the application says it is connecting, no
         await app.quitGui();
         await app.start();
         await app.page.find(part("heading", "Connecting to the daemon…"));
-        assert.deepEqual(await app.page.shown(NO_WINDOWS), []);
+        await app.page.find(LEAD);
+        assert.deepEqual(await app.page.shown(OPEN_FIRST), []);
         await app.capture(theme.toLowerCase());
       }
 
@@ -425,6 +431,338 @@ test("a CLI and a folder alone open a window, and the form for it is in view on 
     },
   );
 });
+
+/**
+ * The mark of yagura behind the first screen: the `box` it is in, from the corner of what is laid
+ * out, and whether its lamp `isLit`, which the screen shows as a strong colour among grays. `null`
+ * where it is not drawn. It is decoration, so it has no role to find it by: it is the largest one.
+ */
+async function watchtower(page) {
+  const png = (await page.screenshot()).toString("base64");
+  return page.run(
+    `${PLACE_OF}
+     const [png] = arguments;
+     return (async () => {
+       const area = (element) => {
+         const { width, height } = element.getBoundingClientRect();
+         return width * height;
+       };
+       const tower = [...document.querySelectorAll('main svg[aria-hidden="true"]')]
+         .filter((picture) => picture.checkVisibility() && area(picture) > 100 * 100)
+         .sort((one, other) => area(other) - area(one))[0];
+       if (tower === undefined) return null;
+       const image = new Image();
+       image.src = "data:image/png;base64," + png;
+       await image.decode();
+       const canvas = document.createElement("canvas");
+       canvas.width = image.width;
+       canvas.height = image.height;
+       const context = canvas.getContext("2d");
+       context.drawImage(image, 0, 0);
+       const scale = image.width / innerWidth;
+       const lamp = tower.lastElementChild.getBoundingClientRect();
+       const middle = [lamp.x + lamp.width / 2, lamp.y + lamp.height / 2];
+       const [r, g, b] = context.getImageData(...middle.map((at) => Math.round(at * scale)), 1, 1).data;
+       return {
+         box: placeOf(tower.getBoundingClientRect()),
+         isLit: Math.max(r, g, b) - Math.min(r, g, b) > 100,
+         isPressed: tower.contains(document.elementFromPoint(...middle)),
+       };
+     })();`,
+    png,
+  );
+}
+
+test("the first window is opened with a CLI and a folder on the screen that says what yagura is for", () => {
+  const colour = randomColour();
+  const files = {};
+  return withApp(
+    "first-window",
+    async (app) => {
+      const { page } = app;
+      const form = part("dialog", "New window");
+      const press = (key, modifiers = []) => page.chord(modifiers, key);
+      const folder = part("textbox", "Folder", START);
+      const command = part("textbox", /^Command/, START);
+      const reason = part("alert", undefined, START);
+      const valueOf = async (field) =>
+        page.run("return arguments[0].value", await page.find(field));
+      const isChecked = async (name, within) =>
+        page.run(
+          'return arguments[0].querySelector("input")?.checked ?? arguments[0].checked',
+          await page.find(part("radio", name, within)),
+        );
+      const isOn = (field) =>
+        waitFor("the focus on it", () => holdsFocus(page, field));
+      const tabTo = async (what) => {
+        for (let presses = 0; presses < 40; presses += 1) {
+          if (what.test(await focusedOn(page))) return;
+          await press(KEYS.tab);
+        }
+        assert.fail(`Tab does not reach ${what}`);
+      };
+      const opened = () => lines(files.starts).length;
+      const ours = join(app.project, "ours");
+      mkdirSync(ours);
+
+      // It takes no key: what was being typed when it came up opens nothing.
+      await page.find(OPEN_FIRST);
+      const isOnNothing = () =>
+        page.run("return document.activeElement === document.body");
+      assert.ok(await isOnNothing(), "the screen took the focus");
+      await page.type(`typed ${KEYS.enter} `);
+      assert.ok(await isOnNothing(), "a key moved the focus");
+
+      for (const theme of ["Light", "Dark"]) {
+        await app.chooseTheme(theme);
+        await page.find(LEAD);
+        const words = wordsOf(await page.drawn(START));
+        for (const word of ["CLI", "Painter", "Shell", "Zeppelin", "Folder"])
+          assert.ok(words.includes(word), `no ${word} in ${words}`);
+        for (const word of ["not found", "More options…", "Commands"])
+          assert.ok(words.includes(word), `no ${word} in ${words}`);
+        assert.ok(!words.some((word) => /^Command \(/.test(word)), "a command");
+        await areReadable(page, part("main"), theme);
+        await areReadable(page, START, theme, { withUnavailable: true });
+        await app.capture(theme.toLowerCase());
+        // On a screen as low as the form the light behind it reaches the words on top.
+        await page.layOut(1200, 440);
+        await areReadable(page, part("main"), theme);
+        await app.capture(`low-${theme.toLowerCase()}`);
+        await page.layOut(1200, 600);
+      }
+
+      // By the keyboard alone, a refused folder is told under its field and stays in it.
+      await tabTo(/^$/);
+      assert.ok(await isChecked("Painter", START));
+      await press(KEYS.right);
+      await waitFor("the next CLI", () => isChecked("Shell", START));
+      await press(KEYS.right);
+      await waitFor("the last choice", () =>
+        isChecked("Custom command", START),
+      );
+      const [asked, below] = [await page.box(command), await page.box(folder)];
+      assert.ok(asked.bottom < below.top, "the command is not above the folder");
+      await tabTo(/^Open window$/);
+      await press(KEYS.enter);
+      await isOn(command);
+      await page.find(reason);
+      await app.capture("no-command");
+      await press(KEYS.tab, [KEYS.shift]);
+      await press(KEYS.left);
+      await press(KEYS.left);
+      await waitFor("the first CLI", () => isChecked("Painter", START));
+      assert.deepEqual(await page.shown(command), []);
+
+      const missing = join(app.project, "missing");
+      await page.fill(folder, missing);
+      await press(KEYS.enter);
+      await page.find(reason);
+      await isOn(folder);
+      assert.equal(await valueOf(folder), missing);
+      const [field, why] = [await page.box(folder), await page.box(reason)];
+      assert.ok(why.top >= field.bottom, "why is not under the folder");
+      await areReadable(page, START, "Dark");
+      await app.capture("refused");
+
+      // The dialog starts from what is chosen here, and gives the focus back.
+      await page.click(part("radio", "Custom command", START));
+      await page.fill(command, "one token");
+      await page.fill(folder, ours);
+      await tabTo(/^More options…$/);
+      await press(KEYS.enter);
+      await page.find(form);
+      assert.ok(await isChecked("Custom command", form));
+      assert.equal(
+        await valueOf(part("textbox", /^Command/, form)),
+        "one token",
+      );
+      assert.equal(await valueOf(part("textbox", "Folder", form)), ours);
+      await app.capture("more-options");
+      await page.fill(part("textbox", "Folder", form), missing);
+      await press(KEYS.escape);
+      await page.waitGone(form);
+      await focusIsOn(page, /^More options…$/);
+      assert.equal(await valueOf(folder), ours);
+      assert.equal(await valueOf(command), "one token");
+
+      // However often it is pressed, one window opens, and the keyboard is in it.
+      await page.click(part("radio", "Painter", START));
+      const { left, top, right, bottom } = await page.box(OPEN_FIRST);
+      await page.clickAt((left + right) / 2, (top + bottom) / 2, 3);
+      await page.find(row("Painter"));
+      await waitFor("the program", () => opened() > 0);
+      assert.equal(lines(files.starts)[0].split(" ")[1], ours);
+      await app.painted(colour);
+      await page.waitGone(START);
+      await page.type(`hello${KEYS.enter}`);
+      await waitFor("the typing", () => /hello/.test(contents(files.received)));
+      assert.equal(opened(), 1);
+      await app.capture("opened");
+
+      // Once the last window is closed the screen is back on both, and still takes no key. A model of
+      // the last time goes along, here one that is refused by now.
+      await page.run(
+        `const [key, model] = arguments;
+         const last = JSON.parse(localStorage.getItem(key));
+         last.options.painter.model = model;
+         localStorage.setItem(key, JSON.stringify(last));`,
+        "yagura.profile-last-used",
+        "two words",
+      );
+      await chooseInMenu(page, "Painter", "Close…");
+      await page.click(
+        button("Close window", part("dialog", "Close “Painter”?")),
+      );
+      await page.find(OPEN_FIRST);
+      await waitFor("the CLI of the last time", () =>
+        isChecked("Painter", START),
+      );
+      assert.equal(await valueOf(folder), ours);
+      await page.type(`${KEYS.enter} ${KEYS.enter}`);
+      await tabTo(/^Open window$/);
+      assert.equal(opened(), 1);
+      const told = wordsOf(await page.drawn(START));
+      assert.ok(told.includes("two words"), `no model in ${told}`);
+      await press(KEYS.enter);
+      await page.find(reason);
+      await focusIsOn(page, /^More options…$/);
+      await app.capture("refused-model");
+      await press(KEYS.enter);
+      await page.find(form);
+      await app.unfoldOptions();
+      const model = part("textbox", /^Model/, form);
+      assert.equal(await valueOf(model), "two words");
+      await page.fill(model, "large");
+      await page.click(button("Open", form));
+      await page.waitGone(form);
+      await page.find(row("Painter"));
+      await waitFor("the program again", () => opened() === 2);
+
+      // The windows of the last session come first, and all it takes to open one fits a small screen.
+      await app.loseEverything();
+      await app.start();
+      const choose = button("Choose windows…", START);
+      await app.page.find(choose);
+      await app.page.find(OPEN_FIRST);
+      for (const theme of ["Light", "Dark"]) {
+        await app.chooseTheme(theme);
+        await app.page.layOut(800, 568);
+        const [lead, offer, open] = [
+          await app.page.box(LEAD),
+          await app.page.box(choose),
+          await app.page.box(OPEN_FIRST),
+        ];
+        assert.ok(lead.top >= 0 && lead.bottom < offer.top, "the order");
+        assert.ok(offer.bottom < open.top, "the order");
+        assert.ok(open.bottom <= 568, `Open window ends at ${open.bottom}`);
+        await app.capture(`small-${theme.toLowerCase()}`);
+      }
+      const drawnWhole = async () => {
+        assert.equal(await app.page.sticksOut(), 0);
+        for (const said of [
+          ...(await app.page.drawn(LEAD)),
+          ...(await app.page.drawn(START)),
+        ])
+          assert.ok(isWhole(said), `${said.text}: cut`);
+      };
+      await drawnWhole();
+      await app.page.click(button("Chat", SIDEBAR));
+      await app.page.find(part("complementary", "Chat"));
+      await drawnWhole();
+      await app.capture("small-beside-chat");
+      await app.page.layOut(800, 400);
+      await app.page.click(OPEN_FIRST);
+      await app.page.find(frame("Painter"));
+      await waitFor("the program once more", () => opened() === 3);
+    },
+    {
+      beforeStart: (app) => {
+        const { command, ...rest } = recorder(app, paint(colour));
+        Object.assign(files, rest);
+        app.offer({
+          painter: [
+            'display_name = "Painter"',
+            "[command]",
+            `default = ${JSON.stringify(command)}`,
+            "[model]",
+            'args = ["--model", "{value}"]',
+          ],
+          zeppelin: [
+            'display_name = "Zeppelin"',
+            "[command]",
+            `default = ${JSON.stringify([`missing-${token()}`])}`,
+          ],
+        });
+      },
+    },
+  );
+});
+
+test("the lamp behind the first screen is lit only while a window can be opened, and changes without moving where the system asks for less motion", () =>
+  withApp(
+    "watchtower",
+    async (app) => {
+      const { page } = app;
+      const lamp = async (isLit, step) => {
+        await waitFor(`the lamp ${isLit ? "on" : "off"}`, async () => {
+          const tower = await watchtower(page);
+          return tower !== null && tower.isLit === isLit;
+        });
+        const { isPressed } = await watchtower(page);
+        assert.ok(!isPressed, "the tower takes a press");
+        await app.capture(step);
+      };
+      await page.run(
+        `globalThis.moving = 0;
+         const look = () => {
+           globalThis.moving = Math.max(globalThis.moving, document.getAnimations().length);
+           requestAnimationFrame(look);
+         };
+         look();`,
+      );
+      await page.find(CANNOT_START);
+      await lamp(false, "no-daemon");
+
+      app.installDaemon();
+      await page.click(button("Retry"));
+      await page.find(OPEN_FIRST);
+      await lamp(true, "ready");
+
+      // It is behind nothing that is said or pressed, at any size it is drawn in.
+      let drawn = 0;
+      for (const [width, height] of [
+        [1200, 760],
+        [1100, 600],
+        [1000, 700],
+        [800, 568],
+      ]) {
+        await page.layOut(width, height);
+        const tower = await watchtower(page);
+        if (tower === null) continue;
+        drawn += 1;
+        for (const { text, box } of [
+          ...(await page.drawn(LEAD)),
+          ...(await page.drawn(START)),
+        ])
+          assert.ok(!overlap(tower.box, box), `the tower is behind ${text}`);
+        assert.ok(tower.box.right <= width && tower.box.bottom <= height);
+      }
+      assert.ok(drawn > 0, "the tower is never drawn");
+      await page.layOut(1200, 600);
+
+      const end = await openEnding(app, "short");
+      end();
+      const card = part("region", /short.*exited/);
+      await page.find(card);
+      assert.deepEqual(await page.shown(OPEN_FIRST), []);
+      assert.deepEqual(await page.shown(LEAD), []);
+      await page.find(button(/^New window/, card));
+      await lamp(false, "ended");
+      assert.equal(await page.run("return globalThis.moving"), 0);
+    },
+    { ownPrograms: true, reducedMotion: true },
+  ));
 
 test("text typed into a window and text copied from it reach its program, and its answer the screen", () =>
   withApp(
@@ -813,7 +1151,7 @@ test("closing a window asks first, then ends the window and every process it sta
     await chooseInMenu(page, "family", "Close…");
     await page.click(button("Close window", dialog));
     await page.waitGone(row("family"));
-    await page.find(part("heading", "No windows open"));
+    await page.find(OPEN_FIRST);
     await waitFor("both processes to end", () => !family.some(isRunning));
     await app.capture("closed");
   }));

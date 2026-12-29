@@ -171,6 +171,13 @@ button[aria-disabled='true']:not([role^='menuitem']) {
   color: var(--fg-muted);
 }
 
+/* What a field is for or how to fill it, under it. */
+.form-help {
+  display: block;
+  font-size: var(--text-xs);
+  color: var(--fg-muted);
+}
+
 .dialog-input {
   min-height: var(--button-height);
   padding: var(--space-1) var(--space-2);
@@ -338,15 +345,15 @@ select[aria-disabled='true'] {
   flex: 0 0 auto;
 }
 
-/* What the work area shows in place of a window (EmptyState.svelte,
-   ExitedCard.svelte and FirstWindowListState.svelte): a centred column under
-   one icon and one heading. */
+/* What the work area says in place of a window (ExitedCard.svelte and
+   FirstWindowListState.svelte), in the column of FirstScreen.svelte: an icon
+   where something ended or failed, a heading and a sentence. */
 .work-state {
   display: flex;
   flex-direction: column;
-  align-items: center;
+  align-items: flex-start;
   gap: var(--space-3);
-  text-align: center;
+  overflow-wrap: anywhere;
 }
 
 .work-state__icon {

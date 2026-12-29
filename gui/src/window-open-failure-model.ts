@@ -38,6 +38,42 @@ const DETECTION_ARGUMENT = 'detection';
 /** The dialog fields a refusal can be told under. */
 export type OpenFailureField = 'cwd' | 'name' | 'role' | 'model' | 'effort' | 'detection';
 
+/** Why the last submission of a form was refused, and the field it is told under. */
+export interface OpenRefusal {
+  /** `null` ties the reason to no field of the form. */
+  field: OpenFailureField | 'command' | null;
+  /** The field the refusal is about, which the form may not have; `null` for none. */
+  about: OpenFailureField | null;
+  /** The CLI that was chosen when the refusal came. */
+  profile: string;
+  line: UiText | DisplayLine;
+}
+
+/**
+ * The refusal of a launch as a form tells it.
+ *
+ * @param profile the CLI that is chosen now
+ * @param fieldOnForm the field of the form a refusal about a field is told under
+ */
+export function openRefusal(
+  failure: CommandFailure,
+  profile: string,
+  fieldOnForm: (about: OpenFailureField | null) => OpenFailureField | null
+): OpenRefusal {
+  const about = openFailureField(failure);
+  return {
+    field: fieldOnForm(about),
+    about,
+    profile,
+    line: describeWindowOpenFailure(errors.openWindowFailed, failure),
+  };
+}
+
+/** What a form says itself when Custom command is chosen and holds no command. */
+export function missingCommand(): OpenRefusal {
+  return { field: 'command', about: null, profile: '', line: errors.missingCommand };
+}
+
 /** What decides which fields the form has now. */
 export interface OpenFormFacts {
   /** Whether the Custom command is chosen, not a profile. */

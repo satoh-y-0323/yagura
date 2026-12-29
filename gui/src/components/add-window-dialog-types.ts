@@ -1,6 +1,5 @@
 /**
- * The payload `AddWindowDialog`'s `onSubmit` prop hands to its caller, and
- * the parameter type `App.svelte`'s `handleOpenWindow` accepts, plus the
+ * The payload the `onSubmit` prop of `AddWindowDialog` and `StartForm` hands to its caller, plus the
  * launch-profile option shape its `profileOptions` prop takes, the
  * detection choices its `detectionOptions` prop takes and the cards its
  * `openFolders` prop takes.
@@ -38,8 +37,8 @@ export function detectionChoices(names: readonly string[], selected: string): De
 }
 
 /**
- * What the dialog submits: a launch profile the daemon expands, or the
- * explicit command of the Custom form.
+ * What a form that opens a window submits: a launch profile the daemon expands,
+ * or the explicit command of the Custom form.
  *
  * `model` / `effort` only exist on the `profile` form: the daemon rejects
  * either one alongside a `command` launch (protocol
@@ -56,4 +55,11 @@ export type OpenWindowSubmission =
       /** The role the window is opened with, which gives it its prompt. */
       role: string | undefined;
     }
-  | { kind: 'custom'; tokens: string[]; cwd: string | undefined; name: string | undefined };
+  | {
+      kind: 'custom';
+      tokens: string[];
+      cwd: string | undefined;
+      name: string | undefined;
+      /** The detection definition, `undefined` for the default one. */
+      detection: string | undefined;
+    };

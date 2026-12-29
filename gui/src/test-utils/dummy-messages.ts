@@ -635,9 +635,11 @@ export const dummyMessages = {
     seeAll: 'DUMMY_workArea_seeAll',
     seeAllWindows: 'DUMMY_workArea_seeAllWindows',
     showOnlyThisWindow: 'DUMMY_workArea_showOnlyThisWindow',
-    noWindowsTitle: 'DUMMY_workArea_noWindowsTitle',
-    noWindowsBody: 'DUMMY_workArea_noWindowsBody',
+    leadSentence: 'DUMMY_workArea_leadSentence',
+    leadPurpose: 'DUMMY_workArea_leadPurpose',
     newWindow: 'DUMMY_workArea_newWindow',
+    openWindow: 'DUMMY_workArea_openWindow',
+    moreOptions: 'DUMMY_workArea_moreOptions',
     commands: 'DUMMY_workArea_commands',
     settings: 'DUMMY_workArea_settings',
     reopenFromLastSession: (count: number, savedAtEpochS: number | null) =>
