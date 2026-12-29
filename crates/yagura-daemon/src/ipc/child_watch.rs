@@ -84,7 +84,7 @@ impl ChildWatch {
     /// nobody to tell.
     async fn tell_exited(&self, entry: &WindowEntry) -> bool {
         // A daemon that stops ends its windows with it.
-        let untold = || !self.registry.is_shutting_down() && entry.task_report().owed();
+        let untold = || !self.registry.is_shutting_down() && entry.task_report().owed_at_exit();
         if !untold() {
             return false;
         }

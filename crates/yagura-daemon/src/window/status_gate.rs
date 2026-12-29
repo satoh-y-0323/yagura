@@ -149,7 +149,7 @@ pub(crate) struct StatusGate {
     /// Every change of the report: each one of `changes`, and each change of
     /// the detail alone.
     reports: broadcast::Sender<StatusReport>,
-    /// Told of every confirmed rest, which ends an instruction typed ahead.
+    /// Told of every confirmed status, which tells what an instruction led to.
     task_report: Arc<TaskReport>,
     /// Where the window stands on waiting for approval, after every status
     /// published.
@@ -370,15 +370,13 @@ impl StatusGate {
                 generation,
             };
         });
-        if matches!(status, DetectedStatus::WaitingInput | DetectedStatus::Idle) {
-            self.task_report.rested(generation);
-        }
         let at = StatusAt {
             status,
             changed_at: now,
             evidence_since,
             generation,
         };
+        self.task_report.confirmed(&at);
         let _ = self.changes.send(at);
         self.approval_wait
             .send_modify(|stands| *stands = stands.then(&at));

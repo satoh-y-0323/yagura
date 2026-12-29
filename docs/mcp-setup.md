@@ -1947,9 +1947,10 @@ It travels as the report notice does: through the parent's inbox, never typed, n
 - When the wait ends before the notice was taken, the notice is taken back.
 - After a daemon restart a window that still waits may be told once more.
 
-*Exited without a report* is told when the window owes a report. A window owes one from its start, and none once it has called `send_report`, until it is given something new to do: a line submitted in it, by the user or by another program, a message, a handoff or a chat post handed to its CLI. The report notice and the window notice are not work. This is kept over a daemon restart.
+*Exited without a report* is told when the window owes a report. A window owes one from its start, and none once it has called `send_report`, until it is given something new to do: a line submitted in it, by the user or by another program, a message, a handoff or a chat post handed to its CLI. The report notice and the window notice are not work, and neither is a line typed as the answer while the window's status is `waiting_approval`. This is kept over a daemon restart.
 
 - A window its parent closed with [`close_window`](#close_window) is not told to that parent. One closed by the user or by another window is.
+- A line typed into a window that owed nothing and was `idle`, such as the command that ends its CLI, is forgiven when the window exits without having been seen in any other status since. Whenever that is not certain, the exit is told: the status was unknown, the CLI showed another one as it ended, or the daemon was restarted in between.
 - An exit is told once. One while no daemon ran is told when the next daemon has taken the window back. If the daemon is ended by force just as an exit is told, the next one may tell it once more.
 - Nothing is told when the daemon stops, or when the parent has ended too.
 

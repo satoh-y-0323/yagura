@@ -45,6 +45,12 @@ struct State {
     /// One past the status generation the window last came to rest at
     /// (waiting for input or idle); 0 for none.
     rest_at: u64,
+    /// The status generation at which a line was typed into the window, idle
+    /// and owing nothing, when that alone is why it owes a report now.
+    typed_at: Option<u64>,
+    /// The latest status generation at which the window was seen in any status
+    /// but idle or exited.
+    not_idle_at: u64,
     mark: Option<Mark>,
 }
 
@@ -94,6 +100,20 @@ impl TaskReport {
         *self.owed.borrow()
     }
 
+    /// Whether the window, having exited, still owes a report. A line typed
+    /// into it while it was idle, after which it was never seen in another
+    /// status, started no work, so none is owed for it any more.
+    pub(crate) fn owed_at_exit(&self) -> bool {
+        let state = lock_recover(&self.state);
+        if state
+            .typed_at
+            .is_some_and(|typed_at| state.not_idle_at <= typed_at)
+        {
+            self.owed.send_replace(false);
+        }
+        *self.owed.borrow()
+    }
+
     /// A receiver of whether the window owes a report.
     pub(crate) fn watch_owed(&self) -> watch::Receiver<bool> {
         self.owed.subscribe()
@@ -103,7 +123,8 @@ impl TaskReport {
     /// exit right after it never finds it owed. A report that is refused after
     /// all is still owed as before ([`Self::report_refused`]).
     pub(crate) fn reported(&self) -> SentReport {
-        let state = lock_recover(&self.state);
+        let mut state = lock_recover(&self.state);
+        state.typed_at = None;
         SentReport {
             instructions: state.instructions,
             was_owed: self.owed.send_replace(false),
@@ -138,6 +159,7 @@ impl TaskReport {
     fn instructed(&self, state: &mut State, work: bool) {
         state.instructions = state.instructions.saturating_add(1);
         if work {
+            state.typed_at = None;
             self.owed
                 .send_if_modified(|owed| !std::mem::replace(owed, true));
         }
@@ -150,20 +172,44 @@ impl TaskReport {
         self.instructed(&mut lock_recover(&self.state), work);
     }
 
-    /// Counts new work handed to the window's CLI (a submitted line, a
-    /// message or a push; never an interrupt) while its confirmed status was
-    /// `at`. One that arrives while the window runs, or while its status is
-    /// unknown, may be read by the CLI only after a report sent later in the
-    /// same turn, so that report is born released.
+    /// Counts new work handed to the window's CLI (a message or a push; never
+    /// an interrupt) while its confirmed status was `at`. One that arrives
+    /// while the window runs, or while its status is unknown, may be read by
+    /// the CLI only after a report sent later in the same turn, so that report
+    /// is born released.
     pub(crate) fn instruction_arrived(&self, at: &StatusAt) {
         self.handed_over(at, true);
+    }
+
+    /// [`Self::instruction_arrived`] for a line submitted in the window's
+    /// terminal. The answer to what the window asks its user is counted, but
+    /// no report is owed for it: it goes on with the work it had.
+    pub(crate) fn line_typed(&self, at: &StatusAt) {
+        let mut state = lock_recover(&self.state);
+        let owed = *self.owed.borrow();
+        let started_nothing = state.typed_at.filter(|_| owed);
+        let work = !matches!(
+            at.status,
+            DetectedStatus::WaitingApproval | DetectedStatus::Exited
+        );
+        self.arrived(&mut state, at, work);
+        if at.status == DetectedStatus::Idle {
+            state.typed_at = if owed {
+                started_nothing
+            } else {
+                Some(at.generation)
+            };
+        }
     }
 
     /// [`Self::instruction_arrived`] for a push of the window's inbox; `work`
     /// is as for [`Self::instruction_taken`].
     pub(crate) fn handed_over(&self, at: &StatusAt, work: bool) {
-        let mut state = lock_recover(&self.state);
-        self.instructed(&mut state, work);
+        self.arrived(&mut lock_recover(&self.state), at, work);
+    }
+
+    fn arrived(&self, state: &mut State, at: &StatusAt, work: bool) {
+        self.instructed(state, work);
         if matches!(
             at.status,
             DetectedStatus::Running | DetectedStatus::Unknown(_)
@@ -172,11 +218,19 @@ impl TaskReport {
         }
     }
 
-    /// Records that the window's confirmed status came to rest at
-    /// `generation`, which ends every instruction typed ahead before it.
-    pub(crate) fn rested(&self, generation: u64) {
+    /// Records the status `at` the window confirmed. One at which it comes to
+    /// rest ends every instruction typed ahead before it.
+    pub(crate) fn confirmed(&self, at: &StatusAt) {
         let mut state = lock_recover(&self.state);
-        state.rest_at = state.rest_at.max(generation.saturating_add(1));
+        if matches!(
+            at.status,
+            DetectedStatus::WaitingInput | DetectedStatus::Idle
+        ) {
+            state.rest_at = state.rest_at.max(at.generation.saturating_add(1));
+        }
+        if !matches!(at.status, DetectedStatus::Idle | DetectedStatus::Exited) {
+            state.not_idle_at = state.not_idle_at.max(at.generation);
+        }
     }
 
     /// Leaves the mark of a task report delivered to `owner`, or to no one
@@ -297,5 +351,117 @@ mod tests {
         let sent = report.reported();
         report.report_refused(sent);
         assert!(!report.owed());
+    }
+
+    /// A window that reported, and the statuses it is confirmed in.
+    struct Reported {
+        report: TaskReport,
+        at: StatusAt,
+    }
+
+    impl Reported {
+        fn at(status: DetectedStatus) -> Self {
+            let now = tokio::time::Instant::now();
+            let mut window = Self {
+                report: TaskReport::new(true),
+                at: StatusAt {
+                    status,
+                    changed_at: now,
+                    evidence_since: now,
+                    generation: 0,
+                },
+            };
+            window.turns(status);
+            let _ = window.report.reported();
+            window
+        }
+
+        fn turns(&mut self, status: DetectedStatus) {
+            self.at.status = status;
+            self.at.generation += 1;
+            self.report.confirmed(&self.at);
+        }
+
+        fn typed(&self) {
+            self.report.line_typed(&self.at);
+        }
+
+        fn owed_once_exited(mut self) -> bool {
+            self.turns(DetectedStatus::Exited);
+            self.report.owed_at_exit()
+        }
+    }
+
+    const UNKNOWN: DetectedStatus =
+        DetectedStatus::Unknown(yagura_protocol::UnknownReason::NoRuleMatched);
+
+    #[test]
+    fn the_answer_to_an_approval_is_an_instruction_but_owes_no_report() {
+        let window = Reported::at(DetectedStatus::WaitingApproval);
+        let before = lock_recover(&window.report.state).instructions;
+        window.typed();
+        assert!(!window.report.owed());
+        assert_eq!(lock_recover(&window.report.state).instructions, before + 1);
+        // What the daemon itself hands over meanwhile is work.
+        window.report.instruction_arrived(&window.at);
+        assert!(window.owed_once_exited());
+    }
+
+    #[test]
+    fn a_line_typed_into_an_idle_window_that_never_left_it_owes_no_report_at_the_exit() {
+        let window = Reported::at(DetectedStatus::Idle);
+        window.typed();
+        assert!(window.report.owed(), "it may have started work");
+        window.typed();
+        assert!(!window.owed_once_exited());
+    }
+
+    #[test]
+    fn a_typed_line_owes_a_report_unless_it_surely_started_nothing() {
+        for left_for in [
+            DetectedStatus::Running,
+            DetectedStatus::WaitingApproval,
+            DetectedStatus::WaitingInput,
+            UNKNOWN,
+        ] {
+            let mut window = Reported::at(DetectedStatus::Idle);
+            window.typed();
+            window.turns(left_for);
+            window.turns(DetectedStatus::Idle);
+            window.typed();
+            assert!(window.owed_once_exited(), "left idle for {left_for:?}");
+        }
+        for typed_at in [
+            DetectedStatus::Running,
+            DetectedStatus::WaitingInput,
+            UNKNOWN,
+        ] {
+            let mut window = Reported::at(typed_at);
+            window.typed();
+            window.turns(DetectedStatus::Idle);
+            window.typed();
+            assert!(window.owed_once_exited(), "typed at {typed_at:?}");
+        }
+        // Handed over by the daemon, before the line or after it.
+        for typed_first in [false, true] {
+            let window = Reported::at(DetectedStatus::Idle);
+            if typed_first {
+                window.typed();
+            }
+            window.report.instruction_arrived(&window.at);
+            window.typed();
+            assert!(window.owed_once_exited(), "typed first: {typed_first}");
+        }
+    }
+
+    #[test]
+    fn a_line_typed_after_the_next_report_is_judged_by_what_followed_it() {
+        let mut window = Reported::at(DetectedStatus::Idle);
+        window.typed();
+        window.turns(DetectedStatus::Running);
+        let _ = window.report.reported();
+        window.turns(DetectedStatus::Idle);
+        window.typed();
+        assert!(!window.owed_once_exited());
     }
 }

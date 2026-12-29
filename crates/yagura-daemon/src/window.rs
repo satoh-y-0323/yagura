@@ -1288,8 +1288,13 @@ impl WindowEntry {
         if hands_work {
             // Counted before the write, so nothing the write causes is seen
             // before the instruction is.
-            self.task_report
-                .instruction_arrived(&self.status_gate.snapshot());
+            let at = self.status_gate.snapshot();
+            match origin {
+                InputOrigin::Interactive => self.task_report.line_typed(&at),
+                InputOrigin::Message | InputOrigin::Control => {
+                    self.task_report.instruction_arrived(&at);
+                }
+            }
         }
         // Scoped so the `std::sync::Mutex` guard is released before the
         // `.await` below (`WindowEntry::detector`).
