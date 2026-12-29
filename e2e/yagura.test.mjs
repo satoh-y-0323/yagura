@@ -2337,8 +2337,7 @@ test("the header of a window tells its name, where it runs, its state and since 
     // A press outside closes it as well, and one on nothing gives the focus back.
     await page.click(menu);
     await focusIsOn(page, /^Rename…$/);
-    // WebKitGTK keeps the spaces around the words of a heading.
-    const nothing = part("heading", /^\s*2 windows\s*$/, SIDEBAR);
+    const nothing = part("heading", "Rooms", SIDEBAR);
     await page.clickAt(...middleOf(await page.box(nothing)));
     await page.waitGone(part("menu"));
     await focusIsOn(page, /^Window menu$/);
