@@ -36,6 +36,7 @@
   import { bodyEscapePanel, closeOnEscape } from '../components/panel-focus';
   import { moveWindows, windowBoxes, type WindowBoxes } from '../components/map-motion';
   import { pointerDrag, type PointerDragOptions } from '../components/pointer-drag';
+  import { followPressedControl } from '../components/pressed-control';
   import { installUnavailableGuard } from '../components/unavailable-guard';
   import {
     anyNeedsUser,
@@ -1179,6 +1180,8 @@
 
   // The one stop for presses on controls that cannot act; each keeps its focus and its reason.
   const removeUnavailableGuard = installUnavailableGuard(document);
+  // After the guard, so a press it stops is none here.
+  const pressedControl = followPressedControl(document);
 
   // Reports live layout changes back to the daemon: one
   // subscription for the whole application, mirroring `layout`
@@ -3279,8 +3282,13 @@
     activateWindow({ byUser: true, target: null, pressOnControl: false });
   }
 
-  /** Where focus was, and the current window, remembered by a modal dialog that is opening. */
-  function modalOrigin(element = document.activeElement): ModalOrigin<PanelId, HTMLElement> {
+  /**
+   * Where to go back to, and the current window, remembered by a modal dialog that is opening: the
+   * button whose press opens it, which need not have taken focus, else where focus is.
+   */
+  function modalOrigin(
+    element = pressedControl.current() ?? document.activeElement
+  ): ModalOrigin<PanelId, HTMLElement> {
     const currentWindowId = currentWindowNow()?.windowId ?? null;
     if (!(element instanceof HTMLElement) || element === document.body) {
       return { element: null, panel: lastFocusedPanel, currentWindowId };
@@ -3906,6 +3914,7 @@
 
   onDestroy(() => {
     removeUnavailableGuard();
+    pressedControl.stop();
     unsubscribeListObservation();
     unsubscribeArrivals();
     unbindAppPalette();

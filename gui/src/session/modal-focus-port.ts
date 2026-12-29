@@ -12,7 +12,8 @@ export type ModalFocusToken = number;
 /** What the application provides to every modal dialog and menu below it. */
 export interface ModalFocusPort {
   /**
-   * Called right before the dialog opens, while focus is still where the user was.
+   * Called right before the dialog opens, while focus is still where the user was and the press
+   * that opens it, if any, is still being handled.
    *
    * @param subject the window the dialog is about, or null
    */

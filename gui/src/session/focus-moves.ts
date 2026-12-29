@@ -77,7 +77,7 @@ export type PanelReturn<P, E> =
 
 /** Where focus was when a modal dialog, a menu or a list opened, or when it moved to a permission request. */
 export interface ModalOrigin<P, E> {
-  /** The focused element, or null when focus was on the body. */
+  /** The focused element or the button whose press opened it, or null when focus was on the body. */
   element: E | null;
   /** The panel holding focus then; the last focused one when focus was on the body. */
   panel: P | null;
