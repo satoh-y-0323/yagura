@@ -1385,7 +1385,7 @@ test("a key is changed, refused and put back in Settings, and opens what it is f
     await app.capture("refused");
 
     // The row that is pressed next stays in view, far from the refusal, and its name keeps its room.
-    await page.layOut(700, 600);
+    await page.layOut(730, 600);
     await page.click(button(/^Go to window… (?!Re|Press)/, settings));
     const waiting = button(/^Go to window… Press the keys/, settings);
     const [pressed, around] = [
