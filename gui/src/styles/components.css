@@ -282,6 +282,7 @@ select[aria-disabled='true'] {
   color: var(--danger);
   border: var(--line-width) solid var(--danger);
   font-size: var(--text-md);
+  overflow-wrap: anywhere;
 }
 
 /* A horizontal strip whose children sit on one baseline with the standard

@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest';
 import { sanitizeForDisplay } from '../display/untrusted-text';
 import { defaultKeysFor } from '../keymap/default-keymap';
 import type { LaunchValues } from '../profile/launch-form';
+import componentStyles from '../styles/components.css?raw';
 import { buttons, describeReopenOffer, forms, workArea } from '../ui-messages';
 import type { ProfileOption } from './add-window-dialog-types';
 import StartForm from './StartForm.svelte';
@@ -79,6 +80,13 @@ function places(html: string, texts: readonly string[]): number[] {
   const words = html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
   return texts.map((text) => words.indexOf(` ${text} `));
 }
+
+describe('a reason told under the buttons', () => {
+  it('breaks anywhere, so a long one without a space is read whole', () => {
+    const rule = /^\.form-error \{([^}]*)\}/m.exec(componentStyles)?.[1];
+    expect(rule).toContain('overflow-wrap: anywhere;');
+  });
+});
 
 describe('the screen for the first window', () => {
   it('has the offer to reopen, the CLI, the folder, the buttons and the keys, in that order', () => {
