@@ -140,4 +140,6 @@ async fn rejected_argument_wire_includes_path_in_reason() {
 fn rejected_argument_wire_name_is_correct() {
     assert_eq!(RejectedArgument::Cwd.wire_name(), "cwd");
     assert_eq!(RejectedArgument::Role.wire_name(), "role");
+    assert_eq!(RejectedArgument::Model.wire_name(), "model");
+    assert_eq!(RejectedArgument::Effort.wire_name(), "effort");
 }

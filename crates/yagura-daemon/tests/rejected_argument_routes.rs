@@ -299,3 +299,79 @@ async fn open_window_with_an_invalid_detection_name_omits_the_argument_key_on_th
         frame.get(ARGUMENT_KEY)
     );
 }
+
+/// A launch option the caller sent is named, whether its value or the profile
+/// refuses it; one that came from a row of the role table is not.
+#[tokio::test]
+async fn a_refused_launch_option_is_named_only_when_the_caller_sent_it() {
+    let tree = TempDir::new("yagura-cli-test", "rejected-arg-launch-option");
+    let profiles_dir = tree.make_dir("profiles");
+    let detection_dir = tree.make_dir("detection");
+    write_profile(
+        &profiles_dir,
+        "takes-model",
+        &format!(
+            "{}\n[model]\nargs = [\"{{value}}\"]\n",
+            cwd_probe_profile_source(None)
+        ),
+    );
+    let mut config = handoff_profile_config(
+        Some(profiles_dir),
+        empty_lookup(),
+        &detection_dir,
+        None,
+        None,
+        30,
+    );
+    config.roles_path = Some(tree.write_file(
+        "roles.toml",
+        "schema = 1\n\n[[role]]\nname = \"reviewer\"\nprofile = \"takes-model\"\neffort = \"high\"\n",
+    ));
+    let h = Harness::start("rejected-arg-launch-option", config).await;
+    let mut client = h.connect().await;
+    // A caller nobody identified cannot open a window with a role.
+    common::register_approver(&mut client).await;
+
+    let profile = || OpenRequest::profile("takes-model");
+    let spaced = Some("two words".to_string());
+    let cases = [
+        (
+            OpenRequest {
+                model: spaced.clone(),
+                ..profile()
+            },
+            Some("model"),
+        ),
+        (
+            OpenRequest {
+                effort: spaced,
+                ..profile()
+            },
+            Some("effort"),
+        ),
+        (
+            OpenRequest {
+                effort: Some("high".to_string()),
+                ..profile()
+            },
+            Some("effort"),
+        ),
+        (
+            OpenRequest {
+                role: Some("reviewer".to_string()),
+                ..OpenRequest::default()
+            },
+            None,
+        ),
+    ];
+    for (request, named) in cases {
+        send(&mut client, &request.message()).await;
+        let frame = read_invalid_argument_frame(&mut client).await;
+        assert_eq!(
+            frame.get(ARGUMENT_KEY).and_then(Value::as_str),
+            named,
+            "{frame:?}"
+        );
+        assert!(message_of(&frame).contains("effort") || named == Some("model"));
+    }
+}

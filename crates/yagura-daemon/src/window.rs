@@ -692,6 +692,19 @@ pub enum RejectedArgument {
     Name,
     /// The request's role.
     Role,
+    /// The request's `model` launch option.
+    Model,
+    /// The request's `effort` launch option.
+    Effort,
+}
+
+impl From<crate::profile::LaunchOptionAxis> for RejectedArgument {
+    fn from(axis: crate::profile::LaunchOptionAxis) -> Self {
+        match axis {
+            crate::profile::LaunchOptionAxis::Model => Self::Model,
+            crate::profile::LaunchOptionAxis::Effort => Self::Effort,
+        }
+    }
 }
 
 impl RejectedArgument {
@@ -701,6 +714,8 @@ impl RejectedArgument {
             Self::Cwd => "cwd",
             Self::Name => "name",
             Self::Role => "role",
+            Self::Model => "model",
+            Self::Effort => "effort",
         }
     }
 }

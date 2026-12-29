@@ -177,7 +177,11 @@ enum FailureKind {
     },
     /// The GUI's own Rust layer refused the request or could not carry it
     /// out, so no daemon rejection stands behind it.
-    Local,
+    Local {
+        /// The argument the refusal points at, as in [`FailureKind::Rejected`].
+        #[serde(skip_serializing_if = "Option::is_none")]
+        rejected_argument: Option<&'static str>,
+    },
     /// The connected daemon speaks another wire revision than this build, so
     /// the GUI's Rust layer did not send the request: no byte of it was
     /// written.
@@ -639,7 +643,7 @@ fn check_open_window_arguments(
     )
     .map_err(CommandFailure::from_reason)?;
     if let Some(name) = name {
-        validate_window_name(name).map_err(CommandFailure::from_reason)?;
+        validate_window_name(name).map_err(|err| CommandFailure::from_argument("name", err))?;
     }
     Ok(())
 }
@@ -2140,7 +2144,9 @@ impl From<IpcError> for CommandFailure {
             | IpcError::Write
             | IpcError::InvalidArgument(_)
             | IpcError::WindowNotAttached { .. }
-            | IpcError::ApproverNotRegistered => FailureKind::Local,
+            | IpcError::ApproverNotRegistered => FailureKind::Local {
+                rejected_argument: None,
+            },
         };
         Self { kind, text }
     }
@@ -2152,7 +2158,19 @@ impl CommandFailure {
     /// error's [`Display`](std::fmt::Display).
     pub fn from_reason(reason: impl std::fmt::Display) -> Self {
         Self {
-            kind: FailureKind::Local,
+            kind: FailureKind::Local {
+                rejected_argument: None,
+            },
+            text: reason.to_string(),
+        }
+    }
+
+    /// [`CommandFailure::from_reason`], naming the refused `argument`.
+    fn from_argument(argument: &'static str, reason: impl std::fmt::Display) -> Self {
+        Self {
+            kind: FailureKind::Local {
+                rejected_argument: Some(argument),
+            },
             text: reason.to_string(),
         }
     }
