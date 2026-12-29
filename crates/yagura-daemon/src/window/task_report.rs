@@ -71,8 +71,6 @@ struct Mark {
 /// A report on its way, as [`TaskReport::reported`] recorded it.
 #[derive(Debug)]
 pub(crate) struct SentReport {
-    /// [`State::instructions`] when it was sent.
-    instructions: u64,
     was_owed: bool,
 }
 
@@ -104,14 +102,28 @@ impl TaskReport {
     /// into it while it was idle, after which it was never seen in another
     /// status, started no work, so none is owed for it any more.
     pub(crate) fn owed_at_exit(&self) -> bool {
-        let state = lock_recover(&self.state);
+        let mut state = lock_recover(&self.state);
         if state
             .typed_at
+            .take()
             .is_some_and(|typed_at| state.not_idle_at <= typed_at)
         {
-            self.owed.send_replace(false);
+            self.owe(&mut state, false);
         }
         *self.owed.borrow()
+    }
+
+    /// Records in `state` whether a report is owed, for certain, and returns
+    /// whether one was. Wakes the watchers only when that changes: one that
+    /// follows an exited window asks again each time it is woken.
+    fn owe(&self, state: &mut State, owed: bool) -> bool {
+        state.typed_at = None;
+        let mut was_owed = owed;
+        self.owed.send_if_modified(|current| {
+            was_owed = std::mem::replace(current, owed);
+            was_owed != owed
+        });
+        was_owed
     }
 
     /// A receiver of whether the window owes a report.
@@ -123,34 +135,28 @@ impl TaskReport {
     /// exit right after it never finds it owed. A report that is refused after
     /// all is still owed as before ([`Self::report_refused`]).
     pub(crate) fn reported(&self) -> SentReport {
-        let mut state = lock_recover(&self.state);
-        state.typed_at = None;
         SentReport {
-            instructions: state.instructions,
-            was_owed: self.owed.send_replace(false),
+            was_owed: self.owe(&mut lock_recover(&self.state), false),
         }
     }
 
     /// Records that the exit of the window, which owed a report, was told, or
     /// that there is nobody to tell: no other daemon tells it again.
     pub(crate) fn exit_told(&self) {
-        let _state = lock_recover(&self.state);
-        self.owed.send_replace(false);
+        self.owe(&mut lock_recover(&self.state), false);
     }
 
     /// Takes back [`Self::exit_told`]: the exit is on its way anew, and lost
     /// if the daemon ends before it arrives.
     pub(crate) fn exit_untold(&self) {
-        let _state = lock_recover(&self.state);
-        self.owed.send_replace(true);
+        self.owe(&mut lock_recover(&self.state), true);
     }
 
-    /// Takes back what [`Self::reported`] recorded as `sent`, unless an
-    /// instruction since then already did.
+    /// Takes back what [`Self::reported`] recorded as `sent`, whatever
+    /// arrived since then: the work it was about is still unreported.
     pub(crate) fn report_refused(&self, sent: SentReport) {
-        let state = lock_recover(&self.state);
-        if state.instructions == sent.instructions && sent.was_owed {
-            self.owed.send_replace(true);
+        if sent.was_owed {
+            self.owe(&mut lock_recover(&self.state), true);
         }
     }
 
@@ -159,9 +165,7 @@ impl TaskReport {
     fn instructed(&self, state: &mut State, work: bool) {
         state.instructions = state.instructions.saturating_add(1);
         if work {
-            state.typed_at = None;
-            self.owed
-                .send_if_modified(|owed| !std::mem::replace(owed, true));
+            self.owe(state, true);
         }
     }
 
@@ -345,6 +349,15 @@ mod tests {
         let sent = report.reported();
         report.report_refused(sent);
         assert!(report.owed());
+
+        // Neither news nor a line that may be nothing takes its place.
+        let window = Reported::at(DetectedStatus::Idle);
+        window.report.instruction_taken(true);
+        let sent = window.report.reported();
+        window.report.instruction_taken(false);
+        window.typed();
+        window.report.report_refused(sent);
+        assert!(window.owed_once_exited());
 
         // One more report after an accepted one is owed by nobody.
         let _ = report.reported();

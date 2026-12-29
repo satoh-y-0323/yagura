@@ -429,6 +429,35 @@ mod tests {
         owed.wait_for(|owed| !owed).await.expect("nobody to tell");
     }
 
+    /// The clock is paused, so it moves on only once the watch has settled. One that never
+    /// does would hold the test up for good: the limit is only there to get out of that.
+    #[test]
+    fn an_exit_after_a_line_that_started_nothing_is_not_told_and_the_watch_settles() {
+        let (done, settled) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("a runtime");
+            runtime.block_on(async {
+                let mut family = Family::open(DELAY).await;
+                let _ = family.child.task_report().reported();
+                family.child_turns(DetectedStatus::Idle, MOMENT).await;
+                let at = *family.child.watch_status().borrow();
+                family.child.task_report().line_typed(&at);
+                assert!(family.child.task_report().owed());
+
+                family.child_exits().await;
+                assert!(!family.child.task_report().owed());
+                assert_eq!(family.waiting_after(DELAY).await, 0);
+            });
+            let _ = done.send(());
+        });
+        settled
+            .recv_timeout(Duration::from_secs(30))
+            .expect("the watch settles after the exit");
+    }
+
     #[tokio::test]
     async fn an_exit_is_told_when_the_last_report_is_refused_after_it() {
         let mut family = Family::open(DELAY).await;
