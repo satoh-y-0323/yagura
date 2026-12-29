@@ -116,26 +116,30 @@ opens it already in the commands mode. The **Go to window…** button at the bot
 it for windows too (it is left out while no window is open), and the empty work area shows the key
 of Commands.
 
-**Windows.** Type to narrow the list. Every word you type has to be found in the window's name, its
-room (or its folder, for a window in no room), its working directory, its vendor or its status as
-the sidebar words it; case and character width are ignored.
+**Windows.** Type to narrow the list. Every word you type has to be found in the window's name, what
+it asks or does, the title of a plan it owns, its room, its folder, its CLI or its status as
+the sidebar words it; case and character width are ignored. What was found is marked, and what a row
+has no place for, such as the folder, is added to it.
+
+A window has one row: its status, its name, what it asks or does (else its newest plan, else its
+status in words), its room (else its folder) and how long it has had its status. The current window
+says **Current**.
 
 - With nothing typed, the windows that need you come first under **Needs you**, then the rest under
-  **Other windows**; a window whose status is unknown leads the rest. The current window comes last
-  in its list.
-- With text typed, the list is one run. A window whose whole name is what you typed comes first; the
-  rest are grouped by their weakest word: names that start with it, names with a word that starts
-  with it, names that contain it, and last the windows where a word is found only in another field.
-  Within a group, windows with fewer words found only outside the name come first, then windows
-  that need you (or whose status is unknown), then the status and the sidebar order. The current
-  window comes last.
+  **Other windows**, both in the order of the sidebar. The first window that is not the current one
+  is selected.
+- With text typed, the list is one run: first the windows that need you, then the rest. In each, a
+  window whose whole name is what you typed comes first; the others are grouped by their weakest
+  word: names that start with it, names with a word that starts with it, names that contain it, and
+  last the windows where a word is found only outside the name, fewer such words first. Windows that
+  are alike in this are in the order of the sidebar.
 - With nothing typed and no window open, the list offers **New window** instead.
 
 **Commands.** A leading `>` turns the list into the operations, so the same box serves both modes:
 type `>` in the windows mode to switch, delete it to switch back. The list holds every operation
 except Commands itself, under the headings of the Keyboard section of Settings, with the key of
 each at its right end. Typing narrows it by name, by words the name does not show (`stop` finds Interrupt window) and
-by heading. The matches are grouped as the windows are (whole name, start, word start, inside,
+by heading. The matches are grouped by name as the windows are (whole name, start, word start, inside,
 another field). Within a group, the operations with fewer words found only outside the name come
 first, then those that can run before those that cannot.
 
@@ -330,32 +334,37 @@ while the app runs: quitting yagura loses them without asking.
   that request moves or has to wait because the windows changed, focus goes to **Deny** of the one in
   view.
   The next request does not take it either.
-- When a dialog closes, whether you confirmed or cancelled it, focus goes back to where you were if
-  you can still type there. Otherwise, for a dialog about the current window (interrupt, close or
+- When a dialog closes, whether you confirmed or cancelled it, focus goes back to where you opened it
+  from, also to the `⋯` of a window. When that is gone, for a dialog about the current window (interrupt, close or
   rename), focus goes to that window while it is still the current one. Failing that, focus goes to
   the panel you were in, then in Focus to the card of a window that ended if one is shown, then to
   the current window if it is still the one you were on, else to the start of the sidebar.
 - When you choose an item in a menu, the menu closes and focus goes back to the button that opened
   it before the item acts, or to the sidebar row when you opened its menu with a right-click,
   `Shift+F10` or the context menu key. An item that opens a dialog then follows the previous point once the dialog
-  closes. The menu you open by right-clicking in a window's terminal gives focus back to the
+  closes. A menu or the **Notifications** list that you close without choosing goes back to where you
+  opened it from in the same way; when you press outside it, focus stays on what you pressed, if that takes it. The menu you open by right-clicking in a window's terminal gives focus back to the
   terminal.
 - When the daemon refuses what you sent from New window or Rename, or **Custom command** is left
   empty, the dialog stays open, focus moves to the field the reason is about, and the reason is
-  read out. A reason that belongs to no
+  read out. **More options** opens by itself when that field is in it. A reason that belongs to no
   field leaves focus where it was. While the dialog is sending, its fields stay usable and only
   **Open** or **Rename** shows that it cannot be pressed.
+- New window asks for a CLI and a folder. The command stands under the CLI when **Custom command** is
+  chosen; the role, the model and effort, the name and how the state is told are under **More
+  options**, which is folded and says beside it what in it is not at its default. In the CLI list the arrow keys
+  choose, and the folders in use are buttons that fill the **Folder** field.
 - When `roles.toml` cannot be read, New window shows a notice and no **Role** choice, and Settings >
-  Roles shows only that notice until a read succeeds. When it has rows, New window starts with a
-  **Role** choice above the launch profiles, on **None**. Choosing a role fills the launch profile,
+  Roles shows only that notice until a read succeeds. When it has rows, **More options** starts with a
+  **Role** choice, on **None**. Choosing a role fills the CLI,
   model and effort from its row, and the window gets the role's prompt; changing those fields
   afterwards keeps the role, with the fields you chose. While a role is chosen, **Custom command**
-  and a launch profile that cannot take a role are disabled and say why beside them, and a role
+  and a CLI that cannot take a role are disabled and say why beside them, and a role
   whose own profile cannot take one cannot be chosen. When the daemon refuses the role (there is no
   such row any more), the dialog stays open and focus moves to the **Role** choice.
-- New window opens on the launch profile of the last window you opened from it if that profile can
-  be used, else on the first profile in the list that can be used, else on **Custom command**. Right after
-  it opens, yagura reads the profiles again; if you have not changed anything in the dialog or
+- New window opens on the CLI of the last window you opened from it if that CLI can
+  be used, else on the first one in the list that can be used, else on **Custom command**. Right after
+  it opens, yagura reads the launch profiles, which the list is made of, again; if you have not changed anything in the dialog or
   pressed **Open** yet, even when it was refused, it picks again by the same rule from the list it
   read, and focus follows the new choice when it was on the previous one. Focus that was in a field
   the new choice no longer shows, such as **Custom command**, or that had fallen to the page, goes

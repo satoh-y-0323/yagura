@@ -15,11 +15,11 @@ verification of that path actually observed.
 
 ## Opening a WSL Window
 
-The command field is part of the New window dialog only while the **Profile** list has
-`Custom command`, its last row, chosen; picking a profile instead leaves the field out and puts a
-read-only summary of what that profile launches in the dialog's **Advanced** section, which is
-folded by default. The dialog opens on the profile launched last, or on the first profile offered,
-so `Custom command` has to be chosen first unless no profile is offered at all.
+The command field is part of the New window dialog only while the **CLI** list has
+`Custom command`, its last choice, chosen; picking a CLI instead leaves the field out and puts a
+read-only summary of what its launch profile runs under **More options**, which is
+folded by default. The dialog opens on the CLI launched last, or on the first one offered,
+so `Custom command` has to be chosen first unless no CLI is offered at all.
 
 The command field of the New window dialog (`Command (one token per line)`) takes **one argv token
 per line**. It is not a shell command line: yagura never splits on spaces and never interprets

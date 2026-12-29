@@ -15,6 +15,7 @@ The screen is otherwise calm, so that a lit lamp is the first thing you see.
 | Text sizes, spacing, radii, lines and durations | `gui/src/styles/tokens.css` |
 | Buttons, fields and selects | `gui/src/styles/components.css` |
 | The switch, the menu, the status mark | `SettingsSwitch.svelte`, `PopupMenu.svelte`, `StatusBadge.svelte` in `gui/src/components/` |
+| The frame of every dialog, the form for a new window, the search | `ModalDialog.svelte`, `AddWindowDialog.svelte`, `CommandPicker.svelte` in `gui/src/components/` |
 | The header of a window | `gui/src/components/WindowHeader.svelte` |
 | The band and the card that ask for permission | `gui/src/components/ApprovalDialog.svelte`; where the card is drawn: `gui/src/session/approval-card-place.ts` |
 | The map of every window, and one window on it | `gui/src/shell/MapPage.svelte`, `gui/src/components/MapTile.svelte` |
@@ -260,11 +261,26 @@ white until it can be read. The outline of a control and the edge of the weak la
 - **A status mark** has three looks: a lit lamp when it is your turn, ordinary text while the window works, quiet
   text for the rest.
 
+## Dialogs, Menus and the Search
+
+- **Every dialog has the same frame**: a title, a close button in the top right corner, what it is about, and its
+  buttons at the bottom, the main one last. The title and the buttons stay in view when the middle scrolls. `Esc`
+  closes each of them. The search has its field in place of the title.
+- **What cannot be undone asks first**, and the focus starts on the button that leaves things as they are.
+- **What closes gives the focus back** to where it was opened from; when that is gone, to the window you are at.
+- **The form for a new window asks for a CLI and a folder.** Everything else has a default and is under **More
+  options**, which says beside it what in it is not at its default, so nothing is sent unseen. Put a new choice there,
+  not beside the two.
+- **The menu of a window is headed by its name.** Its operations come first, then its theme, then what is only told.
+- **A row of the search is one line**: the status mark as in the list on the left, the name, what the window asks or
+  does, the room and how long. Its order is that of the list, with the windows that wait for you on top. What a
+  window or its CLI wrote is cut before the name is, and is kept apart from the words of yagura.
+
 ## Samples
 
 These pictures are the design yagura is moving toward, not screenshots of the app. The colors, sizes and
 controls in them are in place, and so are the list of windows on the left, the header of a window, the Board, the
-Chat and the map, which has the strip beside it in place of the places on top; the arrangement of the other screens follows one
+Chat, the dialogs, the menus, the search and the map, which has the strip beside it in place of the places on top; the arrangement of the other screens follows one
 screen at a time.
 
 One window at work, two waiting:
