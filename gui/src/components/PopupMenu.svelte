@@ -271,7 +271,7 @@
     display: flex;
     flex-direction: column;
     gap: var(--space-1);
-    min-width: 200px;
+    min-width: var(--menu-min-width);
     max-height: 100vh;
     padding: var(--space-1);
     overflow-y: auto;

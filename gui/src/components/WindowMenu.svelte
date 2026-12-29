@@ -348,7 +348,7 @@
 
   .window-menu__plan {
     display: flex;
-    max-width: 240px;
+    max-width: var(--menu-value-max-width);
   }
 
   /* The plan's title gives way; "+N" stays whole. */
@@ -369,7 +369,7 @@
   }
 
   .popup-menu__badge.window-menu__value {
-    max-width: 240px;
+    max-width: var(--menu-value-max-width);
     color: var(--fg-default);
     overflow-wrap: anywhere;
   }
@@ -378,7 +378,7 @@
   .window-menu__fact--whole .popup-menu__label,
   .window-menu__fact--whole .window-menu__value {
     grid-column: 2 / -1;
-    max-width: 320px;
+    max-width: var(--menu-sentence-max-width);
   }
 
   .window-theme-select {

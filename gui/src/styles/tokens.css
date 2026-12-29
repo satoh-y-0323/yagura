@@ -72,6 +72,20 @@
   /* Where the search starts; it stays there while the rows below it come and go */
   --dialog-search-top: 12vh;
 
+  /* A row of the search: how much of it the name, the place, and a text it has no other room for get */
+  --search-name-max-width: 38%;
+  --search-place-max-width: 22%;
+  --search-elsewhere-max-width: 30%;
+  /* How far below the letters a match is underlined, clear of their descenders */
+  --match-line-offset: 3px;
+
+  /* Menus: the narrowest one, and the widest value, sentence, list of rooms and plan in one */
+  --menu-min-width: 200px;
+  --menu-value-max-width: 240px;
+  --menu-sentence-max-width: 320px;
+  --menu-list-max-size: 360px;
+  --menu-plan-max-width: 420px;
+
   /* The notice lane: the shell works out how many cards fit from these, so they stay in px */
   --notice-lane-height: 40px;
   --lane-card-width: 240px;
@@ -80,11 +94,12 @@
   --lane-padding-inline: 8px;
   --lane-chip-width: 56px;
 
-  /* Icon sizes */
+  /* Icon sizes, and that of a bare dot */
   --icon-xs: 12px;
   --icon-sm: 14px;
   --icon-md: 16px;
   --icon-xl: 32px;
+  --dot-size: 8px;
 
   /* Stacking inside the overlay layer (modals sit in the top layer and need none) */
   --z-drawer: 10;

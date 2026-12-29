@@ -83,6 +83,7 @@
     box-shadow: 0 0 0 var(--line-width-strong) var(--lamp);
   }
 
+  /* The three strengths of the bare mark, in the colors a waiting row of the sidebar has. */
   .status-badge[data-lamp='outline']:not(.status-badge--label),
   .status-badge[data-lamp='weak']:not(.status-badge--label) {
     outline: var(--line-width) solid var(--lamp-weak-line);
@@ -92,7 +93,7 @@
   .status-badge[data-lamp='outline']:not(.status-badge--label) {
     background-color: transparent;
     box-shadow: none;
-    color: var(--fg-default);
+    color: var(--on-lamp-weak);
   }
 
   .status-badge[data-lamp='weak']:not(.status-badge--label) {
@@ -143,7 +144,7 @@
   /* System colors drop the fill, so the frame alone tells the lit mark apart. */
   @media (forced-colors: active) {
     .status-badge[data-look='lit'] {
-      outline: 2px solid Highlight;
+      outline: var(--line-width-strong) solid Highlight;
     }
   }
 </style>

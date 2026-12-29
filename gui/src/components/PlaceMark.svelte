@@ -34,8 +34,8 @@
   }
 
   .place-mark:not([data-look='pill']) {
-    width: 8px;
-    height: 8px;
+    width: var(--dot-size);
+    height: var(--dot-size);
     border: var(--line-width) solid transparent;
     border-radius: var(--radius-full);
     background-color: var(--fg-default);

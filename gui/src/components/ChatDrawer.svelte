@@ -1034,8 +1034,8 @@
   .needs-you-dot {
     flex: 0 0 auto;
     display: inline-block;
-    width: 8px;
-    height: 8px;
+    width: var(--dot-size);
+    height: var(--dot-size);
     border: var(--line-width) solid var(--lamp-weak-line);
     border-radius: var(--radius-full);
     background-color: var(--lamp);
@@ -1046,8 +1046,8 @@
     display: flex;
     flex-direction: column;
     gap: var(--space-1);
-    max-width: 360px;
-    max-height: min(60vh, 360px);
+    max-width: var(--menu-list-max-size);
+    max-height: min(60vh, var(--menu-list-max-size));
     overflow-y: auto;
   }
 

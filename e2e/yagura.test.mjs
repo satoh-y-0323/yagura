@@ -622,7 +622,8 @@ test("a window is found by what it does and gone to with the keyboard alone, and
         const rows = await listed(page);
         return rows.filter(({ status }) => status === "Idle").length === 3;
       });
-      await stopClock(page, (await app.told("asker")).asked + 12 * 60_000);
+      const { asked } = await app.told("asker");
+      await stopClock(page, asked + 12 * 60_000);
       await page.run(
         `globalThis.moving = 0;
          const look = () => {
@@ -643,6 +644,26 @@ test("a window is found by what it does and gone to with the keyboard alone, and
           await page.find(search),
         );
       const names = async () => (await found()).map(({ words }) => words[0]);
+      /** The mark of the window `name` in the list on the left and in the search: its shape and colors. */
+      const marksOf = async (name) =>
+        page.run(
+          `const [search, name] = arguments;
+           const rowIn = (rows) => [...rows].find((row) =>
+             row.innerText.trim().split(/\\s*\\n\\s*/)[0] === name);
+           const row = rowIn(document.querySelectorAll("aside li button[aria-labelledby]"));
+           const option = rowIn(search.querySelectorAll('[role="option"]'));
+           // A row of the list is lit as a whole, a row of the search only around its icon.
+           return [[row, row], [option, option.querySelector("[data-look]")]].map(([within, lit]) => {
+             const icon = within.querySelector("svg");
+             return {
+               shape: [...icon.children].map((line) => line.getAttribute("d") ?? line.outerHTML),
+               colour: getComputedStyle(icon).color,
+               fill: getComputedStyle(lit).backgroundColor,
+             };
+           });`,
+          await page.find(search),
+          name,
+        );
 
       // With nothing typed: what waits first, and the order of the list on the left.
       for (const theme of ["Light", "Dark"]) {
@@ -681,7 +702,19 @@ test("a window is found by what it does and gone to with the keyboard alone, and
           ({ words }) => words[0] === "typist",
         );
         assert.ok(typist.words.includes("Current"));
-        await areReadable(page, search, theme);
+        // However long it waits, its mark is the one it has in the list on the left.
+        for (const minutes of [1, 5, 12]) {
+          await stopClock(page, asked + minutes * 60_000);
+          await waitFor("the time", async () =>
+            (await found())[0].words.includes(`${minutes} min`),
+          );
+          const [inList, inSearch] = await marksOf("asker");
+          assert.deepEqual(inSearch, inList, `${theme}, ${minutes} min`);
+          await areReadable(page, search, theme);
+          await app.capture(`${theme.toLowerCase()}-${minutes}`);
+        }
+        const [inList, inSearch] = await marksOf("builder");
+        assert.deepEqual(inSearch, inList, theme);
         await app.capture(`${theme.toLowerCase()}-all`);
         await press(KEYS.escape);
         await page.waitGone(search);

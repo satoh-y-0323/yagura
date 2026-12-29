@@ -612,8 +612,8 @@
   .plan-choice {
     display: flex;
     flex-direction: column;
-    gap: 2px;
-    max-width: min(420px, 80vw);
+    gap: var(--space-1);
+    max-width: min(var(--menu-plan-max-width), 80vw);
   }
 
   .plan-choice__title {

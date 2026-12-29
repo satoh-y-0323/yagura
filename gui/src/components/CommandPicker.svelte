@@ -755,7 +755,7 @@
   .command-picker__name {
     flex: 0 1 auto;
     min-width: 0;
-    max-width: 38%;
+    max-width: var(--search-name-max-width);
     overflow: hidden;
     color: var(--fg-default);
     font-size: var(--text-sm);
@@ -794,12 +794,12 @@
 
   .command-picker__elsewhere {
     flex: 0 1 auto;
-    max-width: 30%;
+    max-width: var(--search-elsewhere-max-width);
   }
 
   .command-picker__place {
     flex: 0 1 auto;
-    max-width: 22%;
+    max-width: var(--search-place-max-width);
   }
 
   .command-picker__cut {
@@ -844,7 +844,7 @@
     color: var(--fg-default);
     text-decoration: underline;
     text-decoration-thickness: var(--line-width);
-    text-underline-offset: 3px;
+    text-underline-offset: var(--match-line-offset);
     font-weight: var(--weight-semibold);
   }
 
@@ -857,8 +857,8 @@
   /* Read by a screen reader, not drawn. */
   .command-picker__announcement {
     position: absolute;
-    width: 1px;
-    height: 1px;
+    width: var(--line-width);
+    height: var(--line-width);
     overflow: hidden;
     clip-path: inset(50%);
     white-space: nowrap;
