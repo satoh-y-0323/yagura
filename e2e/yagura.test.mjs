@@ -371,8 +371,22 @@ test("a CLI and a folder alone open a window, and the form for it is in view on 
       const buttons = await page.box(button("Open", form));
       assert.ok(reason.bottom <= buttons.top, "why is out of view");
       await app.capture("refused");
+
+      // The daemon refuses the next one, and names the field too.
+      const model = part("textbox", /^Model/, form);
+      await page.fill(model, "two words");
       await page.fill(name, "large one");
       await press(KEYS.enter);
+      await waitFor("the focus on what the daemon refused", async () =>
+        page.run(
+          "return document.activeElement === arguments[0]",
+          await page.find(model),
+        ),
+      );
+      await page.find(part("alert", undefined, form));
+      await app.capture("refused-by-the-daemon");
+      await page.fill(model, "large");
+      await page.click(button("Open", form));
       await page.waitGone(form);
       await page.find(row("large one"));
 
@@ -2312,6 +2326,14 @@ test("the header of a window tells its name, where it runs, its state and since 
     );
     await app.capture("menu");
     await page.type(KEYS.escape);
+    await page.waitGone(part("menu"));
+    await focusIsOn(page, /^Window menu$/);
+
+    // A press outside closes it as well, and one on nothing gives the focus back.
+    await page.click(menu);
+    await focusIsOn(page, /^Rename…$/);
+    const nothing = part("heading", "2 windows", SIDEBAR);
+    await page.clickAt(...middleOf(await page.box(nothing)));
     await page.waitGone(part("menu"));
     await focusIsOn(page, /^Window menu$/);
 
