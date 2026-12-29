@@ -64,7 +64,16 @@ function expectRow(row: string, sides: Record<'left' | 'right' | 'below', string
 }
 
 describe('Settings > Permissions', () => {
-  const tools = ['open_window', 'send_message', 'close_window', 'a_newer_tool'];
+  const tools = [
+    'open_window',
+    'send_chat',
+    'broadcast_chat',
+    'send_message',
+    'send_handoff',
+    'interrupt_window',
+    'close_window',
+    'a_newer_tool',
+  ];
 
   function renderPermissions(isOn: boolean): string {
     return render(ApprovalSettings, {
@@ -93,7 +102,11 @@ describe('Settings > Permissions', () => {
 
     it.each([
       ['tool:open_window', true],
+      ['tool:send_chat', false],
+      ['tool:broadcast_chat', false],
       ['tool:send_message', false],
+      ['tool:send_handoff', false],
+      ['tool:interrupt_window', false],
       ['tool:close_window', true],
       ['tool:a_newer_tool', false],
       ['gate:plan-review', true],

@@ -14,10 +14,6 @@ import type { UiText } from '../display/ui-text';
 const RESTART_CLOSES_ALL_WINDOWS =
   'Restarting the daemon closes every window that is currently open.';
 
-/** The consequence lines the update-failure sentence of a permission picks from. */
-const PERMISSION_STILL_ON = 'It still runs by itself.';
-const PERMISSION_STILL_OFF = 'It still asks you.';
-
 /** What sets the parts of one line apart, held once so every such line is spelled alike. */
 const PART_SEPARATOR = ' · ';
 
@@ -100,7 +96,7 @@ const PERMISSION_REQUEST = 'Permission request';
 const APPROVAL_TOOL_INFO = {
   open_window: {
     name: 'Open a window',
-    whenOn: 'An agent can run any command as you, without its CLI asking.',
+    whenOn: 'An agent can run any command as you, also for a handoff or a plan task.',
   },
   send_chat: {
     name: 'Post in a chat room',
@@ -116,7 +112,8 @@ const APPROVAL_TOOL_INFO = {
   },
   send_handoff: {
     name: 'Hand off work to a window',
-    whenOn: 'An agent can start work in another window, or in a new one.',
+    whenOn:
+      'An agent can start work in another window; in a new one, only if Open a window is on too.',
   },
   interrupt_window: {
     name: 'Interrupt a window',
@@ -148,7 +145,7 @@ const NOTIFICATION_ROWS: Readonly<
 > = {
   'permission-requests': {
     name: 'Permission requests',
-    description: 'Tells you an agent waits for your permission. yagura itself always asks.',
+    description: 'Tells you an agent waits for your permission. A request always shows in yagura.',
   },
   'needs-approval': {
     name: 'Needs approval',
@@ -1378,14 +1375,15 @@ export const messagesEn = {
 
     permissionsSection: 'Permissions',
     approvalsDescription:
-      'What an agent does to another window waits for you, unless its switch is on. What a window does to itself, and what you do in this app, never waits.',
+      'When an agent asks for one of these actions, it waits for you unless its switch is on. What a window does to itself, and what you do in this app, never waits.',
 
     /** One row per gated tool (protocol `DestructiveTool::ALL`), keyed by its wire name. */
     approvalToolInfo: APPROVAL_TOOL_INFO,
     /** What a tool this build has no row for does once it is on. */
-    approvalUnknownToolWhenOn: 'An agent can use this action, which this version does not know.',
+    approvalUnknownToolWhenOn:
+      'An agent can use this action. This version does not know it, nor whether it can be undone.',
     planWithoutReviewName: 'Run a new plan without review',
-    planWithoutReviewWhenOn: 'Its task windows open as soon as an agent asks.',
+    planWithoutReviewWhenOn: 'An agent can start its tasks before you have read it.',
 
     approvalRunsByItself: 'Runs by itself',
     approvalAsksYou: 'Asks you',
@@ -1403,12 +1401,11 @@ export const messagesEn = {
       'This daemon reported a playbook state this build does not recognize, so approval ' +
       'settings are read-only until you update yagura.',
 
-    approvalUpdateFailure: (
-      name: UiText | DisplayLine,
-      reason: DisplayLine,
-      isOn: boolean
-    ): string =>
-      `Could not change “${name}”: ${reason}. ${isOn ? PERMISSION_STILL_ON : PERMISSION_STILL_OFF}`,
+    // A reply can be lost after the change was made, so neither line says that nothing changed.
+    approvalUpdateFailure: (name: UiText | DisplayLine, reason: DisplayLine): string =>
+      `Could not confirm the change to “${name}”: ${reason}. The switches show what yagura read again after that.`,
+    approvalUpdateFailureUnread: (name: UiText | DisplayLine, reason: DisplayLine): string =>
+      `Could not confirm the change to “${name}”: ${reason}. What agents may do without asking could not be read again, so it is not known now. Close Settings and open it again to read it.`,
 
     // The Integrations section: registering yagura's MCP bridge with a CLI the
     // user starts themselves, so that session can open and drive yagura's
@@ -1416,7 +1413,7 @@ export const messagesEn = {
     integrationsSection: 'Integrations',
     integrationsDescription:
       'A CLI you start yourself can open and drive windows once it is registered here; the ones ' +
-      'yagura opens are already connected. Each row shows what its button runs or writes.',
+      'yagura opens are already connected. One that is not registered shows what Register runs or writes.',
     integrationsHostGroup: 'This computer',
     /** What the registration of a CLI does, whatever its state. */
     integrationRowNote: (name: DisplayLine): string =>

@@ -13,6 +13,7 @@ import {
   approvalToolRows,
   approvalUpdateFailure,
   approvalToolName,
+  changeApproval,
   isApprovalSettingsReadOnly,
   planWithoutReviewRow,
   type ApprovalToolRow,
@@ -152,34 +153,17 @@ describe('approvalToolRows', () => {
       text(settings.approvalAsksYou),
     ]);
   });
-
-  it.each([true, false])(
-    'marks opening and closing a window, and no other tool, as not to be undone (on: %s)',
-    (isOn) => {
-      const rows = approvalToolRows(
-        info({ tools: GATED_TOOLS.map((tool) => setting(tool, isOn)) })
-      );
-
-      expect(rows.filter((row) => row.cannotBeUndone).map((row) => row.id)).toEqual([
-        'open_window',
-        'close_window',
-      ]);
-    }
-  );
 });
 
 describe('planWithoutReviewRow', () => {
   it.each([
     { required: true, isOn: false, state: () => settings.approvalAsksYou },
     { required: false, isOn: true, state: () => settings.approvalRunsByItself },
-  ])(
-    'is on ($isOn) exactly while no review is required, and never to be undone',
-    ({ required, isOn, state }) => {
-      const row: PermissionRow = planWithoutReviewRow(info({ plansRequireApproval: required }));
+  ])('is on ($isOn) exactly while no review is required', ({ required, isOn, state }) => {
+    const row: PermissionRow = planWithoutReviewRow(info({ plansRequireApproval: required }));
 
-      expect(row).toMatchObject({ isOn, stateLabel: text(state()), cannotBeUndone: true });
-    }
-  );
+    expect(row).toMatchObject({ isOn, stateLabel: text(state()) });
+  });
 
   it('does not take its state from the tools', () => {
     const allAutomatic = GATED_TOOLS.map((tool) => setting(tool, true));
@@ -226,6 +210,37 @@ describe('isApprovalSettingsReadOnly', () => {
   });
 });
 
+describe('changeApproval', () => {
+  const before = info({ plansRequireApproval: true });
+  const after = info({ plansRequireApproval: false });
+  const lost = new Error('the reply was lost');
+  const gives = (value: ApprovalSettingsInfo) => () => Promise.resolve(value);
+  const fails = (error: Error) => () => Promise.reject(error);
+
+  it('takes what the daemon answered, without reading again', async () => {
+    const read = fails(new Error('read again'));
+
+    expect(await changeApproval(gives(after), read)).toEqual({ info: after, failure: null });
+  });
+
+  it.each([
+    ['was made although its reply was lost', after],
+    ['was not made', before],
+  ])('tells what is in force after a failed change that %s', async (_what, inForce) => {
+    expect(await changeApproval(fails(lost), gives(inForce))).toEqual({
+      info: inForce,
+      failure: { error: lost },
+    });
+  });
+
+  it('knows nothing when that cannot be read either', async () => {
+    expect(await changeApproval(fails(lost), fails(new Error('no daemon')))).toEqual({
+      info: null,
+      failure: { error: lost },
+    });
+  });
+});
+
 describe('approvalUpdateFailure', () => {
   const reason = sanitizeForDisplay('the playbook could not be written');
 
@@ -237,7 +252,7 @@ describe('approvalUpdateFailure', () => {
     expect(line).toContain(reason);
   });
 
-  it('says in which state the switch stayed', () => {
+  it('says whether what is in force now is known', () => {
     const name = approvalToolName('close_window');
 
     expect(approvalUpdateFailure(name, reason, true)).not.toBe(

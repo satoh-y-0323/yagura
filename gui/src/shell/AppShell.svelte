@@ -342,6 +342,7 @@
     approvalSwitchBlock,
     approvalToolName,
     approvalUpdateFailure,
+    changeApproval,
     isApprovalSettingsReadOnly,
   } from '../settings/approval-settings-model';
   import { integrationRunName, integrationsNotice } from '../settings/integration-settings-model';
@@ -1875,54 +1876,42 @@
     );
   }
 
-  /**
-   * Switches one gated tool's auto-approve on or off from the Permissions
-   * section. Refused, the switch is left as it was and the section shows why;
-   * either way every switch in the section stops showing as saving.
-   */
-  async function handleSetAutoApprove(tool: string, autoApprove: boolean): Promise<void> {
-    if (approvalSwitchBlock(isApprovalSaving, isApprovalReadOnly) !== null) {
-      return;
-    }
-    isApprovalSaving = true;
-    approvalSwitchFailure = null;
-    try {
-      approvalSettings = await invokeSetAutoApprove(tool, autoApprove);
-    } catch (error) {
-      const reason = foldedFailureReason(error);
-      // The request asked for `autoApprove`; a refusal leaves the tool at
-      // the opposite of that.
-      approvalSwitchFailure = commandFailureLine(error, () =>
-        approvalUpdateFailure(approvalToolName(tool), reason, !autoApprove)
-      );
-    } finally {
-      isApprovalSaving = false;
-    }
+  /** Switches one gated tool's auto-approve on or off from the Permissions section. */
+  function handleSetAutoApprove(tool: string, autoApprove: boolean): Promise<void> {
+    return savePermission(approvalToolName(tool), () => invokeSetAutoApprove(tool, autoApprove));
+  }
+
+  /** Switches the plan-review gate on or off from the Permissions section. */
+  function handleSetPlanApprovalRequired(required: boolean): Promise<void> {
+    return savePermission(settings.planWithoutReviewName, () =>
+      invokeSetPlanApprovalRequired(required)
+    );
   }
 
   /**
-   * Switches the plan-review gate on or off from the Permissions section.
-   * Refused, the switch is left as it was and the section shows why; either
-   * way every switch in the section stops showing as saving.
+   * Carries out the switch of the row `name` in the Permissions section, where every switch shows
+   * as saving meanwhile. When it fails, the section shows why, and what is in force as read again.
    */
-  async function handleSetPlanApprovalRequired(required: boolean): Promise<void> {
+  async function savePermission(
+    name: UiText | DisplayLine,
+    change: () => Promise<ApprovalSettingsInfo>
+  ): Promise<void> {
     if (approvalSwitchBlock(isApprovalSaving, isApprovalReadOnly) !== null) {
       return;
     }
     isApprovalSaving = true;
     approvalSwitchFailure = null;
-    try {
-      approvalSettings = await invokeSetPlanApprovalRequired(required);
-    } catch (error) {
-      const reason = foldedFailureReason(error);
-      // The switch is on while no review is required, so a refusal leaves it
-      // on exactly when the request asked for `required`.
-      approvalSwitchFailure = commandFailureLine(error, () =>
-        approvalUpdateFailure(settings.planWithoutReviewName, reason, required)
-      );
-    } finally {
-      isApprovalSaving = false;
+    const { info, failure } = await changeApproval(change, invokeGetApprovalSettings);
+    approvalSettings = info;
+    if (failure !== null) {
+      console.error('failed to change an approval setting:', failure.error);
+      const describe = (): UiText =>
+        approvalUpdateFailure(name, foldedFailureReason(failure.error), info !== null);
+      // That the settings are not known is said whatever the failure was.
+      approvalSwitchFailure =
+        info === null ? describe() : commandFailureLine(failure.error, describe);
     }
+    isApprovalSaving = false;
   }
 
   /**

@@ -66,7 +66,7 @@
   $: switchReasonId = switchBlock === 'read-only' && notice ? noticeId : null;
 </script>
 
-<div class="settings-section">
+<div class="settings-section approval-settings">
   <p class="settings-intro">{settings.approvalsDescription}</p>
   {#if notice}
     <p id={noticeId} class="settings-notice">
@@ -113,3 +113,14 @@
     </div>
   {/if}
 </div>
+
+<style>
+  /* The words for the state have one width, so that what is written before them lines up. A narrower
+     page leaves that room to the text. */
+  @container settings (inline-size >= 720px) {
+    .approval-settings :global(.settings-switch__text) {
+      min-width: var(--settings-state-column);
+      text-align: right;
+    }
+  }
+</style>

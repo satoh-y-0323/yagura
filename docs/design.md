@@ -233,15 +233,19 @@ line that says what the setting does, and on the right the word for its state an
 A command, a path or an id is not that line: the line says it in words, in the same way for every row of a section, and
 the command or the path is under the row across its whole width. So is what a row unfolds, and what it has to say about a
 key or a value that was refused, or about why a program cannot start.
-Where the section is narrower than 480px, the right side goes under the left one. Rows that belong together have a small
+Where the page is narrower than 480px, the right side goes under the left one. Rows that belong together have a small
 heading, not a frame. Only the section scrolls down, never a table or a list inside it, so there is one scroll bar.
 
 - **A switch in Permissions that is on means that it happens without asking you**, in every row, and the word beside it
   is **Runs by itself** or **Asks you**. The line under the name says what an agent can do once it is on.
-- **Cannot be undone** stands in a row when what then runs ends a program or starts work that yagura cannot take back:
-  opening a window, closing a window, and running a plan nobody has read. It is there whether the switch is on or off,
-  and is part of what a screen reader says about the switch. A new row gets it by the same question, not by how often it
-  is used: interrupting an agent or posting a message can be followed by another message, so those do not have it.
+- **Cannot be undone** stands in three rows, whose switch by itself lets something happen that no later message takes
+  back: a command has run (**Open a window**), a window and all it started have ended (**Close a window**), work on a plan
+  has started that nobody has read (**Run a new plan without review**). It is there whether the switch is on or off, and
+  is part of what a screen reader says about the switch. The other rows send a message or stop work, which another
+  message can follow. A handoff is such a message; the window it may open runs by itself only while **Open a window** is
+  on too.
+- **What yagura is not sure of is not shown as sure.** When a switch in Permissions fails, the section reads again what is
+  in force and shows that. When it cannot, it shows no switch and says that it is not known.
 - **A theme is chosen by a sample** with the list, the lamp and the terminal in the colors of that theme, your own themes
   included; System shows the light and the dark one, half each. The chosen one has a check mark and a heavier frame. The
   sample is a picture: a screen reader hears the name and the line under it, nothing of the sample.

@@ -506,8 +506,10 @@ export const dummyMessages = {
     approvalPlaybookFailed: 'DUMMY_settings_approvalPlaybookFailed',
     approvalPlaybookNotConfigured: 'DUMMY_settings_approvalPlaybookNotConfigured',
     approvalPlaybookUnknown: 'DUMMY_settings_approvalPlaybookUnknown',
-    approvalUpdateFailure: (name, reason, isOn) =>
-      `DUMMY_settings_approvalUpdateFailure(${name},${reason},${isOn})`,
+    approvalUpdateFailure: (name, reason) =>
+      `DUMMY_settings_approvalUpdateFailure(${name},${reason})`,
+    approvalUpdateFailureUnread: (name, reason) =>
+      `DUMMY_settings_approvalUpdateFailureUnread(${name},${reason})`,
 
     integrationsSection: 'DUMMY_settings_integrationsSection',
     integrationsDescription: 'DUMMY_settings_integrationsDescription',

@@ -129,14 +129,47 @@ export function approvalSwitchBlock(
   return isReadOnly ? 'read-only' : null;
 }
 
+/** How a switch ended. */
+export interface ApprovalChange {
+  /** The settings in force as last read, `null` when that is not known. */
+  info: ApprovalSettingsInfo | null;
+  /** What the switch failed with, `null` when it did not. */
+  failure: { error: unknown } | null;
+}
+
 /**
- * The one line a failed switch leaves behind, naming the row, the daemon's
- * reason, and the state the switch stayed in.
+ * Carries out one switch. A failure does not tell whether the daemon made the change, as only its
+ * reply can be lost, so the settings are read again then.
+ *
+ * @param change makes the change and returns the settings then in force
+ * @param read returns the settings in force
+ */
+export async function changeApproval(
+  change: () => Promise<ApprovalSettingsInfo>,
+  read: () => Promise<ApprovalSettingsInfo>
+): Promise<ApprovalChange> {
+  try {
+    return { info: await change(), failure: null };
+  } catch (error) {
+    try {
+      return { info: await read(), failure: { error } };
+    } catch {
+      return { info: null, failure: { error } };
+    }
+  }
+}
+
+/**
+ * The one line a failed switch leaves behind, naming the row and the daemon's reason.
+ *
+ * @param isKnown whether the settings could be read again after it
  */
 export function approvalUpdateFailure(
   name: UiText | DisplayLine,
   reason: DisplayLine,
-  isOn: boolean
+  isKnown: boolean
 ): UiText {
-  return settings.approvalUpdateFailure(name, reason, isOn);
+  return isKnown
+    ? settings.approvalUpdateFailure(name, reason)
+    : settings.approvalUpdateFailureUnread(name, reason);
 }

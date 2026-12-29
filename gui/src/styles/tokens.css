@@ -72,11 +72,12 @@
   --first-screen-tower: 600px;
   --first-screen-inset: clamp(var(--space-6), 4cqi, var(--space-10));
 
-  /* Settings: the list of its sections, the column of its rows, and in a row a column of switches
-     and what Reset and Remove take beside a key, so that the keys above each other line up */
+  /* Settings: the list of its sections, the column of its rows, and in a row a column of switches,
+     the words for the state of a permission and what Reset and Remove take beside a key, so that the keys above each other line up */
   --settings-nav-width: 168px;
   --settings-column: 760px;
   --settings-switch-column: 104px;
+  --settings-state-column: 84px;
   --settings-key-actions: 132px;
   /* The sample of a theme: how narrow it gets beside others, and its height */
   --theme-sample-min-width: 148px;
