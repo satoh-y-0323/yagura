@@ -38,6 +38,7 @@ use yagura_protocol::{
 mod approval_settings;
 pub mod attachment;
 pub mod chat;
+mod child_watch;
 mod hook;
 mod inbox;
 mod listing_turn;
@@ -435,13 +436,20 @@ enum StreamSend {
     Closed,
 }
 
+/// What one `close_window` asks for, and who asks.
+struct CloseRequest {
+    force: bool,
+    /// The requesting window, which is not told of the end it asked for.
+    closer: Option<String>,
+}
+
 /// What a request queued for approval runs once it is approved, carrying the
 /// arguments its handler already validated.
 enum PendingAction {
     /// A message envelope and who sends it.
     SendText(String, Sender),
     Interrupt(InterruptMeans),
-    Close(bool),
+    Close(CloseRequest),
     /// A handoff envelope and who sends it, plus the requesting window's id
     /// for the audit line (the envelope's own bytes are never logged), the
     /// budget slot of this handoff, given back when the action is dropped, and
@@ -1436,6 +1444,12 @@ impl IpcServer {
             Arc::clone(&self.registry),
             Arc::clone(&self.broker),
             self.shutdown_rx.clone(),
+        );
+        // Held until the server stops serving, which ends the watch.
+        let _child_watch = child_watch::ChildWatch::install(
+            &self.registry,
+            Arc::clone(&self.reports),
+            Arc::clone(&self.ledger),
         );
         if let Some(accepting) = &self.accepting {
             accepting.send_replace(true);
@@ -3885,7 +3899,13 @@ impl IpcServer {
             outbound.reply(&window_not_found_msg());
             return;
         };
-        let force = force.unwrap_or(false);
+        let request = CloseRequest {
+            force: force.unwrap_or(false),
+            closer: match state.origin() {
+                RequestOrigin::Window(window_id) => Some(window_id.clone()),
+                _ => None,
+            },
+        };
         let permit =
             match gate_destructive(&self.gate_context(state), &entry, permit::CloseWindow, None) {
                 GateOutcome::Proceed(permit) => permit,
@@ -3895,7 +3915,7 @@ impl IpcServer {
                         Arc::clone(&self.registry),
                         self.config.clone(),
                         entry,
-                        PendingAction::Close(force),
+                        PendingAction::Close(request),
                         ticket,
                     );
                     return;
@@ -3903,7 +3923,7 @@ impl IpcServer {
                 GateOutcome::Refused(message) => return reply_refused(outbound, &message),
             };
 
-        execute_close(outbound, &self.config, &entry, force, permit).await;
+        execute_close(outbound, &self.config, &entry, request, permit).await;
     }
 
     /// Hands work to another window: an existing one (`window_id`) or a new
@@ -5833,11 +5853,19 @@ async fn execute_close(
     outbound: &Outbound,
     config: &DaemonConfig,
     entry: &WindowEntry,
-    force: bool,
+    request: CloseRequest,
     _permit: Permit<permit::CloseWindow>,
 ) {
+    let CloseRequest { force, closer } = request;
+    // Before the window can end by it: its end is told right as it happens.
+    if let Some(closer) = &closer {
+        entry.closers().add(closer);
+    }
     match close_for_cleanup(config, entry, force).await {
         Ok(closed) => {
+            if let Some(closer) = &closer {
+                entry.withdraw_notice_to(closer);
+            }
             if closed.exit.is_err() {
                 tracing::warn!(
                     window_id = entry.window_id(),
@@ -5847,6 +5875,9 @@ async fn execute_close(
             }
         }
         Err(err) => {
+            if let Some(closer) = &closer {
+                entry.closers().remove(closer);
+            }
             outbound.reply(&control_error_msg(&err));
             return;
         }
@@ -6700,6 +6731,8 @@ async fn open_planned(
             overlay,
             wake: None,
             hook_timeouts: Some(planned.hook_timeouts),
+            // The open itself sets it.
+            report_owed: None,
         },
         launch_overlay: planned.launch_overlay,
         report_folder: report.folder,
@@ -7099,8 +7132,8 @@ fn spawn_pending(
             PermittedAction::Interrupt(means, permit) => {
                 execute_interrupt(&outbound, &entry, &config, means, permit).await;
             }
-            PermittedAction::Close(force, permit) => {
-                execute_close(&outbound, &config, &entry, force, permit).await;
+            PermittedAction::Close(request, permit) => {
+                execute_close(&outbound, &config, &entry, request, permit).await;
             }
             PermittedAction::SendHandoff {
                 text,

@@ -7,6 +7,7 @@ use yagura_protocol::{
     DetectedStatus, StatusDetail, StatusDetailKind, UnknownReason, WindowStatus,
 };
 
+use super::approval_wait::ApprovalWait;
 use super::task_report::TaskReport;
 use super::{STATUS_BROADCAST_CAPACITY, window_status_wire};
 use crate::detector::engine::ConfirmedStatus;
@@ -150,6 +151,9 @@ pub(crate) struct StatusGate {
     reports: broadcast::Sender<StatusReport>,
     /// Told of every confirmed rest, which ends an instruction typed ahead.
     task_report: Arc<TaskReport>,
+    /// Where the window stands on waiting for approval, after every status
+    /// published.
+    approval_wait: watch::Sender<ApprovalWait>,
     // A std mutex: no write awaits, and none of it takes another lock but
     // the task report's, which is a leaf.
     section: Mutex<Section>,
@@ -178,6 +182,7 @@ impl StatusGate {
             changes,
             reports,
             task_report,
+            approval_wait: watch::channel(ApprovalWait::Not.then(&initial)).0,
             section: Mutex::new(Section {
                 told: Vec::new(),
                 untold_since_ms: now_ms,
@@ -375,6 +380,8 @@ impl StatusGate {
             generation,
         };
         let _ = self.changes.send(at);
+        self.approval_wait
+            .send_modify(|stands| *stands = stands.then(&at));
         // Unknown for another reason is still the same status.
         if section.report.at.status.status() != status.status() {
             section.report.at_ms = unix_now_ms();
@@ -434,6 +441,11 @@ impl StatusGate {
     /// A receiver that always observes the latest pair.
     pub(crate) fn watch(&self) -> watch::Receiver<StatusAt> {
         self.current.subscribe()
+    }
+
+    /// A receiver of where the window stands on waiting for approval.
+    pub(crate) fn watch_approval(&self) -> watch::Receiver<ApprovalWait> {
+        self.approval_wait.subscribe()
     }
 
     /// A receiver of every published pair, in generation order.

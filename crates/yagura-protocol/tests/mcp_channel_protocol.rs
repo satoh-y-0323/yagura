@@ -12,8 +12,8 @@
 
 use yagura_protocol::{
     AwaitingWindow, DaemonMessage, INSTANCE_ENV, MCP_BRIDGE_ENV, MCP_CHANNEL_ENV_VARS,
-    STATUS_TOKEN_ENV, WINDOW_ID_ENV, WindowInfo, WindowStatus, decode_daemon_message,
-    encode_daemon_message,
+    STATUS_TOKEN_ENV, WINDOW_ID_ENV, WindowEvent, WindowEventKind, WindowInfo, WindowStatus,
+    decode_daemon_message, encode_daemon_message,
 };
 
 fn to_value(value: &impl serde::Serialize) -> serde_json::Value {
@@ -131,15 +131,18 @@ fn awaiting_window(mcp_connected: Option<bool>) -> AwaitingWindow {
 }
 
 #[test]
-fn reports_omits_awaiting_when_none() {
+fn reports_omits_what_the_daemon_does_not_report() {
     let value = encoded_value(&DaemonMessage::Reports {
         reports: Vec::new(),
         awaiting: None,
+        window_events: None,
     });
-    assert!(
-        value.get("awaiting").is_none(),
-        "awaiting: None must be omitted from the wire, got: {value}"
-    );
+    for field in ["awaiting", "window_events"] {
+        assert!(
+            value.get(field).is_none(),
+            "{field}: None must be omitted from the wire, got: {value}"
+        );
+    }
 }
 
 #[test]
@@ -147,6 +150,7 @@ fn reports_sends_an_empty_awaiting_list_as_an_empty_array() {
     let message = DaemonMessage::Reports {
         reports: Vec::new(),
         awaiting: Some(Vec::new()),
+        window_events: None,
     };
     let value = encoded_value(&message);
     assert_eq!(
@@ -160,13 +164,19 @@ fn reports_sends_an_empty_awaiting_list_as_an_empty_array() {
 }
 
 #[test]
-fn reports_decodes_a_frame_without_awaiting_as_none_not_empty() {
+fn reports_decodes_a_frame_without_an_optional_list_as_none_not_empty() {
     let body = br#"{"type":"reports","reports":[]}"#;
     let decoded = decode_daemon_message(body).expect("a frame from an older daemon must decode");
-    let DaemonMessage::Reports { awaiting, .. } = decoded else {
+    let DaemonMessage::Reports {
+        awaiting,
+        window_events,
+        ..
+    } = decoded
+    else {
         panic!("expected reports, got: {decoded:?}");
     };
     assert_eq!(awaiting, None);
+    assert_eq!(window_events, None);
 }
 
 #[test]
@@ -178,6 +188,7 @@ fn reports_awaiting_round_trips_with_every_mcp_connected_state() {
             awaiting_window(Some(false)),
             awaiting_window(None),
         ]),
+        window_events: None,
     };
     let value = encoded_value(&message);
     let elements = value
@@ -197,6 +208,34 @@ fn reports_awaiting_round_trips_with_every_mcp_connected_state() {
         elements[2].get("mcp_connected").is_none(),
         "mcp_connected: None must be omitted from an awaiting element, got: {}",
         elements[2]
+    );
+    let decoded =
+        decode_daemon_message(&encode_daemon_message(&message)).expect("reports must round trip");
+    assert_eq!(decoded, message);
+}
+
+#[test]
+fn reports_name_each_window_event_and_round_trip() {
+    let message = DaemonMessage::Reports {
+        reports: Vec::new(),
+        awaiting: None,
+        window_events: Some(vec![
+            WindowEvent {
+                window_id: "w2".to_string(),
+                event: WindowEventKind::WaitingApproval,
+            },
+            WindowEvent {
+                window_id: "w3".to_string(),
+                event: WindowEventKind::Exited,
+            },
+        ]),
+    };
+    assert_eq!(
+        encoded_value(&message).get("window_events"),
+        Some(&serde_json::json!([
+            {"window_id": "w2", "event": "waiting_approval"},
+            {"window_id": "w3", "event": "exited"},
+        ]))
     );
     let decoded =
         decode_daemon_message(&encode_daemon_message(&message)).expect("reports must round trip");

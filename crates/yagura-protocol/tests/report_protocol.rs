@@ -156,6 +156,7 @@ fn reports_elements_always_carry_their_keys_null_when_absent() {
             at_ms: 1_700_000_000_000,
         }],
         awaiting: None,
+        window_events: None,
     };
     let value = as_json(&decoded);
     let element = value

@@ -15,6 +15,7 @@ mod chat_parent;
 mod chat_participants;
 mod chat_store;
 mod child_env;
+mod child_events;
 mod child_path;
 mod child_terminal;
 mod cli_args;

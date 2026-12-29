@@ -1,9 +1,10 @@
 //! Where a task window's last report to its plan's owner stands: still
 //! waiting on a live owner, released by a new instruction, or left with no
-//! reader.
+//! reader. And whether the window, of a task or not, still owes a report.
 
 use std::sync::Mutex;
 
+use tokio::sync::watch;
 use yagura_protocol::{DetectedStatus, ReportState, TaskReportMark};
 
 use crate::pty::lock_recover;
@@ -19,13 +20,19 @@ pub(crate) enum ReportChange<'a> {
     NewOwner(&'a str),
 }
 
-/// One window's count of new instructions, its typed-ahead mark and the mark
-/// its last task report left. Memory only: a daemon boot starts with none.
+/// One window's count of new instructions, its typed-ahead mark, the mark its
+/// last task report left and whether it owes a report. Memory only: a daemon
+/// boot starts with none, but for the report owed, which the window's row
+/// keeps.
 ///
 /// A leaf lock: nothing else is locked while it is held.
 #[derive(Debug, Default)]
 pub(crate) struct TaskReport {
     state: Mutex<State>,
+    /// Whether the window has sent no report since it opened, or since an
+    /// instruction last arrived. An instruction typed ahead of a report
+    /// counts as one the report answers: it was there when it was sent.
+    owed: watch::Sender<bool>,
 }
 
 #[derive(Debug, Default)]
@@ -55,6 +62,14 @@ struct Mark {
     released: Option<Released>,
 }
 
+/// A report on its way, as [`TaskReport::reported`] recorded it.
+#[derive(Debug)]
+pub(crate) struct SentReport {
+    /// [`State::instructions`] when it was sent.
+    instructions: u64,
+    was_owed: bool,
+}
+
 /// Why a report was released for good.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Released {
@@ -65,11 +80,60 @@ enum Released {
 }
 
 impl TaskReport {
-    /// Counts a new instruction handed to the CLI as it asked for one (a door
-    /// read), which is never ahead of the CLI's turn.
-    pub(crate) fn instruction_taken(&self) {
-        let mut state = lock_recover(&self.state);
+    /// A window that never reported to this daemon; `owed` is whether it owes
+    /// a report.
+    pub(crate) fn new(owed: bool) -> Self {
+        Self {
+            state: Mutex::default(),
+            owed: watch::Sender::new(owed),
+        }
+    }
+
+    /// Whether the window owes a report.
+    pub(crate) fn owed(&self) -> bool {
+        *self.owed.borrow()
+    }
+
+    /// A receiver of whether the window owes a report.
+    pub(crate) fn watch_owed(&self) -> watch::Receiver<bool> {
+        self.owed.subscribe()
+    }
+
+    /// Records that the window sends a report, before it is delivered, so an
+    /// exit right after it never finds it owed. A report that is refused after
+    /// all is still owed as before ([`Self::report_refused`]).
+    pub(crate) fn reported(&self) -> SentReport {
+        let state = lock_recover(&self.state);
+        SentReport {
+            instructions: state.instructions,
+            was_owed: self.owed.send_replace(false),
+        }
+    }
+
+    /// Takes back what [`Self::reported`] recorded as `sent`, unless an
+    /// instruction since then already did.
+    pub(crate) fn report_refused(&self, sent: SentReport) {
+        let state = lock_recover(&self.state);
+        if state.instructions == sent.instructions && sent.was_owed {
+            self.owed.send_replace(true);
+        }
+    }
+
+    /// Counts a new instruction in `state`; a report is owed for it when it
+    /// hands the CLI `work`.
+    fn instructed(&self, state: &mut State, work: bool) {
         state.instructions = state.instructions.saturating_add(1);
+        if work {
+            self.owed
+                .send_if_modified(|owed| !std::mem::replace(owed, true));
+        }
+    }
+
+    /// Counts a new instruction handed to the CLI as it asked for one (a door
+    /// read), which is never ahead of the CLI's turn. `work` is whether it
+    /// hands the CLI any, rather than news of other windows alone.
+    pub(crate) fn instruction_taken(&self, work: bool) {
+        self.instructed(&mut lock_recover(&self.state), work);
     }
 
     /// Counts new work handed to the window's CLI (a submitted line, a
@@ -78,8 +142,14 @@ impl TaskReport {
     /// unknown, may be read by the CLI only after a report sent later in the
     /// same turn, so that report is born released.
     pub(crate) fn instruction_arrived(&self, at: &StatusAt) {
+        self.handed_over(at, true);
+    }
+
+    /// [`Self::instruction_arrived`] for a push of the window's inbox; `work`
+    /// is as for [`Self::instruction_taken`].
+    pub(crate) fn handed_over(&self, at: &StatusAt, work: bool) {
         let mut state = lock_recover(&self.state);
-        state.instructions = state.instructions.saturating_add(1);
+        self.instructed(&mut state, work);
         if matches!(
             at.status,
             DetectedStatus::Running | DetectedStatus::Unknown(_)
@@ -181,5 +251,37 @@ impl TaskReport {
             seq: mark.seq,
             state,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_report_is_owed_until_it_is_sent_and_again_for_a_later_instruction() {
+        let report = TaskReport::new(true);
+        report.instruction_taken(true);
+        assert!(report.owed());
+        let _ = report.reported();
+        assert!(!report.owed());
+        report.instruction_taken(false);
+        assert!(!report.owed(), "news of another window asks for nothing");
+        report.instruction_taken(true);
+        assert!(report.owed());
+    }
+
+    #[test]
+    fn a_refused_report_is_still_owed_but_never_owed_anew() {
+        let report = TaskReport::new(true);
+        let sent = report.reported();
+        report.report_refused(sent);
+        assert!(report.owed());
+
+        // One more report after an accepted one is owed by nobody.
+        let _ = report.reported();
+        let sent = report.reported();
+        report.report_refused(sent);
+        assert!(!report.owed());
     }
 }

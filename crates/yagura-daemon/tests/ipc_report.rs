@@ -40,7 +40,7 @@ use yagura_test_support::paths::TempDir;
 
 /// A window-opening/closing/handoff-capable config, no plan ledger wired in:
 /// the baseline for every non-task case, none of which needs a plan.
-fn base_config() -> DaemonConfig {
+pub(crate) fn base_config() -> DaemonConfig {
     DaemonConfig {
         approval_policy: Some(common::policy_opening(&["close_window", "send_handoff"])),
         ..approver_base_config()
@@ -60,7 +60,11 @@ fn profile_open_config(profiles_dir: PathBuf) -> DaemonConfig {
 /// mirroring `ipc_plan_assign.rs`'s own `assign_config`. `plan_approval_required`
 /// is off: this file measures the report path, not the review gate, so a
 /// task-binding case's `open_task_window` must not be refused.
-fn report_ledger_config(dir: &Path, profiles_dir: PathBuf, auto_approve: &[&str]) -> DaemonConfig {
+pub(crate) fn report_ledger_config(
+    dir: &Path,
+    profiles_dir: PathBuf,
+    auto_approve: &[&str],
+) -> DaemonConfig {
     let mut config = approver_base_config();
     config.approval_policy = Some(common::policy_opening(auto_approve));
     config.store_db_path_resolved = Some(dir.join("plan.db"));
@@ -95,7 +99,7 @@ fn task(task_id: &str) -> PlanTaskSpec {
     }
 }
 
-fn task_with_profile(task_id: &str, profile: &str) -> PlanTaskSpec {
+pub(crate) fn task_with_profile(task_id: &str, profile: &str) -> PlanTaskSpec {
     PlanTaskSpec {
         profile: Some(profile.to_string()),
         ..task(task_id)
@@ -115,13 +119,13 @@ fn write_plain_profile(dir: &Path, id: &str, display_name: &str) {
 /// IPC, like `Harness::open`) and identifies `client` as it. Used wherever a
 /// window's own `opener` does not matter to the case (an owner, an
 /// already-open nomination target, ...).
-async fn open_and_identify(h: &Harness, client: &mut Connection) -> String {
+pub(crate) async fn open_and_identify(h: &Harness, client: &mut Connection) -> String {
     let window_id = h.open(echo_child_command(), None).await;
     identify(client, &window_id).await;
     window_id
 }
 
-async fn approver_connection(h: &Harness) -> Connection {
+pub(crate) async fn approver_connection(h: &Harness) -> Connection {
     let mut client = h.connect().await;
     register_approver(&mut client).await;
     client
@@ -210,7 +214,11 @@ async fn set_plan_owner(client: &mut Connection, plan_id: &str, window_id: &str)
     read_ledger_reply(client).await
 }
 
-async fn open_task_window(client: &mut Connection, plan_id: &str, task_id: &str) -> DaemonMessage {
+pub(crate) async fn open_task_window(
+    client: &mut Connection,
+    plan_id: &str,
+    task_id: &str,
+) -> DaemonMessage {
     send(
         client,
         &ClientMessage::OpenTaskWindow {
@@ -223,7 +231,7 @@ async fn open_task_window(client: &mut Connection, plan_id: &str, task_id: &str)
     read_ledger_reply(client).await
 }
 
-fn expect_plan_detail(msg: DaemonMessage) -> PlanInfo {
+pub(crate) fn expect_plan_detail(msg: DaemonMessage) -> PlanInfo {
     match msg {
         DaemonMessage::PlanDetail { plan } => plan,
         other => panic!("expected plan_detail, got {other:?}"),
@@ -231,7 +239,7 @@ fn expect_plan_detail(msg: DaemonMessage) -> PlanInfo {
 }
 
 #[allow(clippy::type_complexity)]
-fn expect_task_window_opened(
+pub(crate) fn expect_task_window_opened(
     msg: DaemonMessage,
 ) -> (String, String, String, yagura_protocol::ResolvedAssignment) {
     match msg {
@@ -253,7 +261,7 @@ fn task_info<'a>(plan: &'a PlanInfo, task_id: &str) -> &'a yagura_protocol::Plan
         .unwrap_or_else(|| panic!("task {task_id:?} not found in plan {plan:?}"))
 }
 
-async fn create_ok(
+pub(crate) async fn create_ok(
     client: &mut Connection,
     title: &str,
     plan_tasks: Vec<PlanTaskSpec>,
@@ -268,7 +276,7 @@ async fn expect_plan_changed(client: &mut Connection, plan_id: &str) {
     }
 }
 
-async fn close_window(closer: &mut Connection, window_id: &str) {
+pub(crate) async fn close_window(closer: &mut Connection, window_id: &str) {
     send(
         closer,
         &ClientMessage::CloseWindow {
@@ -285,7 +293,7 @@ async fn close_window(closer: &mut Connection, window_id: &str) {
 
 // --- report wire round trips ---------------------------------------------------
 
-async fn call_send_report(
+pub(crate) async fn call_send_report(
     client: &mut Connection,
     outcome: ReportOutcome,
     summary: &str,
@@ -303,7 +311,10 @@ async fn call_send_report(
     read_response(client).await
 }
 
-async fn call_wait_for_report(client: &mut Connection, timeout_sec: u64) -> DaemonMessage {
+pub(crate) async fn call_wait_for_report(
+    client: &mut Connection,
+    timeout_sec: u64,
+) -> DaemonMessage {
     send(client, &ClientMessage::WaitForReport { timeout_sec }).await;
     read_response(client).await
 }
@@ -311,7 +322,7 @@ async fn call_wait_for_report(client: &mut Connection, timeout_sec: u64) -> Daem
 /// Sends `wait_for_report` and returns once the wait is parked: frames on one
 /// connection are handled in order, so the pong after it proves the handler
 /// already registered the waiter.
-async fn park_wait_for_report(client: &mut Connection, timeout_sec: u64) {
+pub(crate) async fn park_wait_for_report(client: &mut Connection, timeout_sec: u64) {
     send(client, &ClientMessage::WaitForReport { timeout_sec }).await;
     send(client, &ClientMessage::Ping).await;
     match read_response(client).await {
@@ -320,7 +331,7 @@ async fn park_wait_for_report(client: &mut Connection, timeout_sec: u64) {
     }
 }
 
-fn expect_report_sent(msg: DaemonMessage) -> (Option<String>, Option<ReportTaskRef>) {
+pub(crate) fn expect_report_sent(msg: DaemonMessage) -> (Option<String>, Option<ReportTaskRef>) {
     match msg {
         DaemonMessage::ReportSent {
             delivered_to, task, ..
@@ -331,10 +342,7 @@ fn expect_report_sent(msg: DaemonMessage) -> (Option<String>, Option<ReportTaskR
 
 fn expect_reports(msg: DaemonMessage) -> Vec<ReceivedReport> {
     match msg {
-        DaemonMessage::Reports {
-            reports,
-            awaiting: _,
-        } => reports,
+        DaemonMessage::Reports { reports, .. } => reports,
         other => panic!("expected reports, got {other:?}"),
     }
 }
@@ -415,7 +423,7 @@ async fn task_mark_on_attach(client: &mut Connection, window_id: &str) -> Option
 /// Writes `text` as the user's keystrokes on an attached connection and returns once
 /// the daemon has taken the write: frames on one connection are handled in order, so
 /// the pong after it proves the write went through the window's input.
-async fn type_and_sync(typist: &mut Connection, text: &str) {
+pub(crate) async fn type_and_sync(typist: &mut Connection, text: &str) {
     write_interactive_input(typist, text).await;
     send(typist, &ClientMessage::Ping).await;
     match read_response(typist).await {
@@ -452,7 +460,7 @@ async fn approver_interrupt(client: &mut Connection, window_id: &str) -> Result<
 }
 
 /// `close_window` from a registered approver (see [`approver_interrupt`]).
-async fn approver_close(client: &mut Connection, window_id: &str) {
+pub(crate) async fn approver_close(client: &mut Connection, window_id: &str) {
     send(
         client,
         &ClientMessage::CloseWindow {
@@ -468,7 +476,7 @@ async fn approver_close(client: &mut Connection, window_id: &str) {
 }
 
 /// `set_plan_owner` from a registered approver (see [`approver_interrupt`]).
-async fn approver_nominate(client: &mut Connection, plan_id: &str, window_id: &str) {
+pub(crate) async fn approver_nominate(client: &mut Connection, plan_id: &str, window_id: &str) {
     send(
         client,
         &ClientMessage::SetPlanOwner {
@@ -1288,6 +1296,7 @@ fn awaited_window_ids(msg: DaemonMessage) -> Vec<String> {
         DaemonMessage::Reports {
             reports,
             awaiting: Some(awaiting),
+            ..
         } if reports.is_empty() => awaiting.into_iter().map(|w| w.window_id).collect(),
         other => panic!("expected an empty reports answer carrying awaiting, got {other:?}"),
     }

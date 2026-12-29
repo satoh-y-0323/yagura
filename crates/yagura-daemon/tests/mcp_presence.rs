@@ -138,7 +138,9 @@ fn expect_reports(
     Option<Vec<AwaitingWindow>>,
 ) {
     match msg {
-        DaemonMessage::Reports { reports, awaiting } => (reports, awaiting),
+        DaemonMessage::Reports {
+            reports, awaiting, ..
+        } => (reports, awaiting),
         other => panic!("expected reports, got {other:?}"),
     }
 }

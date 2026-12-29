@@ -348,7 +348,7 @@ only record of that, and it is only as reliable as the window that wrote it.
   `report`) and on the GUI's Plans board. A later report from the same window replaces the earlier
   one.
 - **It is also handed to the plan's owner window**, which collects it with `wait_for_report`. When
-  the owner is not waiting, the daemon hands the owner's CLI a one-line notice. When the plan has no live owner, the report is still recorded. See
+  the owner is not waiting, the daemon hands the owner's CLI a one-line notice. The owner is told the same way when a task's window keeps waiting for approval or exits without a report (see [the window notice](mcp-setup.md#window-notice)). When the plan has no live owner, the report is still recorded. See
   [docs/mcp-setup.md](mcp-setup.md#send_report) for the delivery rules and limits.
 - **Opening the task's window again clears its report**: `open_task_window` on a task starts a new
   attempt, so the previous attempt's report no longer describes the task. Dropping the task with
@@ -651,7 +651,9 @@ window. Reaching either plan limit refuses creation with `resource_exhausted`.
   [Task reports](#task-reports)). The window is named after the task's title unless you pass
   `name`.
 - Call `wait_for_report` to collect the reports of the task windows you opened, and whenever the
-  `[yagura report]` notice reaches your CLI.
+  `[yagura report]` notice reaches your CLI. A `[yagura window]` notice, or an entry in
+  `window_events`, names a task window that waits for approval, which only the user can give, or
+  that exited without a report.
 - Put a long request in the task's `instruction` rather than sending it with `send_message`, and
   check the task's `instruction_notice` in `get_plan` to see whether the
   window has been told about it (see [Task instructions](#task-instructions)).

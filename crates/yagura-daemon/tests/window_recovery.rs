@@ -2210,6 +2210,105 @@ async fn a_window_rebuilt_from_its_launch_record_numbers_its_reports_on_and_is_n
     );
 }
 
+/// Whether a window still owes its parent a report outlives the daemon the report was
+/// sent to, and so does the notice of an exit without one.
+#[tokio::test]
+async fn an_exit_after_a_daemon_swap_is_told_only_for_a_window_that_owes_a_report() {
+    const NOTICE: &str = "[yagura window]";
+    let sandbox = Sandbox::new("recover-report-owed");
+    let log = sandbox.tree.path().join("input.log");
+    let detections = write_hooked_profile(&sandbox, &log);
+    write_registered_hooks(&sandbox);
+
+    let mut first = start_hooked(&sandbox, &detections).await;
+    let parent = first.open_profile_window(&sandbox, HOOKED_PROFILE).await;
+    let mut parent_log = ClientLog::new(&sandbox, "parent");
+    let mut children = Vec::new();
+    for tag in ["reported", "silent"] {
+        let child_log = ClientLog::new(&sandbox, tag);
+        let opening = open_as(&mut parent_log, &parent, Some(HOOKED_PROFILE), &child_log);
+        first
+            .start_client_once(&parent, &parent_log, &opening)
+            .await;
+        let child = opened_window(&mut parent_log, &opening, &parent).await;
+        children.push((child, child_log));
+    }
+    let (reported, reported_log) = &mut children[0];
+    assert_eq!(
+        report_from(&mut first, reported_log, reported, "DONE")
+            .await
+            .as_deref(),
+        Some(parent.as_str())
+    );
+    let (reported, silent) = (children[0].0.clone(), children[1].0.clone());
+    until_report_owed(&sandbox, &reported, false).await;
+    until_report_owed(&sandbox, &silent, true).await;
+    first.kill_keeping_windows();
+
+    let mut second = start_hooked(&sandbox, &detections).await;
+    for window_id in [&reported, &silent] {
+        send(
+            &mut second.client,
+            &ClientMessage::CloseWindow {
+                window_id: window_id.clone(),
+                force: Some(false),
+            },
+        )
+        .await;
+        match read_response(&mut second.client).await {
+            DaemonMessage::WindowClosed { .. } => {}
+            other => panic!("expected window_closed, got {other:?}"),
+        }
+    }
+    let deadline = tokio::time::Instant::now() + HANG_GUARD;
+    while !common::store_fixtures::inbox_parcel_keys(&store_db(&sandbox), &parent)
+        .is_some_and(|keys| keys.iter().any(|key| key.contains(&silent)))
+    {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the exit was never kept for the parent; daemon log:\n{}",
+            sandbox.daemon_log()
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    second.kill_keeping_windows();
+
+    let mut third = start_hooked(&sandbox, &detections).await;
+    let printed = door_output(&mut third, &sandbox, &mut parent_log, &parent).await;
+    let told: Vec<&str> = printed
+        .lines()
+        .filter(|line| line.starts_with(NOTICE))
+        .collect();
+    assert_eq!(told.len(), 1, "{printed:?}");
+    assert!(told[0].contains(&silent), "{printed:?}");
+}
+
+/// Waits until `window_id`'s row says whether it owes a report.
+async fn until_report_owed(sandbox: &Sandbox, window_id: &str, expected: bool) {
+    let deadline = tokio::time::Instant::now() + HANG_GUARD;
+    loop {
+        let owed: Option<bool> = store::open_readonly(&store_db(sandbox))
+            .ok()
+            .and_then(|conn| {
+                conn.query_row(
+                    "SELECT report_owed FROM windows WHERE window_id = ?1",
+                    [window_id],
+                    |row| row.get(0),
+                )
+                .ok()
+            })
+            .flatten();
+        if owed == Some(expected) {
+            return;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "{window_id}'s row never said report_owed = {expected}: {owed:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
 /// The session store of the sandbox's instance.
 fn store_db(sandbox: &Sandbox) -> PathBuf {
     sandbox.data_root().join("yagura.db")

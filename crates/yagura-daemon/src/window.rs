@@ -53,10 +53,14 @@ use crate::window_table::{
 };
 use crate::workspace::{self, WorkspaceKey, resolve_key_blocking};
 
+mod approval_wait;
+mod child_notice;
 mod launch_argv;
 mod status_gate;
 pub(crate) mod task_report;
 
+pub(crate) use approval_wait::ApprovalWait;
+pub(crate) use child_notice::{Closers, child_notice_key};
 use status_gate::{Publication, StatusGate};
 pub(crate) use status_gate::{StatusReport, detail_kind};
 use task_report::{ReportChange, TaskReport};
@@ -979,6 +983,8 @@ pub struct WindowEntry {
     /// The new instructions that reached this window's CLI and the mark its
     /// last task report left, shared with its status gate and inbox.
     task_report: Arc<TaskReport>,
+    /// The windows that asked for this window's close.
+    closers: Arc<Closers>,
     /// The identifier the window's CLI reported for its own session, as the
     /// daemon keeps it ([`WindowEntry::record_session_id`]).
     session_id: Mutex<Option<String>>,
@@ -1029,7 +1035,7 @@ impl WindowEntry {
     }
 
     /// Writes the window's values as they are now to its row.
-    fn update_row(&self) {
+    pub(crate) fn update_row(&self) {
         self.row.update(|| self.values_now());
     }
 
@@ -1058,6 +1064,7 @@ impl WindowEntry {
             )
         };
         values.facts.overlay = overlay;
+        values.facts.report_owed = Some(self.task_report.owed());
         values
     }
 
@@ -1219,6 +1226,27 @@ impl WindowEntry {
         }
     }
 
+    /// The windows that asked for this window's close.
+    pub(crate) fn closers(&self) -> &Arc<Closers> {
+        &self.closers
+    }
+
+    /// Withdraws what the window `closer`, which closed this one, was still
+    /// to be told of it.
+    pub(crate) fn withdraw_notice_to(&self, closer: &str) {
+        let Some(peers) = self.peers.upgrade() else {
+            return;
+        };
+        // Copied out first, so no inbox's lock is taken under the list's.
+        let closer = lock_recover(&peers)
+            .iter()
+            .find(|peer| peer.window_id == closer)
+            .cloned();
+        if let Some(closer) = closer {
+            closer.inbox.retract(&child_notice_key(&self.window_id));
+        }
+    }
+
     /// Writes `data` to this window's PTY, telling the detector what kind of
     /// output to expect from it.
     ///
@@ -1367,7 +1395,14 @@ impl WindowEntry {
         &self.inbox
     }
 
-    /// Where this window's task reports leave their mark.
+    /// Where this window stands on waiting for approval, following every
+    /// status it confirms.
+    pub(crate) fn watch_approval(&self) -> watch::Receiver<ApprovalWait> {
+        self.status_gate.watch_approval()
+    }
+
+    /// Where this window's reports are counted and its task reports leave
+    /// their mark.
     pub(crate) fn task_report(&self) -> &Arc<TaskReport> {
         &self.task_report
     }
@@ -1640,6 +1675,15 @@ impl WindowEntry {
         } else {
             self.status_gate.publish(&self.window_id, confirmed);
         }
+    }
+
+    /// Confirms `status` as the detector would.
+    #[cfg(test)]
+    pub(crate) fn confirm(&self, status: DetectedStatus) {
+        self.publish_confirmed(ConfirmedStatus {
+            status,
+            evidence_since: tokio::time::Instant::now(),
+        });
     }
 
     /// Fails this window's status back to `Unknown(DetectorStopped)` once its
@@ -1934,6 +1978,9 @@ type WindowOpenedHook = Box<dyn Fn(&Arc<WindowEntry>) + Send + Sync>;
 /// [`WindowRegistry::add_kept_parcels_hook`].
 pub(crate) type KeptParcelsHook = Arc<dyn Fn(&Arc<WindowEntry>) + Send + Sync>;
 
+/// Starts following one window; see [`WindowRegistry::set_child_watcher`].
+pub(crate) type ChildWatcher = Box<dyn Fn(&Arc<WindowEntry>) + Send + Sync>;
+
 /// Starts or wakes one window's notice delivery agent; see
 /// [`WindowRegistry::set_notice_launcher`].
 pub(crate) type NoticeLauncher = Box<dyn Fn(&Arc<WindowEntry>) + Send + Sync>;
@@ -2002,6 +2049,9 @@ pub struct WindowRegistry {
     /// Starts or wakes a window's notice delivery agent. `None` until an IPC
     /// server is built on this registry: notices queued before then wait.
     notice_launcher: Mutex<Option<NoticeLauncher>>,
+    /// Taken before `entries`, and held while an entry is added to them, so
+    /// each entry is followed exactly once.
+    child_watcher: Mutex<Option<ChildWatcher>>,
     /// Caps concurrent workspace-key walks: they block and cannot be
     /// aborted, so an unbounded number would drain the shared blocking pool.
     workspace_walks: tokio::sync::Semaphore,
@@ -2076,6 +2126,7 @@ impl WindowRegistry {
             window_opened_hook: Mutex::new(None),
             kept_parcels_hooks: Mutex::new(Vec::new()),
             notice_launcher: Mutex::new(None),
+            child_watcher: Mutex::new(None),
             workspace_walks,
             mcp_config_write: AsyncMutex::new(()),
             wake_slots: crate::wake_file::WakeSlots::default(),
@@ -2241,6 +2292,7 @@ impl WindowRegistry {
             Some(folder) => self.leave_answers(folder, answers).await,
             None => None,
         };
+        provenance.facts.report_owed = Some(true);
 
         // Written outside `open_lock`, after the early rejection: a request
         // over the limit never touches the disk, and one slow write never
@@ -3006,7 +3058,11 @@ impl WindowRegistry {
         } else {
             DetectedStatus::Unknown(UnknownReason::NoDefinition)
         };
-        let task_report = Arc::new(TaskReport::default());
+        // A row that does not say is taken as owing none until an instruction
+        // arrives, so nothing is told of a window that may have reported.
+        let task_report = Arc::new(TaskReport::new(
+            provenance.facts.report_owed.unwrap_or(false),
+        ));
         let status_gate = StatusGate::new(
             initial_status,
             tokio::time::Instant::now(),
@@ -3059,6 +3115,7 @@ impl WindowRegistry {
             notice_wake: Notify::new(),
             inbox,
             task_report,
+            closers: Arc::default(),
             session_id: Mutex::new(None),
             provenance,
             mcp_connections: Arc::new(AtomicUsize::new(0)),
@@ -3100,12 +3157,18 @@ impl WindowRegistry {
         drop(detector_handle);
 
         {
-            // Under the entries lock, so a count never sees the window both
-            // as an entry and as an open in progress, nor as neither.
-            let mut entries = lock_recover(&self.entries);
-            entries.push(entry);
-            if let Some(opening) = opening {
-                opening.hand_over();
+            let child_watcher = lock_recover(&self.child_watcher);
+            {
+                // Under the entries lock, so a count never sees the window
+                // both as an entry and as an open in progress, nor as neither.
+                let mut entries = lock_recover(&self.entries);
+                entries.push(Arc::clone(&entry));
+                if let Some(opening) = opening {
+                    opening.hand_over();
+                }
+            }
+            if let Some(watch) = child_watcher.as_ref() {
+                watch(&entry);
             }
         }
         self.participation.raise();
@@ -3497,6 +3560,7 @@ impl WindowRegistry {
             }
         };
         {
+            let child_watcher = lock_recover(&self.child_watcher);
             let mut entries = lock_recover(&self.entries);
             let Some(slot) = entries
                 .iter_mut()
@@ -3508,6 +3572,10 @@ impl WindowRegistry {
                 return false;
             }
             *slot = Arc::clone(&entry);
+            drop(entries);
+            if let Some(watch) = child_watcher.as_ref() {
+                watch(&entry);
+            }
         }
         let question_gone = detector_handle.question_gone();
         spawn_exit_watcher(
@@ -3718,6 +3786,17 @@ impl WindowRegistry {
             launcher(entry);
         }
         *installed = Some(launcher);
+    }
+
+    /// Installs the IPC layer's `watcher` and runs it once for every window
+    /// entry, those registered so far and each later one. It must not call
+    /// back into the registry.
+    pub(crate) fn set_child_watcher(&self, watcher: ChildWatcher) {
+        let mut installed = lock_recover(&self.child_watcher);
+        for entry in lock_recover(&self.entries).iter() {
+            watcher(entry);
+        }
+        *installed = Some(watcher);
     }
 
     /// Whether every window is being terminated with the daemon.

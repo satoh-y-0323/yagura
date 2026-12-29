@@ -19,7 +19,7 @@ use yagura_daemon::mcp::tools::ToolError;
 use yagura_daemon::mcp::{DaemonTransport, RequesterIdentity, TransportError};
 use yagura_protocol::{
     AwaitingWindow, ClientMessage, DaemonMessage, DeliveryState, REPORT_SUMMARY_MAX_BYTES,
-    ReceivedReport, ReportOutcome, ReportTaskRef, WindowStatus,
+    ReceivedReport, ReportOutcome, ReportTaskRef, WindowEvent, WindowEventKind, WindowStatus,
 };
 
 /// Replays queued responses in order and records every request, so a test
@@ -382,6 +382,7 @@ async fn wait_for_report_sends_the_timeout_including_zero() {
         let transport = MockTransport::with_response(Ok(DaemonMessage::Reports {
             reports: Vec::new(),
             awaiting: None,
+            window_events: None,
         }));
 
         wait_for_report(&transport, wait_args(json!({ "timeout_sec": timeout_sec })))
@@ -424,6 +425,7 @@ async fn wait_for_report_reports_every_report_with_the_wire_keys_and_nulls() {
             },
         ],
         awaiting: None,
+        window_events: None,
     }));
 
     let result = wait_for_report(&transport, wait_args(json!({ "timeout_sec": 30 })))
@@ -469,6 +471,7 @@ async fn wait_for_report_reports_an_empty_list_when_nothing_arrived() {
     let transport = MockTransport::with_response(Ok(DaemonMessage::Reports {
         reports: Vec::new(),
         awaiting: None,
+        window_events: None,
     }));
 
     let result = wait_for_report(&transport, wait_args(json!({ "timeout_sec": 0 })))
@@ -490,6 +493,7 @@ async fn wait_for_report_includes_awaiting_when_the_daemon_reports_it() {
             status: WindowStatus::Running,
             mcp_connected: Some(true),
         }]),
+        window_events: None,
     }));
 
     let result = wait_for_report(&transport, wait_args(json!({ "timeout_sec": 0 })))
@@ -520,4 +524,39 @@ async fn wait_for_report_refuses_a_missing_timeout_before_any_round_trip() {
     let transport = MockTransport::never_called();
     let result = wait_for_report(&transport, wait_args(json!({}))).await;
     assert_refused_locally(result, &transport, "missing timeout_sec");
+}
+
+// --- wait_for_report surfaces what happened to a child --------------
+
+#[tokio::test]
+async fn wait_for_report_includes_window_events_when_the_daemon_reports_them() {
+    let transport = MockTransport::with_response(Ok(DaemonMessage::Reports {
+        reports: Vec::new(),
+        awaiting: None,
+        window_events: Some(vec![
+            WindowEvent {
+                window_id: "w-asking".to_string(),
+                event: WindowEventKind::WaitingApproval,
+            },
+            WindowEvent {
+                window_id: "w-gone".to_string(),
+                event: WindowEventKind::Exited,
+            },
+        ]),
+    }));
+
+    let result = wait_for_report(&transport, wait_args(json!({ "timeout_sec": 30 })))
+        .await
+        .expect("wait_for_report must succeed");
+
+    assert_eq!(
+        result,
+        json!({
+            "reports": [],
+            "window_events": [
+                { "window_id": "w-asking", "event": "waiting_approval" },
+                { "window_id": "w-gone", "event": "exited" },
+            ],
+        })
+    );
 }

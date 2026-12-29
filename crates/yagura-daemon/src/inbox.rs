@@ -319,6 +319,8 @@ pub struct Parcel {
     pub text: String,
     notice: bool,
     saved: bool,
+    /// Whether it only tells of other windows ([`Self::news`]).
+    news: bool,
     sent: Option<Sent>,
 }
 
@@ -362,8 +364,17 @@ impl Parcel {
             text: text.into(),
             notice: false,
             saved: true,
+            news: false,
             sent: None,
         }
+    }
+
+    /// This parcel as one that only tells what became of other windows: it
+    /// hands the CLI no work, so a window that reads it after its report owes
+    /// no other one. A next daemon does not know it of a kept parcel.
+    #[must_use]
+    pub(crate) fn news(self) -> Self {
+        Self { news: true, ..self }
     }
 
     /// This parcel as the envelope `id` that `sender` sent: it counts against
@@ -791,6 +802,9 @@ struct Held {
     /// Whether a door's confirmation has forgotten its row already (or owes
     /// that): nothing forgets it a second time.
     settled: bool,
+    /// Whether it was withdrawn while a door or a push carried it: it does not
+    /// wait again when they fail.
+    retracted: bool,
     end: Option<oneshot::Sender<ParcelEnd>>,
     /// Where it is, for its depositor to watch.
     place: watch::Sender<Place>,
@@ -816,6 +830,11 @@ impl Held {
             let _ = tx.send(end);
         }
     }
+}
+
+/// Whether any of `held` hands the CLI work, as all but news does.
+fn hands_work(held: &[Held]) -> bool {
+    held.iter().any(|held| !held.parcel.news)
 }
 
 /// Parcels a push has taken out of the inbox and not yet finished with.
@@ -1192,6 +1211,15 @@ impl Shared {
         }
     }
 
+    /// `held`, which a door or a push failed to hand over, without the
+    /// parcels withdrawn meanwhile, whose rows are forgotten.
+    fn drop_retracted(&self, held: Vec<Held>) -> Vec<Held> {
+        let (retracted, held): (Vec<Held>, Vec<Held>) =
+            held.into_iter().partition(|held| held.retracted);
+        self.forget(&retracted);
+        held
+    }
+
     /// Puts `held`, which no door took after all, back where its place in
     /// the inbox is; or ends it with the inbox, once that has ended.
     fn put_back(&self, state: &mut State, held: Vec<Held>) {
@@ -1201,7 +1229,7 @@ impl Shared {
             }
             return;
         }
-        for held in held {
+        for held in self.drop_retracted(held) {
             held.move_to(Place::Waiting);
             let position = state
                 .parcels
@@ -1226,7 +1254,7 @@ impl Shared {
             door.printed = true;
             // Once per door, whatever its parcels' records: a door hold holds
             // at least one parcel, and the CLI asked for what it took.
-            self.task_report.instruction_taken();
+            self.task_report.instruction_taken(hands_work(&door.held));
             let mut rows = Vec::new();
             if self.keeper.is_some() {
                 for held in door.held.iter_mut().filter(|held| held.parcel.saved) {
@@ -1555,6 +1583,7 @@ impl Inbox {
                     text: parcel.text,
                     notice: parcel.notice,
                     saved: true,
+                    news: false,
                     sent: None,
                 },
                 seq: parcel.seq,
@@ -1564,6 +1593,7 @@ impl Inbox {
                 depositor_forgets: false,
                 delivery: None,
                 settled: false,
+                retracted: false,
                 end: None,
                 place: watch::channel(Place::Waiting).0,
             });
@@ -1691,6 +1721,7 @@ impl Inbox {
             depositor_forgets: false,
             delivery: None,
             settled: false,
+            retracted: false,
             end: Some(tx),
             place: watch::channel(Place::Waiting).0,
         };
@@ -1986,7 +2017,9 @@ impl Inbox {
         match end {
             PushEnd::Taken => {
                 let at = *self.shared.status.borrow();
-                self.shared.task_report.instruction_arrived(&at);
+                self.shared
+                    .task_report
+                    .handed_over(&at, hands_work(&carried.held));
                 self.shared.forget_ended(&carried.held);
                 for held in carried.held {
                     held.settle(ParcelEnd::Taken);
@@ -1999,7 +2032,7 @@ impl Inbox {
                     }
                 }
                 None => {
-                    for held in carried.held.into_iter().rev() {
+                    for held in self.shared.drop_retracted(carried.held).into_iter().rev() {
                         held.move_to(Place::Waiting);
                         state.parcels.push_front(held);
                     }
@@ -2050,6 +2083,27 @@ impl Inbox {
                 ended: door.ended.subscribe(),
             },
             None => Withdrawal::Gone,
+        }
+    }
+
+    /// Withdraws every parcel named `key`, of which nothing is true any more.
+    /// One a door or a push carries reaches the CLI if they hand it over, and
+    /// does not wait again if they fail.
+    pub fn retract(&self, key: &str) {
+        let mut state = self.shared.lock();
+        while let Some(removed) = state.remove_waiting(key) {
+            self.shared.forget([&removed]);
+        }
+        let State {
+            carrying, doors, ..
+        } = &mut *state;
+        for held in carrying
+            .iter_mut()
+            .flat_map(|carried| carried.held.iter_mut())
+            .chain(doors.iter_mut().flat_map(|door| door.held.iter_mut()))
+            .filter(|held| held.parcel.key == key)
+        {
+            held.retracted = true;
         }
     }
 
