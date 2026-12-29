@@ -4,9 +4,11 @@
  * already been put in front of the user.
  *
  * Those who ask take turns, so that one that asks a lot does not keep the
- * others waiting: next is always the first request of whoever has gone longest
- * without a turn. What one asks for keeps the order it came in, and a request
- * that has been put on screen is never overtaken.
+ * others waiting. They stand in a line: whoever asks while nothing of theirs
+ * waits goes to its end, and so does whoever had a request put on screen, so
+ * nobody who comes later gets ahead of one who waits. What one asks for keeps
+ * the order it came in, and a request that has been put on screen is never
+ * overtaken.
  *
  * Pure state -> state: no IPC, no store, and no clock of its own -- what
  * depends on the time takes `now` from its caller.
@@ -35,9 +37,12 @@ export interface ApprovalQueueState {
   readonly decisionFailures: ReadonlyMap<string, UiText | DisplayLine>;
   /** When the daemon denies each request by itself, on the caller's clock; none for one it did not say of. */
   readonly deadlines: ReadonlyMap<string, number>;
-  /** Ids of the pending requests that have been put on screen, in the order they were. */
+  /**
+   * Ids of the pending requests that have been put on screen, in the order they were; one whose
+   * decision did not take effect counts from when it is offered again.
+   */
   readonly drawnIds: readonly string[];
-  /** Who had a request put on screen, the last one at the end; see {@link sourceOf}. */
+  /** The line of those who take turns, the next one first; see {@link sourceOf}. */
   readonly turns: readonly string[];
 }
 
@@ -70,15 +75,43 @@ function arrange(state: ApprovalQueueState): ApprovalQueueState {
       const source = sourceOf(request);
       const round = ahead.get(source) ?? 0;
       ahead.set(source, round + 1);
-      return { request, round, lastTurn: turns.indexOf(source) };
+      return { request, round, place: turns.indexOf(source) };
     })
-    .sort((a, b) => a.round - b.round || a.lastTurn - b.lastTurn);
+    .sort((a, b) => a.round - b.round || a.place - b.place);
   return {
     ...state,
     items: [...drawn, ...waiting.map(({ request }) => request)],
-    // With nobody waiting, only who went last matters: they do not go first again.
+    // Once nobody waits the line starts anew, so that it does not grow without end.
     turns: items.length === 0 ? turns.slice(-1) : turns,
   };
+}
+
+/** `turns` with `source` at the end of the line. */
+function lineUp(turns: readonly string[], source: string): readonly string[] {
+  return [...turns.filter((other) => other !== source), source];
+}
+
+/** `state` with `request`, not in its turn yet; whoever asks keeps a place they wait in. */
+function add(
+  state: ApprovalQueueState,
+  request: ApprovalRequest,
+  nowMs: number
+): ApprovalQueueState {
+  const source = sourceOf(request);
+  const isWaiting = state.items.some(
+    (entry) => sourceOf(entry) === source && !state.drawnIds.includes(entry.request_id)
+  );
+  return {
+    ...state,
+    items: [...state.items, request],
+    deadlines: withDeadline(state.deadlines, request, nowMs),
+    turns: isWaiting ? state.turns : lineUp(state.turns, source),
+  };
+}
+
+/** `drawnIds` with those of `ids` it holds behind the others. */
+function behindDrawn(drawnIds: readonly string[], ids: ReadonlySet<string>): readonly string[] {
+  return [...drawnIds.filter((id) => !ids.has(id)), ...drawnIds.filter((id) => ids.has(id))];
 }
 
 /** `deadlines` with that of `request`, which was handed over at `nowMs`. */
@@ -109,11 +142,7 @@ export function enqueue(
   if (holds(state, request.request_id)) {
     return state;
   }
-  return arrange({
-    ...state,
-    items: [...state.items, request],
-    deadlines: withDeadline(state.deadlines, request, nowMs),
-  });
+  return arrange(add(state, request, nowMs));
 }
 
 /**
@@ -169,7 +198,7 @@ export function resolve(state: ApprovalQueueState, requestId: string): ApprovalQ
  * reported it, and forgetting that would count it as never seen once it is
  * withdrawn. In-flight marks are dropped wholesale instead, because a
  * decision's round trip may have been lost with the connection and may be
- * retried.
+ * retried; such a request comes behind the ones that are on screen by now.
  * @param state the current queue
  * @param requests the pending list the daemon reported
  * @param nowMs when it was handed over, on the clock of {@link enqueue}
@@ -182,18 +211,25 @@ export function reset(
   const shownIds = new Set(
     requests.map((entry) => entry.request_id).filter((id) => state.shownIds.has(id))
   );
-  return arrange({
-    items: [...requests],
+  const kept = requests.filter(({ request_id }) => holds(state, request_id));
+  const isKept = (id: string): boolean => kept.some((entry) => entry.request_id === id);
+  const survived: ApprovalQueueState = {
+    items: kept,
     shownIds,
     inFlightIds: new Set(),
     decisionFailures: new Map(),
-    deadlines: requests.reduce<ReadonlyMap<string, number>>(
+    deadlines: kept.reduce<ReadonlyMap<string, number>>(
       (deadlines, request) => withDeadline(deadlines, request, nowMs),
       new Map()
     ),
-    drawnIds: state.drawnIds.filter((id) => requests.some((entry) => entry.request_id === id)),
+    drawnIds: behindDrawn(state.drawnIds, state.inFlightIds).filter(isKept),
     turns: state.turns,
-  });
+  };
+  return arrange(
+    requests
+      .filter(({ request_id }) => !isKept(request_id))
+      .reduce((queue, request) => add(queue, request, nowMs), survived)
+  );
 }
 
 /**
@@ -258,11 +294,10 @@ export function markDrawn(state: ApprovalQueueState, requestId: string): Approva
   if (request === undefined || state.drawnIds.includes(requestId)) {
     return state;
   }
-  const source = sourceOf(request);
   return arrange({
     ...state,
     drawnIds: [...state.drawnIds, requestId],
-    turns: [...state.turns.filter((other) => other !== source), source],
+    turns: lineUp(state.turns, sourceOf(request)),
   });
 }
 
@@ -303,24 +338,30 @@ export interface AskedIn {
  * while that band is in view, else in the card, so that none waits unseen.
  * @param state the current queue
  * @param bandWindowId the window whose band is in view, `null` when there is none
- * @param inCard the request the card shows until now, which stays there ahead of one that comes
- *   over from a band
+ * @param inView the request each place shows until now, which stays ahead of any other that is
+ *   asked there: one that comes over from the other place, or one that is offered again
  */
 export function askedIn(
   state: ApprovalQueueState,
   bandWindowId: string | null,
-  inCard: string | null = null
+  inView: Record<keyof AskedIn, string | null> = { band: null, card: null }
 ): AskedIn {
   const isInBand = ({ requester }: ApprovalRequest): boolean =>
     bandWindowId !== null && requester.kind === 'window' && requester.window_id === bandWindowId;
-  const ofCard = state.items.filter((request) => !isInBand(request));
-  const isStaying = ({ request_id }: ApprovalRequest): boolean => request_id === inCard;
+  const isNotInBand = (request: ApprovalRequest): boolean => !isInBand(request);
+  const startingWith = (
+    items: readonly ApprovalRequest[],
+    ids: readonly (string | null)[]
+  ): ApprovalQueueState => ({
+    ...state,
+    items: [
+      ...ids.flatMap((id) => items.find((entry) => entry.request_id === id) ?? []),
+      ...items.filter((entry) => !ids.includes(entry.request_id)),
+    ],
+  });
   return {
-    band: { ...state, items: state.items.filter(isInBand) },
-    card: {
-      ...state,
-      items: [...ofCard.filter(isStaying), ...ofCard.filter((request) => !isStaying(request))],
-    },
+    band: startingWith(state.items.filter(isInBand), [inView.band, inView.card]),
+    card: startingWith(state.items.filter(isNotInBand), [inView.card, inView.band]),
   };
 }
 
@@ -437,7 +478,7 @@ export function settleDecision(
 /**
  * Records that a request's decision certainly did not take effect: the daemon
  * could not be reached nor started, or it refused the decision. The request
- * is offered again and remembered as failed. An id that is not in flight is
+ * is offered again, behind what is on screen by now, and remembered as failed. An id that is not in flight is
  * ignored, so a failure landing after the request was decided or withdrawn
  * cannot mark a later request that reuses the id.
  * @param state the current queue
@@ -456,7 +497,12 @@ export function failDecision(
   inFlightIds.delete(requestId);
   const decisionFailures = new Map(state.decisionFailures);
   decisionFailures.set(requestId, line);
-  return { ...state, inFlightIds, decisionFailures };
+  return arrange({
+    ...state,
+    inFlightIds,
+    decisionFailures,
+    drawnIds: behindDrawn(state.drawnIds, new Set([requestId])),
+  });
 }
 
 /**

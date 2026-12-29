@@ -884,7 +884,7 @@ describe('whose request is asked next', () => {
     expect(asked).toEqual(['a1', 'b1', 'a2', 'b2', 'a3']);
   });
 
-  it('lets one request at most of a window that asks again each time go ahead of another window', () => {
+  it('lets one request at most of a window that asks again each time go ahead of another window, after the one on screen', () => {
     let queue = drawFirst(queueOf(...[1, 2, 3, 4].map((n) => from('a', `a${n}`))));
     queue = enqueue(queue, from('b', 'b1'));
 
@@ -895,17 +895,67 @@ describe('whose request is asked next', () => {
       queue = drawFirst(enqueue(resolve(queue, request_id), from('a', `a${n}`)));
     }
 
-    expect(asked.indexOf('b1')).toBe(1);
+    expect(asked.indexOf('b1')).toBe(2);
   });
 
-  it('does not put a window first again that asks right after the last request was answered', () => {
-    let queue = resolve(drawFirst(queueOf(from('a', 'a1'))), 'a1');
-    queue = [from('a', 'a2'), from('b', 'b1')].reduce(enqueue, queue);
+  /** What is asked while each request that is settled is followed by one from a window not seen before. */
+  const askedWithNewcomers = (start: ApprovalQueueState, count: number): string[] => {
+    const asked: string[] = [];
+    let queue = start;
+    for (let n = 0; n < count; n += 1) {
+      queue = drawFirst(queue);
+      const { request_id } = head(queue) ?? { request_id: 'none' };
+      asked.push(request_id);
+      queue = enqueue(resolve(queue, request_id), from(`new-${n}`, `new-${n}`));
+    }
+    return asked;
+  };
 
-    expect(idsOf(queue)).toEqual(['b1', 'a2']);
+  it('puts new windows behind the second request of one that has had a turn, however many come', () => {
+    const queue = queueOf(from('a', 'a1'), from('b', 'b1'), from('a', 'a2'), from('a', 'a3'));
+
+    // The third stands behind those who came before the second was on screen, and no others.
+    expect(askedWithNewcomers(queue, 7)).toEqual([
+      'a1',
+      'b1',
+      'a2',
+      'new-0',
+      'new-1',
+      'a3',
+      'new-2',
+    ]);
   });
 
-  it('keeps no record of who had a turn but of the last one, once nobody waits', () => {
+  it('puts new windows behind one that asked again after its turn', () => {
+    const queue = drawFirst(queueOf(from('a', 'a1'), from('b', 'b1')));
+    const again = enqueue(resolve(queue, 'a1'), from('a', 'a2'));
+
+    expect(askedWithNewcomers(again, 4)).toEqual(['b1', 'a2', 'new-0', 'new-1']);
+  });
+
+  it('puts a window that asks again behind one that waits, also when nobody waited in between', () => {
+    for (const queue of [
+      drawFirst(queueOf(from('a', 'a1'))),
+      resolve(drawFirst(queueOf(from('a', 'a1'))), 'a1'),
+    ]) {
+      const next = [from('b', 'b1'), from('a', 'a2')].reduce(enqueue, queue);
+      expect(idsOf(next).filter((id) => id !== 'a1')).toEqual(['b1', 'a2']);
+    }
+  });
+
+  it.each([
+    ['a decision that failed', (queue: ApprovalQueueState) => failDecision(queue, 'a1', LINE)],
+    [
+      'a new connection',
+      (queue: ApprovalQueueState) => reset(queue, [from('a', 'a1'), from('b', 'b1')]),
+    ],
+  ])('offers a request again behind the one on screen by then, after %s', (_, offerAgain) => {
+    const sent = markInFlight(drawFirst(queueOf(from('a', 'a1'), from('b', 'b1'))), 'a1');
+
+    expect(idsOf(offerAgain(drawFirst(sent)))).toEqual(['b1', 'a1']);
+  });
+
+  it('keeps no line but its last one, once nobody waits', () => {
     let queue = emptyQueue();
     for (const windowId of ['a', 'b', 'c']) {
       queue = drawFirst(enqueue(queue, from(windowId, windowId)));
@@ -950,7 +1000,7 @@ describe('whose request is asked next', () => {
       from('c', 'c1'),
     ]);
 
-    expect(idsOf(next)).toEqual(['b1', 'a1', 'c1', 'b2', 'a2']);
+    expect(idsOf(next)).toEqual(['b1', 'a1', 'b2', 'c1', 'a2']);
   });
 });
 
@@ -981,9 +1031,19 @@ describe('askedIn', () => {
   it('leaves the request the card shows there when one comes over from a band', () => {
     const queue = markDrawn(markDrawn(queued, 'shown-1'), 'other');
 
-    expect(idsOf(askedIn(queue, null, 'other').card).slice(0, 2)).toEqual(['other', 'shown-1']);
+    const inView = { band: 'shown-1', card: 'other' };
+    expect(idsOf(askedIn(queue, null, inView).card).slice(0, 2)).toEqual(['other', 'shown-1']);
     // One that is asked in the band by now does not stay.
-    expect(idsOf(askedIn(queue, 'w-shown', 'shown-1').card)[0]).toBe('other');
+    const moved = askedIn(queue, 'w-shown', { band: null, card: 'shown-1' });
+    expect(idsOf(moved.card)[0]).toBe('other');
+  });
+
+  it('leaves the request a band shows there when one before it is offered again', () => {
+    const sent = markInFlight(queued, 'shown-1');
+    const failed = failDecision(sent, 'shown-1', LINE);
+    const inView = { band: 'shown-2', card: null };
+
+    expect(idsOf(askedIn(failed, 'w-shown', inView).band)).toEqual(['shown-2', 'shown-1']);
   });
 
   it('goes on to the next request of the window while the first is on its way, and back if it failed', () => {

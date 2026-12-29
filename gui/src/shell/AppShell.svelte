@@ -1282,7 +1282,7 @@
   // whether it fits, and what does not fit is asked in the card; until it is measured, neither
   // place shows the request.
   $: currentId = current?.windowId ?? null;
-  $: askedInPlace = approvalQueue.askedIn(approvals, currentId, drawnInCard());
+  $: askedInPlace = approvalQueue.askedIn(approvals, currentId, shownByPlace());
   $: bandRequest = approvalQueue.head(askedInPlace.band);
   // A request that is over keeps its place, and like any other goes to the card for want of a band.
   let endedIn: 'band' | 'card' | null;
@@ -1298,7 +1298,7 @@
   $: measuredFit = bandFit?.requestId === bandId ? (bandFit?.fit ?? null) : null;
   $: asked =
     measuredFit?.fits === false
-      ? approvalQueue.askedIn(approvals, null, drawnInCard())
+      ? approvalQueue.askedIn(approvals, null, shownByPlace())
       : askedInPlace;
   $: cardRequest = approvalQueue.head(asked.card);
   let currentRect: WindowRect | null;
@@ -2659,9 +2659,9 @@
     return [bandDisplay.drawnId, cardDisplay.drawnId];
   }
 
-  /** What the card shows; a function for the same reason. */
-  function drawnInCard(): string | null {
-    return cardDisplay.drawnId;
+  /** The same by place. */
+  function shownByPlace(): Record<'band' | 'card', string | null> {
+    return { band: bandDisplay.drawnId, card: cardDisplay.drawnId };
   }
 
   function syncBandDisplay(now: ApprovalDisplayNow): void {
