@@ -220,8 +220,9 @@ impl ReportInboxes {
     }
 
     /// Records `event` as told once its line, `notice`, is kept, which a next
-    /// daemon hands over, or at the latest when the CLI took it; and stops holding it once the line left the inbox:
-    /// the CLI took it, or it was withdrawn.
+    /// daemon hands over, or at the latest when the CLI took it; and stops
+    /// holding it once the line left the inbox: the CLI took it, or it was
+    /// withdrawn.
     fn follow_line(
         self: &Arc<Self>,
         parent: &str,
@@ -233,13 +234,16 @@ impl ReportInboxes {
         let inboxes = Arc::clone(self);
         let parent = parent.to_string();
         tokio::spawn(async move {
-            // One a wait has taken meanwhile is told by that wait's answer.
-            if saving.outcome().await == SaveOutcome::Saved
-                && lock_recover(&inboxes.inboxes)
+            if saving.outcome().await == SaveOutcome::Saved {
+                // One a wait has taken meanwhile is told by that wait's
+                // answer. None takes it while the lock is held.
+                let held = lock_recover(&inboxes.inboxes);
+                if held
                     .get(&parent)
                     .is_some_and(|inbox| inbox.holds_line(&event, notice))
-            {
-                inboxes.settle(&event);
+                {
+                    inboxes.settle(&event);
+                }
             }
             // Whatever the end is, the line waits no more.
             if matches!(
