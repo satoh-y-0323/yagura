@@ -103,7 +103,7 @@ export type FocusRequest<P, E> =
   | { kind: 'after-menu'; origin: ModalOrigin<P, E> }
   /**
    * What yagura asked permission for is no longer in view where the focus was: it is settled, or
-   * `isStillAsked` in the other place or behind the request there.
+   * `isStillAsked`: in the other place, behind the request there, or over with that still to read.
    */
   | { kind: 'after-approval'; origin: ModalOrigin<P, E>; isStillAsked: boolean }
   /** The panel `closing` closed; `currentWindowId` was current when it opened. */
@@ -143,7 +143,7 @@ export interface FocusNow<P, E> {
   /** Whether focus can go back to the button that opened something: {@link isInputTarget}, or a window control. */
   canGoBackTo: (element: E) => boolean;
   isOpen: (panel: P) => boolean;
-  /** The Deny button of the oldest request in view, or null. */
+  /** The first button of the first request in view, or null: Deny, or what leaves one that is over. */
   deny: E | null;
   /** The open panels, most recently focused first. */
   recentPanels: readonly P[];

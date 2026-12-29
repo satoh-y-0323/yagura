@@ -19,7 +19,7 @@ The screen is otherwise calm, so that a lit lamp is the first thing you see.
 | The first screen, its form and the watchtower | `FirstScreen.svelte`, `StartForm.svelte`, `Watchtower.svelte` in `gui/src/components/`; when the lamp is lit: `gui/src/shell/WorkArea.svelte` |
 | The choice of CLI and folder, on the first screen and in the form for a new window | `gui/src/components/LaunchChoice.svelte` |
 | The header of a window | `gui/src/components/WindowHeader.svelte` |
-| The band and the card that ask for permission | `gui/src/components/ApprovalDialog.svelte`; where the card is drawn: `gui/src/session/approval-card-place.ts` |
+| The band and the card that ask for permission | `gui/src/components/ApprovalDialog.svelte`, and `ApprovalEnded.svelte` for one that is over; where the card is drawn: `gui/src/session/approval-card-place.ts` |
 | The map of every window, and one window on it | `gui/src/shell/MapPage.svelte`, `gui/src/components/MapTile.svelte` |
 | The Board, one task on it, and its details | `BoardPage.svelte`, `PlanBoard.svelte`, `TaskCard.svelte`, `TaskDetail.svelte` in `gui/src/components/`; the column of a task: `gui/src/plans/task-stages.ts` |
 | The Settings page and its sections | `SettingsPage.svelte` and the component of each section in `gui/src/components/`; the look of a row: the `settings-` classes in `gui/src/styles/components.css`; the order of the sections: `gui/src/settings/settings-sections.ts` |
@@ -284,6 +284,12 @@ dialog or another application in between. When the request you are on moves or h
 the focus goes to **Deny** of the one in view. `Tab` and `Shift+Tab` come in at **Deny** too. The buttons do nothing until
 they have been in view in one place for half a second, so that a click or a key meant for something else, or for the
 request before, does not answer.
+
+A request that ends without an answer while the keyboard is on it leaves **This request is over** in its place, so that
+the key meant for it does not go to the terminal. It waits for nobody, so it lies on the ground of a page and not on
+the lamp: what was asked, how it ended, and one button that says where the focus goes. It is gone once that is pressed
+or the focus moves elsewhere; the next request for that place waits until then, and a small line counts those that do.
+Where the keyboard is anywhere else, the request just goes.
 
 ### The Notification Bar
 

@@ -12,6 +12,7 @@
   import AddWindowDialog from '../components/AddWindowDialog.svelte';
   import AlertStrip from '../components/AlertStrip.svelte';
   import ApprovalDialog from '../components/ApprovalDialog.svelte';
+  import ApprovalEnded from '../components/ApprovalEnded.svelte';
   import BoardPage from '../components/BoardPage.svelte';
   import ChatDrawer from '../components/ChatDrawer.svelte';
   import CommandPicker from '../components/CommandPicker.svelte';
@@ -294,8 +295,14 @@
     type ApprovalDisplay,
     type ApprovalDisplayNow,
   } from '../session/approval-display';
+  import {
+    askedBesideEnded,
+    staysAfterEnd,
+    type EndedRequest,
+    type EndReason,
+  } from '../session/approval-ended';
   import { originAfterMove } from '../session/approval-focus';
-  import { approvalFactsOf } from '../session/approval-target';
+  import { approvalFactsOf, headlineOf } from '../session/approval-target';
   import type { WithdrawReason } from '../session/approval-types';
   import {
     plansAttention,
@@ -515,6 +522,7 @@
     forms,
     errors,
     banners,
+    buttons,
     nav,
     describeDetectionWarning,
     describeDiscardedKeymapEntries,
@@ -990,6 +998,12 @@
   let cardNeeds: { requestId: string; needs: CardNeeds } | null = null;
   // Where the focus was when it moved into what is asked, `null` while the user is elsewhere.
   let approvalOrigin: ModalOrigin<PanelId, HTMLElement> | null = null;
+  /** The request the focus came to last, `null` like the above. */
+  let askedAtFocus: string | null = null;
+  /** The request that ended with the focus on it, until the user leaves it. */
+  let ended: EndedRequest | null = null;
+  /** Whether the focus goes from it to a terminal. */
+  let isEndedOverTerminal = false;
   // Never set back, unlike the time of day; it runs only while something is asked.
   const APPROVAL_TICK_MS = 1_000;
   let approvalNowMs = performance.now();
@@ -1270,7 +1284,18 @@
   $: currentId = current?.windowId ?? null;
   $: askedInPlace = approvalQueue.askedIn(approvals, currentId, drawnInCard());
   $: bandRequest = approvalQueue.head(askedInPlace.band);
-  $: measuredFit = bandFit?.requestId === bandRequest?.request_id ? (bandFit?.fit ?? null) : null;
+  // A request that is over keeps its place, and like any other goes to the card for want of a band.
+  let endedIn: 'band' | 'card' | null;
+  $: endedIn =
+    ended === null
+      ? null
+      : ended.windowId !== null &&
+          ended.windowId === currentId &&
+          !(bandFit?.requestId === ended.requestId && !bandFit.fit.fits)
+        ? 'band'
+        : 'card';
+  $: bandId = endedIn === 'band' ? ended?.requestId : bandRequest?.request_id;
+  $: measuredFit = bandFit?.requestId === bandId ? (bandFit?.fit ?? null) : null;
   $: asked =
     measuredFit?.fits === false
       ? approvalQueue.askedIn(approvals, null, drawnInCard())
@@ -1284,8 +1309,8 @@
         ? placedRect(current.display, area)
         : maximizedRect(area);
   $: cardWidths = approvalCardWidths(workSurface.width);
-  $: measuredNeeds =
-    cardNeeds?.requestId === cardRequest?.request_id ? (cardNeeds?.needs ?? null) : null;
+  $: cardId = endedIn === 'card' ? ended?.requestId : cardRequest?.request_id;
+  $: measuredNeeds = cardNeeds?.requestId === cardId ? (cardNeeds?.needs ?? null) : null;
   $: cardPlace = approvalCardPlace(
     workSurface,
     measuredFit?.fits === true && currentRect !== null
@@ -1299,12 +1324,25 @@
       : null,
     measuredNeeds
   );
-  $: askedNow = approvalQueue.askedAtOnce(approvals, asked, {
-    isBandReady: measuredFit?.fits === true,
-    isCardReady: measuredNeeds !== null,
-    haveRoom: !cardPlace.coversBand,
-    inView: drawnRequestIds(),
-  });
+  $: isBandReady = measuredFit?.fits === true;
+  $: isCardReady = measuredNeeds !== null;
+  $: besideEnded =
+    endedIn === null
+      ? null
+      : askedBesideEnded(approvals, asked, endedIn, {
+          isOtherReady: endedIn === 'band' ? isCardReady : isBandReady,
+          isEndedReady: endedIn === 'band' ? isBandReady : isCardReady,
+          haveRoom: !cardPlace.coversBand,
+          inView: drawnRequestIds(),
+        });
+  $: askedNow =
+    besideEnded ??
+    approvalQueue.askedAtOnce(approvals, asked, {
+      isBandReady,
+      isCardReady,
+      haveRoom: !cardPlace.coversBand,
+      inView: drawnRequestIds(),
+    });
   $: totalAsked = approvalQueue.awaitingAnswerCount(approvals);
   $: isCovered = isAskCovered({
     openDialogs: openModalCount,
@@ -1313,18 +1351,24 @@
     isNoticeListOpen: isNoticeCenterOpen,
     isWindowListOpen: isListOpen,
   });
+  // The size of the area too, as what changes it can also move the area.
+  $: bandSpot = JSON.stringify([area, currentRect, measuredFit?.top]);
+  // What the work area shows under it does not move it.
+  $: cardSpot = JSON.stringify([workSurface, cardPlace.top, cardPlace.width]);
   $: syncBandDisplay({
     requestId: askedNow.band.isShown ? (bandRequest?.request_id ?? null) : null,
     isCovered,
-    // The size of the area too, as what changes it can also move the area.
-    place: JSON.stringify([area, currentRect, measuredFit?.top]),
+    place: bandSpot,
   });
   $: syncCardDisplay({
     requestId: askedNow.card.isShown ? (cardRequest?.request_id ?? null) : null,
     isCovered,
-    // What the work area shows under it does not move it.
-    place: JSON.stringify([workSurface, cardPlace.top, cardPlace.width]),
+    place: cardSpot,
   });
+  $: endedSeenAs = isCovered ? null : `${endedIn} ${endedIn === 'band' ? bandSpot : cardSpot}`;
+  $: endedCloseLabel = isEndedOverTerminal ? buttons.backToTerminal : buttons.close;
+  $: takeFocusToEnded(ended?.requestId, endedIn);
+  $: void rereadEndedReturn(ended, $registry.windows, workView);
 
   $: workView = workViewOf($shell);
   // The window keyboard operations act on; derived so no second record of it can drift.
@@ -2636,12 +2680,13 @@
    * Follows one place from one step to the next. The buttons go with the request they were
    * about, however that ended, so the keyboard goes back to where it came from if it was on one
    * of them, unless the user has already sent it elsewhere or to the other request. While that
-   * request only waits out of view, the keyboard stays with what is asked. A request that is
-   * drawn, and one the user has seen, is recorded as such.
+   * request only waits out of view, the keyboard stays with what is asked; on one that is over it
+   * stays until the user leaves that. A request that is drawn, and one the user has seen, is
+   * recorded as such.
    */
   function noteAsked(before: ApprovalDisplay, after: ApprovalDisplay): void {
     const isGone = before.drawnId !== null && before.drawnId !== after.drawnId;
-    if (isGone && approvalOrigin !== null) {
+    if (isGone && approvalOrigin !== null && ended === null) {
       const at = document.activeElement?.closest<HTMLElement>('[data-approval]') ?? null;
       if (at === null || at.dataset['approval'] === before.drawnId) {
         const isStillAsked = approvalQueue.isAwaitingAnswer(approvals, before.drawnId);
@@ -2658,6 +2703,78 @@
     }
   }
 
+  /** Leaves word of `requestId` in its place if the keyboard is on it; called before it is dropped. */
+  function noteEnded(requestId: string, reason: EndReason): void {
+    const request = approvals.items.find((entry) => entry.request_id === requestId);
+    const keyboard = {
+      onRequest: approvalOrigin === null ? null : askedAtFocus,
+      site: focusSiteOf(document.activeElement),
+    };
+    if (
+      request === undefined ||
+      !staysAfterEnd(approvals, requestId, drawnRequestIds(), keyboard)
+    ) {
+      return;
+    }
+    isEndedOverTerminal = returnsToTerminal();
+    ended = {
+      requestId,
+      windowId: bandDisplay.drawnId === requestId ? currentId : null,
+      headline: headlineOf(request, true),
+      reason,
+    };
+  }
+
+  /** Whether the focus goes from what is asked to a terminal, where the next keys are typed. */
+  function returnsToTerminal(): boolean {
+    if (approvalOrigin === null) {
+      return false;
+    }
+    const back = resolveFocusRequest(
+      { kind: 'after-modal', subject: null, origin: approvalOrigin },
+      focusNow()
+    );
+    return back.kind === 'element'
+      ? isTerminalInput(back.element)
+      : back.kind === 'move' && back.move.kind === 'terminal';
+  }
+
+  /** Reads {@link returnsToTerminal} again once `_changed`, which it depends on, is drawn. */
+  async function rereadEndedReturn(
+    now: EndedRequest | null,
+    ..._changed: unknown[]
+  ): Promise<void> {
+    if (now !== null) {
+      await tick();
+      isEndedOverTerminal = returnsToTerminal();
+    }
+  }
+
+  /**
+   * Takes the focus to the request that is over where it is drawn now, each time that changes,
+   * unless it is somewhere else by then.
+   */
+  function takeFocusToEnded(requestId: string | undefined, place: 'band' | 'card' | null): void {
+    if (requestId !== undefined && place !== null && approvalOrigin !== null) {
+      pendingFocus.offer({ kind: 'after-approval', origin: approvalOrigin, isStillAsked: true });
+    }
+  }
+
+  /** The user is done with the request that is over: the focus goes back to where it came from. */
+  function closeEnded(): void {
+    const origin = approvalOrigin;
+    leaveEnded();
+    if (origin !== null) {
+      pendingFocus.offer({ kind: 'after-approval', origin, isStillAsked: false });
+    }
+  }
+
+  /** The focus has gone elsewhere, so nothing is left to be told of the request that is over. */
+  function leaveEnded(): void {
+    ended = null;
+    approvalOrigin = null;
+  }
+
   /**
    * Drops a request the daemon withdrew. One that expired before it was ever
    * displayed is counted for its notice instead of disappearing without the
@@ -2666,6 +2783,7 @@
    * disconnecting, is not an unnoticed expiry.
    */
   function withdrawApproval(requestId: string, reason: WithdrawReason): void {
+    noteEnded(requestId, reason);
     const request = approvals.items.find((entry) => entry.request_id === requestId);
     if (request !== undefined) {
       // The notice reports the request from the same facts it is asked with.
@@ -3149,7 +3267,17 @@
 
   function resolveHeldFocus(request: HeldFocusRequest): FocusReturn {
     if (request.kind !== 'view-continuation') {
-      return resolveFocusRequest(request, focusNow());
+      const isBackToEnded =
+        ended !== null &&
+        (request.kind === 'after-modal' || request.kind === 'after-menu') &&
+        request.origin.element?.isConnected === false;
+      return resolveFocusRequest(
+        // The request was there when that opened, and what is left of it is there now.
+        isBackToEnded
+          ? { kind: 'after-approval', origin: request.origin, isStillAsked: true }
+          : request,
+        focusNow()
+      );
     }
     const active = document.activeElement;
     return resolveViewContinuation(request, focusNow(), {
@@ -3365,17 +3493,22 @@
     pendingFocus.request(move.kind === 'surface-home' ? move : { kind: 'move', move });
   }
 
-  /** The Deny button of each request that is drawn, in the order they are asked. */
+  /**
+   * The button to come to first of each request that is drawn: of the one that is over, then Deny
+   * of the others in the order they are asked.
+   */
   function drawnDenyButtons(): HTMLElement[] {
     const drawn = drawnRequestIds();
-    return approvals.items.flatMap(({ request_id }) => {
-      const button = drawn.includes(request_id)
-        ? document.querySelector<HTMLElement>(
-            `[data-approval="${CSS.escape(request_id)}"] [data-approval-first]`
-          )
-        : null;
-      return button === null ? [] : [button];
-    });
+    const asked = approvals.items.map(({ request_id }) => request_id);
+    return [
+      ...(ended === null ? [] : [ended.requestId]),
+      ...asked.filter((requestId) => drawn.includes(requestId)),
+    ].flatMap(
+      (requestId) =>
+        document.querySelector<HTMLElement>(
+          `[data-approval="${CSS.escape(requestId)}"] [data-approval-first]`
+        ) ?? []
+    );
   }
 
   /**
@@ -3392,6 +3525,10 @@
     const next = denyButtons[at + 1];
     if (next !== undefined) {
       focusAsLastInput(next);
+      return;
+    }
+    if (ended !== null && focusSiteOf(active) === 'asked') {
+      closeEnded();
       return;
     }
     if (approvalOrigin !== null && focusSiteOf(active) === 'asked') {
@@ -3504,6 +3641,9 @@
     approvalNowMs = performance.now();
     const next = change(approvalNowMs);
     const arrived = approvalQueue.newlyHeld(approvals, next);
+    if (askedAtFocus !== null && !approvalQueue.holds(next, askedAtFocus)) {
+      noteEnded(askedAtFocus, 'reconnected');
+    }
     approvals = next;
     if (arrived.length === 0) {
       return;
@@ -3607,7 +3747,7 @@
     toggleSettings,
     toggleNotifications: toggleNoticeCenter,
     toggleSidebarFocus,
-    isAsked: () => bandDisplay.drawnId !== null || cardDisplay.drawnId !== null,
+    isAsked: () => ended !== null || bandDisplay.drawnId !== null || cardDisplay.drawnId !== null,
     toggleHeaderFocus,
   };
   const runShortcut = createShortcutRunner(runnerDeps);
@@ -3787,9 +3927,19 @@
   /** Remembers where the focus came from to what is asked; heard before the panels are. */
   function noteApprovalFocus({ target, relatedTarget }: FocusEvent): void {
     const from = focusSiteOf(relatedTarget);
-    approvalOrigin = originAfterMove(approvalOrigin, { from, to: focusSiteOf(target) }, () =>
+    const to = focusSiteOf(target);
+    approvalOrigin = originAfterMove(approvalOrigin, { from, to }, () =>
       modalOrigin(from === 'page' && relatedTarget instanceof Element ? relatedTarget : null)
     );
+    if (to === 'asked' && target instanceof Element) {
+      const at = target.closest<HTMLElement>('[data-approval]');
+      askedAtFocus = at?.dataset['approval'] ?? null;
+    } else if (to === 'page') {
+      askedAtFocus = null;
+    }
+    if (ended !== null && (to === 'page' || (to === 'asked' && askedAtFocus !== ended.requestId))) {
+      ended = null;
+    }
   }
 
   function notePanelFocus(event: FocusEvent): void {
@@ -5345,7 +5495,24 @@
       <div class="work-surface">
         <div class="work-surface__main" use:trackWorkSurface>
           <!-- Ahead of what it lies over, so that Tab goes on from it to the header below it. -->
-          {#if cardRequest !== null}
+          {#if ended !== null && endedIn === 'card'}
+            {#key ended.requestId}
+              <ApprovalEnded
+                {ended}
+                card={cardPlace}
+                closeLabel={endedCloseLabel}
+                waitingCount={besideEnded?.waitingCount ?? 0}
+                seenAs={endedSeenAs}
+                isBehindModal={openModalCount > 0}
+                onClose={closeEnded}
+                onLeave={leaveEnded}
+                {cardWidths}
+                onNeeds={(requestId: string, needs: CardNeeds) => {
+                  cardNeeds = { requestId, needs };
+                }}
+              />
+            {/key}
+          {:else if cardRequest !== null}
             <!-- Drawn anew for the next request, so that no press on the last one answers it. -->
             {#key cardRequest.request_id}
               <ApprovalDialog
@@ -5415,6 +5582,21 @@
                     ),
                     onDecide: decideApproval,
                     isShown: askedNow.band.isShown,
+                    onFit: (requestId: string, fit: BandFit) => {
+                      bandFit = { requestId, fit };
+                    },
+                  }}
+              endedBand={ended === null || endedIn !== 'band' || currentId === null
+                ? null
+                : {
+                    windowId: currentId,
+                    ended,
+                    closeLabel: endedCloseLabel,
+                    waitingCount: besideEnded?.waitingCount ?? 0,
+                    seenAs: endedSeenAs,
+                    isBehindModal: openModalCount > 0,
+                    onClose: closeEnded,
+                    onLeave: leaveEnded,
                     onFit: (requestId: string, fit: BandFit) => {
                       bandFit = { requestId, fit };
                     },

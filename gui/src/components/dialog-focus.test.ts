@@ -11,11 +11,14 @@ import { describe, it, expect } from 'vitest';
 import { formatApprovalBody, sanitizeForDisplay } from '../display/untrusted-text';
 import type { ApprovalRequest, RestoreEntry } from '../ipc/session-boundary';
 import { defaultKeysFor } from '../keymap/default-keymap';
+import type { EndReason } from '../session/approval-ended';
+import { headlineOf } from '../session/approval-target';
 import type { ConfirmOperation } from '../session/confirm-target';
 import { buttons, chat, dialogs, forms, picker } from '../ui-messages';
 
 import AddWindowDialog from './AddWindowDialog.svelte';
 import ApprovalDialog from './ApprovalDialog.svelte';
+import ApprovalEnded from './ApprovalEnded.svelte';
 import CommandPicker from './CommandPicker.svelte';
 import ConfirmDialog from './ConfirmDialog.svelte';
 import RenameDialog from './RenameDialog.svelte';
@@ -86,6 +89,14 @@ function headingTextOf(html: string, id: string): string | null {
     return null;
   }
   return (match[2] ?? '').replace(/<[^>]*>/g, '').trim();
+}
+
+/** The words of `html` as they read, one space between them. */
+function wordsOf(html: string): string {
+  return html
+    .replace(/<!--.*?-->/g, '')
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/\s+/g, ' ');
 }
 
 function drawApproval(
@@ -168,12 +179,6 @@ describe('ApprovalDialog: what the keyboard reaches', () => {
 });
 
 describe('ApprovalDialog: what it says', () => {
-  const wordsOf = (html: string): string =>
-    html
-      .replace(/<!--.*?-->/g, '')
-      .replace(/<[^>]*>/g, ' ')
-      .replace(/\s+/g, ' ');
-
   it('names who asks, what it would act on and what it would do, and its place in the queue', () => {
     const words = wordsOf(drawApproval(WINDOW_REQUEST));
     for (const word of ['alpha', 'beta', 'w-a', 'w-b', 'send_message', 'hello']) {
@@ -190,6 +195,53 @@ describe('ApprovalDialog: what it says', () => {
   it('says how long is left, by the second it has begun, and nothing when that is not known', () => {
     expect(wordsOf(drawApproval(WINDOW_REQUEST, 46_200))).toContain(dialogs.approvalTimeLeft(47));
     expect(drawApproval(WINDOW_REQUEST, null)).not.toContain('role="timer"');
+  });
+});
+
+describe('ApprovalEnded', () => {
+  const drawEnded = (waitingCount: number, reason: EndReason = 'timeout') =>
+    render(ApprovalEnded, {
+      props: {
+        ended: {
+          requestId: 'r1',
+          windowId: null,
+          headline: headlineOf(WINDOW_REQUEST, true),
+          reason,
+        },
+        closeLabel: buttons.backToTerminal,
+        waitingCount,
+        seenAs: null,
+        isBehindModal: false,
+        onClose: () => {},
+        onLeave: () => {},
+      },
+    }).body;
+
+  it('has nothing to press but what closes it, and shows nothing of the message', () => {
+    const html = drawEnded(0);
+
+    expect(
+      elementsOf(html)
+        .filter(isFocusable)
+        .map(({ text }) => text)
+    ).toEqual([buttons.backToTerminal]);
+    expect(html).not.toContain('hello');
+  });
+
+  it.each(Object.keys(dialogs.approvalEndedReasons) as EndReason[])(
+    'says that it is over, what was asked and how it ended: %s',
+    (reason) => {
+      const words = wordsOf(drawEnded(0, reason));
+
+      expect(words).toContain(dialogs.approvalEndedTitle);
+      expect(words).toContain(dialogs.approvalEndedReasons[reason]);
+      expect(words.replace(/ /g, '')).toContain('alphawantedtosendamessagetobeta.');
+    }
+  );
+
+  it('tells how many wait behind it, if any', () => {
+    expect(wordsOf(drawEnded(2))).toContain(dialogs.approvalEndedWaiting(2));
+    expect(wordsOf(drawEnded(0))).not.toContain('waiting');
   });
 });
 

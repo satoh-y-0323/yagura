@@ -15,6 +15,8 @@ and versioning follows [Semantic Versioning](https://semver.org/).
 - **The GUI is told since when each window has its status, and what it asks for or does.** The times stay the same when the GUI is closed and opened again, and a question that follows another has a time of its own. The line comes from the CLI's own hooks, and a CLI that says nothing is reported as saying nothing. [`profiles/README.md`](profiles/README.md#what-a-window-asks-or-does) lists what each CLI gives.
 - **A profile's `[hook_events]` event takes `says`**, the templates that pick that line from the hook's input: `{/pointer}` for a string, `{?/pointer}` for a value that only has to be there. A daemon of an earlier version leaves a profile that uses it out of its listing.
 
+- **A request for your permission that ends while the keyboard is on it says so in its place**: **This request is over**, with what was asked and why it ended. `Enter`, `Space`, `Esc` or **Back to the terminal** closes it and goes back to where you were; the key does not reach the terminal. How many more requests wait for that place is told there. When the keyboard is elsewhere, the request just goes.
+
 ### Changed
 
 - **The first screen says what yagura is for and opens the first window.** While no window is open, you choose the CLI and the folder there and press **Open window**; **More options…** opens New window on what you chose. A CLI that is not installed says so before you choose it, and a window that cannot be opened says why under the field it is about. The windows of the last session are offered on the same screen. A lamp behind it is lit while a window can be opened, and off while yagura connects to the daemon or cannot use it.

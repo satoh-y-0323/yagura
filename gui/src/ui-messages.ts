@@ -183,14 +183,16 @@ export function describeWindowCall(
  * @param from the requesting window's name, or `null` for a client that is no window
  * @param to what the request would act on, or `null` when it names nothing
  * @param displayTool the tool's name, prepared for display
+ * @param isOver whether the request has ended, which words it in the past
  */
 export function describeApprovalHeadline(
   tool: keyof Messages['dialogs']['approvalHeadlineWords'] | null,
   from: DisplayLine | null,
   to: HeadlineParty | null,
-  displayTool: DisplayLine
+  displayTool: DisplayLine,
+  isOver: boolean
 ): HeadlineParts {
-  return renderDescribeApprovalHeadline(messages, tool, from, to, displayTool);
+  return renderDescribeApprovalHeadline(messages, tool, from, to, displayTool, isOver);
 }
 
 /**
