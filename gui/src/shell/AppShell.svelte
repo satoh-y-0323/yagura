@@ -268,6 +268,13 @@
   import { offeredProfiles } from '../profile/offered-profiles';
   import { createLaunchForm, type LaunchForm } from '../profile/launch-form';
   import {
+    beginProfileListRead,
+    PROFILE_LIST_UNREAD,
+    profileListArrived,
+    profileListFailed,
+    withoutProfileListFailure,
+  } from '../profile/profile-list-read';
+  import {
     createBrowserProfileMemoryDeps,
     createProfileMemory,
     withRememberedOption,
@@ -573,9 +580,7 @@
   // a profile-list failure must not overwrite the detection-list warning,
   // which is about a different list and a different field.
   let profileOptions: ProfileOption[] = [];
-  let profileListWarning: UiText | null = null;
-  // Whether an enumeration has ended, however it did.
-  let isProfileListRead = false;
+  let profileListRead = PROFILE_LIST_UNREAD;
 
   // Rename dialog state
   let renameDialog: { isOpen: boolean; entry: WindowEntry | null } = {
@@ -4393,31 +4398,29 @@
    * Resolves to the list it loaded, or `null` when the enumeration failed.
    */
   async function loadProfiles(): Promise<ProfileOption[] | null> {
+    profileListRead = beginProfileListRead(profileListRead);
+    const read = profileListRead.begun;
     try {
       const result = await invokeListProfiles();
-      if (result.warnings.length > 0) {
-        profileListWarning = describeBoundaryNotice({
-          operation: 'profilesIncomplete',
-          detail: result.warnings,
-        });
-      } else {
-        profileListWarning = null;
-      }
+      const warning =
+        result.warnings.length > 0
+          ? describeBoundaryNotice({ operation: 'profilesIncomplete', detail: result.warnings })
+          : null;
       const loaded = result.profiles
         .slice()
         .sort((left, right) => left.displayName.localeCompare(right.displayName));
       profileOptions = loaded;
       settleProfileDrafts(loaded);
       startForm.reloaded(offeredProfiles(loaded));
+      profileListRead = profileListArrived(profileListRead, warning);
       return loaded;
     } catch (error) {
       logBoundaryFailure('profilesList', error);
-      profileListWarning = commandFailureLine(error, () =>
+      const warning = commandFailureLine(error, () =>
         describeBoundaryNotice({ operation: 'profilesList', detail: error })
       );
+      profileListRead = profileListFailed(profileListRead, read, warning);
       return null;
-    } finally {
-      isProfileListRead = true;
     }
   }
 
@@ -5083,11 +5086,12 @@
   /**
    * The first screen's form starts anew each time it comes up, but for what the user had entered
    * when a window opened elsewhere took it away. It then reads the profiles itself: at start-up
-   * nothing has yet.
+   * nothing has yet, and what failed earlier may have been for want of a daemon.
    */
   function showStartForm(isShown: boolean): void {
     if (isShown) {
       startForm.open(offeredProfileOptions, null);
+      profileListRead = withoutProfileListFailure(profileListRead);
       void loadProfiles();
     } else {
       startForm.putAside();
@@ -5670,8 +5674,8 @@
                 platform={keyboardPlatform}
                 reopen={restoreOffer}
                 onChooseWindows={openRestoreDialog}
-                {isProfileListRead}
-                profileWarning={profileListWarning}
+                isProfileListRead={profileListRead.isRead}
+                profileWarning={profileListRead.warning}
                 profileOptions={offeredProfileOptions}
                 values={$startForm}
                 onProfileChange={startForm.chooseProfile}
@@ -5859,7 +5863,7 @@
   nameValue={$dialogForm.name}
   onNameChange={(name: string) => dialogForm.edit({ name })}
   onSubmitAttempt={dialogForm.submitted}
-  profileWarning={profileListWarning}
+  profileWarning={profileListRead.warning}
   modelValue={$dialogForm.model}
   onModelChange={(model: string) => dialogForm.edit({ model })}
   effortValue={$dialogForm.effort}
