@@ -3,7 +3,7 @@
  * there are, and in which order they are read.
  */
 import { render } from 'svelte/server';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { sanitizeForDisplay } from '../display/untrusted-text';
 import { defaultKeysFor } from '../keymap/default-keymap';
@@ -136,5 +136,21 @@ describe('the screen for the first window', () => {
     const warning = sanitizeForDisplay('the profiles cannot be read');
     const unread = drawn({ profileOptions: [], profileWarning: warning });
     expect(places(unread, [warning, workArea.openWindow])).not.toContain(-1);
+  });
+});
+
+describe('the example in the Folder field', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it.each([
+    ['Win32', forms.cwdPlaceholder.windows, 'C:\\'],
+    ['MacIntel', forms.cwdPlaceholder.mac, '/Users/'],
+    ['Linux x86_64', forms.cwdPlaceholder.linux, '/home/'],
+  ])('is a path of the system on %s', (platform, example, start) => {
+    vi.stubGlobal('navigator', { platform });
+    expect(example).toContain(` ${start}`);
+    expect(drawn()).toContain(`placeholder="${example}"`);
   });
 });
