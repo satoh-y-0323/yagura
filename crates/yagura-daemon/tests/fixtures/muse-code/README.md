@@ -1,6 +1,6 @@
 # Muse Code CLI screen fixtures
 
-Nineteen real-session captures of Muse Code, kept to exercise
+Twenty-two real-session captures of Muse Code, kept to exercise
 `crates/yagura-daemon/detection/muse-code.toml` against real screen content
 instead of hand-written approximations.
 
@@ -33,6 +33,9 @@ footer below the lower rule reads `<model> · <effort> · <folder> · <approval>
 | 100x30-wsl-done | 100 | 30 | WaitingInput | 1.4.12 |
 | 88x30-v1420-running-tool-output | 88 | 30 | Running | 1.4.20 |
 | 88x30-v1420-done-after-tool | 88 | 30 | WaitingInput | 1.4.20 |
+| 44x20-v155-question-several | 44 | 20 | WaitingApproval | 1.5.5 |
+| 88x30-v155-question-choice | 88 | 30 | WaitingApproval | 1.5.5 |
+| 88x30-v155-question-review | 88 | 30 | WaitingApproval | 1.5.5 |
 
 ## Capture conditions
 
@@ -96,6 +99,17 @@ at the end of the scene. The recorded composer row reads `❯ `, where `read_out
 shows the empty composer's hint (`❯ Start a message with ! to run a shell command
 yourself`); the fixture follows the recorded row.
 
+The `v155` fixtures were captured on 2026-12-30 against Muse Code 1.5.5 on Windows,
+started in a pseudoconsole outside yagura. The recorded byte stream was replayed into
+a terminal emulator, the window resized to the size in the name, and the 16 rows
+ending at the last one with a visible character kept.
+
+| fixture | point in the session |
+|---|---|
+| 44x20-v155-question-several | several of three choices, `Enter to toggle`, the hint wrapped onto three rows |
+| 88x30-v155-question-choice | one of two choices, `Enter to select` |
+| 88x30-v155-question-review | two questions answered, the row that sends the answers selected |
+
 ## Extraction rule
 
 Each fixture is exactly 16 lines, LF-terminated, with no trailing whitespace
@@ -121,6 +135,7 @@ the same columns.
   `Trust target:` row).
 
 - In the `v1420` fixtures the folder in the footer
-  (`~/github_project\yagura_test`) is replaced with `~/work/project` the same way.
+  (`~/github_project\yagura_test`) is replaced with `~/work/project` the same way, and
+  so is the folder in the footer of the `v155` ones.
 
 Nothing else in the captured text was altered.

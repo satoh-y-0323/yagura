@@ -101,8 +101,9 @@ your own that uses one -- for example `env` under `[model]` or `[effort]`,
 table, the `[hook_events]` table, `retired` under
 `[mcp_registration.toml_set.entries]`, `launch_only` under `[command]`, the
 top-level `subagent_pointer`, the `[hook_timeout]`, `[interrupt]` and
-`[launch_overlay]` tables, `says`, `when` or `deliver = "block"`
-in a `[hook_events]` event, `max_bytes` or a `block` output under
+`[launch_overlay]` tables, `says`, `question`, `when` (also in an
+event without `deliver`) or `deliver = "block"` in a `[hook_events]` event,
+`max_bytes` or a `block` output under
 `[delivery]`, `answers` under `[hooks]`, `state_base` or `home` under `[host_paths]`,
 `args_line` under `[mcp_registration.status]`, `deny` under `[mcp_registration]`,
 `owned_file` in a `json_entry`, `{action}` in a `replace` tool, an array in
@@ -1631,7 +1632,7 @@ Each value is a table of these keys:
 | `status` | The status to report for the window, one of the seven statuses, as `--emit-status` reports it (see [What a report means](../crates/yagura-daemon/detection/README.md#what-a-report-means)) |
 | `deliver` | `"context"`: print the room's introduction and what waits in the inbox, as `--deliver-context` does. `"take"`: print what waits and take it out of the inbox, as `--deliver-take` does. `"block"`: hand everything waiting over in one block of the event's answer -- for a stop event whose block makes the CLI go on with it (see below) |
 | `session` | A JSON Pointer to the CLI's session identifier in the hook's input, recorded as `--report-session` records it |
-| `when` | A table of JSON Pointers to the values the hook's input must hold for `deliver` to hand anything over: a string, an integer or a boolean each. Only when every one is equal does the event deliver. A pointer the input has no value at counts as not equal. Needs `deliver` |
+| `when` | A table of JSON Pointers to the values the hook's input must hold for `deliver` to hand anything over: a string, an integer or a boolean each. Only when every one is equal does the event deliver. In an event without `deliver`, it is the condition of `status` instead, with what the CLI says with it. A pointer the input has no value at counts as not equal. Needs `deliver` or `status` |
 | `says` | An array of line templates: what the CLI says with `status`, for the GUI (see [What a window asks or does](#what-a-window-asks-or-does)). Needs `status` to be `running`, `waiting_approval` or `waiting_input` |
 | `question` | A table like `when`'s: the values that say the CLI puts a question to the user rather than asking for a permission, when every one is equal (see [A question or a permission](#a-question-or-a-permission)). It changes only the word the GUI shows, never the status. Needs `status` to be `running` or `waiting_approval` |
 
@@ -1776,9 +1777,9 @@ line:
 | --- | --- | --- | --- |
 | `claude-code` | the question it puts to you when it is the only one, or the tool it wants to use with its command, file, pattern, URL, query or description. Of several questions in one dialog only the tool's name, since nothing says which one shows | the tool it uses, with the same | [`PermissionRequest`, `PreToolUse`](https://code.claude.com/docs/en/hooks) |
 | `codex-cli` | the tool it wants to use, with its command or description | the tool it uses, with its command | [`PermissionRequest`, `PreToolUse`](https://learn.chatgpt.com/docs/hooks) |
-| `copilot-cli` | none: an approval is read from the screen | the tool it uses, and its command if the arguments are an object with `command`; the page does not say what they are | [`preToolUse`](https://docs.github.com/en/copilot/reference/hooks-configuration) |
-| `grok-build` | none: its notification does not name what it asks | the tool it uses, and its command if `toolInput` has it as `command`; the page names `toolInput` but not what is in it | [`PreToolUse`](https://docs.grok.com/build/features/hooks) |
-| `muse-code` | the tool it wants to use, and its command, if the hook's input has them as `tool_name` and `tool_input.command`; its vendor does not document the input, so this is not confirmed | none: no hook of the profile runs before a tool | `PermissionRequest` |
+| `copilot-cli` | none: an approval is read from the screen, and the hook of a question runs before its dialog | the tool it uses, and its command if the arguments are an object with `command`; the page does not say what they are | [`preToolUse`](https://docs.github.com/en/copilot/reference/hooks-configuration) |
+| `grok-build` | none: its notification does not name what it asks, and the hook of a question runs before its dialog | the tool it uses, and its command if `toolInput` has it as `command`; the page names `toolInput` but not what is in it | [`PreToolUse`](https://docs.grok.com/build/features/hooks) |
+| `muse-code` | the tool it wants to use, and its command, if the hook's input has them as `tool_name` and `tool_input.command`; its vendor does not document the input, so this is not confirmed. None for a question: its notification does not have the question's text | none: no hook of the profile runs before a tool | `PermissionRequest` |
 
 There is no line in a shell window, in one opened from a raw command, or in
 any window between a tool's end and the next tool, or after a turn's end. A
@@ -1822,6 +1823,18 @@ PermissionRequest = { status = "waiting_approval", question = { "/tool_name" = "
   for before it is still open, by another agent of the same window for example,
   reads **Needs approval** until the daemon sees that permission go. One told
   with `running` meanwhile leaves that wait as it is.
+- While the screen shows a dialog that the detection definition says asks for a
+  permission (see [Dialogs that ask for a
+  permission](../crates/yagura-daemon/detection/README.md#dialogs-that-ask-for-a-permission)),
+  the window reads **Needs approval** whatever a hook told. Once the question's
+  dialog takes its place, it reads **Needs answer** if what the hook told of the
+  question still holds: a later report, such as the one a CLI makes for the
+  permission itself, can have replaced it. GitHub Copilot CLI can ask for a tool
+  and put a question in one reply: it runs the hooks of both, in an order of its
+  own, then shows the permission, and the question after it. The question reads
+  **Needs approval** too when its hook runs before the tool's, because the
+  second hook counts as a report that came before the dialog, and when the
+  window is `running` between the two dialogs.
 - It ends with its wait, and like the line above it is not carried over what
   the daemon cannot see across. A wait no hook told of, such as a folder trust
   prompt, reads **Needs approval**, also right after a question. Nothing is
@@ -1840,13 +1853,29 @@ Which hooks each CLI runs, measured on Windows on 2026-12-30:
 | Grok Build 1.0.122 | `Notification` (`permission_prompt`) | `PreToolUse` (`toolName` is `ask_user_question`), and `Notification` (`elicitation_dialog`) |
 | Muse Code 1.5.5 | `PermissionRequest` (also when the tool is allowed by itself), and `Notification` (`permission_prompt`) | `Notification` (`question_prompt`) only |
 
+Muse Code's question tool needs choices. A question without any is an ordinary
+reply that ends the turn, so its window reads as `waiting_input`.
+
 Claude Code's `Notification` cannot tell the two apart: it is
 `permission_prompt` for a question too. No hook of Claude Code runs at its
 folder trust prompt.
 
-`claude-code` and `codex-cli`, each with its `wsl-` variant, set `question`. The
-other profiles do not: the question dialogs of those CLIs are not read as
-`waiting_approval`, so there is no wait for the word to be about.
+Every bundled profile of these CLIs sets `question`, on the hook that runs
+closest before its dialog: `PermissionRequest` for Claude Code, the event before
+a tool for Codex CLI, GitHub Copilot CLI and Grok Build, and `Notification` for
+Muse Code, whose `when` leaves every other kind of notification without effect:
+
+```toml
+[hook_events]
+Notification = { status = "waiting_approval", when = { "/notification_type" = "question_prompt" }, question = { "/notification_type" = "question_prompt" } }
+```
+
+The `wsl-` variants name the same events and values. For GitHub Copilot CLI,
+Grok Build and Muse Code that has not been checked with the CLIs running in
+WSL. A Muse Code window on Windows whose hooks were registered before the
+notification was among them reads **Needs approval** for a question; the
+entries are written again when a window opens (see
+[Out-of-date hook entries](../docs/mcp-setup.md#out-of-date-hook-entries)).
 
 ### Hook timeout
 

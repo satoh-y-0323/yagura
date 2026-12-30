@@ -1,0 +1,16 @@
+   plum. Do nothing else.                                                                                              ┃
+                                                                                                                       ┃
+ ○ Asking user Which fruits do you like?                                                                               ┃
+                                                                                                                       ┃
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Copilot needs information.
+ Which fruits do you like?
+
+ Choose one or more fruits:
+ ❯ • Apple
+   • Pear
+   • Plum
+   • Other (type your answer)
+
+ ↑/↓ select · space toggle · enter accept · ctrl+d decline · esc cancel
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────

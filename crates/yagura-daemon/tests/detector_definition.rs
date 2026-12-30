@@ -681,6 +681,27 @@ region = "bottom"
 }
 
 #[test]
+fn a_rules_permission_is_optional_and_only_for_a_wait_for_approval() {
+    let with = |status: &str, permission: &str| {
+        let toml = minimal_valid_toml().replacen(
+            "status = \"idle\"",
+            &format!("status = \"{status}\"\n{permission}"),
+            1,
+        );
+        parse_definition(&toml).map(|definition| definition.rules[0].permission)
+    };
+
+    assert!(!with("waiting_approval", "").expect("the key can be left out"));
+    assert!(with("waiting_approval", "permission = true").expect("it is known"));
+    for status in ["idle", "running", "waiting_input", "unknown"] {
+        with(status, "").expect("only the key is refused");
+        for permission in ["permission = true", "permission = false"] {
+            assert!(with(status, permission).is_err(), "{status} {permission}");
+        }
+    }
+}
+
+#[test]
 fn rejects_an_unknown_rule_key() {
     let toml = r#"
 schema_version = 1

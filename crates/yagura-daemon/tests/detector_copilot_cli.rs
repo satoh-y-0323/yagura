@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 //! Judges `detection/copilot-cli.toml` against real GitHub Copilot CLI screen captures
-//! (1.0.101 and 1.0.112). See `tests/fixtures/copilot-cli/README.md` for fixture provenance, the
+//! (1.0.101, 1.0.112 and 1.0.129). See `tests/fixtures/copilot-cli/README.md` for fixture provenance, the
 //! `VtScreen::bottom_lines(16)` extraction rule, and the redactions applied.
 
 use crate::common;
@@ -95,6 +95,17 @@ const FIXTURE_88X30_V112_DONE: &str = include_str!("fixtures/copilot-cli/88x30-v
 const FIXTURE_88X30_V112_IDLE: &str = include_str!("fixtures/copilot-cli/88x30-v112-idle.txt");
 const FIXTURE_88X30_V112_APPROVAL_COMMAND: &str =
     include_str!("fixtures/copilot-cli/88x30-v112-approval-command.txt");
+
+const FIXTURE_88X30_V129_IDLE_PLAN: &str =
+    include_str!("fixtures/copilot-cli/88x30-v129-idle-plan.txt");
+const FIXTURE_44X20_V129_QUESTION_CHOICE: &str =
+    include_str!("fixtures/copilot-cli/44x20-v129-question-choice.txt");
+const FIXTURE_120X40_V129_QUESTION_SEVERAL: &str =
+    include_str!("fixtures/copilot-cli/120x40-v129-question-several.txt");
+const FIXTURE_88X30_V129_QUESTION_TEXT_TYPED: &str =
+    include_str!("fixtures/copilot-cli/88x30-v129-question-text-typed.txt");
+const FIXTURE_88X30_V129_QUESTION_OTHER_TYPED: &str =
+    include_str!("fixtures/copilot-cli/88x30-v129-question-other-typed.txt");
 
 /// The real fixtures read from the screen text alone, with their recorded geometry and
 /// expected verdict, per `tests/fixtures/copilot-cli/README.md`.
@@ -407,7 +418,48 @@ const CASES: &[(&str, &str, u16, u16, WindowStatus)] = &[
         30,
         WindowStatus::WaitingApproval,
     ),
+    (
+        "88x30-v129-idle-plan",
+        FIXTURE_88X30_V129_IDLE_PLAN,
+        88,
+        30,
+        WindowStatus::WaitingInput,
+    ),
+    (
+        "44x20-v129-question-choice",
+        FIXTURE_44X20_V129_QUESTION_CHOICE,
+        44,
+        20,
+        WindowStatus::WaitingApproval,
+    ),
+    (
+        "120x40-v129-question-several",
+        FIXTURE_120X40_V129_QUESTION_SEVERAL,
+        120,
+        40,
+        WindowStatus::WaitingApproval,
+    ),
+    (
+        "88x30-v129-question-text-typed",
+        FIXTURE_88X30_V129_QUESTION_TEXT_TYPED,
+        88,
+        30,
+        WindowStatus::WaitingApproval,
+    ),
+    (
+        "88x30-v129-question-other-typed",
+        FIXTURE_88X30_V129_QUESTION_OTHER_TYPED,
+        88,
+        30,
+        WindowStatus::WaitingApproval,
+    ),
 ];
+
+/// The key hint of a question, as the CLI could quote it in the history.
+const QUESTION_HINT: &str = " ↑/↓ select · enter accept · ctrl+d decline · esc cancel";
+
+/// The width of the session sidebar in the `sidebar-` fixtures, its `│` not counted.
+const SIDEBAR_COLS: usize = 30;
 
 /// A draft that wraps pushes the composer's marker row out of the bottom window, so the
 /// verdict depends on the daemon reading the draft's continuation rows as the composer's
@@ -459,6 +511,107 @@ async fn copilot_cli_definition_declares_screens_without_a_composer_unknown() {
         assert_eq!(
             engine.detected(),
             DetectedStatus::Unknown(UnknownReason::DeclaredUnknown),
+            "{name}"
+        );
+    }
+}
+
+/// The question rule reads every row, so its hint can also stand in the history, quoted by
+/// the CLI: the row at the top of each capture is given that text here, right of the
+/// sidebar where it is open.
+#[tokio::test]
+async fn copilot_cli_definition_does_not_read_a_questions_hint_in_the_history_as_a_question() {
+    tokio::time::pause();
+    let source = repo_definition_text("copilot-cli.toml");
+    let hint = QUESTION_HINT;
+    let beside_the_sidebar = format!("{}│{hint}", " ".repeat(SIDEBAR_COLS));
+
+    let mut mismatches = Vec::new();
+    for (name, fixture, cols, rows, expected) in CASES {
+        let mut lines: Vec<&str> = fixture.lines().collect();
+        let sidebar_open = name.contains("-sidebar-") && !name.ends_with("-closed");
+        lines[0] = if sidebar_open {
+            &beside_the_sidebar
+        } else {
+            hint
+        };
+        let status = judge(&source, *cols, *rows, &lines).await;
+        if status != *expected {
+            mismatches.push(format!("{name}: expected {expected:?}, got {status:?}"));
+        }
+    }
+
+    assert!(
+        mismatches.is_empty(),
+        "a hint in the history must leave every verdict as it is: {mismatches:#?}"
+    );
+}
+
+/// The footer names the mode `Shift+Tab` chose. Only Plan's is a capture of its own, so the
+/// others are put in its place, whole and as a narrow window would cut them.
+#[tokio::test]
+async fn copilot_cli_definition_waits_for_input_under_every_modes_footer() {
+    tokio::time::pause();
+    let source = repo_definition_text("copilot-cli.toml");
+
+    for mode in ["Interactive", "Plan", "Autopilot"] {
+        for start in [" ", " ← open sidebar · "] {
+            for rest in ["Manual Approval · / commands", "Manual App"] {
+                let row = format!("{start}{mode} · {rest}");
+                let mut lines: Vec<&str> = FIXTURE_88X30_V129_IDLE_PLAN.lines().collect();
+                let footer = lines.len() - 1;
+                lines[0] = QUESTION_HINT;
+                lines[footer] = &row;
+                assert_eq!(
+                    judge(&source, 88, 30, &lines).await,
+                    WindowStatus::WaitingInput,
+                    "{row:?}"
+                );
+            }
+        }
+    }
+}
+
+/// A window can be so narrow that the hint wraps right after the key that accepts.
+#[tokio::test]
+async fn copilot_cli_definition_reads_a_questions_hint_wrapped_after_accept() {
+    tokio::time::pause();
+    let source = repo_definition_text("copilot-cli.toml");
+    // A checkout on Windows can give the file other line ends.
+    let captured = FIXTURE_44X20_V129_QUESTION_CHOICE.replace("\r\n", "\n");
+    let wrapped = captured.replacen(
+        "enter accept · ctrl+d decline\n · esc cancel",
+        "enter accept\n · ctrl+d decline · esc cancel",
+        1,
+    );
+    assert_ne!(wrapped, captured);
+    let lines: Vec<&str> = wrapped.lines().collect();
+
+    let status = judge(&source, 44, 20, &lines).await;
+
+    assert_eq!(status, WindowStatus::WaitingApproval);
+}
+
+/// No question was captured with the session sidebar open, so the sidebar's column is put
+/// left of each captured question.
+#[tokio::test]
+async fn copilot_cli_definition_reads_a_question_beside_the_open_sidebar() {
+    tokio::time::pause();
+    let source = repo_definition_text("copilot-cli.toml");
+
+    for (name, fixture, cols, rows, expected) in CASES {
+        if !name.contains("-question-") {
+            continue;
+        }
+        let beside: Vec<String> = fixture
+            .lines()
+            .map(|line| format!("{}│{line}", " ".repeat(SIDEBAR_COLS)))
+            .collect();
+        let lines: Vec<&str> = beside.iter().map(String::as_str).collect();
+        let cols = *cols + u16::try_from(SIDEBAR_COLS).unwrap() + 1;
+        assert_eq!(
+            judge(&source, cols, *rows, &lines).await,
+            *expected,
             "{name}"
         );
     }

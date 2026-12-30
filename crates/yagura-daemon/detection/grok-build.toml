@@ -5,7 +5,8 @@
 # vocabulary).
 schema_version = 1
 name = "grok-build"
-# Captured against Grok Build 1.0.70 (2026-10-28) and 1.0.92 (2026-11-25); see
+# Captured against Grok Build 1.0.70 (2026-10-28), 1.0.92 (2026-11-25) and, for
+# its questions, 1.0.122 (2026-12-30); see
 # tests/fixtures/grok-build/README.md for the captures. The rules read the
 # composer box's lower rule, the blank row and the footer under it.
 bottom_line_count = 3
@@ -18,7 +19,17 @@ confirm_ms = 300
 # turn's `Ctrl+c:cancel` stays in the footer while the box is shown (1.0.70).
 [[rules]]
 status = "waiting_approval"
+permission = true
 pattern = '\d+/\d+:select|Tab/Space:permission'
+priority = 30
+region = "bottom"
+
+# A question's own footer (`ask_user_question`): while an answer is chosen,
+# once Esc moved the focus to the history with the question still open, and
+# while an answer is typed. The second keeps `Ctrl+c:cancel` too (1.0.122).
+[[rules]]
+status = "waiting_approval"
+pattern = '^\s*(?:Tab:next answer\b|Tab:question\b|Enter:submit\s+│\s+Esc:back\b)'
 priority = 30
 region = "bottom"
 
@@ -53,6 +64,7 @@ region = "bottom"
 # screen with no composer box, turn, history focus or permission box (1.0.70).
 [[rules]]
 status = "waiting_approval"
+permission = true
 pattern = '^\s*Do you trust the contents of this directory\?\s*$'
 priority = 5
 region = "screen"

@@ -1,0 +1,16 @@
+
+
+   ♦ Waiting for answers: Tea or coffee?…                           3.6s ↓20.0k [stop]
+
+  │
+  │  Tea or coffee?
+  │
+  │
+  │  1 (○) Tea     You prefer tea.
+  │  2 (○) Coffee  You prefer coffee.
+  │  z (○) Type your answer here
+  │
+  │  ↑/↓ navigate · y copy                                            Enter:submit
+  │
+
+  Tab:question  │  Ctrl+e:collapse thinking  │  Ctrl+c:cancel  │  Ctrl+x:shortcuts

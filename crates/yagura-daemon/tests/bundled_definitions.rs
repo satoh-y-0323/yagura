@@ -6,7 +6,8 @@
 //! Scope: only the two public accessors in
 //! `yagura_daemon::detector::definition` (`bundled_definition_names`,
 //! `bundled_definition_source`) and the invariant that every bundled name
-//! resolves to a definition that parses and validates. It does not cover
+//! resolves to a definition that parses and validates, plus which dialogs their
+//! rules say only ask for a permission. It does not cover
 //! non-UTF-8 file names on the crate's `detection/` directory.
 
 use std::collections::BTreeSet;
@@ -15,6 +16,7 @@ use std::path::PathBuf;
 use yagura_daemon::detector::definition::{
     bundled_definition_names, bundled_definition_source, is_valid_detection_name, parse_definition,
 };
+use yagura_protocol::WindowStatus;
 
 /// The crate's own `detection/` directory (`CARGO_MANIFEST_DIR/detection`),
 /// read independently of the build script so this test does not just
@@ -82,6 +84,64 @@ fn every_bundled_name_resolves_to_a_valid_parseable_definition() {
 
         parse_definition(source)
             .unwrap_or_else(|err| panic!("bundled definition {name:?} failed to parse: {err}"));
+    }
+}
+
+/// A rule says `permission` only where its row is never a question's. The hints of Claude
+/// Code and Codex CLI are the same for both, so theirs say nothing.
+#[test]
+fn the_rules_of_dialogs_that_only_ask_for_a_permission_say_so() {
+    let permission = |name: &str, row: &str| {
+        let source = bundled_definition_source(name).expect("a bundled definition");
+        let mut rules = parse_definition(source).expect("it parses").rules;
+        rules.sort_by_key(|rule| std::cmp::Reverse(rule.priority));
+        let rule = rules.into_iter().find(|rule| rule.pattern.is_match(row));
+        let rule = rule.unwrap_or_else(|| panic!("{name}: no rule reads {row:?}"));
+        assert_eq!(rule.status, WindowStatus::WaitingApproval, "{name} {row:?}");
+        rule.permission
+    };
+    for (name, row, expected) in [
+        (
+            "copilot-cli",
+            "│ ↑/↓ to navigate · enter to select · esc to cancel │",
+            true,
+        ),
+        (
+            "copilot-cli",
+            " ↑/↓ select · enter accept · esc cancel",
+            false,
+        ),
+        ("grok-build", "  1/5:select  │  Ctrl+c:cancel", true),
+        (
+            "grok-build",
+            "  Tab/Space:permission  │  Ctrl+c:cancel",
+            true,
+        ),
+        (
+            "grok-build",
+            "  Do you trust the contents of this directory?",
+            true,
+        ),
+        ("grok-build", "  Tab:next answer  │  Esc:scrollback", false),
+        (
+            "muse-code",
+            "  Change approval defaults in /permissions",
+            true,
+        ),
+        (
+            "muse-code",
+            "  Use Up/Down or 1/2, then Enter. Esc quits.",
+            true,
+        ),
+        ("muse-code", "  Enter to select · ↑/↓ to move", false),
+        ("muse-code", "    Interrupt turn", false),
+    ] {
+        assert_eq!(permission(name, row), expected, "{name} {row:?}");
+    }
+    for name in ["claude-code", "codex-cli"] {
+        let source = bundled_definition_source(name).expect("a bundled definition");
+        let rules = parse_definition(source).expect("it parses").rules;
+        assert!(rules.iter().all(|rule| !rule.permission), "{name}");
     }
 }
 

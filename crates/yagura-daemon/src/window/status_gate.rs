@@ -10,7 +10,7 @@ use yagura_protocol::{
 use super::approval_wait::ApprovalWait;
 use super::task_report::TaskReport;
 use super::{STATUS_BROADCAST_CAPACITY, window_status_wire};
-use crate::detector::engine::ConfirmedStatus;
+use crate::detector::engine::{ConfirmedStatus, Dialog, Gone};
 use crate::pty::lock_recover;
 use crate::waiter::StatusAt;
 
@@ -116,6 +116,9 @@ struct Section {
     told: Vec<Told>,
     /// The last question told of ahead of its wait.
     announced: Option<Announced>,
+    /// Whether the dialog of the latest wait for approval is read as one that
+    /// asks for a permission.
+    permission_shows: bool,
     /// When the time nothing has been told about began.
     untold_since_ms: Option<u64>,
     report: StatusReport,
@@ -127,14 +130,15 @@ impl Section {
     }
 
     /// Marks every question the window is not seen to wait with yet as followed
-    /// by a report of another `status`, and an announced one by any report.
-    fn contradict_coming(&mut self, status: WindowStatus, now: tokio::time::Instant) {
+    /// by a report of another `status`, `None` for a hook that reports none,
+    /// and an announced one by any report.
+    fn contradict_coming(&mut self, status: Option<WindowStatus>, now: tokio::time::Instant) {
         if let Some(announced) = &mut self.announced {
             announced.contradicted_at.get_or_insert(now);
         }
         let current = self.report.at.status.status();
         for told in &mut self.told {
-            if is_question(told.status) && told.status != status && told.status != current {
+            if is_question(told.status) && Some(told.status) != status && told.status != current {
                 told.contradicted_at.get_or_insert(now);
             }
         }
@@ -169,6 +173,23 @@ impl Section {
         }
     }
 
+    /// Takes back the permission asked for before `gone_at` once a dialog of
+    /// another kind shows in its place, and counts it as gone for a question
+    /// that waits behind it.
+    fn permission_went(&mut self, gone_at: tokio::time::Instant) {
+        let status = WindowStatus::WaitingApproval;
+        let Some(told) = self.told.iter_mut().find(|told| told.status == status) else {
+            return;
+        };
+        if told.question {
+            told.replaces = told.replaces.saturating_sub(told.until_permission_goes);
+            told.until_permission_goes = 0;
+        } else if told.replaces == 0 && told.at <= gone_at {
+            self.take_told(status);
+            self.untold_since_ms = unix_now_ms();
+        }
+    }
+
     /// Drops what was told with `status`; returns whether there was any.
     fn take_told(&mut self, status: WindowStatus) -> bool {
         let count = self.told.len();
@@ -189,7 +210,8 @@ impl Section {
             _ => (StatusDetailKind::None, None),
         };
         let at_ms = told.map_or(self.untold_since_ms, |(_, told)| told.at_ms);
-        let wants_answer = told.is_some_and(|(_, told)| told.wants_answer());
+        let wants_answer =
+            !self.permission_shows && told.is_some_and(|(_, told)| told.wants_answer());
         let detail = &mut self.report.detail;
         if detail.kind == kind
             && detail.text == text
@@ -284,6 +306,7 @@ impl StatusGate {
             section: Mutex::new(Section {
                 told: Vec::new(),
                 announced: None,
+                permission_shows: false,
                 untold_since_ms: now_ms,
                 report: StatusReport {
                     at: initial,
@@ -366,7 +389,7 @@ impl StatusGate {
         let now_ms = unix_now_ms();
         let mut section = lock_recover(&self.section);
         let current = section.report.at.status.status();
-        section.contradict_coming(status, now);
+        section.contradict_coming(Some(status), now);
         if announces {
             section.announced = Some(Announced {
                 at: now,
@@ -425,7 +448,7 @@ impl StatusGate {
         let now = tokio::time::Instant::now();
         let now_ms = unix_now_ms();
         let mut section = lock_recover(&self.section);
-        section.contradict_coming(status, now);
+        section.contradict_coming(Some(status), now);
         for told in &mut section.told {
             if told.status == status || told.status == WindowStatus::Running {
                 let had_line = told.line.take().is_some();
@@ -439,12 +462,43 @@ impl StatusGate {
         }
     }
 
-    /// Takes back the question the window waited with until `gone_at`, when
+    /// Notes a hook that reports no status, a tool's end for one: a question
+    /// the window is not seen to wait with yet was answered or never shown.
+    /// What the window waits with stays.
+    pub(crate) fn other_hook_ran(&self) {
+        let now = tokio::time::Instant::now();
+        lock_recover(&self.section).contradict_coming(None, now);
+    }
+
+    /// Notes which dialog the wait for approval shows. While it asks for a
+    /// permission no answer is wanted, whatever a hook told; a question told
+    /// of stays, for when its own dialog shows. A dialog of another kind is
+    /// never taken for a question by itself.
+    pub(crate) fn dialog_shows(&self, dialog: Dialog) {
+        let mut section = lock_recover(&self.section);
+        if section.permission_shows == dialog.permission {
+            return;
+        }
+        section.permission_shows = dialog.permission;
+        if section.report.at.status != DetectedStatus::WaitingApproval {
+            return;
+        }
+        if !dialog.permission {
+            section.permission_went(dialog.since);
+        }
+        if section.refresh_detail() {
+            let _ = self.reports.send(section.report.clone());
+        }
+    }
+
+    /// Takes back the question the window waited with until `gone.at`, when
     /// the screen was seen without it, although the window has not left the
     /// status: the next question may show before that is confirmed, with no
     /// hook to name it. A dialog without words gives way to the next one too,
-    /// which began now; an input field without words stays the same one.
-    pub(crate) fn question_gone(&self, gone_at: tokio::time::Instant) {
+    /// which began now; an input field without words stays the same one. A
+    /// question told of stays when what went was a permission's dialog.
+    pub(crate) fn question_gone(&self, gone: Gone) {
+        let gone_at = gone.at;
         let mut section = lock_recover(&self.section);
         let status = section.report.at.status.status();
         if !is_question(status) || section.report.at.changed_at > gone_at {
@@ -461,7 +515,7 @@ impl StatusGate {
                 }
                 return;
             }
-            if told.at > gone_at {
+            if told.at > gone_at || (told.question && gone.permission) {
                 return;
             }
             has_words = told.line.is_some();
@@ -759,6 +813,14 @@ mod tests {
         gate.report().detail.at_ms == LONG_AGO_MS
     }
 
+    /// A dialog of a kind no rule names, gone at `at`.
+    fn went(at: tokio::time::Instant) -> Gone {
+        Gone {
+            at,
+            permission: false,
+        }
+    }
+
     fn asks(text: &str) -> (StatusDetailKind, Option<String>) {
         (StatusDetailKind::Asks, Some(text.into()))
     }
@@ -866,7 +928,7 @@ mod tests {
         let before = now()
             .checked_sub(Duration::from_secs(1))
             .expect("the test clock supports a 1s offset");
-        probe.gate.question_gone(before);
+        probe.gate.question_gone(went(before));
         assert_eq!(
             detail(&probe.gate),
             asks("rm x"),
@@ -875,7 +937,7 @@ mod tests {
 
         age(&probe.gate);
         probe.gate.tell(WindowStatus::Running, None);
-        probe.gate.question_gone(now());
+        probe.gate.question_gone(went(now()));
         assert_eq!(detail(&probe.gate), NOTHING);
         assert!(!detail_is_aged(&probe.gate), "what shows next began since");
         assert_eq!(probe.gate.report().at_ms, LONG_AGO_MS);
@@ -893,7 +955,7 @@ mod tests {
                 }
                 probe.publish(status);
                 age(&probe.gate);
-                probe.gate.question_gone(now());
+                probe.gate.question_gone(went(now()));
                 assert_eq!(
                     detail_is_aged(&probe.gate),
                     !restarts,
@@ -909,17 +971,17 @@ mod tests {
             probe.gate.tell(WindowStatus::WaitingApproval, line);
         }
         for gone in ["the first", "the second"] {
-            probe.gate.question_gone(now());
+            probe.gate.question_gone(went(now()));
             assert_eq!(detail(&probe.gate), asks("rm z"), "{gone} one went");
         }
-        probe.gate.question_gone(now());
+        probe.gate.question_gone(went(now()));
         assert_eq!(detail(&probe.gate), NOTHING, "and then the last");
 
         // Nothing but a question goes this way.
         let probe = Probe::new(DetectedStatus::Running);
         let line = Some("make".into());
         probe.gate.tell(WindowStatus::Running, line);
-        probe.gate.question_gone(now());
+        probe.gate.question_gone(went(now()));
         let does = (StatusDetailKind::Does, Some("make".to_string()));
         assert_eq!(detail(&probe.gate), does);
     }
@@ -933,7 +995,7 @@ mod tests {
         };
         let gone = |probe: &Probe| {
             let now = tokio::time::Instant::now();
-            probe.gate.question_gone(now);
+            probe.gate.question_gone(went(now));
             detail(&probe.gate)
         };
         let evidence_since = tokio::time::Instant::now();
@@ -1033,7 +1095,7 @@ mod tests {
     #[test]
     fn a_question_is_told_as_one_only_for_its_own_wait() {
         use DetectedStatus::{Running, WaitingApproval};
-        let gone = |probe: &Probe| probe.gate.question_gone(tokio::time::Instant::now());
+        let gone = |probe: &Probe| probe.gate.question_gone(went(tokio::time::Instant::now()));
         for line in [None, Some("Which one?")] {
             let ends: [(&str, Step); 6] = [
                 ("a permission takes its place", &|probe| {
@@ -1111,7 +1173,7 @@ mod tests {
                     if gone > 0 && wants != wanted[gone - 1] {
                         assert!(reports.try_recv().is_ok(), "{which}: untold");
                     }
-                    probe.gate.question_gone(tokio::time::Instant::now());
+                    probe.gate.question_gone(went(tokio::time::Instant::now()));
                 }
             }
         }
@@ -1223,6 +1285,71 @@ mod tests {
             probe.publish(WaitingApproval);
             assert!(wants_answer(&probe.gate), "confirmed: {is_confirmed}");
         }
+    }
+
+    /// The hooks of a tool and of a question asked for together run before either dialog.
+    #[test]
+    fn a_question_wants_no_answer_while_a_permission_shows() {
+        use DetectedStatus::{Running, WaitingApproval};
+        let shows = |probe: &Probe, permission| {
+            let since = tokio::time::Instant::now();
+            probe.gate.dialog_shows(Dialog { permission, since });
+        };
+        let permission_gone = |probe: &Probe| {
+            let at = tokio::time::Instant::now();
+            let permission = true;
+            probe.gate.question_gone(Gone { at, permission });
+        };
+        let tell = |probe: &Probe, said: Said| {
+            probe.gate.tell(WindowStatus::WaitingApproval, said);
+        };
+        let ahead: [(&str, Step); 3] = [
+            ("told ahead", &|probe| {
+                probe.gate.tell(WindowStatus::Running, question(None));
+            }),
+            ("told as its wait's", &|probe| tell(probe, question(None))),
+            ("told after the permission", &|probe| {
+                tell(probe, Some("rm x".to_string()).into());
+                tell(probe, question(None));
+            }),
+        ];
+        for (how, told) in ahead {
+            for is_seen_gone in [true, false] {
+                let mut probe = Probe::new(Running);
+                told(&probe);
+                shows(&probe, true);
+                probe.publish(WaitingApproval);
+                assert!(!wants_answer(&probe.gate), "{how}");
+                while probe.fanned_out_status().is_some() {}
+                let mut reports = probe.gate.subscribe_reports();
+                let mut sent = || std::iter::from_fn(|| reports.try_recv().ok()).count();
+
+                if is_seen_gone {
+                    permission_gone(&probe);
+                }
+                assert!(!wants_answer(&probe.gate), "{how}: it still shows");
+                assert_eq!(sent(), 0, "{how}");
+                shows(&probe, false);
+                shows(&probe, false);
+                assert!(wants_answer(&probe.gate), "{how}: gone: {is_seen_gone}");
+                assert_eq!(sent(), 1, "{how}: gone: {is_seen_gone}");
+                shows(&probe, true);
+                assert!(!wants_answer(&probe.gate), "{how}: another permission");
+                assert_eq!(sent(), 1, "{how}");
+                assert_eq!(probe.fanned_out_status(), None, "no status is published");
+            }
+        }
+
+        // The words of a permission go with its dialog, and a question told of only
+        // after that is not behind it.
+        let probe = asked("rm x");
+        shows(&probe, true);
+        assert_eq!(detail(&probe.gate), asks("rm x"));
+        shows(&probe, false);
+        assert_eq!(detail(&probe.gate), NOTHING);
+        assert!(!wants_answer(&probe.gate), "a dialog no hook told of");
+        tell(&probe, question(None));
+        assert!(wants_answer(&probe.gate));
     }
 
     #[test]

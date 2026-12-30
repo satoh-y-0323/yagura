@@ -1,0 +1,16 @@
+                                           ┃
+ ✗ Asked user  "requestedSchema.properties ┃
+ ○ Asking user Which would you prefer?     ┃
+                                           ┃
+────────────────────────────────────────────
+ Copilot needs information.
+ Which would you prefer?
+
+ Choose one:
+ ❯ Tea
+   Coffee
+   Other (type your answer)
+
+ ↑/↓ select · enter accept · ctrl+d decline
+ · esc cancel
+────────────────────────────────────────────

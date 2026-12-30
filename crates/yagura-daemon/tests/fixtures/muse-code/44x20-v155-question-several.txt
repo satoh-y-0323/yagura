@@ -1,0 +1,16 @@
+    2. [ ] Pear
+    3. [ ] Plum
+    4. [ ] None of the above
+           Optionally, add details in notes
+           (tab).
+  ⟩ 5. Submit answer (0 checked)
+    6. Tell Muse what to do instead
+       Type a direct instruction instead of
+       answering.
+  Enter to toggle · Submit row to continue
+  · ↑/↓ to move · Tab for an optional note
+  · Esc to interrupt
+
+── Voice input (Alt+V to start) ────────────
+❯
+────────────────────────────────────────────

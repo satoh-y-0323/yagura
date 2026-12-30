@@ -1,0 +1,16 @@
+
+    ♦ Ask Tea or coffee?
+
+
+  ♦ Waiting for answe…   3.6s ↓20.0k [stop]
+ │
+ │  Tea or coffee?
+ │
+ │
+ │  1 (○) Tea     You prefer tea.
+ │  2 (○) Coffee  You prefer coffee.
+ │  z (○) Type your answer here
+ │
+ │  ↑/↓ navigate · y copy  Enter:submit
+ │
+ Tab:next answer  │  Esc:scrollback
