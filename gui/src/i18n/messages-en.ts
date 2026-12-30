@@ -194,6 +194,17 @@ const NOTIFICATION_GROUP_HEADINGS: Readonly<Record<NotificationGroupId, string>>
   'for-your-information': 'For your information',
 };
 
+function commandsInWords(count: number): string {
+  return count === 1 ? '1 command' : `${count} commands`;
+}
+
+/** How many settings go to which file, the files in their order. */
+function settingsInWords(files: readonly { file: DisplayLine; count: number }[]): string {
+  return files
+    .map(({ file, count }) => `${count} ${count === 1 ? 'setting' : 'settings'} to ${file}`)
+    .join(', ');
+}
+
 const KEYBOARD_GROUP_HEADINGS = {
   find: 'Go to and commands',
   windows: 'Windows',
@@ -1473,7 +1484,7 @@ export const messagesEn = {
     integrationsSection: 'Integrations',
     integrationsDescription:
       'A CLI you start yourself can open and drive windows once it is registered here; the ones ' +
-      'yagura opens are already connected. One that is not registered shows what Register runs or writes.',
+      'yagura opens are already connected. Open a row to read what its button runs and writes.',
     integrationsHostGroup: 'This computer',
     /** What the registration of a CLI does, whatever its state. */
     integrationRowNote: (name: DisplayLine): string =>
@@ -1496,6 +1507,30 @@ export const messagesEn = {
     integrationUpdateButton: 'Update',
     integrationRemoveButton: 'Remove',
     integrationBusy: 'Wait until the current change finishes',
+    /**
+     * The line that opens the row of a CLI to register or update: what `button` runs and writes, in
+     * short. The row unfolds it word for word.
+     */
+    integrationDoes: (
+      button: UiText,
+      commands: number,
+      files: readonly { file: DisplayLine; count: number }[]
+    ): string =>
+      `${button} ${[
+        ...(commands === 0 ? [] : [`runs ${commandsInWords(commands)}`]),
+        ...(files.length === 0 ? [] : [`writes ${settingsInWords(files)}`]),
+      ].join(' and ')}`,
+    /** The same line for a registered CLI: what Remove runs, and what registering has written. */
+    integrationRegisteredDoes: (
+      commands: number,
+      files: readonly { file: DisplayLine; count: number }[]
+    ): string =>
+      [
+        ...(commands === 0 ? [] : [`Remove runs ${commandsInWords(commands)}`]),
+        ...(files.length === 0 ? [] : [`Register wrote ${settingsInWords(files)}`]),
+      ].join('; '),
+    /** Above what a registered CLI's row unfolds of the files, which its button does not write. */
+    integrationWroteLead: 'What Register wrote:',
     integrationTomlSetNote: (
       file: DisplayLine,
       table: readonly DisplayLine[],
@@ -1758,7 +1793,7 @@ export const messagesEn = {
     noCommandMatch: (query: DisplayLine): string => `No commands match “${query}”.`,
     noCommandMatchHint: 'Delete > to search windows.',
     windowCount: (count: number): string => (count === 1 ? '1 window' : `${count} windows`),
-    commandCount: (count: number): string => (count === 1 ? '1 command' : `${count} commands`),
+    commandCount: commandsInWords,
     /** A window row's accessible name, after the sidebar row's: where the window is. */
     windowRowPlace: (label: UiText, place: DisplayLine): string => `${label}, in ${place}`,
     windowRowCurrent: (label: UiText): string => `${label}, current`,

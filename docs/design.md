@@ -254,6 +254,11 @@ heading, not a frame. Only the section scrolls down, never a table or a list ins
 - **A theme is chosen by a sample** with the list, the lamp and the terminal in the colors of that theme, your own themes
   included; System shows the light and the dark one, half each. The chosen one has a check mark and a heavier frame. The
   sample is a picture: a screen reader hears the name and the line under it, nothing of the sample.
+- **A row in Integrations is closed until you open it.** The line that opens it says in short what its button does --
+  how many commands it runs, and how many settings it writes to which file -- so that you see before pressing that there
+  is more to read, and what kind. In the row of a registered CLI it tells what Remove runs apart from what Register
+  wrote. Open, it shows the commands and the settings word for word.
+  Why Register is refused, what to know before registering and the result of a change are outside of what folds.
 - **A key is its own button.** Pressing it waits for the new key, and a row without a key says **Set a key…**. **Reset**
   is only in a row that was changed and **Remove** only in one that has a key. When the button you pressed goes away, the
   focus goes to the key of that row.

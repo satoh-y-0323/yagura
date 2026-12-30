@@ -16,6 +16,7 @@ if (topic !== "mcp") {
   Command: ${bridge}
   Args: --for-instance ${server} --profile ${profile}`);
 } else {
-  console.error(`Server "${server}" not found`);
+  // Each CLI has words of its own for this; the profiles look for these.
+  console.error(`No MCP server named "${server}": not found`);
   process.exitCode = 1;
 }

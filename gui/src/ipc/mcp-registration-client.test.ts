@@ -165,6 +165,7 @@ describe('invokeListMcpRegistrations', () => {
             displayArgv: 'alpha mcp remove yagura',
           },
           tomlSet: {
+            fileKey: '.alpha/config.toml',
             file: '.alpha/config.toml',
             table: ['mcp_servers', 'yagura'],
             values: [{ key: 'call_timeout', value: '86400' }],

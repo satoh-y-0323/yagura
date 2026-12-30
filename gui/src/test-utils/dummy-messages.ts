@@ -569,6 +569,11 @@ export const dummyMessages = {
       `DUMMY_settings_integrationTomlSetNote(${file},${table.join('.')},${values
         .map((entry) => `${entry.key}=${entry.value}`)
         .join(',')})`,
+    integrationDoes: (button, commands, files) =>
+      `DUMMY_settings_integrationDoes(${button},${commands},${files.map(({ file, count }) => `${file}=${count}`).join(',')})`,
+    integrationRegisteredDoes: (commands, files) =>
+      `DUMMY_settings_integrationRegisteredDoes(${commands},${files.map(({ file, count }) => `${file}=${count}`).join(',')})`,
+    integrationWroteLead: 'DUMMY_settings_integrationWroteLead',
     integrationFileWritesLead: 'DUMMY_settings_integrationFileWritesLead',
     integrationFileWriteNames: (names) =>
       `DUMMY_settings_integrationFileWriteNames(${names.join(',')})`,

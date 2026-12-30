@@ -250,11 +250,13 @@ Run the GUI and the daemon from the same release. A daemon of this release lists
 no command of its own (Muse Code), which a GUI from before it cannot read, so its Integrations section
 then reads no row at all.
 
-![The Integrations page with two of its rows: Claude Code is registered and has Remove, GitHub Copilot CLI is not and has Register; under each is the command the button runs](images/integrations.png)
+![The Integrations page with five closed rows, each with its state and its button; under each is a line that opens it and says in short what is run and written](images/integrations.png)
 
-Each row shows the command it is about to run -- or, for a CLI registered by editing its files
-alone (Muse Code), each file it writes and the entries it writes there -- and the CLI's current
-state:
+Each row shows the CLI's current state and, in one line, how many commands its button runs and how
+many settings it writes to which file; for a registered CLI, what **Remove** runs and what **Register**
+wrote. That line opens the row, which then shows the commands and the settings word for word; for a CLI
+registered by editing its files alone (Muse Code), each file and what is written there. A refusal, an effect to know of before you register and
+the result of the last change stay in sight while the row is closed. The states are:
 
 - **Registered**: the CLI's own record names this bridge, with the arguments this release writes
   (`--for-instance <name>` among them) and, for Codex CLI, `tool_timeout_sec = 86400` and the four

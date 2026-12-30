@@ -14,6 +14,7 @@ import {
 } from '../display/untrusted-text';
 import type { UiText } from '../display/ui-text';
 import type {
+  McpRegistrationAction,
   McpRegistrationCommand,
   McpRegistrationEntry,
   McpRegistrationResultPayload,
@@ -42,10 +43,8 @@ export interface IntegrationRowView {
   stateLabel: UiText;
   /** Which color the state line should render in. */
   stateTone: 'ok' | 'warn' | 'none';
-  /** The command this row shows, from `programAt` onward; `null` for a row that runs none. */
-  command: DisplayLine | null;
-  /** The full command (from argv[0]); `null` for a row that runs none. */
-  commandTitle: DisplayLine | null;
+  /** The commands the row's button runs, in order and in full (from argv[0]); none where files are written instead. */
+  commands: readonly DisplayLine[];
   /** The primary button this row offers, `null` when it offers none. */
   primaryAction: 'register' | 'update' | null;
   /** Whether the primary button must stay unpressable. */
@@ -70,6 +69,10 @@ export interface IntegrationRowView {
    * each; `null` for a row that runs a command.
    */
   fileWrites: IntegrationFileWrite[] | null;
+  /** What the row unfolds, in short: what its button runs, and how much registering writes where. */
+  does: UiText;
+  /** Above the files of a registered row, which its button does not write; `null` for every other row. */
+  wroteLead: UiText | null;
   /** Why Register / Update would be refused before it is pressed, `null` when it would not. */
   refusal: UiText | null;
   /** The profile's own sentence for this row, shown in every state; `null` when it writes none. */
@@ -83,6 +86,13 @@ export interface IntegrationGroup {
   heading: UiText | DisplayLine;
   rows: IntegrationRowView[];
 }
+
+/** The text of a row's buttons, by the action each starts. */
+export const BUTTON_LABELS: Readonly<Record<McpRegistrationAction, UiText>> = {
+  register: settings.integrationRegisterButton,
+  update: settings.integrationUpdateButton,
+  remove: settings.integrationRemoveButton,
+};
 
 // The two key spaces cannot meet: only the host key lacks the prefix.
 const HOST_GROUP_KEY = 'host';
@@ -116,19 +126,20 @@ export function integrationRunName(
 }
 
 /**
- * The command a row shows: the settled command a status push carried, if
- * any, else the one the listing itself carried. `remove` for a registered
- * row, `add` for every other state; `null` for a registration that runs no
- * command.
+ * The commands a row's button runs, in order: Remove's for a registered row,
+ * Remove's and then Register's for an update, Register's for every other
+ * state; none for a registration that runs no command. One that a status push
+ * carried is the settled form of the one in the listing.
  */
-function commandFor(
+function commandsFor(
   row: McpRegistrationRow,
   status: McpRegistrationStatusInfo | undefined
-): McpRegistrationCommand | null {
-  if (status?.state === 'registered') {
-    return status.remove ?? row.remove;
-  }
-  return status?.add ?? row.add;
+): McpRegistrationCommand[] {
+  const add = status?.add ?? row.add;
+  const remove = status?.remove ?? row.remove;
+  const run =
+    status?.state === 'registered' ? [remove] : status?.state === 'differs' ? [remove, add] : [add];
+  return run.filter((command) => command !== null);
 }
 
 /** The primary button a state offers, `null` for a row with nothing to register or update. */
@@ -186,8 +197,9 @@ function buildRowView(
   const state = status?.state ?? null;
   const { label, tone } = stateView(status);
   const operationRunning = running !== null;
-  const command = commandFor(row, status);
-  const writesFiles = command === null && row.entries.length > 0;
+  const commands = commandsFor(row, status);
+  const files = settingCounts(row);
+  const writesFiles = commands.length === 0 && row.entries.length > 0;
   const primaryAction = primaryActionFor(state);
   const claim = status?.refusedByClaim ?? null;
   const refused = primaryAction !== null && claim !== null;
@@ -196,8 +208,7 @@ function buildRowView(
     name: row.displayName,
     stateLabel: label,
     stateTone: tone,
-    command: command?.displayCommand ?? null,
-    commandTitle: command?.displayArgv ?? null,
+    commands: commands.map((command) => command.displayArgv),
     primaryAction,
     isPrimaryDisabled: state === 'not_installed' || operationRunning || refused,
     canRemove: canRemoveFor(state),
@@ -213,9 +224,34 @@ function buildRowView(
         ? null
         : row.entries.map((entry) => settings.integrationEntryLine(entry.name, entry.content)),
     fileWrites: writesFiles ? fileWrites(row.entries) : null,
+    does:
+      state === 'registered'
+        ? settings.integrationRegisteredDoes(commands.length, files)
+        : settings.integrationDoes(
+            BUTTON_LABELS[primaryAction ?? 'register'],
+            commands.length,
+            files
+          ),
+    wroteLead: state === 'registered' && files.length > 0 ? settings.integrationWroteLead : null,
     refusal: refused ? settings.integrationRefusedByClaim(claim) : null,
     notice: row.notice ?? null,
   };
+}
+
+/** How many settings the registration writes into each file, in the order the row tells of them. */
+function settingCounts(row: McpRegistrationRow): { file: DisplayLine; count: number }[] {
+  const byFile = new Map<string, { file: DisplayLine; count: number }>();
+  const add = (fileKey: string, file: DisplayLine, count: number): void => {
+    const found = byFile.get(fileKey);
+    byFile.set(fileKey, { file, count: (found?.count ?? 0) + count });
+  };
+  if (row.tomlSet !== null) {
+    add(row.tomlSet.fileKey, row.tomlSet.file, row.tomlSet.values.length);
+  }
+  for (const entry of row.entries) {
+    add(entry.fileKey, entry.file, 1);
+  }
+  return [...byFile.values()];
 }
 
 /** The entries grouped by file, in the order the files first appear. */

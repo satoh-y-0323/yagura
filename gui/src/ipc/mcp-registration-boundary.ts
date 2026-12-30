@@ -72,6 +72,8 @@ export interface McpRegistrationCommand {
  * written out.
  */
 export interface McpRegistrationTomlSet {
+  /** As in {@link McpRegistrationEntry}. */
+  fileKey: string;
   file: DisplayLine;
   table: readonly DisplayLine[];
   values: { key: DisplayLine; value: DisplayLine }[];
@@ -233,8 +235,10 @@ function readOptionalCommand(
 function narrowMcpRegistrationTomlSet(value: unknown, context: string): McpRegistrationTomlSet {
   const record = requireRecord(value, context);
   const valuesContext = `${context}.values`;
+  const file = requireString(record, 'file', context);
   return {
-    file: formatPathForDisplay(requireString(record, 'file', context)),
+    fileKey: file,
+    file: formatPathForDisplay(file),
     table: requireStringArray(record, 'table', context).map(formatPathForDisplay),
     values: requireArray(readOwnField(record, 'values'), valuesContext).map((entry) => {
       const row = requireRecord(entry, valuesContext);
