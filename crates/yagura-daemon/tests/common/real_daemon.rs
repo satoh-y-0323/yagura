@@ -300,6 +300,13 @@ impl Sandbox {
         self.spawn_daemon(bin, &[], true, &[])
     }
 
+    /// Starts the built daemon from a terminal that sets `launcher_env`, without connecting
+    /// to it.
+    #[cfg(unix)]
+    pub fn spawn_from(&self, launcher_env: &[(&str, &str)]) -> Child {
+        self.spawn_daemon(&daemon_bin(), launcher_env, true, &[])
+    }
+
     /// Runs the built daemon executable with `args` against this sandbox's instance, as a
     /// command such as `--shutdown` is run, without connecting to it.
     pub fn spawn_with_args(&self, args: &[&str]) -> Child {

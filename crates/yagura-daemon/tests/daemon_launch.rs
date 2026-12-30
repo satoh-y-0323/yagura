@@ -231,6 +231,47 @@ async fn a_second_daemon_for_a_served_instance_exits_as_a_success_and_the_first_
     assert!(matches!(reply, DaemonMessage::Pong), "got {reply:?}");
 }
 
+/// The second daemon finds the endpoint free, as after another program removed the first
+/// one's files: what it looks for is in a runtime directory of its own.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_second_daemon_that_finds_the_endpoint_free_leaves_the_session_store_to_the_first() {
+    let sandbox = Sandbox::new("launch-store");
+    let mut first = sandbox.start().await;
+    let elsewhere = yagura_test_support::paths::short_tmp_dir("launch", "elsewhere");
+    std::fs::set_permissions(
+        elsewhere.path(),
+        std::os::unix::fs::PermissionsExt::from_mode(0o700),
+    )
+    .unwrap();
+
+    let runtime_dir = elsewhere.path().to_str().unwrap();
+    let mut second = sandbox.spawn_from(&[("XDG_RUNTIME_DIR", runtime_dir)]);
+    let status = wait_for_exit(&mut second, &sandbox).await;
+
+    assert!(status.success(), "got {status:?}");
+    assert_eq!(std::fs::read_dir(elsewhere.path()).unwrap().count(), 0);
+    common::send(&mut first.client, &ClientMessage::Ping).await;
+    let reply = common::read_response(&mut first.client).await;
+    assert!(matches!(reply, DaemonMessage::Pong), "got {reply:?}");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_daemon_whose_endpoint_files_were_removed_is_reached_again() {
+    let sandbox = Sandbox::new("launch-put-back");
+    let _daemon = sandbox.start().await;
+    let endpoint = PathBuf::from(owned_endpoint(&sandbox));
+    std::fs::remove_file(&endpoint).unwrap();
+    std::fs::remove_file(yagura_os::platform_unix::endpoint_lock_path(&endpoint)).unwrap();
+
+    let mut client = yagura_test_support::ipc::connect_with_retry(sandbox.endpoint()).await;
+
+    common::send(&mut client, &ClientMessage::Ping).await;
+    let reply = common::read_response(&mut client).await;
+    assert!(matches!(reply, DaemonMessage::Pong), "got {reply:?}");
+}
+
 /// The instance's endpoint name, resolved the way the daemon resolves it.
 fn owned_endpoint(sandbox: &Sandbox) -> String {
     let user = PlatformIpc::default()

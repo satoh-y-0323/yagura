@@ -183,6 +183,11 @@ const RESTORE_READ_FAILED_MESSAGE: &str = "failed to read the previous session's
 /// is what keeps that decoupling from turning into unbounded memory growth.
 const OUTBOUND_QUEUE_CAPACITY: usize = 64;
 
+/// How often the server looks whether its endpoint's files are still there: a few
+/// times within the wait of a GUI that started a daemon it could not reach.
+#[cfg(unix)]
+const ENDPOINT_LOOK_INTERVAL: Duration = Duration::from_secs(1);
+
 /// Errors returned by [`IpcServer::run`].
 #[derive(Debug, Error)]
 pub enum IpcError {
@@ -1455,10 +1460,22 @@ impl IpcServer {
             accepting.send_replace(true);
         }
 
+        #[cfg(unix)]
+        let mut look = tokio::time::interval(ENDPOINT_LOOK_INTERVAL);
+        #[cfg(unix)]
+        let mut is_loss_logged = false;
+        #[cfg(unix)]
+        let mut is_return_logged = false;
+
         loop {
             if *shutdown_rx.borrow() {
                 return Ok(());
             }
+
+            #[cfg(unix)]
+            let look_due = async { look.tick().await };
+            #[cfg(not(unix))]
+            let look_due = std::future::pending::<()>();
 
             tokio::select! {
                 // Cancel-safe: losing this branch to the shutdown one leaves
@@ -1483,6 +1500,30 @@ impl IpcServer {
                         // fatal instance-*creation* failure; a listener
                         // that cannot serve must fail loud, not spin.
                         Err(err) => return Err(IpcError::EndpointBindFailed(err)),
+                    }
+                }
+                _ = look_due => {
+                    #[cfg(unix)]
+                    match listener.put_back().await {
+                        Ok(false) => is_loss_logged = false,
+                        Ok(true) => {
+                            is_loss_logged = false;
+                            // Once: a program that keeps removing them would fill the log.
+                            if !std::mem::replace(&mut is_return_logged, true) {
+                                tracing::warn!(
+                                    "the endpoint's files were removed by another program and \
+                                     were put back"
+                                );
+                            }
+                        }
+                        Err(error) if !is_loss_logged => {
+                            is_loss_logged = true;
+                            tracing::warn!(
+                                "the endpoint's files were removed or replaced and cannot be put \
+                                 back yet, so clients may not reach this daemon: {error}"
+                            );
+                        }
+                        Err(_) => {}
                     }
                 }
                 _ = shutdown_rx.changed() => {

@@ -327,7 +327,25 @@ async fn async_main(
     let security = ipc
         .endpoint_security()
         .context("failed to build the ipc endpoint security")?;
-    let listener = match ipc.bind(&endpoint, security).await {
+    // Another program can remove the endpoint's files under a running daemon, and
+    // the endpoint is then free; the lock beside the session store still tells.
+    #[cfg(unix)]
+    let store_lock = match lock_store(&namespace, env_store_db.clone()) {
+        Ok(lock) => lock,
+        Err(OsError::EndpointHeld(reason)) => {
+            tracing::warn!("an existing yagura-daemon keeps the session store ({reason}); exiting");
+            return Ok(ExitCode::SUCCESS);
+        }
+        Err(error) => {
+            tracing::warn!("the session store is not locked against a second daemon: {error}");
+            None
+        }
+    };
+    #[cfg_attr(
+        not(unix),
+        expect(unused_mut, reason = "only Unix has a lock to hand it")
+    )]
+    let mut listener = match ipc.bind(&endpoint, security).await {
         Ok(listener) => listener,
         Err(OsError::EndpointHeld(reason)) => {
             tracing::info!("an existing yagura-daemon is already running ({reason}); exiting");
@@ -341,6 +359,11 @@ async fn async_main(
             std::process::exit(1);
         }
     };
+
+    #[cfg(unix)]
+    if let Some(lock) = store_lock {
+        listener.hold(lock);
+    }
 
     let defaults = DaemonConfig::default();
     let max_windows = resolve_max_windows(
@@ -658,6 +681,45 @@ async fn async_main(
             std::process::exit(1);
         }
     }
+}
+
+/// Takes the lock beside the session store of `namespace`, which one daemon holds
+/// at a time. `None` for a store that is no file, which no other daemon can open.
+#[cfg(unix)]
+fn lock_store(
+    namespace: &yagura_os::InstanceNamespace,
+    env_store_db: Option<std::ffi::OsString>,
+) -> Result<Option<yagura_os::platform_unix::EndpointLock>, OsError> {
+    if env_store_db
+        .as_ref()
+        .is_some_and(|store| store.is_empty() || store == ":memory:")
+    {
+        return Ok(None);
+    }
+    let data_base = yagura_os::default_data_base_dir();
+    if env_store_db.is_none()
+        && let Some(base) = &data_base
+        && let Err(reason) =
+            yagura_os::secure_owned_dir(base, &yagura_os::instance_dir(base, namespace))
+    {
+        tracing::debug!("{reason}");
+    }
+    let store = store::resolve_db_path(
+        None,
+        env_store_db,
+        data_base.map(PathBuf::into_os_string),
+        namespace,
+    )
+    .ok_or_else(|| {
+        OsError::Io(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "it has no place",
+        ))
+    })?;
+    if let Some(folder) = store.parent() {
+        std::fs::create_dir_all(folder).map_err(OsError::Io)?;
+    }
+    yagura_os::platform_unix::lock_endpoint(&store).map(Some)
 }
 
 /// What `serve` takes from the start besides the registry and the config.
