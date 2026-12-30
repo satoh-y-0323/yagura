@@ -203,7 +203,8 @@
   class:float-window--current={!fillsArea && isCurrent}
   class:float-window--hidden={!isVisible}
   style="left: {rect.position.x}px; top: {rect.position.y}px; width: {rect.size
-    .width}px; height: {rect.size.height}px; z-index: {entry.display.zOrder};"
+    .width}px; height: {rect.size.height}px; --window-height: {rect.size.height}px; z-index: {entry
+    .display.zOrder};"
   on:pointerdown|capture={raise}
   on:pointerup|capture={reportPress}
   on:pointercancel|capture={forgetPress}

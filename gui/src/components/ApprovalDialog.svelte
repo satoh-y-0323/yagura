@@ -75,6 +75,9 @@
   const noRoomId = `approval-no-room-${instance}`;
 
   let more: MoreBelow = 'none';
+  let isWholeOpen = false;
+  /** What was below before all that is sent was opened. */
+  let moreBefore: MoreBelow = 'none';
 
   $: facts = approvalFactsOf(request, isRequesterOpen);
   let parties: readonly { heading: UiText; party: ApprovalParty }[];
@@ -98,6 +101,20 @@
   function decide(event: Event, approved: boolean): void {
     if (guard.accepts(event) && (isAllShown || !approved)) {
       onDecide(request.request_id, approved);
+    }
+  }
+
+  function keepMore(): void {
+    if (!isWholeOpen) {
+      moreBefore = more;
+    }
+  }
+
+  /** What was opened comes into view: it may lie below what the body shows. */
+  function showWhole({ currentTarget }: { currentTarget: HTMLDetailsElement }): void {
+    isWholeOpen = currentTarget.open;
+    if (isWholeOpen) {
+      currentTarget.lastElementChild?.scrollIntoView({ block: 'nearest' });
     }
   }
 
@@ -221,17 +238,47 @@
           more = next;
         }}
       >
-        {#if facts.bodyHeading !== null}
-          <span class="approval__body-heading">{facts.bodyHeading}</span>
+        {#if request.passages === undefined}
+          {#if facts.bodyHeading !== null}
+            <span class="approval__body-heading">{facts.bodyHeading}</span>
+          {/if}
+          <pre class="approval__text" id={bodyId} data-approval-text>{request.text}</pre>
+        {:else}
+          <div data-approval-text>
+            <div id={bodyId}>
+              {#each request.passages as { kind, text } (kind)}
+                {#if kind === 'mentions' && text === ''}
+                  <p class="approval__body-heading approval__none">
+                    {dialogs.approvalHandedToNone}
+                  </p>
+                {:else}
+                  <div class="approval__passage">
+                    <span class="approval__body-heading"
+                      >{dialogs.approvalPassageHeadings[kind]}</span
+                    >
+                    <!-- The line beside it tells what would be sent or opened from the headings, which it could imitate. -->
+                    <pre class="approval__text approval__text--quoted">{text}</pre>
+                  </div>
+                {/if}
+              {/each}
+            </div>
+            <details class="approval__whole" on:toggle={showWhole}>
+              <summary class="approval__whole-summary" on:click={keepMore}>
+                <Icon name="chevron-right" size="sm" />
+                {dialogs.approvalWhole}
+              </summary>
+              <pre
+                class="approval__text approval__text--quoted approval__whole-text">{request.text}</pre>
+            </details>
+          </div>
         {/if}
-        <pre class="approval__text" id={bodyId} data-approval-text>{request.text}</pre>
       </div>
       <!-- Keeps its line at the end, so that nothing moves. A screen reader reads all of the text. -->
       <p
         class="approval__more"
         class:approval__more--end={more === 'end'}
         data-approval-more
-        hidden={more === 'none'}
+        hidden={(isWholeOpen ? moreBefore : more) === 'none'}
         aria-hidden="true"
       >
         {dialogs.approvalMoreBelow}
@@ -372,8 +419,11 @@
   .approval__body {
     flex: 0 1 auto;
     min-height: 0;
-    max-height: 8em;
+    /* More of the text in a high window: in a lower one, a card has its room below the band. */
+    max-height: clamp(8em, calc(var(--window-height, 100vh) - 35em), 14.5em);
     overflow: auto;
+    /* So that no line breaks anew, which could make it higher, when opening something needs the bar. */
+    scrollbar-gutter: stable;
     padding: var(--space-2) var(--space-3);
     border-radius: var(--radius-sm);
     background-color: var(--bg-canvas);
@@ -397,6 +447,59 @@
     line-height: var(--leading);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
+  }
+
+  .approval__text--quoted {
+    padding-left: var(--space-2);
+    border-left: var(--line-width-strong) solid var(--line-strong);
+  }
+
+  .approval__passage {
+    display: grid;
+    gap: 0 var(--space-3);
+    padding-bottom: var(--space-2);
+  }
+
+  .approval .approval__none {
+    margin-bottom: var(--space-2);
+  }
+
+  .approval__whole {
+    position: relative;
+  }
+
+  /*
+   * It lies under the rest without making anything higher: a band that grew could lose its room
+   * and be drawn anew as a card, on which this is closed.
+   */
+  .approval__whole-text {
+    position: absolute;
+    inset-inline: 0;
+    padding-bottom: var(--space-2);
+  }
+
+  .approval__whole-summary {
+    display: inline-flex;
+    gap: var(--space-1);
+    align-items: center;
+    color: var(--fg-muted);
+    font-size: var(--text-xs);
+    cursor: pointer;
+    list-style: none;
+  }
+
+  .approval__whole-summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .approval__whole-summary:focus-visible {
+    outline: var(--ring-width) solid var(--ring);
+    outline-offset: var(--ring-offset);
+    border-radius: var(--radius-sm);
+  }
+
+  .approval__whole[open] :global(.icon) {
+    rotate: 90deg;
   }
 
   .approval__more {
@@ -427,6 +530,12 @@
 
   /* A card keeps its words above its buttons, for which a wide one has more room than beside them. */
   @container (inline-size >= 480px) {
+    /* The headings stand in a column of their own, so that more of the text is in view. */
+    .approval__passage {
+      grid-template-columns: 12ch minmax(0, 1fr);
+      align-items: baseline;
+    }
+
     .approval:not(.approval--card) .approval__row {
       grid-template-columns: auto minmax(0, 1fr) auto;
     }

@@ -3708,7 +3708,7 @@ test("what yagura asks for the window in view is allowed or denied in a band ove
       `const [band] = arguments;
        const frame = band.closest("[data-window-frame]").getBoundingClientRect();
        const text = band.querySelector("pre");
-       const body = text.parentElement;
+       const body = text.closest("[data-approval-body]");
        body.scrollTop = body.scrollHeight;
        const end = document.createRange();
        end.setStart(text.firstChild, text.firstChild.data.length - 1);
@@ -3787,17 +3787,25 @@ test("what yagura asks for the window in view is allowed or denied in a band ove
 /** Which ends of what an agent wants to send are in view where the request shows it. */
 async function endsInView(page, asked) {
   return page.run(
-    `const text = arguments[0].querySelector("pre").firstChild;
-     const around = text.parentElement.parentElement.getBoundingClientRect();
-     const { length } = text.data;
-     const isInView = (from, to) => {
+    `const body = arguments[0].querySelector("[data-approval-body]");
+     const around = body.getBoundingClientRect();
+     // The pre of what is closed is not drawn; its summary, which opens it, is the last line then.
+     const drawn = [...body.querySelectorAll("pre, summary")].filter(
+       (part) => !part.matches("details:not([open]) > pre"),
+     );
+     const isInView = (text, from, to) => {
        const range = document.createRange();
        range.setStart(text, from);
        range.setEnd(text, to);
        const { top, bottom } = range.getBoundingClientRect();
        return top >= around.top && bottom <= around.bottom;
      };
-     return { start: isInView(0, 1), end: isInView(length - 1, length) };`,
+     const last = drawn.at(-1).lastChild;
+     const { length } = last.data.trimEnd();
+     return {
+       start: isInView(drawn[0].firstChild, 0, 1),
+       end: isInView(last, length - 1, length),
+     };`,
     await page.find(asked),
   );
 }
@@ -3918,6 +3926,26 @@ test("what another window asks is answered on a card by the keyboard alone, whic
       assert.ok((await endsInView(page, asked)).end, "yet it is not in view");
       await app.capture("end");
 
+      // The post is there as it was written, and what is sent for it can be opened with the keys.
+      const texts = async () =>
+        page.run(
+          `return [...arguments[0].querySelectorAll("pre")].map((pre) => pre.checkVisibility() && pre.innerText);`,
+          await page.find(asked),
+        );
+      const [post, whole] = await texts();
+      const before = await page.box(asked);
+      assert.match(post, /^A post to everyone\n1\n2\n[^]*\nThe end of the post$/);
+      assert.equal(whole, false);
+      await press(KEYS.tab);
+      await focusIsOn(page, /^All that is sent$/);
+      await press(KEYS.enter);
+      await waitFor("all that is sent", async () =>
+        (await texts())[1]?.startsWith?.("[yagura chat] {"),
+      );
+      // Opened, it makes nothing higher: the request stays where it is.
+      assert.deepEqual(await page.box(asked), before);
+      await app.capture("whole");
+
       await toHeader(page);
       await typist.isTypedInto();
       await toHeader(page);
@@ -3926,6 +3954,45 @@ test("what another window asks is answered on a card by the keyboard alone, whic
       assert.match(await answer(0), DENIED);
       await page.waitGone(asked);
       await typist.isTypedInto();
+
+      // One that names a window which takes no posts says that it reaches none. All that is sent is
+      // higher than what so short a post takes, and still moves nothing.
+      await page.layOut(1200, 600);
+      const settings = part("region", "Settings");
+      const posts = part("switch", "Post in a chat room", settings);
+      await page.click(button(/^Settings/, SIDEBAR));
+      await page.click(button("Permissions", settings));
+      await page.click(posts);
+      await waitFor("a post to need the user", async () =>
+        (await descriptionOf(page, posts)).endsWith("Asks you"),
+      );
+      await page.click(button("Close", settings));
+      await page.waitGone(settings);
+      await app.clickTerminal("typist");
+      order(app, "asker", "send_chat");
+      await settled(page, asked);
+      const short = await page.drawn(asked);
+      for (const text of ["Handed to no window", "@helper A short post"])
+        assert.ok(wordsOf(short).includes(text), `no ${text}`);
+      assert.ok(!wordsOf(short).includes(MORE));
+      const place = await page.box(asked);
+      for (const isOpen of [true, false]) {
+        await toHeader(page);
+        for (let stops = 0; stops < 3; stops += 1) await press(KEYS.tab);
+        await focusIsOn(page, /^All that is sent$/);
+        await press(KEYS.enter);
+        await waitFor("all that is sent to open or close", async () =>
+          isOpen === ((await texts())[1] !== false),
+        );
+        assert.deepEqual(await page.box(asked), place, `open: ${isOpen}`);
+        await app.capture(`short-${isOpen ? "open" : "closed"}`);
+        await toHeader(page);
+      }
+      await page.click(button("Deny", asked));
+      assert.match(await answer(1), DENIED);
+      await page.waitGone(asked);
+      await page.layOut(800, 400);
+      await app.clickTerminal("typist");
 
       // What is opened over the next one meanwhile does not become the place to go back to.
       order(app, "asker", "broadcast_chat");
@@ -3942,11 +4009,11 @@ test("what another window asks is answered on a card by the keyboard alone, whic
       await press(KEYS.tab);
       await focusIsOn(page, /^Allow$/);
       await press(KEYS.enter);
-      assert.ok(!DENIED.test(await answer(1)));
+      assert.ok(!DENIED.test(await answer(2)));
       await page.waitGone(asked);
       await typist.isTypedInto();
 
-      let count = 2;
+      let count = 3;
       for (const theme of ["Light", "Dark"]) {
         await page.layOut(1200, 600);
         await app.chooseTheme(theme);

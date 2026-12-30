@@ -112,6 +112,17 @@ export const dummyMessages = {
       command: 'DUMMY_approvalBodyHeadings_command',
       details: 'DUMMY_approvalBodyHeadings_details',
     },
+    approvalPassageHeadings: {
+      mentions: 'DUMMY_approvalPassageHeadings_mentions',
+      message: 'DUMMY_approvalPassageHeadings_message',
+      opens: 'DUMMY_approvalPassageHeadings_opens',
+      reference: 'DUMMY_approvalPassageHeadings_reference',
+      base: 'DUMMY_approvalPassageHeadings_base',
+      note: 'DUMMY_approvalPassageHeadings_note',
+      attachment: 'DUMMY_approvalPassageHeadings_attachment',
+    },
+    approvalHandedToNone: 'DUMMY_approvalHandedToNone',
+    approvalWhole: 'DUMMY_approvalWhole',
   },
   forms: {
     commandLabel: 'DUMMY_commandLabel',

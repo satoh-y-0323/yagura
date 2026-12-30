@@ -1,6 +1,6 @@
 // asker.mjs <bridge> <window> <answers>: opens a window called <window> through the MCP bridge
 // <bridge>, as an agent does. Then it uses the tool each line it is sent names -- `close_window` on
-// that window, `broadcast_chat` on its room -- and adds each answer as a line to the file <answers>.
+// that window, `broadcast_chat` on its room, `send_chat` to that window -- and adds each answer as a line to the file <answers>.
 // A line added to the file <answers>-orders is taken like one it is sent, so that it can ask while
 // the user is in another window. The line `leave` ends the bridge at once, with what is asked.
 import { spawn } from "node:child_process";
@@ -43,6 +43,7 @@ const post = ["A post to everyone", ..."123456789", "The end of the post"];
 const argumentsOf = {
   broadcast_chat: { body: post.join("\n") },
   close_window: { window_id },
+  send_chat: { body: `@${window} A short post` },
 };
 let asked = Promise.resolve();
 /** Uses `tool` once what was asked before is answered. */

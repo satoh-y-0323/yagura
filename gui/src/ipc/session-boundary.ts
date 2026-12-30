@@ -18,6 +18,7 @@ import {
   type DisplayBlock,
   type DisplayLine,
 } from '../display/untrusted-text';
+import { readApprovalPassages, type ApprovalPassage } from './approval-envelope';
 import { formatMention } from './mention-syntax';
 import { parseLayoutJson, type LayoutV1 } from '../session/restore-model';
 import type { ApprovalRequesterKind, WindowMark, WithdrawReason } from '../session/approval-types';
@@ -422,6 +423,11 @@ export interface ApprovalRequest {
    * written out; `null` for the operations that carry none.
    */
   text: DisplayBlock | null;
+  /**
+   * What {@link text} says to a reader, in parts and prepared as it is; omitted when it is to be
+   * read as it is.
+   */
+  passages?: readonly ApprovalPassage<DisplayBlock>[];
   /**
    * The chat room a post is addressed to. `Some` only for `send_chat` /
    * `broadcast_chat`; omitted from the wire -- and from this object as an own
@@ -1463,6 +1469,8 @@ export function narrowApprovalRequest(
     rawRoom === null || rawRoom === undefined ? null : narrowRoomRef(rawRoom, `${context}.room`);
   // An approver must see everything that will run, so the body's hidden characters are written out.
   const text = readOptionalPrepared(record, 'text', context, formatApprovalBody);
+  const rawText = readOwnField(record, 'text');
+  const passages = typeof rawText === 'string' ? readApprovalPassages(tool, rawText) : null;
   const remaining_ms = optionalNonNegativeInteger(record, 'remaining_ms', context);
   return {
     request_id,
@@ -1471,6 +1479,14 @@ export function narrowApprovalRequest(
     requester,
     ...(target === null ? {} : { target }),
     text,
+    ...(passages === null
+      ? {}
+      : {
+          passages: passages.map(({ kind, text: raw }) => ({
+            kind,
+            text: formatApprovalBody(raw),
+          })),
+        }),
     ...(room === null ? {} : { room }),
     ...(remaining_ms === null ? {} : { remaining_ms }),
   };
