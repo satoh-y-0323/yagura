@@ -1,6 +1,6 @@
 {
   "build": {
-    "beforeBundleCommand": "node scripts/compile-macos-icon.mjs"
+    "beforeBundleCommand": null
   },
   "bundle": {
     "targets": ["app", "dmg"],
@@ -15,7 +15,7 @@
       "icons/128x128.png",
       "icons/128x128@2x.png",
       "icons/icon.icns",
-      "gen/macos-icon/Assets.car"
+      "icons/yagura.icon"
     ],
     "macOS": {
       "signingIdentity": "-"
