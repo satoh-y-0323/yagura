@@ -1818,9 +1818,10 @@ PermissionRequest = { status = "waiting_approval", question = { "/tool_name" = "
   that was there before the hook keeps its word. A second question
   that follows the first without the window leaving the wait is such a case: it
   reads **Needs approval** once the first is seen to go.
-- A question a hook reports while a permission asked for before it is still
-  open, by another agent of the same window for example, reads **Needs
-  approval** until the daemon sees that permission go.
+- A question told with `status = "waiting_approval"` while a permission asked
+  for before it is still open, by another agent of the same window for example,
+  reads **Needs approval** until the daemon sees that permission go. One told
+  with `running` meanwhile leaves that wait as it is.
 - It ends with its wait, and like the line above it is not carried over what
   the daemon cannot see across. A wait no hook told of, such as a folder trust
   prompt, reads **Needs approval**, also right after a question. Nothing is
