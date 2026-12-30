@@ -2277,6 +2277,7 @@ async fn an_exit_after_a_daemon_swap_is_told_once_and_only_for_a_window_that_owe
             lines.iter().any(|line| line.contains(window_id)),
             "{window_id}: {lines:?}"
         );
+        until_exit_settled(&sandbox, &parent, window_id).await;
     }
     third.kill_keeping_windows();
 
@@ -2311,6 +2312,22 @@ async fn until_exit_kept(sandbox: &Sandbox, parent: &str, window_id: &str) {
         assert!(
             tokio::time::Instant::now() < deadline,
             "the exit of {window_id} was never kept for the parent; daemon log:\n{}",
+            sandbox.daemon_log()
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// Waits until the notice of `window_id`, printed by a door, is no longer kept for
+/// `parent`: a daemon that ends before that hands it over again.
+async fn until_exit_settled(sandbox: &Sandbox, parent: &str, window_id: &str) {
+    let deadline = tokio::time::Instant::now() + HANG_GUARD;
+    while common::store_fixtures::inbox_parcel_keys(&store_db(sandbox), parent)
+        .is_none_or(|keys| keys.iter().any(|key| key.contains(window_id)))
+    {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the printed exit of {window_id} was never settled; daemon log:\n{}",
             sandbox.daemon_log()
         );
         tokio::time::sleep(Duration::from_millis(20)).await;
