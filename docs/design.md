@@ -368,35 +368,37 @@ white until it can be read. The outline of a control and the edge of the weak la
   window or its CLI wrote is cut before the name is, and is kept apart from the words of yagura, also when it is
   read out. Rows of the same name and place show what tells them apart.
 
-## Samples
+## Screens
 
-These pictures are the design yagura is moving toward, not screenshots of the app. The colors, sizes and
-controls in them are in place, and so are the first screen, the list of windows on the left, the header of a window, the
-Board, the Chat, Settings, the dialogs, the menus, the search and the map, which has the strip beside it in place of the
-places on top.
+yagura as it is, with sample programs in its windows: what they say, the projects and the times are made up.
+[Retaking the Pictures](building.md#retaking-the-pictures) tells how to take them again after a change.
 
-One window at work, two waiting:
+One window at work, three waiting:
 
-![A window at work in the dark theme, with two waiting windows as amber cards on the left](images/design/one-window-dark.png)
+![A window at work in the dark theme, with three waiting windows on the left, the longest wait on top and brightest](images/window-dark.png)
 
-![The same screen in the light theme](images/design/one-window-light.png)
+![The same screen in the light theme](images/window-light.png)
 
 All windows at a glance:
 
-![Every window as a tile grouped by project; the three waiting ones are lit in three strengths](images/design/map-dark.png)
+![Every window as a tile grouped by folder; the three waiting ones are lit in three strengths](images/see-all.png)
 
 The board of a plan:
 
-![A plan's tasks in three columns; the task that waits for the user is amber](images/design/board-light.png)
+![A plan's tasks in three columns; the task that waits for the user is amber](images/board.png)
 
 The chat:
 
-![A room open beside a window; the message that asks the user something is on the weak lamp](images/design/chat-dark.png)
+![A room open beside a window; the message that asks the user something is on the weak lamp](images/chat.png)
+
+A request for the user's permission:
+
+![A band over the window that asks, with what it wants to do, Deny, Allow and how long is left](images/approval.png)
 
 Settings:
 
-![The permissions page, a list of switches](images/design/settings-light.png)
+![The permissions page, a list of switches](images/permissions.png)
 
 The first screen:
 
-![The first screen, with one sentence, the CLI and folder to choose, and a lit lamp](images/design/first-screen-dark.png)
+![The first screen, with one sentence, the CLI and folder to choose, and a lit lamp](images/first-window.png)

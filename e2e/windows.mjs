@@ -163,6 +163,8 @@ export async function open(
   });
   return {
     send: (method, path, body) => page.send(method, path, body),
+    /** Sends a command of the DevTools protocol, for what only `screens-take.mjs` asks. */
+    call: (method, params) => page.call(method, params),
     /** Closes the application's window, as its close button does. */
     end() {
       page.close();
