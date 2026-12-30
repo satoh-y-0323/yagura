@@ -1826,13 +1826,15 @@ PermissionRequest = { status = "waiting_approval", question = { "/tool_name" = "
 - While the screen shows a dialog that the detection definition says asks for a
   permission (see [Dialogs that ask for a
   permission](../crates/yagura-daemon/detection/README.md#dialogs-that-ask-for-a-permission)),
-  the window reads **Needs approval** whatever a hook told, and **Needs answer**
-  once the question's dialog takes its place. GitHub Copilot CLI can ask for a
-  tool and put a question in one reply: it runs the hooks of both, then shows
-  the permission, and the question after it. The question reads **Needs
-  approval** too when its hook runs before the tool's, because the second hook
-  counts as a report that came before the dialog, and when the window is
-  `running` between the two dialogs.
+  the window reads **Needs approval** whatever a hook told. Once the question's
+  dialog takes its place, it reads **Needs answer** if what the hook told of the
+  question still holds: a later report, such as the one a CLI makes for the
+  permission itself, can have replaced it. GitHub Copilot CLI can ask for a tool
+  and put a question in one reply: it runs the hooks of both, in an order of its
+  own, then shows the permission, and the question after it. The question reads
+  **Needs approval** too when its hook runs before the tool's, because the
+  second hook counts as a report that came before the dialog, and when the
+  window is `running` between the two dialogs.
 - It ends with its wait, and like the line above it is not carried over what
   the daemon cannot see across. A wait no hook told of, such as a folder trust
   prompt, reads **Needs approval**, also right after a question. Nothing is

@@ -356,8 +356,9 @@ permission, or for trust in a folder, and is never a question. While such a
 dialog shows, the window reads **Needs approval**, also when a hook told of a
 question (see
 [A question or a permission](../../../profiles/README.md#a-question-or-a-permission)).
-What the hook told is kept: once a dialog that a rule without the key reads has
-taken its place for `confirm_ms`, the window reads **Needs answer**.
+The dialog does not drop what the hook told: once a dialog that a rule without
+the key reads has taken its place for `confirm_ms`, the window reads **Needs
+answer**, unless another report has replaced it meanwhile.
 
 The key changes that word only. The status, when it is confirmed, what waits
 for it and the approval gates stay the same, and a rule without the key does
@@ -365,7 +366,9 @@ not say that its dialog is a question. A definition without the key works as it
 did before there was one. A daemon that does not know the key cannot load a
 definition that has it.
 
-The bundled `copilot-cli`, `grok-build` and `muse-code` definitions set it.
+The bundled `copilot-cli`, `grok-build` and `muse-code` definitions set it. A
+copy of one of them that you keep as your own definition needs the key added to
+its permission rules.
 Claude Code and Codex CLI show the same key hint for both, so theirs do not.
 
 ### What patterns are matched against
