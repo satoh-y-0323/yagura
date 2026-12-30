@@ -4,6 +4,8 @@
 //! `State<'_, Arc<ConnectionPool>>`, which only a running Tauri app can hand out.
 
 use super::*;
+use crate::host::fake::{FakeHost, Reaction, ScriptedDaemon, attached, text, window_info};
+use yagura_protocol::WindowStatus;
 use yagura_test_support::paths::TempDir;
 
 const TEMP_DIR_PREFIX: &str = "yagura-test";
@@ -464,4 +466,55 @@ fn validate_dimension_accepts_the_bounds_and_rejects_past_them() {
     assert!(validate_dimension(MAX_PTY_DIMENSION, MIN_PTY_COLS, "cols").is_ok());
     assert!(validate_dimension(MIN_PTY_COLS - 1, MIN_PTY_COLS, "cols").is_err());
     assert!(validate_dimension(MAX_PTY_DIMENSION + 1, MIN_PTY_COLS, "cols").is_err());
+}
+
+#[tokio::test]
+async fn an_input_that_is_refused_keeps_neither_the_ones_before_it_nor_the_ones_after_it_from_the_window()
+ {
+    let daemon = ScriptedDaemon::new(|request| match request {
+        ClientMessage::AttachView { .. } => Reaction::reply(attached(false)),
+        _ => None,
+    });
+    let host = FakeHost::served_by("inputs-refused", &daemon).await;
+    let pool = ConnectionPool::new();
+    pool.track_window_list(&[window_info("w1", WindowStatus::Running)])
+        .await;
+    pool.attach_window(&host, "w1", None)
+        .await
+        .expect("w1 attaches");
+    let before = daemon.received().len();
+
+    let outcome = forward_window_inputs(
+        &pool,
+        "w1",
+        vec![
+            serde_json::json!({ "type": "text", "text": "a" }),
+            serde_json::json!({ "type": "focus", "focused": "maybe" }),
+            serde_json::json!({ "type": "focus", "focused": true }),
+            serde_json::json!({ "type": "list_windows" }),
+            serde_json::json!({ "type": "paste", "text": "p" }),
+            serde_json::json!({ "type": "text", "text": "b" }),
+        ],
+    )
+    .await;
+    let received = daemon.received_at_least(before + 4).await;
+
+    assert!(
+        matches!(
+            outcome,
+            Err(IpcError::InvalidArgument("input is not a message"))
+        ),
+        "the first refusal is told: {outcome:?}"
+    );
+    assert_eq!(
+        received[before..],
+        [
+            text("a"),
+            ClientMessage::Focus { focused: true },
+            ClientMessage::Paste {
+                text: "p".to_owned()
+            },
+            text("b"),
+        ]
+    );
 }

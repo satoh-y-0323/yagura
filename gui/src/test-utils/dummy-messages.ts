@@ -184,6 +184,7 @@ export const dummyMessages = {
     interruptWindowFailed: 'DUMMY_interruptWindowFailed',
     renameWindowFailed: 'DUMMY_renameWindowFailed',
     shortcutFailed: 'DUMMY_shortcutFailed',
+    pasteGivenUp: 'DUMMY_pasteGivenUp',
     openWindowFailed: 'DUMMY_openWindowFailed',
     openedWindowNotListed: 'DUMMY_openedWindowNotListed',
     nameTakenOpenFailure: (reason) => `DUMMY_nameTakenOpenFailure(${reason})`,

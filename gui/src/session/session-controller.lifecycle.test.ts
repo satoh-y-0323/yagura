@@ -83,7 +83,7 @@ function measuring(controller: SessionController, size: { cols: number; rows: nu
 function attachedController(): { controller: SessionController; store: SessionStore } {
   const store = createWindowSessionStore();
   store.markAttached();
-  return { controller: new SessionController(WINDOW_ID, store), store };
+  return { controller: new SessionController(WINDOW_ID, store, () => undefined), store };
 }
 
 /** Lets promise continuations and the rejection handlers queued behind them run. */
@@ -258,7 +258,7 @@ describe('SessionController.setPalette', () => {
 
   it('gives the palette to the core while the session is not interactive yet', async () => {
     const store = createWindowSessionStore();
-    const controller = new SessionController(WINDOW_ID, store);
+    const controller = new SessionController(WINDOW_ID, store, () => undefined);
 
     controller.setPalette(PALETTE);
     expect(invokeSetWindowPalette).toHaveBeenCalledExactlyOnceWith(WINDOW_ID, PALETTE);
@@ -305,7 +305,11 @@ describe('SessionController.setVisible', () => {
   });
 
   it('tells the core the visibility while the session is not interactive', () => {
-    const controller = new SessionController(WINDOW_ID, createWindowSessionStore());
+    const controller = new SessionController(
+      WINDOW_ID,
+      createWindowSessionStore(),
+      () => undefined
+    );
 
     controller.setVisible(false);
 
@@ -336,7 +340,11 @@ describe('SessionController.reportMeasuredSize', () => {
   });
 
   it('reports the measured size while the session is not interactive', () => {
-    const controller = new SessionController(WINDOW_ID, createWindowSessionStore());
+    const controller = new SessionController(
+      WINDOW_ID,
+      createWindowSessionStore(),
+      () => undefined
+    );
     measuring(controller, { cols: 100, rows: 30 });
 
     controller.reportMeasuredSize();

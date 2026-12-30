@@ -224,12 +224,41 @@ export interface WirePalette {
 }
 
 /**
- * Sends one input event to a window.
+ * Sends input events to a window, in their order. One the core refuses does
+ * not keep the others from the window.
  *
- * @throws when the core rejects the request.
+ * Two calls under way at once can overtake each other, so whoever needs an
+ * order across calls waits for one before the next.
+ *
+ * @throws the first refusal, once every input was tried.
  */
-export async function invokeSendWindowInput(windowId: string, input: WindowInput): Promise<void> {
-  await invokeDaemonCommand('send_window_input', { window_id: windowId, input });
+export async function invokeSendWindowInput(
+  windowId: string,
+  inputs: readonly WindowInput[]
+): Promise<void> {
+  await invokeDaemonCommand('send_window_input', {
+    window_id: windowId,
+    inputs: inputs.map(wellFormed),
+  });
+}
+
+/**
+ * `input` with half a surrogate pair replaced: the core cannot read a request
+ * that holds one, which would lose the other inputs with it.
+ */
+function wellFormed(input: WindowInput): WindowInput {
+  if (input.type === 'text' || input.type === 'paste') {
+    return { ...input, text: wellFormedText(input.text) };
+  }
+  if (input.type === 'key') {
+    const { char }: { named?: string; char?: string } = input.key;
+    return char !== undefined ? { ...input, key: { char: wellFormedText(char) } } : input;
+  }
+  return input;
+}
+
+function wellFormedText(text: string): string {
+  return text.replace(/\p{Surrogate}/gu, '\uFFFD');
 }
 
 /**

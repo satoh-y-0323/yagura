@@ -4883,7 +4883,15 @@
       return;
     }
     const sessionStore = createWindowSessionStore();
-    const controller = new SessionController(windowId, sessionStore);
+    const controller = new SessionController(windowId, sessionStore, () => {
+      const name = windowNames.get(windowId);
+      recordFailure(
+        'operation-failure',
+        name === undefined
+          ? errors.pasteGivenUp
+          : describeOperationFailure(name, errors.pasteGivenUp)
+      );
+    });
     panes.update((current) => new Map(current).set(windowId, { controller, sessionStore }));
     registry.registerWindowHandlers(windowId, controller.eventHandlers());
     await tick();

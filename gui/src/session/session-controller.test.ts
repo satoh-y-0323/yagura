@@ -30,25 +30,24 @@ describe('SessionController.sendInput', () => {
   it('forwards input while the session is not interactive, leaving its holding to the core', () => {
     const store = createWindowSessionStore();
     store.markConnecting();
-    const controller = new SessionController(WINDOW_ID, store);
+    const controller = new SessionController(WINDOW_ID, store, () => undefined);
 
     controller.sendInput(SHIFT_ENTER);
 
-    expect(vi.mocked(invokeSendWindowInput)).toHaveBeenCalledExactlyOnceWith(
-      WINDOW_ID,
-      SHIFT_ENTER
-    );
+    expect(vi.mocked(invokeSendWindowInput)).toHaveBeenCalledExactlyOnceWith(WINDOW_ID, [
+      SHIFT_ENTER,
+    ]);
   });
 
   it('forwards the input with the window id when the session is interactive', () => {
     const store = createWindowSessionStore();
     store.markAttached();
-    const controller = new SessionController(WINDOW_ID, store);
+    const controller = new SessionController(WINDOW_ID, store, () => undefined);
 
     controller.sendInput(SHIFT_ENTER);
 
     expect(vi.mocked(invokeSendWindowInput)).toHaveBeenCalledTimes(1);
-    expect(vi.mocked(invokeSendWindowInput)).toHaveBeenCalledWith(WINDOW_ID, SHIFT_ENTER);
+    expect(vi.mocked(invokeSendWindowInput)).toHaveBeenCalledWith(WINDOW_ID, [SHIFT_ENTER]);
   });
 });
 
@@ -60,7 +59,7 @@ describe('SessionController.clearSelection', () => {
   it('asks the core to clear the window selection when the session is interactive', () => {
     const store = createWindowSessionStore();
     store.markAttached();
-    const controller = new SessionController(WINDOW_ID, store);
+    const controller = new SessionController(WINDOW_ID, store, () => undefined);
 
     controller.clearSelection();
 
@@ -70,7 +69,7 @@ describe('SessionController.clearSelection', () => {
   it('does nothing while the session is not interactive', () => {
     const store = createWindowSessionStore();
     store.markConnecting();
-    const controller = new SessionController(WINDOW_ID, store);
+    const controller = new SessionController(WINDOW_ID, store, () => undefined);
 
     controller.clearSelection();
 

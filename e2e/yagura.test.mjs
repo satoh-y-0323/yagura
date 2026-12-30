@@ -833,6 +833,84 @@ test("text typed into a window and text copied from it reach its program, and it
     { ownClipboard: true },
   ));
 
+/** Holds the next input the page sends until the function returned is called, as a busy machine can. */
+async function holdNextInput(page) {
+  await page.run(
+    `const { fetch } = window;
+     window.fetch = async (...request) => {
+       if (String(request[0]).endsWith("/send_window_input")) {
+         window.fetch = fetch;
+         await new Promise((resolve) => {
+           window.sendHeldInput = resolve;
+         });
+       }
+       return fetch(...request);
+     };`,
+  );
+  return () => page.run("window.sendHeldInput();");
+}
+
+test("what is typed and pasted into a window reaches its program in that order also when the first of it is late, and other windows do not wait", () =>
+  withApp(
+    "order",
+    async (app) => {
+      const { page } = app;
+      await app.connected();
+      const other = recorder(app, "ready");
+      await app.openWindow({
+        command: other.command,
+        folder: app.project,
+        name: "other",
+      });
+      const shownText = token();
+      const late = recorder(app, shownText);
+      await app.openWindow({
+        command: late.command,
+        folder: app.project,
+        name: "late",
+      });
+      await waitFor("the programs", () =>
+        [other, late].every(({ starts }) => lines(starts).length === 1),
+      );
+
+      // Something to paste.
+      const unselected = await app.pictureOfFirstLine("late");
+      const isSelected = async () =>
+        (await app.pictureOfFirstLine("late")) !== unselected;
+      await app.clickTerminal("late", 2);
+      await waitFor("the selection", isSelected);
+      await page.chord(CLIPBOARD_KEYS, "c");
+      await waitFor("the copy", async () => !(await isSelected()));
+
+      const sendHeld = await holdNextInput(page);
+      await page.type("first ");
+      await page.chord(CLIPBOARD_KEYS, "v");
+      await page.type(` last${KEYS.enter}`);
+
+      await showWindow(page, "other");
+      await app.clickTerminal("other");
+      const typed = token();
+      await page.type(typed + KEYS.enter);
+      await waitFor(
+        "the line of the other window",
+        () => lines(other.received).length === 1,
+      );
+      assert.deepEqual(lines(other.received), [typed]);
+
+      await sendHeld();
+      const wanted = `first ${shownText} last\n`;
+      await waitFor(
+        "all that was typed and pasted",
+        () => contents(late.received).length === wanted.length,
+      );
+      assert.equal(contents(late.received), wanted);
+      await showWindow(page, "late");
+      await app.painted(late.answer);
+      await app.capture("in-order");
+    },
+    { ownClipboard: true },
+  ));
+
 test("a renamed window keeps its name and keeps running while the application is closed", () =>
   withApp("rename", async (app) => {
     await app.connected();

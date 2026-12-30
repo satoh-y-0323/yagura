@@ -18,6 +18,7 @@
 
 import { get } from 'svelte/store';
 
+import type { ClipboardRead } from '../ipc/clipboard';
 import { isValidSize, type Frame, type WindowLinkPayload } from '../ipc/session-boundary';
 import {
   invokeAttachWindow,
@@ -34,6 +35,8 @@ import {
 import { isSessionInteractive, type SessionStore } from '../stores/session-store';
 import type { DirtyRows } from '../terminal/canvas-renderer';
 import { applyFrame, createGrid, type TerminalGrid } from '../terminal/frame-grid';
+import { pasteInput } from '../terminal/window-input';
+import { InputQueue, UNREADABLE } from './input-queue';
 import { canApplyTerminalSize } from './size-report';
 
 /** Measured size of the terminal view, in character cells. */
@@ -66,12 +69,23 @@ export class SessionController {
   private isShown = true;
   /** The epoch of the last link report applied; an older one is stale. */
   private appliedEpoch = -1;
+  private readonly input: InputQueue;
 
   constructor(
     /** The window this controller drives. */
     readonly windowId: string,
-    private readonly store: SessionStore
-  ) {}
+    private readonly store: SessionStore,
+    /** Told when a paste, and what was typed after it so far, was given up. */
+    onPasteGivenUp: () => void
+  ) {
+    this.input = new InputQueue(
+      (inputs) => invokeSendWindowInput(this.windowId, inputs),
+      (error) => {
+        this.warnFailed('forward the input', error);
+      },
+      onPasteGivenUp
+    );
+  }
 
   /** The grid the view draws. */
   currentGrid(): TerminalGrid {
@@ -116,14 +130,28 @@ export class SessionController {
     }
   }
 
-  /** Forwards input to the window; whether it is held while the window reconnects is the core's call. */
+  /**
+   * Forwards input to the window, in the order of the calls; whether it is held while the window
+   * reconnects is the core's call.
+   */
   sendInput(input: WindowInput): void {
-    this.reportQuietly(invokeSendWindowInput(this.windowId, input), 'forward the input');
+    this.input.push(input);
   }
 
-  /** The text selected in the window, `null` when nothing is. */
-  async copySelection(): Promise<string | null> {
-    return invokeCopyWindowSelection(this.windowId);
+  /**
+   * Pastes the text `reading` resolves to, at this call's place among the input; nothing for empty
+   * text. When the clipboard could not be read, what was typed and pasted after this call so far
+   * is given up with it.
+   */
+  sendPaste(reading: Promise<ClipboardRead>): void {
+    this.input.pushReading(
+      reading.then((read) => (read.kind === 'unreadable' ? UNREADABLE : pasteInput(read.text)))
+    );
+  }
+
+  /** The text selected in the window by the input so far, `null` when nothing is. */
+  copySelection(): Promise<string | null> {
+    return this.input.pushCall(() => invokeCopyWindowSelection(this.windowId));
   }
 
   /** Clears the selection in the window, unless input is currently disabled. */
@@ -257,7 +285,11 @@ export class SessionController {
    */
   private reportQuietly(operation: Promise<void>, what: string): void {
     operation.catch((error: unknown) => {
-      console.warn(`failed to ${what} for ${this.windowId}:`, error);
+      this.warnFailed(what, error);
     });
+  }
+
+  private warnFailed(what: string, error: unknown): void {
+    console.warn(`failed to ${what} for ${this.windowId}:`, error);
   }
 }
