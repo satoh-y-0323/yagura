@@ -3,8 +3,8 @@
 A copy of the Tauri notification plugin with two changes. On Linux and the BSDs, the
 `ActivationToken` a notification server sends with a click rides on the `actionPerformed`
 event (`ActionPerformed::activation_token`), so the GUI can hand it to GTK and be let to the
-front. And there it talks to the session bus through `zbus` 6 instead of 5, which has no fix for
-GHSA-pw6x-mf6v-82h4. No upstream version carries either. Windows and macOS behave as upstream.
+front. And there it talks to the session bus through `zbus` 6 instead of 5, which had no fix for
+GHSA-pw6x-mf6v-82h4 when the copy was changed. No upstream version carries either. Windows and macOS behave as upstream.
 
 - Upstream version: `2.8.1`
 - Crate: `https://static.crates.io/crates/tauri-plugin-notification/tauri-plugin-notification-2.8.1.crate`
@@ -76,7 +76,7 @@ copy in `scripts/dep-audit/dep_audit.py`.
 | `android/src/test/java/ExampleUnitTest.kt` | `4ba3746d4f1397f94f0964f9985bc0f8f038ea3281877437b8cf974601048afc` |
 | `api-iife.js` | `e49db3a890dd327934fb91c4c38d7d2c23f8ab6f489d9e32ee10311136de7652` |
 | `build.rs` | `25936ea8beaebb25616b6caad3002955a45d0a65b51ba71092fd94b738c9b7dc` |
-| `Cargo.toml` | `ce6e4b9967f200f8dda4bf61de0eb60fdae68161ed98f146b37989f20468f90c` |
+| `Cargo.toml` | `3ec440356f25bfa0c019e2145592af84767f4595cfcdae82cce0a3f8e5f8cff6` |
 | `Cargo.toml.orig` | `47982d1c6dec65122fda9e0f1cd949450c065f0008063782d7e29c5a3489288c` |
 | `CHANGELOG.md` | `b25641c2f68497999b3b869fc440b359953f3caac0f3d89a251ab1b6bbed0807` |
 | `ios/.gitignore` | `bc9466a4cd82cf38d2a4471c15c5c6b8153182f361a72c9926a9f422d966e3b0` |
