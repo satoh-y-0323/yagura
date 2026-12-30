@@ -1476,6 +1476,44 @@ fn an_events_says_names_values_of_the_input_and_needs_a_status_they_go_with() {
     }
 }
 
+/// What tells a question names at least one value to compare, and goes with a status its
+/// wait for approval has or follows; a table that breaks either rule is refused as a whole.
+#[test]
+fn an_events_question_compares_values_and_needs_a_status_a_wait_goes_with() {
+    for (event, accepted) in [
+        (
+            "status = 'waiting_approval', question = { '/tool' = 'ask' }",
+            true,
+        ),
+        (
+            "status = 'running', question = { '/a' = 1, '/b/0' = true }",
+            true,
+        ),
+        ("status = 'running', question = {}", false),
+        ("status = 'running', question = 'ask'", false),
+        ("status = 'running', question = { 'tool' = 'ask' }", false),
+        (
+            "status = 'running', question = { '/tool' = ['ask'] }",
+            false,
+        ),
+        (
+            "status = 'waiting_input', question = { '/tool' = 'ask' }",
+            false,
+        ),
+        ("deliver = 'take', question = { '/tool' = 'ask' }", false),
+    ] {
+        let source = format!(
+            "schema = 1\ndisplay_name = \"Question\"\n\n[command]\ndefault = ['x']\n\n\
+             [hook_events]\nTool = {{ {event} }}\n"
+        );
+        assert_eq!(
+            parse_profile("question", &source).is_ok(),
+            accepted,
+            "{event}"
+        );
+    }
+}
+
 /// An older per-event `skip_if` is read as the profile's one subagent pointer when every
 /// event that writes it writes the same value, and reported naming the key to write
 /// instead. With values that differ it cannot be one pointer, so the profile is refused

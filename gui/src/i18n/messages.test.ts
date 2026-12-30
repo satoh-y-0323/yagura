@@ -31,6 +31,9 @@ it('says what a window that started waiting needs, quoting its name, and leaves 
   expect(describeWindowCall(english, reviewer, 'waiting_approval')).toBe(
     '“reviewer” needs approval'
   );
+  expect(describeWindowCall(english, reviewer, 'waiting_answer')).toBe(
+    '“reviewer” needs an answer'
+  );
   expect(describeWindowCall(english, reviewer, 'waiting_input')).toBe('“reviewer” needs input');
   expect(english.workArea.goToWindow(reviewer)).toBe('Go to reviewer');
 });

@@ -6,6 +6,7 @@ const EXPECTED_LABELS: Record<string, string> = {
   running: 'Running',
   waiting_input: 'Needs input',
   waiting_approval: 'Needs approval',
+  waiting_answer: 'Needs answer',
   interrupted: 'Interrupted',
   idle: 'Idle',
   exited: 'Exited',

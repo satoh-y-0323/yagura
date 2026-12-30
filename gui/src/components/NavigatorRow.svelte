@@ -9,6 +9,7 @@
   import type { DisplayLine } from '../display/untrusted-text';
   import type { Wait } from '../sidebar/lamp';
   import { saidBy } from '../sidebar/said';
+  import { shownStatusOf } from '../shown-status';
   import type { WindowEntry } from '../stores/window-registry';
   import { STATUS_PRESENTATION } from '../status-presentation';
   import {
@@ -60,6 +61,7 @@
   let menuButton: HTMLButtonElement | undefined;
 
   $: said = saidBy(entry);
+  $: shown = shownStatusOf(entry);
   $: explanation = describeUnknownExplanation(entry.detected, entry.displayDetectionWarning);
   // The card repeats what the window's menu says -- where it runs and why its
   // status is unknown -- and shows whole what the row may cut short.
@@ -104,7 +106,7 @@
     on:click={() => onSelect(entry)}
   >
     <span id={nameId} hidden
-      >{describeWindowRow(entry.displayName, entry.detected.status, isAwaitingPermission)}</span
+      >{describeWindowRow(entry.displayName, shown, isAwaitingPermission)}</span
     >
     {#if waitText !== null}
       <span id={waitId} hidden>{waitText}</span>
@@ -119,7 +121,7 @@
       {#if isQuiet && entry.detected.status === 'idle'}
         <!-- The heading above says it; the others there have an icon to tell them apart. -->
       {:else if wait === null}
-        <StatusBadge status={entry.detected.status} variant="icon" needsYou={false} />
+        <StatusBadge status={shown} variant="icon" needsYou={false} />
       {:else}
         <!-- The whole row is lit, so its icon is not lit once more. -->
         <span class="navigator-row__icon">
@@ -157,7 +159,7 @@
     {#if wait !== null && isCard}
       <!-- The words tell a permission from an answer; the icon alone would not. -->
       <span class="navigator-row__asked">
-        <span class="navigator-row__status">{describeStatus(entry.detected.status)}</span>
+        <span class="navigator-row__status">{describeStatus(shown)}</span>
         {#if said !== null}<span>{said}</span>{/if}
       </span>
     {/if}

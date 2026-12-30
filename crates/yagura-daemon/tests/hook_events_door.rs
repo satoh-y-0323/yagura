@@ -32,7 +32,7 @@ use yagura_daemon::cli::{HOOK_DOOR_MARGIN, HOOK_STDIN_DRAIN_GRACE, door_drain_wa
 use yagura_daemon::inbox::Parcel;
 use yagura_daemon::profile::parse_profile;
 use yagura_daemon::window::{HooksRoute, LaunchIdentity, WindowProvenance};
-use yagura_protocol::{DOOR_ANSWER_TIMEOUT, StatusDetailKind, WindowStatus};
+use yagura_protocol::{DOOR_ANSWER_TIMEOUT, StatusDetail, StatusDetailKind, WindowStatus};
 use yagura_test_support::paths::TempDir;
 
 use common::{
@@ -267,14 +267,34 @@ impl Setup {
 
     /// What the window list says the CLI said about its status.
     async fn detail(&self) -> (StatusDetailKind, Option<String>) {
+        let detail = self.status_detail().await;
+        (detail.kind, detail.text)
+    }
+
+    async fn status_detail(&self) -> StatusDetail {
         let mut client = self.h.connect().await;
-        let detail = common::call_list_windows(&mut client)
+        common::call_list_windows(&mut client)
             .await
             .into_iter()
             .find(|info| info.window_id == self.window_id)
             .and_then(|info| info.status_detail)
-            .expect("the daemon always tells whether the CLI said something");
-        (detail.kind, detail.text)
+            .expect("the daemon always tells whether the CLI said something")
+    }
+
+    /// Has the screen of a [`Screen::Asking`] window show a dialog, or work in its place.
+    async fn show_dialog(&self, shows: bool) {
+        // The lines above push what showed before out of the ones the rules read.
+        let (screen, status) = if shows {
+            (
+                &b"x\rx\rx\rx\rx\rx\rASKS-NOW\r"[..],
+                WindowStatus::WaitingApproval,
+            )
+        } else {
+            (&b"REACT\r"[..], WindowStatus::Running)
+        };
+        self.h.write_input(&self.window_id, screen).await;
+        let mut client = self.h.connect().await;
+        wait_until_status(&mut client, &self.window_id, status).await;
     }
 
     async fn status(&self) -> WindowStatus {
@@ -1241,6 +1261,105 @@ async fn a_question_is_told_for_as_long_as_the_window_waits_with_it() {
     setup.h.write_input(&setup.window_id, b"REACT\r").await;
     wait_until_status(&mut client, &setup.window_id, WindowStatus::Running).await;
     assert_eq!(setup.detail().await, (Does, Some("Read".to_string())));
+}
+
+/// A wait is told as one for an answer only when the profile's `question` matches what the
+/// hook of that wait was given, whichever status the hook reports with it. The next wait,
+/// which no hook names, is told as every wait was before.
+#[tokio::test]
+async fn only_the_wait_a_hook_told_as_a_question_wants_an_answer() {
+    let tool = |name: &str| format!(r#"{{"tool_name":"{name}","tool_input":{{}}}}"#);
+    let mut cases = vec![
+        // A profile without `question` tells none.
+        (PROFILE_ID, APPROVAL_EVENT, tool("AskUserQuestion"), false),
+    ];
+    for id in ["claude-code", "wsl-claude-code"] {
+        cases.extend([
+            (id, "PermissionRequest", tool("AskUserQuestion"), true),
+            (id, "PermissionRequest", tool("Bash"), false),
+            (id, "PermissionRequest", tool("ExitPlanMode"), false),
+            (id, "PermissionRequest", "{}".to_string(), false),
+        ]);
+    }
+    for id in ["codex-cli", "wsl-codex-cli"] {
+        cases.extend([
+            (id, "PreToolUse", tool("request_user_input"), true),
+            (id, "PreToolUse", tool("Bash"), false),
+            (id, "PermissionRequest", tool("Bash"), false),
+        ]);
+    }
+    let setup = Setup::start_with_config(Screen::Asking, true, |config| {
+        config.status_event_burst = 1_000;
+    })
+    .await;
+    // These two are for Windows only; here their tables are read on any system.
+    for id in ["wsl-claude-code", "wsl-codex-cli"] {
+        let source = common::docs::read_doc_verbatim(&format!("../../profiles/{id}.toml"));
+        let anywhere = source.replacen("[command]\nwindows =", "[command]\ndefault =", 1);
+        write_profile(&setup.profiles_dir, id, &anywhere);
+    }
+    for (profile, event, input, wants_answer) in cases {
+        setup.show_dialog(false).await;
+        let args = ["--hook", profile, event];
+        let (output, _) = setup.run(&args, input.clone().into_bytes()).await;
+        assert!(output.status.success(), "{event}: {}", describe(&output));
+        assert!(
+            !setup.status_detail().await.wants_answer,
+            "{profile} {event} {input}: the window does not wait yet"
+        );
+        setup.show_dialog(true).await;
+        assert_eq!(
+            setup.status_detail().await.wants_answer,
+            wants_answer,
+            "{profile} {event} {input}"
+        );
+        setup.show_dialog(false).await;
+        setup.show_dialog(true).await;
+        assert!(
+            !setup.status_detail().await.wants_answer,
+            "{profile} {event} {input}: the next wait, of which no hook told"
+        );
+    }
+}
+
+/// A request for the user's permission tells the wait of the windows it names as the window
+/// list does: who asks, and what it acts on.
+#[tokio::test]
+async fn a_permission_request_tells_whether_the_windows_it_names_want_an_answer() {
+    let setup = Setup::start_with(Screen::Asking, true).await;
+    let mut approver = setup.h.connect().await;
+    common::register_approver(&mut approver).await;
+    let other = setup.h.open_unknown_window().await;
+    for (tool, wants_answer) in [("AskUserQuestion", true), ("Bash", false)] {
+        setup.show_dialog(false).await;
+        let input = format!(r#"{{"tool_name":"{tool}"}}"#).into_bytes();
+        let args = ["--hook", "claude-code", "PermissionRequest"];
+        let (output, _) = setup.run(&args, input).await;
+        assert!(output.status.success(), "{}", describe(&output));
+        setup.show_dialog(true).await;
+
+        let close = |window_id: &str| yagura_protocol::ClientMessage::CloseWindow {
+            window_id: window_id.to_string(),
+            force: None,
+        };
+        let mut outside = setup.h.connect().await;
+        common::send(&mut outside, &close(&setup.window_id)).await;
+        let request = common::expect_approval_requested(&mut approver).await;
+        let target = request.target.expect("the window to close is named");
+        assert_eq!(target.status, WindowStatus::WaitingApproval);
+        assert_eq!(target.wants_answer, wants_answer, "{tool}");
+        assert!(!request.requester.wants_answer, "no window asked");
+        common::decide(&mut approver, &request.request_id, false).await;
+
+        let mut asker = setup.h.connect().await;
+        common::identify(&mut asker, &setup.window_id).await;
+        common::send(&mut asker, &close(&other)).await;
+        let request = common::expect_approval_requested(&mut approver).await;
+        let target = request.target.expect("the window to close is named");
+        assert_eq!(request.requester.wants_answer, wants_answer, "{tool}");
+        assert!(!target.wants_answer, "the other window asks nothing");
+        common::decide(&mut approver, &request.request_id, false).await;
+    }
 }
 
 /// An attached client is told when the words alone change, and one that attaches later is

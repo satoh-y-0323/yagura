@@ -1011,6 +1011,101 @@ test("the page knows since when a window waits and what for, also after it was c
     assert.notEqual(goesOn.since, asks.since);
   }));
 
+test("a window that waits for an answer says so in other words than one that waits for a permission", () =>
+  withApp("needs-answer", async (app) => {
+    const { page } = app;
+    await app.connected();
+    await page.layOut(1200, 600);
+    const opened = async (name, profile) => {
+      const orders = join(app.home, `${name}-orders`);
+      await app.openWindow({
+        command: app.program("hooked.mjs", orders, profile),
+        folder: app.project,
+        name,
+        detection: profile,
+      });
+      return (...said) => appendFileSync(orders, `${JSON.stringify(said)}\n`);
+    };
+    const isListed = (name, status) =>
+      waitFor(`${name} to be listed with “${status}”`, async () => {
+        const found = (await listed(page)).find((one) => one.name === name);
+        if (found?.status === status) return true;
+        throw new Error(`it is listed with “${found?.status}”`);
+      });
+    // The list and the header say it in the same words, and the state stays one.
+    const waits = async (name, words, step) => {
+      await isListed(name, words);
+      assert.equal((await app.told(name)).status, "waiting_approval");
+      const said = wordsOf(await page.drawn(header(name)));
+      assert.ok(said.includes(words), `the header says ${said.join("; ")}`);
+      await app.capture(step);
+    };
+    const isOnMap = async (name, words, step) => {
+      await page.click(button("See all windows", frame(name)));
+      await page.find(button(`${name}, ${words}`, MAP));
+      await app.capture(`${step}-map`);
+      await page.click(button(`${name}, ${words}`, MAP));
+      await page.find(frame(name));
+    };
+    const WORKING = "Working (esc to interrupt)";
+    const using = (tool_name) => ({ tool_name, tool_input: {} });
+
+    const claude = await opened("claude", "claude-code");
+    const dialog = "Do you want to proceed?\n\u276f 1. Yes\n  2. No";
+    const goesOn = async () => {
+      claude(WORKING, "PostToolUse", using("Bash"));
+      await isListed("claude", "Running");
+    };
+    claude(dialog, "PermissionRequest", using("Bash"));
+    await waits("claude", "Needs approval", "claude-permission");
+    await isOnMap("claude", "Needs approval", "claude-permission");
+    await goesOn();
+    claude(dialog, "PermissionRequest", using("AskUserQuestion"));
+    await waits("claude", "Needs answer", "claude-question");
+    await isOnMap("claude", "Needs answer", "claude-question");
+    await goesOn();
+    // Nothing tells what this one is for, and the question before it does not either.
+    claude(dialog);
+    await waits("claude", "Needs approval", "claude-untold");
+    await goesOn();
+    claude(dialog, "PermissionRequest", using("ExitPlanMode"));
+    await waits("claude", "Needs approval", "claude-plan");
+
+    // Codex CLI says that it will ask while it still works, and shows the question after that.
+    const codex = await opened("codex", "codex-cli");
+    codex(WORKING, "PreToolUse", using("request_user_input"));
+    await isListed("codex", "Running");
+    codex("Which one?\n  1. This\n  2. That\n  enter to submit answer");
+    await waits("codex", "Needs answer", "codex-question");
+    // The search says it too, on the row and in what the row is called.
+    const search = part("dialog", "Go to window");
+    await page.click(button(/^Go to window…/, SIDEBAR));
+    const found = await waitFor("codex in the search", async () =>
+      page.run(
+        `const [search] = arguments;
+         const rows = [...search.querySelectorAll('[role="option"]')].map((option) => ({
+           name: document.getElementById(option.getAttribute("aria-labelledby")).textContent,
+           words: option.innerText.trim().split(/\\s*\\n\\s*/),
+         }));
+         return rows.find(({ words }) => words[0] === "codex");`,
+        await page.find(search),
+      ),
+    );
+    assert.match(found.name, /^codex, Needs answer, /);
+    assert.ok(found.words.includes("Needs answer"), found.words.join("; "));
+    await app.capture("codex-question-search");
+    await page.chord([], KEYS.escape);
+    await page.waitGone(search);
+    codex(WORKING, "PostToolUse", using("request_user_input"));
+    await isListed("codex", "Running");
+    codex(
+      "Allow this command?\n  Press enter to confirm or esc to cancel",
+      "PermissionRequest",
+      using("Bash"),
+    );
+    await waits("codex", "Needs approval", "codex-permission");
+  }));
+
 test("choosing a window in the list shows it, and typing goes to it alone", () =>
   withApp("switch", async (app) => {
     const { page } = app;

@@ -656,6 +656,7 @@ fn event(
         deliver,
         session: session.map(str::to_string),
         when: std::collections::BTreeMap::new(),
+        question: std::collections::BTreeMap::new(),
         says: Vec::new(),
     }
 }
@@ -770,10 +771,13 @@ fn expected_hook_events(id: &str) -> Vec<(&'static str, HookEvent)> {
             ),
             (
                 "PreToolUse",
-                saying(
-                    Running,
-                    &["{/tool_name}: {/tool_input/command}", "{/tool_name}"],
-                ),
+                HookEvent {
+                    question: [("/tool_name".into(), "request_user_input".into())].into(),
+                    ..saying(
+                        Running,
+                        &["{/tool_name}: {/tool_input/command}", "{/tool_name}"],
+                    )
+                },
             ),
             ("PostToolUse", event(Some(Running), None, None)),
             (

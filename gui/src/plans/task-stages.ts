@@ -7,7 +7,7 @@
 import type { UiText } from '../display/ui-text';
 import type { IconName } from '../icons/icon-paths';
 import type { PlanInfo, PlanTaskInfo, ReportOutcome } from '../ipc/plan-boundary';
-import type { DetectedStatusView } from '../ipc/session-boundary';
+import { shownStatusOf, statusBehind, type ShownStatus } from '../shown-status';
 import { STATUS_PRESENTATION } from '../status-presentation';
 import { needsYou } from '../status-tone';
 import { waitBeganAtMs } from '../stores/window-registry';
@@ -26,8 +26,8 @@ export type TaskStage = (typeof TASK_STAGES)[number];
 
 /** What a card says of its task. */
 export type TaskState =
-  /** Its window is open: the window's own status. `needsYou` lights the card. */
-  | { kind: 'window'; detected: DetectedStatusView; needsYou: boolean }
+  /** Its window is open: the window's own status, as it is shown. `needsYou` lights the card. */
+  | { kind: 'window'; status: ShownStatus; needsYou: boolean }
   /** It reported that it failed, and nothing was started again since. */
   | { kind: 'failed' }
   /** Its window is gone and it never reported. */
@@ -76,7 +76,7 @@ function stateOf(task: PlanTaskInfo, window: BoardWindow | null): TaskState {
     return { kind: report.outcome };
   }
   if (window !== null) {
-    return { kind: 'window', detected: window.detected, needsYou: needsYou(window) };
+    return { kind: 'window', status: shownStatusOf(window), needsYou: needsYou(window) };
   }
   // The daemon forgets the id of a window that is gone when it starts, not that there was one.
   return { kind: task.window_id !== null || task.window_opened ? 'closed' : 'unstarted' };
@@ -171,8 +171,8 @@ export function reportFace(outcome: ReportOutcome): TaskStateFace {
 export function taskStateFace(state: TaskState): TaskStateFace | null {
   switch (state.kind) {
     case 'window': {
-      const { status } = state.detected;
-      return { icon: STATUS_PRESENTATION[status].icon, text: describeStatus(status) };
+      const { icon } = STATUS_PRESENTATION[statusBehind(state.status)];
+      return { icon, text: describeStatus(state.status) };
     }
     case 'failed':
     case 'succeeded':

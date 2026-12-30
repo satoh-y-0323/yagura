@@ -60,8 +60,9 @@ import {
   type DisplayLine,
 } from './display/untrusted-text';
 import type { PickerEmpty, PickerMode } from './command-picker/picker-model';
-import type { ChatDeliveryOutcome, DetectedStatusView, WindowStatus } from './ipc/session-boundary';
+import type { ChatDeliveryOutcome, DetectedStatusView } from './ipc/session-boundary';
 import type { ActionBlockReason } from './keymap/action-availability';
+import type { WindowCallStatus } from './notices/window-calls';
 import type { ConfirmTarget } from './session/confirm-target';
 import type { HeadlineParts, HeadlineParty } from './session/approval-types';
 
@@ -170,10 +171,7 @@ export function describeApprovalRoomParts(name: DisplayLine): TitleParts {
  * @param name the window's display name
  * @param status which call it is
  */
-export function describeWindowCall(
-  name: DisplayLine,
-  status: Extract<WindowStatus, 'waiting_approval' | 'waiting_input'>
-): UiText {
+export function describeWindowCall(name: DisplayLine, status: WindowCallStatus): UiText {
   return renderDescribeWindowCall(messages, name, status);
 }
 

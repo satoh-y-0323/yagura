@@ -223,6 +223,18 @@ describe('approvalFactsOf: what it acts on', () => {
       status: describeStatus(TARGET.status),
       window: { id: TARGET.displayWindowId, mark: TARGET_MARK },
     });
+
+    const asking = { status: 'waiting_approval', wants_answer: true } as const;
+    const facts = approvalFactsOf(
+      request({
+        tool: 'close_window',
+        target: { ...TARGET, ...asking },
+        requester: { ...WINDOW_REQUESTER, ...asking },
+      }),
+      true
+    );
+    expect(facts.to.status).toBe(describeStatus('waiting_answer'));
+    expect(facts.from.status).toBe(describeStatus('waiting_answer'));
   });
 
   it.each([

@@ -166,7 +166,12 @@ fn a_desktop_notice_body_with_a_markup_character_is_refused_and_its_words_pass()
             "{body:?}"
         );
     }
-    for word in ["Needs input", "Needs approval", "Permission request"] {
+    for word in [
+        "Needs input",
+        "Needs approval",
+        "Needs answer",
+        "Permission request",
+    ] {
         let text = check_desktop_notice_text("reviewer", Some(word))
             .unwrap_or_else(|error| panic!("`{word}` was refused: {error:?}"));
         assert_eq!(text.body.as_deref(), Some(word));

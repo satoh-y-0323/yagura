@@ -160,7 +160,8 @@ const NOTIFICATION_ROWS: Readonly<
   },
   'needs-approval': {
     name: 'Needs approval',
-    description: 'Tells you a CLI waits for your permission. In app only reads it aloud.',
+    description:
+      'Tells you a CLI waits for your permission or asks you a question. In app only reads it aloud.',
   },
   'needs-input': {
     name: 'Needs input',
@@ -332,6 +333,8 @@ export const messagesEn = {
     running: 'Running',
     waiting_input: 'Needs input',
     waiting_approval: 'Needs approval',
+    /** A wait for approval whose CLI told that it asks a question; no status of its own. */
+    waiting_answer: 'Needs answer',
     interrupted: 'Interrupted',
     idle: 'Idle',
     exited: 'Exited',
@@ -721,6 +724,7 @@ export const messagesEn = {
     noticeAndMore: (sentence: UiText | DisplayLine, count: number): string =>
       `${sentence} and ${count} more`,
     windowNeedsApproval: (name: DisplayLine): string => `“${name}” needs approval`,
+    windowNeedsAnswer: (name: DisplayLine): string => `“${name}” needs an answer`,
     windowNeedsInput: (name: DisplayLine): string => `“${name}” needs input`,
     notificationsMore: (count: number): string => `+${count} more in Notifications`,
     // Read out, so the count is said as a number rather than the "+N" the chip shows.

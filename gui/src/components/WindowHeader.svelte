@@ -19,6 +19,7 @@
   import type { WindowActions } from '../session/window-actions';
   import type { Wait } from '../sidebar/lamp';
   import type { WindowEntry } from '../stores/window-registry';
+  import { shownStatusOf } from '../shown-status';
   import { needsYou } from '../status-tone';
   import type { ThemeStore } from '../theme/theme-store';
   import {
@@ -83,7 +84,7 @@
     >
     <span class="window-header__status">
       <StatusBadge
-        status={entry.detected.status}
+        status={shownStatusOf(entry)}
         needsYou={needsYou(entry)}
         variant="label"
         reason={describeUnknownReasonSuffix(entry.detected)}

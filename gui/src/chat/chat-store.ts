@@ -21,8 +21,8 @@ import {
   type ChatMessages,
   type ChatParticipant,
   type ChatRoomInfo,
-  type WindowStatus,
 } from '../ipc/session-boundary';
+import type { ShownStatus } from '../shown-status';
 import { chatBodyPreview, formatChatBlocks, type ChatBlock } from './message-format';
 import { placeMessages, sharedNames, type MessagePlace } from './message-groups';
 
@@ -255,7 +255,7 @@ export interface ChatRowView extends MessagePlace {
    * group, where its name is; `undefined` on every other row and for a sender
    * that is not a known window.
    */
-  readonly status: WindowStatus | undefined;
+  readonly status: ShownStatus | undefined;
   /** The sending window's id, `null` for a sender that is no window. */
   readonly senderId: DisplayLine | null;
   /** Whether the sending window's name alone does not tell it from another sender. */
@@ -281,7 +281,7 @@ export interface ChatRowView extends MessagePlace {
  */
 export function createChatRowViews(
   ownNames: readonly string[] = []
-): (state: ChatRoomState, statuses: ReadonlyMap<string, WindowStatus>) => readonly ChatRowView[] {
+): (state: ChatRoomState, statuses: ReadonlyMap<string, ShownStatus>) => readonly ChatRowView[] {
   let roomId: string | null = null;
   let bySeq = new Map<number, ChatRowView>();
   return (state, statuses) => {

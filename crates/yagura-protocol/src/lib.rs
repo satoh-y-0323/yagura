@@ -359,6 +359,13 @@
 //! optional `window_events` ([`WindowEvent`]): which window, and what
 //! happened. Such an answer carries no report, as one whose wait timed out
 //! does, so a caller that ignores the field waits again as it did before.
+//!
+//! Revision 49 tells the answer to a question apart from a permission. A
+//! [`StatusDetail`] carries `wants_answer` (omitted when false) when the CLI's
+//! own hook said that the window waits for an answer, and so do an
+//! [`ApprovalRequester`] and an [`ApprovalTarget`] beside their status. The
+//! status stays `waiting_approval`, so a peer that does not know the field
+//! reads the wait as it did before (R1).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -383,7 +390,7 @@ pub use screen_copy::{
 /// anything a peer can observe on the wire. It is what a peer reports when
 /// asked which wire it speaks, and what the GUI compares against before it
 /// uses a daemon at all.
-pub const PROTOCOL_REVISION: u32 = 48;
+pub const PROTOCOL_REVISION: u32 = 49;
 
 /// The largest column count, and the largest row count, a window takes.
 ///
@@ -2210,6 +2217,14 @@ pub struct StatusDetail {
     /// wire when `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at_ms: Option<u64>,
+    /// Whether the CLI's own hook said that the window, whose status is
+    /// `waiting_approval`, waits for the answer to a question and not for a
+    /// permission. `false` when it said it waits for a permission, when no hook
+    /// said which, and when the daemon predates this field: a reader takes all
+    /// three for a permission. Independent of `kind`, since a hook can tell a
+    /// question without its words. Omitted from the wire when `false`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub wants_answer: bool,
 }
 
 /// What a [`StatusDetail`] tells.
@@ -2826,6 +2841,10 @@ pub struct ApprovalRequester {
     /// only for [`ApprovalRequesterKind::Window`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<WindowStatus>,
+    /// Whether `status` is a wait for the answer to a question; see
+    /// [`StatusDetail::wants_answer`]. Omitted from the wire when `false`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub wants_answer: bool,
     /// The launch profile the requesting window was opened from: a fact the
     /// daemon decided, never what the window claims. `None` for a window
     /// opened from a raw argv, and for any other kind.
@@ -2842,6 +2861,10 @@ pub struct ApprovalTarget {
     pub name: String,
     /// The target window's status at the moment the request was submitted.
     pub status: WindowStatus,
+    /// Whether `status` is a wait for the answer to a question; see
+    /// [`StatusDetail::wants_answer`]. Omitted from the wire when `false`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub wants_answer: bool,
     /// The target window's mark ([`window_mark`] of [`Self::window_id`]).
     pub mark: WindowMark,
     /// The launch profile the target window was opened from. `None` for a

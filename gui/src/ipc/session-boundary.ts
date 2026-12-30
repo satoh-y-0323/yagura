@@ -289,8 +289,10 @@ export interface TaskReportMark {
  * larger `seq` is newer. `at_ms` is when what it tells began, in milliseconds
  * since the Unix epoch by the daemon's clock, omitted when the core has none
  * to report: one question can follow another while the status stays.
+ * `wants_answer` is there when the CLI told that the window, waiting for
+ * approval, waits for the answer to a question.
  */
-export type StatusDetail = { seq: number; at_ms?: number } & (
+export type StatusDetail = { seq: number; at_ms?: number; wants_answer?: true } & (
   { kind: 'none' } | { kind: 'asks' | 'does'; text: DisplayLine }
 );
 
@@ -361,6 +363,8 @@ export interface ApprovalWindowRequester {
   profile: DisplayLine | null;
   /** The window's status when the request was submitted, not a live value. */
   status: WindowStatus;
+  /** Present when that status was a wait for the answer to a question. */
+  wants_answer?: true;
   /** The mark the daemon drew from the window's ID. */
   mark: WindowMark;
 }
@@ -383,6 +387,8 @@ export interface ApprovalTarget {
   name: DisplayLine;
   /** The target's status when the request was submitted, not a live value. */
   status: WindowStatus;
+  /** Present when that status was a wait for the answer to a question. */
+  wants_answer?: true;
   /** The launch profile the window was opened from, prepared for display; `null` for one opened from a command. */
   profile: DisplayLine | null;
   /** The mark the daemon drew from the window's ID. */
@@ -1516,8 +1522,17 @@ function narrowApprovalRequester(value: unknown, context: string): ApprovalReque
     name: sanitizeForDisplay(requireString(record, 'name', context)),
     profile: readOptionalPrepared(record, 'profile', context, sanitizeForDisplay),
     status: requireWindowStatus(record, 'status', context),
+    ...readWantsAnswer(record),
     mark: requireWindowMark(record, context),
   };
+}
+
+/**
+ * The `wants_answer` beside a status, left out unless it is `true`: it only
+ * chooses a word, so a value this build cannot read keeps the usual one.
+ */
+function readWantsAnswer(record: UntrustedRecord): { wants_answer?: true } {
+  return readOwnField(record, 'wants_answer') === true ? { wants_answer: true } : {};
 }
 
 /** Normalizes an unrecognized wire `kind` to `'unknown'` (fail-safe). */
@@ -1545,6 +1560,7 @@ function narrowApprovalTarget(value: unknown, context: string): ApprovalTarget {
     displayWindowId: sanitizeForDisplay(windowId),
     name: sanitizeForDisplay(requireString(record, 'name', context)),
     status: requireWindowStatus(record, 'status', context),
+    ...readWantsAnswer(record),
     profile: readOptionalPrepared(record, 'profile', context, sanitizeForDisplay),
     mark: requireWindowMark(record, context),
   };
@@ -2778,7 +2794,7 @@ function narrowStatusDetail(record: UntrustedRecord, context: string): StatusDet
   const detail = requireRecord(readOwnField(record, 'status_detail'), path);
   const seq = requireNonNegativeInteger(detail, 'seq', path);
   const at_ms = optionalNonNegativeInteger(detail, 'at_ms', path);
-  const known = at_ms === null ? { seq } : { seq, at_ms };
+  const known = { seq, ...(at_ms === null ? {} : { at_ms }), ...readWantsAnswer(detail) };
   const kind = requireString(detail, 'kind', path);
   switch (kind) {
     case 'none':

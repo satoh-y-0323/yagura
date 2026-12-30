@@ -188,12 +188,18 @@ fn approval_target(
 ) -> ApprovalTarget {
     let window_id = entry.window_id();
     let held = context.registry.get(window_id);
+    let info = held.as_ref().map(|held| held.window_info());
     ApprovalTarget {
         window_id: window_id.to_string(),
-        name: held
+        name: info
             .as_ref()
-            .map_or_else(|| window_id.to_string(), |held| held.window_info().name),
+            .map_or_else(|| window_id.to_string(), |info| info.name.clone()),
         status: detected.status(),
+        // What is told now holds for `detected` only while the status is the same.
+        wants_answer: info
+            .filter(|info| info.status == detected.status())
+            .and_then(|info| info.status_detail)
+            .is_some_and(|detail| detail.wants_answer),
         mark: window_mark(window_id),
         profile: held
             .as_ref()

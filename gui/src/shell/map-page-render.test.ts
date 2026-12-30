@@ -124,6 +124,14 @@ describe('MapPage', () => {
     ]);
   });
 
+  it('words a wait as one for an answer only while the window waits and its CLI told so', () => {
+    const question = { seq: 1, kind: 'none', wants_answer: true } as const;
+    const tilesOf = (status: 'waiting_approval' | 'running'): unknown =>
+      sectionsOf(drawn([entryOf('one', '/web', { status }, { statusDetail: question })]))[0]?.tiles;
+    expect(tilesOf('waiting_approval')).toEqual({ one: `one ${statusLabels.waiting_answer}` });
+    expect(tilesOf('running')).toEqual({ one: `one ${statusLabels.running}` });
+  });
+
   it('keeps every window in its place whatever its state', () => {
     const places = (entries: readonly WindowEntry[]): string[][] =>
       sectionsOf(drawn(entries)).map(({ tiles }) => Object.keys(tiles));

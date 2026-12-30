@@ -2,24 +2,40 @@
  * The windows that started waiting for the user and are not being looked at, for the one read-out
  * each gets. Pure state -> state.
  */
-import type { WindowStatus } from '../ipc/session-boundary';
+import { shownStatusOf, statusBehind, type ShownStatus } from '../shown-status';
+import { needsYou } from '../status-tone';
+import type { WindowEntry } from '../stores/window-registry';
 
-/** The statuses a window calls the user with. */
-export type WindowCallStatus = Extract<WindowStatus, 'waiting_approval' | 'waiting_input'>;
+/** The statuses a window calls the user with, as they are shown. */
+export type WindowCallStatus = Extract<
+  ShownStatus,
+  'waiting_approval' | 'waiting_answer' | 'waiting_input'
+>;
 
 /** What a step reads of one window as the shell lists it. */
 export interface WindowCallSource {
   windowId: string;
-  status: WindowStatus;
+  status: ShownStatus;
   /** The window's `needsYou` decision (`status-tone.ts`), taken as given. */
   needsYou: boolean;
+}
+
+/** The windows of the list as a step reads them. */
+export function windowCallSources(
+  windows: readonly Pick<WindowEntry, 'windowId' | 'detected' | 'statusDetail' | 'taskReport'>[]
+): WindowCallSource[] {
+  return windows.map((entry) => ({
+    windowId: entry.windowId,
+    status: shownStatusOf(entry),
+    needsYou: needsYou(entry),
+  }));
 }
 
 /** One window's call for the user. */
 export interface WindowCall {
   windowId: string;
   status: WindowCallStatus;
-  /** Changes only when the status changed, so the sentence is read out again only then. */
+  /** Changes only when the window arrived with another status, so the sentence is read out again only then. */
   sentenceRev: number;
   /** The order the window first came in; a new status keeps it. */
   entered: number;
@@ -47,12 +63,12 @@ export function emptyWindowCallState(): WindowCallState {
   return { calls: [], nextMark: 0 };
 }
 
-function isCallStatus(status: WindowStatus): status is WindowCallStatus {
-  return status === 'waiting_approval' || status === 'waiting_input';
+function isCallStatus(status: ShownStatus): status is WindowCallStatus {
+  return status === 'waiting_approval' || status === 'waiting_answer' || status === 'waiting_input';
 }
 
 function callOrder(status: WindowCallStatus): number {
-  return status === 'waiting_approval' ? 0 : 1;
+  return status === 'waiting_input' ? 1 : 0;
 }
 
 /**
@@ -60,6 +76,8 @@ function callOrder(status: WindowCallStatus): number {
  * A call goes when its window is being looked at, settles on a status that no
  * longer needs the user, or is gone from the list; an `unknown` status settles
  * nothing, so the call stays as it was, just as an arrival passes `unknown` over.
+ * What the wait is for can be told after it began, so a call not read out yet
+ * takes the word of now; one that was is not read out again for it.
  * @param state the state returned by the previous step
  * @param input this observation
  */
@@ -82,14 +100,20 @@ export function stepWindowCalls(state: WindowCallState, input: WindowCallInput):
     calls.set(windowId, { windowId, status, sentenceRev: mark, entered: before?.entered ?? mark });
   }
 
-  const kept = [...calls.values()].filter((call) => {
+  const kept: WindowCall[] = [];
+  for (const call of calls.values()) {
     const window = byId.get(call.windowId);
-    return (
-      window !== undefined &&
-      (window.needsYou || window.status === 'unknown') &&
-      call.windowId !== input.seenWindowId
-    );
-  });
+    if (
+      window === undefined ||
+      !(window.needsYou || window.status === 'unknown') ||
+      call.windowId === input.seenWindowId
+    ) {
+      continue;
+    }
+    const { status } = window;
+    const isSameWait = statusBehind(status) === statusBehind(call.status);
+    kept.push(isSameWait && isCallStatus(status) ? { ...call, status } : call);
+  }
   kept.sort((a, b) => callOrder(a.status) - callOrder(b.status) || a.entered - b.entered);
   return { calls: kept, nextMark };
 }

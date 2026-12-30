@@ -141,6 +141,7 @@ export interface NoticeFeedOutput {
 
 const CALL_CATEGORIES: Readonly<Record<WindowCallStatus, NoticeCategory>> = {
   waiting_approval: 'needs-approval',
+  waiting_answer: 'needs-approval',
   waiting_input: 'needs-input',
 };
 

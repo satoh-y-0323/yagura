@@ -1,10 +1,11 @@
 import { describe, it, expect } from 'vitest';
 
-import type { WindowStatus } from '../ipc/session-boundary';
-import { emptyArrivalMemory, needsYou, observeNeedsYouArrivals } from '../status-tone';
+import type { ShownStatus } from '../shown-status';
+import { emptyArrivalMemory, observeNeedsYouArrivals } from '../status-tone';
 import {
   emptyWindowCallState,
   stepWindowCalls,
+  windowCallSources,
   type WindowCallSource,
   type WindowCallState,
 } from './window-calls';
@@ -15,9 +16,9 @@ interface StepInput {
   seenWindowId?: string | null;
 }
 
-/** A window as the shell lists it; `needs` defaults to true for the two waiting statuses. */
-function win(windowId: string, status: WindowStatus, needs?: boolean): WindowCallSource {
-  const waiting = status === 'waiting_approval' || status === 'waiting_input';
+/** A window as a step reads it; `needs` defaults to true for the waiting statuses. */
+function win(windowId: string, status: ShownStatus, needs?: boolean): WindowCallSource {
+  const waiting = ['waiting_approval', 'waiting_answer', 'waiting_input'].includes(status);
   return { windowId, status, needsYou: needs ?? waiting };
 }
 
@@ -82,7 +83,7 @@ describe('a window arriving', () => {
       memory = observed.memory;
       state = stepWindowCalls(state, {
         arrived: observed.arrived,
-        windows: [{ windowId: 'w', status, needsYou: needsYou(entry) }],
+        windows: windowCallSources([entry]),
         seenWindowId: null,
       });
       states.push(state);
@@ -100,6 +101,27 @@ describe('a window arriving', () => {
   it('makes no call for a window that is not in the list', () => {
     const state = run([{ arrived: ['ghost'], windows: [win('a', 'running')] }]);
     expect(state.calls).toEqual([]);
+  });
+});
+
+describe('what a wait is for, told after it began', () => {
+  it('is what the call says, as the same call and not read out again', () => {
+    const detected = { status: 'waiting_approval' } as const;
+    const permission = { windowId: 'a', detected };
+    const question = {
+      ...permission,
+      statusDetail: { seq: 1, kind: 'none', wants_answer: true },
+    } as const;
+    let state = run([{ arrived: ['a'], windows: windowCallSources([permission]) }]);
+    const first = callOf(state, 'a');
+    for (const [entry, status] of [
+      [question, 'waiting_answer'],
+      [permission, 'waiting_approval'],
+    ] as const) {
+      const windows = windowCallSources([entry]);
+      state = stepWindowCalls(state, { arrived: [], windows, seenWindowId: null });
+      expect(callOf(state, 'a')).toEqual({ ...first, status });
+    }
   });
 });
 

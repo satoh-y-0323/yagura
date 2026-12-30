@@ -8,8 +8,8 @@
    * them the tooltip still says them, with `reason` (why an unknown status is unknown).
    */
   import type { UiText } from '../display/ui-text';
-  import type { WindowStatus } from '../ipc/session-boundary';
   import type { LampLevel } from '../sidebar/lamp';
+  import { statusBehind, type ShownStatus } from '../shown-status';
   import { STATUS_PRESENTATION } from '../status-presentation';
   import { describeStatus, describeStatusLabel } from '../ui-messages';
   import Icon from './Icon.svelte';
@@ -18,7 +18,7 @@
 
   keepFocus();
 
-  export let status: WindowStatus;
+  export let status: ShownStatus;
   export let variant: 'icon' | 'label';
   /** The short reason the tooltip gives after the word, `null` for none. */
   export let reason: UiText | null = null;
@@ -32,7 +32,7 @@
    */
   export let needsYou: boolean | undefined = undefined;
 
-  $: presentation = STATUS_PRESENTATION[status];
+  $: presentation = STATUS_PRESENTATION[statusBehind(status)];
   $: text = describeStatusLabel(status, reason);
   $: look = (needsYou ?? presentation.needsYou) ? 'lit' : presentation.look;
 </script>

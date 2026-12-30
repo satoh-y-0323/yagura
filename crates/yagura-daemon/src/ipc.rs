@@ -85,13 +85,13 @@ use crate::role_prompt::{BodyRoom, RoleLead, StartupText};
 use crate::store::{self, LostWindow, LostWindows, StoreError};
 use crate::token::StatusToken;
 use crate::waiter::{self, WaitOutcome};
-use crate::window::StatusReport;
 use crate::window::{
     CliInjection, HooksRoute, InputOrigin, LaunchIdentity, McpConnectionClaim, NameRefusal,
     OpenWindowRequest, OpenedWindow, RejectedArgument, RequestedCwd, TaskOrigin, WakeCommand,
     WindowEntry, WindowFacts, WindowLiveness, WindowOpenError, WindowProvenance, WindowRegistry,
     WindowRenameError, resolve_existing_dir, settled_saved_name,
 };
+use crate::window::{Said, StatusReport};
 use yagura_protocol::holder::HolderViewOp;
 
 use permit::{
@@ -4599,13 +4599,15 @@ impl IpcServer {
         else {
             return;
         };
-        if let Some(refusal) = self.apply_status_event(&entry, Some(source), status, None) {
+        if let Some(refusal) =
+            self.apply_status_event(&entry, Some(source), status, Said::default())
+        {
             outbound.reply(&refusal);
         }
     }
 
     /// Charges the event budget, checks `source` (a request that carries none
-    /// passes `None`) and records `status`, with the `line` the hook said about
+    /// passes `None`) and records `status`, with what the hook `said` about
     /// it, on the authenticated `entry`.
     /// Returns the refusal to answer with, or `None` when the status was
     /// recorded. A report over the budget still takes back the words the
@@ -4615,7 +4617,7 @@ impl IpcServer {
         entry: &WindowEntry,
         source: Option<&str>,
         status: WindowStatus,
-        line: Option<String>,
+        said: Said,
     ) -> Option<DaemonMessage> {
         if !self.charge_status_event_budget() {
             entry.withdraw_said(status);
@@ -4635,7 +4637,7 @@ impl IpcServer {
         }
         // The detector is torn down on `Exited`, so losing it is the same
         // condition as the state check above, observed one step later.
-        (!entry.record_status_event_saying(status, line)).then(child_exited_msg)
+        (!entry.record_status_event_saying(status, said)).then(child_exited_msg)
     }
 
     /// Resolves the window a hook's request (`door` names it) speaks for,
@@ -7190,6 +7192,9 @@ fn requester_for(registry: &WindowRegistry, origin: &RequestOrigin) -> ApprovalR
             window_id: Some(window_id.clone()),
             name: Some(window.name),
             status: Some(window.status),
+            wants_answer: window
+                .status_detail
+                .is_some_and(|detail| detail.wants_answer),
             profile: entry.launch_profile().map(str::to_string),
         };
     }
@@ -7199,6 +7204,7 @@ fn requester_for(registry: &WindowRegistry, origin: &RequestOrigin) -> ApprovalR
         name: None,
         mark: None,
         status: None,
+        wants_answer: false,
         profile: None,
     }
 }

@@ -193,7 +193,9 @@ events = { Interrupt = 1 }
 [hook_events]
 SessionStart = { deliver = "context" }
 UserPromptSubmit = { status = "running", deliver = "take", session = "/session_id" }
-PreToolUse = { status = "running", says = ["{/tool_name}: {/tool_input/command}", "{/tool_name}"] }
+# A question runs no `PermissionRequest`, only this event, a moment before its
+# dialog shows (or, in a mode that has no such tool, before it is refused).
+PreToolUse = { status = "running", question = { "/tool_name" = "request_user_input" }, says = ["{/tool_name}: {/tool_input/command}", "{/tool_name}"] }
 PostToolUse = { status = "running" }
 PermissionRequest = { status = "waiting_approval", says = ["{/tool_name}: {/tool_input/command}", "{/tool_name}: {/tool_input/description}", "{/tool_name}"] }
 Stop = { status = "waiting_input" }

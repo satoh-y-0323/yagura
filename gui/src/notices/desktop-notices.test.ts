@@ -29,7 +29,10 @@ function shown(notice: { target: unknown; title: unknown; body: unknown }) {
   return { target: notice.target, title: notice.title, body: notice.body };
 }
 
-function windowNotice(windowId: string, status: 'waiting_approval' | 'waiting_input') {
+function windowNotice(
+  windowId: string,
+  status: 'waiting_approval' | 'waiting_answer' | 'waiting_input'
+) {
   return {
     target: { kind: 'window', window_id: windowId },
     title: `name of ${windowId}`,
@@ -94,6 +97,26 @@ describe('desktopNoticesForArrivals', () => {
     const inputOff = withPreference(allOn(), 'desktop', 'needs-input', false);
     expect(desktopNoticesForArrivals(['a', 'b'], windows, inputOff).map(shown)).toEqual([
       windowNotice('a', 'waiting_approval'),
+    ]);
+  });
+
+  it('words a wait for approval as one for an answer only when the CLI told so, under the same row', async () => {
+    const { desktopNoticesForArrivals } = await load();
+    const said = { seq: 1, kind: 'asks', text: sanitizeForDisplay('Which one?') } as const;
+    const windows = [
+      { ...win('a', 'waiting_approval'), statusDetail: { ...said, wants_answer: true as const } },
+      { ...win('b', 'waiting_approval'), statusDetail: said },
+      { ...win('c', 'waiting_input'), statusDetail: { ...said, wants_answer: true as const } },
+    ];
+    const arrived = ['a', 'b', 'c'];
+    expect(desktopNoticesForArrivals(arrived, windows, allOn()).map(shown)).toEqual([
+      windowNotice('a', 'waiting_answer'),
+      windowNotice('b', 'waiting_approval'),
+      windowNotice('c', 'waiting_input'),
+    ]);
+    const approvalOff = withPreference(allOn(), 'desktop', 'needs-approval', false);
+    expect(desktopNoticesForArrivals(arrived, windows, approvalOff).map(shown)).toEqual([
+      windowNotice('c', 'waiting_input'),
     ]);
   });
 

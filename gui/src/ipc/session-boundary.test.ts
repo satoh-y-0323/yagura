@@ -778,6 +778,16 @@ describe('since when a window is in its status and what its CLI said about it', 
     expect(facts({ status_detail: { seq: 0, kind: 'none' } })).toEqual(
       twice({ status_at_ms: undefined, status_detail: { seq: 0, kind: 'none' } })
     );
+    const question = { seq: 1, kind: 'none', wants_answer: true };
+    expect(facts({ status_detail: question })).toEqual(
+      twice({ status_at_ms: undefined, status_detail: question })
+    );
+    // It only chooses a word, so what cannot be read of it costs nothing else.
+    for (const wants_answer of [false, null, 'yes', 1]) {
+      expect(facts({ status_detail: { ...question, wants_answer } })).toEqual(
+        twice({ status_at_ms: undefined, status_detail: { seq: 1, kind: 'none' } })
+      );
+    }
     const absent = twice({ status_at_ms: undefined, status_detail: undefined });
     expect(facts({})).toEqual(absent);
     expect(facts({ status_detail: { seq: 1, kind: 'sings', text: 'la' } })).toEqual(absent);
@@ -1232,6 +1242,15 @@ describe('narrowApprovalRequest', () => {
     );
     expect(atEdge.requester).toEqual({ ...NARROWED_REQUESTER, mark: edge });
     expect(atEdge.target).toEqual({ ...NARROWED_TARGET, mark: edge });
+    const asking = narrowApprovalRequest(
+      approvalRequestWire({
+        requester: { ...REQUESTER_WIRE, wants_answer: true },
+        target: { ...TARGET_WIRE, wants_answer: true },
+      }),
+      'test'
+    );
+    expect(asking.requester).toEqual({ ...NARROWED_REQUESTER, wants_answer: true });
+    expect(asking.target).toEqual({ ...NARROWED_TARGET, wants_answer: true });
   });
 
   it('accepts a well-formed request with an "external" requester (window_id and name both absent)', () => {
