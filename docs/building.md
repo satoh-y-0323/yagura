@@ -350,8 +350,8 @@ default template with `SingleMainWindow=true` added). Only the bundle step reads
 
 **A plain `npx tauri build` or `npx tauri bundle` makes no distribution.** The
 `beforeBundleCommand` in `tauri.conf.json` (`gui/scripts/refuse-bundle.mjs`) stops it before
-anything is bundled, naming `npm run build:tauri`, and each distribution config replaces that hook
-(with none, or on macOS with the icon step). Keep the hook in `tauri.conf.json`: without it, a
+anything is bundled, naming `npm run build:tauri`, and each distribution config lifts that hook by
+setting it to `null`. Keep the hook in `tauri.conf.json`: without it, a
 bundle from `tauri.conf.json` alone succeeds and ships an app with none of its binaries beside it.
 
 Pushing a `v*` tag audits the dependencies, then runs the same build on each OS in CI
@@ -453,11 +453,13 @@ scripts), run `verify-icon.ps1` before committing.
 macOS 26 masks every app icon to its rounded square, and shows an icon of any other shape shrunk
 onto a gray plate. `icons/yagura.icon` is an Icon Composer icon for macOS 26 and later: a dark blue
 gradient fill with `icon.svg` as its only layer, scaled and offset to the centre in `icon.json`.
-On macOS, the bundle step of `npm run build:tauri` runs `gui/scripts/compile-macos-icon.mjs` before
-bundling (`beforeBundleCommand` in `tauri.bundle.macos.conf.json`). It compiles the icon with `actool`, which needs
-Xcode 26 or later, into `gui/src-tauri/gen/macos-icon/Assets.car`, and the bundle lists that file.
-Earlier macOS releases keep using `icons/icon.icns`. Tauri could compile the `.icon` itself, but under
-the Node.js CLI it starts `actool` without a stdin and `actool` crashes
+`tauri.bundle.macos.conf.json` lists it in `bundle.icon`, and Tauri compiles it into the app's
+`Assets.car` with `actool`, which needs Xcode 26 or later. Earlier macOS releases keep using
+`icons/icon.icns`.
+
+With an older Xcode, or only the command line tools selected, Tauri prints an error, leaves the icon
+out and still succeeds. `npm run build:tauri` then fails: it looks for `Assets.car` in the app it
+made. Keep `@tauri-apps/cli` at 2.12.6 or later: before that, `actool` crashes under the Node.js CLI
 ([tauri-apps/tauri#15315](https://github.com/tauri-apps/tauri/issues/15315)).
 
 `icons/yagura.icon/Assets/icon.svg` is a copy of `icons/icon.svg`: copy it again after editing the
