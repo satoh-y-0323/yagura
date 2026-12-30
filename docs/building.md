@@ -227,6 +227,31 @@ temporary directory, and ends the GUI, the daemon and every window process of it
 or not. How the tests are written, and what to add for another OS, is in
 [`e2e/README.md`](../e2e/README.md).
 
+## Retaking the Pictures
+
+```powershell
+node e2e/screens.mjs
+```
+
+The command builds yagura and takes every picture in `docs/images/` again: those in the README and in
+these documents, and the moving one (`yagura.gif`). Run it after a change that shows in them, look at
+each picture, and commit those that are different on purpose. It takes about a minute after the build.
+
+It runs on Windows only and needs what [the end-to-end tests](#running-the-end-to-end-tests) need
+there, and [FFmpeg](https://ffmpeg.org/) on `PATH` for the moving picture. Like the tests it
+shows no window on your screen and does not touch the yagura you use.
+
+- `--only windows,board` takes the pictures of these scenes alone. The scenes are at the end of
+  `e2e/screens-take.mjs`.
+- `--programs <directory>` uses programs that are built already, and `--out <directory>` puts the
+  pictures elsewhere.
+
+No agent CLI runs. The windows run small programs that print what `e2e/screens-take.mjs` has for
+each, so change the samples there. **Nothing in a picture may come from your computer**: the script
+puts `C:\Users\you` and `C:\Program Files\yagura` where the page would show its own folders, and
+stops when the page still has one of them, the checkout's folder or your user name in it. It cannot
+read what a terminal draws, so leave paths out of the samples.
+
 ## Changing a Contract
 
 A yagura that was updated still meets peers of another version, and those cannot be updated with it:

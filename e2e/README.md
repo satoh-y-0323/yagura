@@ -8,7 +8,8 @@ as a user does. How to run it, what it needs and what it leaves behind is in
 |---|---|
 | `run.mjs` | Builds yagura and runs the tests on a screen of their own |
 | `bench.mjs`, `bench-load.mjs` | Not a test: compares what the GUI draws and uses in two builds (see [Comparing two builds](#comparing-two-builds)) |
-| `build.mjs`, `screen.mjs` | What those two share: the build, and the screen that is cleared up afterwards |
+| `screens.mjs`, `screens-take.mjs` | Not a test: takes the pictures of the documentation (see [Retaking the Pictures](../docs/building.md#retaking-the-pictures)) |
+| `build.mjs`, `screen.mjs` | What those three share: the build, and the screen that is cleared up afterwards |
 | `yagura.test.mjs` | The tests: what a user does and what must come of it |
 | `app.mjs` | One isolated yagura, and the steps several tests share |
 | `webdriver.mjs` | The WebDriver protocol, spoken directly, so the tests use no npm package |

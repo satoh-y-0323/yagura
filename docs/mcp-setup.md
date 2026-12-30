@@ -250,6 +250,8 @@ Run the GUI and the daemon from the same release. A daemon of this release lists
 no command of its own (Muse Code), which a GUI from before it cannot read, so its Integrations section
 then reads no row at all.
 
+![The Integrations page with two of its rows: Claude Code is registered and has Remove, GitHub Copilot CLI is not and has Register; under each is the command the button runs](images/integrations.png)
+
 Each row shows the command it is about to run -- or, for a CLI registered by editing its files
 alone (Muse Code), each file it writes and the entries it writes there -- and the CLI's current
 state:

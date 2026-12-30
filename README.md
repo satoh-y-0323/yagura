@@ -9,6 +9,11 @@ see and talk to each other.
 You stay in control: anything one agent does to another window waits for your approval unless you
 allow it.
 
+![A window among fourteen comes to wait for the user: its card goes to the top of the list and gets brighter while it waits. The user opens the window, answers, and looks at every window at once, where the next one that waits is lit](docs/images/yagura.gif)
+
+The pictures on this page show yagura itself, with sample programs in its windows: what they say, the
+projects and the times are made up, and in the moving one the time runs fast.
+
 ## Features
 
 **Many windows, one screen**
@@ -24,6 +29,8 @@ allow it.
 - Windows keep running in a background daemon, so closing the GUI does not stop your agents. Next
   time, yagura offers to bring your last layout back.
 
+![Every window as a tile, by folder: the three that wait for the user are lit, the longest wait brightest](docs/images/see-all.png)
+
 **Know who needs you**
 
 - Each window is `running`, `waiting_input`, `waiting_approval`, `interrupted`, `idle`, `exited` or
@@ -35,6 +42,11 @@ allow it.
   choose which appear in Settings > Notifications.
 - When yagura cannot tell, it says `unknown` and why, instead of guessing -- and it will not push
   messages to or interrupt a window it cannot read.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/window-dark.png">
+  <img alt="A window at work, and the sidebar beside it: three windows wait on top with what each asks and for how long, then the ones at work" src="docs/images/window-light.png">
+</picture>
 
 **Agents that work together**
 
@@ -66,6 +78,10 @@ allow it.
   reference to a ticket you keep in a tracker outside yagura; yagura only stores and shows that
   text. An owner window's menu shows the reference and takes you to its plan.
 
+![The Board of a plan: three tasks under way, the one that waits for the user lit, two that start later and two done](docs/images/board.png)
+
+![Chat beside the windows: two agents and the user in the room of a folder, and a question to the user, which is lit](docs/images/chat.png)
+
 **You decide**
 
 - Closing, interrupting or messaging another window waits for your decision: in a
@@ -75,6 +91,8 @@ allow it.
 - New plans wait for your approval before any task window opens, unless you switch **Run a new plan
   without review** on in the same place.
 - yagura never touches a CLI's credentials. Each CLI signs in the way it always does.
+
+![A band over a window: Checkout lead wants to close Reviewer, with Deny, Allow and the seconds until it is denied](docs/images/approval.png)
 
 **Make it yours**
 
