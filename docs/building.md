@@ -36,9 +36,9 @@ daemon, the holder, on Linux and macOS the watcher, the MCP bridge, and on Windo
 ConPTY -- is named only in the distribution configs that `npm run build:tauri` hands to the bundle
 step (see [Building the Installers](#building-the-installers)); no cargo build reads them.
 
-**After changing the frontend, run `npm run build:web` again, then `cargo build`.** Whatever changed in
-`gui/dist` (a file's content, a file added or removed), cargo then builds the GUI crate anew with it;
-nothing has to be cleaned or touched. `build:web` writes every file anew, so this happens also when
+**After changing the frontend, run `npm run build:web` again, then `cargo build`, or start
+`npm run dev` again.** Whatever changed in `gui/dist` (a file's content, a file added or removed),
+cargo then builds the GUI crate anew with it; nothing has to be cleaned or touched. `build:web` writes every file anew, so this happens also when
 the frontend is the same. `cargo build` alone does not run `build:web`: it embeds what `gui/dist`
 holds.
 
