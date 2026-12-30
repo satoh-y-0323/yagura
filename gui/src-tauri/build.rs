@@ -2,6 +2,9 @@
 
 fn main() {
     println!("cargo:rerun-if-changed=windows-app-manifest.xml");
+    // `generate_context!` makes the compiler track each file it embeds, but not
+    // one added to the directory since.
+    println!("cargo:rerun-if-changed=../dist");
     // The manifest replaces Tauri's default one, so it carries that one's
     // contents as well as the DPI awareness.
     let windows = tauri_build::WindowsAttributes::new()
