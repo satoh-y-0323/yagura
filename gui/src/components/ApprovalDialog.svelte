@@ -419,8 +419,8 @@
   .approval__body {
     flex: 0 1 auto;
     min-height: 0;
-    /* As much of the text as leaves room for the terminal in a window of this height. */
-    max-height: clamp(8em, calc(var(--window-height, 100vh) - 22em), 14.5em);
+    /* More of the text in a high window: in a lower one, a card has its room below the band. */
+    max-height: clamp(8em, calc(var(--window-height, 100vh) - 32em), 14.5em);
     overflow: auto;
     /* So that no line breaks anew, which could make it higher, when opening something needs the bar. */
     scrollbar-gutter: stable;
