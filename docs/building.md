@@ -34,8 +34,13 @@ cargo build --workspace
 `cargo build`, `clippy` and `test --workspace`. What a distribution ships beside the GUI -- the
 daemon, the holder, on Linux and macOS the watcher, the MCP bridge, and on Windows the bundled
 ConPTY -- is named only in the distribution configs that `npm run build:tauri` hands to the bundle
-step (see [Building the Installers](#building-the-installers)); no cargo build reads them. Run
-`npm run build:web` again after changing the frontend.
+step (see [Building the Installers](#building-the-installers)); no cargo build reads them.
+
+**After changing the frontend, run `npm run build:web` again, then `cargo build`.** Whatever changed in
+`gui/dist` (a file's content, a file added or removed), cargo then builds the GUI crate anew with it;
+nothing has to be cleaned or touched. `build:web` writes every file anew, so this happens also when
+the frontend is the same. `cargo build` alone does not run `build:web`: it embeds what `gui/dist`
+holds.
 
 **Do not put distribution settings in a file tauri-build reads.** On every cargo build of the GUI,
 tauri-build reads `gui/src-tauri/tauri.conf.json` and, when one exists,
