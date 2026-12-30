@@ -77,8 +77,8 @@
     ChatParticipant,
     ChatPosted,
     ChatRoomInfo,
-    WindowStatus,
   } from '../ipc/session-boundary';
+  import type { ShownStatus } from '../shown-status';
   import { chat, describeHaltReason, hints } from '../ui-messages';
 
   export let room: ChatRoomState;
@@ -100,7 +100,7 @@
   /** Asks to delete the room shown. */
   export let onDeleteRoom: (room: NamedChatRoom) => void;
   /** Each window's status, for the mark beside a window's name. */
-  export let windowStatuses: ReadonlyMap<string, WindowStatus>;
+  export let windowStatuses: ReadonlyMap<string, ShownStatus>;
   /** Whether the sidebar lists a window of the room shown. */
   export let roomHasWindows: boolean;
   /** Shows the room's windows in the sidebar. */

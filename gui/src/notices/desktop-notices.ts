@@ -7,8 +7,10 @@
 import type { UiText } from '../display/ui-text';
 import type { DisplayLine } from '../display/untrusted-text';
 import type { ApprovalRequest, DesktopNoticeTarget, WindowStatus } from '../ipc/session-boundary';
+import { shownStatusOf } from '../shown-status';
 import { needsYou, type NeedsYouInput } from '../status-tone';
-import { dialogs, statusLabels } from '../ui-messages';
+import type { WindowEntry } from '../stores/window-registry';
+import { describeStatus, dialogs } from '../ui-messages';
 import type { DesktopCategory, NotificationPreferences } from './notification-preferences';
 
 /**
@@ -31,7 +33,8 @@ class DesktopNotice {
 export type DesktopNoticeRequest = DesktopNotice;
 
 /** What a notice reads of one window as the shell lists it. */
-export type DesktopNoticeWindow = NeedsYouInput & { windowId: string; displayName: DisplayLine };
+export type DesktopNoticeWindow = NeedsYouInput &
+  Pick<WindowEntry, 'windowId' | 'displayName' | 'statusDetail'>;
 
 /** The Desktop row of each status a window calls the user with. */
 const CALL_ROWS: Partial<Record<WindowStatus, Exclude<DesktopCategory, 'permission-requests'>>> = {
@@ -59,8 +62,7 @@ export function desktopNoticesForArrivals(
     if (window === undefined || !needsYou(window)) {
       continue;
     }
-    const { status } = window.detected;
-    const row = CALL_ROWS[status];
+    const row = CALL_ROWS[window.detected.status];
     if (row === undefined || !prefs.desktop[row]) {
       continue;
     }
@@ -68,7 +70,7 @@ export function desktopNoticesForArrivals(
       new DesktopNotice(
         { kind: 'window', window_id: windowId },
         window.displayName,
-        statusLabels[status]
+        describeStatus(shownStatusOf(window))
       )
     );
   }

@@ -759,6 +759,11 @@ How an open turn combines with the screen:
   [Why a window is `unknown`](#why-a-window-is-unknown)), the window stays at
   `screen_lost` whatever the reports say.
 
+A question the CLI puts to you is `waiting_approval` like a permission it asks
+for. Which of the two it is only changes the word the GUI shows and is told by
+the hook, not by a rule here (see
+[A question or a permission](../../../profiles/README.md#a-question-or-a-permission)).
+
 A report needs no finished screen to take effect, but the change it makes is
 debounced by `confirm_ms` like any other.
 

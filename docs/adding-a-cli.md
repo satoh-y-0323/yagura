@@ -244,7 +244,9 @@ going to change, and when you are done restore it and compare it byte for byte w
   table: its status, whether it prints the context, takes what waits or hands it over as a block,
   the pointer to the session identifier, and which of the hook's strings tell the user what the CLI
   asks or does (`says`; add the CLI to the table under
-  [What a window asks or does](../profiles/README.md#what-a-window-asks-or-does)). How a subagent's hook is told apart is the profile's
+  [What a window asks or does](../profiles/README.md#what-a-window-asks-or-does)), and which value
+  says that it puts a question (`question`; run the CLI, record what you saw in the table under
+  [A question or a permission](../profiles/README.md#a-question-or-a-permission)). How a subagent's hook is told apart is the profile's
   one `subagent_pointer`; what a subagent's hook then does is yagura's own rule. The hook's text
   then stays the same from release to release, so an update changes what it does without leaving
   the registered entry out of date. Write one handler per event. The profile's id is part of that

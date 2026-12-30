@@ -2,15 +2,18 @@
  * The windows that started waiting for the user and are not being looked at, for the one read-out
  * each gets. Pure state -> state.
  */
-import type { WindowStatus } from '../ipc/session-boundary';
+import type { ShownStatus } from '../shown-status';
 
-/** The statuses a window calls the user with. */
-export type WindowCallStatus = Extract<WindowStatus, 'waiting_approval' | 'waiting_input'>;
+/** The statuses a window calls the user with, as they are shown. */
+export type WindowCallStatus = Extract<
+  ShownStatus,
+  'waiting_approval' | 'waiting_answer' | 'waiting_input'
+>;
 
 /** What a step reads of one window as the shell lists it. */
 export interface WindowCallSource {
   windowId: string;
-  status: WindowStatus;
+  status: ShownStatus;
   /** The window's `needsYou` decision (`status-tone.ts`), taken as given. */
   needsYou: boolean;
 }
@@ -47,12 +50,12 @@ export function emptyWindowCallState(): WindowCallState {
   return { calls: [], nextMark: 0 };
 }
 
-function isCallStatus(status: WindowStatus): status is WindowCallStatus {
-  return status === 'waiting_approval' || status === 'waiting_input';
+function isCallStatus(status: ShownStatus): status is WindowCallStatus {
+  return status === 'waiting_approval' || status === 'waiting_answer' || status === 'waiting_input';
 }
 
 function callOrder(status: WindowCallStatus): number {
-  return status === 'waiting_approval' ? 0 : 1;
+  return status === 'waiting_input' ? 1 : 0;
 }
 
 /**

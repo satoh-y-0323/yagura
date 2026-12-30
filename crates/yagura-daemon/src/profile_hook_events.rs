@@ -123,6 +123,10 @@ pub struct HookEvent {
     /// `deliver` to hand anything over. The door compares them and tells the
     /// daemon only whether each one matched; a value that is missing does not.
     pub when: BTreeMap<String, serde_json::Value>,
+    /// The values the hook's input holds, at these JSON pointers, when the CLI
+    /// puts a question to the user and does not ask for a permission. Compared
+    /// by the door as `when` is. Empty when the event tells no question.
+    pub question: BTreeMap<String, serde_json::Value>,
     /// What the CLI said with `status`: the first of these whose values the
     /// hook's input all holds. Empty when the event tells nothing.
     pub says: Vec<LineTemplate>,
@@ -149,6 +153,17 @@ impl HookEvent {
             }
         }
         pointers
+    }
+
+    /// Whether the hook's input is a question's, `values` answering
+    /// [`HookEvent::question`] in its order. `false` when any of them was not
+    /// answered: a wait is not told as a question on a guess.
+    pub(crate) fn tells_question(&self, values: &[HookInputValue]) -> bool {
+        !self.question.is_empty()
+            && values.len() == self.question.len()
+            && values
+                .iter()
+                .all(|value| *value == HookInputValue::Equal(true))
     }
 
     /// The line the hook's input makes, `values` answering
@@ -403,7 +418,10 @@ fn parse_event(
     };
     let session = take_pointer(&mut table, "session")?;
     let skip_if = take_pointer(&mut table, OLDER_SKIP_IF_KEY)?;
-    let when = parse_when(table.remove("when"))?;
+    let when = parse_conditions(table.remove("when"), "when")?;
+    let raw_question = table.remove("question");
+    let names_question = raw_question.is_some();
+    let question = parse_conditions(raw_question, "question")?;
     let says = parse_says(table.remove("says"))?;
     if let Some(key) = table.keys().next() {
         return Err(HookEventsError::UnknownKey(key.clone()));
@@ -417,11 +435,21 @@ fn parse_event(
     if !says.is_empty() && status.and_then(detail_kind).is_none() {
         return Err(HookEventsError::Invalid("says"));
     }
+    // An empty table would make every hook of the event a question's, and only
+    // these two statuses come before, or with, a wait for approval.
+    let can_ask = matches!(
+        status,
+        Some(WindowStatus::Running | WindowStatus::WaitingApproval)
+    );
+    if names_question && (question.is_empty() || !can_ask) {
+        return Err(HookEventsError::Invalid("question"));
+    }
     let event = HookEvent {
         status,
         deliver,
         session,
         when,
+        question,
         says,
     };
     Ok((event, skip_if))
@@ -444,11 +472,13 @@ fn parse_says(raw: Option<toml::Value>) -> Result<Vec<LineTemplate>, HookEventsE
     }
 }
 
-/// `when`: a table of JSON pointers to a string, an integer or a boolean.
-fn parse_when(
+/// The value of `key`, a table of JSON pointers to a string, an integer or a
+/// boolean.
+fn parse_conditions(
     raw: Option<toml::Value>,
+    key: &'static str,
 ) -> Result<BTreeMap<String, serde_json::Value>, HookEventsError> {
-    let invalid = || HookEventsError::Invalid("when");
+    let invalid = || HookEventsError::Invalid(key);
     let Some(raw) = raw else {
         return Ok(BTreeMap::new());
     };

@@ -20,7 +20,7 @@ use crate::profile_hook_events::{
     HookDeliver, HookEffect, HookEvent, HookOrigin, is_hook_event_name,
 };
 use crate::profile_interrupt::{AiMeans, HookStops, ProfileInterrupt, TurnRole};
-use crate::window::WindowEntry;
+use crate::window::{Said, WindowEntry};
 
 use super::inbox::{HeldSlot, StopEnd, answer_read, answer_read_ending};
 use super::{HookDoor, IpcServer, Outbound, PeerProcess, error_msg};
@@ -48,7 +48,9 @@ pub(super) enum HookRead<'a> {
 
 /// The values `event` reads from a hook's input, in the order they are asked
 /// for and answered: the profile's `subagent` pointer first, on every event,
-/// and what its line is made of last, only from a door that `reads_text`.
+/// and what it says -- whether it is a question, then what its line is made
+/// of -- last, only from a door that `reads_text`: one built before that is
+/// asked for what it was always asked for.
 fn wanted_pointers(
     subagent: Option<&str>,
     event: &HookEvent,
@@ -64,16 +66,22 @@ fn wanted_pointers(
         kind: HookPointerKind::Session,
         value: None,
     });
-    let when = event.when.iter().map(|(pointer, value)| HookPointer {
+    let equals = |(pointer, value): (&String, &serde_json::Value)| HookPointer {
         pointer: pointer.clone(),
         kind: HookPointerKind::Equals,
         value: Some(value.clone()),
-    });
-    let says = reads_text.then(|| event.says_pointers()).into_iter();
+    };
+    let when = event.when.iter().map(equals);
+    let said = reads_text
+        .then(|| {
+            let question = event.question.iter().map(equals);
+            question.chain(event.says_pointers())
+        })
+        .into_iter();
     subagent
         .chain(session)
         .chain(when)
-        .chain(says.flatten())
+        .chain(said.flatten())
         .collect()
 }
 
@@ -211,9 +219,13 @@ impl IpcServer {
         let met = conditions
             .iter()
             .all(|value| *value == HookInputValue::Equal(true));
-        // What is left makes the event's line; a door that sends none leaves
-        // the line unsaid.
-        let line = event.said_line(&values.collect::<Vec<_>>());
+        // What is left makes what the event says; a door that sends none
+        // leaves it unsaid.
+        let question: Vec<_> = values.by_ref().take(event.question.len()).collect();
+        let said = Said {
+            question: event.tells_question(&question),
+            line: event.said_line(&values.collect::<Vec<_>>()),
+        };
         let spec = delivery
             .unwrap_or_else(|| entry.inbox().spec().clone())
             .for_event(name);
@@ -230,7 +242,7 @@ impl IpcServer {
         {
             // The CLI does not go on with what the hook names, so it is not said.
             if let Some(status) = records_status {
-                self.record_hook_status(&entry, status, None, profile_id, name);
+                self.record_hook_status(&entry, status, Said::default(), profile_id, name);
             }
             if answer.ends_turn() && HookEffect::Turn.applies_to(origin) {
                 entry.turn().stop_ended_turn();
@@ -255,7 +267,7 @@ impl IpcServer {
             }
         }
         if let Some(status) = records_status {
-            self.record_hook_status(&entry, status, line, profile_id, name);
+            self.record_hook_status(&entry, status, said, profile_id, name);
         }
         let taken = match event.deliver {
             Some(HookDeliver::Context) if reads => self.read_startup(&entry, Some(&spec)).await,
@@ -265,16 +277,16 @@ impl IpcServer {
         finish(taken, hook_timeout_sec);
     }
 
-    /// Records a hook event's `status` on `entry`, with the `line` it says.
+    /// Records a hook event's `status` on `entry`, with what was `said`.
     fn record_hook_status(
         &self,
         entry: &WindowEntry,
         status: WindowStatus,
-        line: Option<String>,
+        said: Said,
         profile_id: &str,
         name: &str,
     ) {
-        if self.apply_status_event(entry, None, status, line).is_some() {
+        if self.apply_status_event(entry, None, status, said).is_some() {
             warn_status_not_recorded(entry, profile_id, name);
         }
     }

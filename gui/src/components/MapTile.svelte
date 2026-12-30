@@ -7,6 +7,7 @@
   import type { DisplayLine } from '../display/untrusted-text';
   import type { Wait } from '../sidebar/lamp';
   import { saidBy } from '../sidebar/said';
+  import { shownStatusOf } from '../shown-status';
   import { STATUS_PRESENTATION } from '../status-presentation';
   import { needsYou } from '../status-tone';
   import type { WindowEntry } from '../stores/window-registry';
@@ -35,6 +36,7 @@
 
   $: said = saidBy(entry);
   $: status = entry.detected.status;
+  $: shown = shownStatusOf(entry);
   $: isWaiting = needsYou(entry);
   $: isQuiet = !isWaiting && status !== 'running' && status !== 'unknown';
   $: labelId = `map-tile-label-${entry.windowId}`;
@@ -57,7 +59,7 @@
 <li class="map-tile__item">
   <!-- Beside the button: WebKitGTK names a button by its content once a hidden label in it changes. -->
   <span id={labelId} hidden
-    >{describeWindowRow(entry.displayName, status, isAwaitingPermission)}</span
+    >{describeWindowRow(entry.displayName, shown, isAwaitingPermission)}</span
   >
   <button
     type="button"
@@ -82,7 +84,7 @@
     {/if}
     <span class="map-tile__state">
       <Icon name={STATUS_PRESENTATION[status].icon} size="sm" />
-      <span class="map-tile__status">{describeStatus(status)}</span>
+      <span class="map-tile__status">{describeStatus(shown)}</span>
       {#if elapsed.minutes !== null}
         <span id={sinceId} class="map-tile__since">{describeWaited(elapsed.minutes)}</span>
       {/if}

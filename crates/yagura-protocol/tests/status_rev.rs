@@ -265,8 +265,18 @@ fn a_status_without_a_detail_or_with_a_kind_of_a_later_build_still_decodes() {
             kind: StatusDetailKind::Unknown,
             text: Some("la".to_string()),
             at_ms: None,
+            wants_answer: false,
         })
     );
+    // A daemon before revision 49 does not say which wait it is, which reads as a permission's.
+    for (sent, wants_answer) in [("", false), (r#","wants_answer":true"#, true)] {
+        let sent = format!(r#","status_detail":{{"seq":2,"kind":"none"{sent}}}"#);
+        assert_eq!(
+            detail(&sent).1.expect("the detail decodes").wants_answer,
+            wants_answer,
+            "{sent}"
+        );
+    }
 
     // A client before revision 45 reads the record as before: the new keys are extra ones.
     let mut info = sample_window_info(None);
@@ -278,6 +288,7 @@ fn a_status_without_a_detail_or_with_a_kind_of_a_later_build_still_decodes() {
         kind: StatusDetailKind::None,
         text: None,
         at_ms: Some(7),
+        wants_answer: false,
     });
     let value = serde_json::to_value(&info).expect("must serialize");
     assert_eq!(value["status_at_ms"], 5);
@@ -289,6 +300,17 @@ fn a_status_without_a_detail_or_with_a_kind_of_a_later_build_still_decodes() {
     assert_eq!(
         serde_json::from_value::<WindowInfo>(value).expect("must deserialize"),
         info
+    );
+
+    // A client before revision 49 finds the same status and words beside the extra key.
+    if let Some(detail) = &mut info.status_detail {
+        detail.wants_answer = true;
+    }
+    let asking = serde_json::to_value(&info).expect("must serialize");
+    assert_eq!(asking["status"], older["status"]);
+    assert_eq!(
+        asking["status_detail"],
+        serde_json::json!({ "seq": 1, "kind": "none", "at_ms": 7, "wants_answer": true })
     );
 }
 

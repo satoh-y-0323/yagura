@@ -119,7 +119,6 @@
     type DaemonConnectedPayload,
     type DesktopNoticeTarget,
     type RestoreEntry,
-    type WindowStatus,
   } from '../ipc/session-boundary';
   import {
     invokeNextFrames,
@@ -500,6 +499,7 @@
   } from '../session/window-actions';
   import { syncWindows } from '../session/window-sync';
   import { waitAt, type Wait } from '../sidebar/lamp';
+  import { shownStatusOf, type ShownStatus } from '../shown-status';
   import {
     attentionCount,
     beginAttentionSend,
@@ -3096,8 +3096,8 @@
   );
   $: sectionsNow = windowSections($registry.windows, $registry.tabOrder);
   $: sidebarSections = shownSections(sectionsNow, { onlyNeedsYou, hidden: hiddenWindows });
-  $: chatWindowStatuses = new Map<string, WindowStatus>(
-    $registry.windows.map((entry) => [entry.windowId, entry.detected.status])
+  $: chatWindowStatuses = new Map<string, ShownStatus>(
+    $registry.windows.map((entry) => [entry.windowId, shownStatusOf(entry)])
   );
   $: chatRoomHasWindows = sidebarGroupsNow.some(
     (group) => group.roomId === currentRoomId && group.entries.length > 0
@@ -3724,7 +3724,7 @@
       arrived,
       windows: windows.map((entry) => ({
         windowId: entry.windowId,
-        status: entry.detected.status,
+        status: shownStatusOf(entry),
         needsYou: needsYou(entry),
       })),
       seenWindowId: seen?.windowId ?? null,

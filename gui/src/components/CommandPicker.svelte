@@ -57,6 +57,7 @@
   import { keyboardRows } from '../settings/keyboard-settings-model';
   import type { Wait } from '../sidebar/lamp';
   import { saidBy } from '../sidebar/said';
+  import { shownStatusOf, type ShownStatus } from '../shown-status';
   import { needsYou } from '../status-tone';
   import type { WindowEntry } from '../stores/window-registry';
   import {
@@ -119,6 +120,7 @@
     vendor: DisplayLine | null;
     said: DisplayLine | null;
     plans: readonly DisplayLine[];
+    shown: ShownStatus;
     statusWords: UiText;
     entry: WindowEntry;
   }
@@ -153,6 +155,7 @@
     entry: WindowEntry,
     folders: ReadonlyMap<string, DisplayLine>
   ): PickerEntry {
+    const shown = shownStatusOf(entry);
     return {
       windowId: entry.windowId,
       name: entry.displayName,
@@ -164,7 +167,8 @@
       vendor: entry.displayVendor,
       said: saidBy(entry),
       plans: ownedPlans.get(entry.windowId) ?? [],
-      statusWords: describeStatus(entry.detected.status),
+      shown,
+      statusWords: describeStatus(shown),
       detected: entry.detected,
       ...(entry.taskReport === undefined ? {} : { taskReport: entry.taskReport }),
       entry,
@@ -569,7 +573,7 @@
                 <span id="{optionId(row.key)}-name" hidden
                   >{describePickerWindowRow({
                     name: w.name,
-                    status: w.detected.status,
+                    status: w.shown,
                     isAwaitingPermission,
                     place: w.place,
                     isCurrent: row.isCurrent,
@@ -580,7 +584,7 @@
                 {/if}
                 <span class="command-picker__mark">
                   <StatusBadge
-                    status={w.detected.status}
+                    status={w.shown}
                     variant="icon"
                     needsYou={needsYou(w)}
                     lamp={wait.lamp}

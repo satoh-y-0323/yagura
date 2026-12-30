@@ -363,7 +363,7 @@ wire_sample!(struct WindowInfo {
     status_at_ms,
     status_detail,
 });
-wire_sample!(struct StatusDetail { seq, kind, text, at_ms });
+wire_sample!(struct StatusDetail { seq, kind, text, at_ms, wants_answer });
 wire_sample!(struct WindowMark { cells, hue });
 wire_sample!(struct TaskReportMark { seq, state });
 wire_sample!(struct RestoreCandidate {
@@ -421,12 +421,14 @@ wire_sample!(struct ApprovalRequester {
     name,
     mark,
     status,
+    wants_answer,
     profile,
 });
 wire_sample!(struct ApprovalTarget {
     window_id,
     name,
     status,
+    wants_answer,
     mark,
     profile,
 });

@@ -4,6 +4,7 @@
  */
 import { formatPathForDisplay } from '../display/untrusted-text';
 import type { ApprovalRequest, ApprovalRequester } from '../ipc/session-boundary';
+import { shownStatus } from '../shown-status';
 import {
   describeApprovalHeadline,
   describeApprovalRoomParts,
@@ -125,7 +126,9 @@ function requesterParty(requester: ApprovalRequester, isRequesterOpen: boolean):
     kind: 'window',
     label: { kind: 'name', name: requester.name },
     profile: requester.profile,
-    status: isRequesterOpen ? describeStatus(requester.status) : dialogs.approvalRequesterClosed,
+    status: isRequesterOpen
+      ? describeStatus(shownStatus(requester.status, requester.wants_answer))
+      : dialogs.approvalRequesterClosed,
     window: { id: requester.displayWindowId, mark: requester.mark },
   };
 }
@@ -144,7 +147,7 @@ function targetParty(request: ApprovalRequest): ApprovalParty {
     kind: 'window',
     label: { kind: 'name', name: target.name },
     profile: target.profile,
-    status: describeStatus(target.status),
+    status: describeStatus(shownStatus(target.status, target.wants_answer)),
     window: { id: target.displayWindowId, mark: target.mark },
   };
 }

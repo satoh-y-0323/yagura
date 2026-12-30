@@ -8,7 +8,7 @@ import type { PlanTaskInfo, ReportOutcome, TaskReport } from '../ipc/plan-bounda
 import type { TaskReportMark, WindowStatus } from '../ipc/session-boundary';
 import { sanitizeForDisplay } from '../display/untrusted-text';
 import { listed, plan, task, unknownWindow } from '../test-utils/plans';
-import { plans } from '../ui-messages';
+import { plans, statusLabels } from '../ui-messages';
 
 import type { BoardWindow } from './plan-board-model';
 import {
@@ -210,6 +210,21 @@ describe('what a card says', () => {
     expect(new Set(faces.map((face) => face?.text)).size).toBe(faces.length);
     expect(new Set(faces.map((face) => face?.icon)).size).toBe(faces.length);
     expect(taskStateFace(stagedOne({}, []).state)).toBeNull();
+  });
+
+  it('tells a wait for an answer from one for a permission by the word alone', () => {
+    const [permission, answer] = [{}, { wants_answer: true as const }].map((told) => {
+      const window: BoardWindow = {
+        ...listed('w', 'w', 'waiting_approval'),
+        statusDetail: { seq: 1, kind: 'none', ...told },
+      };
+      const { state } = stagedOne({ window_id: 'w' }, [window]);
+      return { face: taskStateFace(state), lit: waitsForYou({ state }) };
+    });
+    expect(permission?.face?.text).toBe(statusLabels.waiting_approval);
+    expect(answer?.face?.text).toBe(statusLabels.waiting_answer);
+    expect(answer?.face?.icon).toBe(permission?.face?.icon);
+    expect([permission?.lit, answer?.lit]).toEqual([true, true]);
   });
 
   it('names by title the first unfinished task it starts after and counts the rest', () => {

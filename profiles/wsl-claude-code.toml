@@ -158,7 +158,9 @@ PostToolUseFailure = { status = "running" }
 PermissionDenied = { status = "running" }
 # One dialog puts several questions one after another, and no hook says which
 # of them shows, so only a lone question is told.
-PermissionRequest = { status = "waiting_approval", says = [
+# `AskUserQuestion` is how it puts a question; every other tool here, the
+# approval of a plan (`ExitPlanMode`) included, waits for a permission.
+PermissionRequest = { status = "waiting_approval", question = { "/tool_name" = "AskUserQuestion" }, says = [
   "{?/tool_input/questions/1}{/tool_name}",
   "{/tool_input/questions/0/question}",
   "{/tool_name}: {/tool_input/command}",

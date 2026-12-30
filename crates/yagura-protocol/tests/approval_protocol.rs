@@ -30,6 +30,7 @@ fn window_requester() -> ApprovalRequester {
         name: Some("agent A".to_string()),
         mark: Some(window_mark("w1-abc")),
         status: Some(WindowStatus::Running),
+        wants_answer: false,
         profile: None,
     }
 }
@@ -43,6 +44,7 @@ fn external_requester() -> ApprovalRequester {
         name: None,
         mark: None,
         status: None,
+        wants_answer: false,
         profile: None,
     }
 }
@@ -52,6 +54,7 @@ fn target() -> ApprovalTarget {
         window_id: "w2-abc".to_string(),
         name: "agent B".to_string(),
         status: WindowStatus::Idle,
+        wants_answer: false,
         mark: window_mark("w2-abc"),
         profile: None,
     }

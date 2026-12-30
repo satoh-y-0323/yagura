@@ -14,6 +14,7 @@ export const dummyMessages = {
     running: 'DUMMY_running',
     waiting_input: 'DUMMY_waiting_input',
     waiting_approval: 'DUMMY_waiting_approval',
+    waiting_answer: 'DUMMY_waiting_answer',
     interrupted: 'DUMMY_interrupted',
     idle: 'DUMMY_idle',
     exited: 'DUMMY_exited',
@@ -253,6 +254,7 @@ export const dummyMessages = {
     actionsAvailable: 'DUMMY_actionsAvailable',
     noticeAndMore: (sentence, count) => `DUMMY_noticeAndMore(${sentence},${count})`,
     windowNeedsApproval: (name) => `DUMMY_windowNeedsApproval(${name})`,
+    windowNeedsAnswer: (name) => `DUMMY_windowNeedsAnswer(${name})`,
     windowNeedsInput: (name) => `DUMMY_windowNeedsInput(${name})`,
     notificationsMore: (count: number) => `DUMMY_notificationsMore(${count})`,
     waitingForYouMoreAnnouncement: (count: number) =>

@@ -61,6 +61,7 @@ pub(crate) mod task_report;
 
 pub(crate) use approval_wait::ApprovalWait;
 pub(crate) use child_notice::{Closers, child_notice_key, is_child_notice_key};
+pub use status_gate::Said;
 use status_gate::{Publication, StatusGate};
 pub(crate) use status_gate::{StatusReport, detail_kind};
 use task_report::{ReportChange, TaskReport};
@@ -1519,14 +1520,14 @@ impl WindowEntry {
     /// Records a structured-source status event on this window's detector.
     /// Returns `false` without effect once the window has exited.
     pub fn record_status_event(&self, status: WindowStatus) -> bool {
-        self.record_status_event_saying(status, None)
+        self.record_status_event_saying(status, Said::default())
     }
 
-    /// [`WindowEntry::record_status_event`] with `line`, what the CLI's hook
-    /// said about the status; one recorded without it withdraws what was said
-    /// with that status before.
-    pub fn record_status_event_saying(&self, status: WindowStatus, line: Option<String>) -> bool {
-        self.record_status_event_if(status, line, |_| true)
+    /// [`WindowEntry::record_status_event`] with what the CLI's hook `said`
+    /// about the status; one that said nothing withdraws what was said with
+    /// that status before.
+    pub fn record_status_event_saying(&self, status: WindowStatus, said: impl Into<Said>) -> bool {
+        self.record_status_event_if(status, said.into(), |_| true)
     }
 
     /// Takes back what the CLI said with `status`, for a report of it that is
@@ -1547,13 +1548,13 @@ impl WindowEntry {
     /// [`WindowEntry::status_event_count`] read `seen`. Returns whether it was
     /// recorded.
     pub fn record_status_event_unless_newer(&self, status: WindowStatus, seen: u64) -> bool {
-        self.record_status_event_if(status, None, |count| count == seen)
+        self.record_status_event_if(status, Said::default(), |count| count == seen)
     }
 
     fn record_status_event_if(
         &self,
         status: WindowStatus,
-        line: Option<String>,
+        said: Said,
         when: impl FnOnce(u64) -> bool,
     ) -> bool {
         // The count is read and moved under the detector's lock, so no report
@@ -1562,7 +1563,7 @@ impl WindowEntry {
         match detector.as_ref() {
             Some(detector) if when(self.status_events.load(Ordering::SeqCst)) => {
                 self.status_events.fetch_add(1, Ordering::SeqCst);
-                self.status_gate.tell(status, line);
+                self.status_gate.tell(status, said);
                 detector.record_status_event(status);
                 true
             }

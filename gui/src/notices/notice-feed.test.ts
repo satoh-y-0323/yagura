@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 
 import type { UiText } from '../display/ui-text';
 import { sanitizeForDisplay, type DisplayLine } from '../display/untrusted-text';
-import type { WindowStatus } from '../ipc/session-boundary';
+import type { ShownStatus } from '../shown-status';
 import { dummyMessages } from '../test-utils/dummy-messages';
 import type { TitleParts } from '../ui-messages';
 import { approvalFactsOf } from '../session/approval-target';
@@ -253,7 +253,7 @@ function exitPartsOf(windowId: string, exitCode: number): TitleParts {
   };
 }
 
-function win(windowId: string, status: WindowStatus, needsYou = true): WindowCallSource {
+function win(windowId: string, status: ShownStatus, needsYou = true): WindowCallSource {
   return { windowId, status, needsYou };
 }
 
@@ -704,6 +704,18 @@ describe('notice feed: the settings rows', () => {
       ['w-c']
     );
     expect(run(s).announce.polite).toContain(windowNeedsApproval('charlie'));
+  });
+
+  it('reads a wait for an answer in its own words, on the row and in the order of an approval', () => {
+    const s = shell();
+    const windows = [win('w-b', 'waiting_input'), win('w-a', 'waiting_answer')];
+    observe(s, windows, ['w-b', 'w-a']);
+    s.prefs = withPreference(readPreferences(null), 'inApp', 'needs-approval', false);
+    expect(run(s).announce.polite).not.toContain('DUMMY_windowNeedsAnswer');
+
+    s.prefs = readPreferences(null);
+    expect(run(s).announce.polite).toContain('DUMMY_windowNeedsAnswer(alpha)');
+    expect(s.calls.calls.map(({ windowId }) => windowId)).toEqual(['w-a', 'w-b']);
   });
 });
 

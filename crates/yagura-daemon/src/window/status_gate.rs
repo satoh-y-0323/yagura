@@ -36,12 +36,60 @@ pub(crate) struct StatusReport {
     pub(crate) detail: StatusDetail,
 }
 
+/// What a CLI's hook said with the status it reported.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Said {
+    /// What it asks or does; `None` when the hook named nothing.
+    pub line: Option<String>,
+    /// Whether the CLI puts a question to the user, and does not ask for a
+    /// permission. Said with `WaitingApproval` it is about that wait, and with
+    /// any other status about the wait for approval that comes next.
+    pub question: bool,
+}
+
+impl From<Option<String>> for Said {
+    /// Words of anything but a question.
+    fn from(line: Option<String>) -> Self {
+        Self {
+            line,
+            question: false,
+        }
+    }
+}
+
+/// How long after a hook announced a question its dialog is still taken for
+/// it. A CLI can refuse the question after the hook ran and report nothing
+/// until its turn ends, and a dialog no hook named can come in between.
+const ANNOUNCED_QUESTION_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// A question a hook told of before the window was in a wait for it.
+#[derive(Debug)]
+struct Announced {
+    at: tokio::time::Instant,
+    at_ms: Option<u64>,
+    /// When the CLI first reported anything after it.
+    contradicted_at: Option<tokio::time::Instant>,
+}
+
+impl Announced {
+    /// Whether a wait first seen at `seen_at`, not before the question, is
+    /// the one for it.
+    fn is_waited_for_since(&self, seen_at: tokio::time::Instant) -> bool {
+        seen_at.saturating_duration_since(self.at) <= ANNOUNCED_QUESTION_LIMIT
+            && self
+                .contradicted_at
+                .is_none_or(|contradicted_at| seen_at <= contradicted_at)
+    }
+}
+
 /// The last thing a CLI's hooks said with one status.
 #[derive(Debug)]
 struct Told {
     status: WindowStatus,
     /// `None` when the hook named nothing.
     line: Option<String>,
+    /// See [`Said::question`].
+    question: bool,
     at: tokio::time::Instant,
     at_ms: Option<u64>,
     /// When another status was first reported after this question and before
@@ -56,6 +104,8 @@ struct Told {
 struct Section {
     /// At most one for each status.
     told: Vec<Told>,
+    /// The last question told of ahead of its wait.
+    announced: Option<Announced>,
     /// When the time nothing has been told about began.
     untold_since_ms: Option<u64>,
     report: StatusReport,
@@ -67,13 +117,44 @@ impl Section {
     }
 
     /// Marks every question the window is not seen to wait with yet as followed
-    /// by a report of another `status`.
+    /// by a report of another `status`, and an announced one by any report.
     fn contradict_coming(&mut self, status: WindowStatus, now: tokio::time::Instant) {
+        if let Some(announced) = &mut self.announced {
+            announced.contradicted_at.get_or_insert(now);
+        }
         let current = self.report.at.status.status();
         for told in &mut self.told {
             if is_question(told.status) && told.status != status && told.status != current {
                 told.contradicted_at.get_or_insert(now);
             }
+        }
+    }
+
+    /// Tells the announced question for `status`, first seen at `seen_at`, when
+    /// that is the wait for it and no hook named the wait itself. It is dropped
+    /// once the window is seen in a status neither it nor its wait has.
+    fn follow_announced(&mut self, status: WindowStatus, seen_at: tokio::time::Instant) {
+        let names_wait = self.told_with(WindowStatus::WaitingApproval).is_some();
+        let ends = |announced: &mut Announced| match status {
+            // A dialog that stood before the question, or a status confirmed late.
+            _ if seen_at < announced.at => false,
+            WindowStatus::Running => false,
+            WindowStatus::WaitingApproval => !names_wait,
+            _ => true,
+        };
+        if let Some(announced) = self.announced.take_if(ends)
+            && status == WindowStatus::WaitingApproval
+            && announced.is_waited_for_since(seen_at)
+        {
+            self.told.push(Told {
+                status,
+                line: None,
+                question: true,
+                at: announced.at,
+                at_ms: announced.at_ms,
+                contradicted_at: None,
+                replaces: 0,
+            });
         }
     }
 
@@ -97,8 +178,13 @@ impl Section {
             _ => (StatusDetailKind::None, None),
         };
         let at_ms = told.map_or(self.untold_since_ms, |(_, told)| told.at_ms);
+        let wants_answer = told.is_some_and(|(_, told)| told.question);
         let detail = &mut self.report.detail;
-        if detail.kind == kind && detail.text == text && detail.at_ms == at_ms {
+        if detail.kind == kind
+            && detail.text == text
+            && detail.at_ms == at_ms
+            && detail.wants_answer == wants_answer
+        {
             return false;
         }
         *detail = StatusDetail {
@@ -106,6 +192,7 @@ impl Section {
             kind,
             text,
             at_ms,
+            wants_answer,
         };
         true
     }
@@ -185,6 +272,7 @@ impl StatusGate {
             approval_wait: watch::channel(ApprovalWait::Not.then(&initial)).0,
             section: Mutex::new(Section {
                 told: Vec::new(),
+                announced: None,
                 untold_since_ms: now_ms,
                 report: StatusReport {
                     at: initial,
@@ -194,6 +282,7 @@ impl StatusGate {
                         kind: StatusDetailKind::None,
                         text: None,
                         at_ms: now_ms,
+                        wants_answer: false,
                     },
                 },
             }),
@@ -241,32 +330,47 @@ impl StatusGate {
         )
     }
 
-    /// Keeps `line`, what the CLI said with the `status` its hook reported, in
-    /// place of what it said with that status before; `None` when it said
-    /// nothing. The report goes out when what it shows changed.
+    /// Keeps what the CLI `said` with the `status` its hook reported, in place
+    /// of what it said with that status before. The report goes out when what
+    /// it shows changed.
     ///
     /// A report of another status does not take back the question the window
     /// waits with: a tool that runs beside it, or a subagent, reports on its
     /// own. The question ends when the window leaves the status, when another
     /// takes its place, or when it is seen to go ([`Self::question_gone`]).
     ///
+    /// A question said with another status than its wait's is kept until that
+    /// wait is seen; what is told of a wait that already stands is not changed
+    /// by it.
+    ///
     /// Called before the detector is given the same report, so the words are
     /// never newer than the evidence of the status they came with.
-    pub(crate) fn tell(&self, status: WindowStatus, line: Option<String>) {
+    pub(crate) fn tell(&self, status: WindowStatus, said: impl Into<Said>) {
+        let Said { line, question } = said.into();
+        let announces = question && status != WindowStatus::WaitingApproval;
+        let question = question && !announces;
         let now = tokio::time::Instant::now();
         let now_ms = unix_now_ms();
         let mut section = lock_recover(&self.section);
         let current = section.report.at.status.status();
         section.contradict_coming(status, now);
+        if announces {
+            section.announced = Some(Announced {
+                at: now,
+                at_ms: now_ms,
+                contradicted_at: None,
+            });
+        }
         if status != WindowStatus::Running && section.take_told(WindowStatus::Running) {
             section.untold_since_ms = now_ms;
         }
         let before = section.told_with(status);
-        let same_line = before.and_then(|told| told.line.as_ref()) == line.as_ref();
+        let same = before.map_or((None, false), |told| (told.line.as_ref(), told.question))
+            == (line.as_ref(), question);
         // The same words again are the same work, and a second question
         // without words cannot be told from the first; the words of a
         // question are said each time it is asked.
-        let goes_on = status == current && same_line && !(is_question(status) && line.is_some());
+        let goes_on = status == current && same && !(is_question(status) && line.is_some());
         if !goes_on {
             // Before the wait is seen, a question that another report followed
             // was answered already, and a second one without words may be the
@@ -274,13 +378,14 @@ impl StatusGate {
             let replaces = before
                 .filter(|before| status == current || before.contradicted_at.is_none())
                 .map_or(0, |before| {
-                    let another = line.is_some() || !same_line;
+                    let another = line.is_some() || !same;
                     before.replaces.saturating_add(usize::from(another))
                 });
             section.take_told(status);
             section.told.push(Told {
                 status,
                 line,
+                question,
                 at: now,
                 at_ms: now_ms,
                 contradicted_at: None,
@@ -303,10 +408,11 @@ impl StatusGate {
         let mut section = lock_recover(&self.section);
         section.contradict_coming(status, now);
         for told in &mut section.told {
-            if (told.status == status || told.status == WindowStatus::Running)
-                && told.line.take().is_some()
-            {
-                told.at_ms = now_ms;
+            if told.status == status || told.status == WindowStatus::Running {
+                let had_line = told.line.take().is_some();
+                if std::mem::take(&mut told.question) || had_line {
+                    told.at_ms = now_ms;
+                }
             }
         }
         if section.refresh_detail() {
@@ -398,6 +504,7 @@ impl StatusGate {
                 .take()
                 .is_none_or(|contradicted_at| evidence_since <= contradicted_at)
         });
+        section.follow_announced(status.status(), evidence_since);
         section.refresh_detail();
         let _ = self.reports.send(section.report.clone());
         let wire_status = window_status_wire(status.status());
@@ -884,6 +991,172 @@ mod tests {
         assert_eq!(detail(&probe.gate), NOTHING);
         let sent = std::iter::from_fn(|| reports.try_recv().ok()).count();
         assert_eq!(sent, 2, "told, and taken back");
+    }
+
+    /// What happens to a window in one case of a test.
+    type Step<'a> = &'a dyn Fn(&Probe);
+
+    fn wants_answer(gate: &StatusGate) -> bool {
+        gate.report().detail.wants_answer
+    }
+
+    fn question(line: Option<&str>) -> Said {
+        Said {
+            line: line.map(str::to_string),
+            question: true,
+        }
+    }
+
+    #[test]
+    fn a_question_is_told_as_one_only_for_its_own_wait() {
+        use DetectedStatus::{Running, WaitingApproval};
+        let gone = |probe: &Probe| probe.gate.question_gone(tokio::time::Instant::now());
+        for line in [None, Some("Which one?")] {
+            let ends: [(&str, Step); 6] = [
+                ("a permission takes its place", &|probe| {
+                    let line = line.map(str::to_string);
+                    probe.gate.tell(WindowStatus::WaitingApproval, line);
+                }),
+                ("a report that is not recorded", &|probe| {
+                    probe.gate.withdraw(WindowStatus::WaitingApproval);
+                }),
+                ("its dialog went", &gone),
+                ("the window works", &|probe| {
+                    probe.publish(Running);
+                }),
+                ("the next wait is of another dialog", &|probe| {
+                    probe.publish(Running);
+                    probe.publish(WaitingApproval);
+                }),
+                ("the screen was lost in between", &|probe| {
+                    probe.publish(DetectedStatus::Unknown(UnknownReason::ScreenLost));
+                    probe.publish(WaitingApproval);
+                }),
+            ];
+            for (how, end) in ends {
+                let probe = Probe::new(Running);
+                probe
+                    .gate
+                    .tell(WindowStatus::WaitingApproval, question(line));
+                assert!(!wants_answer(&probe.gate), "it does not wait yet");
+                probe.publish(WaitingApproval);
+                assert!(wants_answer(&probe.gate), "{line:?}");
+                probe.gate.tell(WindowStatus::Running, None);
+                assert!(wants_answer(&probe.gate), "another tool's report");
+                let mut reports = probe.gate.subscribe_reports();
+                end(&probe);
+                assert!(!wants_answer(&probe.gate), "{line:?}: {how}");
+                assert!(reports.try_recv().is_ok(), "{line:?}: {how}, untold");
+            }
+        }
+    }
+
+    /// The hook that names the question can report `running`, before its dialog shows.
+    #[tokio::test(start_paused = true)]
+    async fn a_question_told_ahead_is_for_the_wait_that_follows_it_and_no_other() {
+        use DetectedStatus::{Running, WaitingApproval, WaitingInput};
+        let asks = || question(Some("ask"));
+        let tell = |probe: &Probe, status, said: Said| probe.gate.tell(status, said);
+        let cases: [(&str, Step, Duration, bool); 9] = [
+            ("its dialog shows", &|_| {}, Duration::ZERO, true),
+            (
+                "the report itself is what the window runs by",
+                &|probe| {
+                    probe.publish(Running);
+                },
+                Duration::ZERO,
+                true,
+            ),
+            (
+                "it was refused and the CLI goes on",
+                &|probe| tell(probe, WindowStatus::Running, Said::default()),
+                Duration::ZERO,
+                false,
+            ),
+            (
+                "it was refused and the turn ended",
+                &|probe| tell(probe, WindowStatus::WaitingInput, Said::default()),
+                Duration::ZERO,
+                false,
+            ),
+            (
+                "a report after it was not recorded",
+                &|probe| probe.gate.withdraw(WindowStatus::Running),
+                Duration::ZERO,
+                false,
+            ),
+            (
+                "it was refused without a report, and a dialog no hook names shows",
+                &|_| {},
+                ANNOUNCED_QUESTION_LIMIT,
+                false,
+            ),
+            (
+                "the window left what it was told with",
+                &|probe| {
+                    probe.publish(WaitingInput);
+                },
+                Duration::ZERO,
+                false,
+            ),
+            (
+                "a permission is asked for",
+                &|probe| tell(probe, WindowStatus::WaitingApproval, Said::default()),
+                Duration::ZERO,
+                false,
+            ),
+            (
+                "another question takes its place",
+                &|probe| tell(probe, WindowStatus::Running, question(None)),
+                Duration::ZERO,
+                true,
+            ),
+        ];
+        for (how, then, shown_after, expected) in cases {
+            let probe = Probe::new(Running);
+            tell(&probe, WindowStatus::Running, asks());
+            assert!(!wants_answer(&probe.gate), "{how}: it does not wait yet");
+            tokio::time::advance(Duration::from_millis(1)).await;
+            then(&probe);
+            tokio::time::advance(Duration::from_millis(1) + shown_after).await;
+            probe.publish(WaitingApproval);
+            assert_eq!(wants_answer(&probe.gate), expected, "{how}");
+            assert_eq!(
+                detail(&probe.gate),
+                NOTHING,
+                "{how}: its words were of a tool"
+            );
+
+            probe.publish(Running);
+            probe.publish(WaitingApproval);
+            assert!(!wants_answer(&probe.gate), "{how}: the wait after that");
+        }
+
+        // A dialog that stood before it is not its own; the next one is.
+        for is_confirmed in [true, false] {
+            let probe = if is_confirmed {
+                asked("rm x")
+            } else {
+                Probe::new(Running)
+            };
+            let evidence_since = tokio::time::Instant::now();
+            tokio::time::advance(Duration::from_millis(1)).await;
+            tell(&probe, WindowStatus::Running, asks());
+            if !is_confirmed {
+                probe.gate.publish(
+                    "w-test",
+                    ConfirmedStatus {
+                        status: WaitingApproval,
+                        evidence_since,
+                    },
+                );
+            }
+            assert!(!wants_answer(&probe.gate), "confirmed: {is_confirmed}");
+            tokio::time::advance(Duration::from_millis(1)).await;
+            probe.publish(Running);
+            probe.publish(WaitingApproval);
+            assert!(wants_answer(&probe.gate), "confirmed: {is_confirmed}");
+        }
     }
 
     #[test]

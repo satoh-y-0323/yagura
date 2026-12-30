@@ -479,6 +479,7 @@ fn followed_by_pushes(answer: SentFrame) -> Vec<SentFrame> {
                     name: None,
                     mark: None,
                     status: None,
+                    wants_answer: false,
                     profile: None,
                 },
                 target: None,

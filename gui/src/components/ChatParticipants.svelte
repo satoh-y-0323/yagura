@@ -7,14 +7,15 @@
   import Icon from './Icon.svelte';
   import StatusBadge from './StatusBadge.svelte';
   import { keepFocus } from './focus-keeper';
-  import type { ChatParticipant, WindowStatus } from '../ipc/session-boundary';
+  import type { ChatParticipant } from '../ipc/session-boundary';
+  import type { ShownStatus } from '../shown-status';
   import { chat } from '../ui-messages';
 
   keepFocus();
 
   export let roster: readonly ChatParticipant[];
   /** Each window's status, for the mark beside its name. */
-  export let windowStatuses: ReadonlyMap<string, WindowStatus>;
+  export let windowStatuses: ReadonlyMap<string, ShownStatus>;
 
   /** How many of the names, from the first, are on the line. */
   let shownCount = 0;

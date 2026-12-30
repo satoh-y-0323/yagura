@@ -1633,6 +1633,7 @@ Each value is a table of these keys:
 | `session` | A JSON Pointer to the CLI's session identifier in the hook's input, recorded as `--report-session` records it |
 | `when` | A table of JSON Pointers to the values the hook's input must hold for `deliver` to hand anything over: a string, an integer or a boolean each. Only when every one is equal does the event deliver. A pointer the input has no value at counts as not equal. Needs `deliver` |
 | `says` | An array of line templates: what the CLI says with `status`, for the GUI (see [What a window asks or does](#what-a-window-asks-or-does)). Needs `status` to be `running`, `waiting_approval` or `waiting_input` |
+| `question` | A table like `when`'s: the values that say the CLI puts a question to the user rather than asking for a permission, when every one is equal (see [A question or a permission](#a-question-or-a-permission)). It changes only the word the GUI shows, never the status. Needs `status` to be `running` or `waiting_approval` |
 
 They run in a fixed order: `session`, then the window's turn (an
 [`[interrupt]`](#interrupt) hook form's start or end), then `status`, then a
@@ -1711,7 +1712,7 @@ reports for it.
 
 **What leaves the hook.** The door reads the hook's input itself and sends
 the daemon only what the event asks for: whether the `subagent_pointer` holds
-a value, whether each `when` pointer matched, the session identifier when
+a value, whether each `when` and `question` pointer matched, the session identifier when
 it has the shape of one, the strings `says` names, each cut to one line, and
 whether the values it requires are there.
 Nothing else of the input reaches the daemon. Like
@@ -1793,6 +1794,52 @@ across. A window that is `unknown` for a moment, because its screen was lost
 for example, and a window that a restarted daemon takes back start again: a
 question that is still open has no line and counts from then, until the CLI
 asks the next one.
+
+### A question or a permission
+
+A CLI that asks for a permission and one that puts a question to you both make
+the window `waiting_approval`. The GUI says **Needs approval** for that status,
+and **Needs answer** when the CLI's own hook said that it is a question, which
+the event's `question` tells:
+
+```toml
+[hook_events]
+PermissionRequest = { status = "waiting_approval", question = { "/tool_name" = "AskUserQuestion" } }
+```
+
+- The status stays `waiting_approval`, so detection, `wait_for_status`,
+  delivery and the approval gates work the same for both.
+- With `status = "waiting_approval"` it is about the wait the event reports.
+- With `status = "running"` it is about the wait that follows: some CLIs run
+  the hook before the dialog shows, and none for the dialog itself. It is
+  dropped when the CLI reports anything else before the dialog, when the window
+  gets any status but `running` first, or when no dialog has shown 10 seconds
+  later, because a CLI can also refuse the question after the hook ran. A wait
+  that was there before the hook keeps its word.
+- It ends with its wait, and like the line above it is not carried over what
+  the daemon cannot see across. A wait no hook told of, such as a folder trust
+  prompt, reads **Needs approval**, also right after a question. Nothing is
+  guessed from the screen.
+- An event without `question`, in a profile of your own for example, always
+  gives **Needs approval**.
+
+Which hooks each CLI runs, measured on Windows on 2026-12-30:
+
+| CLI | When it asks for a permission | When it puts a question |
+| --- | --- | --- |
+| Claude Code 2.1.358 | `PermissionRequest` (`tool_name` is the tool; `ExitPlanMode` for the approval of a plan) | `PermissionRequest` (`tool_name` is `AskUserQuestion`) |
+| Codex CLI 0.180.0 | `PermissionRequest` | `PreToolUse` (`tool_name` is `request_user_input`), and no `PermissionRequest`. In a mode without that tool `PreToolUse` runs too, and the question is refused |
+| GitHub Copilot CLI 1.0.129 | `permissionRequest`, and `notification` (`permission_prompt`) | `preToolUse` (`toolName` is `ask_user`), and `notification` (`elicitation_dialog`) |
+| Grok Build 1.0.122 | `Notification` (`permission_prompt`) | `PreToolUse` (`toolName` is `ask_user_question`), and `Notification` (`elicitation_dialog`) |
+| Muse Code 1.5.5 | `PermissionRequest` (also when the tool is allowed by itself), and `Notification` (`permission_prompt`) | `Notification` (`question_prompt`) only |
+
+Claude Code's `Notification` cannot tell the two apart: it is
+`permission_prompt` for a question too. No hook of Claude Code runs at its
+folder trust prompt.
+
+`claude-code` and `codex-cli`, each with its `wsl-` variant, set `question`. The
+other profiles do not: the question dialogs of those CLIs are not read as
+`waiting_approval`, so there is no wait for the word to be about.
 
 ### Hook timeout
 

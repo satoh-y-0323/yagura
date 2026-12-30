@@ -1,11 +1,8 @@
 import { headlineParts, titleParts, type Messages, type TitleParts } from './messages';
 import type { UiText } from '../display/ui-text';
 import type { PickerEmpty, PickerMode } from '../command-picker/picker-model';
-import type {
-  ChatDeliveryOutcome,
-  DetectedStatusView,
-  WindowStatus,
-} from '../ipc/session-boundary';
+import type { ChatDeliveryOutcome, DetectedStatusView } from '../ipc/session-boundary';
+import type { WindowCallStatus } from '../notices/window-calls';
 import {
   caughtValueText,
   foldExternalText,
@@ -27,7 +24,7 @@ function ownEntry<V>(record: Readonly<Record<string, V>>, key: string): V | unde
   return Object.prototype.hasOwnProperty.call(record, key) ? record[key] : undefined;
 }
 
-/** Describes a window status for display. */
+/** Describes a window status, or a `ShownStatus`, for display. */
 export function describeStatus(messages: Messages, status: string): UiText {
   return ownEntry(messages.statusLabels, status) ?? messages.statusLabels.unknown;
 }
@@ -90,11 +87,16 @@ export function describeApprovalRoomParts(messages: Messages, name: DisplayLine)
 export function describeWindowCall(
   messages: Messages,
   name: DisplayLine,
-  status: Extract<WindowStatus, 'waiting_approval' | 'waiting_input'>
+  status: WindowCallStatus
 ): UiText {
-  return status === 'waiting_approval'
-    ? messages.banners.windowNeedsApproval(name)
-    : messages.banners.windowNeedsInput(name);
+  switch (status) {
+    case 'waiting_approval':
+      return messages.banners.windowNeedsApproval(name);
+    case 'waiting_answer':
+      return messages.banners.windowNeedsAnswer(name);
+    case 'waiting_input':
+      return messages.banners.windowNeedsInput(name);
+  }
 }
 
 /**
