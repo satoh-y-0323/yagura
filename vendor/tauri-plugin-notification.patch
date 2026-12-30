@@ -5130,7 +5130,7 @@ index ab019a1..0000000
 - "winnow 0.7.15",
 -]
 diff --git a/Cargo.toml b/Cargo.toml
-index c217a70..2b46c5e 100644
+index c217a70..bbe9c1b 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
 @@ -69,6 +69,7 @@ windows7-compat = []
@@ -5146,7 +5146,7 @@ index c217a70..2b46c5e 100644
  
  [target.'cfg(any(target_os = "linux", target_os = "dragonfly", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))'.dependencies.zbus]
 -version = "5"
-+version = "6.9"
++version = "6.10"
 +features = ["default-rt"]
 +default-features = false
  
