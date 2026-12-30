@@ -573,6 +573,23 @@ and without closing the band a real output chunk from just before that write
 would hold it open for the rest of its `window_ms`. The band reopens with the
 first chunk that is not attributed to an echo.
 
+An echo can come later than `input_echo_window_ms`: a shell on a distant server
+sends it back a round trip later, and a busy machine takes its time. So when
+such a write is made while the window is confirmed `idle`, the daemon also
+remembers the screen and the line the cursor is on. Output that has changed
+nothing but that line behind its prompt, whatever rows it wraps over, is the
+echo however late it comes. Output that has changed anything else counts as
+activity once `input_echo_window_ms` is over, but is taken back when the screen
+shows no other change again before `running` is confirmed: a shell may draw one
+echo in several steps. A write that may start work and a confirmed `running`
+end this. Where nothing stands before the cursor in its row there is no prompt
+to go by, and time decides alone.
+
+What this cannot tell: an echo that comes late and changes more, such as a list
+of completions or a history search in place of the prompt, still reads as
+`running` for a moment, and a program that writes on behind the text the cursor
+stood at, without a new line, still reads as `idle`.
+
 A PTY resize is attributed the same way, through a second, independent clock:
 a chunk that arrives within `resize_redraw_window_ms` of a resize being
 requested is attributed to that resize's own redraw and does not advance `a`

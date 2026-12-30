@@ -173,7 +173,7 @@ const QUIESCENCE_AFTER_MS: u64 = 400;
 /// write spacing used here, so every echo is suppressed regardless of scheduling jitter.
 const ECHO_SUPPRESS_MS: u64 = 5_000;
 
-/// `DaemonConfig::input_echo_window_ms` for the falsification side: `0` makes
+/// `DaemonConfig::input_echo_window_ms` under which every echo comes too late: `0` makes
 /// `AttributionGate::echo_window` (`engine.rs`) `Duration::ZERO`, so the shared
 /// time-proximity predicate can never hold. A small-but-nonzero window would not do: a
 /// ConPTY echo round trip completes in well under a millisecond and would still be
@@ -351,11 +351,12 @@ async fn suppressed_interactive_echo_keeps_confirmed_idle() {
     );
 }
 
-// Falsification side of the suppression contract above: without it, a suppression-free
-// stub implementation could pass that contract vacuously.
+// With `ECHO_DISARM_MS` every echo comes too late to be told by time, so only the screen can
+// tell it. That output is not suppressed as such is measured by
+// `message_write_containing_carriage_return_reaches_running`.
 
 #[tokio::test]
-async fn disarmed_interactive_echo_reaches_running() {
+async fn an_interactive_echo_later_than_its_window_keeps_confirmed_idle() {
     let dir = detection_dir("w2");
     write_definition(&dir, "w2-def", &time_both_with_prompt_rule_def());
     let config = detection_config(&dir, "w2-def", ECHO_DISARM_MS, RESIZE_IRRELEVANT_MS);
@@ -370,12 +371,21 @@ async fn disarmed_interactive_echo_reaches_running() {
         .expect("write prompt line");
     common::wait_for_entry_status(&entry, WindowStatus::Idle).await;
 
+    let mut statuses = entry.subscribe_status();
     entry
         .write_pty_input(b"abc", InputOrigin::Interactive)
         .await
         .expect("write_pty_input");
 
-    common::wait_for_entry_status(&entry, WindowStatus::Running).await;
+    common::wait_until_entry_model_shows(&entry, "$ abc").await;
+    let observe_for = Duration::from_millis(ACTIVITY_WINDOW_MS + CONFIRM_MS + 300);
+    let observed = drain_statuses(&mut statuses, observe_for).await;
+    assert!(
+        observed.iter().all(|status| *status == WindowStatus::Idle),
+        "an echo that changes only the typed line must never move confirmed off Idle, \
+         observed: {observed:?}"
+    );
+    assert_eq!(entry.current_status(), WindowStatus::Idle);
 }
 
 // The same measurement for a write the daemon itself makes on behalf of an agent. Both
@@ -506,25 +516,16 @@ async fn running_survives_suppressed_interactive_keystrokes_past_after_ms() {
 #[tokio::test]
 async fn resize_w1_suppressed_redraw_output_keeps_confirmed_idle() {
     let dir = detection_dir("resize-w1");
-    write_definition(&dir, "resize-w1-def", &time_both_with_prompt_rule_def());
+    write_definition(&dir, "resize-w1-def", &time_both_no_rule_def());
     let config = detection_config(&dir, "resize-w1-def", ECHO_SUPPRESS_MS, RESIZE_SUPPRESS_MS);
     let registry = Arc::new(WindowRegistry::new(bins::config_with_holder(config)));
 
     let entry = open_echo_entry(&registry).await;
 
-    // Start point: an unattributed write makes the bottom line prompt-shaped, so
-    // `match_rules` confirms `Idle` ahead of any time judgement.
-    entry
-        .session()
-        .write_input(PROMPT_TEXT)
-        .await
-        .expect("write prompt line");
+    // No rule reads this screen, so `Idle` means that the output of the start has been quiet
+    // for longer than the activity band stays open: that band would report `Running`
+    // whether the resize is attributed or not.
     common::wait_for_entry_status(&entry, WindowStatus::Idle).await;
-
-    // Arming a resize never closes an already-open activity band, so arming while the band
-    // opened by `PROMPT_TEXT` is still inside `ACTIVITY_WINDOW_MS` would legitimately
-    // report `Running`. Sleep past that band so suppression is measured in isolation.
-    tokio::time::sleep(Duration::from_millis(ACTIVITY_WINDOW_MS + 300)).await;
 
     let mut statuses = entry.subscribe_status();
 
@@ -559,22 +560,16 @@ async fn resize_w1_suppressed_redraw_output_keeps_confirmed_idle() {
 #[tokio::test]
 async fn resize_w2_disarmed_redraw_output_reaches_running() {
     let dir = detection_dir("resize-w2");
-    write_definition(&dir, "resize-w2-def", &time_both_with_prompt_rule_def());
+    write_definition(&dir, "resize-w2-def", &time_both_no_rule_def());
     let config = detection_config(&dir, "resize-w2-def", ECHO_SUPPRESS_MS, RESIZE_DISARM_MS);
     let registry = Arc::new(WindowRegistry::new(bins::config_with_holder(config)));
 
     let entry = open_echo_entry(&registry).await;
 
-    entry
-        .session()
-        .write_input(PROMPT_TEXT)
-        .await
-        .expect("write prompt line");
+    // No rule reads this screen, so `Idle` means that the output of the start has been quiet
+    // for longer than the activity band stays open: that band would report `Running`
+    // whether the resize is attributed or not.
     common::wait_for_entry_status(&entry, WindowStatus::Idle).await;
-
-    // The band `PROMPT_TEXT` opened reports `Running` whether the resize window is
-    // armed or not, so it is let close first, as on the suppression side.
-    tokio::time::sleep(Duration::from_millis(ACTIVITY_WINDOW_MS + 300)).await;
 
     assert!(
         entry.notify_resize_started(),

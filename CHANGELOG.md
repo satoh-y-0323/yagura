@@ -292,6 +292,7 @@ and versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **Typing in a shell window no longer reads as Running when the shell answers late.** What you typed came back later than 150 ms from a shell on a distant server or on a busy machine, and was taken for the output of a command. A change of the line you type on is now told by the screen, however late it comes.
 - **What you type, paste and click in a window reaches its program in the order you did it, also when the machine is busy.** When the clipboard cannot be read, for example because another application holds it, or does not answer for 5 seconds, neither the paste nor what you typed after it until then is sent, and a notice names the window and says so; what you type from then on is sent as usual. A copy takes what was selected when you pressed the key, whatever you type right after it.
 - **On Windows, the daemon no longer ends by itself, or stops answering, in rare cases.** The cause was in mio, the library yagura uses for named pipes; it is now 1.2.4, which fixes it.
 - **A menu that opens under a resting mouse pointer keeps to the keyboard.** The item under the pointer took the focus without the mouse being moved, so `Enter` could choose it in place of the one reached with the arrow keys.
