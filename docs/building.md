@@ -241,7 +241,7 @@ cargo test -p yagura-daemon --test daemon contracts::
 
 | | Fails | Passes |
 |---|---|---|
-| `input`: what a tool, or the reader of a frame, takes | A tool, frame or argument removed; an argument added as required or now required; a type, a range, a length or a set of values narrowed; a null or an unknown field now refused | An optional argument, or a value, added |
+| `input`: what a tool, or the reader of a frame, takes | A tool, frame or argument removed; an argument added as required or now required; a type, a range, the length of a fixed-size list or a set of values narrowed; a null or an unknown field now refused | An optional argument, or a value, added |
 | `output`: what a tool replies, or the writer of a frame sends | An item removed or no longer always there; its type changed; one of its possible values removed | An item, or a value, added |
 
 A new tool or frame passes, and so does a changed description. One addition fails all the same: a
@@ -261,10 +261,15 @@ change is not meant to break anything: keep the old item and add the new one bes
 says a sample is refused, or cannot be made, names what the code no longer reads from a value that was
 taken before. When that is meant, correct the samples as the line says. A string that now takes only
 some form, such as an absolute path, needs a text of that form in `TEXTS` of
-`tests/contracts/samples.rs`; the failure is then the break `textLike`, which can be recorded.
+`tests/contracts/samples.rs`; the failure is then the break `textLike`, which can be recorded. For a
+string that is an item of the frame itself, not of something in it, write that text in the frame's
+sample by hand instead.
 
 The reader of a frame is handed what the writer of the same build writes. An item only the writer stops
 sending is therefore named under `input` as well as `output`, though the reader still takes it.
+
+An old name kept only as a serde `alias` counts as removed: record it. The baseline does not hold
+aliases, so the tests do not see one taken away later.
 
 **To break a contract on purpose**, add a record to
 `crates/yagura-daemon/tests/contracts/accepted-breaks.json`. The failure prints it, ready but for the
