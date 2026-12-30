@@ -1,0 +1,438 @@
+{
+  "relay_done": {
+    "input": {
+      "properties": {
+        "seq": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "type": {
+          "enum": [
+            "relay_done"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "seq",
+        "type"
+      ],
+      "type": "object"
+    },
+    "output": {
+      "properties": {
+        "seq": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "type": {
+          "enum": [
+            "relay_done"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "seq",
+        "type"
+      ],
+      "type": "object"
+    }
+  },
+  "relay_dropped": {
+    "input": {
+      "properties": {
+        "seq": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "type": {
+          "enum": [
+            "relay_dropped"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "seq",
+        "type"
+      ],
+      "type": "object"
+    },
+    "output": {
+      "properties": {
+        "seq": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "type": {
+          "enum": [
+            "relay_dropped"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "seq",
+        "type"
+      ],
+      "type": "object"
+    }
+  },
+  "relay_hello": {
+    "input": {
+      "properties": {
+        "contract": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "declaration": {
+          "properties": {
+            "profile": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "profile"
+          ],
+          "type": [
+            "null",
+            "object"
+          ]
+        },
+        "resume": {
+          "properties": {
+            "opening": {
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "tools": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "tools"
+          ],
+          "type": [
+            "null",
+            "object"
+          ]
+        },
+        "token": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "type": {
+          "enum": [
+            "relay_hello"
+          ],
+          "type": "string"
+        },
+        "window_id": {
+          "type": [
+            "null",
+            "string"
+          ]
+        }
+      },
+      "required": [
+        "contract",
+        "type"
+      ],
+      "type": "object"
+    },
+    "output": {
+      "properties": {
+        "contract": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "declaration": {
+          "properties": {
+            "profile": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "profile"
+          ],
+          "type": "object"
+        },
+        "resume": {
+          "properties": {
+            "opening": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "tools": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "tools"
+          ],
+          "type": "object"
+        },
+        "token": {
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "relay_hello"
+          ],
+          "type": "string"
+        },
+        "window_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "contract",
+        "type"
+      ],
+      "type": "object"
+    }
+  },
+  "relay_in": {
+    "input": {
+      "properties": {
+        "line": {
+          "type": "string"
+        },
+        "seq": {
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "type": {
+          "enum": [
+            "relay_in"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "line",
+        "type"
+      ],
+      "type": "object"
+    },
+    "output": {
+      "properties": {
+        "line": {
+          "type": "string"
+        },
+        "seq": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "type": {
+          "enum": [
+            "relay_in"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "line",
+        "type"
+      ],
+      "type": "object"
+    }
+  },
+  "relay_out": {
+    "input": {
+      "properties": {
+        "line": {
+          "type": "string"
+        },
+        "receipt": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "seq": {
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "type": {
+          "enum": [
+            "relay_out"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "line",
+        "type"
+      ],
+      "type": "object"
+    },
+    "output": {
+      "properties": {
+        "line": {
+          "type": "string"
+        },
+        "receipt": {
+          "type": "boolean"
+        },
+        "seq": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "type": {
+          "enum": [
+            "relay_out"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "line",
+        "type"
+      ],
+      "type": "object"
+    }
+  },
+  "relay_refused": {
+    "input": {
+      "properties": {
+        "contracts": {
+          "items": {
+            "maximum": 4294967295,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "kind": {
+          "enum": [
+            "contract",
+            "limit",
+            "session_mismatch"
+          ],
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "relay_refused"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "contracts",
+        "kind",
+        "reason",
+        "type"
+      ],
+      "type": "object"
+    },
+    "output": {
+      "properties": {
+        "contracts": {
+          "items": {
+            "maximum": 4294967295,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "kind": {
+          "enum": [
+            "contract",
+            "limit",
+            "session_mismatch"
+          ],
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "relay_refused"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "contracts",
+        "kind",
+        "reason",
+        "type"
+      ],
+      "type": "object"
+    }
+  },
+  "relay_welcome": {
+    "input": {
+      "properties": {
+        "contract": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "tools": {
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "relay_welcome"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "contract",
+        "tools",
+        "type"
+      ],
+      "type": "object"
+    },
+    "output": {
+      "properties": {
+        "contract": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "tools": {
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "relay_welcome"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "contract",
+        "tools",
+        "type"
+      ],
+      "type": "object"
+    }
+  }
+}

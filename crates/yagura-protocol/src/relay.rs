@@ -17,6 +17,9 @@
 //! absence, means takes a new version. No field is ever removed. A relay ignores a frame whose `type` it does not know (the
 //! IPC framing still delimits it, so it is skipped by its length). A daemon
 //! speaks the current contract and the one before it ([`SUPPORTED_CONTRACTS`]).
+//!
+//! A test holds the frames against their shape at the last release: see
+//! "Changing a Contract" in `docs/building.md`.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};

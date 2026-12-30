@@ -140,6 +140,8 @@ Window states are fixed to seven: `Running`, `WaitingInput`, `WaitingApproval`, 
   (`open_window`, `send_chat`). Changing a tool name or argument, the IPC protocol or a stored schema is
   a breaking change: record it in the CHANGELOG and in the version. If a contract forces a distorted
   fix, change the contract instead (safety boundaries and approval gates are not relaxed this way).
+  Tests hold the MCP tools and the holder and relay wires against the last release; recording a break and
+  renewing the baseline: `docs/building.md`, "Changing a Contract".
   Field names that cross IPC, MCP or storage are `snake_case`, Rust is the source of truth, TypeScript
   mirrors the serde names, and any conversion lives at one boundary.
 - **Commits**: English, one purpose per commit, formatting separate from behavior. `CHANGELOG.md`

@@ -222,6 +222,95 @@ temporary directory, and ends the GUI, the daemon and every window process of it
 or not. How the tests are written, and what to add for another OS, is in
 [`e2e/README.md`](../e2e/README.md).
 
+## Changing a Contract
+
+A yagura that was updated still meets peers of another version, and those cannot be updated with it:
+
+| Contract | The peer of another version |
+|---|---|
+| `mcp-tools`: the arguments and replies of the MCP tools | What users wrote against them: prompts, role files, skills |
+| `holder`: the frames between the daemon and a window's holder, and the records a holder keeps for the daemon | A holder that outlives the daemon that started it |
+| `relay`: the frames between a window's `yagura-mcp` and the daemon | A `yagura-mcp` a CLI keeps running across an update |
+
+`crates/yagura-daemon/tests/contracts/baseline/` holds the shape each contract had at the last
+release, one JSON file each. The tests beside it measure the shape of the code and compare the two:
+
+```bash
+cargo test -p yagura-daemon --test daemon contracts::
+```
+
+| | Fails | Passes |
+|---|---|---|
+| `input`: what a tool, or the reader of a frame, takes | A tool, frame or argument removed; an argument added as required or now required; a type, a range, the length of a fixed-size list or a set of values narrowed; a null or an unknown field now refused | An optional argument, or a value, added |
+| `output`: what a tool replies, or the writer of a frame sends | An item removed or no longer always there; its type changed; one of its possible values removed | An item, or a value, added |
+
+A new tool or frame passes, and so does a changed description. One addition fails all the same: a
+variant that holds something, added to an enum that was only words, is of a new type. The tests do not
+see a changed meaning, a changed default, or a tool's error reply. Nor do they see that an older peer
+does not know a new frame or value: the module docs of `crates/yagura-protocol/src/holder.rs` and
+`relay.rs` say how to add one.
+
+The MCP tools' `inputSchema` is written by hand, next to its descriptions. Another of these tests
+holds each against the type the code reads the arguments into, and names every argument whose name,
+type, values or requiredness differs. A new tool needs a line in `tools()` of
+`tests/contracts/mcp_tools.rs`, and a new frame one in `holder.rs` or `relay.rs` there; a test fails
+until it has one.
+
+**When a test fails**, it names each tool or frame, the item and what happened to it. Mostly the
+change is not meant to break anything: keep the old item and add the new one beside it. A line that
+says a sample is refused, or cannot be made, names what the code no longer reads from a value that was
+taken before. When that is meant, correct the samples as the line says. A string that now takes only
+some form, such as an absolute path, needs a text of that form in `TEXTS` of
+`tests/contracts/samples.rs`; the failure is then the break `textLike`, which can be recorded. For a
+string that is an item of the frame itself, not of something in it, write that text in the frame's
+sample by hand instead.
+
+The reader of a frame is handed what the writer of the same build writes. An item only the writer stops
+sending is therefore named under `input` as well as `output`, though the reader still takes it.
+
+An old name kept only as a serde `alias` counts as removed: record it. The baseline does not hold
+aliases, so the tests do not see one taken away later.
+
+**To break a contract on purpose**, add a record to
+`crates/yagura-daemon/tests/contracts/accepted-breaks.json`. The failure prints it, ready but for the
+reason:
+
+```json
+[
+  {
+    "contract": "mcp-tools",
+    "name": "send_chat",
+    "field": "input.body",
+    "change": "removed",
+    "reason": "Renamed to `text`: `body` was taken for the whole message, its header included."
+  }
+]
+```
+
+A record accepts that one change and no other. The test fails when a record no longer matches a
+change from the baseline, for example because the change was taken back, and when the reason is empty.
+A break users can see also goes into `CHANGELOG.md`.
+
+A break that makes a safety boundary stricter is made this way too: record it and refuse the old item,
+rather than keep the old item beside the new one. The record is public, so its reason says only what may
+be public, and nothing about a weakness that is not fixed in a release yet.
+
+**After a release, renew the baseline**, before any other change to a contract is merged. With the
+released code checked out, run:
+
+```bash
+CONTRACT_BASELINE_WRITE=1 cargo test -p yagura-daemon --test daemon contracts::write_baseline -- --ignored
+```
+
+In PowerShell, set the variable first with `$env:CONTRACT_BASELINE_WRITE = '1'`, and remove it
+afterwards with `Remove-Item Env:CONTRACT_BASELINE_WRITE`. The command writes the three files anew and
+empties `accepted-breaks.json`, whose records are now part of the baseline. Look through the diff,
+which holds everything that release added or broke, and commit it alone. Do not renew the baseline
+between releases: a break would then pass unseen, and so would the removal of something released.
+
+The first baseline is an exception. It is the shape at the change that introduced these tests, not
+that of a release, so until the first release after it the baseline may be made again at any time.
+
 ## Building the Installers
 
 ```bash
@@ -262,7 +351,8 @@ bundle from `tauri.conf.json` alone succeeds and ships an app with none of its b
 
 Pushing a `v*` tag audits the dependencies, then runs the same build on each OS in CI
 (`.github/workflows/release.yml`) and attaches the results to a draft release. When the audit fails,
-nothing is built.
+nothing is built. After the release, renew the contracts' baseline (see
+[Changing a Contract](#changing-a-contract)).
 
 **The Windows installer** installs per user
 (`nsis.installMode = "currentUser"`, no administrator rights), bundles `yagura-daemon.exe`,

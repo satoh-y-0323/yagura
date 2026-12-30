@@ -12,7 +12,7 @@ mod plan_review_tools;
 mod plan_tools;
 mod rejected_argument_bridge;
 mod report_tools;
-mod tool_listing;
+pub mod tool_listing;
 mod tools;
 mod tools_chat_boundary_probe;
 mod window_name_tools;
@@ -20,8 +20,12 @@ mod window_name_tools;
 use std::sync::{Mutex, PoisonError};
 
 use serde_json::{Value, json};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{
+    AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, DuplexStream, Lines, ReadHalf,
+    WriteHalf,
+};
 
+use yagura_daemon::mcp::server::YaguraMcpServer;
 use yagura_daemon::mcp::tools::OpenWindowArgs;
 use yagura_daemon::mcp::{DaemonTransport, RequesterIdentity, TransportError};
 use yagura_os::{IpcTransport, PlatformIpc};
@@ -151,6 +155,91 @@ impl DaemonTransport for NoDaemon {
 
     async fn round_trip(&self, _msg: ClientMessage) -> Result<DaemonMessage, TransportError> {
         Err(TransportError::Unavailable("no daemon".to_string()))
+    }
+}
+
+/// An MCP client of the daemon's MCP server on an in-memory pipe, for a test
+/// that plays the daemon behind the server. The handshake is done.
+pub struct PipeClient {
+    write: WriteHalf<DuplexStream>,
+    lines: Lines<BufReader<ReadHalf<DuplexStream>>>,
+    next_id: i64,
+}
+
+impl PipeClient {
+    /// Serves the tools over `transport` and opens a client on them.
+    pub async fn connect(transport: impl DaemonTransport + 'static) -> Self {
+        let (client, server_end) = tokio::io::duplex(1 << 20);
+        let server = YaguraMcpServer::new(transport);
+        tokio::spawn(async move {
+            if let Ok(running) = rmcp::serve_server(server, server_end).await {
+                let _ = running.waiting().await;
+            }
+        });
+        let (read, write) = tokio::io::split(client);
+        let mut client = Self {
+            write,
+            lines: BufReader::new(read).lines(),
+            next_id: 1,
+        };
+        client
+            .request(
+                "initialize",
+                json!({
+                    "protocolVersion": "2025-06-18",
+                    "capabilities": {},
+                    "clientInfo": { "name": "test", "version": "0" }
+                }),
+            )
+            .await;
+        client
+            .send(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }))
+            .await;
+        client
+    }
+
+    /// Sends the request `method` and returns the whole response to it.
+    pub async fn request(&mut self, method: &str, params: Value) -> Value {
+        let id = self.next_id;
+        self.next_id += 1;
+        self.send(&json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }))
+            .await;
+        self.response_to(id).await
+    }
+
+    /// Calls the tool `name` and returns the whole response.
+    pub async fn call_tool(&mut self, name: &str, arguments: Value) -> Value {
+        self.request(
+            "tools/call",
+            json!({ "name": name, "arguments": arguments }),
+        )
+        .await
+    }
+
+    async fn send(&mut self, message: &Value) {
+        self.write
+            .write_all(format!("{message}\n").as_bytes())
+            .await
+            .expect("write to the server's pipe");
+    }
+
+    /// Reads lines until one is the JSON-RPC response to `id`, or
+    /// `yagura_test_support::HANG_GUARD` elapses -- never blocks forever.
+    async fn response_to(&mut self, id: i64) -> Value {
+        let deadline = tokio::time::Instant::now() + yagura_test_support::HANG_GUARD;
+        loop {
+            let line = tokio::time::timeout_at(deadline, self.lines.next_line())
+                .await
+                .unwrap_or_else(|_| panic!("timed out waiting for a response with id {id}"))
+                .expect("read from the server's pipe")
+                .unwrap_or_else(|| panic!("the server closed before answering id {id}"));
+            let Ok(value) = serde_json::from_str::<Value>(&line) else {
+                continue;
+            };
+            if value.get("id").and_then(Value::as_i64) == Some(id) {
+                return value;
+            }
+        }
     }
 }
 
