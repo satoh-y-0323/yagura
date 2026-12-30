@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { createInputModality } from './input-modality';
 
@@ -26,6 +26,21 @@ describe('createInputModality', () => {
       target.dispatchEvent(key(name));
     }
     expect(modality.isKeyboard()).toBe(false);
+  });
+
+  it('tells every key that is keyboard use until the listener is taken back', () => {
+    const target = new EventTarget();
+    const onKey = vi.fn();
+    const stop = createInputModality(target).onKey(onKey);
+
+    target.dispatchEvent(key('Shift'));
+    expect(onKey).not.toHaveBeenCalled();
+    target.dispatchEvent(key('a'));
+    target.dispatchEvent(key('b'));
+    expect(onKey).toHaveBeenCalledTimes(2);
+    stop();
+    target.dispatchEvent(key('c'));
+    expect(onKey).toHaveBeenCalledTimes(2);
   });
 
   it('stops following the target once disposed', () => {

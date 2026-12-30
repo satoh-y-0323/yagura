@@ -122,6 +122,11 @@ In the list, from top to bottom, what you may have to do something about comes f
 3. The windows whose status is unknown.
 4. The windows with nothing to do, in quiet text. Only their names are shown, several to a line.
 
+While a mouse or a pen is on the list, no row changes its place or its size, so what the user is about to press
+stays what it is. A window that starts to wait is lit where it stands, and how many wait is told above the list.
+A window that closes leaves its row, faint and without effect, and a new one is not in the list yet. The list is
+in order again once the pointer leaves it, a key is pressed or you go to another application.
+
 A row says its name first and drops everything else before it cuts the name. In an application narrower than
 900px, or 925px while Chat is open, the list becomes a strip that keeps the number of waiting windows, lit like
 the longest wait, the button to the next one, and the buttons above and below the list as icons. The strip opens
