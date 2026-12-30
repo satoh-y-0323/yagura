@@ -84,3 +84,10 @@ export function slideRows(
     }
   }
 }
+
+/** Ends the slides that run in `list`: each row is in its new place at once. */
+export function endSlides(list: Element | undefined, rowSelector: string): void {
+  for (const row of list?.querySelectorAll(rowSelector) ?? []) {
+    slides.get(row)?.finish();
+  }
+}

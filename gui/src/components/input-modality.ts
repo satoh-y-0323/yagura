@@ -6,6 +6,11 @@
  */
 export interface InputModality {
   isKeyboard: () => boolean;
+  /**
+   * Calls `listener` at every key that is keyboard use, before any handler of the page;
+   * returns the function that ends it.
+   */
+  onKey: (listener: (event: KeyboardEvent) => void) => () => void;
   dispose: () => void;
 }
 
@@ -20,10 +25,13 @@ export function createInputModality(
   target: Pick<EventTarget, 'addEventListener' | 'removeEventListener'>
 ): InputModality {
   let isKeyboard = false;
+  const keyListeners = new Set<(event: KeyboardEvent) => void>();
 
   const handleKeyDown = (event: Event): void => {
-    if (!MODIFIER_KEYS.has((event as KeyboardEvent).key)) {
+    const pressed = event as KeyboardEvent;
+    if (!MODIFIER_KEYS.has(pressed.key)) {
       isKeyboard = true;
+      keyListeners.forEach((listener) => listener(pressed));
     }
   };
   const handlePointerDown = (): void => {
@@ -35,6 +43,12 @@ export function createInputModality(
 
   return {
     isKeyboard: () => isKeyboard,
+    onKey: (listener) => {
+      keyListeners.add(listener);
+      return () => {
+        keyListeners.delete(listener);
+      };
+    },
     dispose: () => {
       target.removeEventListener('keydown', handleKeyDown, CAPTURE);
       target.removeEventListener('pointerdown', handlePointerDown, CAPTURE);

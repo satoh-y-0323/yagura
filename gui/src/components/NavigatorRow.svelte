@@ -7,6 +7,7 @@
    */
   import type { UiText } from '../display/ui-text';
   import type { DisplayLine } from '../display/untrusted-text';
+  import type { RowSize } from '../sidebar/held-list';
   import type { Wait } from '../sidebar/lamp';
   import { saidBy } from '../sidebar/said';
   import { shownStatusOf } from '../shown-status';
@@ -39,10 +40,16 @@
   export let isMinimized: boolean;
   /** How long the window has waited for the user; `null` while it does not. */
   export let wait: Wait | null = null;
-  /** Whether a waiting window is a card rather than one line. */
+  /** Whether the row is drawn among the windows that wait. */
+  export let isAmongWaiting = false;
+  /** Whether it is drawn there as a card rather than one line. */
   export let isCard = false;
   /** Whether the window has nothing to do: only its name is drawn, in the quiet color. */
   export let isQuiet = false;
+  /** The size the row keeps whatever its window does, `null` while the list is not held. */
+  export let heldSize: RowSize | null = null;
+  /** The window is closed, and a held list keeps its place. */
+  export let isGone = false;
   /** A permission request from this window waits for the user. */
   export let isAwaitingPermission: boolean;
   export let onSelect: (entry: WindowEntry) => void;
@@ -57,6 +64,13 @@
   // Left out when empty, as its gap would keep the names that share a line apart.
   $: hasTail =
     wait !== null || isAwaitingPermission || entry.queuedCount !== undefined || isMinimized;
+  // The heading above says that a window is idle; the others there have an icon to tell them apart.
+  $: hasIcon = !isQuiet || entry.detected.status !== 'idle';
+  // A name that is held is as wide as it was drawn, so nothing comes to it or goes from it.
+  let drawn = { hasIcon: false, hasTail: false };
+  $: if (!isQuiet || heldSize === null) {
+    drawn = { hasIcon, hasTail };
+  }
 
   let menuButton: HTMLButtonElement | undefined;
 
@@ -67,14 +81,18 @@
   // status is unknown -- and shows whole what the row may cut short.
   $: location = describeWindowLocation({ vendor: entry.displayVendor, cwd: entry.displayCwd });
   let cardDetails: readonly (UiText | DisplayLine)[];
-  $: cardDetails = [said, location, explanation].filter((line) => line !== null);
+  $: cardDetails = [isGone ? sidebar.closed : null, said, location, explanation].filter(
+    (line) => line !== null
+  );
   $: waitText = wait === null ? null : describeWait(wait.minutes, said);
   $: nameId = `navigator-row-name-${entry.windowId}`;
   $: waitId = `navigator-row-wait-${entry.windowId}`;
   $: whyId = `navigator-row-why-${entry.windowId}`;
   $: minimizedId = `navigator-row-minimized-${entry.windowId}`;
+  $: goneId = `navigator-row-gone-${entry.windowId}`;
   $: describedBy =
     [
+      isGone ? goneId : null,
       waitText === null ? null : waitId,
       explanation === null ? null : whyId,
       isMinimized ? minimizedId : null,
@@ -85,19 +103,23 @@
 
 <li
   class="navigator-row__item"
-  class:navigator-row__item--waiting={wait !== null}
+  class:navigator-row__item--waiting={isAmongWaiting}
   class:navigator-row__item--quiet={isQuiet}
   data-drop-edge={dropEdge ?? undefined}
+  data-held={heldSize !== null}
+  style:height={heldSize?.height}
+  style:flex={isQuiet && heldSize !== null ? `0 0 ${heldSize.width}` : undefined}
 >
   <button
     type="button"
     class="navigator-row"
-    class:navigator-row--card={wait !== null && isCard}
+    class:navigator-row--card={isCard}
     data-window-id={entry.windowId}
     data-lamp={wait?.lamp}
     data-quiet={isQuiet}
     data-minimized={isMinimized}
     data-dragging={isDragging}
+    aria-disabled={isGone ? 'true' : undefined}
     tabindex={isTabStop ? 0 : -1}
     aria-current={isCurrent ? 'true' : undefined}
     aria-labelledby={nameId}
@@ -108,6 +130,9 @@
     <span id={nameId} hidden
       >{describeWindowRow(entry.displayName, shown, isAwaitingPermission)}</span
     >
+    {#if isGone}
+      <span id={goneId} hidden>{sidebar.closed}</span>
+    {/if}
     {#if waitText !== null}
       <span id={waitId} hidden>{waitText}</span>
     {/if}
@@ -118,25 +143,25 @@
       <span id={minimizedId} hidden>{sidebar.minimized}</span>
     {/if}
     <span class="navigator-row__line">
-      {#if isQuiet && entry.detected.status === 'idle'}
-        <!-- The heading above says it; the others there have an icon to tell them apart. -->
-      {:else if wait === null}
-        <StatusBadge status={shown} variant="icon" needsYou={false} />
-      {:else}
-        <!-- The whole row is lit, so its icon is not lit once more. -->
-        <span class="navigator-row__icon">
-          <Icon name={STATUS_PRESENTATION[entry.detected.status].icon} size="sm" />
-        </span>
+      {#if drawn.hasIcon}
+        {#if wait === null}
+          <StatusBadge status={shown} variant="icon" needsYou={false} />
+        {:else}
+          <!-- The whole row is lit, so its icon is not lit once more. -->
+          <span class="navigator-row__icon">
+            <Icon name={STATUS_PRESENTATION[entry.detected.status].icon} size="sm" />
+          </span>
+        {/if}
       {/if}
       <span class="navigator-row__name">{entry.displayName}</span>
-      {#if !isQuiet && !(wait !== null && isCard)}
+      {#if !isQuiet && !isCard}
         {#if said !== null}
           <span class="navigator-row__said">{said}</span>
         {:else if wait === null && entry.displayVendor !== null}
           <span class="navigator-row__said">{entry.displayVendor}</span>
         {/if}
       {/if}
-      {#if hasTail}
+      {#if drawn.hasTail}
         <span class="navigator-row__tail">
           {#if isAwaitingPermission}
             <span
@@ -156,7 +181,7 @@
         </span>
       {/if}
     </span>
-    {#if wait !== null && isCard}
+    {#if isCard}
       <!-- The words tell a permission from an answer; the icon alone would not. -->
       <span class="navigator-row__asked">
         <span class="navigator-row__status">{describeStatus(shown)}</span>
@@ -198,6 +223,17 @@
   /* Room for the focus frame of a lit row, which is drawn outside it. */
   .navigator-row__item--waiting {
     margin-bottom: var(--space-2);
+  }
+
+  .navigator-row__item[data-held='true'] .navigator-row {
+    height: 100%;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .navigator-row[aria-disabled='true'] {
+    opacity: 0.45;
+    cursor: default;
   }
 
   .navigator-row__item[data-drop-edge='before'] {

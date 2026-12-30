@@ -1645,6 +1645,8 @@ export const messagesEn = {
     empty: 'Windows you open appear here.',
     minimized: 'Minimized',
     awaitingPermission: 'Waiting for your permission',
+    /** The row of a window that is closed, while the list keeps its place. */
+    closed: 'Closed',
   },
 
   /** The work area when it shows no window: none is open, the shown one ended, or no window list was read yet. */

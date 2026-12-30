@@ -29,6 +29,7 @@
   import type { WindowTicketChip } from '../plans/owner-ticket-chip';
   import type { RoomActions } from '../session/room-actions';
   import type { WindowActions } from '../session/window-actions';
+  import { heldSections, type HeldList, type RowSize } from '../sidebar/held-list';
   import { waitAt } from '../sidebar/lamp';
   import type { RoomGroup } from '../sidebar/room-groups';
   import {
@@ -61,8 +62,10 @@
     sidebar,
   } from '../ui-messages';
   import { compareAfterFlush, keepFocus } from '../components/focus-keeper';
+  import { sharedInputModality } from '../components/input-modality';
   import { dismissOnOutside, isOutside } from '../components/dismiss-on-outside';
-  import { rowPlaces, slideRows, type RowPlaces } from '../components/row-motion';
+  import { endSlides, rowPlaces, slideRows, type RowPlaces } from '../components/row-motion';
+  import { needsYou } from '../status-tone';
 
   keepFocus();
 
@@ -72,7 +75,7 @@
   export let entries: readonly WindowEntry[];
   /** Whether a window list was read since the app started; until then none is counted. */
   export let isWindowListRead: boolean;
-  /** The parts of the list to draw. */
+  /** The parts of the list; while the pointer is on the list they are drawn as it came to them. */
   export let sections: WindowSections<WindowEntry>;
   /** The time now, which how long a window has waited is read from. */
   export let nowMs: number;
@@ -172,6 +175,8 @@
   let bodyElement: HTMLElement | undefined;
   let bodyWidth: number | null = null;
   let listOpener: HTMLButtonElement | undefined;
+  /** The list as the pointer came to it, `null` while it is elsewhere or the keyboard is in use. */
+  let held: HeldList<WindowEntry> | null = null;
   let rowMenu: RowMenu | null = null;
   let drag: RowDrag | null = null;
   /** The row a drag just ended on, whose trailing click must not select it. */
@@ -190,7 +195,11 @@
   let menuTrigger: HTMLElement | undefined;
 
   $: waitingCount = sections.waiting.length;
-  $: cards = cardCount(waitingCount);
+  $: drawnSections = held === null ? sections : heldSections(held.sections, entries);
+  $: cards = cardCount(drawnSections.waiting.length);
+  $: openIds = new Set(entries.map((entry) => entry.windowId));
+  // Held, the list may have no heading that counts them.
+  $: isWaitUntold = held !== null && waitingCount > 0 && drawnSections.waiting.length === 0;
   // The first has waited longest, so its lamp is the brightest.
   $: longestWait = waitingCount === 0 ? null : waitOf(sections.waiting[0], nowMs);
   $: shownWidth = shownSidebarWidth(width, bodyWidth);
@@ -209,7 +218,7 @@
       ? undefined
       : sidebar.withKey(sidebar.nextWaiting, chordText(nextWaitingChord, platform));
   let lines: readonly ListLine<WindowEntry>[];
-  $: lines = listLines(sections);
+  $: lines = listLines(drawnSections);
   // The room menu goes when its room, or the list that draws it, does.
   $: menuGroup = onlyNeedsYou ? undefined : groups.find((group) => group.roomId === menuRoomId);
   $: if (menuRoomId !== null && menuGroup === undefined) {
@@ -234,7 +243,7 @@
   const ROOM_TILE_BLOCK_ID = 'navigator-room-tile-block';
   const MINIMIZE_ALL_BLOCK_ID = 'navigator-minimize-all-block';
   const SHOW_ALL_BLOCK_ID = 'navigator-show-all-block';
-  $: walkOrder = listedWindows(sections).map((entry) => entry.windowId);
+  $: walkOrder = listedWindows(drawnSections).map((entry) => entry.windowId);
   // Selecting a window hands the Tab stop back to the current window.
   $: forgetMovedRow(currentWindowId);
   $: tabStopId = rowTabStop(walkOrder, movedRowId ?? currentWindowId);
@@ -246,8 +255,9 @@
   $: menuThemeValue =
     menuEntry === undefined ? '' : ($themeStore.windowOverrides[menuEntry.windowId] ?? '');
   $: menuThemeOptions = windowThemeOptions($themeStore.userPalettes);
-  $: menuMoves = menuEntry === undefined ? null : rowMoves(menuEntry.windowId, order, sections);
-  $: dropMark = drag === null ? null : dropMarkOf(drag, sections);
+  $: menuMoves =
+    menuEntry === undefined ? null : rowMoves(menuEntry.windowId, order, drawnSections);
+  $: dropMark = drag === null ? null : dropMarkOf(drag, drawnSections);
   // What every row's props are drawn from; one object so the rows re-render when any part changes.
   $: rowContext = {
     currentWindowId,
@@ -257,6 +267,8 @@
     menuWindowId: rowMenu?.windowId,
     dropMark,
     draggingWindowId: drag?.windowId,
+    sizes: held?.sizes,
+    openIds,
   };
 
   /** The props every row takes, so the parts of the list draw their rows alike. */
@@ -271,6 +283,8 @@
       onSelect: selectRow,
       onOpenMenu: toggleRowMenu,
       isMenuOpen: context.menuWindowId === id,
+      heldSize: context.sizes?.get(id) ?? null,
+      isGone: !context.openIds.has(id),
       isDragging: context.dropMark !== null && context.draggingWindowId === id,
       dropEdge: context.dropMark?.windowId === id ? context.dropMark.edge : null,
     };
@@ -345,6 +359,7 @@
   function moveRow(windowId: string, rows: readonly string[], slot: number): void {
     const targetIndex = orderIndexAtSlot(order, rows, windowId, slot);
     if (targetIndex !== null) {
+      releaseList();
       onMoveWindow(windowId, targetIndex);
     }
   }
@@ -366,7 +381,7 @@
 
   function moveFromRowMenu(direction: 'up' | 'down'): void {
     chooseFromRowMenu(({ windowId }) => {
-      const rows = movableRows(windowId, sections) ?? [];
+      const rows = movableRows(windowId, drawnSections) ?? [];
       moveRow(windowId, rows, rows.indexOf(windowId) + (direction === 'up' ? -1 : 1));
     });
   }
@@ -416,6 +431,47 @@
     const value = event.currentTarget.value;
     if (rowMenu !== null) {
       themeStore.setWindowOverride(rowMenu.windowId, value === '' ? null : value);
+    }
+  }
+
+  /** Holds the list as it is now, if a mouse or a pen is what moves on it: a finger does not hover. */
+  function holdList(event: PointerEvent): void {
+    if (held !== null || event.pointerType === 'touch') {
+      return;
+    }
+    endSlides(listElement, ITEM);
+    const sizes = new Map<string, RowSize>();
+    for (const item of listElement?.querySelectorAll<HTMLElement>(ITEM) ?? []) {
+      const windowId = keyOfItem(item);
+      if (windowId !== null) {
+        // The computed style rounds them, which would move what comes after the row.
+        const { width, height } = item.getBoundingClientRect();
+        sizes.set(windowId, { width: `${width}px`, height: `${height}px` });
+      }
+    }
+    // What the list says and offers in place of rows must not be held.
+    if (sizes.size > 0) {
+      held = { sections, sizes };
+    }
+  }
+
+  function releaseList(): void {
+    held = null;
+  }
+
+  function releaseAtKey(event: KeyboardEvent): void {
+    const row = rowButtonOf(document.activeElement);
+    // The row of a closed window goes now, and the press must not act on the one the focus goes to.
+    if (row?.ariaDisabled === 'true' && (event.key === 'Enter' || event.key === ' ')) {
+      event.preventDefault();
+    }
+    releaseList();
+  }
+
+  function handleRowPointerLeave(event: PointerEvent): void {
+    // A finger that lifts leaves the list, where a mouse may still be.
+    if (event.pointerType !== 'touch') {
+      releaseList();
     }
   }
 
@@ -478,7 +534,7 @@
     if (row === null || windowId === undefined || event.button !== 0) {
       return;
     }
-    if (movableRows(windowId, sections) === null) {
+    if (movableRows(windowId, drawnSections) === null) {
       return;
     }
     row.setPointerCapture(event.pointerId);
@@ -487,7 +543,7 @@
 
   function dropSlotOf(started: RowDrag, pointer: Point): number | null {
     return resolveDropIndex({
-      rows: boundsOf(movableRows(started.windowId, sections) ?? []),
+      rows: boundsOf(movableRows(started.windowId, drawnSections) ?? []),
       windowId: started.windowId,
       origin: started.origin,
       pointer,
@@ -514,7 +570,7 @@
     const slot = dropSlotOf(started, pointOf(event));
     if (slot !== null) {
       draggedRowId = started.windowId;
-      moveRow(started.windowId, movableRows(started.windowId, sections) ?? [], slot);
+      moveRow(started.windowId, movableRows(started.windowId, drawnSections) ?? [], slot);
     }
   }
 
@@ -630,14 +686,22 @@
       ['pointermove', handleRowPointerMove as EventListener],
       ['pointerup', handleRowPointerUp as EventListener],
       ['pointercancel', handleRowPointerCancel],
+      ['pointermove', holdList as EventListener],
+      ['pointerleave', handleRowPointerLeave as EventListener],
     ];
     for (const [type, listener] of listeners) {
       node.addEventListener(type, listener);
     }
     // On the document, which is told when the row that had the pointer has left the page.
     document.addEventListener('lostpointercapture', handleLostPointerCapture, true);
+    // Who types is not about to press, and a pointer left on the list must not hold it for good.
+    const stopListening = sharedInputModality().onKey(releaseAtKey);
+    window.addEventListener('blur', releaseList);
     return {
       destroy: () => {
+        releaseList();
+        stopListening();
+        window.removeEventListener('blur', releaseList);
         document.removeEventListener('lostpointercapture', handleLostPointerCapture, true);
         for (const [type, listener] of listeners) {
           node.removeEventListener(type, listener);
@@ -733,7 +797,11 @@
       </div>
       <div class="navigator__header">
         <h2 class="navigator__title">
-          {isWindowListRead ? picker.windowCount(entries.length) : sidebar.title}
+          {#if isWaitUntold}
+            {sidebar.waitingForYou(waitingCount)}
+          {:else}
+            {isWindowListRead ? picker.windowCount(entries.length) : sidebar.title}
+          {/if}
         </h2>
         <button
           type="button"
@@ -789,17 +857,20 @@
               {#if line.kind === 'row'}
                 <NavigatorRow
                   {...rowProps(line.entry, rowContext)}
-                  wait={line.part === 'waiting' ? waitOf(line.entry, nowMs) : null}
+                  wait={needsYou(line.entry) ? waitOf(line.entry, nowMs) : null}
+                  isAmongWaiting={line.part === 'waiting'}
                   isCard={line.part === 'waiting' && line.index < cards}
                   isQuiet={line.part === 'idle'}
                 />
               {:else if line.kind === 'heading' && line.part === 'waiting'}
                 <li class="navigator__waiting-head">
-                  <h3 class="navigator__waiting">{sidebar.waitingForYou(line.count)}</h3>
+                  <!-- Told as a number when none waits too: other words could take another line and move the rows. -->
+                  <h3 class="navigator__waiting">{sidebar.waitingForYou(waitingCount)}</h3>
                   <IconButton
                     class="btn btn-ghost navigator__tool"
                     label={sidebar.nextWaiting}
                     hint={nextWaitingHint}
+                    disabledReason={waitingCount === 0 ? sidebar.nobodyWaiting : undefined}
                     on:click={onNextWaiting}
                   >
                     {sidebar.next}

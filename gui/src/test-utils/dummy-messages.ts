@@ -661,6 +661,7 @@ export const dummyMessages = {
     empty: 'DUMMY_sidebar_empty',
     minimized: 'DUMMY_sidebar_minimized',
     awaitingPermission: 'DUMMY_sidebar_awaitingPermission',
+    closed: 'DUMMY_sidebar_closed',
   },
   workArea: {
     windowMark: (id) => `DUMMY_windowMark(${id})`,

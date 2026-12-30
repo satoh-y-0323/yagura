@@ -2897,7 +2897,8 @@ test("the windows that wait are on top, the longest wait first, and get brighter
     await page.find(frame("waiter 1"));
     await page.click(NEXT);
     await page.find(frame("waiter 2"));
-    // One that is answered goes back to the others at work.
+    // One that is answered goes back to the others at work, once the pointer is not on the list.
+    await page.clickAt(...middleOf(await page.box(frame("waiter 2"))), 0);
     await works("waiter 1", "npm test");
     await page.find(part("heading", "5 waiting for you", SIDEBAR));
     assert.deepEqual(namesOf(await listed(page)).slice(0, 7), [
@@ -3267,6 +3268,154 @@ for (const reducedMotion of [false, true]) {
       { reducedMotion },
     ));
 }
+
+test("no row of the list moves or becomes another window while the pointer is on the list", () =>
+  withApp("held", async (app) => {
+    const { page } = app;
+    await app.connected();
+    const { open, works, asks } = speakers(app);
+    for (const name of ["one", "two", "three", "four"]) {
+      await open(name);
+      await works(name, "npm test");
+    }
+    // Without a detection it is at work while it prints and idle after, by its name only.
+    const prints = join(app.home, "prints");
+    for (const name of ["printer", "shell"])
+      await app.openWindow({
+        command: app.program("hooked.mjs", prints),
+        folder: app.project,
+        name,
+      });
+    const names = async () => namesOf(await listed(page));
+    const listIs = (what, wanted) =>
+      waitFor(what, async () => (await names()).join() === wanted);
+    const all = "one,two,three,four,printer,shell";
+    await waitFor("both to be idle", async () =>
+      (await listed(page)).slice(4).every(({ status }) => status === "Idle"),
+    );
+    /** Moves the pointer onto the row called `name`, and answers where that is. */
+    const pointAt = async (name) => {
+      const { left, top, bottom } = await page.boxOf(
+        await page.find(row(name)),
+      );
+      const spot = { x: left + 20, y: (top + bottom) / 2 };
+      await page.clickAt(spot.x, spot.y, 0);
+      return spot;
+    };
+    const away = async () => {
+      const { x, y } = await app.firstLine("two");
+      await page.clickAt(x, y, 0);
+      // It outlasts the pointer a little, and would take the next press beside the list.
+      await page.waitGone(part("tooltip"));
+    };
+    const invoke = (command, args) =>
+      page.run(
+        "return globalThis.__TAURI_INTERNALS__.invoke(arguments[0], arguments[1]);",
+        command,
+        args,
+      );
+    // WebKitGTK's driver takes a heading that can be cut short for one that is not on screen.
+    const reads = (words) =>
+      waitFor(words, async () =>
+        (await page.drawn(SIDEBAR)).some(({ text }) => text.trim() === words),
+      );
+
+    const spot = await pointAt("two");
+    // Every place each row is seen at, frame by frame.
+    await page.run(
+      `const places = (globalThis.places = {});
+       const look = () => {
+         for (const row of document.querySelectorAll("aside li button[data-window-id]")) {
+           const { left, top, width, height } = row.getBoundingClientRect();
+           (places[row.dataset.windowId] ??= new Set()).add([left, top, width, height].join());
+         }
+         globalThis.looking = requestAnimationFrame(look);
+       };
+       look();`,
+    );
+    await asks("four", "deploy");
+    await reads("1 waiting for you");
+    await asks("one", "rm -rf build");
+    await reads("2 waiting for you");
+    appendFileSync(prints, `${JSON.stringify(["a\nb\nc\nd"])}\n`);
+    await waitFor("the output", async () =>
+      (await listed(page)).slice(4).some(({ status }) => status === "Running"),
+    );
+    /** Ends the window called `name`, whose row the list keeps. */
+    const end = async (name) => {
+      const windows = await invoke("list_windows");
+      const { window_id } = windows.find((each) => each.name === name);
+      await invoke("close_window", { window_id, force: true });
+      await waitFor(`${name} to be told closed`, () =>
+        page.run(
+          `return document.querySelector("aside li [aria-disabled]")?.dataset.windowId === arguments[0];`,
+          window_id,
+        ),
+      );
+    };
+    await end("three");
+    await invoke("open_window", {
+      command: app.program("hooked.mjs", join(app.home, "none")),
+      cwd: app.project,
+      name: "late",
+    });
+    // The room counts it, though the list does not have it yet.
+    await page.find(button(/\(6\)$/, SIDEBAR));
+    await app.capture("held");
+    const places = await page.run(
+      `cancelAnimationFrame(globalThis.looking);
+       return Object.values(globalThis.places).map((seen) => [...seen]);`,
+    );
+    assert.equal(places.length, 6);
+    for (const seen of places) assert.equal(seen.length, 1, seen.join(" | "));
+    assert.equal((await names()).join(), all);
+
+    // A press goes to the window the pointer was put on; away from the list all is in its place.
+    await page.clickAt(spot.x, spot.y);
+    await page.find(frame("two"));
+    assert.equal((await names()).join(), all);
+    await away();
+    await listIs("the order", "four,one,two,printer,shell,late");
+
+    // Who types is not about to press, wherever the pointer was left.
+    await app.clickTerminal("two");
+    await pointAt("two");
+    await works("four", "npm test");
+    await reads("1 waiting for you");
+    assert.equal((await names())[0], "four");
+    await page.type("x");
+    await listIs("the order while typing", "one,two,four,printer,shell,late");
+
+    // The heading of the windows that wait takes as much room when none does, however narrow the list.
+    await away();
+    await setListWidth(page, 200);
+    await pointAt("two");
+    const topOf = async () => (await page.boxOf(await page.find(row("two")))).top;
+    const before = await topOf();
+    await works("one", "npm test");
+    await reads("0 waiting for you");
+    assert.equal(await topOf(), before);
+    const [shownWide, wide] = await page.run(
+      `const { clientWidth, scrollWidth } = document.querySelector("aside ul").parentElement;
+       return [clientWidth, scrollWidth];`,
+    );
+    assert.equal(wide, shownWide, "the list scrolls sideways");
+    await app.capture("held-none-waiting");
+    await away();
+
+    // What the list says in place of rows is not held.
+    await page.click(button("Needs you", SIDEBAR));
+    await page.click(button("Show all windows", SIDEBAR));
+    await page.find(row("late"));
+
+    // The row the focus goes to does not take the press on the row of a closed window.
+    await pointAt("two");
+    await page.run("arguments[0].focus()", await page.find(row("shell")));
+    await end("shell");
+    await page.chord([], " ");
+    await page.waitGone(row("shell"));
+    await page.find(frame("two"));
+  }));
 
 /** What the header of the window called `name` is. */
 const header = (name) => part("group", name, frame(name));
