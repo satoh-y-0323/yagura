@@ -7,6 +7,8 @@ as a user does. How to run it, what it needs and what it leaves behind is in
 | File | Role |
 |---|---|
 | `run.mjs` | Builds yagura and runs the tests on a screen of their own |
+| `bench.mjs`, `bench-load.mjs` | Not a test: compares what the GUI draws and uses in two builds (see [Comparing two builds](#comparing-two-builds)) |
+| `build.mjs`, `screen.mjs` | What those two share: the build, and the screen that is cleared up afterwards |
 | `yagura.test.mjs` | The tests: what a user does and what must come of it |
 | `app.mjs` | One isolated yagura, and the steps several tests share |
 | `webdriver.mjs` | The WebDriver protocol, spoken directly, so the tests use no npm package |
@@ -80,11 +82,91 @@ window's program prints comes later, so wait for its bar with `painted` first.
 - **Check what moves** with `{ reducedMotion: true }` as the last argument of `withApp`, which has the
   system ask for less motion. Whatever slides without it must change places at once with it.
 
+## Comparing two builds
+
+`bench.mjs` puts the same load on the GUI of two builds and tells whether the second is worse. It is for
+whoever changes how something is drawn; no check calls it. The daemon has a tool of its own,
+[`scripts/bench`](../scripts/bench/README.md).
+
+```bash
+# ../yagura-before: a worktree of the old sources, after npm ci in its gui/
+# build stops when --out is already there: remove it first to build again
+node e2e/bench.mjs build --source ../yagura-before --out e2e/bench/before
+node e2e/bench.mjs build --out e2e/bench/after
+node e2e/bench.mjs run e2e/bench/before e2e/bench/after --out e2e/bench/result.json
+node e2e/bench.mjs compare e2e/bench/result.json  # the same judgement again
+```
+
+`run` takes about 15 minutes. It exits with 0 when nothing is worse, 1 when something is, and 2 when it
+could not measure, also when a process of the GUI ended meanwhile. Beside the result it leaves
+`result-work/` with the logs and a screenshot of each screen. It works on the same systems as the tests,
+needs what they need (on macOS also Node.js 26 or later) and keeps apart from your own yagura as they do.
+Git ignores `e2e/bench/`. Leave the computer alone meanwhile.
+
+**The load.** Four windows run `programs/painter.mjs`, no agent CLI: each redraws its whole screen 30
+times a second for 2 seconds and then rests for 3, twice, so its status changes four times. It is put on
+two screens, **One window**, where the terminal of that one is drawn, and **See all**, which has a card
+for each window and no terminal. Before each, the application is measured at rest; a page that never comes
+to rest is measured as it is after 5 seconds.
+
+**What is measured**, everything better when smaller:
+
+| Name | What it is |
+|---|---|
+| `frames`, `draws`, `draw_ms` | Calls the page had made for its next frame, the calls that put something on a canvas, and the time those frames took |
+| `page_changes` | Changes to the elements of the page, which is what a status change costs |
+| `gui_cpu_s`, `gui_memory_mib` | CPU time and memory of the GUI with the processes of its web view; memory that is shared with others is left out |
+| `idle_frames`, `idle_page_changes`, `idle_gui_cpu_pct` | The same at rest; the CPU in percent of one core |
+| `daemon_cpu_s` | CPU time of the daemon and the holders. Shown, not judged |
+
+The counts come from functions `bench-load.mjs` wraps in the page; yagura contains nothing for this. Fewer
+`frames` can also mean that some of the output was never shown; a build with clearly fewer is marked.
+
+**The judgement.** The builds take turns, ten times each after one that is not counted, and each pair gives
+a difference. Something is worse when the median of the differences is beyond both three standard errors and
+a floor, which `METRICS` in `bench.mjs` has.
+
+**How steady it is.** One build compared with itself, ten pairs on each system on 2026-12-30 (Windows 11
+with 24 logical CPUs, macOS 27 on a Mac mini, Ubuntu under WSL without a graphics card), was never judged
+worse. The spread of the differences within a pair in percent of the base, estimated as the judgement does it,
+from the median distance to the median, so that a few odd measurements hardly count:
+
+| Name | Windows | macOS | Linux |
+|---|---|---|---|
+| One window: `frames`, `draws` | 0 | 0 | 1.4 |
+| One window: `draw_ms` | 5 | 17 | 3 |
+| One window: `page_changes` | 3 | 3 | 3 |
+| One window: `gui_cpu_s` | 13 | 14 | 4 |
+| One window: `gui_memory_mib` | 6 | 6 | 0.4 |
+| See all: `page_changes` | 0 | 0 | 0 |
+| See all: `gui_cpu_s` | 49 | 6 | 17 |
+| See all: `gui_memory_mib` | 1 | 10 | 1 |
+
+So the counts show a change of a few percent, CPU time in **One window** one of about 15%, and CPU time in
+**See all**, which is half a second, only one of 0.3 s. At rest nothing was drawn or changed on any system.
+On macOS memory showed less than half of the usual in 6 of 20 measurements of **See all**, so there only a
+large change of it is told. Without a graphics card Linux drew 104 of the 120 frames.
+
+A build made worse on purpose, on Windows, that drew each line twice and changed ten more elements of a
+card with each status, was told as worse in `draws`, `draw_ms`, `gui_cpu_s` and, on **See all**,
+`page_changes`, and in nothing else.
+
+Another that asked for a frame all the time and changed the page once a second (three pairs) was told as worse
+in `idle_frames` and `idle_page_changes` on both screens. It also showed about 75 MiB less memory in
+**One window**, and with the builds the other way round the good one was told as worse in `gui_memory_mib`:
+how much the web view holds also depends on what the page does at rest. So look at the other numbers before you
+take a difference in memory for a leak.
+
+**What it cannot tell**: how it looks or feels, what a real CLI's output costs, and the speed of a
+release: these are debug builds, whose web frontend is the released one but whose Rust code is slower.
+Compare numbers of one result only, not those of two runs or two systems.
+
 ## Adding an operating system
 
 A test never asks which system it runs on. Write a module that exports what `linux.mjs` does -- a
 screen, an isolated environment, a connection to the application it starts that answers WebDriver
 commands (`page.mjs` does most of that for a web view with developer tools), the processes of a
-directory, the clipboard keys -- and list it in `platform.mjs`. Before
-the first run there, confirm that `isolate` moves everything the application and its web view write
+directory and what each of them uses, the clipboard keys -- and list it in `platform.mjs`. Where the
+processes of the web view are not among those of the directory, the connection has a `webViews` that
+answers with them, as in `macos.mjs`. Before the first run there, confirm that `isolate` moves everything the application and its web view write
 away from your own data (see [instances.md](../docs/instances.md)).

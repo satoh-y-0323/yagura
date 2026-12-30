@@ -13,6 +13,8 @@ export { npm, signalAll } from "./unix.mjs";
 /** The executables beside each other in the build's directory, and their process names. */
 export const GUI = "yagura-gui";
 export const DAEMON = "yagura-daemon";
+/** The name `webViews` gives the processes of the web view, which draws the GUI. */
+export const WEB_VIEW = /^WebKit$/;
 /** `macos.m`, built. */
 const LIBRARY = "yagura-e2e.dylib";
 
@@ -111,6 +113,14 @@ export async function open(binDir, { env }, { reducedMotion }) {
     send: (method, path, body) => page.send(method, path, body),
     /** Closes the application's window, as its close button does. */
     end: () => page.close(),
+    /**
+     * The processes of its web view. The system starts them, not the application, so nothing about
+     * them says whose they are, and only the application can tell.
+     */
+    async webViews() {
+      const pids = await page.ask("processes");
+      return pids.map((pid) => ({ pid, name: "WebKit" }));
+    },
   };
 }
 
@@ -146,6 +156,34 @@ export function processesAtHome(directory) {
         `${startedWith} `.includes(home),
       ),
   );
+}
+
+let system;
+
+/** The CPU time the process has used, in ms, and the memory that is its alone, in bytes. */
+export function usageOf(pid) {
+  // Here and not above: only this needs a Node that has it.
+  const ffi = process.getBuiltinModule("node:ffi");
+  if (ffi === undefined) throw new Error("this needs Node.js 26 or later");
+  system ??= ffi.dlopen("/usr/lib/libSystem.B.dylib", {
+    mach_timebase_info: { return: "i32", arguments: ["pointer"] },
+    proc_pid_rusage: { return: "i32", arguments: ["i32", "i32", "pointer"] },
+  }).functions;
+  const usage = Buffer.alloc(96);
+  if (system.proc_pid_rusage(pid, 0, ffi.getRawPointer(usage)) !== 0) {
+    if (isRunning(pid)) throw new Error(`cannot read what ${pid} uses`);
+    return undefined;
+  }
+  const unit = Buffer.alloc(8);
+  system.mach_timebase_info(ffi.getRawPointer(unit));
+  const used = usage.readBigUInt64LE(16) + usage.readBigUInt64LE(24);
+  const nanoseconds =
+    (Number(used) * unit.readUInt32LE(0)) / unit.readUInt32LE(4);
+  return {
+    cpu: nanoseconds / 1e6,
+    // What Activity Monitor shows as the memory of a process.
+    memory: Number(usage.readBigUInt64LE(72)),
+  };
 }
 
 export function isRunning(pid) {

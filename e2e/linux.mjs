@@ -21,6 +21,8 @@ export { npm, signalAll } from "./unix.mjs";
 /** The executables beside each other in the build's directory, and their process names. */
 export const GUI = "yagura-gui";
 export const DAEMON = "yagura-daemon";
+/** The process names of the web view, which draws the GUI, as far as the system keeps them. */
+export const WEB_VIEW = /^WebKit(Web|Network|GPU)Pr/;
 
 /** The keys held for copy (`c`) and paste (`v`) in a window. */
 export const CLIPBOARD_KEYS = [KEYS.control, KEYS.shift];
@@ -185,6 +187,25 @@ export function processesAtHome(directory) {
     .map((entry) => status(Number(entry)))
     .filter((found) => found !== undefined);
   return withChildren(running, ({ pid }) => uses(pid, directory));
+}
+
+/** The CPU time the process has used, in ms, and the memory that is its alone, in bytes. */
+export function usageOf(pid) {
+  const stat = read(() => readFileSync(`/proc/${pid}/stat`, "utf8"));
+  const memory = read(() => readFileSync(`/proc/${pid}/smaps_rollup`, "utf8"));
+  if (!stat || !memory) {
+    if (isRunning(pid)) throw new Error(`cannot read what ${pid} uses`);
+    return undefined;
+  }
+  // The name before it may hold anything, a parenthesis too.
+  const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+  const ticks = Number(fields[11]) + Number(fields[12]);
+  const own = memory.matchAll(/^Private_(?:Clean|Dirty):\s+(\d+) kB$/gm);
+  return {
+    // Linux tells a program 100 ticks a second, whatever the kernel counts in.
+    cpu: ticks * 10,
+    memory: [...own].reduce((sum, [, size]) => sum + Number(size) * 1024, 0),
+  };
 }
 
 export function isRunning(pid) {

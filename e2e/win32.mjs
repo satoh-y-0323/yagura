@@ -36,6 +36,7 @@ export const kernel32 = library("kernel32.dll", {
   GetLastError: ["u32"],
   GetProcessTimes: ["i32", HANDLE, POINTER, POINTER, POINTER, POINTER],
   GetStdHandle: [HANDLE, "i32"],
+  K32GetProcessMemoryInfo: ["i32", HANDLE, POINTER, "u32"],
   OpenProcess: [HANDLE, "u32", "i32", "u32"],
   Process32FirstW: ["i32", HANDLE, POINTER],
   Process32NextW: ["i32", HANDLE, POINTER],

@@ -20,6 +20,8 @@ import {
 /** The executables beside each other in the build's directory, and their process names. */
 export const GUI = "yagura-gui.exe";
 export const DAEMON = "yagura-daemon.exe";
+/** The process name of the web view, which draws the GUI. */
+export const WEB_VIEW = /^msedgewebview2\.exe$/;
 
 /** The keys held for copy (`c`) and paste (`v`) in a window. */
 export const CLIPBOARD_KEYS = [KEYS.control, KEYS.shift];
@@ -171,6 +173,7 @@ export async function open(
 }
 
 const SNAPSHOT_PROCESSES = 0x2;
+const QUERY = 0x1000;
 const QUERY_READ_AND_WAIT = 0x100410;
 const STILL_RUNNING = 0x102;
 
@@ -283,6 +286,28 @@ export function processesAtHome(directory) {
     }
   } while (found.size > before);
   return [...found.values()].map(({ pid, name }) => ({ pid, name }));
+}
+
+/** The CPU time the process has used, in ms, and the memory that is its alone, in bytes. */
+export function usageOf(pid) {
+  const handle = kernel32.OpenProcess(QUERY, 0, pid);
+  if (handle === NULL) return undefined;
+  try {
+    const times = Buffer.alloc(32);
+    const parts = [0, 8, 16, 24].map((start) => address(times) + BigInt(start));
+    check("GetProcessTimes", kernel32.GetProcessTimes(handle, ...parts));
+    const memory = Buffer.alloc(80);
+    memory.writeUInt32LE(memory.length, 0);
+    const asked = [handle, address(memory), memory.length];
+    check("GetProcessMemoryInfo", kernel32.K32GetProcessMemoryInfo(...asked));
+    const used = times.readBigUInt64LE(16) + times.readBigUInt64LE(24);
+    return {
+      cpu: Number(used) / 10_000,
+      memory: Number(memory.readBigUInt64LE(72)),
+    };
+  } finally {
+    kernel32.CloseHandle(handle);
+  }
 }
 
 export function isRunning(pid) {
