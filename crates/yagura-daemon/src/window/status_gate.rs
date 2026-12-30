@@ -98,6 +98,16 @@ struct Told {
     /// How many questions this one took the place of that had not been seen to
     /// go: the next ones seen to go are those.
     replaces: usize,
+    /// How many of them have to go until no permission is left among them.
+    until_permission_goes: usize,
+}
+
+impl Told {
+    /// Whether the window waits for the answer to this question, and not
+    /// still for a permission asked for before it.
+    fn wants_answer(&self) -> bool {
+        self.question && self.until_permission_goes == 0
+    }
 }
 
 /// What the critical section guards besides the order of the writes.
@@ -154,6 +164,7 @@ impl Section {
                 at_ms: announced.at_ms,
                 contradicted_at: None,
                 replaces: 0,
+                until_permission_goes: 0,
             });
         }
     }
@@ -178,7 +189,7 @@ impl Section {
             _ => (StatusDetailKind::None, None),
         };
         let at_ms = told.map_or(self.untold_since_ms, |(_, told)| told.at_ms);
-        let wants_answer = told.is_some_and(|(_, told)| told.question);
+        let wants_answer = told.is_some_and(|(_, told)| told.wants_answer());
         let detail = &mut self.report.detail;
         if detail.kind == kind
             && detail.text == text
@@ -338,6 +349,8 @@ impl StatusGate {
     /// waits with: a tool that runs beside it, or a subagent, reports on its
     /// own. The question ends when the window leaves the status, when another
     /// takes its place, or when it is seen to go ([`Self::question_gone`]).
+    /// One that takes the place of a permission is told as a question only
+    /// once that permission is seen to go: its dialog shows first.
     ///
     /// A question said with another status than its wait's is kept until that
     /// wait is seen; what is told of a wait that already stands is not changed
@@ -375,11 +388,16 @@ impl StatusGate {
             // Before the wait is seen, a question that another report followed
             // was answered already, and a second one without words may be the
             // same.
-            let replaces = before
+            let (replaces, until_permission_goes) = before
                 .filter(|before| status == current || before.contradicted_at.is_none())
-                .map_or(0, |before| {
+                .map_or((0, 0), |before| {
                     let another = line.is_some() || !same;
-                    before.replaces.saturating_add(usize::from(another))
+                    let replaces = before.replaces.saturating_add(usize::from(another));
+                    if before.question {
+                        (replaces, before.until_permission_goes)
+                    } else {
+                        (replaces, replaces)
+                    }
                 });
             section.take_told(status);
             section.told.push(Told {
@@ -390,6 +408,7 @@ impl StatusGate {
                 at_ms: now_ms,
                 contradicted_at: None,
                 replaces,
+                until_permission_goes,
             });
         }
         if section.refresh_detail() {
@@ -436,6 +455,10 @@ impl StatusGate {
         if let Some(told) = standing {
             if told.replaces > 0 {
                 told.replaces -= 1;
+                told.until_permission_goes = told.until_permission_goes.saturating_sub(1);
+                if section.refresh_detail() {
+                    let _ = self.reports.send(section.report.clone());
+                }
                 return;
             }
             if told.at > gone_at {
@@ -1047,6 +1070,49 @@ mod tests {
                 end(&probe);
                 assert!(!wants_answer(&probe.gate), "{line:?}: {how}");
                 assert!(reports.try_recv().is_ok(), "{line:?}: {how}, untold");
+            }
+        }
+    }
+
+    /// The dialogs of two agents of a window show one after the other, as they were asked for.
+    #[test]
+    fn a_question_after_a_permission_is_told_as_one_once_the_permission_went() {
+        const PERMISSION: bool = false;
+        const QUESTION: bool = true;
+        // What was asked for, and whether an answer is wanted then and after each dialog that went.
+        let cases: [(&[bool], &[bool]); 5] = [
+            (&[PERMISSION, QUESTION], &[false, true, false]),
+            (&[QUESTION, PERMISSION], &[false, false]),
+            (&[PERMISSION, QUESTION, QUESTION], &[false, true, true]),
+            (&[PERMISSION, PERMISSION, QUESTION], &[false, false, true]),
+            (&[QUESTION, PERMISSION, QUESTION], &[false, false, true]),
+        ];
+        for (asked, wanted) in cases {
+            for is_seen_first in [true, false] {
+                let probe = Probe::new(DetectedStatus::Running);
+                let wait = || probe.publish(DetectedStatus::WaitingApproval);
+                if is_seen_first {
+                    wait();
+                }
+                for (nth, question) in asked.iter().copied().enumerate() {
+                    let line = Some(nth.to_string());
+                    let said = Said { line, question };
+                    probe.gate.tell(WindowStatus::WaitingApproval, said);
+                }
+                if !is_seen_first {
+                    wait();
+                }
+                let last = (asked.len() - 1).to_string();
+                assert_eq!(detail(&probe.gate), asks(&last), "{asked:?}");
+                let mut reports = probe.gate.subscribe_reports();
+                for (gone, wants) in wanted.iter().copied().enumerate() {
+                    let which = format!("{asked:?}, seen first: {is_seen_first}, {gone} went");
+                    assert_eq!(wants_answer(&probe.gate), wants, "{which}");
+                    if gone > 0 && wants != wanted[gone - 1] {
+                        assert!(reports.try_recv().is_ok(), "{which}: untold");
+                    }
+                    probe.gate.question_gone(tokio::time::Instant::now());
+                }
             }
         }
     }

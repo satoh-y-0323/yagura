@@ -75,6 +75,7 @@
   import {
     emptyWindowCallState,
     stepWindowCalls,
+    windowCallSources,
     type WindowCallState,
   } from '../notices/window-calls';
   import {
@@ -499,13 +500,12 @@
   } from '../session/window-actions';
   import { syncWindows } from '../session/window-sync';
   import { waitAt, type Wait } from '../sidebar/lamp';
-  import { shownStatusOf, type ShownStatus } from '../shown-status';
+  import { shownStatuses } from '../shown-status';
   import {
     attentionCount,
     beginAttentionSend,
     emptyArrivalMemory,
     emptyAttentionSendState,
-    needsYou,
     noteAttentionArrival,
     observeNeedsYouArrivals,
     settleAttentionSend,
@@ -3096,9 +3096,7 @@
   );
   $: sectionsNow = windowSections($registry.windows, $registry.tabOrder);
   $: sidebarSections = shownSections(sectionsNow, { onlyNeedsYou, hidden: hiddenWindows });
-  $: chatWindowStatuses = new Map<string, ShownStatus>(
-    $registry.windows.map((entry) => [entry.windowId, shownStatusOf(entry)])
-  );
+  $: chatWindowStatuses = shownStatuses($registry.windows);
   $: chatRoomHasWindows = sidebarGroupsNow.some(
     (group) => group.roomId === currentRoomId && group.entries.length > 0
   );
@@ -3722,11 +3720,7 @@
   ): WindowCallState {
     return stepWindowCalls(state, {
       arrived,
-      windows: windows.map((entry) => ({
-        windowId: entry.windowId,
-        status: shownStatusOf(entry),
-        needsYou: needsYou(entry),
-      })),
+      windows: windowCallSources(windows),
       seenWindowId: seen?.windowId ?? null,
     });
   }

@@ -1815,13 +1815,19 @@ PermissionRequest = { status = "waiting_approval", question = { "/tool_name" = "
   dropped when the CLI reports anything else before the dialog, when the window
   gets any status but `running` first, or when no dialog has shown 10 seconds
   later, because a CLI can also refuse the question after the hook ran. A wait
-  that was there before the hook keeps its word.
+  that was there before the hook keeps its word. A second question
+  that follows the first without the window leaving the wait is such a case: it
+  reads **Needs approval** once the first is seen to go.
+- A question a hook reports while a permission asked for before it is still
+  open, by another agent of the same window for example, reads **Needs
+  approval** until the daemon sees that permission go.
 - It ends with its wait, and like the line above it is not carried over what
   the daemon cannot see across. A wait no hook told of, such as a folder trust
   prompt, reads **Needs approval**, also right after a question. Nothing is
   guessed from the screen.
 - An event without `question`, in a profile of your own for example, always
   gives **Needs approval**.
+- A desktop notification keeps the words of when it was shown.
 
 Which hooks each CLI runs, measured on Windows on 2026-12-30:
 

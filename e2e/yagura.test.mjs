@@ -1032,13 +1032,15 @@ test("a window that waits for an answer says so in other words than one that wai
         if (found?.status === status) return true;
         throw new Error(`it is listed with “${found?.status}”`);
       });
-    // The list, the header and the map say it in the same words, and the state stays one.
+    // The list and the header say it in the same words, and the state stays one.
     const waits = async (name, words, step) => {
       await isListed(name, words);
       assert.equal((await app.told(name)).status, "waiting_approval");
       const said = wordsOf(await page.drawn(header(name)));
       assert.ok(said.includes(words), `the header says ${said.join("; ")}`);
       await app.capture(step);
+    };
+    const isOnMap = async (name, words, step) => {
       await page.click(button("See all windows", frame(name)));
       await page.find(button(`${name}, ${words}`, MAP));
       await app.capture(`${step}-map`);
@@ -1056,9 +1058,11 @@ test("a window that waits for an answer says so in other words than one that wai
     };
     claude(dialog, "PermissionRequest", using("Bash"));
     await waits("claude", "Needs approval", "claude-permission");
+    await isOnMap("claude", "Needs approval", "claude-permission");
     await goesOn();
     claude(dialog, "PermissionRequest", using("AskUserQuestion"));
     await waits("claude", "Needs answer", "claude-question");
+    await isOnMap("claude", "Needs answer", "claude-question");
     await goesOn();
     // Nothing tells what this one is for, and the question before it does not either.
     claude(dialog);
@@ -1073,6 +1077,25 @@ test("a window that waits for an answer says so in other words than one that wai
     await isListed("codex", "Running");
     codex("Which one?\n  1. This\n  2. That\n  enter to submit answer");
     await waits("codex", "Needs answer", "codex-question");
+    // The search says it too, on the row and in what the row is called.
+    const search = part("dialog", "Go to window");
+    await page.click(button(/^Go to window…/, SIDEBAR));
+    const found = await waitFor("codex in the search", async () =>
+      page.run(
+        `const [search] = arguments;
+         const rows = [...search.querySelectorAll('[role="option"]')].map((option) => ({
+           name: document.getElementById(option.getAttribute("aria-labelledby")).textContent,
+           words: option.innerText.trim().split(/\\s*\\n\\s*/),
+         }));
+         return rows.find(({ words }) => words[0] === "codex");`,
+        await page.find(search),
+      ),
+    );
+    assert.match(found.name, /^codex, Needs answer, /);
+    assert.ok(found.words.includes("Needs answer"), found.words.join("; "));
+    await app.capture("codex-question-search");
+    await page.chord([], KEYS.escape);
+    await page.waitGone(search);
     codex(WORKING, "PostToolUse", using("request_user_input"));
     await isListed("codex", "Running");
     codex(

@@ -26,6 +26,13 @@ export function shownStatusOf(entry: {
   return shownStatus(entry.detected.status, entry.statusDetail?.wants_answer);
 }
 
+/** How to show the status of each window of the list, by its id. */
+export function shownStatuses(
+  windows: readonly (Parameters<typeof shownStatusOf>[0] & { windowId: string })[]
+): ReadonlyMap<string, ShownStatus> {
+  return new Map(windows.map((entry) => [entry.windowId, shownStatusOf(entry)]));
+}
+
 /** The window's status behind what is shown. */
 export function statusBehind(shown: ShownStatus): WindowStatus {
   return shown === 'waiting_answer' ? 'waiting_approval' : shown;
