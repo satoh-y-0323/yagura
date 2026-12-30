@@ -497,7 +497,12 @@ export const messagesEn = {
     cwdLabel: 'Folder',
     windowNameLabel: 'Enter a window name',
     commandPlaceholder: 'line 1: python\nline 2: script.py\nline 3: --option',
-    cwdPlaceholder: 'e.g. /home/user/project',
+    /** A folder as this computer writes it, also for a CLI in WSL: its folder is given as Windows reaches it. */
+    cwdPlaceholder: {
+      windows: 'e.g. C:\\Users\\you\\project',
+      mac: 'e.g. /Users/you/project',
+      linux: 'e.g. /home/you/project',
+    },
     commandHelp: 'Each line is treated as one token, so paths containing spaces work as well.',
     nameLabel: 'Name',
     namePlaceholder: 'e.g. builder',

@@ -238,7 +238,8 @@ export function deriveTokens(palette: Palette): DerivedTokens {
     '--lamp-glow':
       scheme === 'light'
         ? `0 4px 18px ${withAlpha(lampWeakLine, 0.35)}`
-        : `0 0 44px 2px ${withAlpha(lamp, 0.28)}`,
+        : // It ends within the heading over the first card of the list, where the list cuts it off.
+          `0 0 24px ${withAlpha(lamp, 0.44)}`,
     '--backdrop': recipe.backdrop,
     '--shadow-overlay': `0 18px 60px ${recipe.shadow}`,
     // Lightness and chroma of a window mark's cells; the hue comes from the mark. They aim at

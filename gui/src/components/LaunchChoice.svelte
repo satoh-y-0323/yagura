@@ -11,6 +11,7 @@
    */
   import type { UiText } from '../display/ui-text';
   import type { DisplayLine } from '../display/untrusted-text';
+  import { hostKeyboardPlatform } from '../keymap/keyboard-platform';
   import { forms } from '../ui-messages';
   import type { OpenRefusal } from '../window-open-failure-model';
   import type { ProfileOption } from './add-window-dialog-types';
@@ -125,7 +126,7 @@
       id={cwdId}
       type="text"
       class="dialog-input form-mono"
-      placeholder={forms.cwdPlaceholder}
+      placeholder={forms.cwdPlaceholder[hostKeyboardPlatform()]}
       bind:this={cwdField}
       value={cwdValue}
       on:input={(event) => onCwdChange(enteredText(event))}

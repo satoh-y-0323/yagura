@@ -2799,6 +2799,22 @@ async function lightOf(page, wanted) {
   );
 }
 
+/** How far the glow of the element `wanted` reaches above it, and how far up its list is drawn. */
+async function glowOf(page, wanted) {
+  return page.run(
+    `const [element] = arguments;
+     let list = element.parentElement;
+     while (getComputedStyle(list).overflowY === "visible") list = list.parentElement;
+     const { boxShadow } = getComputedStyle(element);
+     const [, down, blur, spread] = (boxShadow.match(/-?[\\d.]+(?=px)/g) ?? [0, 0, 0, 0]).map(Number);
+     return {
+       reach: blur + spread - down,
+       room: element.getBoundingClientRect().top - list.getBoundingClientRect().top,
+     };`,
+    await page.find(wanted),
+  );
+}
+
 /** How many pixels of the screen have a color that only a lit lamp has. */
 async function litPixels(page) {
   const lamps = await page.run(
@@ -2895,6 +2911,9 @@ test("the windows that wait are on top, the longest wait first, and get brighter
         await areReadable(page, SIDEBAR, theme);
         lights.set(minutes, await lightOf(page, row("waiter 3")));
       }
+      const { reach, room } = await glowOf(page, row("waiter 1"));
+      assert.ok(reach > 0, `the first card has no glow (${theme})`);
+      assert.ok(reach <= room, `glow of ${reach} in ${room} (${theme})`);
       const [outline, weak, strong] = [0, 4, 10].map((m) => lights.get(m));
       assert.equal(outline.fill, "rgba(0, 0, 0, 0)", "a new wait is filled");
       assert.equal(new Set([outline, weak, strong].map((l) => l.fill)).size, 3);

@@ -129,7 +129,11 @@ export const dummyMessages = {
     cwdLabel: 'DUMMY_cwdLabel',
     windowNameLabel: 'DUMMY_windowNameLabel',
     commandPlaceholder: 'DUMMY_commandPlaceholder',
-    cwdPlaceholder: 'DUMMY_cwdPlaceholder',
+    cwdPlaceholder: {
+      windows: 'DUMMY_cwdPlaceholder_windows',
+      mac: 'DUMMY_cwdPlaceholder_mac',
+      linux: 'DUMMY_cwdPlaceholder_linux',
+    },
     commandHelp: 'DUMMY_commandHelp',
     nameLabel: 'DUMMY_nameLabel',
     namePlaceholder: 'DUMMY_namePlaceholder',
