@@ -18,12 +18,27 @@ use super::shape::is_within;
 /// have any key. Every other string in a sample is one of a fixed list.
 pub const FREE: &str = "sample";
 
-/// The same for a single character.
+/// The texts a string is made of, in the order they are tried: a string that
+/// refuses one is given the next, and the shape says which it took
+/// ([`super::shape::TEXT_LIKE`]). A string of a new form needs a text of that
+/// form at the end; one that is there stays, as the baseline holds it.
+pub const TEXTS: [&str; 2] = [
+    FREE,
+    // An absolute path on every OS.
+    "//sample/sample",
+];
+
+/// The same as [`FREE`] for a single character.
 const FREE_CHAR: char = '*';
 
 /// Whether `text` stands for any string.
 pub fn is_free(text: &str) -> bool {
     text == FREE || text.chars().eq([FREE_CHAR])
+}
+
+/// Whether `text` stands for the strings of some form.
+pub fn is_like(text: &str) -> bool {
+    text != FREE && TEXTS.contains(&text)
 }
 
 /// Makes the values of one sample.
@@ -36,6 +51,9 @@ pub struct Sampler {
     turns: RefCell<BTreeMap<String, (usize, usize)>>,
     /// The first field that refused its sample.
     refused: RefCell<Option<String>>,
+    /// For each field that refused its sample: the text of [`TEXTS`] the
+    /// strings in it are made of.
+    texts: BTreeMap<String, usize>,
     /// The fields that are left out of every sample.
     left_out: BTreeSet<String>,
 }
@@ -50,8 +68,8 @@ pub struct Samples<T> {
 
 /// Values of `build` that together hold, at every place, every variant of an
 /// enum, a present and an absent option, a filled and an empty list, and a
-/// flag set and not set. A field that refuses its sample is left out of all of
-/// them, so that it hides no other.
+/// flag set and not set. A field that refuses its sample with each of
+/// [`TEXTS`] is left out of all of them, so that it hides no other.
 pub fn samples<T>(build: impl Fn(&Sampler) -> Result<T, String>) -> Samples<T> {
     let mut sampler = Sampler::default();
     let mut values = Vec::new();
@@ -61,16 +79,24 @@ pub fn samples<T>(build: impl Fn(&Sampler) -> Result<T, String>) -> Samples<T> {
             Ok(value) => values.push(value),
             Err(why) => {
                 values.clear();
+                sampler.turns.take();
                 let Some(place) = sampler.refused.take() else {
                     refusals.push(why);
                     break;
                 };
-                // What cannot be without the field goes with it, unsaid.
-                if !sampler.left_out.iter().any(|out| is_within(out, &place)) {
+                let is_alias = why.contains(DUPLICATE);
+                let holds_left_out = sampler.left_out.iter().any(|out| is_within(out, &place));
+                if !is_alias && !holds_left_out {
+                    let text = sampler.texts.entry(place.clone()).or_default();
+                    if *text + 1 < TEXTS.len() {
+                        *text += 1;
+                        continue;
+                    }
                     refusals.push(why);
                 }
+                // An alias, and what cannot be without a field that is out,
+                // go unsaid.
                 sampler.left_out.insert(place);
-                sampler.turns.take();
                 continue;
             }
         }
@@ -81,6 +107,9 @@ pub fn samples<T>(build: impl Fn(&Sampler) -> Result<T, String>) -> Samples<T> {
     }
     Samples { values, refusals }
 }
+
+/// How serde begins to refuse a field given under two of its names.
+const DUPLICATE: &str = "duplicate field `";
 
 /// [`samples`] of an enum's variant, each of whose fields is made of its type.
 macro_rules! sampled {
@@ -109,11 +138,20 @@ impl Sampler {
         };
         let made = T::deserialize(node).map_err(|err| {
             format!(
-                "cannot make a sample of {name} ({}), write one out: {err}",
+                "cannot make a sample of {name} ({}), write one out or add a text it takes to \
+                 TEXTS of samples.rs: {err}",
                 std::any::type_name::<T>()
             )
         })?;
         Ok((made, json))
+    }
+
+    /// The text of the string at the place `at`.
+    fn text(&self, at: &str) -> &'static str {
+        let mut texts = self.texts.iter();
+        // The last is the innermost field.
+        let text = texts.rfind(|(place, _)| is_within(at, place));
+        text.map_or(FREE, |(_, text)| TEXTS[*text])
     }
 
     /// Which of the `choices` at the place `at` has its turn.
@@ -193,8 +231,9 @@ impl<'de> Deserializer<'de> for Node<'_> {
     }
 
     fn deserialize_str<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
-        *self.json = json!(FREE);
-        visitor.visit_str(FREE)
+        let text = self.sampler.text(&self.at);
+        *self.json = json!(text);
+        visitor.visit_str(text)
     }
 
     fn deserialize_string<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
@@ -278,12 +317,26 @@ impl<'de> Deserializer<'de> for Node<'_> {
 impl Node<'_> {
     fn object<'de, V: Visitor<'de>>(self, names: &[&str], visitor: V) -> Result<V::Value, Error> {
         let mut fields = Map::new();
-        let made = visitor.visit_map(Fields {
-            node: &self,
-            names: names.iter(),
-            current: "",
-            json: &mut fields,
-        })?;
+        let mut last = ["", ""];
+        let made = visitor
+            .visit_map(Fields {
+                node: &self,
+                names: names.iter(),
+                last: &mut last,
+                json: &mut fields,
+            })
+            .inspect_err(|err| {
+                // serde lists the aliases of a field among the names, side by
+                // side, and says the field's own name.
+                let why = err.to_string();
+                if let Some(rest) = why.strip_prefix(DUPLICATE) {
+                    let own = rest.split('`').next().unwrap_or_default();
+                    let [before, name] = last;
+                    let alias = if name == own { before } else { name };
+                    let mut refused = self.sampler.refused.borrow_mut();
+                    refused.get_or_insert_with(|| self.place(alias));
+                }
+            })?;
         *self.json = Value::Object(fields);
         Ok(made)
     }
@@ -313,14 +366,15 @@ impl<'de> SeqAccess<'de> for Elements<'_, '_> {
     }
 }
 
-struct Fields<'a, 'n> {
+struct Fields<'a, 'n, 'f> {
     node: &'a Node<'n>,
-    names: std::slice::Iter<'a, &'a str>,
-    current: &'a str,
+    names: std::slice::Iter<'a, &'f str>,
+    /// The name given before the current one, and the current one.
+    last: &'a mut [&'f str; 2],
     json: &'a mut Map<String, Value>,
 }
 
-impl<'de> MapAccess<'de> for Fields<'_, '_> {
+impl<'de> MapAccess<'de> for Fields<'_, '_, '_> {
     type Error = Error;
 
     fn next_key_seed<S: DeserializeSeed<'de>>(
@@ -332,20 +386,21 @@ impl<'de> MapAccess<'de> for Fields<'_, '_> {
         let Some(name) = self.names.by_ref().find(is_made) else {
             return Ok(None);
         };
-        self.current = name;
+        *self.last = [self.last[1], name];
         seed.deserialize((*name).into_deserializer()).map(Some)
     }
 
     fn next_value_seed<S: DeserializeSeed<'de>>(&mut self, seed: S) -> Result<S::Value, Error> {
         let mut json = Value::Null;
+        let current = self.last[1];
         let made = seed
-            .deserialize(self.node.child(self.current, &mut json))
+            .deserialize(self.node.child(current, &mut json))
             .map_err(|err| {
                 let mut refused = self.node.sampler.refused.borrow_mut();
-                refused.get_or_insert_with(|| self.node.place(self.current));
-                Error::custom(format!("{}: {err}", self.current))
+                refused.get_or_insert_with(|| self.node.place(current));
+                Error::custom(format!("{current}: {err}"))
             })?;
-        self.json.insert(self.current.to_string(), json);
+        self.json.insert(current.to_string(), json);
         Ok(made)
     }
 }
@@ -403,7 +458,13 @@ impl<'de> VariantAccess<'de> for Variant<'_> {
 mod tests {
     use serde::{Deserialize, Deserializer, de};
 
-    use super::samples;
+    use super::super::shape::Shape;
+    use super::{TEXTS, samples};
+
+    fn refused<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+        String::deserialize(deserializer)?;
+        Err(de::Error::custom("no text"))
+    }
 
     fn a_path<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
         let text = String::deserialize(deserializer)?;
@@ -416,7 +477,7 @@ mod tests {
 
     #[derive(Deserialize)]
     struct Place {
-        #[serde(rename = "base", deserialize_with = "a_path")]
+        #[serde(rename = "base", deserialize_with = "refused")]
         _base: String,
     }
 
@@ -426,8 +487,33 @@ mod tests {
         _place: Option<Place>,
         #[serde(rename = "note")]
         _note: Option<String>,
-        #[serde(rename = "root", default, deserialize_with = "a_path")]
+        #[serde(rename = "root", default, deserialize_with = "refused")]
         _root: String,
+    }
+
+    #[derive(Deserialize)]
+    struct Named {
+        #[serde(rename = "note", alias = "a", alias = "z")]
+        _note: Option<String>,
+        #[serde(rename = "path", deserialize_with = "a_path")]
+        _path: String,
+    }
+
+    /// A string that refuses the first text is given the next, and a field is
+    /// made under its own name, wherever its aliases sort.
+    #[test]
+    fn a_string_of_a_form_and_a_field_with_aliases_are_made() {
+        let made = samples(|s| Ok(s.make_with_json::<Named>("named")?.1));
+        assert_eq!(made.refusals, [""; 0]);
+        let expected = [
+            serde_json::json!({ "note": "sample", "path": TEXTS[1] }),
+            serde_json::json!({ "note": null, "path": TEXTS[1] }),
+        ];
+        assert_eq!(made.values, expected);
+        let shape = Shape::written(&made.values).to_schema();
+        assert_eq!(shape["properties"]["path"]["textLike"], TEXTS[1]);
+        assert_eq!(shape["properties"]["note"].get("textLike"), None);
+        assert!(std::path::Path::new(TEXTS[1]).is_absolute());
     }
 
     /// Every field that refuses its sample is said, and only what cannot be
@@ -443,9 +529,9 @@ mod tests {
         let said: Vec<_> = made
             .refusals
             .iter()
-            .map(|why| why.split_once("write one out: ").unwrap().1)
+            .map(|why| why.split_once("TEXTS of samples.rs: ").unwrap().1)
             .collect();
-        assert_eq!(said, ["place: base: no path", "root: no path"]);
+        assert_eq!(said, ["place: base: no text", "root: no text"]);
 
         let made = samples(|s| s.make::<Place>("place"));
         assert!(made.values.is_empty());

@@ -15,7 +15,8 @@
 //!
 //! # What this does not watch
 //!
-//! - What a field means, or a value a tool refuses for a rule its schema and
+//! - What a field means, the default of one left out, the error a tool
+//!   replies with, or a value a tool refuses for a rule its schema and
 //!   its argument type do not state.
 //! - A frame, or a value of a field, that an older peer does not know. Adding
 //!   one passes here, but such a peer refuses it: it is sent only to a peer

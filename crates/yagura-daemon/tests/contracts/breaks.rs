@@ -216,7 +216,7 @@ fn tightens(keyword: &str, from: Option<&Value>, to: Option<&Value>) -> bool {
 
 /// What is wrong with `new` as the successor of `old`, one text for each
 /// problem: a break no record of `accepted` accepts, and a record that is no
-/// break or gives no reason.
+/// break, is there twice or gives no reason.
 pub fn problems(
     contract: ContractName,
     old: &Contract,
@@ -253,8 +253,18 @@ pub fn problems(
             label(&found.name, &found.field, &found.change)
         ));
     }
-    for record in accepted {
+    for (at, record) in accepted.iter().enumerate() {
         let label = label(&record.name, &record.field, &record.change);
+        let is_same = |other: &&Accepted| {
+            (&other.name, &other.field, &other.change)
+                == (&record.name, &record.field, &record.change)
+        };
+        if accepted[..at].iter().any(is_same) {
+            problems.push(format!(
+                "{label}\n    is recorded as accepted more than once: keep one record"
+            ));
+            continue;
+        }
         if !found.iter().any(|found| accepts(record, found)) {
             problems.push(format!(
                 "{label}\n    is recorded as accepted, but is not a change from the baseline: \
@@ -375,6 +385,7 @@ mod tests {
                 properties["mode"]["enum"] = json!(["slow", "steady"]);
                 properties["tasks"]["items"]["properties"]["id"]["type"] = json!("integer");
                 properties["text"]["enum"] = json!(["hello"]);
+                properties["tasks"]["items"]["properties"]["note"]["textLike"] = json!("/a");
                 input["additionalProperties"] = json!(false);
             }),
             [
@@ -382,6 +393,7 @@ mod tests {
                 "say input.count: maximum changed from 65535 to 255",
                 "say input.mode: value \"fast\" removed",
                 "say input.tasks[].id: type changed from string to integer",
+                "say input.tasks[].note: textLike changed from none to \"/a\"",
                 "say input.text: limited to the values hello",
             ]
         );
@@ -498,6 +510,10 @@ mod tests {
         // The record of another contract accepts nothing here.
         let elsewhere = record("relay", "output.body.rows", "The rows never change.");
         assert_eq!(labels(&[read.clone(), elsewhere], &new), removed[1..]);
+
+        // A break recorded twice.
+        let twice = [read.clone(), written.clone(), read.clone()];
+        assert_eq!(labels(&twice, &new), removed[..1]);
 
         // Records of a break that is not there any more, and one without a reason.
         assert_eq!(labels(&[read.clone(), written], &old), removed);

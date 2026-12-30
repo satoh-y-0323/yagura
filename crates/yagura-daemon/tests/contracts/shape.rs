@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
-use super::samples::is_free;
+use super::samples::{is_free, is_like};
 
 /// Keywords that tell a reader something and refuse no value.
 const NOTES: [&str; 6] = [
@@ -18,6 +18,13 @@ const NOTES: [&str; 6] = [
     "deprecated",
     "$comment",
 ];
+
+/// A field no type has.
+const UNKNOWN: &str = "not_a_field";
+
+/// The limit of a string that is not any string and not one of a fixed list:
+/// one text the reader takes where it refuses [`super::samples::FREE`].
+pub const TEXT_LIKE: &str = "textLike";
 
 /// Reads a value, or says why it cannot.
 pub type Reader<'a> = dyn Fn(&Value) -> Result<(), String> + 'a;
@@ -156,6 +163,9 @@ impl Shape {
             ..Self::default()
         };
         match value {
+            Value::String(text) if is_like(text) => {
+                shape.limits.insert(TEXT_LIKE.to_string(), json!(text));
+            }
             Value::String(text) if !is_free(text) => {
                 shape.words = Some(BTreeSet::from([text.clone()]));
             }
@@ -195,6 +205,18 @@ impl Shape {
             (true, false) => self.words,
             (false, _) => other.words,
         };
+        // The one limit of a written value is the text its string is like.
+        self.limits = match strings {
+            (true, true) => {
+                let same = |keyword: &String, limit: &mut Value| {
+                    other.limits.get(keyword) == Some(&*limit)
+                };
+                self.limits.retain(same);
+                self.limits
+            }
+            (true, false) => self.limits,
+            (false, _) => other.limits,
+        };
         self.types.extend(other.types);
         if self.has("object") && self.has("string") {
             // An enum: the object's one field is the variant it is now.
@@ -215,7 +237,8 @@ impl Shape {
     }
 
     /// The shape `reader` takes, found by handing it `samples` with one thing
-    /// changed at a time: a field left out, a `null`, a number out of range.
+    /// changed at a time: a field left out or not known, a `null`, a number out
+    /// of range, a longer or shorter list.
     /// Also says what it refuses of the samples and why; the shape is then
     /// without it. `None` when nothing it takes is left.
     pub fn read(samples: &[Value], reader: &Reader) -> (Option<Self>, Vec<String>) {
@@ -228,13 +251,23 @@ impl Shape {
         }
         let shape = (!taken.is_empty()).then(|| {
             let mut shape = Self::written(&taken);
-            shape.probe("", &taken, &|value| reader(value).is_ok());
+            shape.probe("", &taken, reader);
             shape
         });
         (shape, refusals.into_iter().collect())
     }
 
-    fn probe(&mut self, pointer: &str, samples: &[Value], accepts: &dyn Fn(&Value) -> bool) {
+    fn probe(&mut self, pointer: &str, samples: &[Value], reader: &Reader) {
+        let accepts = |value: &Value| reader(value).is_ok();
+        // What the reader says of each sample `change` can be made to at this
+        // place.
+        let changed = |change: &dyn Fn(&mut Value) -> bool| -> Vec<Result<(), String>> {
+            let changed = samples.iter().cloned().filter_map(|mut sample| {
+                let is_changed = sample.pointer_mut(pointer).is_some_and(change);
+                is_changed.then_some(sample)
+            });
+            changed.map(|sample| reader(&sample)).collect()
+        };
         // Whether the reader takes a sample that has `changed` where it had a
         // value of type `kind`.
         let takes = |kind: Option<&str>, changed: Value| {
@@ -277,6 +310,47 @@ impl Shape {
                 self.limits.insert("minimum".to_string(), json!(lowest));
             }
         }
+        if self.has("object") {
+            let answers = changed(&|value| {
+                let fields = value.as_object_mut();
+                fields.is_some_and(|fields| fields.insert(UNKNOWN.to_string(), json!(1)).is_none())
+            });
+            // An enum's object refuses a second field too, for being one of
+            // its variants. Saying so on every enum would tell a reader of the
+            // baseline nothing, so only a type that refuses the name counts.
+            let refusal = format!("unknown field `{UNKNOWN}`");
+            let is_refusal = |answer: &Result<(), String>| {
+                answer.as_ref().is_err_and(|why| why.contains(&refusal))
+            };
+            if answers.iter().any(is_refusal) {
+                self.limits
+                    .insert("additionalProperties".to_string(), json!(false));
+            }
+        }
+        if self.has("array") {
+            let longest = samples
+                .iter()
+                .filter_map(|sample| sample.pointer(pointer)?.as_array())
+                .map(Vec::len)
+                .max()
+                .unwrap_or_default();
+            let of_longest = |change: fn(&mut Vec<Value>)| {
+                changed(&|value| {
+                    let items = value.as_array_mut();
+                    items
+                        .filter(|items| items.len() == longest && longest > 0)
+                        .map(change)
+                        .is_some()
+                })
+            };
+            let longer = of_longest(|items| items.extend(items.last().cloned()));
+            let shorter = of_longest(|items| drop(items.pop()));
+            for (keyword, answers) in [("maxItems", longer), ("minItems", shorter)] {
+                if !answers.is_empty() && answers.iter().all(Result::is_err) {
+                    self.limits.insert(keyword.to_string(), json!(longest));
+                }
+            }
+        }
         self.required.retain(|name| {
             !samples.iter().any(|sample| {
                 let mut sample = sample.clone();
@@ -289,10 +363,10 @@ impl Shape {
         });
         for (name, property) in &mut self.properties {
             let name = name.replace('~', "~0").replace('/', "~1");
-            property.probe(&format!("{pointer}/{name}"), samples, accepts);
+            property.probe(&format!("{pointer}/{name}"), samples, reader);
         }
         if let Some(items) = &mut self.items {
-            items.probe(&format!("{pointer}/0"), samples, accepts);
+            items.probe(&format!("{pointer}/0"), samples, reader);
         }
     }
 
@@ -310,6 +384,23 @@ impl Shape {
         }
         if let (Some(items), Some(other)) = (&mut self.items, &other.items) {
             items.limit_as(other);
+        }
+    }
+
+    /// Adds null to each field this shape does not require and `reads` takes a
+    /// null for.
+    pub fn null_as(&mut self, reads: &Self) {
+        for (name, property) in &mut self.properties {
+            let Some(reads) = reads.properties.get(name) else {
+                continue;
+            };
+            if reads.has("null") && !self.required.contains(name) {
+                property.types.insert("null".to_string());
+            }
+            property.null_as(reads);
+        }
+        if let (Some(items), Some(reads)) = (&mut self.items, &reads.items) {
+            items.null_as(reads);
         }
     }
 
@@ -467,7 +558,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     use serde::{Deserialize, Serialize};
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     use super::super::samples::samples;
     use super::{Shape, is_within, read_as};
@@ -480,6 +571,12 @@ mod tests {
     }
 
     #[derive(Serialize, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Pixel {
+        rgb: [u8; 3],
+    }
+
+    #[derive(Serialize, Deserialize)]
     struct Probe {
         id: u32,
         code: Option<i32>,
@@ -489,10 +586,12 @@ mod tests {
         tags: Vec<String>,
         modes: Vec<Mode>,
         by_name: BTreeMap<String, bool>,
+        pixel: Pixel,
     }
 
     /// What is measured of a type is what serde makes of it: the fields that
-    /// may be left out, the ones that may be null, the ranges and the variants.
+    /// may be left out, the ones that may be null, the ranges, the variants, a list
+    /// of one length and an object that takes no other field.
     #[test]
     fn the_shape_of_a_type_is_what_its_reader_takes_and_its_writer_writes() {
         let values: Vec<_> = samples(|sampler| sampler.make::<Probe>("probe"))
@@ -521,8 +620,19 @@ mod tests {
                 "tags": { "type": "array", "items": { "type": "string" } },
                 "modes": { "type": "array", "items": mode },
                 "by_name": { "type": "object", "properties": { "sample": { "type": "boolean" } } },
+                "pixel": {
+                    "type": "object",
+                    "properties": { "rgb": {
+                        "type": "array",
+                        "minItems": 3,
+                        "maxItems": 3,
+                        "items": { "type": "integer", "minimum": 0, "maximum": 255 },
+                    } },
+                    "required": ["rgb"],
+                    "additionalProperties": false,
+                },
             },
-            "required": ["by_name", "id", "modes"],
+            "required": ["by_name", "id", "modes", "pixel"],
         });
         assert_eq!(read.to_schema(), expected);
         assert_eq!(Shape::from_schema(&expected), read);
@@ -531,9 +641,26 @@ mod tests {
         let mut written = Shape::written(&values);
         written.limit_as(&read);
         expected["properties"]["note"] = json!({ "type": "string" });
-        expected["required"] = json!(["by_name", "code", "id", "modes", "tags"]);
+        expected["required"] = json!(["by_name", "code", "id", "modes", "pixel", "tags"]);
         assert_eq!(written.to_schema(), expected);
         assert_eq!(written.unknown_places("probe"), Vec::<String>::new());
+    }
+
+    /// An argument that may be left out may be null as its type reads it; the
+    /// schema of one that must be there says nothing of it.
+    #[test]
+    fn a_null_is_taken_over_only_for_what_may_be_left_out() {
+        let text = json!({ "type": "string" });
+        let or_null = json!({ "type": ["null", "string"] });
+        let list = |of: &Value, more: &Value, required: Value| {
+            Shape::from_schema(&json!({ "type": "array", "items": {
+                "type": "object", "properties": { "a": of, "b": more, "c": text },
+                "required": required,
+            } }))
+        };
+        let mut says = list(&text, &text, json!(["b"]));
+        says.null_as(&list(&or_null, &or_null, json!([])));
+        assert_eq!(says, list(&or_null, &text, json!(["b"])));
     }
 
     /// What a reader refuses of a sample is said, place by place, and costs the

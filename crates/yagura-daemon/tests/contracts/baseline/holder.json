@@ -1665,6 +1665,8 @@
                       "minimum": 0,
                       "type": "integer"
                     },
+                    "maxItems": 3,
+                    "minItems": 3,
                     "type": "array"
                   },
                   "type": "array"
@@ -1675,6 +1677,8 @@
                     "minimum": 0,
                     "type": "integer"
                   },
+                  "maxItems": 3,
+                  "minItems": 3,
                   "type": "array"
                 },
                 "cursor": {
@@ -1683,6 +1687,8 @@
                     "minimum": 0,
                     "type": "integer"
                   },
+                  "maxItems": 3,
+                  "minItems": 3,
                   "type": "array"
                 },
                 "foreground": {
@@ -1691,6 +1697,8 @@
                     "minimum": 0,
                     "type": "integer"
                   },
+                  "maxItems": 3,
+                  "minItems": 3,
                   "type": "array"
                 }
               },
@@ -1734,6 +1742,8 @@
                       "minimum": 0,
                       "type": "integer"
                     },
+                    "maxItems": 3,
+                    "minItems": 3,
                     "type": "array"
                   },
                   "type": "array"
@@ -1744,6 +1754,8 @@
                     "minimum": 0,
                     "type": "integer"
                   },
+                  "maxItems": 3,
+                  "minItems": 3,
                   "type": "array"
                 },
                 "cursor": {
@@ -1752,6 +1764,8 @@
                     "minimum": 0,
                     "type": "integer"
                   },
+                  "maxItems": 3,
+                  "minItems": 3,
                   "type": "array"
                 },
                 "foreground": {
@@ -1760,6 +1774,8 @@
                     "minimum": 0,
                     "type": "integer"
                   },
+                  "maxItems": 3,
+                  "minItems": 3,
                   "type": "array"
                 }
               },
@@ -2229,6 +2245,8 @@
                               "minimum": 0,
                               "type": "integer"
                             },
+                            "maxItems": 3,
+                            "minItems": 3,
                             "type": "array"
                           }
                         },
@@ -2253,6 +2271,8 @@
                               "minimum": 0,
                               "type": "integer"
                             },
+                            "maxItems": 3,
+                            "minItems": 3,
                             "type": "array"
                           }
                         },
@@ -2383,6 +2403,8 @@
                           "minimum": 0,
                           "type": "integer"
                         },
+                        "maxItems": 3,
+                        "minItems": 3,
                         "type": "array"
                       },
                       "slot": {
@@ -2514,6 +2536,8 @@
                               "minimum": 0,
                               "type": "integer"
                             },
+                            "maxItems": 3,
+                            "minItems": 3,
                             "type": "array"
                           }
                         },
@@ -2538,6 +2562,8 @@
                               "minimum": 0,
                               "type": "integer"
                             },
+                            "maxItems": 3,
+                            "minItems": 3,
                             "type": "array"
                           }
                         },
@@ -2672,6 +2698,8 @@
                           "minimum": 0,
                           "type": "integer"
                         },
+                        "maxItems": 3,
+                        "minItems": 3,
                         "type": "array"
                       },
                       "slot": {

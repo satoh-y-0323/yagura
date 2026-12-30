@@ -241,12 +241,14 @@ cargo test -p yagura-daemon --test daemon contracts::
 
 | | Fails | Passes |
 |---|---|---|
-| `input`: what a tool, or the reader of a frame, takes | A tool, frame or argument removed; an argument added as required or now required; a type, a range or a set of values narrowed | An optional argument, or a value, added |
+| `input`: what a tool, or the reader of a frame, takes | A tool, frame or argument removed; an argument added as required or now required; a type, a range, a length or a set of values narrowed; a null or an unknown field now refused | An optional argument, or a value, added |
 | `output`: what a tool replies, or the writer of a frame sends | An item removed or no longer always there; its type changed; one of its possible values removed | An item, or a value, added |
 
-A new tool or frame passes, and so does a changed description. The tests do not see a changed
-meaning. Nor do they see that an older peer does not know a new frame or value: the module docs of
-`crates/yagura-protocol/src/holder.rs` and `relay.rs` say how to add one.
+A new tool or frame passes, and so does a changed description. One addition fails all the same: a
+variant that holds something, added to an enum that was only words, is of a new type. The tests do not
+see a changed meaning, a changed default, or a tool's error reply. Nor do they see that an older peer
+does not know a new frame or value: the module docs of `crates/yagura-protocol/src/holder.rs` and
+`relay.rs` say how to add one.
 
 The MCP tools' `inputSchema` is written by hand, next to its descriptions. Another of these tests
 holds each against the type the code reads the arguments into, and names every argument whose name,
@@ -257,7 +259,12 @@ until it has one.
 **When a test fails**, it names each tool or frame, the item and what happened to it. Mostly the
 change is not meant to break anything: keep the old item and add the new one beside it. A line that
 says a sample is refused, or cannot be made, names what the code no longer reads from a value that was
-taken before. When that is meant, correct the samples as the line says.
+taken before. When that is meant, correct the samples as the line says. A string that now takes only
+some form, such as an absolute path, needs a text of that form in `TEXTS` of
+`tests/contracts/samples.rs`; the failure is then the break `textLike`, which can be recorded.
+
+The reader of a frame is handed what the writer of the same build writes. An item only the writer stops
+sending is therefore named under `input` as well as `output`, though the reader still takes it.
 
 **To break a contract on purpose**, add a record to
 `crates/yagura-daemon/tests/contracts/accepted-breaks.json`. The failure prints it, ready but for the
@@ -278,6 +285,10 @@ reason:
 A record accepts that one change and no other. The test fails when a record no longer matches a
 change from the baseline, for example because the change was taken back, and when the reason is empty.
 A break users can see also goes into `CHANGELOG.md`.
+
+A break that makes a safety boundary stricter is made this way too: record it and refuse the old item,
+rather than keep the old item beside the new one. The record is public, so its reason says only what may
+be public, and nothing about a weakness that is not fixed in a release yet.
 
 **After a release, renew the baseline**, before any other change to a contract is merged. With the
 released code checked out, run:

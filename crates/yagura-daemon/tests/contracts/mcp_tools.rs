@@ -32,8 +32,8 @@ use crate::mcp::{PipeClient, tool_reply};
 
 use super::Measured;
 use super::breaks::Entry;
-use super::samples::{FREE, Sampler, Samples, sampled, samples};
-use super::shape::{Shape, read_as};
+use super::samples::{FREE, Sampler, Samples, TEXTS, sampled, samples};
+use super::shape::{Shape, TEXT_LIKE, read_as};
 
 /// The daemon behind the tools: answers every request with one reply, and
 /// tells whether it was asked.
@@ -510,9 +510,10 @@ fn argument_words() -> BTreeSet<String> {
 }
 
 /// The contract as this build keeps it. A tool's input is its `inputSchema`,
-/// with what the schema leaves to its text: the range of a number, as the
-/// tool's argument type reads it, and the words of a string, at any depth,
-/// that is taken only as some.
+/// with what the schema does not say: what the tool's argument type reads (the
+/// range of a number, a null for what may be left out, whether another field
+/// is refused), and the words, or the text it must be like, of a string at any
+/// depth that is not taken as any.
 pub async fn contract() -> Measured {
     let mut server = Server::start().await;
     let mut measured = Measured::default();
@@ -531,6 +532,7 @@ pub async fn contract() -> Measured {
         measured.refuse(&name, &tool.replies.refusals);
         let arguments = tool.arguments.unwrap_or_default();
         input.limit_as(&arguments);
+        input.null_as(&arguments);
 
         let mut calls = Vec::new();
         for call in calls_of(&name) {
@@ -550,7 +552,19 @@ pub async fn contract() -> Measured {
             // What the type refuses is known without a call that is taken.
             let listed = shape.words.clone().or(read.clone());
             shape.words.clone_from(&listed);
-            if calls.is_empty() || server.takes_at(&name, &calls, &place, FREE).await {
+            if calls.is_empty() {
+                continue;
+            }
+            let mut like = None;
+            for text in TEXTS {
+                if like.is_none() && server.takes_at(&name, &calls, &place, text).await {
+                    like = Some(text);
+                }
+            }
+            if let Some(like) = like {
+                if like != FREE {
+                    shape.limits.insert(TEXT_LIKE.to_string(), json!(like));
+                }
                 continue;
             }
             let mut taken = BTreeSet::new();
@@ -561,8 +575,9 @@ pub async fn contract() -> Measured {
             }
             if taken.is_empty() {
                 measured.unmeasured.push(format!(
-                    "{name}{at} is refused: add a call that takes it to accepted_calls of \
-                     mcp_tools.rs, or the type of its words to argument_words"
+                    "{name}{at} is refused: add a text it takes to TEXTS of samples.rs, the type \
+                     of its words to argument_words of mcp_tools.rs, or a call that may hold it \
+                     to accepted_calls there"
                 ));
                 continue;
             }

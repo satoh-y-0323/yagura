@@ -6,7 +6,10 @@
           "type": "string"
         },
         "room_id": {
-          "type": "string"
+          "type": [
+            "null",
+            "string"
+          ]
         }
       },
       "required": [
@@ -67,7 +70,10 @@
     "input": {
       "properties": {
         "force": {
-          "type": "boolean"
+          "type": [
+            "boolean",
+            "null"
+          ]
         },
         "window_id": {
           "type": "string"
@@ -114,22 +120,40 @@
                 "type": "array"
               },
               "effort": {
-                "type": "string"
+                "type": [
+                  "null",
+                  "string"
+                ]
               },
               "instruction": {
-                "type": "string"
+                "type": [
+                  "null",
+                  "string"
+                ]
               },
               "instruction_attachment_id": {
-                "type": "string"
+                "type": [
+                  "null",
+                  "string"
+                ]
               },
               "model": {
-                "type": "string"
+                "type": [
+                  "null",
+                  "string"
+                ]
               },
               "profile": {
-                "type": "string"
+                "type": [
+                  "null",
+                  "string"
+                ]
               },
               "role": {
-                "type": "string"
+                "type": [
+                  "null",
+                  "string"
+                ]
               },
               "task_id": {
                 "type": "string"
@@ -155,7 +179,10 @@
           "type": "array"
         },
         "ticket_ref": {
-          "type": "string"
+          "type": [
+            "null",
+            "string"
+          ]
         },
         "title": {
           "type": "string"
@@ -507,7 +534,10 @@
           "type": "string"
         },
         "task_id": {
-          "type": "string"
+          "type": [
+            "null",
+            "string"
+          ]
         }
       },
       "required": [
@@ -804,7 +834,10 @@
     "input": {
       "properties": {
         "name": {
-          "type": "string"
+          "type": [
+            "null",
+            "string"
+          ]
         }
       },
       "type": "object"
@@ -1396,7 +1429,10 @@
     "input": {
       "properties": {
         "name": {
-          "type": "string"
+          "type": [
+            "null",
+            "string"
+          ]
         },
         "plan_id": {
           "type": "string"
@@ -1492,28 +1528,52 @@
           "type": "array"
         },
         "cwd": {
-          "type": "string"
+          "type": [
+            "null",
+            "string"
+          ]
         },
         "detection": {
-          "type": "string"
+          "type": [
+            "null",
+            "string"
+          ]
         },
         "effort": {
-          "type": "string"
+          "type": [
+            "null",
+            "string"
+          ]
         },
         "model": {
-          "type": "string"
+          "type": [
+            "null",
+            "string"
+          ]
         },
         "name": {
-          "type": "string"
+          "type": [
+            "null",
+            "string"
+          ]
         },
         "profile": {
-          "type": "string"
+          "type": [
+            "null",
+            "string"
+          ]
         },
         "role": {
-          "type": "string"
+          "type": [
+            "null",
+            "string"
+          ]
         },
         "vendor": {
-          "type": "string"
+          "type": [
+            "null",
+            "string"
+          ]
         }
       },
       "type": "object"
@@ -1544,11 +1604,17 @@
         },
         "length": {
           "minimum": 0,
-          "type": "integer"
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "offset": {
           "minimum": 0,
-          "type": "integer"
+          "type": [
+            "integer",
+            "null"
+          ]
         }
       },
       "required": [
@@ -1596,15 +1662,24 @@
       "properties": {
         "after_seq": {
           "minimum": 0,
-          "type": "integer"
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "limit": {
           "maximum": 4294967295,
           "minimum": 0,
-          "type": "integer"
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "room_id": {
-          "type": "string"
+          "type": [
+            "null",
+            "string"
+          ]
         }
       },
       "type": "object"
@@ -1751,7 +1826,10 @@
         "lines": {
           "maximum": 4294967295,
           "minimum": 0,
-          "type": "integer"
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "window_id": {
           "type": "string"
@@ -1789,7 +1867,10 @@
           "type": "string"
         },
         "room_id": {
-          "type": "string"
+          "type": [
+            "null",
+            "string"
+          ]
         }
       },
       "required": [
@@ -1850,31 +1931,52 @@
     "input": {
       "properties": {
         "attachment_id": {
-          "type": "string"
+          "type": [
+            "null",
+            "string"
+          ]
         },
         "cwd": {
-          "type": "string"
+          "type": [
+            "null",
+            "string"
+          ]
         },
         "effort": {
-          "type": "string"
+          "type": [
+            "null",
+            "string"
+          ]
         },
         "model": {
-          "type": "string"
+          "type": [
+            "null",
+            "string"
+          ]
         },
         "name": {
-          "type": "string"
+          "type": [
+            "null",
+            "string"
+          ]
         },
         "note": {
           "type": "string"
         },
         "profile": {
-          "type": "string"
+          "type": [
+            "null",
+            "string"
+          ]
         },
         "reference": {
           "type": "string"
         },
         "window_id": {
-          "type": "string"
+          "type": [
+            "null",
+            "string"
+          ]
         }
       },
       "required": [
@@ -1996,7 +2098,10 @@
     "input": {
       "properties": {
         "attachment_id": {
-          "type": "string"
+          "type": [
+            "null",
+            "string"
+          ]
         },
         "outcome": {
           "enum": [
@@ -2081,22 +2186,40 @@
                 "type": "array"
               },
               "effort": {
-                "type": "string"
+                "type": [
+                  "null",
+                  "string"
+                ]
               },
               "instruction": {
-                "type": "string"
+                "type": [
+                  "null",
+                  "string"
+                ]
               },
               "instruction_attachment_id": {
-                "type": "string"
+                "type": [
+                  "null",
+                  "string"
+                ]
               },
               "model": {
-                "type": "string"
+                "type": [
+                  "null",
+                  "string"
+                ]
               },
               "profile": {
-                "type": "string"
+                "type": [
+                  "null",
+                  "string"
+                ]
               },
               "role": {
-                "type": "string"
+                "type": [
+                  "null",
+                  "string"
+                ]
               },
               "task_id": {
                 "type": "string"
@@ -2122,7 +2245,10 @@
           "type": "array"
         },
         "title": {
-          "type": "string"
+          "type": [
+            "null",
+            "string"
+          ]
         }
       },
       "required": [
@@ -2649,7 +2775,10 @@
     "input": {
       "properties": {
         "append_to": {
-          "type": "string"
+          "type": [
+            "null",
+            "string"
+          ]
         },
         "text": {
           "type": "string"
