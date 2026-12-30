@@ -1823,6 +1823,16 @@ PermissionRequest = { status = "waiting_approval", question = { "/tool_name" = "
   for before it is still open, by another agent of the same window for example,
   reads **Needs approval** until the daemon sees that permission go. One told
   with `running` meanwhile leaves that wait as it is.
+- While the screen shows a dialog that the detection definition says asks for a
+  permission (see [Dialogs that ask for a
+  permission](../crates/yagura-daemon/detection/README.md#dialogs-that-ask-for-a-permission)),
+  the window reads **Needs approval** whatever a hook told, and **Needs answer**
+  once the question's dialog takes its place. GitHub Copilot CLI can ask for a
+  tool and put a question in one reply: it runs the hooks of both, then shows
+  the permission, and the question after it. The question reads **Needs
+  approval** too when its hook runs before the tool's, because the second hook
+  counts as a report that came before the dialog, and when the window is
+  `running` between the two dialogs.
 - It ends with its wait, and like the line above it is not carried over what
   the daemon cannot see across. A wait no hook told of, such as a folder trust
   prompt, reads **Needs approval**, also right after a question. Nothing is
@@ -1840,6 +1850,9 @@ Which hooks each CLI runs, measured on Windows on 2026-12-30:
 | GitHub Copilot CLI 1.0.129 | `permissionRequest`, and `notification` (`permission_prompt`) | `preToolUse` (`toolName` is `ask_user`), and `notification` (`elicitation_dialog`) |
 | Grok Build 1.0.122 | `Notification` (`permission_prompt`) | `PreToolUse` (`toolName` is `ask_user_question`), and `Notification` (`elicitation_dialog`) |
 | Muse Code 1.5.5 | `PermissionRequest` (also when the tool is allowed by itself), and `Notification` (`permission_prompt`) | `Notification` (`question_prompt`) only |
+
+Muse Code's question tool needs choices. A question without any is an ordinary
+reply that ends the turn, so its window reads as `waiting_input`.
 
 Claude Code's `Notification` cannot tell the two apart: it is
 `permission_prompt` for a question too. No hook of Claude Code runs at its

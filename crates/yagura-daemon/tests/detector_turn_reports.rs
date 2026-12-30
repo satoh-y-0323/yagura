@@ -21,7 +21,7 @@ use std::time::Duration;
 use tokio::time::Instant;
 use yagura_daemon::DaemonConfig;
 use yagura_daemon::detector::engine::{
-    DetectorHandle, InputEcho, TURN_ACTIVE_QUIET, TURN_REPORT_STALE,
+    DetectorHandle, InputEcho, TURN_ACTIVE_QUIET, TURN_REPORT_STALE, WaitSeen,
 };
 use yagura_daemon::input_encode::NamedPress;
 use yagura_protocol::{DetectedStatus, UnknownReason, WindowStatus};
@@ -644,7 +644,7 @@ async fn a_screen_redrawn_with_the_cursor_shown_is_not_a_question_going() {
 
             assert!(statuses.try_recv().is_err(), "{status:?} was left");
             assert!(
-                !handle.question_gone().has_changed().unwrap(),
+                !handle.wait_seen().has_changed().unwrap(),
                 "{status:?} after {:?}",
                 String::from_utf8_lossy(partial)
             );
@@ -661,7 +661,7 @@ async fn a_dialog_seen_to_go_is_reported_though_the_status_is_never_left() {
     let engine = common::new_engine_sized(&definition, &config, COLS, ROWS);
     let screen = engine.screen().clone();
     let (handle, mut statuses) = DetectorHandle::spawn(engine.into_engine());
-    let mut gone = handle.question_gone();
+    let mut gone = handle.wait_seen();
     let step = Duration::from_millis(100);
 
     common::feed_handle(&screen, &handle, &approval());
@@ -709,6 +709,70 @@ async fn a_dialog_seen_to_go_is_reported_though_the_status_is_never_left() {
         statuses.try_recv().is_err(),
         "the status was confirmed left in between"
     );
+}
+
+/// A dialog of another kind that takes the place of the one a wait shows is told once it
+/// has held for the debounce, without the status being confirmed anew.
+#[tokio::test(start_paused = true)]
+async fn a_dialog_of_another_kind_is_told_once_it_has_held() {
+    let definition = SCREEN_DEF
+        .replace("confirm_ms = 5", "confirm_ms = 300")
+        .replace("pattern = 'Allow", "permission = true\npattern = 'Allow")
+        + "\n[[rules]]\nstatus = \"waiting_approval\"\npattern = 'Which one'\npriority = 15\n\
+           region = \"bottom\"\n";
+    let engine = common::new_engine_sized(&definition, &DaemonConfig::default(), COLS, ROWS);
+    let vt = engine.screen().clone();
+    let (handle, mut statuses) = DetectorHandle::spawn(engine.into_engine());
+    let mut seen = handle.wait_seen();
+    let show = |bytes: &[u8]| common::feed_handle(&vt, &handle, bytes);
+    let question = || screen("Which one?");
+    let shorter = Duration::from_millis(200);
+    let longer = Duration::from_millis(400);
+
+    show(&approval());
+    let confirmed = statuses.recv().await.expect("the driver runs").status;
+    assert_eq!(confirmed, DetectedStatus::WaitingApproval);
+    assert!(
+        seen.borrow_and_update().dialog.permission,
+        "told by the time the wait is"
+    );
+
+    for between in [question(), running_footer()] {
+        show(&between);
+        tokio::time::sleep(shorter).await;
+        show(&approval());
+        tokio::time::sleep(longer).await;
+        assert!(!seen.has_changed().unwrap(), "it only flickered");
+    }
+    // The time before something else showed does not count.
+    show(&question());
+    tokio::time::sleep(shorter).await;
+    show(&running_footer());
+    tokio::time::sleep(shorter / 4).await;
+    show(&question());
+    tokio::time::sleep(shorter).await;
+    assert!(!seen.has_changed().unwrap(), "counted anew");
+    tokio::time::sleep(shorter).await;
+    assert!(seen.has_changed().unwrap(), "no output came to wake it");
+    assert!(!seen.borrow_and_update().dialog.permission);
+
+    show(&approval());
+    tokio::time::sleep(longer).await;
+    assert!(seen.borrow_and_update().dialog.permission);
+    assert!(statuses.try_recv().is_err(), "the status never changed");
+
+    // What went is the dialog that had been told, and it stays told after the wait.
+    handle.notify_input(InputEcho::MayStartWork);
+    show(&running_footer());
+    tokio::time::sleep(longer).await;
+    let left = statuses.try_recv().expect("the wait was left").status;
+    assert_eq!(left, DetectedStatus::Running);
+    let WaitSeen { dialog, gone } = *seen.borrow_and_update();
+    assert!(gone.is_some_and(|gone| gone.permission) && dialog.permission);
+    show(&question());
+    tokio::time::sleep(longer).await;
+    assert!(statuses.try_recv().is_ok(), "the next wait is confirmed");
+    assert!(!seen.borrow().dialog.permission);
 }
 
 /// The return to the screen is scheduled by the engine's own deadline, not by

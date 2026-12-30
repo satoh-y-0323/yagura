@@ -23,9 +23,12 @@ confirm_ms = 300
 # the box's left border) rather than the box's wording. Highest priority:
 # a numbered option row starts with the same glyph as the composer. With the
 # session sidebar open (`←`) each row starts with the sidebar up to its first
-# `│`, and the box's own border follows it.
+# `│`, and the box's own border follows it. A question's hint is another row,
+# so this one says `permission`: when a tool that needs approval and a question
+# are asked for together, the hook of the question ran before this box shows.
 [[rules]]
 status = "waiting_approval"
+permission = true
 pattern = '(?i)^(?:[^│]*││\s{0,3}|[│\s]{0,4})↑/↓ to navigate\b'
 priority = 30
 region = "bottom"
@@ -53,13 +56,13 @@ pattern = '^\s{0,2}(?:/ search · |tab switch tabs\b)|→ focus timeline\b'
 priority = 15
 region = "bottom"
 
-# The footer under a composer that waits for the next instruction, or whose
-# turn was just cancelled. It outranks the question below, so a question's hint
+# The footer under a composer that waits for the next instruction, in each mode
+# `Shift+Tab` goes through, or whose turn was just cancelled. It outranks the question below, so a question's hint
 # quoted in the history is not read as one; a turn's footer does so by its own
 # rule.
 [[rules]]
 status = "waiting_input"
-pattern = '^(?:[^│]*│)?\s+(?:← open sidebar · )?(?:Interactive · |\S Cancelling\b)| · / commands\b|← use sidebar · '
+pattern = '^(?:[^│]*│)?\s+(?:← open sidebar · )?(?:(?:Interactive|Plan|Autopilot) · |\S Cancelling\b)| · / commands\b|← use sidebar · '
 priority = 14
 region = "bottom"
 
@@ -68,10 +71,10 @@ region = "bottom"
 # the place of the composer and its footer, but typing an answer under `Other`
 # opens an input row below the hint, out of the bottom rows' reach, so every
 # row is read. Above the composer's border, which that input row has too
-# (checked on 1.0.129).
+# (checked on 1.0.129). A narrow window can wrap the hint right after it.
 [[rules]]
 status = "waiting_approval"
-pattern = '^(?:[^│]*│)?\s{0,3}(?:↑/↓ select · )?(?:space toggle · )?enter accept ·'
+pattern = '^(?:[^│]*│)?\s{0,3}(?:↑/↓ select · )?(?:space toggle · )?enter accept(?: ·|\s*$)'
 priority = 12
 region = "screen"
 

@@ -271,6 +271,10 @@ pub struct Rule {
     pub priority: i64,
     /// The screen region `pattern` is matched against.
     pub region: Region,
+    /// Whether the dialog `pattern` finds asks for a permission and is never a
+    /// question; only ever set on a `WaitingApproval` rule. `false` says
+    /// nothing about the dialog.
+    pub permission: bool,
 }
 
 /// A fully parsed and validated detection definition.
@@ -410,6 +414,12 @@ pub enum DefinitionError {
         #[source]
         source: regex::Error,
     },
+    /// A rule with `permission` has a `status` no permission is asked in.
+    #[error("a rule's permission needs status \"waiting_approval\", not {status:?}")]
+    PermissionOfOtherStatus {
+        /// The rule's status.
+        status: WindowStatus,
+    },
 }
 
 /// Raw, pre-validation representation of `[[rules]]`. `pattern` is kept as a
@@ -423,6 +433,8 @@ struct RawRule {
     pattern: String,
     priority: i64,
     region: Region,
+    #[serde(default)]
+    permission: Option<bool>,
 }
 
 /// Raw, pre-validation representation of the whole document. Deserializing
@@ -479,11 +491,15 @@ fn compile_pattern(pattern: String) -> Result<Regex, DefinitionError> {
 }
 
 fn compile_rule(raw: RawRule) -> Result<Rule, DefinitionError> {
+    if raw.permission.is_some() && raw.status != WindowStatus::WaitingApproval {
+        return Err(DefinitionError::PermissionOfOtherStatus { status: raw.status });
+    }
     Ok(Rule {
         status: raw.status,
         pattern: compile_pattern(raw.pattern)?,
         priority: raw.priority,
         region: raw.region,
+        permission: raw.permission.unwrap_or(false),
     })
 }
 
@@ -506,7 +522,8 @@ fn compile_turn_end_key(raw: RawTurnEndKey) -> Result<TurnEndKey, DefinitionErro
 ///
 /// Returns [`DefinitionError`] for oversized input, malformed TOML, unknown
 /// enum values, missing required keys, an unsupported `schema_version`, more
-/// than [`MAX_RULES`] rules, or a pattern that fails to compile (a rule's,
+/// than [`MAX_RULES`] rules, a rule whose `permission` has another `status`
+/// than `waiting_approval`, or a pattern that fails to compile (a rule's,
 /// the composer's, or `[turn_end_key] shown`). A `[turn_end_key]` table whose
 /// `key` is not a known key word, or that lacks `key` or `shown`, is a
 /// [`DefinitionError::Toml`].

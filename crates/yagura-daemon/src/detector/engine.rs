@@ -32,7 +32,7 @@ use tracing::Instrument;
 use yagura_protocol::{DetectedStatus, UnknownReason, WindowStatus};
 
 use crate::DaemonConfig;
-use crate::detector::definition::{Definition, Region, TurnEndKey};
+use crate::detector::definition::{Definition, Region, Rule, TurnEndKey};
 use crate::detector::reading::{self, CopyCounts, SharedCopy};
 use crate::detector::source::TurnReport;
 use crate::handoff;
@@ -156,6 +156,38 @@ enum Typed {
     Submitted,
 }
 
+/// The dialog a wait for approval shows, as the rules read it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Dialog {
+    /// The rule that reads it says that it asks for a permission.
+    pub permission: bool,
+    /// When it was first read.
+    pub since: Instant,
+}
+
+/// A wait on the user that a finished screen no longer showed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Gone {
+    /// When it was first seen gone.
+    pub at: Instant,
+    /// Whether what went is a dialog that asked for a permission.
+    pub permission: bool,
+}
+
+/// What the screen tells of the confirmed wait on the user that its status
+/// does not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WaitSeen {
+    /// The dialog of the latest wait for approval, changed only once another
+    /// kind of dialog has held for the debounce. Stays as it is after the
+    /// wait, until the next one is confirmed.
+    pub dialog: Dialog,
+    /// The last wait first seen gone while it was still the confirmed status,
+    /// after an answer was typed. The debounce may never confirm that the
+    /// window left it, when the next question shows soon enough.
+    pub gone: Option<Gone>,
+}
+
 /// Whether `status` is one a CLI asks its user something in.
 fn asks_user(status: DetectedStatus) -> bool {
     matches!(
@@ -225,6 +257,8 @@ struct ScreenReading {
     cursor_hidden: bool,
     /// What the definition's rules say about this screen.
     rule: Option<WindowStatus>,
+    /// That rule says that the dialog asks for a permission.
+    permission: bool,
     /// The bottom rows show the definition's `turn_end_key.shown`.
     shows_turn_end_key: bool,
 }
@@ -284,11 +318,10 @@ pub struct DetectionEngine {
     /// What was typed since the wait on the user that is confirmed was first
     /// seen; `None` while no such wait shows.
     question_typed: Option<Typed>,
-    /// When a finished screen was last first seen without the wait on the user
-    /// that was still confirmed, after an answer was typed. The debounce may
-    /// never confirm that the window left it, when the next question shows
-    /// soon enough.
-    question_gone_at: Option<Instant>,
+    /// The dialog the last finished screen showed; `None` when no rule read a
+    /// wait for approval on it.
+    dialog_read: Option<Dialog>,
+    wait_seen: WaitSeen,
     /// Whether any status report has reached this engine.
     reports_seen: bool,
     /// When a rule of the screen first confirmed `Running`; a turn a report
@@ -442,7 +475,14 @@ impl DetectionEngine {
             held_since: None,
             report_watch: Arc::new(ReportWatch::default()),
             question_typed: None,
-            question_gone_at: None,
+            dialog_read: None,
+            wait_seen: WaitSeen {
+                dialog: Dialog {
+                    permission: false,
+                    since: now,
+                },
+                gone: None,
+            },
             reports_seen: false,
             first_screen_running_at: None,
             inherited_turn: None,
@@ -849,14 +889,16 @@ impl DetectionEngine {
         let shows_turn_end_key = lines
             .as_ref()
             .is_some_and(|lines| self.shows_turn_end_key(&lines.bottom));
+        // Matched after the copy is read, so the reader does not hold it
+        // through the regular expressions.
+        let rule = lines.and_then(|lines| self.match_rules(&lines));
         ScreenReading {
             shows_turn_end_key,
             rebuilt: counts != self.counts,
             counts,
             cursor_hidden,
-            // Matched after the copy is read, so the reader does not hold it
-            // through the regular expressions.
-            rule: lines.and_then(|lines| self.match_rules(&lines)),
+            rule: rule.map(|rule| rule.status),
+            permission: rule.is_some_and(|rule| rule.permission),
         }
     }
 
@@ -910,6 +952,9 @@ impl DetectionEngine {
 
         if self.raw.status() != self.confirmed {
             earliest = min_deadline(earliest, self.raw.since().checked_add(self.confirm));
+        }
+        if let Some(dialog) = self.other_dialog() {
+            earliest = min_deadline(earliest, dialog.since.checked_add(self.confirm));
         }
         if let Some(held_since) = self.held_since {
             earliest = min_deadline(
@@ -982,6 +1027,7 @@ impl DetectionEngine {
             let evidence_at = self.held_since.unwrap_or(now);
             self.held_since = None;
             self.settle_answered_approval(now, reading.rule);
+            self.note_dialog(now, reading);
             let judged = self.judge(now, reading.rule);
             if let RawJudgement::Status(status) = judged {
                 self.note_question(now, status, reading.rule);
@@ -1003,7 +1049,34 @@ impl DetectionEngine {
         {
             return self.confirm_now(self.raw.status(), reading.rule);
         }
+        if let Some(dialog) = self.other_dialog()
+            && now.saturating_duration_since(dialog.since) >= self.confirm
+        {
+            self.wait_seen.dialog = dialog;
+        }
         None
+    }
+
+    /// Notes which dialog a finished screen shows. One that gives way for a
+    /// moment, to anything, is counted anew.
+    fn note_dialog(&mut self, now: Instant, reading: &ScreenReading) {
+        let permission =
+            (reading.rule == Some(WindowStatus::WaitingApproval)).then_some(reading.permission);
+        if self.dialog_read.map(|dialog| dialog.permission) != permission {
+            self.dialog_read = permission.map(|permission| Dialog {
+                permission,
+                since: now,
+            });
+        }
+    }
+
+    /// The dialog that shows in the confirmed wait for approval when it is of
+    /// another kind than the one that wait is known by.
+    fn other_dialog(&self) -> Option<Dialog> {
+        self.dialog_read.filter(|dialog| {
+            self.confirmed == DetectedStatus::WaitingApproval
+                && dialog.permission != self.wait_seen.dialog.permission
+        })
     }
 
     /// Notes whether a finished screen, judged `status`, still shows the wait
@@ -1030,7 +1103,10 @@ impl DetectionEngine {
         };
         if self.question_typed >= Some(answered) {
             self.question_typed = None;
-            self.question_gone_at = Some(now);
+            self.wait_seen.gone = Some(Gone {
+                at: now,
+                permission: self.wait_seen.dialog.permission,
+            });
         }
     }
 
@@ -1184,6 +1260,16 @@ impl DetectionEngine {
             }
         }
         self.confirmed = status;
+        if status == DetectedStatus::WaitingApproval {
+            // A wait only a report tells of shows no dialog a rule knows.
+            let dialog = self.dialog_read.unwrap_or(Dialog {
+                permission: false,
+                since: Instant::now(),
+            });
+            if dialog.permission != self.wait_seen.dialog.permission {
+                self.wait_seen.dialog = dialog;
+            }
+        }
         self.question_typed = asks_user(status).then_some(Typed::Nothing);
         if status == DetectedStatus::Running
             && self.first_screen_running_at.is_none()
@@ -1221,25 +1307,21 @@ impl DetectionEngine {
 
     /// The highest-priority rule matching `lines`, the screen's rows with the
     /// composer's body taken out. Runs after the model's lock is released.
-    fn match_rules(&self, lines: &RuleLines) -> Option<WindowStatus> {
+    fn match_rules(&self, lines: &RuleLines) -> Option<&Rule> {
         let definition = self.definition.as_ref()?;
         let bottom = &lines.bottom;
-        let matched = definition
-            .rules
-            .iter()
-            .find(|rule| {
-                let rows = match rule.region {
-                    Region::Bottom => bottom.as_slice(),
-                    Region::Screen => lines.screen.as_deref().unwrap_or_default(),
-                };
-                rows.iter().any(|line| rule.pattern.is_match(line))
-            })
-            .map(|rule| rule.status);
+        let matched = definition.rules.iter().find(|rule| {
+            let rows = match rule.region {
+                Region::Bottom => bottom.as_slice(),
+                Region::Screen => lines.screen.as_deref().unwrap_or_default(),
+            };
+            rows.iter().any(|line| rule.pattern.is_match(line))
+        });
         // Diagnostic aid for definition authors: at debug level the daemon
         // logs what the engine matched against, so a pattern mismatch can be
         // diagnosed from the log alone.
         tracing::debug!(
-            matched = ?matched,
+            matched = ?matched.map(|rule| rule.status),
             lines = ?bottom,
             screen = ?lines.screen,
             "detector match window"
@@ -1412,7 +1494,7 @@ pub struct DetectorHandle {
     /// An output arrival is queued and not yet taken up by the driver task.
     output_pending: Arc<AtomicBool>,
     report_watch: Arc<ReportWatch>,
-    question_gone: watch::Receiver<Option<Instant>>,
+    wait_seen: watch::Receiver<WaitSeen>,
     /// The engine's definition has a `[turn_end_key]`.
     has_turn_end_key: bool,
 }
@@ -1435,7 +1517,7 @@ impl DetectorHandle {
         let report_watch = Arc::clone(&engine.report_watch);
         let output_pending = Arc::new(AtomicBool::new(false));
         let has_turn_end_key = engine.turn_end_key().is_some();
-        let (question_gone_tx, question_gone) = watch::channel(None);
+        let (wait_seen_tx, wait_seen) = watch::channel(engine.wait_seen);
 
         let mut engine = engine;
         let pending = Arc::clone(&output_pending);
@@ -1462,10 +1544,12 @@ impl DetectorHandle {
                     };
                     engine = stepped;
                     engine.publish_report_gap();
-                    question_gone_tx.send_if_modified(|gone_at| {
-                        let gone = *gone_at != engine.question_gone_at;
-                        *gone_at = engine.question_gone_at;
-                        gone
+                    // Before the status, whose reader looks here for the
+                    // dialog it was confirmed on.
+                    wait_seen_tx.send_if_modified(|seen| {
+                        let changed = *seen != engine.wait_seen;
+                        *seen = engine.wait_seen;
+                        changed
                     });
                     if let Some(status) = changed
                         && status_tx
@@ -1487,7 +1571,7 @@ impl DetectorHandle {
                 commands: command_tx,
                 output_pending,
                 report_watch,
-                question_gone,
+                wait_seen,
                 has_turn_end_key,
             },
             status_rx,
@@ -1503,12 +1587,11 @@ impl DetectorHandle {
         }
     }
 
-    /// When the screen was last first seen without the wait on the user that
-    /// was still the confirmed status, after an answer was typed; the channel
-    /// closes with the driver task.
+    /// What the screen tells of the wait on the user besides its status; the
+    /// channel closes with the driver task.
     #[must_use]
-    pub fn question_gone(&self) -> watch::Receiver<Option<Instant>> {
-        self.question_gone.clone()
+    pub fn wait_seen(&self) -> watch::Receiver<WaitSeen> {
+        self.wait_seen.clone()
     }
 
     /// Reports an input write to the engine (see [`DetectionEngine::on_input`]).

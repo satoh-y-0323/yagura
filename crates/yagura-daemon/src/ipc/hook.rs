@@ -238,6 +238,10 @@ impl IpcServer {
             .status
             .filter(|&status| reports && HookEffect::Status(status).applies_to(origin));
 
+        if event.status.is_none() {
+            entry.note_hook_without_status();
+        }
+
         // A stop leaves the inbox alone: what waits there is the next door's.
         if let TurnRole::Stop(answer) = role
             && HookEffect::Stop.applies_to(origin)

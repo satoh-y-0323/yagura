@@ -180,12 +180,15 @@ bottom_line_count = 5          # optional; height of the window (ending at
 confirm_ms = 300               # how long a raw judgement must hold before it
                                # becomes the confirmed status. Default: 300
 
-[[rules]]                      # zero or more; all four keys are required
+[[rules]]                      # zero or more; the four keys without
+                               # "optional" are required
 status = "waiting_approval"    # one of the seven statuses below
 pattern = 'Do you want to proceed\?'
 priority = 30                  # larger wins when several rules match
 region = "bottom"              # "bottom" or "screen"; see What patterns
                                # are matched against
+permission = true              # optional; only with "waiting_approval".
+                               # See Dialogs that ask for a permission
 
 [quiescence]                   # optional; both keys required when present
 status = "idle"
@@ -227,7 +230,7 @@ Statuses: `running`, `waiting_input`, `waiting_approval`, `interrupted`,
 Rejection is always loud: unknown keys -- at the top level and inside
 `[debounce]`, `[quiescence]`, `[activity]`, `[composer]`,
 `[requests]`, `[turn_end_key]` and each `[[rules]]` entry alike -- unknown status/region values, missing required keys, an
-unsupported `schema_version`, an uncompilable `pattern`, more than 200 rules, or a source
+unsupported `schema_version`, an uncompilable `pattern`, a `permission` in a rule of another status than `waiting_approval`, more than 200 rules, or a source
 file larger than 256 KiB all fail the load instead of being ignored.
 
 The keys of the daemon's typing, which is gone, still load, each with one
@@ -345,6 +348,25 @@ the press. If you keep a copy of `copilot-cli.toml` there, add the bundled
 
 The bundled `copilot-cli` definition declares `ctrl_c`, shown as
 `ctrl+c interrupt`. No other bundled definition has the table.
+
+### Dialogs that ask for a permission
+
+`permission = true` in a rule says that the dialog it reads asks for a
+permission, or for trust in a folder, and is never a question. While such a
+dialog shows, the window reads **Needs approval**, also when a hook told of a
+question (see
+[A question or a permission](../../../profiles/README.md#a-question-or-a-permission)).
+What the hook told is kept: once a dialog that a rule without the key reads has
+taken its place for `confirm_ms`, the window reads **Needs answer**.
+
+The key changes that word only. The status, when it is confirmed, what waits
+for it and the approval gates stay the same, and a rule without the key does
+not say that its dialog is a question. A definition without the key works as it
+did before there was one. A daemon that does not know the key cannot load a
+definition that has it.
+
+The bundled `copilot-cli`, `grok-build` and `muse-code` definitions set it.
+Claude Code and Codex CLI show the same key hint for both, so theirs do not.
 
 ### What patterns are matched against
 
@@ -939,6 +961,14 @@ the new daemon cannot tell when that turn began.
   window and of a running turn outrank it, so the same hint quoted in the
   history changes nothing under them; under a footer the definition does not
   know, the window reads as `waiting_approval` while the quote is on the screen.
+- **Muse Code's question is looked for in the bottom 8 rows**, above the input
+  line, which stays drawn. A draft kept there from before the question takes
+  rows of its own: with 4 rows or more at 88 columns, and with fewer where the
+  key hint wraps, the hint is out of reach and the window reads as
+  `waiting_input` until the question is answered.
+  A reply that ends with the text of that hint, at the hint's indent, reads as
+  `waiting_approval` while it stands right above the input line of a window that
+  waits for input. Under a running turn it does not.
 - **GitHub Copilot CLI's session sidebar can take the keys.** While the
   sidebar holds the focus, and on the tabs other than Current, keys act on a
   list rather than reaching the input line, so the window reads as `unknown`

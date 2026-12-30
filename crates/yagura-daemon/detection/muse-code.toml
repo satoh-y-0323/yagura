@@ -22,18 +22,19 @@ confirm_ms = 300
 # approval boxes (checked on 1.4.12).
 [[rules]]
 status = "waiting_approval"
+permission = true
 pattern = 'Change approval defaults in /permissions|Use Up/Down or 1/2, then Enter\. Esc quits\.'
 priority = 30
 region = "bottom"
 
-# A question: the start of its key hint, for one choice or several, and the row
-# that sends the answers once each of several questions has one. The composer
-# stays drawn below, so both are read by the dialog's own indent: the history
-# near the bottom must not read as one (checked on 1.5.5).
+# A question: the start of its key hint, for one choice or several, and the last
+# row of the list that sends the answers once each of several questions has one.
+# The composer stays drawn below, so both are read by the dialog's own indent,
+# and below a turn's status line, which no question shows (checked on 1.5.5).
 [[rules]]
 status = "waiting_approval"
-pattern = '^  Enter to (?:select · ↑/↓ to move|toggle · Submit row to continue)|^(?:  ⟩ |    )Submit answers\s*$'
-priority = 30
+pattern = '^  Enter to (?:select · ↑/↓ to move|toggle · Submit row to continue)|^(?:  ⟩ |    )Interrupt turn\s*$'
+priority = 15
 region = "bottom"
 
 # The status line a turn draws above the composer; its leading word changes

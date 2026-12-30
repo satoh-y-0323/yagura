@@ -81,6 +81,13 @@ status = \"waiting_approval\"
 pattern = 'ASKS-NOW'
 priority = 10
 region = \"bottom\"
+
+[[rules]]
+status = \"waiting_approval\"
+permission = true
+pattern = 'PERMIT-NOW'
+priority = 5
+region = \"bottom\"
 ";
 const LARGE_INPUT_BYTES: usize = 1024 * 1024;
 const EVENT_FORM_PROFILE_ID: &str = "hook-door-event-form";
@@ -295,6 +302,26 @@ impl Setup {
         self.h.write_input(&self.window_id, screen).await;
         let mut client = self.h.connect().await;
         wait_until_status(&mut client, &self.window_id, status).await;
+    }
+
+    /// Has a [`Screen::Asking`] window show the dialog `next` in place of what it shows,
+    /// with no screen in between that neither is on.
+    async fn swap_dialog(&self, next: &str) {
+        let screen = format!("{next}\r").repeat(7);
+        self.h.write_input(&self.window_id, screen.as_bytes()).await;
+    }
+
+    /// Waits until the window tells whether it wants an answer as `expected`.
+    async fn until_wants_answer(&self, expected: bool, why: &str) {
+        let deadline = tokio::time::Instant::now() + common::HANG_GUARD;
+        while self.status_detail().await.wants_answer != expected {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "{why}: never wants_answer: {expected}"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(self.status().await, WindowStatus::WaitingApproval, "{why}");
     }
 
     async fn status(&self) -> WindowStatus {
@@ -1209,6 +1236,15 @@ async fn a_shipped_profile_s_hooks_say_what_the_cli_asks_and_does_or_nothing() {
             Nothing,
             "",
         ),
+        // A stop that hands nothing over still ends the turn.
+        (
+            "muse-code",
+            "Stop",
+            r#"{"stop_hook_active":true}"#,
+            Unknown,
+            Nothing,
+            "",
+        ),
     ];
     let mut client = setup.h.connect().await;
     for (profile, event, input, status, kind, text) in cases {
@@ -1364,6 +1400,85 @@ async fn only_the_wait_a_hook_told_as_a_question_wants_an_answer() {
             "{profile} {event} {input}: the next wait, of which no hook told"
         );
     }
+}
+
+/// Muse Code runs its permission hook also for a tool it allows by itself, and the hook of
+/// the tool's end reports no status. A question after that is not behind a permission,
+/// whichever of its hook and its dialog comes first; one after a permission that shows is.
+#[tokio::test]
+async fn a_question_after_a_tool_allowed_by_itself_wants_an_answer() {
+    const PERMISSION: (&str, &str) = (
+        "PermissionRequest",
+        r#"{"tool_name":"powershell","tool_input":{"command":"ls"}}"#,
+    );
+    const QUESTION: (&str, &str) = ("Notification", r#"{"notification_type":"question_prompt"}"#);
+    let setup = Setup::start_with_config(Screen::Asking, true, |config| {
+        config.status_event_burst = 1_000;
+    })
+    .await;
+    let hook = async |(event, input): (&str, &str)| {
+        let args = ["--hook", "muse-code", event];
+        let (output, _) = setup.run(&args, input.as_bytes().to_vec()).await;
+        assert!(output.status.success(), "{event}: {}", describe(&output));
+    };
+    for end in ["PostToolUse", "PostToolUseFailure"] {
+        for is_hook_first in [true, false] {
+            setup.show_dialog(false).await;
+            hook(PERMISSION).await;
+            hook((end, "{}")).await;
+            if is_hook_first {
+                hook(QUESTION).await;
+                setup.show_dialog(true).await;
+            } else {
+                setup.show_dialog(true).await;
+                hook(QUESTION).await;
+            }
+            assert!(
+                setup.status_detail().await.wants_answer,
+                "{end}, hook first: {is_hook_first}"
+            );
+        }
+
+        setup.show_dialog(false).await;
+        hook(PERMISSION).await;
+        setup.show_dialog(true).await;
+        hook((end, "{}")).await;
+        let asks = (StatusDetailKind::Asks, Some("powershell: ls".to_string()));
+        assert_eq!(setup.detail().await, asks, "{end} of another agent's tool");
+        hook(QUESTION).await;
+        assert!(
+            !setup.status_detail().await.wants_answer,
+            "{end}: behind it"
+        );
+    }
+}
+
+/// GitHub Copilot CLI can ask for a tool and a question together: both hooks run, then the
+/// permission shows, and the question takes its place without the window leaving the wait.
+#[tokio::test]
+async fn a_question_asked_for_with_a_tool_wants_an_answer_once_its_dialog_shows() {
+    let setup = Setup::start_with_config(Screen::Asking, true, |config| {
+        config.status_event_burst = 1_000;
+    })
+    .await;
+    setup.show_dialog(false).await;
+    for tool in ["powershell", "ask_user"] {
+        let input = format!(r#"{{"toolName":"{tool}"}}"#);
+        let args = ["--hook", "copilot-cli", "preToolUse"];
+        let (output, _) = setup.run(&args, input.into_bytes()).await;
+        assert!(output.status.success(), "{tool}: {}", describe(&output));
+    }
+    setup.swap_dialog("PERMIT-NOW").await;
+    let mut client = setup.h.connect().await;
+    wait_until_status(&mut client, &setup.window_id, WindowStatus::WaitingApproval).await;
+    assert!(!setup.status_detail().await.wants_answer, "the permission");
+
+    let mut statuses = setup.entry().subscribe_status();
+    setup.swap_dialog("ASKS-NOW").await;
+    setup.until_wants_answer(true, "the question").await;
+    setup.swap_dialog("PERMIT-NOW").await;
+    setup.until_wants_answer(false, "another permission").await;
+    assert!(statuses.try_recv().is_err(), "the status never changed");
 }
 
 /// A request for the user's permission tells the wait of the windows it names as the window

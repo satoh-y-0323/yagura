@@ -31,7 +31,7 @@ use crate::attachment_store::ReaderGrant;
 use crate::config::DaemonConfig;
 use crate::detector::definition::{Definition, DefinitionError, is_valid_detection_name};
 use crate::detector::engine::{
-    ConfirmedStatus, DetectionEngine, DetectorHandle, InputEcho, ReportsExpected,
+    ConfirmedStatus, DetectionEngine, DetectorHandle, InputEcho, ReportsExpected, WaitSeen,
 };
 use crate::detector::layers::{DefinitionSource, DetectionLayers, LayerError, ResolvedDefinition};
 use crate::holder_host::HolderHost;
@@ -1534,6 +1534,11 @@ impl WindowEntry {
     /// not recorded: the words before it may no longer hold.
     pub(crate) fn withdraw_said(&self, status: WindowStatus) {
         self.status_gate.withdraw(status);
+    }
+
+    /// Tells the window that its CLI ran a hook that reports no status.
+    pub(crate) fn note_hook_without_status(&self) {
+        self.status_gate.other_hook_ran();
     }
 
     /// How many reported statuses this window's detector has been given; see
@@ -3158,7 +3163,7 @@ impl WindowRegistry {
         spawn_status_forwarder(
             Arc::downgrade(&entry),
             detected_rx,
-            detector_handle.question_gone(),
+            detector_handle.wait_seen(),
         );
         drop(detector_handle);
 
@@ -3583,13 +3588,13 @@ impl WindowRegistry {
                 watch(&entry);
             }
         }
-        let question_gone = detector_handle.question_gone();
+        let wait_seen = detector_handle.wait_seen();
         spawn_exit_watcher(
             Arc::clone(&placeholder.session),
             detector_handle,
             Arc::downgrade(&entry),
         );
-        spawn_status_forwarder(Arc::downgrade(&entry), detected_rx, question_gone);
+        spawn_status_forwarder(Arc::downgrade(&entry), detected_rx, wait_seen);
         self.participation.raise();
         true
     }
@@ -4835,7 +4840,10 @@ fn boundary_summary(err: &DefinitionError, rendered: &str) -> String {
         | DefinitionError::SourceTooLarge { .. }
         | DefinitionError::Toml(_)
         | DefinitionError::UnsupportedSchemaVersion { .. }
-        | DefinitionError::TooManyRules { .. } => summarize_definition_load_failure(rendered),
+        | DefinitionError::TooManyRules { .. }
+        | DefinitionError::PermissionOfOtherStatus { .. } => {
+            summarize_definition_load_failure(rendered)
+        }
     }
 }
 
@@ -4945,8 +4953,8 @@ pub(crate) fn spawn_exit_watcher(
 }
 
 /// Consumes one window's confirmed-status stream and publishes each status
-/// through [`WindowEntry::publish_confirmed`], and tells the window of each
-/// question `question_gone` reports gone. Once the stream ends -- the
+/// through [`WindowEntry::publish_confirmed`], and tells the window which
+/// dialog `wait_seen` shows and of each question it reports gone. Once the stream ends -- the
 /// driver task finished or died -- it fails a window that has not exited
 /// back to `Unknown(DetectorStopped)`.
 ///
@@ -4955,9 +4963,10 @@ pub(crate) fn spawn_exit_watcher(
 pub(crate) fn spawn_status_forwarder(
     entry: Weak<WindowEntry>,
     mut detected_rx: mpsc::UnboundedReceiver<ConfirmedStatus>,
-    mut question_gone: watch::Receiver<Option<tokio::time::Instant>>,
+    mut wait_seen: watch::Receiver<WaitSeen>,
 ) {
     tokio::spawn(async move {
+        let mut gone = None;
         loop {
             // Whatever order the two are taken in, the instants say which
             // question is meant.
@@ -4966,15 +4975,24 @@ pub(crate) fn spawn_status_forwarder(
                     Some(confirmed) => Ok(confirmed),
                     None => break,
                 },
-                Ok(()) = question_gone.changed() => Err(*question_gone.borrow_and_update()),
+                Ok(()) = wait_seen.changed() => Err(*wait_seen.borrow_and_update()),
             };
             let Some(entry) = entry.upgrade() else {
                 break;
             };
             match step {
-                Ok(confirmed) => entry.publish_confirmed(confirmed),
-                Err(Some(gone_at)) => entry.status_gate.question_gone(gone_at),
-                Err(None) => {}
+                Ok(confirmed) => {
+                    let dialog = wait_seen.borrow().dialog;
+                    entry.status_gate.dialog_shows(dialog);
+                    entry.publish_confirmed(confirmed);
+                }
+                Err(seen) => {
+                    if let Some(went) = seen.gone.filter(|_| seen.gone != gone) {
+                        entry.status_gate.question_gone(went);
+                    }
+                    gone = seen.gone;
+                    entry.status_gate.dialog_shows(seen.dialog);
+                }
             }
         }
         if let Some(entry) = entry.upgrade() {
@@ -5057,6 +5075,7 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+    use crate::detector::engine::{Dialog, Gone};
 
     /// On a paused clock, reached only once nothing else can run: a lookup
     /// that has not finished by then is waiting on something other than time.
@@ -5079,6 +5098,46 @@ mod tests {
             name: Some(name.to_string()),
             on_name_taken: OnNameTaken::Refuse,
             ..played_request()
+        }
+    }
+
+    /// The dialog a wait shows changes on the same channel, after the question that went.
+    #[tokio::test]
+    async fn a_question_seen_to_go_is_told_once_however_the_dialog_changes_after_it() {
+        let registry = WindowRegistry::new(DaemonConfig::default());
+        let (opened, _holder) = registry.open_played(played_request()).await;
+        let entry = opened.entry;
+        tokio::time::pause();
+        entry.confirm(DetectedStatus::WaitingApproval);
+        for question in ["one", "two"] {
+            let line = Some(question.to_string());
+            entry.status_gate.tell(WindowStatus::WaitingApproval, line);
+        }
+        let now = tokio::time::Instant::now();
+        let dialog = |permission| Dialog {
+            permission,
+            since: now,
+        };
+        let (wait_seen, seen) = watch::channel(WaitSeen {
+            dialog: dialog(false),
+            gone: None,
+        });
+        let (_confirmed, detected_rx) = mpsc::unbounded_channel();
+        spawn_status_forwarder(Arc::downgrade(&entry), detected_rx, seen);
+        let gone = Some(Gone {
+            at: now,
+            permission: false,
+        });
+        for permission in [false, true] {
+            let dialog = dialog(permission);
+            wait_seen.send_replace(WaitSeen { dialog, gone });
+            // Too short for the window's own detector to confirm anything.
+            tokio::time::sleep(Duration::from_millis(1)).await;
+            assert_eq!(
+                entry.status_gate.report().detail.text.as_deref(),
+                Some("two"),
+                "only the first went; a permission shows: {permission}"
+            );
         }
     }
 

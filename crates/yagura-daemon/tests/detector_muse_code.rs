@@ -237,6 +237,30 @@ async fn muse_code_definition_classifies_captured_screens() {
     );
 }
 
+/// A running command can print what a question's rows read.
+#[tokio::test]
+async fn muse_code_definition_does_not_read_a_question_in_a_running_commands_output() {
+    tokio::time::pause();
+    let source = repo_definition_text("muse-code.toml");
+    let mut lines: Vec<&str> = FIXTURE_88X30_V1420_RUNNING_TOOL_OUTPUT.lines().collect();
+    let last_output = lines
+        .iter()
+        .position(|line| line.contains("(ctrl+b to send to background)"))
+        .expect("the command's last row is in the capture");
+
+    for quoted in [
+        "  Enter to select · ↑/↓ to move · Esc to interrupt",
+        "    Interrupt turn",
+    ] {
+        lines[last_output - 1] = quoted;
+        assert_eq!(
+            judge(&source, 88, 30, &lines).await,
+            WindowStatus::Running,
+            "{quoted:?}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn muse_code_definition_leaves_an_unmatched_screen_unknown() {
     tokio::time::pause();

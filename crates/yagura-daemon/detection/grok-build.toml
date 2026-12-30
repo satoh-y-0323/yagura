@@ -19,6 +19,7 @@ confirm_ms = 300
 # turn's `Ctrl+c:cancel` stays in the footer while the box is shown (1.0.70).
 [[rules]]
 status = "waiting_approval"
+permission = true
 pattern = '\d+/\d+:select|Tab/Space:permission'
 priority = 30
 region = "bottom"
@@ -63,6 +64,7 @@ region = "bottom"
 # screen with no composer box, turn, history focus or permission box (1.0.70).
 [[rules]]
 status = "waiting_approval"
+permission = true
 pattern = '^\s*Do you trust the contents of this directory\?\s*$'
 priority = 5
 region = "screen"

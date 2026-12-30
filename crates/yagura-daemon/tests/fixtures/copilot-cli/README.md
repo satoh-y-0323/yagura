@@ -1,6 +1,6 @@
 # GitHub Copilot CLI screen fixtures
 
-Forty-nine real-session captures, used by `tests/detector_copilot_cli.rs` to exercise
+Fifty real-session captures, used by `tests/detector_copilot_cli.rs` to exercise
 `crates/yagura-daemon/detection/copilot-cli.toml` against real screen content
 instead of hand-written approximations.
 
@@ -14,7 +14,7 @@ them only after a GUI view had sent the window its palette. The fixtures without
 a suffix are the first; the `-no-palette` ones are the second.
 The two dialogs (`trust`, `trust-wsl`, `approval-command`) read the same either
 way, so they are captured once. The `-question-` ones were captured with nothing
-answering the queries only.
+answering the queries only, and so was `88x30-v129-idle-plan`.
 
 ## Source
 
@@ -65,6 +65,7 @@ answering the queries only.
 | 88x30-v112-done | 88 | 30 | WaitingInput | 1.0.112 |
 | 88x30-v112-idle | 88 | 30 | WaitingInput | 1.0.112 |
 | 88x30-v112-approval-command | 88 | 30 | WaitingApproval | 1.0.112 |
+| 88x30-v129-idle-plan | 88 | 30 | WaitingInput | 1.0.129 |
 | 44x20-v129-question-choice | 44 | 20 | WaitingApproval | 1.0.129 |
 | 120x40-v129-question-several | 120 | 40 | WaitingApproval | 1.0.129 |
 | 88x30-v129-question-text-typed | 88 | 30 | WaitingApproval | 1.0.129 |
@@ -176,10 +177,12 @@ The `v129` fixtures were captured on 2026-12-30 against GitHub Copilot CLI 1.0.1
 the native Windows binary started in a pseudoconsole outside yagura whose color
 queries nothing answered. The recorded byte stream was replayed into a terminal
 emulator, the window resized to the size in the name, and the 16 rows ending at the
-last one with a visible character kept. Each is a question of the `ask_user` tool:
+last one with a visible character kept. All but the first are a question of the
+`ask_user` tool:
 
 | fixture | point in the session |
 |---|---|
+| 88x30-v129-idle-plan | the empty composer after Shift+Tab chose the Plan mode, which the footer names |
 | 44x20-v129-question-choice | one of two choices, the key hint wrapped onto two rows |
 | 120x40-v129-question-several | several of three choices, `space toggle` in the hint |
 | 88x30-v129-question-text-typed | a text field with an answer typed into it |
@@ -220,5 +223,8 @@ columns.
   (`/mnt/c/Users/<user>/github_project/yagura_test`) with
   `/mnt/c/Users/demo/work/project`, padded with spaces right after the dummy so the
   branch and the right-aligned parts stay in the same columns.
+- In `88x30-v129-idle-plan` the folder in the same line
+  (`~\AppData\Local\Temp\...\copilot`) is replaced with `~\work\project`, padded
+  the same way.
 
 Nothing else in the captured text was altered.
