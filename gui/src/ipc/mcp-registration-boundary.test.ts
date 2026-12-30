@@ -151,7 +151,12 @@ describe('narrowMcpRegistrationsListed', () => {
           group: { key: 'g', heading: 'g' },
           add: { displayCommand: 'mcp add', displayArgv: 'alpha mcp add' },
           remove: { displayCommand: 'mcp remove', displayArgv: 'alpha mcp remove' },
-          tomlSet: { file: 'c.toml', table: ['t'], values: [{ key: 'k', value: 'v' }] },
+          tomlSet: {
+            fileKey: 'c.toml',
+            file: 'c.toml',
+            table: ['t'],
+            values: [{ key: 'k', value: 'v' }],
+          },
           entries: [{ fileKey: 'h.json', file: 'h.json', name: 'n', content: 'c' }],
           notice: null,
         },

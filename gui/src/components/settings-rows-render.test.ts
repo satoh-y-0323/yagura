@@ -8,10 +8,16 @@ import { describe, expect, it } from 'vitest';
 
 import {
   formatCommandLine,
+  formatOutputBlock,
   formatPathForDisplay,
   sanitizeForDisplay,
 } from '../display/untrusted-text';
-import type { McpRegistrationRow, McpRegistrationState } from '../ipc/mcp-registration-boundary';
+import type {
+  McpRegistrationResultPayload,
+  McpRegistrationRow,
+  McpRegistrationState,
+  McpRegistrationStatusInfo,
+} from '../ipc/mcp-registration-boundary';
 import { defaultKeysFor } from '../keymap/default-keymap';
 import type { ActionId } from '../keymap/key-binding';
 import { effectiveKeys, removeAction, type Keys } from '../keymap/keymap-model';
@@ -269,7 +275,12 @@ describe('Settings > Integrations', () => {
   const ADD = formatCommandLine(['alpha', 'mcp', 'add', 'yagura']);
   const REMOVE = formatCommandLine(['alpha', 'mcp', 'remove', 'yagura']);
 
-  function rowIn(state: McpRegistrationState, overrides: Partial<McpRegistrationRow> = {}): string {
+  function rowIn(
+    state: McpRegistrationState,
+    overrides: Partial<McpRegistrationRow> = {},
+    refusedByClaim: McpRegistrationStatusInfo['refusedByClaim'] = null,
+    results: ReadonlyMap<string, McpRegistrationResultPayload> = new Map()
+  ): string {
     const html = render(IntegrationSettings, {
       props: {
         listed: {
@@ -300,12 +311,12 @@ describe('Settings > Integrations', () => {
               reason: null,
               add: null,
               remove: null,
-              refusedByClaim: null,
+              refusedByClaim,
             },
           ],
         ]),
         running: null,
-        results: new Map(),
+        results,
         notice: null,
         failure: null,
         onRun: noop,
@@ -341,5 +352,61 @@ describe('Settings > Integrations', () => {
       right: [settings.integrationNotRegistered],
       below: [settings.integrationFileWritesLead],
     });
+  });
+
+  it('folds what is run and written, and keeps out of it what must be seen without opening', () => {
+    const file = formatPathForDisplay('hooks.json');
+    const entry = {
+      fileKey: 'hooks.json',
+      file,
+      name: formatPathForDisplay('Event'),
+      content: formatPathForDisplay('hash-1'),
+    };
+    const claim = formatPathForDisplay('/claimed');
+    const notice = sanitizeForDisplay('Asks about every folder.');
+    const output = formatOutputBlock('Added the server.');
+    const row = rowIn(
+      'not_registered',
+      { entries: [entry], notice },
+      claim,
+      new Map([
+        [
+          'alpha',
+          {
+            requestId: 1,
+            profile: 'alpha',
+            action: 'register',
+            steps: [{ displayCommand: null, exitCode: 0, output }],
+            error: null,
+            status: {
+              profile: 'alpha',
+              state: 'registered',
+              differsIn: [],
+              displayDiffersIn: [],
+              reason: null,
+              add: null,
+              remove: null,
+              refusedByClaim: null,
+            },
+            replay: false,
+          },
+        ],
+      ])
+    );
+    const [closed = '', rest = ''] = row.split('<details');
+    const [folded = '', after = ''] = rest.split('</details>');
+    const [summary = '', body = ''] = folded.split('</summary>');
+
+    expect(folded).not.toMatch(/^[^>]*\sopen/);
+    expect(summary).toContain(
+      settings.integrationDoes(settings.integrationRegisterButton, 1, [{ file, count: 1 }])
+    );
+    for (const part of [ADD, 'hash-1']) {
+      expect(body).toContain(part);
+      expect(closed + summary + after).not.toContain(part);
+    }
+    for (const part of [notice, '/claimed', output]) {
+      expect(after).toContain(part);
+    }
   });
 });

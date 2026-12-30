@@ -1765,9 +1765,21 @@ test("everything in Settings can be done with the keyboard alone on the smallest
         button("Claude Code Register", settings),
         "Lets Claude Code open and drive windows",
         "Register",
-        "claude mcp add",
+        "Register runs 1 command",
       );
       await app.capture("integrations-wide");
+      // What it runs is folded, and the keyboard opens and closes it.
+      const adds = async () =>
+        (await page.drawn(settings)).some(({ text }) =>
+          text.startsWith("claude mcp add"),
+        );
+      assert.equal(await adds(), false);
+      await tabTo("Claude Code Register runs 1 command");
+      await press(KEYS.enter);
+      await waitFor("what Register runs", adds);
+      await fits("what Register runs");
+      await press(KEYS.enter);
+      await waitFor("the row closed", async () => !(await adds()));
       await page.layOut(800, 568);
 
       await open("Permissions");

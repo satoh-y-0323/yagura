@@ -375,15 +375,13 @@ describe('integrationGroups: the command a row shows', () => {
   it('shows the add command from the CLI on for a row that is not registered', () => {
     const view = viewOf('not_registered');
 
-    expect(view.command).toBe(`alpha mcp add yagura -- ${BRIDGE}`);
-    expect(view.commandTitle).toBe(`launcher alpha mcp add yagura -- ${BRIDGE}`);
+    expect(view.commands).toEqual([`launcher alpha mcp add yagura -- ${BRIDGE}`]);
   });
 
   it('shows the remove command for a registered row', () => {
     const view = viewOf('registered');
 
-    expect(view.command).toBe('alpha mcp remove yagura');
-    expect(view.commandTitle).toBe('launcher alpha mcp remove yagura');
+    expect(view.commands).toEqual(['launcher alpha mcp remove yagura']);
   });
 
   it('prefers the settled command the status push carries over the listed one', () => {
@@ -394,14 +392,14 @@ describe('integrationGroups: the command a row shows', () => {
 
     const view = viewOf('not_registered', { add: settled });
 
-    expect(view.command).toBe('alpha mcp add yagura -- /mnt/c/bridge');
-    expect(view.commandTitle).toBe('launcher alpha mcp add yagura -- /mnt/c/bridge');
+    expect(view.commands).toEqual(['launcher alpha mcp add yagura -- /mnt/c/bridge']);
   });
 });
 
 describe('integrationGroups: the settings-file note', () => {
   it('describes the change from the file, table and values the daemon sent', () => {
     const tomlSet = {
+      fileKey: '.alpha/config.toml',
       file: formatPathForDisplay('.alpha/config.toml'),
       table: ['mcp_servers', 'yagura'].map(formatPathForDisplay),
       values: [{ key: formatPathForDisplay('call_timeout'), value: formatPathForDisplay('86400') }],
@@ -419,6 +417,77 @@ describe('integrationGroups: the settings-file note', () => {
 
   it('has no note for a row without a settings-file change', () => {
     expect(viewOf('not_registered').tomlSetNote).toBeNull();
+  });
+});
+
+describe('integrationGroups: what the button does, in short', () => {
+  const FILE = formatPathForDisplay('.alpha/config.toml');
+  const HOOKS = formatPathForDisplay('.alpha/hooks.json');
+
+  it.each([
+    [null, settings.integrationRegisterButton, 1],
+    ['not_registered', settings.integrationRegisterButton, 1],
+    ['not_installed', settings.integrationRegisterButton, 1],
+    ['unknown', settings.integrationRegisterButton, 1],
+    ['differs', settings.integrationUpdateButton, 2],
+  ] as const)('%s: names the button and how many commands it runs', (state, button, commands) => {
+    const view = viewOf(state);
+
+    expect(view.does).toBe(settings.integrationDoes(button, commands, []));
+    expect(view.commands).toHaveLength(commands);
+    expect(view.wroteLead).toBeNull();
+  });
+
+  it('shows both commands of an update, the removal first', () => {
+    const [remove, add] = [viewOf('registered').commands, viewOf('not_registered').commands];
+
+    expect(viewOf('differs').commands).toEqual([...remove, ...add]);
+  });
+
+  it('registered: tells what Remove runs apart from what Register wrote', () => {
+    const entries = [entry('.alpha/hooks.json', 'one', '1')];
+    const files = [{ file: HOOKS, count: 1 }];
+
+    const view = viewOf('registered', {}, null, { entries });
+    expect(view.does).toBe(settings.integrationRegisteredDoes(1, files));
+    expect(view.wroteLead).toBe(settings.integrationWroteLead);
+
+    expect(viewOf('registered').does).toBe(settings.integrationRegisteredDoes(1, []));
+    expect(viewOf('registered').wroteLead).toBeNull();
+
+    const written = viewOf('registered', {}, null, { add: null, remove: null, entries });
+    expect(written.does).toBe(settings.integrationRegisteredDoes(0, files));
+  });
+
+  it('counts what goes into each file, the values and the entries of one file together', () => {
+    const view = viewOf('not_registered', {}, null, {
+      tomlSet: {
+        fileKey: '.alpha/config.toml',
+        file: FILE,
+        table: [formatPathForDisplay('t')],
+        values: [{ key: formatPathForDisplay('k'), value: formatPathForDisplay('v') }],
+      },
+      entries: [
+        entry('.alpha/config.toml', 'one', '1'),
+        entry('.alpha/hooks.json', 'two', '2'),
+        entry('.alpha/config.toml', 'three', '3'),
+      ],
+    });
+
+    expect(view.does).toBe(
+      settings.integrationDoes(settings.integrationRegisterButton, 1, [
+        { file: FILE, count: 3 },
+        { file: HOOKS, count: 1 },
+      ])
+    );
+  });
+
+  it('tells of no command where only files are written', () => {
+    const entries = [entry('.alpha/hooks.json', 'one', '1')];
+
+    expect(viewOf('not_registered', {}, null, { add: null, remove: null, entries }).does).toBe(
+      settings.integrationDoes(settings.integrationRegisterButton, 0, [{ file: HOOKS, count: 1 }])
+    );
   });
 });
 
@@ -637,8 +706,7 @@ describe('integrationGroups: a registration that runs no command', () => {
     for (const state of ['not_registered', 'registered', 'differs'] as const) {
       const view = viewOf(state, {}, null, commandlessRow(MUSE_ENTRIES));
 
-      expect(view.command).toBeNull();
-      expect(view.commandTitle).toBeNull();
+      expect(view.commands).toEqual([]);
       expect(view.fileWrites).toEqual([
         {
           fileKey: '.config/muse/settings.json',
@@ -686,7 +754,7 @@ describe('integrationGroups: a registration that runs no command', () => {
     const view = viewOf('not_registered', {}, null, { entries });
 
     expect(view.fileWrites).toBeNull();
-    expect(view.command).not.toBeNull();
+    expect(view.commands).not.toEqual([]);
     expect(view.entriesNote).not.toBeNull();
   });
 });

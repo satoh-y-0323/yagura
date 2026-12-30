@@ -12,7 +12,11 @@
     McpRegistrationsListed,
     McpRegistrationStatusInfo,
   } from '../ipc/mcp-registration-boundary';
-  import { integrationGroups, resultLines } from '../settings/integration-settings-model';
+  import {
+    BUTTON_LABELS,
+    integrationGroups,
+    resultLines,
+  } from '../settings/integration-settings-model';
   import { settings } from '../ui-messages';
   import Icon from './Icon.svelte';
   import { tooltip } from './tooltip';
@@ -27,12 +31,6 @@
   export let notice: UiText | null;
   export let failure: UiText | null;
   export let onRun: (profile: string, action: McpRegistrationAction) => void;
-
-  /** The primary button's text, keyed by the action it starts. */
-  const PRIMARY_LABELS: Record<'register' | 'update', UiText> = {
-    register: settings.integrationRegisterButton,
-    update: settings.integrationUpdateButton,
-  };
 
   const BUSY_ID = 'integration-settings-busy';
 
@@ -107,7 +105,7 @@
                     use:tooltip={row.isPrimaryDisabled && running !== null
                       ? { text: settings.integrationBusy, announcedElsewhere: true }
                       : undefined}
-                    on:click={() => onRun(row.profile, action)}>{PRIMARY_LABELS[action]}</button
+                    on:click={() => onRun(row.profile, action)}>{BUTTON_LABELS[action]}</button
                   >
                 {/if}
                 {#if row.canRemove}
@@ -123,34 +121,43 @@
                     use:tooltip={row.isRemoveDisabled
                       ? { text: settings.integrationBusy, announcedElsewhere: true }
                       : undefined}
-                    on:click={() => onRun(row.profile, 'remove')}
-                    >{settings.integrationRemoveButton}</button
+                    on:click={() => onRun(row.profile, 'remove')}>{BUTTON_LABELS.remove}</button
                   >
                 {/if}
               </div>
-              {#if row.commandTitle !== null}
-                <code class="settings-row__below settings-mono integration-settings__command"
-                  >{row.commandTitle}</code
+              <details class="settings-row__below settings-more">
+                <summary
+                  class="settings-more__summary integration-settings__does"
+                  id="{rowId}-does"
+                  aria-labelledby="{rowId}-name {rowId}-does"
+                  data-focus-part="does"
                 >
-              {/if}
-              {#if row.fileWrites !== null}
-                <div class="settings-row__below integration-settings__extra">
-                  {settings.integrationFileWritesLead}
-                  {#each row.fileWrites as write (write.fileKey)}
-                    <div class="settings-mono">
-                      {write.file} — {settings.integrationFileWriteNames(write.names)}
-                    </div>
+                  <Icon name="chevron-right" size="sm" />
+                  <span>{row.does}</span>
+                </summary>
+                <div class="settings-more__body integration-settings__extra">
+                  {#each row.commands as command, index (index)}
+                    <code class="settings-mono integration-settings__command">{command}</code>
                   {/each}
-                </div>
-              {/if}
-              {#if row.tomlSetNote}
-                <div class="settings-row__below integration-settings__extra">
-                  {row.tomlSetNote}
-                </div>
-              {/if}
-              {#if row.entriesNote}
-                <div class="settings-row__below integration-settings__extra">
-                  {row.entriesNote}
+                  {#if row.wroteLead}
+                    <div>{row.wroteLead}</div>
+                  {/if}
+                  {#if row.fileWrites !== null}
+                    <div>
+                      {settings.integrationFileWritesLead}
+                      {#each row.fileWrites as write (write.fileKey)}
+                        <div class="settings-mono">
+                          {write.file} — {settings.integrationFileWriteNames(write.names)}
+                        </div>
+                      {/each}
+                    </div>
+                  {/if}
+                  {#if row.tomlSetNote}
+                    <div>{row.tomlSetNote}</div>
+                  {/if}
+                  {#if row.entriesNote}
+                    <div>{row.entriesNote}</div>
+                  {/if}
                   {#if row.entriesTitle}
                     <div class="settings-mono integration-settings__entries">
                       {#each row.entriesTitle as line, index (index)}
@@ -159,7 +166,7 @@
                     </div>
                   {/if}
                 </div>
-              {/if}
+              </details>
               {#if row.reason}
                 <div class="settings-row__below integration-settings__extra">{row.reason}</div>
               {/if}
@@ -193,6 +200,13 @@
   .integration-settings__command,
   .integration-settings__entries {
     white-space: pre-wrap;
+  }
+
+  .integration-settings__does {
+    color: var(--fg-muted);
+    font-size: var(--text-xs);
+    font-weight: var(--weight-regular);
+    overflow-wrap: anywhere;
   }
 
   .integration-settings__state {

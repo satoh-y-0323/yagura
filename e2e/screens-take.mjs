@@ -643,8 +643,8 @@ async function settings(app) {
   await take(app, "permissions");
 }
 
-/** The CLIs on that page. The others' rows list so much that nothing else fits beside them. */
-const REGISTERING = [CLIS[CLAUDE], CLIS[COPILOT]];
+/** The CLIs on that page. */
+const REGISTERING = Object.values(CLIS);
 
 /** The page that registers yagura with a CLI. */
 async function integrations(app) {
