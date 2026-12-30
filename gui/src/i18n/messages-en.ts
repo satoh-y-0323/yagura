@@ -464,6 +464,21 @@ export const messagesEn = {
       command: 'Command',
       details: 'Details',
     },
+
+    /** Heads each part of what a request would send. */
+    approvalPassageHeadings: {
+      mentions: 'Handed to',
+      message: 'Message',
+      opens: 'Opens',
+      reference: 'Reference',
+      base: 'Relative to',
+      note: 'Note',
+      attachment: 'Attachment',
+    },
+    /** A heading with nothing under it: a window could have any words for its name. */
+    approvalHandedToNone: 'Handed to no window',
+    /** Opens the text that the parts above it were read from. */
+    approvalWhole: 'All that is sent',
   },
 
   forms: {

@@ -37,6 +37,8 @@ export function tellsMoreBelow(
     observer.observe(part);
   }
   node.addEventListener('scroll', look);
+  // What opens over the rest changes no size; the event does not bubble.
+  node.addEventListener('toggle', look, true);
   return {
     update: (next) => {
       report = next;
@@ -44,6 +46,7 @@ export function tellsMoreBelow(
     destroy: () => {
       observer.disconnect();
       node.removeEventListener('scroll', look);
+      node.removeEventListener('toggle', look, true);
     },
   };
 }

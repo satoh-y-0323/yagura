@@ -333,6 +333,10 @@ pub fn envelope_id(text: &str) -> Option<String> {
 /// handoff points at an attachment, `attachment_id` after `note`; both are
 /// counted in [`EnvelopeParts::overhead`]: the envelope a `send_handoff` puts
 /// in a window's inbox or starts a window with.
+///
+/// The GUI reads its parts to show them to who approves the handoff
+/// (`gui/src/ipc/approval-envelope.ts`); with a key it does not know, it shows
+/// the envelope as it is.
 #[must_use]
 pub fn compose_identified_envelope(
     from: &EnvelopeFrom,

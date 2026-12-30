@@ -276,6 +276,12 @@ are there. Where it has no room there it gets wider, then takes the place of the
 work area. In a window too small even for that, **Deny** works and **Allow** does not, and the card says to make the
 window larger; it scrolls, and starts with the buttons.
 
+A chat post and a handoff are shown as a person reads them: whom a post is handed to and the message, or what is
+opened, the reference, the folder a relative one starts from, the note and the attachment, each under a heading of its
+own. A line at the side marks what would be sent or opened, so nothing in it passes for a heading. **All that is
+sent** opens the one line of JSON the CLI is handed, which the parts are read from, and moves neither the buttons nor
+the request. When there is anything in that line that yagura does not know, it shows the line instead of the parts.
+
 Those who ask take turns in a line, each new one at its end, so that neither one that asks often nor new ones keep the
 others waiting. A request that is in view stays until it is settled, in the band as on the card.
 

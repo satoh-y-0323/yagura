@@ -1285,6 +1285,24 @@ describe('narrowApprovalRequest', () => {
       'test'
     );
     expect(hidden.text).toBe('a\nb\\u{202E}c\u26A0\\u{FE0F}\\u{200D}\u26A0\\u{FE0F}d');
+    expect(hidden).not.toHaveProperty('passages');
+  });
+
+  it('tells the parts of an envelope with their hidden characters written out, beside all of it', () => {
+    const envelope = {
+      from: 'external',
+      room_id: 'r',
+      mentions: ['Bo\u202Eb'],
+      broadcast: false,
+      body: 'a\nb\u202Ec\u200Dd',
+    };
+    const text = `[yagura chat] ${JSON.stringify(envelope)}`;
+    const request = narrowApprovalRequest(approvalRequestWire({ tool: 'send_chat', text }), 'test');
+    expect(request.passages).toEqual([
+      { kind: 'mentions', text: 'Bo\\u{202E}b' },
+      { kind: 'message', text: 'a\nb\\u{202E}c\\u{200D}d' },
+    ]);
+    expect(request.text).toContain('[yagura chat] {"from":"external"');
   });
 
   it('rejects a non-object value', () => {

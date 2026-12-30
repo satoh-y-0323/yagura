@@ -719,6 +719,10 @@ fn chat_json_string(value: &str) -> String {
 /// caller-supplied string goes in JSON-encoded, so text inside one can never
 /// become structure.
 ///
+/// The GUI reads its parts to show them to who approves the post
+/// (`gui/src/ipc/approval-envelope.ts`); with a key it does not know, it shows
+/// the envelope as it is.
+///
 /// # Errors
 ///
 /// Returns [`ChatEnvelopeTooLong`] when the composed envelope is longer than
