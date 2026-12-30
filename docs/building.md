@@ -250,12 +250,14 @@ meaning. Nor do they see that an older peer does not know a new frame or value: 
 
 The MCP tools' `inputSchema` is written by hand, next to its descriptions. Another of these tests
 holds each against the type the code reads the arguments into, and names every argument whose name,
-type or requiredness differs. A new tool needs a line in `tools()` of
+type, values or requiredness differs. A new tool needs a line in `tools()` of
 `tests/contracts/mcp_tools.rs`, and a new frame one in `holder.rs` or `relay.rs` there; a test fails
 until it has one.
 
 **When a test fails**, it names each tool or frame, the item and what happened to it. Mostly the
-change is not meant to break anything: keep the old item and add the new one beside it.
+change is not meant to break anything: keep the old item and add the new one beside it. A line that
+says a sample is refused, or cannot be made, names what the code no longer reads from a value that was
+taken before. When that is meant, correct the samples as the line says.
 
 **To break a contract on purpose**, add a record to
 `crates/yagura-daemon/tests/contracts/accepted-breaks.json`. The failure prints it, ready but for the

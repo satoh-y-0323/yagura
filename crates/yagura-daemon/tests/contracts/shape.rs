@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
 use super::samples::is_free;
@@ -17,6 +18,9 @@ const NOTES: [&str; 6] = [
     "deprecated",
     "$comment",
 ];
+
+/// Reads a value, or says why it cannot.
+pub type Reader<'a> = dyn Fn(&Value) -> Result<(), String> + 'a;
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Shape {
@@ -42,6 +46,93 @@ fn type_of(value: &Value) -> &'static str {
         Value::String(_) => "string",
         Value::Array(_) => "array",
         Value::Object(_) => "object",
+    }
+}
+
+/// The [`Reader`] that reads a value as `T`.
+pub fn read_as<T: DeserializeOwned>(value: &Value) -> Result<(), String> {
+    serde_json::from_value::<T>(value.clone())
+        .map(drop)
+        .map_err(|err| err.to_string())
+}
+
+/// The pointer of every field and element in `value`, in the order they are
+/// read in: a frame's `type` says what the rest is read as, so it is first.
+fn places_in(value: &Value) -> Vec<String> {
+    let mut parts: Vec<(String, &Value)> = match value {
+        Value::Object(fields) => fields
+            .iter()
+            .map(|(name, value)| (name.replace('~', "~0").replace('/', "~1"), value))
+            .collect(),
+        Value::Array(items) => (0..).map(|at: usize| at.to_string()).zip(items).collect(),
+        _ => Vec::new(),
+    };
+    parts.sort_by_key(|(step, _)| step != "type");
+    let mut places = Vec::new();
+    for (step, part) in parts {
+        places.push(format!("/{step}"));
+        let inner = places_in(part);
+        places.extend(inner.iter().map(|place| format!("/{step}{place}")));
+    }
+    places
+}
+
+/// `value` without the field or element at `place`.
+fn without(value: &Value, place: &str) -> Value {
+    let mut value = value.clone();
+    let (parent, step) = place.rsplit_once('/').unwrap();
+    match value.pointer_mut(parent) {
+        Some(Value::Object(fields)) => {
+            fields.remove(&step.replace("~1", "/").replace("~0", "~"));
+        }
+        Some(Value::Array(items)) => {
+            items.remove(step.parse().unwrap());
+        }
+        _ => {}
+    }
+    value
+}
+
+/// Whether the place `inner` is `place` or inside it.
+pub fn is_within(inner: &str, place: &str) -> bool {
+    inner
+        .strip_prefix(place)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(['/', '?']))
+}
+
+/// What `reader` takes of `sample`: all of it, or what is left without each
+/// place it refuses and what cannot be without that place; `None` when that is
+/// all of it. Also says each place refused, and why.
+fn what_is_taken(sample: &Value, reader: &Reader) -> (Option<Value>, Vec<String>) {
+    let mut sample = sample.clone();
+    let mut refusals = Vec::new();
+    // The place last taken out.
+    let mut out: Option<String> = None;
+    loop {
+        let Err(why) = reader(&sample) else {
+            return (Some(sample), refusals);
+        };
+        let is_missed = why.starts_with("missing field");
+        let place = match &out {
+            Some(out) if is_missed => out.rsplit_once('/').map(|(parent, _)| parent.to_string()),
+            // A reader stops at the first place it refuses, so taking out a
+            // later one changes nothing. An earlier one may be missed.
+            _ => places_in(&sample)
+                .into_iter()
+                .rfind(|place| reader(&without(&sample, place)).as_ref() != Err(&why)),
+        };
+        let Some(place) = place.filter(|place| !place.is_empty()) else {
+            if out.is_none() || !is_missed {
+                refusals.push(format!("{why}, in {sample}"));
+            }
+            return (None, refusals);
+        };
+        if !out.is_some_and(|out| is_within(&out, &place)) {
+            let refused = sample.pointer(&place).unwrap_or_default();
+            refusals.push(format!("{place} refuses {refused}: {why}"));
+        }
+        sample = without(&sample, &place);
+        out = Some(place);
     }
 }
 
@@ -123,16 +214,24 @@ impl Shape {
         self
     }
 
-    /// The shape a reader takes, found by handing it `samples` with one thing
+    /// The shape `reader` takes, found by handing it `samples` with one thing
     /// changed at a time: a field left out, a `null`, a number out of range.
-    /// Panics when the reader refuses a sample as it is.
-    pub fn read(samples: &[Value], accepts: &dyn Fn(&Value) -> bool) -> Self {
+    /// Also says what it refuses of the samples and why; the shape is then
+    /// without it. `None` when nothing it takes is left.
+    pub fn read(samples: &[Value], reader: &Reader) -> (Option<Self>, Vec<String>) {
+        let mut taken = Vec::new();
+        let mut refusals = BTreeSet::new();
         for sample in samples {
-            assert!(accepts(sample), "the reader refuses the sample {sample}");
+            let (rest, refused) = what_is_taken(sample, reader);
+            taken.extend(rest);
+            refusals.extend(refused);
         }
-        let mut shape = Self::written(samples);
-        shape.probe("", samples, accepts);
-        shape
+        let shape = (!taken.is_empty()).then(|| {
+            let mut shape = Self::written(&taken);
+            shape.probe("", &taken, &|value| reader(value).is_ok());
+            shape
+        });
+        (shape, refusals.into_iter().collect())
     }
 
     fn probe(&mut self, pointer: &str, samples: &[Value], accepts: &dyn Fn(&Value) -> bool) {
@@ -172,7 +271,7 @@ impl Shape {
                 self.limits.insert("maximum".to_string(), json!(highest));
             }
             if !takes(Some("integer"), json!(i64::MIN)) {
-                let lowest = [i32::MIN.into(), i16::MIN.into(), i8::MIN.into(), 0_i64]
+                let lowest = [i32::MIN.into(), i16::MIN.into(), i8::MIN.into(), 0_i64, 1]
                     .into_iter()
                     .find(|bound| takes(Some("integer"), json!(bound)));
                 self.limits.insert("minimum".to_string(), json!(lowest));
@@ -212,6 +311,59 @@ impl Shape {
         if let (Some(items), Some(other)) = (&mut self.items, &other.items) {
             items.limit_as(other);
         }
+    }
+
+    /// This shape without the limits of any place in it.
+    pub fn without_limits(&self) -> Self {
+        let mut shape = self.clone();
+        shape.limits.clear();
+        for property in shape.properties.values_mut() {
+            *property = property.without_limits();
+        }
+        shape.items = shape.items.map(|items| Box::new(items.without_limits()));
+        shape
+    }
+
+    /// The JSON pointer of every string in a value of this shape; an element
+    /// of a list is its first.
+    pub fn string_places(&self) -> Vec<String> {
+        let mut places = Vec::new();
+        if self.has("string") {
+            places.push(String::new());
+        }
+        let properties = self
+            .properties
+            .iter()
+            .map(|(name, property)| (name.as_str(), property));
+        let items = self.items.iter().map(|items| ("0", &**items));
+        for (step, shape) in properties.chain(items) {
+            for place in shape.string_places() {
+                places.push(format!("/{step}{place}"));
+            }
+        }
+        places
+    }
+
+    /// The shape at the place a pointer of [`Shape::string_places`] names.
+    pub fn at(&self, pointer: &str) -> Option<&Self> {
+        pointer
+            .split('/')
+            .skip(1)
+            .try_fold(self, |shape, step| match &shape.items {
+                Some(items) if step == "0" => Some(&**items),
+                _ => shape.properties.get(step),
+            })
+    }
+
+    /// As [`Shape::at`], to change it.
+    pub fn at_mut(&mut self, pointer: &str) -> Option<&mut Self> {
+        pointer
+            .split('/')
+            .skip(1)
+            .try_fold(self, |shape, step| match &mut shape.items {
+                Some(items) if step == "0" => Some(&mut **items),
+                _ => shape.properties.get_mut(step),
+            })
     }
 
     /// The places under `at` that held no value in any sample, so that a change
@@ -318,7 +470,7 @@ mod tests {
     use serde_json::json;
 
     use super::super::samples::samples;
-    use super::Shape;
+    use super::{Shape, is_within, read_as};
 
     #[derive(Serialize, Deserialize)]
     #[serde(rename_all = "snake_case")]
@@ -343,13 +495,14 @@ mod tests {
     /// may be left out, the ones that may be null, the ranges and the variants.
     #[test]
     fn the_shape_of_a_type_is_what_its_reader_takes_and_its_writer_writes() {
-        let values: Vec<_> = samples(|sampler| sampler.make::<Probe>())
+        let values: Vec<_> = samples(|sampler| sampler.make::<Probe>("probe"))
+            .values
             .iter()
             .map(|probe| serde_json::to_value(probe).unwrap())
             .collect();
-        let read = Shape::read(&values, &|value| {
-            serde_json::from_value::<Probe>(value.clone()).is_ok()
-        });
+        let (read, refusals) = Shape::read(&values, &read_as::<Probe>);
+        assert_eq!(refusals, [""; 0]);
+        let read = read.unwrap();
         let mode = json!({
             "type": ["object", "string"],
             "enum": ["fast"],
@@ -381,6 +534,102 @@ mod tests {
         expected["required"] = json!(["by_name", "code", "id", "modes", "tags"]);
         assert_eq!(written.to_schema(), expected);
         assert_eq!(written.unknown_places("probe"), Vec::<String>::new());
+    }
+
+    /// What a reader refuses of a sample is said, place by place, and costs the
+    /// shape nothing but itself.
+    #[test]
+    fn a_refused_place_is_said_and_the_rest_is_measured() {
+        #[derive(Deserialize)]
+        struct Reads {
+            #[serde(rename = "a")]
+            _a: Option<u8>,
+            #[serde(rename = "b")]
+            _b: Option<Vec<Mode>>,
+            #[serde(rename = "c")]
+            _c: Option<u8>,
+            #[serde(rename = "d")]
+            _d: String,
+        }
+        let read = |sample| Shape::read(&[sample], &read_as::<Reads>);
+
+        // `by` is needed in its variant, which goes with it.
+        let (shape, refusals) = read(json!({
+            "a": "sample", "b": [{ "slow": { "by": 300 } }, "fast"], "c": 1, "d": "sample",
+        }));
+        assert_eq!(
+            refusals,
+            [
+                "/a refuses \"sample\": invalid type: string \"sample\", expected u8",
+                "/b/0/slow/by refuses 300: invalid value: integer `300`, expected u8",
+            ]
+        );
+        assert_eq!(
+            shape,
+            read(json!({ "b": ["fast"], "c": 1, "d": "sample" })).0
+        );
+        assert!(shape.is_some());
+
+        // What is read before the refused place, and needed, is not blamed.
+        let (shape, refusals) = read(json!({
+            "b": [{ "slow": { "by": 1 } }], "c": "sample", "d": "sample",
+        }));
+        assert_eq!(
+            refusals,
+            ["/c refuses \"sample\": invalid type: string \"sample\", expected u8"]
+        );
+        let rest = json!({ "b": [{ "slow": { "by": 1 } }], "d": "sample" });
+        assert_eq!(shape, read(rest).0);
+
+        let (shape, refusals) = read(json!({ "d": 1 }));
+        assert_eq!(shape, None);
+        assert_eq!(
+            refusals,
+            ["/d refuses 1: invalid type: integer `1`, expected a string"]
+        );
+    }
+
+    #[test]
+    fn a_refused_field_of_a_tagged_frame_is_said_and_not_its_type() {
+        #[derive(Deserialize)]
+        #[serde(tag = "type")]
+        enum Frame {
+            #[serde(rename = "hello")]
+            Hello {
+                #[serde(rename = "a")]
+                _a: Option<u8>,
+                #[serde(rename = "b")]
+                _b: String,
+            },
+        }
+        let sample = json!({ "type": "hello", "a": "sample", "b": "sample" });
+        let (shape, refusals) = Shape::read(&[sample], &read_as::<Frame>);
+        assert!(shape.is_some_and(|shape| shape.required.contains("b")));
+        assert_eq!(
+            refusals,
+            ["/a refuses \"sample\": invalid type: string \"sample\", expected u8"]
+        );
+    }
+
+    #[test]
+    fn a_place_is_within_itself_and_what_holds_it() {
+        assert!(is_within("/a/b", "/a") && is_within("/a?/b", "/a") && is_within("/a", "/a"));
+        assert!(!is_within("/ab", "/a") && !is_within("/a", "/a/b"));
+    }
+
+    #[test]
+    fn every_string_is_a_place_at_any_depth() {
+        let mut shape = Shape::written([&json!({
+            "a": "sample", "b": [{ "c": "word", "d": 1 }], "e": ["sample"],
+        })]);
+        let places = shape.string_places();
+        assert_eq!(places, ["/a", "/b/0/c", "/e/0"]);
+        for place in &places {
+            let at = shape.at(place).cloned();
+            assert!(at.as_ref().is_some_and(|at| at.has("string")), "{place}");
+            assert_eq!(shape.at_mut(place).cloned(), at);
+        }
+        assert_eq!(shape.at("/b/0/x"), None);
     }
 
     #[test]

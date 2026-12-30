@@ -313,82 +313,83 @@ pub(crate) struct RecordedLaunch {
     pub(crate) values: WindowValues,
 }
 
+/// A launch record as a daemon reads it back, from a holder of any version.
+#[derive(Deserialize)]
+pub struct ReadLaunchRecord {
+    window_id: String,
+    token: Option<String>,
+    window: ReadValues,
+}
+
+#[derive(Deserialize)]
+struct ReadValues {
+    name: String,
+    cwd: String,
+    vendor: Option<String>,
+    command: Vec<String>,
+    detection: Option<String>,
+    profile: Option<String>,
+    model: Option<String>,
+    effort: Option<String>,
+    layout_json: Option<String>,
+    session_id: Option<String>,
+    opener: Option<String>,
+    task_plan_id: Option<String>,
+    task_id: Option<String>,
+    // Absent from the record of a holder older than the field.
+    #[serde(default)]
+    role: Option<String>,
+    credentials: String,
+    // Absent from the record of a holder older than the field.
+    #[serde(default)]
+    hooks: Option<String>,
+    #[serde(default)]
+    facts: WindowFacts,
+}
+
+impl ReadLaunchRecord {
+    fn into_launch(self) -> RecordedLaunch {
+        let values = self.window;
+        RecordedLaunch {
+            token: self.token,
+            values: WindowValues {
+                name: values.name,
+                cwd: values.cwd,
+                vendor: values.vendor,
+                command: values.command,
+                detection: values.detection,
+                profile: values.profile,
+                model: values.model,
+                effort: values.effort,
+                layout_json: values.layout_json,
+                session_id: values.session_id,
+                opener: values.opener,
+                task_plan_id: values.task_plan_id,
+                task_id: values.task_id,
+                role: values.role,
+                credentials: credentials_kind(credentials_mode(&values.credentials)),
+                hooks: values.hooks.as_deref().map(route_named),
+                facts: values.facts,
+            },
+        }
+    }
+
+    /// The launch record a daemon writes of what it read, so that a test can
+    /// measure what a record keeps.
+    #[cfg(feature = "fault-injection")]
+    #[must_use]
+    pub fn written_again(self) -> String {
+        let window_id = self.window_id.clone();
+        let RecordedLaunch { token, values } = self.into_launch();
+        launch_record(&window_id, token.as_deref(), &values)
+    }
+}
+
 /// Reads back the launch record `record` of `window_id`; `None` when it is
 /// not one, or names another window.
 pub(crate) fn recorded_launch(record: &str, window_id: &str) -> Option<RecordedLaunch> {
-    #[derive(serde::Deserialize)]
-    struct Values {
-        name: String,
-        cwd: String,
-        vendor: Option<String>,
-        command: Vec<String>,
-        detection: Option<String>,
-        profile: Option<String>,
-        model: Option<String>,
-        effort: Option<String>,
-        layout_json: Option<String>,
-        session_id: Option<String>,
-        opener: Option<String>,
-        task_plan_id: Option<String>,
-        task_id: Option<String>,
-        // Absent from the record of a holder older than the field.
-        #[serde(default)]
-        role: Option<String>,
-        credentials: String,
-        // Absent from the record of a holder older than the field.
-        #[serde(default)]
-        hooks: Option<String>,
-        #[serde(default)]
-        facts: WindowFacts,
-    }
-    #[derive(serde::Deserialize)]
-    struct Recorded {
-        window_id: String,
-        token: Option<String>,
-        window: Values,
-    }
-    let recorded: Recorded = serde_json::from_str(record).ok()?;
-    if recorded.window_id != window_id {
-        return None;
-    }
-    let values = recorded.window;
-    Some(RecordedLaunch {
-        token: recorded.token,
-        values: WindowValues {
-            name: values.name,
-            cwd: values.cwd,
-            vendor: values.vendor,
-            command: values.command,
-            detection: values.detection,
-            profile: values.profile,
-            model: values.model,
-            effort: values.effort,
-            layout_json: values.layout_json,
-            session_id: values.session_id,
-            opener: values.opener,
-            task_plan_id: values.task_plan_id,
-            task_id: values.task_id,
-            role: values.role,
-            credentials: credentials_kind(credentials_mode(&values.credentials)),
-            hooks: values.hooks.as_deref().map(route_named),
-            facts: values.facts,
-        },
-    })
-}
-
-/// The launch record a daemon writes of what it read from `record`; `None`
-/// when it reads none from it. Lets a test measure which records a daemon
-/// takes back from a holder an older one started, and what they keep.
-#[cfg(feature = "fault-injection")]
-#[must_use]
-pub fn launch_record_kept(record: &str) -> Option<String> {
-    #[derive(serde::Deserialize)]
-    struct Named {
-        window_id: String,
-    }
-    let Named { window_id } = serde_json::from_str(record).ok()?;
-    let RecordedLaunch { token, values } = recorded_launch(record, &window_id)?;
-    Some(launch_record(&window_id, token.as_deref(), &values))
+    let recorded: ReadLaunchRecord = serde_json::from_str(record).ok()?;
+    (recorded.window_id == window_id).then(|| recorded.into_launch())
 }
 
 enum Command {

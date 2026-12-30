@@ -8,9 +8,10 @@
 //! replies of the daemon, a frame is encoded and decoded -- and held against
 //! the baseline: what was taken must still be taken (`input`), and what was
 //! given must still be given in the same type (`output`). What is only added
-//! passes. A break made on purpose passes with a record in
-//! `accepted-breaks.json`. `docs/building.md` says how to write one and when
-//! to renew the baseline.
+//! passes. A place that refuses its sample is said beside the breaks, and the
+//! rest is measured without it. A break made on purpose passes with a record
+//! in `accepted-breaks.json`. `docs/building.md` says how to write one and
+//! when to renew the baseline.
 //!
 //! # What this does not watch
 //!
@@ -34,7 +35,38 @@ use std::path::PathBuf;
 use serde_json::{Map, Value, json};
 
 use breaks::{Accepted, Contract, ContractName, Entry, problems};
-use shape::Shape;
+use shape::{Reader, Shape};
+
+/// A contract as this build keeps it.
+#[derive(Default)]
+struct Measured {
+    contract: Contract,
+    /// What could not be measured, and why. A change that breaks the contract
+    /// can keep a part of it from running as it is measured; saying so beside
+    /// the breaks, rather than panicking, leaves none of them out.
+    unmeasured: Vec<String>,
+}
+
+impl Measured {
+    /// Says that `refusals` of `name` could not be measured.
+    fn refuse(&mut self, name: &str, refusals: &[String]) {
+        let refusals = refusals.iter().map(|why| format!("{name}: {why}"));
+        self.unmeasured.extend(refusals);
+    }
+
+    /// Adds the frame or record `name`: `given` is handed to its `reader`, and
+    /// `written` is what its writer writes.
+    fn add_frame(&mut self, name: &str, given: &[Value], written: &[Value], reader: &Reader) {
+        let (input, refusals) = Shape::read(given, reader);
+        self.refuse(name, &refusals);
+        let mut output = (!written.is_empty()).then(|| Shape::written(written));
+        if let (Some(input), Some(output)) = (&input, &mut output) {
+            output.limit_as(input);
+        }
+        self.contract
+            .insert(name.to_string(), Entry { input, output });
+    }
+}
 
 fn file(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -64,7 +96,7 @@ fn baseline(contract: ContractName) -> Contract {
         .into_iter()
         .map(|(name, entry)| {
             let entry = Entry {
-                input: Shape::from_schema(&entry["input"]),
+                input: Some(Shape::from_schema(&entry["input"])),
                 output: Some(Shape::from_schema(&entry["output"])),
             };
             (name, entry)
@@ -84,12 +116,12 @@ fn unsampled(contract: &Contract) -> Vec<String> {
 }
 
 /// Fails with every break of `contract` between its baseline and `current`,
-/// and with what of `current` was `unmeasured`.
-fn assert_kept(contract: ContractName, current: &Contract, unmeasured: Vec<String>) {
+/// and with what of `current` could not be measured.
+fn assert_kept(contract: ContractName, current: Measured) {
     let accepted: Vec<Accepted> = read_json(&accepted_file());
-    let mut problems = problems(contract, &baseline(contract), current, &accepted);
-    problems.extend(unmeasured);
-    problems.extend(unsampled(current));
+    let mut problems = problems(contract, &baseline(contract), &current.contract, &accepted);
+    problems.extend(current.unmeasured);
+    problems.extend(unsampled(&current.contract));
     assert!(
         problems.is_empty(),
         "{contract:?} is a contract with peers of other versions (see \"Changing a Contract\" in \
@@ -100,18 +132,17 @@ fn assert_kept(contract: ContractName, current: &Contract, unmeasured: Vec<Strin
 
 #[tokio::test]
 async fn the_mcp_tools_take_and_give_what_they_did_at_the_last_release() {
-    let (current, unmeasured) = mcp_tools::contract().await;
-    assert_kept(ContractName::McpTools, &current, unmeasured);
+    assert_kept(ContractName::McpTools, mcp_tools::contract().await);
 }
 
 #[test]
 fn the_holder_wire_and_records_carry_what_they_did_at_the_last_release() {
-    assert_kept(ContractName::Holder, &holder::contract(), Vec::new());
+    assert_kept(ContractName::Holder, holder::contract());
 }
 
 #[test]
 fn the_relay_frames_carry_what_they_did_at_the_last_release() {
-    assert_kept(ContractName::Relay, &relay::contract(), Vec::new());
+    assert_kept(ContractName::Relay, relay::contract());
 }
 
 #[tokio::test]
@@ -122,23 +153,27 @@ async fn write_baseline() {
         Ok("1"),
         "set CONTRACT_BASELINE_WRITE=1 to renew the baseline"
     );
-    let (tools, unmeasured) = mcp_tools::contract().await;
-    assert_eq!(unmeasured, [""; 0], "the baseline must hold all of it");
     let write = |path: PathBuf, value: &Value| {
         let text = serde_json::to_string_pretty(value).unwrap() + "\n";
         std::fs::write(&path, text).unwrap();
     };
-    for (contract, entries) in [
-        (ContractName::McpTools, tools),
+    let measured = [
+        (ContractName::McpTools, mcp_tools::contract().await),
         (ContractName::Holder, holder::contract()),
         (ContractName::Relay, relay::contract()),
-    ] {
-        assert_eq!(unsampled(&entries), [""; 0]);
-        let entries: Map<String, Value> = entries
+    ];
+    for (_, measured) in &measured {
+        let mut missing = measured.unmeasured.clone();
+        missing.extend(unsampled(&measured.contract));
+        assert_eq!(missing, [""; 0], "the baseline must hold all of it");
+    }
+    for (contract, measured) in measured {
+        let entries: Map<String, Value> = measured
+            .contract
             .into_iter()
             .map(|(name, entry)| {
                 let entry = json!({
-                    "input": entry.input.to_schema(),
+                    "input": entry.input.as_ref().map(Shape::to_schema),
                     "output": entry.output.as_ref().map(Shape::to_schema),
                 });
                 (name, entry)

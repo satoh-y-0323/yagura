@@ -30,9 +30,10 @@ use yagura_protocol::{
 use crate::mcp::tool_listing::router_cases;
 use crate::mcp::{PipeClient, tool_reply};
 
-use super::breaks::{Contract, Entry};
-use super::samples::{FREE, samples};
-use super::shape::Shape;
+use super::Measured;
+use super::breaks::Entry;
+use super::samples::{FREE, Sampler, Samples, sampled, samples};
+use super::shape::{Shape, read_as};
 
 /// The daemon behind the tools: answers every request with one reply, and
 /// tells whether it was asked.
@@ -81,203 +82,222 @@ impl DaemonTransport for PlayedDaemon {
 /// One tool as the code behind it is written.
 struct Tool {
     name: &'static str,
-    /// The arguments its function reads.
-    arguments: Shape,
+    /// The arguments its function reads; `None` when none could be sampled.
+    arguments: Option<Shape>,
+    /// What of the arguments could not be sampled, or was refused.
+    refusals: Vec<String>,
     /// Samples of the reply its function turns into the tool's.
-    replies: Vec<DaemonMessage>,
+    replies: Samples<DaemonMessage>,
 }
 
 /// A tool whose function reads its arguments as `A`.
 fn tool<A: DeserializeOwned, F: Future>(
     name: &'static str,
     _function: impl Fn(&'static PlayedDaemon, A) -> F,
-    replies: Vec<DaemonMessage>,
+    replies: Samples<DaemonMessage>,
 ) -> Tool {
-    let read: Vec<Value> = samples(|s| s.make_with_json::<A>().1);
+    let read = samples(|s| Ok(s.make_with_json::<A>("arguments")?.1));
+    let (arguments, mut refusals) = Shape::read(&read.values, &read_as::<A>);
+    refusals.extend(read.refusals);
     Tool {
         name,
-        arguments: Shape::read(&read, &|arguments| {
-            serde_json::from_value::<A>(arguments.clone()).is_ok()
-        }),
+        arguments,
+        refusals,
         replies,
     }
 }
 
 /// A tool whose function takes no arguments.
-fn bare_tool(name: &'static str, replies: Vec<DaemonMessage>) -> Tool {
+fn bare_tool(name: &'static str, replies: Samples<DaemonMessage>) -> Tool {
     Tool {
         name,
-        arguments: Shape::written([&json!({})]),
+        arguments: Some(Shape::written([&json!({})])),
+        refusals: Vec::new(),
         replies,
     }
 }
 
+/// Makes one state of a prompt file.
+type MakePrompt<P> = fn(&Sampler) -> Result<P, String>;
+
+/// [`samples`] of a reply for each state of the prompt file in it. The states
+/// are tagged inside their own object, which a sample cannot be made of.
+fn for_each_prompt<P>(
+    prompts: &[MakePrompt<P>],
+    reply: impl Fn(&Sampler, P) -> Result<DaemonMessage, String>,
+) -> Samples<DaemonMessage> {
+    let mut replies = Samples {
+        values: Vec::new(),
+        refusals: Vec::new(),
+    };
+    for prompt in prompts {
+        let more = samples(|s| reply(s, prompt(s)?));
+        replies.values.extend(more.values);
+        replies.refusals.extend(more.refusals);
+    }
+    replies
+}
+
 fn tools() -> Vec<Tool> {
-    let plan = || samples(|s| DaemonMessage::PlanDetail { plan: s.make() });
+    let plan = || sampled!(DaemonMessage::PlanDetail { plan });
     let chat_posted = || {
-        samples(|s| DaemonMessage::ChatPosted {
-            room_id: s.make(),
-            seq: s.make(),
-            targets: s.make(),
-            user: s.make(),
-            unresolved: s.make(),
-            halted: s.make(),
+        sampled!(DaemonMessage::ChatPosted {
+            room_id,
+            seq,
+            targets,
+            user,
+            unresolved,
+            halted
         })
     };
-    // The states of a prompt file are tagged inside their own object, which a
-    // sample cannot be made of.
-    let role_list = [
-        |_| RolePromptSummary::Absent,
-        |bytes| RolePromptSummary::Present { bytes },
-        |_| RolePromptSummary::Waiting,
-    ]
-    .iter()
-    .flat_map(|prompt| {
-        samples(|s| DaemonMessage::RoleList {
-            roles: vec![RoleListEntry {
-                role: s.make(),
-                prompt: prompt(s.make()),
-            }],
-            default_role: s.make(),
-        })
-    })
-    .chain(samples(|s| DaemonMessage::RoleList {
-        roles: vec![RoleListEntry {
-            role: s.make(),
-            prompt: RolePromptSummary::Unreadable { reason: s.make() },
-        }],
-        default_role: s.make(),
-    }))
-    .collect();
+    let role_list = for_each_prompt(
+        &[
+            |_| Ok(RolePromptSummary::Absent),
+            |s| {
+                Ok(RolePromptSummary::Present {
+                    bytes: s.make("bytes")?,
+                })
+            },
+            |_| Ok(RolePromptSummary::Waiting),
+            |s| {
+                Ok(RolePromptSummary::Unreadable {
+                    reason: s.make("reason")?,
+                })
+            },
+        ],
+        |s, prompt| {
+            let role = s.make("role")?;
+            Ok(DaemonMessage::RoleList {
+                roles: vec![RoleListEntry { role, prompt }],
+                default_role: s.make("default_role")?,
+            })
+        },
+    );
     // An unreadable prompt is an error of the tool, not a reply.
-    let role_detail = [
-        |_| RolePromptDetail::Absent,
-        |text| RolePromptDetail::Present { text },
-    ]
-    .iter()
-    .flat_map(|prompt| {
-        samples(|s| DaemonMessage::RoleDetail {
-            role: s.make(),
-            prompt: prompt(s.make()),
-            moved_aside: s.make(),
-        })
-    })
-    .collect();
+    let role_detail = for_each_prompt(
+        &[
+            |_| Ok(RolePromptDetail::Absent),
+            |s| {
+                Ok(RolePromptDetail::Present {
+                    text: s.make("text")?,
+                })
+            },
+        ],
+        |s, prompt| {
+            Ok(DaemonMessage::RoleDetail {
+                role: s.make("role")?,
+                prompt,
+                moved_aside: s.make("moved_aside")?,
+            })
+        },
+    );
 
     vec![
         bare_tool(
             "list_windows",
-            samples(|s| DaemonMessage::WindowList { windows: s.make() }),
+            sampled!(DaemonMessage::WindowList { windows }),
         ),
         tool(
             "get_window_status",
             get_window_status,
-            samples(|s| DaemonMessage::WindowStatus {
-                window_id: s.make(),
-                status: s.make(),
-                since_ms: s.make(),
-                last_output_summary: s.make(),
-                exit_code: s.make(),
-                unknown_reason: s.make(),
-                detection_warning: s.make(),
-                mcp_connected: s.make(),
-                queued_count: s.make(),
-                queued_ids: s.make(),
+            sampled!(DaemonMessage::WindowStatus {
+                window_id,
+                status,
+                since_ms,
+                last_output_summary,
+                exit_code,
+                unknown_reason,
+                detection_warning,
+                mcp_connected,
+                queued_count,
+                queued_ids
             }),
         ),
         tool(
             "send_message",
             send_message,
-            samples(|s| DaemonMessage::TextSent {
-                window_id: s.make(),
-                id: s.make(),
-                state: s.make(),
-                note: s.make(),
+            sampled!(DaemonMessage::TextSent {
+                window_id,
+                id,
+                state,
+                note
             }),
         ),
         tool(
             "withdraw_message",
             withdraw_message,
-            samples(|s| DaemonMessage::MessageWithdrawn {
-                id: s.make(),
-                outcome: s.make(),
-            }),
+            sampled!(DaemonMessage::MessageWithdrawn { id, outcome }),
         ),
         tool(
             "open_window",
             open_window,
-            samples(|s| DaemonMessage::WindowOpened {
-                window_id: s.make(),
-                detection_warning: s.make(),
-                name: s.make(),
+            sampled!(DaemonMessage::WindowOpened {
+                window_id,
+                detection_warning,
+                name
             }),
         ),
         tool(
             "interrupt_window",
             interrupt_window,
-            samples(|s| DaemonMessage::WindowInterrupted {
-                window_id: s.make(),
-                outcome: s.make(),
-            }),
+            sampled!(DaemonMessage::WindowInterrupted { window_id, outcome }),
         ),
         tool(
             "close_window",
             close_window,
-            samples(|s| DaemonMessage::WindowClosed {
-                window_id: s.make(),
-            }),
+            sampled!(DaemonMessage::WindowClosed { window_id }),
         ),
         tool(
             "wait_for_status",
             wait_for_status,
-            samples(|s| DaemonMessage::WaitResult {
-                window_id: s.make(),
-                outcome: s.make(),
-                status: s.make(),
+            sampled!(DaemonMessage::WaitResult {
+                window_id,
+                outcome,
+                status
             }),
         ),
         tool(
             "read_output",
             read_output,
-            samples(|s| DaemonMessage::WindowOutput {
-                window_id: s.make(),
-                text: s.make(),
-                truncated: s.make(),
+            sampled!(DaemonMessage::WindowOutput {
+                window_id,
+                text,
+                truncated
             }),
         ),
         bare_tool(
             "list_detections",
-            samples(|s| DaemonMessage::DetectionList {
-                names: s.make(),
-                bundled_names: s.make(),
-                directory_names: s.make(),
-                warning: s.make(),
+            sampled!(DaemonMessage::DetectionList {
+                names,
+                bundled_names,
+                directory_names,
+                warning
             }),
         ),
         bare_tool(
             "list_profiles",
             samples(|s| {
-                let mut profiles: Vec<ProfileInfo> = s.make();
+                let mut profiles: Vec<ProfileInfo> = s.make("profiles")?;
                 for profile in &mut profiles {
                     // The tool leaves a disabled profile out.
                     profile.enabled = true;
                 }
-                DaemonMessage::ProfileList {
+                Ok(DaemonMessage::ProfileList {
                     profiles,
-                    warnings: s.make(),
-                }
+                    warnings: s.make("warnings")?,
+                })
             }),
         ),
         tool(
             "send_handoff",
             send_handoff,
-            samples(|s| DaemonMessage::HandoffSent {
-                window_id: s.make(),
-                opened: s.make(),
-                id: s.make(),
-                state: s.make(),
-                note: s.make(),
-                name: s.make(),
+            sampled!(DaemonMessage::HandoffSent {
+                window_id,
+                opened,
+                id,
+                state,
+                note,
+                name
             }),
         ),
         tool("send_chat", send_chat, chat_posted()),
@@ -285,83 +305,78 @@ fn tools() -> Vec<Tool> {
         tool(
             "read_chat",
             read_chat,
-            samples(|s| DaemonMessage::ChatMessages {
-                room_id: s.make(),
-                messages: s.make(),
-                next_after_seq: s.make(),
-                halted: s.make(),
-                needs_user: s.make(),
-                roster: s.make(),
+            sampled!(DaemonMessage::ChatMessages {
+                room_id,
+                messages,
+                next_after_seq,
+                halted,
+                needs_user,
+                roster
             }),
         ),
         tool("create_plan", create_plan, plan()),
         tool("update_plan", update_plan, plan()),
         tool("get_plan", get_plan, plan()),
-        bare_tool(
-            "list_plans",
-            samples(|s| DaemonMessage::PlanList { plans: s.make() }),
-        ),
+        bare_tool("list_plans", sampled!(DaemonMessage::PlanList { plans })),
         tool(
             "delete_plan",
             delete_plan,
-            samples(|s| DaemonMessage::PlanDeleted { plan_id: s.make() }),
+            sampled!(DaemonMessage::PlanDeleted { plan_id }),
         ),
         bare_tool("list_roles", role_list),
         tool("get_role", get_role, role_detail),
         tool(
             "open_task_window",
             open_task_window,
-            samples(|s| DaemonMessage::TaskWindowOpened {
-                plan_id: s.make(),
-                task_id: s.make(),
-                window_id: s.make(),
-                name: s.make(),
-                assignment: s.make(),
+            sampled!(DaemonMessage::TaskWindowOpened {
+                plan_id,
+                task_id,
+                window_id,
+                name,
+                assignment
             }),
         ),
         tool(
             "send_report",
             send_report,
-            samples(|s| DaemonMessage::ReportSent {
-                delivered_to: s.make(),
-                task: s.make(),
-                state: s.make(),
-                note: s.make(),
+            sampled!(DaemonMessage::ReportSent {
+                delivered_to,
+                task,
+                state,
+                note
             }),
         ),
         tool(
             "wait_for_report",
             wait_for_report,
-            samples(|s| DaemonMessage::Reports {
-                reports: s.make(),
-                awaiting: s.make(),
-                window_events: s.make(),
+            sampled!(DaemonMessage::Reports {
+                reports,
+                awaiting,
+                window_events
             }),
         ),
         tool(
             "write_attachment",
             write_attachment,
-            samples(|s| DaemonMessage::AttachmentWritten {
-                attachment_id: s.make(),
-                total_bytes: s.make(),
+            sampled!(DaemonMessage::AttachmentWritten {
+                attachment_id,
+                total_bytes
             }),
         ),
         tool(
             "read_attachment",
             read_attachment,
-            samples(|s| DaemonMessage::AttachmentRead {
-                offset: s.make(),
-                next_offset: s.make(),
-                total_bytes: s.make(),
-                text: s.make(),
+            sampled!(DaemonMessage::AttachmentRead {
+                offset,
+                next_offset,
+                total_bytes,
+                text
             }),
         ),
         tool(
             "delete_attachment",
             delete_attachment,
-            samples(|s| DaemonMessage::AttachmentDeleted {
-                attachment_id: s.make(),
-            }),
+            sampled!(DaemonMessage::AttachmentDeleted { attachment_id }),
         ),
     ]
 }
@@ -419,17 +434,12 @@ impl Server {
         self.daemon.was_asked()
     }
 
-    /// Whether the tool takes one of `calls` with `argument` set to `value`.
-    async fn takes_argument(
-        &mut self,
-        tool: &str,
-        calls: &[Value],
-        argument: &str,
-        value: &str,
-    ) -> bool {
+    /// Whether the tool takes one of `calls` with `value` at `place`, a
+    /// pointer of [`Shape::string_places`].
+    async fn takes_at(&mut self, tool: &str, calls: &[Value], place: &str, value: &str) -> bool {
         for call in calls {
             let mut call = call.clone();
-            call[argument] = json!(value);
+            put(&mut call, place, json!(value));
             if self.takes(tool, call).await {
                 return true;
             }
@@ -456,6 +466,28 @@ impl Server {
     }
 }
 
+/// Puts `value` at `place` of `call`, a pointer of [`Shape::string_places`],
+/// making what is not there on the way to it.
+fn put(call: &mut Value, place: &str, value: Value) {
+    let mut at = call;
+    for step in place.split('/').skip(1) {
+        if step == "0" {
+            if at.get(0).is_none() {
+                *at = json!([null]);
+            }
+            at = &mut at[0];
+        } else {
+            at = &mut at[step];
+        }
+    }
+    *at = value;
+}
+
+/// `place`, a pointer of [`Shape::string_places`], as the breaks spell it.
+fn shown(place: &str) -> String {
+    place.replace("/0", "[]").replace('/', ".")
+}
+
 fn calls_of(tool: &str) -> Vec<Value> {
     accepted_calls()
         .into_iter()
@@ -464,43 +496,41 @@ fn calls_of(tool: &str) -> Vec<Value> {
         .collect()
 }
 
-/// Every word of the types a tool reads a string argument as.
+/// Every word of the types a tool reads out of a string argument itself.
 fn argument_words() -> BTreeSet<String> {
-    samples(|s| {
-        [
-            json!(s.make::<WindowStatus>()),
-            json!(s.make::<ReportOutcome>()),
-        ]
-    })
-    .concat()
-    .iter()
-    .map(|word| word.as_str().unwrap().to_string())
-    .collect()
+    let words = samples(|s| {
+        Ok([
+            json!(s.make::<WindowStatus>("status")?),
+            json!(s.make::<ReportOutcome>("outcome")?),
+        ])
+    });
+    assert_eq!(words.refusals, [""; 0]);
+    let words = words.values.iter().flatten().filter_map(Value::as_str);
+    words.map(str::to_string).collect()
 }
 
 /// The contract as this build keeps it. A tool's input is its `inputSchema`,
 /// with what the schema leaves to its text: the range of a number, as the
-/// tool's argument type reads it, and the words of a string argument that
-/// takes only some.
-///
-/// Also says what could not be measured, rather than panic: a change that
-/// breaks the contract can keep a tool from running as it is measured, and
-/// what it broke is to be named all the same.
-pub async fn contract() -> (Contract, Vec<String>) {
+/// tool's argument type reads it, and the words of a string, at any depth,
+/// that is taken only as some.
+pub async fn contract() -> Measured {
     let mut server = Server::start().await;
-    let mut contract = Contract::new();
-    let mut unmeasured = Vec::new();
+    let mut measured = Measured::default();
+    let known_words = argument_words();
     let schemas = server.listing().await;
     let mut tools = tools();
     for (name, mut input) in schemas {
         let Some(place) = tools.iter().position(|tool| tool.name == name) else {
-            unmeasured.push(not_measured(&name));
-            let output = None;
-            contract.insert(name, Entry { input, output });
+            measured.unmeasured.push(not_measured(&name));
+            let (input, output) = (Some(input), None);
+            measured.contract.insert(name, Entry { input, output });
             continue;
         };
         let tool = tools.swap_remove(place);
-        input.limit_as(&tool.arguments);
+        measured.refuse(&name, &tool.refusals);
+        measured.refuse(&name, &tool.replies.refusals);
+        let arguments = tool.arguments.unwrap_or_default();
+        input.limit_as(&arguments);
 
         let mut calls = Vec::new();
         for call in calls_of(&name) {
@@ -509,64 +539,75 @@ pub async fn contract() -> (Contract, Vec<String>) {
             }
         }
         if calls.is_empty() {
-            unmeasured.push(format!(
+            measured.unmeasured.push(format!(
                 "{name} takes none of its calls in accepted_calls of mcp_tools.rs: correct them"
             ));
-            let output = None;
-            contract.insert(name, Entry { input, output });
-            continue;
         }
-        for (argument, shape) in &mut input.properties {
-            if !shape.has("string") || server.takes_argument(&name, &calls, argument, FREE).await {
+        for place in input.string_places() {
+            let at = shown(&place);
+            let read = arguments.at(&place).and_then(|shape| shape.words.clone());
+            let shape = input.at_mut(&place).unwrap();
+            // What the type refuses is known without a call that is taken.
+            let listed = shape.words.clone().or(read.clone());
+            shape.words.clone_from(&listed);
+            if calls.is_empty() || server.takes_at(&name, &calls, &place, FREE).await {
                 continue;
             }
             let mut taken = BTreeSet::new();
-            for word in argument_words() {
-                if server.takes_argument(&name, &calls, argument, &word).await {
-                    taken.insert(word);
+            for word in known_words.iter().chain(read.iter().flatten()) {
+                if server.takes_at(&name, &calls, &place, word).await {
+                    taken.insert(word.clone());
                 }
             }
             if taken.is_empty() {
-                unmeasured.push(format!(
-                    "{name} refuses {argument}: add a call that takes it to accepted_calls of \
+                measured.unmeasured.push(format!(
+                    "{name}{at} is refused: add a call that takes it to accepted_calls of \
                      mcp_tools.rs, or the type of its words to argument_words"
                 ));
                 continue;
             }
-            if let Some(words) = shape.words.as_ref().filter(|words| **words != taken) {
-                unmeasured.push(format!(
-                    "{name}.{argument}: the schema lists {words:?}, the code takes {taken:?}"
+            if let Some(listed) = listed.filter(|listed| *listed != taken) {
+                measured.unmeasured.push(format!(
+                    "{name}{at}: {listed:?} are its values, the code takes {taken:?}"
                 ));
             }
             shape.words = Some(taken);
         }
 
         let mut replies = Vec::new();
-        for reply in &tool.replies {
+        for (reply, call) in tool
+            .replies
+            .values
+            .iter()
+            .zip(calls.first().into_iter().cycle())
+        {
             for requester in [
                 RequesterIdentity::External,
                 RequesterIdentity::Window(FREE.to_string()),
                 RequesterIdentity::Refused(FREE.to_string()),
             ] {
                 server.daemon.answer_with(reply, requester);
-                match server.reply(&name, &calls[0]).await {
+                match server.reply(&name, call).await {
                     Ok(reply) => replies.push(reply),
                     Err(refusal) => {
-                        unmeasured.push(format!("{name} refuses a sample reply: {refusal}"));
+                        measured
+                            .unmeasured
+                            .push(format!("{name} refuses a sample reply: {refusal}"));
                     }
                 }
             }
         }
-        let output = Some(Shape::written(&replies));
-        contract.insert(name, Entry { input, output });
+        let output = (!replies.is_empty()).then(|| Shape::written(&replies));
+        let input = Some(input);
+        measured.contract.insert(name, Entry { input, output });
     }
     for tool in tools {
-        unmeasured.push(format!(
+        measured.unmeasured.push(format!(
             "{} is not listed by the server: take it out of tools() in mcp_tools.rs",
             tool.name
         ));
     }
-    (contract, unmeasured)
+    measured
 }
 
 fn not_measured(tool: &str) -> String {
@@ -587,6 +628,13 @@ fn differences(says: &Shape, reads: &Shape, at: &str) -> Vec<String> {
         found.push(format!(
             "{at}: the schema says {:?}, the code reads {types:?}",
             says.types
+        ));
+    }
+    if let Some(words) = reads.words.as_ref().filter(|_| says.words != reads.words) {
+        let says = says.words.as_ref();
+        let says = says.map_or_else(|| "any string".to_string(), |says| format!("{says:?}"));
+        found.push(format!(
+            "{at}: the schema says {says}, the code reads {words:?}"
         ));
     }
     for (name, says_property) in &says.properties {
@@ -648,7 +696,10 @@ async fn every_input_schema_names_types_and_requires_what_the_code_reads() {
             found.push(not_measured(name));
             continue;
         };
-        let mut reads = tool.arguments.clone();
+        let Some(mut reads) = tool.arguments.clone() else {
+            found.extend(tool.refusals.iter().map(|why| format!("{name}: {why}")));
+            continue;
+        };
         // The top level of an argument type is all options, so that the tool
         // answers a missing argument itself.
         let names = reads.properties.keys().cloned().collect();
@@ -656,7 +707,7 @@ async fn every_input_schema_names_types_and_requires_what_the_code_reads() {
         for (_, argument) in REFUSED_ARGUMENTS.iter().filter(|(tool, _)| tool == name) {
             assert!(reads.properties.remove(*argument).is_some());
             if !server
-                .takes_argument(name, &calls_of(name), argument, FREE)
+                .takes_at(name, &calls_of(name), &format!("/{argument}"), FREE)
                 .await
             {
                 refused.insert((name.as_str(), *argument));
@@ -694,18 +745,20 @@ fn every_way_a_schema_and_the_code_differ_is_named() {
     let text = json!({ "type": "string" });
     let count = json!({ "type": "integer" });
     let says = schema(
-        json!({ "same": text, "typed": text, "unread": text, "must": text }),
+        json!({ "same": text, "typed": text, "unread": text, "must": text, "word": text }),
         json!(["must"]),
     );
     let reads = schema(
         json!({
             "same": { "type": ["null", "string"] }, "typed": count, "unsaid": text, "must": text,
+            "word": { "type": "string", "enum": ["high", "low"] },
         }),
         json!(["same"]),
     );
     let expected = [
         "t.typed: the schema says {\"string\"}, the code reads {\"integer\"}",
         "t.unread: in the schema, not read by the code",
+        "t.word: the schema says any string, the code reads {\"high\", \"low\"}",
         "t.unsaid: read by the code, not in the schema",
         "t.must: required by the schema only",
         "t.same: required by the code only",

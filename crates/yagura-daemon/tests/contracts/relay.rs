@@ -6,76 +6,67 @@ use serde_json::{Value, json};
 
 use yagura_protocol::relay::RelayFrame;
 
-use super::breaks::{Contract, Entry};
-use super::samples::samples;
-use super::shape::Shape;
+use super::Measured;
+use super::samples::{Samples, sampled, samples};
+use super::shape::read_as;
 
-fn read(body: &Value) -> Result<RelayFrame, serde_json::Error> {
-    serde_json::from_value(body.clone())
-}
-
-/// Samples of each frame.
-fn frames() -> Vec<Vec<RelayFrame>> {
-    vec![
-        samples(|s| RelayFrame::Hello {
-            contract: s.make(),
-            window_id: s.make(),
-            token: s.make(),
-            resume: s.make(),
-            declaration: s.make(),
-        }),
-        samples(|s| RelayFrame::Welcome {
-            contract: s.make(),
-            tools: s.make(),
-        }),
-        samples(|s| RelayFrame::Refused {
-            kind: s.make(),
-            contracts: s.make(),
-            reason: s.make(),
-        }),
-        samples(|s| RelayFrame::In {
-            line: s.make(),
-            seq: s.make(),
-        }),
-        samples(|s| RelayFrame::Out {
-            line: s.make(),
-            seq: s.make(),
-            receipt: s.make(),
-        }),
-        samples(|s| RelayFrame::Done { seq: s.make() }),
-        samples(|s| RelayFrame::Dropped { seq: s.make() }),
+/// The `type` of each frame, and samples of it.
+fn frames() -> [(&'static str, Samples<RelayFrame>); 7] {
+    [
+        (
+            "relay_hello",
+            sampled!(RelayFrame::Hello {
+                contract,
+                window_id,
+                token,
+                resume,
+                declaration
+            }),
+        ),
+        (
+            "relay_welcome",
+            sampled!(RelayFrame::Welcome { contract, tools }),
+        ),
+        (
+            "relay_refused",
+            sampled!(RelayFrame::Refused {
+                kind,
+                contracts,
+                reason
+            }),
+        ),
+        ("relay_in", sampled!(RelayFrame::In { line, seq })),
+        (
+            "relay_out",
+            sampled!(RelayFrame::Out { line, seq, receipt }),
+        ),
+        ("relay_done", sampled!(RelayFrame::Done { seq })),
+        ("relay_dropped", sampled!(RelayFrame::Dropped { seq })),
     ]
 }
 
 /// The contract as this build speaks it, each frame under its `type`.
-pub fn contract() -> Contract {
-    frames()
-        .iter()
-        .map(|frames| {
-            let bodies: Vec<Value> = frames.iter().map(|frame| json!(frame)).collect();
-            let name = bodies[0]["type"].as_str().unwrap().to_string();
-            let input = Shape::read(&bodies, &|body| read(body).is_ok());
-            let mut output = Shape::written(&bodies);
-            output.limit_as(&input);
-            (
-                name,
-                Entry {
-                    input,
-                    output: Some(output),
-                },
-            )
-        })
-        .collect()
+pub fn contract() -> Measured {
+    let mut measured = Measured::default();
+    for (name, frames) in frames() {
+        measured.refuse(name, &frames.refusals);
+        let bodies: Vec<Value> = frames.values.iter().map(|frame| json!(frame)).collect();
+        measured.add_frame(name, &bodies, &bodies, &read_as::<RelayFrame>);
+    }
+    measured
 }
 
 #[test]
 fn every_frame_the_reader_knows_is_measured() {
     // serde names every type it knows when it refuses another one.
-    let refusal = read(&json!({ "type": "?" })).unwrap_err().to_string();
+    let refusal = read_as::<RelayFrame>(&json!({ "type": "?" })).unwrap_err();
     let known: BTreeSet<String> = refusal
         .split('`')
         .filter(|word| word.starts_with("relay_"))
         .map(str::to_string)
         .collect();
-    assert_eq!(contract().into_keys().collect::<BTreeSet<_>>(), known);
+    assert_eq!(
+        contract().contract.into_keys().collect::<BTreeSet<_>>(),
+        known
+    );
 }

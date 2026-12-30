@@ -77,7 +77,7 @@ rmcp.workspace = true
 # holder is asked to act out (`DaemonConfig::holder_fault`), the points of
 # `fault_point` (`DaemonConfig::faults`, armed in a daemon process through
 # `YAGURA_FAULT_POINT`; the points are `FaultPoint::ALL`) and a launch record read
-# and written again (`launch_record_kept`). Enabled for this crate's own tests through the self
+# and written again (`ReadLaunchRecord::written_again`). Enabled for this crate's own tests through the self
 # dev-dependency below; never in a shipped build. The holder and the terminal
 # model have no such feature.
 fault-injection = []

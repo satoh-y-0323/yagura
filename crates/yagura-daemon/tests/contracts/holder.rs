@@ -6,175 +6,127 @@ use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
 
-use yagura_daemon::launch_record_kept;
+use yagura_daemon::ReadLaunchRecord;
+use yagura_daemon::window::HooksRoute;
 use yagura_protocol::holder::{
     HolderCodecError, HolderFrame, HolderRecord, decode_holder_frame, encode_holder_frame,
     encode_holder_record,
 };
 
-use super::breaks::{Contract, Entry};
-use super::samples::{FREE, samples};
-use super::shape::Shape;
+use super::Measured;
+use super::samples::{FREE, Samples, sampled, samples};
+use super::shape::read_as;
+
+/// The one sample of a frame without fields, or whose body is raw bytes.
+fn written_out(frame: HolderFrame) -> Samples<HolderFrame> {
+    Samples {
+        values: vec![frame],
+        refusals: Vec::new(),
+    }
+}
 
 /// The name of each frame in the baseline, and samples of it. The wire carries
 /// a frame's number, not its name, so a name here stays when the Rust one
 /// changes.
-fn frames() -> Vec<(&'static str, Vec<HolderFrame>)> {
+fn frames() -> Vec<(&'static str, Samples<HolderFrame>)> {
     vec![
         (
             "Hello",
-            samples(|s| HolderFrame::Hello {
-                protocol: s.make(),
-                daemon_boot: s.make(),
+            sampled!(HolderFrame::Hello {
+                protocol,
+                daemon_boot
             }),
         ),
-        (
-            "Terminate",
-            samples(|s| HolderFrame::Terminate { tree: s.make() }),
-        ),
-        (
-            "Exited",
-            samples(|s| HolderFrame::Exited { code: s.make() }),
-        ),
-        ("Displaced", samples(|_| HolderFrame::Displaced)),
+        ("Terminate", sampled!(HolderFrame::Terminate { tree })),
+        ("Exited", sampled!(HolderFrame::Exited { code })),
+        ("Displaced", written_out(HolderFrame::Displaced)),
         (
             "VersionRejected",
-            samples(|s| HolderFrame::VersionRejected { protocol: s.make() }),
+            sampled!(HolderFrame::VersionRejected { protocol }),
         ),
         (
             "Welcome",
-            samples(|s| HolderFrame::Welcome {
-                protocol: s.make(),
-                record: s.make(),
-                cols: s.make(),
-                rows: s.make(),
-                exited: s.make(),
-                child_pid: s.make(),
-                child_start: s.make(),
+            sampled!(HolderFrame::Welcome {
+                protocol,
+                record,
+                cols,
+                rows,
+                exited,
+                child_pid,
+                child_start
             }),
         ),
         (
             "Write",
-            vec![HolderFrame::Write {
+            written_out(HolderFrame::Write {
                 id: 0x0102_0304_0506_0708,
                 bytes: vec![0xff],
-            }],
+            }),
         ),
-        (
-            "Written",
-            samples(|s| HolderFrame::Written { id: s.make() }),
-        ),
+        ("Written", sampled!(HolderFrame::Written { id })),
         (
             "WriteFailed",
-            samples(|s| HolderFrame::WriteFailed {
-                id: s.make(),
-                reason: s.make(),
-            }),
+            sampled!(HolderFrame::WriteFailed { id, reason }),
         ),
-        (
-            "Resize",
-            samples(|s| HolderFrame::Resize {
-                cols: s.make(),
-                rows: s.make(),
-            }),
-        ),
-        (
-            "Resized",
-            samples(|s| HolderFrame::Resized {
-                cols: s.make(),
-                rows: s.make(),
-            }),
-        ),
+        ("Resize", sampled!(HolderFrame::Resize { cols, rows })),
+        ("Resized", sampled!(HolderFrame::Resized { cols, rows })),
         (
             "ResizeFailed",
-            samples(|s| HolderFrame::ResizeFailed {
-                cols: s.make(),
-                rows: s.make(),
-                reason: s.make(),
-            }),
+            sampled!(HolderFrame::ResizeFailed { cols, rows, reason }),
+        ),
+        ("SpawnFailed", sampled!(HolderFrame::SpawnFailed { reason })),
+        (
+            "ScreenRows",
+            samples(|s| Ok(HolderFrame::ScreenRows(s.make("rows")?))),
         ),
         (
-            "SpawnFailed",
-            samples(|s| HolderFrame::SpawnFailed { reason: s.make() }),
+            "ScreenPush",
+            samples(|s| Ok(HolderFrame::ScreenPush(s.make("push")?))),
         ),
-        ("ScreenRows", samples(|s| HolderFrame::ScreenRows(s.make()))),
-        ("ScreenPush", samples(|s| HolderFrame::ScreenPush(s.make()))),
+        ("PushAck", sampled!(HolderFrame::PushAck { number })),
+        ("ScreenResync", written_out(HolderFrame::ScreenResync)),
         (
-            "PushAck",
-            samples(|s| HolderFrame::PushAck { number: s.make() }),
+            "Report",
+            written_out(HolderFrame::Report { bytes: vec![0xff] }),
         ),
-        ("ScreenResync", samples(|_| HolderFrame::ScreenResync)),
-        ("Report", vec![HolderFrame::Report { bytes: vec![0xff] }]),
-        (
-            "SetPalette",
-            samples(|s| HolderFrame::SetPalette { palette: s.make() }),
-        ),
+        ("SetPalette", sampled!(HolderFrame::SetPalette { palette })),
         (
             "SetViewFocus",
-            samples(|s| HolderFrame::SetViewFocus { focused: s.make() }),
+            sampled!(HolderFrame::SetViewFocus { focused }),
         ),
-        (
-            "Attach",
-            samples(|s| HolderFrame::Attach {
-                generation: s.make(),
-            }),
-        ),
-        (
-            "Detach",
-            samples(|s| HolderFrame::Detach {
-                generation: s.make(),
-            }),
-        ),
+        ("Attach", sampled!(HolderFrame::Attach { generation })),
+        ("Detach", sampled!(HolderFrame::Detach { generation })),
         (
             "ViewNote",
-            samples(|s| HolderFrame::ViewNote {
-                generation: s.make(),
-                note: s.make(),
-            }),
+            sampled!(HolderFrame::ViewNote { generation, note }),
         ),
-        (
-            "ViewOp",
-            samples(|s| HolderFrame::ViewOp {
-                id: s.make(),
-                op: s.make(),
-            }),
-        ),
+        ("ViewOp", sampled!(HolderFrame::ViewOp { id, op })),
         (
             "ViewOpDone",
-            samples(|s| HolderFrame::ViewOpDone {
-                id: s.make(),
-                text: s.make(),
-                moved: s.make(),
-            }),
+            sampled!(HolderFrame::ViewOpDone { id, text, moved }),
         ),
         (
             "ViewFrame",
-            samples(|s| HolderFrame::ViewFrame {
-                generation: s.make(),
-                frame: s.make(),
-            }),
+            sampled!(HolderFrame::ViewFrame { generation, frame }),
         ),
         (
             "ReadTail",
-            samples(|s| HolderFrame::ReadTail {
-                id: s.make(),
-                max_lines: s.make(),
-                max_bytes: s.make(),
+            sampled!(HolderFrame::ReadTail {
+                id,
+                max_lines,
+                max_bytes
             }),
         ),
         (
             "Tail",
-            samples(|s| HolderFrame::Tail {
-                id: s.make(),
-                text: s.make(),
-                truncated: s.make(),
+            sampled!(HolderFrame::Tail {
+                id,
+                text,
+                truncated
             }),
         ),
-        ("Settle", samples(|s| HolderFrame::Settle { id: s.make() })),
-        (
-            "Settled",
-            samples(|s| HolderFrame::Settled { id: s.make() }),
-        ),
+        ("Settle", sampled!(HolderFrame::Settle { id })),
+        ("Settled", sampled!(HolderFrame::Settled { id })),
     ]
 }
 
@@ -189,165 +141,166 @@ fn decode(number: u16, body: &[u8]) -> Result<HolderFrame, HolderCodecError> {
     decode_holder_frame(&encoded).map(|frame| frame.expect("the frame is whole").0)
 }
 
-/// A frame as a JSON object: its `number` as a fixed text, and its `body`,
-/// which is the bytes in hexadecimal for a frame that carries no JSON.
-fn frame_entry(frames: &[HolderFrame]) -> Entry {
-    let encoded: Vec<Vec<u8>> = frames.iter().map(encode_holder_frame).collect();
-    let (number, _) = split(&encoded[0]);
-    let whole = |body: Shape| {
-        let mut shape = Shape::written([&json!({ "number": number.to_string(), "body": null })]);
-        shape.properties.insert("body".to_string(), body);
-        shape
-    };
-    if matches!(
-        frames[0],
-        HolderFrame::Write { .. } | HolderFrame::Report { .. }
-    ) {
-        let (_, body) = split(&encoded[0]);
-        assert!(decode(number, body).is_ok_and(|read| read == frames[0]));
+/// An encoded frame as a JSON object: its `number` as a fixed text, and its
+/// `body`, which is the bytes in hexadecimal for a frame that carries no JSON.
+fn whole(encoded: &[u8]) -> Value {
+    let (number, body) = split(encoded);
+    let body = serde_json::from_slice(body).unwrap_or_else(|_| {
         let hex: String = body.iter().map(|byte| format!("{byte:02x}")).collect();
-        let body = Shape::written([&json!(hex)]);
-        return Entry {
-            input: whole(body.clone()),
-            output: Some(whole(body)),
-        };
-    }
-    let bodies: Vec<Value> = encoded
-        .iter()
-        .map(|encoded| serde_json::from_slice(split(encoded).1).unwrap())
-        .collect();
-    let input = Shape::read(&bodies, &|body| {
-        decode(number, body.to_string().as_bytes()).is_ok()
+        json!(hex)
     });
-    let mut output = Shape::written(&bodies);
-    output.limit_as(&input);
-    Entry {
-        input: whole(input),
-        output: Some(whole(output)),
-    }
+    json!({ "number": number.to_string(), "body": body })
 }
 
-fn holder_record_entry() -> Entry {
-    let written: Vec<Value> = samples(|s| s.make::<HolderRecord>())
-        .iter()
-        .map(|record| serde_json::from_slice(&encode_holder_record(record)).unwrap())
-        .collect();
-    let input = Shape::read(&written, &|record| {
-        serde_json::from_value::<HolderRecord>(record.clone()).is_ok()
-    });
-    let mut output = Shape::written(&written);
-    output.limit_as(&input);
-    Entry {
-        input,
-        output: Some(output),
-    }
-}
-
-/// Launch records that together hold every value of every field. The types
-/// behind them are the daemon's own, so they are written out; a field added to
-/// them without a value here is null in every record, which
-/// [`Shape::unknown_places`] names.
-fn launch_records() -> Vec<Value> {
-    let full = json!({
-        "window_id": FREE,
-        "token": FREE,
-        "window": {
-            "name": FREE,
-            "cwd": FREE,
-            "vendor": FREE,
-            "command": [FREE],
-            "detection": FREE,
-            "profile": FREE,
-            "model": FREE,
-            "effort": FREE,
-            "layout_json": FREE,
-            "session_id": FREE,
-            "opener": FREE,
-            "task_plan_id": FREE,
-            "task_id": FREE,
-            "role": FREE,
-            "credentials": "env",
-            "hooks": "injection",
-            "facts": {
-                "overlay": "made",
-                "wake": { "write": FREE, "cli": FREE, "slot": { "base": FREE, "number": 1 } },
-                "hook_timeouts": {
-                    "default": 5,
-                    "doors": { "context": 5, "take": 5, "wait": 5 },
-                    "events": { FREE: 5 },
-                },
-            },
-        },
-    });
-    let with = |pointer: &str, value: Value| {
-        let mut record = full.clone();
-        *record.pointer_mut(pointer).unwrap() = value;
-        record
+/// Reads what [`whole`] made of a frame.
+fn read_whole(frame: &Value) -> Result<(), String> {
+    let number = frame["number"]
+        .as_str()
+        .and_then(|number| number.parse().ok());
+    let body = frame.get("body").filter(|body| !body.is_null());
+    let (Some(number), Some(body)) = (number, body) else {
+        return Err("a frame has a number and a body".to_string());
     };
-    vec![
-        json!({
-            "window_id": FREE,
-            "token": null,
-            "window": {
-                "name": FREE,
-                "cwd": FREE,
-                "command": [],
-                "credentials": "launch",
-                "facts": {},
-            },
-        }),
-        with("/window/hooks", json!("unarranged")),
-        with("/window/hooks", json!("registered_entries")),
-        with("/window/hooks", json!("left_out")),
-        with("/window/facts/overlay", json!("pending")),
-        with("/window/facts/wake/slot", Value::Null),
-        with("/window/facts/hook_timeouts", json!({ "default": 5 })),
-        with(
-            "/window/facts/hook_timeouts",
-            json!({ "doors": { "context": 5 } }),
-        ),
-        full,
-    ]
+    let hex = body.as_str().and_then(|hex| {
+        (0..hex.len())
+            .step_by(2)
+            .map(|at| u8::from_str_radix(hex.get(at..at + 2)?, 16).ok())
+            .collect::<Option<Vec<u8>>>()
+    });
+    let body = hex.unwrap_or_else(|| body.to_string().into_bytes());
+    decode(number, &body).map(drop).map_err(|err| {
+        let source = std::error::Error::source(&err);
+        let why = source.map_or_else(|| err.to_string(), ToString::to_string);
+        // Where in the text it is depends on what else the frame holds.
+        why.split(" at line ")
+            .next()
+            .unwrap_or_default()
+            .to_string()
+    })
 }
 
-fn launch_record_entry() -> Entry {
-    // Written by the daemon from what it read, so a field it no longer keeps
-    // is in neither shape.
-    let written: Vec<Value> = launch_records()
-        .iter()
-        .map(|record| {
-            let kept = launch_record_kept(&record.to_string())
-                .unwrap_or_else(|| panic!("the daemon refuses the launch record {record}"));
-            serde_json::from_str(&kept).unwrap()
-        })
-        .collect();
-    let input = Shape::read(&written, &|record| {
-        launch_record_kept(&record.to_string()).is_some()
-    });
-    let mut output = Shape::written(&written);
-    output.limit_as(&input);
-    Entry {
-        input,
-        output: Some(output),
+/// Where a launch record keeps the hook times of its window.
+const HOOK_TIMEOUTS: &str = "/window/facts/hook_timeouts";
+
+/// Launch records made of the type a daemon reads them as, with the values of
+/// the places that type leaves open: texts and a table that the daemon turns
+/// into types of its own.
+fn launch_records() -> Samples<Value> {
+    let Samples {
+        values: mut records,
+        mut refusals,
+    } = samples(|s| Ok(s.make_with_json::<ReadLaunchRecord>("record")?.1));
+    // The text a sample has for a value of any kind is no table.
+    for table in records
+        .iter_mut()
+        .filter_map(|record| record.pointer_mut(HOOK_TIMEOUTS))
+        .filter(|table| **table == json!(FREE))
+    {
+        *table = Value::Null;
     }
+    let mut open = vec![
+        ("/window/credentials", json!("env")),
+        ("/window/credentials", json!("launch")),
+    ];
+    let routes = samples(|s| s.make::<HooksRoute>("hooks"));
+    refusals.extend(routes.refusals);
+    for route in routes.values {
+        open.push(("/window/hooks", json!(route)));
+    }
+    // One time each, so that a table refused for one of them hides no other.
+    for table in [
+        json!({ "default": 5 }),
+        json!({ "doors": { "context": 5 } }),
+        json!({ "doors": { "take": 5 } }),
+        json!({ "doors": { "wait": 5 } }),
+        json!({ "events": { FREE: 5 } }),
+    ] {
+        open.push((HOOK_TIMEOUTS, table));
+    }
+    for (place, value) in open {
+        // None has the place once the daemon no longer reads it.
+        let with_place = records
+            .iter()
+            .find(|record| record.pointer(place).is_some())
+            .cloned();
+        if let Some(mut record) = with_place {
+            *record.pointer_mut(place).unwrap() = value;
+            records.push(record);
+        }
+    }
+    Samples {
+        values: records,
+        refusals,
+    }
+}
+
+/// The launch record the daemon writes of what it read from `record`.
+fn written_again(record: &Value) -> Result<Value, String> {
+    let read: ReadLaunchRecord =
+        serde_json::from_value(record.clone()).map_err(|err| err.to_string())?;
+    serde_json::from_str(&read.written_again()).map_err(|err| err.to_string())
+}
+
+/// Reads a launch record as the daemon does. A table of hook times it cannot
+/// use costs the window the table and not the record, so its loss is told
+/// here.
+fn read_launch_record(record: &Value) -> Result<(), String> {
+    let written = written_again(record)?;
+    let is_table = |record: &Value| record.pointer(HOOK_TIMEOUTS).is_some_and(Value::is_object);
+    if is_table(record) && !is_table(&written) {
+        return Err("the daemon drops a table of hook times".to_string());
+    }
+    Ok(())
 }
 
 /// The contract as this build speaks it.
-pub fn contract() -> Contract {
-    let mut contract: Contract = frames()
+pub fn contract() -> Measured {
+    let mut measured = Measured::default();
+    for (name, frames) in frames() {
+        measured.refuse(name, &frames.refusals);
+        let mut written = Vec::new();
+        for frame in &frames.values {
+            let encoded = encode_holder_frame(frame);
+            let (number, body) = split(&encoded);
+            if decode(number, body).is_ok_and(|read| read != *frame) {
+                measured.refuse(name, &[format!("{frame:?} is read as another frame")]);
+            }
+            written.push(whole(&encoded));
+        }
+        measured.add_frame(name, &written, &written, &read_whole);
+    }
+
+    let records = samples(|s| s.make::<HolderRecord>("record"));
+    measured.refuse("HolderRecord", &records.refusals);
+    let written: Vec<Value> = records
+        .values
         .iter()
-        .map(|(name, frames)| ((*name).to_string(), frame_entry(frames)))
+        .map(|record| serde_json::from_slice(&encode_holder_record(record)).unwrap())
         .collect();
-    contract.insert("HolderRecord".to_string(), holder_record_entry());
-    contract.insert("LaunchRecord".to_string(), launch_record_entry());
-    contract
+    let reader = read_as::<HolderRecord>;
+    measured.add_frame("HolderRecord", &written, &written, &reader);
+
+    let records = launch_records();
+    measured.refuse("LaunchRecord", &records.refusals);
+    let written: Vec<Value> = records
+        .values
+        .iter()
+        .filter_map(|record| written_again(record).ok())
+        .collect();
+    measured.add_frame(
+        "LaunchRecord",
+        &records.values,
+        &written,
+        &read_launch_record,
+    );
+    measured
 }
 
 #[test]
 fn every_frame_the_reader_knows_is_measured() {
     let measured: BTreeSet<u16> = frames()
         .iter()
-        .map(|(_, frames)| split(&encode_holder_frame(&frames[0])).0)
+        .map(|(_, frames)| split(&encode_holder_frame(&frames.values[0])).0)
         .collect();
     let known: BTreeSet<u16> = (0..=u16::MAX)
         .filter(|number| {

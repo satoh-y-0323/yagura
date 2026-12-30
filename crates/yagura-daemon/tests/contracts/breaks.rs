@@ -12,7 +12,8 @@ use super::shape::Shape;
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entry {
     /// What it takes: a tool's arguments, a frame as its reader decodes it.
-    pub input: Shape,
+    /// `None` when it could not be measured.
+    pub input: Option<Shape>,
     /// What it gives: a tool's reply, a frame as its writer encodes it.
     /// `None` when it could not be measured.
     pub output: Option<Shape>,
@@ -76,9 +77,14 @@ pub fn breaks(old: &Contract, new: &Contract) -> Vec<Break> {
             report("", "removed".to_string());
             continue;
         };
-        compare(Side::Input, &old.input, &new.input, "input", &mut report);
-        if let (Some(old), Some(new)) = (&old.output, &new.output) {
-            compare(Side::Output, old, new, "output", &mut report);
+        if let (Some(old), Some(new)) = (&old.input, &new.input) {
+            compare(Side::Input, old, new, "input", &mut report);
+        }
+        if let (Some(old), Some(output)) = (&old.output, &new.output) {
+            // The limits of what a frame gives are measured on its reader.
+            let unlimited = new.input.is_none().then(|| old.without_limits());
+            let old = unlimited.as_ref().unwrap_or(old);
+            compare(Side::Output, old, output, "output", &mut report);
         }
     }
     found
@@ -274,7 +280,7 @@ mod tests {
         Contract::from([(
             name.to_string(),
             Entry {
-                input: Shape::from_schema(input),
+                input: Some(Shape::from_schema(input)),
                 output: Some(Shape::from_schema(output)),
             },
         )])

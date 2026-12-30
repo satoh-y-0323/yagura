@@ -68,7 +68,7 @@ pub use ipc::{IpcError, IpcServer};
 pub use pty::{PtyError, PtySession};
 pub use window::{OpenWindowRequest, RequestedCwd, WindowEntry, WindowOpenError, WindowRegistry};
 #[cfg(feature = "fault-injection")]
-pub use window_table::launch_record_kept;
+pub use window_table::ReadLaunchRecord;
 pub use yagura_protocol;
 
 /// Error type for shell resolution.

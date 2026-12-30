@@ -2,8 +2,8 @@
 //! type from a deserializer that answers every question itself. A field or a
 //! variant added to a type is therefore in its samples without naming it here.
 
-use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::de::value::Error;
 use serde::de::{
@@ -11,6 +11,8 @@ use serde::de::{
     MapAccess, SeqAccess, VariantAccess, Visitor,
 };
 use serde_json::{Map, Value, json};
+
+use super::shape::is_within;
 
 /// The text of a string that may be any string, and the key of a map that may
 /// have any key. Every other string in a sample is one of a fixed list.
@@ -30,51 +32,88 @@ pub fn is_free(text: &str) -> bool {
 /// its choices in turn, one a sample.
 #[derive(Default)]
 pub struct Sampler {
-    made: Cell<usize>,
     /// For each place with a choice: the turns taken, and how many there are.
     turns: RefCell<BTreeMap<String, (usize, usize)>>,
+    /// The first field that refused its sample.
+    refused: RefCell<Option<String>>,
+    /// The fields that are left out of every sample.
+    left_out: BTreeSet<String>,
+}
+
+/// What [`samples`] made.
+pub struct Samples<T> {
+    /// Empty when no sample could be made.
+    pub values: Vec<T>,
+    /// Each place the samples are without, and why.
+    pub refusals: Vec<String>,
 }
 
 /// Values of `build` that together hold, at every place, every variant of an
 /// enum, a present and an absent option, a filled and an empty list, and a
-/// flag set and not set.
-pub fn samples<T>(build: impl Fn(&Sampler) -> T) -> Vec<T> {
-    let sampler = Sampler::default();
-    let mut all = Vec::new();
+/// flag set and not set. A field that refuses its sample is left out of all of
+/// them, so that it hides no other.
+pub fn samples<T>(build: impl Fn(&Sampler) -> Result<T, String>) -> Samples<T> {
+    let mut sampler = Sampler::default();
+    let mut values = Vec::new();
+    let mut refusals = Vec::new();
     loop {
-        sampler.made.set(0);
-        all.push(build(&sampler));
+        match build(&sampler) {
+            Ok(value) => values.push(value),
+            Err(why) => {
+                values.clear();
+                let Some(place) = sampler.refused.take() else {
+                    refusals.push(why);
+                    break;
+                };
+                // What cannot be without the field goes with it, unsaid.
+                if !sampler.left_out.iter().any(|out| is_within(out, &place)) {
+                    refusals.push(why);
+                }
+                sampler.left_out.insert(place);
+                sampler.turns.take();
+                continue;
+            }
+        }
         let turns = sampler.turns.borrow();
         if turns.values().all(|(taken, choices)| taken >= choices) {
-            return all;
+            break;
         }
     }
+    Samples { values, refusals }
 }
 
+/// [`samples`] of an enum's variant, each of whose fields is made of its type.
+macro_rules! sampled {
+    ($type:ident::$variant:ident { $($field:ident),* $(,)? }) => {
+        samples(|s| Ok($type::$variant { $($field: s.make(stringify!($field))?),* }))
+    };
+}
+pub(super) use sampled;
+
 impl Sampler {
-    /// A value of `T`. Panics for a type whose `Deserialize` cannot be led by
-    /// its questions alone (one tagged inside its own object, or flattened):
-    /// the caller writes such a value out and makes its fields.
-    pub fn make<T: DeserializeOwned>(&self) -> T {
-        self.make_with_json().0
+    /// A value of `T` for the place `name` of the sample. Fails, naming the
+    /// place, for a type whose `Deserialize` cannot be led by its questions
+    /// alone (one tagged inside its own object, or flattened) or refuses the
+    /// answers: the caller writes such a value out and makes its fields.
+    pub fn make<T: DeserializeOwned>(&self, name: &str) -> Result<T, String> {
+        self.make_with_json(name).map(|(made, _)| made)
     }
 
     /// A value of `T` and the JSON it was read from.
-    pub fn make_with_json<T: DeserializeOwned>(&self) -> (T, Value) {
-        let nth = self.made.replace(self.made.get() + 1);
+    pub fn make_with_json<T: DeserializeOwned>(&self, name: &str) -> Result<(T, Value), String> {
         let mut json = Value::Null;
         let node = Node {
             sampler: self,
-            at: nth.to_string(),
+            at: name.to_string(),
             json: &mut json,
         };
-        let made = T::deserialize(node).unwrap_or_else(|err| {
-            panic!(
-                "cannot make a sample of {}, write one out: {err}",
+        let made = T::deserialize(node).map_err(|err| {
+            format!(
+                "cannot make a sample of {name} ({}), write one out: {err}",
                 std::any::type_name::<T>()
             )
-        });
-        (made, json)
+        })?;
+        Ok((made, json))
     }
 
     /// Which of the `choices` at the place `at` has its turn.
@@ -95,13 +134,18 @@ struct Node<'a> {
 }
 
 impl<'a> Node<'a> {
+    /// The place `name` inside this one.
+    fn place(&self, name: &str) -> String {
+        format!("{}/{name}", self.at)
+    }
+
     fn child<'b>(&self, name: &str, json: &'b mut Value) -> Node<'b>
     where
         'a: 'b,
     {
         Node {
             sampler: self.sampler,
-            at: format!("{}/{name}", self.at),
+            at: self.place(name),
             json,
         }
     }
@@ -283,7 +327,9 @@ impl<'de> MapAccess<'de> for Fields<'_, '_> {
         &mut self,
         seed: S,
     ) -> Result<Option<S::Value>, Error> {
-        let Some(name) = self.names.next() else {
+        let node = self.node;
+        let is_made = |name: &&&str| !node.sampler.left_out.contains(&node.place(name));
+        let Some(name) = self.names.by_ref().find(is_made) else {
             return Ok(None);
         };
         self.current = name;
@@ -292,7 +338,13 @@ impl<'de> MapAccess<'de> for Fields<'_, '_> {
 
     fn next_value_seed<S: DeserializeSeed<'de>>(&mut self, seed: S) -> Result<S::Value, Error> {
         let mut json = Value::Null;
-        let made = seed.deserialize(self.node.child(self.current, &mut json))?;
+        let made = seed
+            .deserialize(self.node.child(self.current, &mut json))
+            .map_err(|err| {
+                let mut refused = self.node.sampler.refused.borrow_mut();
+                refused.get_or_insert_with(|| self.node.place(self.current));
+                Error::custom(format!("{}: {err}", self.current))
+            })?;
         self.json.insert(self.current.to_string(), json);
         Ok(made)
     }
@@ -345,5 +397,58 @@ impl<'de> VariantAccess<'de> for Variant<'_> {
         visitor: V,
     ) -> Result<V::Value, Error> {
         self.held(|node| node.object(fields, visitor))
+    }
+}
+
+mod tests {
+    use serde::{Deserialize, Deserializer, de};
+
+    use super::samples;
+
+    fn a_path<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        if text.starts_with('/') {
+            Ok(text)
+        } else {
+            Err(de::Error::custom("no path"))
+        }
+    }
+
+    #[derive(Deserialize)]
+    struct Place {
+        #[serde(rename = "base", deserialize_with = "a_path")]
+        _base: String,
+    }
+
+    #[derive(Deserialize)]
+    struct Kept {
+        #[serde(rename = "place")]
+        _place: Option<Place>,
+        #[serde(rename = "note")]
+        _note: Option<String>,
+        #[serde(rename = "root", default, deserialize_with = "a_path")]
+        _root: String,
+    }
+
+    /// Every field that refuses its sample is said, and only what cannot be
+    /// without it is missing from the samples.
+    #[test]
+    fn a_field_that_refuses_its_sample_hides_no_other() {
+        let made = samples(|s| Ok(s.make_with_json::<Kept>("kept")?.1));
+        let expected = [
+            serde_json::json!({ "note": "sample" }),
+            serde_json::json!({ "note": null }),
+        ];
+        assert_eq!(made.values, expected);
+        let said: Vec<_> = made
+            .refusals
+            .iter()
+            .map(|why| why.split_once("write one out: ").unwrap().1)
+            .collect();
+        assert_eq!(said, ["place: base: no path", "root: no path"]);
+
+        let made = samples(|s| s.make::<Place>("place"));
+        assert!(made.values.is_empty());
+        assert_eq!(made.refusals.len(), 2);
     }
 }

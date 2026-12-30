@@ -436,10 +436,6 @@
               "type": "array"
             },
             "credentials": {
-              "enum": [
-                "env",
-                "launch"
-              ],
               "type": "string"
             },
             "cwd": {
@@ -462,55 +458,39 @@
                 "hook_timeouts": {
                   "properties": {
                     "default": {
-                      "type": [
-                        "integer",
-                        "null",
-                        "number"
-                      ]
+                      "maximum": 4294967295,
+                      "minimum": 1,
+                      "type": "integer"
                     },
                     "doors": {
                       "properties": {
                         "context": {
-                          "type": [
-                            "integer",
-                            "null",
-                            "number"
-                          ]
+                          "maximum": 4294967295,
+                          "minimum": 1,
+                          "type": "integer"
                         },
                         "take": {
-                          "type": [
-                            "integer",
-                            "null",
-                            "number"
-                          ]
+                          "maximum": 4294967295,
+                          "minimum": 1,
+                          "type": "integer"
                         },
                         "wait": {
-                          "type": [
-                            "integer",
-                            "null",
-                            "number"
-                          ]
+                          "maximum": 4294967295,
+                          "minimum": 1,
+                          "type": "integer"
                         }
                       },
-                      "type": [
-                        "null",
-                        "object"
-                      ]
+                      "type": "object"
                     },
                     "events": {
                       "properties": {
                         "sample": {
-                          "type": [
-                            "integer",
-                            "null",
-                            "number"
-                          ]
+                          "maximum": 4294967295,
+                          "minimum": 1,
+                          "type": "integer"
                         }
                       },
-                      "type": [
-                        "null",
-                        "object"
-                      ]
+                      "type": "object"
                     }
                   },
                   "type": [
@@ -570,12 +550,6 @@
               "type": "object"
             },
             "hooks": {
-              "enum": [
-                "injection",
-                "left_out",
-                "registered_entries",
-                "unarranged"
-              ],
               "type": [
                 "null",
                 "string"
@@ -700,28 +674,35 @@
                 "hook_timeouts": {
                   "properties": {
                     "default": {
+                      "maximum": 4294967295,
+                      "minimum": 1,
                       "type": "integer"
                     },
                     "doors": {
                       "properties": {
                         "context": {
+                          "maximum": 4294967295,
+                          "minimum": 1,
                           "type": "integer"
                         },
                         "take": {
+                          "maximum": 4294967295,
+                          "minimum": 1,
                           "type": "integer"
                         },
                         "wait": {
+                          "maximum": 4294967295,
+                          "minimum": 1,
                           "type": "integer"
                         }
                       },
-                      "required": [
-                        "context"
-                      ],
                       "type": "object"
                     },
                     "events": {
                       "properties": {
                         "sample": {
+                          "maximum": 4294967295,
+                          "minimum": 1,
                           "type": "integer"
                         }
                       },
