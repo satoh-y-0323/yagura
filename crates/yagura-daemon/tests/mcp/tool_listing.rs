@@ -6,11 +6,8 @@
 //! server answers over an in-memory pipe, as it does for a relay session.
 
 use serde_json::{Value, json};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
-use yagura_daemon::mcp::server::YaguraMcpServer;
-
-use super::NoDaemon;
+use super::{NoDaemon, PipeClient};
 
 /// Claude Code silently truncates a tool's `description` past this many
 /// characters (observed: `Tool "send_handoff" description truncated from
@@ -48,97 +45,19 @@ const KNOWN_TOOL_NAMES: &[&str] = &[
     "delete_attachment",
 ];
 
-/// Serves the daemon's MCP server on an in-memory pipe and speaks the
-/// JSON-RPC handshake up to `tools/list`, returning the response the client
-/// actually receives. The server needs no daemon to list its tools.
+/// The `tools/list` response a client actually receives. The server needs no
+/// daemon to list its tools.
 fn fetch_tools_list() -> Value {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .expect("a runtime for the in-memory server")
         .block_on(async {
-            let (client, server_end) = tokio::io::duplex(1 << 20);
-            tokio::spawn(async move {
-                if let Ok(running) =
-                    rmcp::serve_server(YaguraMcpServer::new(NoDaemon), server_end).await
-                {
-                    let _ = running.waiting().await;
-                }
-            });
-            let (read, mut write) = tokio::io::split(client);
-            let mut lines = BufReader::new(read).lines();
-
-            send_line(
-                &mut write,
-                &json!({
-                    "jsonrpc": "2.0",
-                    "id": 1,
-                    "method": "initialize",
-                    "params": {
-                        "protocolVersion": "2025-06-18",
-                        "capabilities": {},
-                        "clientInfo": { "name": "test", "version": "0" }
-                    }
-                }),
-            )
-            .await;
-            recv_response(&mut lines, 1).await;
-
-            send_line(
-                &mut write,
-                &json!({
-                    "jsonrpc": "2.0",
-                    "method": "notifications/initialized"
-                }),
-            )
-            .await;
-
-            send_line(
-                &mut write,
-                &json!({
-                    "jsonrpc": "2.0",
-                    "id": 2,
-                    "method": "tools/list",
-                    "params": {}
-                }),
-            )
-            .await;
-            recv_response(&mut lines, 2).await
+            PipeClient::connect(NoDaemon)
+                .await
+                .request("tools/list", json!({}))
+                .await
         })
-}
-
-pub(super) async fn send_line(
-    write: &mut tokio::io::WriteHalf<tokio::io::DuplexStream>,
-    value: &Value,
-) {
-    let mut line = serde_json::to_string(value).expect("serialize a JSON-RPC request");
-    line.push('\n');
-    write
-        .write_all(line.as_bytes())
-        .await
-        .expect("write to the server's pipe");
-}
-
-/// Reads lines until one parses as a JSON-RPC response whose `id` matches, or
-/// `yagura_test_support::HANG_GUARD` elapses -- never blocks forever.
-pub(super) async fn recv_response(
-    lines: &mut tokio::io::Lines<BufReader<tokio::io::ReadHalf<tokio::io::DuplexStream>>>,
-    want_id: i64,
-) -> Value {
-    let deadline = tokio::time::Instant::now() + yagura_test_support::HANG_GUARD;
-    loop {
-        let line = tokio::time::timeout_at(deadline, lines.next_line())
-            .await
-            .unwrap_or_else(|_| panic!("timed out waiting for a response with id {want_id}"))
-            .expect("read from the server's pipe")
-            .unwrap_or_else(|| panic!("the server closed before answering id {want_id}"));
-        let Ok(value) = serde_json::from_str::<Value>(&line) else {
-            continue;
-        };
-        if value.get("id").and_then(Value::as_i64) == Some(want_id) {
-            return value;
-        }
-    }
 }
 
 fn tools_array(response: &Value) -> &Vec<Value> {
@@ -1134,7 +1053,7 @@ impl yagura_daemon::mcp::DaemonTransport for WireRecorder {
 }
 
 /// One valid call per MCP tool, and the wire type its first request carries.
-fn router_cases() -> Vec<(&'static str, Value, &'static str)> {
+pub fn router_cases() -> Vec<(&'static str, Value, &'static str)> {
     let task = json!({ "task_id": "a", "title": "A", "depends_on": [], "writes": [] });
     vec![
         ("list_windows", json!({}), "list_windows"),
@@ -1242,41 +1161,8 @@ fn router_cases() -> Vec<(&'static str, Value, &'static str)> {
 #[tokio::test]
 async fn every_listed_tool_name_is_routed_to_its_own_request_and_returns_the_daemons_answer() {
     let daemon = WireRecorder::default();
-    let (client, server_end) = tokio::io::duplex(1 << 20);
-    let server = YaguraMcpServer::new(daemon.clone());
-    tokio::spawn(async move {
-        if let Ok(running) = rmcp::serve_server(server, server_end).await {
-            let _ = running.waiting().await;
-        }
-    });
-    let (read, mut write) = tokio::io::split(client);
-    let mut lines = BufReader::new(read).lines();
-    send_line(
-        &mut write,
-        &json!({
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "initialize",
-            "params": {
-                "protocolVersion": "2025-06-18",
-                "capabilities": {},
-                "clientInfo": { "name": "test", "version": "0" }
-            }
-        }),
-    )
-    .await;
-    recv_response(&mut lines, 1).await;
-    send_line(
-        &mut write,
-        &json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
-    )
-    .await;
-    send_line(
-        &mut write,
-        &json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {} }),
-    )
-    .await;
-    let listing = recv_response(&mut lines, 2).await;
+    let mut client = PipeClient::connect(daemon.clone()).await;
+    let listing = client.request("tools/list", json!({})).await;
     let mut listed: Vec<String> = tools_array(&listing)
         .iter()
         .map(|tool| {
@@ -1292,19 +1178,9 @@ async fn every_listed_tool_name_is_routed_to_its_own_request_and_returns_the_dae
     covered.sort();
     assert_eq!(listed, covered, "every listed tool must have a case here");
 
-    for (id, (tool, arguments, wire)) in (3_i64..).zip(cases) {
+    for (tool, arguments, wire) in cases {
         daemon.seen.lock().unwrap().clear();
-        send_line(
-            &mut write,
-            &json!({
-                "jsonrpc": "2.0",
-                "id": id,
-                "method": "tools/call",
-                "params": { "name": tool, "arguments": arguments },
-            }),
-        )
-        .await;
-        let response = recv_response(&mut lines, id).await;
+        let response = client.call_tool(tool, arguments).await;
         let result = &response["result"];
         let text = result["content"][0]["text"].as_str().unwrap_or_default();
         assert!(
@@ -1322,21 +1198,12 @@ async fn every_listed_tool_name_is_routed_to_its_own_request_and_returns_the_dae
     // nothing into a window's composer, so a call of the old key-writing tool
     // reaches no request at all.
     daemon.seen.lock().unwrap().clear();
-    let id = 1000;
-    send_line(
-        &mut write,
-        &json!({
-            "jsonrpc": "2.0",
-            "id": id,
-            "method": "tools/call",
-            "params": {
-                "name": "send_keys",
-                "arguments": { "window_id": "w-1", "keys": ["enter"] },
-            },
-        }),
-    )
-    .await;
-    let response = recv_response(&mut lines, id).await;
+    let response = client
+        .call_tool(
+            "send_keys",
+            json!({ "window_id": "w-1", "keys": ["enter"] }),
+        )
+        .await;
     assert!(
         daemon.seen.lock().unwrap().is_empty(),
         "a call of send_keys must send the daemon nothing, sent {:?}; answered {response}",

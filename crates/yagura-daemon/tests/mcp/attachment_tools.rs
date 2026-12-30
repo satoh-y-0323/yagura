@@ -5,15 +5,13 @@
 //! client.
 
 use serde_json::{Value, json};
-use tokio::io::{AsyncBufReadExt, BufReader};
 
 use yagura_daemon::mcp::attachment_tools::{delete_attachment, read_attachment, write_attachment};
-use yagura_daemon::mcp::server::YaguraMcpServer;
 use yagura_daemon::mcp::tools::send_handoff;
 use yagura_protocol::{ClientMessage, DaemonMessage, DeliveryState};
 
+use super::PipeClient;
 use super::report_tools::{MockTransport, assert_refused_locally, daemon_error};
-use super::tool_listing::{recv_response, send_line};
 
 const ID: &str = "a-0123456789abcdef0123456789abcdef";
 
@@ -32,46 +30,11 @@ fn part(text: &str, offset: u64, next_offset: Option<u64>, total_bytes: u64) -> 
 
 /// What a client receives from one `tools/call` of `read_attachment`.
 async fn call_through_the_server(transport: MockTransport, arguments: Value) -> Value {
-    let (client, server_end) = tokio::io::duplex(1 << 20);
-    let server = YaguraMcpServer::new(transport);
-    tokio::spawn(async move {
-        if let Ok(running) = rmcp::serve_server(server, server_end).await {
-            let _ = running.waiting().await;
-        }
-    });
-    let (read, mut write) = tokio::io::split(client);
-    let mut lines = BufReader::new(read).lines();
-    send_line(
-        &mut write,
-        &json!({
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "initialize",
-            "params": {
-                "protocolVersion": "2025-06-18",
-                "capabilities": {},
-                "clientInfo": { "name": "test", "version": "0" }
-            }
-        }),
-    )
-    .await;
-    recv_response(&mut lines, 1).await;
-    send_line(
-        &mut write,
-        &json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
-    )
-    .await;
-    send_line(
-        &mut write,
-        &json!({
-            "jsonrpc": "2.0",
-            "id": 2,
-            "method": "tools/call",
-            "params": { "name": "read_attachment", "arguments": arguments },
-        }),
-    )
-    .await;
-    recv_response(&mut lines, 2).await["result"].clone()
+    PipeClient::connect(transport)
+        .await
+        .call_tool("read_attachment", arguments)
+        .await["result"]
+        .clone()
 }
 
 #[tokio::test]
