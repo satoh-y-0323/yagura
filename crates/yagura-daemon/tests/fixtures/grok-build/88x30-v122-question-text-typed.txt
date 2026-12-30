@@ -1,0 +1,16 @@
+
+
+
+
+
+   ♦ Waiting for answers: Which color do you like?…                 9.3s ↓21.9k [stop]
+
+  │
+  │  Which color do you like?
+  │
+  │  z (•) > blue
+  │
+  │  ↑/↓ navigate · y copy                                              Enter:edit
+  │
+
+  Enter:submit  │  Esc:back

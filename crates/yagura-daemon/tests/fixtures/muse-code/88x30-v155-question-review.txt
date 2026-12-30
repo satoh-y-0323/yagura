@@ -1,0 +1,16 @@
+❯ Use your question tool right away. Ask me two questions in one call, each with two
+  choices: tea or coffee, and red or blue. Do nothing else.
+
+
+◆ Request user input Drink, Color — running (16s)
+
+  Review answers before submit · Enter to edit or submit · ↑/↓ to move · Esc to go back
+    Drink: Tea (Recommended)
+    Color: Red (Recommended)
+  ⟩ Submit answers
+    Interrupt turn
+
+── Voice input (Alt+V to start) ────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────
+  muse-spark-1.3 · high · ~/work/project             · Launch overrides

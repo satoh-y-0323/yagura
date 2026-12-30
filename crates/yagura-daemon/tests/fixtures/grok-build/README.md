@@ -1,6 +1,6 @@
 # Grok Build CLI screen fixtures
 
-Real-session captures of Grok Build (`grok` 1.0.70 and 1.0.92), kept to exercise
+Real-session captures of Grok Build (`grok` 1.0.70, 1.0.92 and 1.0.122), kept to exercise
 `crates/yagura-daemon/detection/grok-build.toml` against real screen content
 instead of hand-written approximations.
 
@@ -53,6 +53,18 @@ the daemon opened at its initial 80 x 24 (Grok Build 1.0.92, Windows,
 2026-11-25). The turn and approval captures were taken in a scratch git
 repository with `GROK_FOLDER_TRUST=0`, the turn started by the prompt given on
 the command line.
+
+| question fixture | platform | cols x rows | expected | point in the session |
+|---|---|---|---|---|
+| 44x20-v122-question-choice | Windows | 44x20 | WaitingApproval | one of two choices, footer `Tab:next answer` |
+| 88x30-v122-question-text-typed | Windows | 88x30 | WaitingApproval | an answer being typed, footer `Enter:submit` and `Esc:back` |
+| 88x30-v122-question-history-focus | Windows | 88x30 | WaitingApproval | Esc moved the focus to the history with the question still open, footer `Tab:question` and still `Ctrl+c:cancel` |
+
+The `*-question-*` files are questions of the `ask_user_question` tool (Grok Build
+1.0.122, Windows, 2026-12-30), started in a pseudoconsole outside yagura. The
+recorded byte stream was replayed into a terminal emulator, the window resized to
+the size in the name, and the 16 rows ending at the last one with a visible
+character kept.
 
 ## Capture conditions
 

@@ -129,7 +129,8 @@ default = 10
 
 [hook_events]
 UserPromptSubmit = { status = "running" }
-PreToolUse = { status = "running", says = ["{/toolName}: {/toolInput/command}", "{/toolName}"] }
+# A question runs this event a moment before its dialog shows.
+PreToolUse = { status = "running", question = { "/toolName" = "ask_user_question" }, says = ["{/toolName}: {/toolInput/command}", "{/toolName}"] }
 PostToolUse = { status = "running", deliver = "take" }
 PostToolUseFailure = { status = "running", deliver = "take" }
 Notification = { status = "waiting_approval" }

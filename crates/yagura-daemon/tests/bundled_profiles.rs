@@ -672,6 +672,14 @@ fn saying(status: WindowStatus, lines: &[&str]) -> HookEvent {
     }
 }
 
+/// `event`, a question's when its input holds this value at this pointer.
+fn asking((pointer, value): (&str, &str), event: HookEvent) -> HookEvent {
+    HookEvent {
+        question: [(pointer.to_string(), value.into())].into(),
+        ..event
+    }
+}
+
 /// A stop whose door hands what waits over as a block, when the hook's input holds `when`.
 fn blocking_stop(when: &[(&str, serde_json::Value)]) -> HookEvent {
     HookEvent {
@@ -712,9 +720,12 @@ fn expected_hook_events(id: &str) -> Vec<(&'static str, HookEvent)> {
                 ("userPromptSubmitted", event(Some(Running), None, None)),
                 (
                     "preToolUse",
-                    saying(
-                        Running,
-                        &["{/toolName}: {/toolArgs/command}", "{/toolName}"],
+                    asking(
+                        ("/toolName", "ask_user"),
+                        saying(
+                            Running,
+                            &["{/toolName}: {/toolArgs/command}", "{/toolName}"],
+                        ),
                     ),
                 ),
                 ("postToolUse", event(Some(Running), Some(Take), None)),
@@ -727,9 +738,12 @@ fn expected_hook_events(id: &str) -> Vec<(&'static str, HookEvent)> {
                 ("UserPromptSubmit", event(Some(Running), None, None)),
                 (
                     "PreToolUse",
-                    saying(
-                        Running,
-                        &["{/toolName}: {/toolInput/command}", "{/toolName}"],
+                    asking(
+                        ("/toolName", "ask_user_question"),
+                        saying(
+                            Running,
+                            &["{/toolName}: {/toolInput/command}", "{/toolName}"],
+                        ),
                     ),
                 ),
                 ("PostToolUse", event(Some(Running), Some(Take), None)),
@@ -756,6 +770,16 @@ fn expected_hook_events(id: &str) -> Vec<(&'static str, HookEvent)> {
                     &["{/tool_name}: {/tool_input/command}", "{/tool_name}"],
                 ),
             ),
+            (
+                "Notification",
+                HookEvent {
+                    when: [("/notification_type".into(), "question_prompt".into())].into(),
+                    ..asking(
+                        ("/notification_type", "question_prompt"),
+                        event(Some(WaitingApproval), None, None),
+                    )
+                },
+            ),
             ("Stop", blocking_stop(&[not_a_continuation])),
             ("StopFailure", event(Some(WaitingInput), None, None)),
             ("Interrupt", event(Some(WaitingInput), None, None)),
@@ -771,13 +795,13 @@ fn expected_hook_events(id: &str) -> Vec<(&'static str, HookEvent)> {
             ),
             (
                 "PreToolUse",
-                HookEvent {
-                    question: [("/tool_name".into(), "request_user_input".into())].into(),
-                    ..saying(
+                asking(
+                    ("/tool_name", "request_user_input"),
+                    saying(
                         Running,
                         &["{/tool_name}: {/tool_input/command}", "{/tool_name}"],
-                    )
-                },
+                    ),
+                ),
             ),
             ("PostToolUse", event(Some(Running), None, None)),
             (
@@ -1025,7 +1049,7 @@ const HOOK_REGISTRATION_TEXT_SHA256: &[(&str, &str)] = &[
     ),
     (
         "muse-code",
-        "f959a01b3efa3c1c77578fe5ae9ae80d67c53db8e9fcbc5fc50bb4566e7cd0ce",
+        "377808b2f05ef3439e1c79ba97d20097e865e00fd7be3e98156740ff66b0af43",
     ),
     (
         "wsl-claude-code",
@@ -1045,7 +1069,7 @@ const HOOK_REGISTRATION_TEXT_SHA256: &[(&str, &str)] = &[
     ),
     (
         "wsl-muse-code",
-        "2c1a4714932569cb1c3e16f9cba4db2f920736de62eccb94deb401c294fd7579",
+        "aa85383ed9f2d8ac30d8c39386e7d1c92a1ec7452fb3f606fd3ce4a97a5c12f3",
     ),
 ];
 

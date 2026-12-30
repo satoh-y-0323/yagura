@@ -1176,6 +1176,41 @@ async fn registering_muse_code_writes_the_bridge_and_window_only_hooks_into_the_
                  looked up: {command}"
             );
         }
+        assert_eq!(
+            hooks.pointer("/hooks/Notification/0/matcher"),
+            Some(&json!("question_prompt")),
+            "{os:?}: only a question's notification runs the hook: {hooks}"
+        );
+
+        // A registration written before a hook was added gets it with the next listing.
+        let mut older = hooks.clone();
+        older["hooks"]
+            .as_object_mut()
+            .expect("the hooks are an object")
+            .remove("Notification")
+            .expect("the registration writes the notification hook");
+        std::fs::write(home_dir.join(MUSE_HOOKS_FILE), older.to_string())
+            .expect("write the older hooks file");
+        send(
+            &mut client,
+            &ClientMessage::ListMcpRegistrations { request_id: 3 },
+        )
+        .await;
+        let listed = loop {
+            match read_response(&mut client).await {
+                DaemonMessage::McpRegistrationStatus {
+                    request_id: 3,
+                    status,
+                } if status.profile == "muse-code" => break status,
+                _ => {}
+            }
+        };
+        assert_eq!(
+            listed.state,
+            McpRegistrationState::Registered,
+            "{os:?}: {listed:?}"
+        );
+        assert_eq!(read_json(&home_dir.join(MUSE_HOOKS_FILE)), hooks, "{os:?}");
 
         h.registry.terminate_all().await;
     }

@@ -5,8 +5,8 @@
 # vocabulary).
 schema_version = 1
 name = "muse-code"
-# Captured against Muse Code 1.4.12 on 2026-10-23 at 100x30 and 1.4.20 on
-# 2026-11-16 at 88x30; see
+# Captured against Muse Code 1.4.12 on 2026-10-23 at 100x30, 1.4.20 on
+# 2026-11-16 at 88x30 and, for its questions, 1.5.5 on 2026-12-30; see
 # tests/fixtures/muse-code/README.md for the extraction rule. The turn's
 # status line sits up to six rows above the footer (status, blank, upper
 # rule, composer, lower rule, footer), and the approval hint stays within
@@ -23,6 +23,16 @@ confirm_ms = 300
 [[rules]]
 status = "waiting_approval"
 pattern = 'Change approval defaults in /permissions|Use Up/Down or 1/2, then Enter\. Esc quits\.'
+priority = 30
+region = "bottom"
+
+# A question: the start of its key hint, for one choice or several, and the row
+# that sends the answers once each of several questions has one. The composer
+# stays drawn below, so both are read by the dialog's own indent: the history
+# near the bottom must not read as one (checked on 1.5.5).
+[[rules]]
+status = "waiting_approval"
+pattern = '^  Enter to (?:select · ↑/↓ to move|toggle · Submit row to continue)|^(?:  ⟩ |    )Submit answers\s*$'
 priority = 30
 region = "bottom"
 

@@ -779,8 +779,8 @@ named:
 | Claude Code 2.1.285 (`claude-code`, `wsl-claude-code`) | `--settings` at every launch | `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `PermissionDenied` (the last two from its documentation) | `PermissionRequest` | `Stop`, `StopFailure` |
 | Codex CLI 0.159.2 on Windows, 0.158.0 in WSL (`codex-cli`, `wsl-codex-cli`) | `-c hooks.<Event>=...` at every launch, while their trust is registered | `UserPromptSubmit`, `PreToolUse`, `PostToolUse` | `PermissionRequest` | `Stop`, `Interrupt` |
 | GitHub Copilot CLI 1.0.101 (`copilot-cli`, `wsl-copilot-cli`) | a plugin directory, `--plugin-dir` at every launch | `userPromptSubmitted`, `preToolUse`, `postToolUse`, `postToolUseFailure` | -- | `agentStop` |
-| Muse Code 1.4.12 (`muse-code`) | on Windows, a managed hooks file named in `%USERPROFILE%\.config\muse\settings.json`, written by registration; on macOS and Linux, `-c managed_hooks_path=...` at every launch | `UserPromptSubmit` | `PermissionRequest` | `Stop`, `StopFailure`, `Interrupt` |
-| Muse Code 1.4.12 (`wsl-muse-code`) | a managed hooks file, `-c managed_hooks_path=...` at every launch | `UserPromptSubmit` | `PermissionRequest` | `Stop`, `StopFailure`, `Interrupt` |
+| Muse Code 1.4.12, its `Notification` 1.5.5 (`muse-code`) | on Windows, a managed hooks file named in `%USERPROFILE%\.config\muse\settings.json`, written by registration; on macOS and Linux, `-c managed_hooks_path=...` at every launch | `UserPromptSubmit` | `PermissionRequest`, `Notification` with `question_prompt` | `Stop`, `StopFailure`, `Interrupt` |
+| Muse Code 1.4.12, its `Notification` not checked in WSL (`wsl-muse-code`) | a managed hooks file, `-c managed_hooks_path=...` at every launch | `UserPromptSubmit` | `PermissionRequest`, `Notification` with `question_prompt` | `Stop`, `StopFailure`, `Interrupt` |
 | Grok Build 1.0.70 (`grok-build`, `wsl-grok-build`) | `~/.grok/hooks/yagura.json` (`yagura-<instance>.json` for a named instance), written by registration | `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure` | `Notification` with `permission_prompt` | `Stop`, `StopFailure`, `StopCancelled` |
 
 How the hooks are placed, and what the profile tables look like, is in
@@ -928,6 +928,17 @@ the new daemon cannot tell when that turn began.
   Copilot keeps redrawing its screen. Version 1.0.101 shows
   `esc esc interrupt` and never `ctrl+c interrupt`, so there no press closes
   the turn, Esc twice included, and it closes on quiet in the same way.
+- **The questions of GitHub Copilot CLI, Grok Build and Muse Code are read by
+  their key hint**, as `waiting_approval`, also while an answer is typed; in
+  Grok Build also while the history holds the focus, and in Muse Code also on
+  the screen that sends the answers of several questions. Checked on Windows
+  from 44 to 120 columns, with GitHub Copilot CLI 1.0.129, Grok Build 1.0.122
+  and Muse Code 1.5.5, and not with the CLIs running in WSL.
+- **GitHub Copilot CLI's question is looked for on every row**, since the row an
+  answer of your own is typed in opens below the hint. The footers of an idle
+  window and of a running turn outrank it, so the same hint quoted in the
+  history changes nothing under them; under a footer the definition does not
+  know, the window reads as `waiting_approval` while the quote is on the screen.
 - **GitHub Copilot CLI's session sidebar can take the keys.** While the
   sidebar holds the focus, and on the tabs other than Current, keys act on a
   list rather than reaching the input line, so the window reads as `unknown`

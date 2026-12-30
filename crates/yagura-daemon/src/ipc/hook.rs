@@ -231,9 +231,12 @@ impl IpcServer {
             .for_event(name);
         let reads =
             matches!(read, HookRead::Door(_)) && met && HookEffect::Deliver.applies_to(origin);
+        // `when` is the condition of the delivery where there is one: a stop
+        // that hands nothing over still ends the turn.
+        let reports = met || event.deliver.is_some();
         let records_status = event
             .status
-            .filter(|&status| HookEffect::Status(status).applies_to(origin));
+            .filter(|&status| reports && HookEffect::Status(status).applies_to(origin));
 
         // A stop leaves the inbox alone: what waits there is the next door's.
         if let TurnRole::Stop(answer) = role

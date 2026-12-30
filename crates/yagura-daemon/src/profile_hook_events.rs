@@ -108,9 +108,10 @@ pub enum HookDeliver {
 /// What the daemon does for one event. Applied in a fixed order: `session`,
 /// then the window's turn (an `[interrupt]` hook form's start or end), then
 /// `status`, then a stop when the event is a stop event of the marked turn
-/// (answered in place of `deliver`), then `deliver` (which `when` gates; a
-/// block moves `status` to where its door ends, see [`HookDeliver::Block`]),
-/// each only when it [`HookEffect::applies_to`] the hook's [`HookOrigin`].
+/// (answered in place of `deliver`), then `deliver` (a block moves `status` to
+/// where its door ends, see [`HookDeliver::Block`]), each only when it
+/// [`HookEffect::applies_to`] the hook's [`HookOrigin`]. `when` gates
+/// `deliver`, or `status` in an event that delivers nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HookEvent {
     /// The status the window is recorded in.
@@ -120,8 +121,9 @@ pub struct HookEvent {
     /// The JSON pointer to the session identifier in the hook's input.
     pub session: Option<String>,
     /// The values the hook's input must hold, at these JSON pointers, for
-    /// `deliver` to hand anything over. The door compares them and tells the
-    /// daemon only whether each one matched; a value that is missing does not.
+    /// `deliver` to hand anything over, or, without a `deliver`, for `status`
+    /// to be recorded. The door compares them and tells the daemon only
+    /// whether each one matched; a value that is missing does not.
     pub when: BTreeMap<String, serde_json::Value>,
     /// The values the hook's input holds, at these JSON pointers, when the CLI
     /// puts a question to the user and does not ask for a permission. Compared
@@ -429,7 +431,7 @@ fn parse_event(
     if status.is_none() && deliver.is_none() && session.is_none() && !stop_only {
         return Err(HookEventsError::NoAction);
     }
-    if !when.is_empty() && deliver.is_none() {
+    if !when.is_empty() && deliver.is_none() && status.is_none() {
         return Err(HookEventsError::Invalid("when"));
     }
     if !says.is_empty() && status.and_then(detail_kind).is_none() {

@@ -1514,6 +1514,23 @@ fn an_events_question_compares_values_and_needs_a_status_a_wait_goes_with() {
     }
 }
 
+/// An event's `when` is the condition of what it delivers, or of the status it reports when
+/// it delivers nothing; an event with neither is refused, as nothing would read it.
+#[test]
+fn an_events_when_needs_a_delivery_or_a_status_to_be_the_condition_of() {
+    for (event, accepted) in [
+        ("deliver = 'take', when = { '/kind' = 'ask' }", true),
+        ("status = 'running', when = { '/kind' = 'ask' }", true),
+        ("session = '/id', when = { '/kind' = 'ask' }", false),
+    ] {
+        let source = format!(
+            "schema = 1\ndisplay_name = \"When\"\n\n[command]\ndefault = ['x']\n\n\
+             [hook_events]\nTool = {{ {event} }}\n"
+        );
+        assert_eq!(parse_profile("when", &source).is_ok(), accepted, "{event}");
+    }
+}
+
 /// An older per-event `skip_if` is read as the profile's one subagent pointer when every
 /// event that writes it writes the same value, and reported naming the key to write
 /// instead. With values that differ it cannot be one pointer, so the profile is refused

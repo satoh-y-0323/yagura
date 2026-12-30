@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-//! Judges `detection/muse-code.toml` against real Muse Code screen captures (1.4.12 and
-//! 1.4.20).
+//! Judges `detection/muse-code.toml` against real Muse Code screen captures (1.4.12,
+//! 1.4.20 and 1.5.5).
 //! See `tests/fixtures/muse-code/README.md` for fixture provenance, the
 //! `VtScreen::bottom_lines(16)` extraction rule, and the redactions applied.
 
@@ -40,6 +40,12 @@ const FIXTURE_88X30_V1420_RUNNING_TOOL_OUTPUT: &str =
     include_str!("fixtures/muse-code/88x30-v1420-running-tool-output.txt");
 const FIXTURE_88X30_V1420_DONE_AFTER_TOOL: &str =
     include_str!("fixtures/muse-code/88x30-v1420-done-after-tool.txt");
+const FIXTURE_44X20_V155_QUESTION_SEVERAL: &str =
+    include_str!("fixtures/muse-code/44x20-v155-question-several.txt");
+const FIXTURE_88X30_V155_QUESTION_CHOICE: &str =
+    include_str!("fixtures/muse-code/88x30-v155-question-choice.txt");
+const FIXTURE_88X30_V155_QUESTION_REVIEW: &str =
+    include_str!("fixtures/muse-code/88x30-v155-question-review.txt");
 
 /// The real fixtures with their recorded geometry and expected verdict, per
 /// `tests/fixtures/muse-code/README.md`. The approval boxes keep `esc to interrupt)`
@@ -177,6 +183,27 @@ const CASES: &[(&str, &str, u16, u16, WindowStatus)] = &[
         88,
         30,
         WindowStatus::WaitingInput,
+    ),
+    (
+        "44x20-v155-question-several",
+        FIXTURE_44X20_V155_QUESTION_SEVERAL,
+        44,
+        20,
+        WindowStatus::WaitingApproval,
+    ),
+    (
+        "88x30-v155-question-choice",
+        FIXTURE_88X30_V155_QUESTION_CHOICE,
+        88,
+        30,
+        WindowStatus::WaitingApproval,
+    ),
+    (
+        "88x30-v155-question-review",
+        FIXTURE_88X30_V155_QUESTION_REVIEW,
+        88,
+        30,
+        WindowStatus::WaitingApproval,
     ),
 ];
 

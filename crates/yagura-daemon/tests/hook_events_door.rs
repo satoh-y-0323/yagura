@@ -1167,6 +1167,16 @@ async fn a_shipped_profile_s_hooks_say_what_the_cli_asks_and_does_or_nothing() {
             Does,
             "run_terminal_command: ls",
         ),
+        // A notification of another kind than a question leaves the status and what was said
+        // with it as they are.
+        (
+            "muse-code",
+            "Notification",
+            r#"{"notification_type":"idle_prompt"}"#,
+            Running,
+            Does,
+            "run_terminal_command: ls",
+        ),
         (
             "grok-build",
             "Notification",
@@ -1179,6 +1189,14 @@ async fn a_shipped_profile_s_hooks_say_what_the_cli_asks_and_does_or_nothing() {
             "muse-code",
             "PermissionRequest",
             bash,
+            WaitingApproval,
+            Asks,
+            "Bash: cargo test --locked",
+        ),
+        (
+            "muse-code",
+            "Notification",
+            r#"{"notification_type":"permission_prompt"}"#,
             WaitingApproval,
             Asks,
             "Bash: cargo test --locked",
@@ -1288,12 +1306,38 @@ async fn only_the_wait_a_hook_told_as_a_question_wants_an_answer() {
             (id, "PermissionRequest", tool("Bash"), false),
         ]);
     }
+    for (id, event, question) in [
+        ("copilot-cli", "preToolUse", "ask_user"),
+        ("wsl-copilot-cli", "preToolUse", "ask_user"),
+        ("grok-build", "PreToolUse", "ask_user_question"),
+        ("wsl-grok-build", "PreToolUse", "ask_user_question"),
+    ] {
+        let tool = |name: &str| format!(r#"{{"toolName":"{name}"}}"#);
+        cases.extend([
+            (id, event, tool(question), true),
+            (id, event, tool("write"), false),
+        ]);
+    }
+    for id in ["muse-code", "wsl-muse-code"] {
+        let kind = |name: &str| format!(r#"{{"notification_type":"{name}"}}"#);
+        cases.extend([
+            (id, "Notification", kind("question_prompt"), true),
+            (id, "Notification", kind("permission_prompt"), false),
+            (id, "PermissionRequest", tool("powershell"), false),
+        ]);
+    }
     let setup = Setup::start_with_config(Screen::Asking, true, |config| {
         config.status_event_burst = 1_000;
     })
     .await;
-    // These two are for Windows only; here their tables are read on any system.
-    for id in ["wsl-claude-code", "wsl-codex-cli"] {
+    // These are for Windows only; here their tables are read on any system.
+    for id in [
+        "wsl-claude-code",
+        "wsl-codex-cli",
+        "wsl-copilot-cli",
+        "wsl-grok-build",
+        "wsl-muse-code",
+    ] {
         let source = common::docs::read_doc_verbatim(&format!("../../profiles/{id}.toml"));
         let anywhere = source.replacen("[command]\nwindows =", "[command]\ndefault =", 1);
         write_profile(&setup.profiles_dir, id, &anywhere);

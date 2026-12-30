@@ -1,6 +1,6 @@
 # GitHub Copilot CLI screen fixtures
 
-Forty-five real-session captures, used by `tests/detector_copilot_cli.rs` to exercise
+Forty-nine real-session captures, used by `tests/detector_copilot_cli.rs` to exercise
 `crates/yagura-daemon/detection/copilot-cli.toml` against real screen content
 instead of hand-written approximations.
 
@@ -13,7 +13,8 @@ window gets the first drawing; the second was captured while the daemon answered
 them only after a GUI view had sent the window its palette. The fixtures without
 a suffix are the first; the `-no-palette` ones are the second.
 The two dialogs (`trust`, `trust-wsl`, `approval-command`) read the same either
-way, so they are captured once.
+way, so they are captured once. The `-question-` ones were captured with nothing
+answering the queries only.
 
 ## Source
 
@@ -64,6 +65,10 @@ way, so they are captured once.
 | 88x30-v112-done | 88 | 30 | WaitingInput | 1.0.112 |
 | 88x30-v112-idle | 88 | 30 | WaitingInput | 1.0.112 |
 | 88x30-v112-approval-command | 88 | 30 | WaitingApproval | 1.0.112 |
+| 44x20-v129-question-choice | 44 | 20 | WaitingApproval | 1.0.129 |
+| 120x40-v129-question-several | 120 | 40 | WaitingApproval | 1.0.129 |
+| 88x30-v129-question-text-typed | 88 | 30 | WaitingApproval | 1.0.129 |
+| 88x30-v129-question-other-typed | 88 | 30 | WaitingApproval | 1.0.129 |
 
 ## Capture conditions
 
@@ -166,6 +171,19 @@ body is taken out. Each fixture is built from those recorded lines and from
 | 88x30-v112-approval-command | the shell command approval box |
 
 No 1.0.112 screen had its right-aligned hint left out for the window's width.
+
+The `v129` fixtures were captured on 2026-12-30 against GitHub Copilot CLI 1.0.129,
+the native Windows binary started in a pseudoconsole outside yagura whose color
+queries nothing answered. The recorded byte stream was replayed into a terminal
+emulator, the window resized to the size in the name, and the 16 rows ending at the
+last one with a visible character kept. Each is a question of the `ask_user` tool:
+
+| fixture | point in the session |
+|---|---|
+| 44x20-v129-question-choice | one of two choices, the key hint wrapped onto two rows |
+| 120x40-v129-question-several | several of three choices, `space toggle` in the hint |
+| 88x30-v129-question-text-typed | a text field with an answer typed into it |
+| 88x30-v129-question-other-typed | an answer of one's own typed under `Other`, in an input row below the hint |
 
 ## Extraction rule
 

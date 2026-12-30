@@ -6,7 +6,8 @@
 schema_version = 1
 name = "copilot-cli"
 # Captured against GitHub Copilot CLI 1.0.101 on 2026-10-21 at 100x30 and
-# 1.0.112 on 2026-11-16 at 88x30 (122x30 under WSL); see
+# 1.0.112 on 2026-11-16 at 88x30 (122x30 under WSL), its questions against
+# 1.0.129 on 2026-12-30; see
 # tests/fixtures/copilot-cli/README.md for the extraction rule and fixture
 # provenance. Three lines reach the composer's last row, the border under it
 # and the footer line; the approval boxes put their navigation hint second
@@ -51,6 +52,28 @@ status = "unknown"
 pattern = '^\s{0,2}(?:/ search · |tab switch tabs\b)|→ focus timeline\b'
 priority = 15
 region = "bottom"
+
+# The footer under a composer that waits for the next instruction, or whose
+# turn was just cancelled. It outranks the question below, so a question's hint
+# quoted in the history is not read as one; a turn's footer does so by its own
+# rule.
+[[rules]]
+status = "waiting_input"
+pattern = '^(?:[^│]*│)?\s+(?:← open sidebar · )?(?:Interactive · |\S Cancelling\b)| · / commands\b|← use sidebar · '
+priority = 14
+region = "bottom"
+
+# A question (`ask_user`): the start of its key hint, whichever keys a choice,
+# several choices or a text field put before `enter accept`. The dialog takes
+# the place of the composer and its footer, but typing an answer under `Other`
+# opens an input row below the hint, out of the bottom rows' reach, so every
+# row is read. Above the composer's border, which that input row has too
+# (checked on 1.0.129).
+[[rules]]
+status = "waiting_approval"
+pattern = '^(?:[^│]*│)?\s{0,3}(?:↑/↓ select · )?(?:space toggle · )?enter accept ·'
+priority = 12
+region = "screen"
 
 # The border that closes the composer, right above the footer, waiting for
 # the next instruction. Copilot draws the composer as a band of half blocks
