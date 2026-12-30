@@ -577,12 +577,14 @@ async fn copilot_cli_definition_waits_for_input_under_every_modes_footer() {
 async fn copilot_cli_definition_reads_a_questions_hint_wrapped_after_accept() {
     tokio::time::pause();
     let source = repo_definition_text("copilot-cli.toml");
-    let wrapped = FIXTURE_44X20_V129_QUESTION_CHOICE.replacen(
+    // A checkout on Windows can give the file other line ends.
+    let captured = FIXTURE_44X20_V129_QUESTION_CHOICE.replace("\r\n", "\n");
+    let wrapped = captured.replacen(
         "enter accept · ctrl+d decline\n · esc cancel",
         "enter accept\n · ctrl+d decline · esc cancel",
         1,
     );
-    assert_ne!(wrapped, FIXTURE_44X20_V129_QUESTION_CHOICE);
+    assert_ne!(wrapped, captured);
     let lines: Vec<&str> = wrapped.lines().collect();
 
     let status = judge(&source, 44, 20, &lines).await;
