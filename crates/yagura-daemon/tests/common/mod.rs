@@ -2814,17 +2814,20 @@ pub fn hex_of(bytes: &[u8]) -> String {
 /// Waits until `window_id`'s model, not just its raw output, holds `marker`: the
 /// modes the child set before printing it are then the model's modes.
 pub async fn wait_until_model_shows(h: &Harness, window_id: &str, marker: &[u8]) {
-    let marker = String::from_utf8_lossy(marker).into_owned();
-    let session = h
+    let entry = h
         .registry
         .get(window_id)
-        .expect("window must exist in registry")
-        .session()
-        .clone();
+        .expect("window must exist in registry");
+    wait_until_entry_model_shows(&entry, &String::from_utf8_lossy(marker)).await;
+}
+
+/// [`wait_until_model_shows`] for a test that holds the window's entry.
+pub async fn wait_until_entry_model_shows(entry: &yagura_daemon::WindowEntry, marker: &str) {
+    let session = entry.session();
     let deadline = tokio::time::Instant::now() + HANG_GUARD;
     loop {
         if let Some((text, _)) = session.text_tail(200, 64 * 1024).await
-            && text.contains(&marker)
+            && text.contains(marker)
         {
             return;
         }

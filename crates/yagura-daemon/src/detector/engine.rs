@@ -33,7 +33,7 @@ use yagura_protocol::{DetectedStatus, UnknownReason, WindowStatus};
 
 use crate::DaemonConfig;
 use crate::detector::definition::{Definition, Region, Rule, TurnEndKey};
-use crate::detector::reading::{self, CopyCounts, SharedCopy};
+use crate::detector::reading::{self, CopyCounts, InputLine, SharedCopy};
 use crate::detector::source::TurnReport;
 use crate::handoff;
 use crate::input_encode::NamedPress;
@@ -299,6 +299,11 @@ pub struct DetectionEngine {
     /// report; only a dialog seen can be seen to give way.
     approval_dialog_seen: bool,
     attribution: OutputAttribution,
+    /// The line being typed on in a window at rest, with the screen around it.
+    /// Two when the screen differed at the latest key from the one typed on
+    /// before: that may have been a paint half done, so the earlier one stays.
+    /// Kept only where output is activity evidence.
+    typed_on: Vec<InputLine>,
     confirm: Duration,
     bottom_line_count: usize,
     confirmed: DetectedStatus,
@@ -464,6 +469,7 @@ impl DetectionEngine {
                 last_input_at: None,
                 last_resize_at: None,
             },
+            typed_on: Vec::new(),
             confirm: Duration::from_millis(confirm_ms),
             bottom_line_count: usize::from(bottom_line_count),
             confirmed: initial,
@@ -556,7 +562,8 @@ impl DetectionEngine {
     /// The arrival instant is what the opt-in time-based judgements measure
     /// their elapsed time from -- except that output attributed to an
     /// input's echo or a resize's own redraw leaves the activity band's own
-    /// clock untouched, since neither a terminal echoing a keystroke nor a
+    /// clock untouched, since neither a terminal echoing a keystroke -- in time,
+    /// or late but on the line being typed alone -- nor a
     /// redraw following a terminal resize is evidence of work. Rule matching
     /// reads the screen either way.
     ///
@@ -580,7 +587,9 @@ impl DetectionEngine {
             return self.degrade_after_screen_loss(&reading);
         }
         self.last_output_at = now;
-        if !self.attribution.attributes_output(now) {
+        if self.shows_typing_alone() {
+            self.withdraw_activity(now, reading.rule);
+        } else if !self.attribution.attributes_output(now) {
             self.turn_output_at = now;
             if let Some(gate) = self.attribution_gate.as_mut() {
                 gate.activity_output_at = Some(now);
@@ -661,6 +670,7 @@ impl DetectionEngine {
                 self.attribution.last_input_at = Some(Instant::now());
                 if let Some(gate) = self.attribution_gate.as_mut() {
                     gate.activity_output_at = None;
+                    self.note_typed_line();
                 }
             }
             // Disarms both attribution sources, so a submitted line's own
@@ -669,7 +679,73 @@ impl DetectionEngine {
             InputEcho::MayStartWork => {
                 self.attribution.last_input_at = None;
                 self.attribution.last_resize_at = None;
+                self.typed_on.clear();
             }
+        }
+    }
+
+    /// Remembers the line being typed on, if the window is at rest. The screen
+    /// of the first key is kept for as long as nothing else changes, so the
+    /// prompt is known without what was typed.
+    fn note_typed_line(&mut self) {
+        let mut typed_on = std::mem::take(&mut self.typed_on);
+        if self.confirmed != DetectedStatus::Idle {
+            return;
+        }
+        self.typed_on = self
+            .copy
+            .read(|copy| {
+                if let Some(same) = typed_on
+                    .iter()
+                    .position(|line| line.is_all_that_changed(copy))
+                {
+                    vec![typed_on.swap_remove(same)]
+                } else {
+                    typed_on.truncate(1);
+                    typed_on.extend(InputLine::of(copy));
+                    typed_on
+                }
+            })
+            .value
+            .unwrap_or_default();
+    }
+
+    /// Whether the screen of a window at rest differs from the one that was
+    /// typed on in nothing but the line being typed. The output is then the
+    /// echo however late it comes: over a slow connection, or on a busy
+    /// machine.
+    fn shows_typing_alone(&mut self) -> bool {
+        if self.confirmed != DetectedStatus::Idle {
+            self.typed_on.clear();
+        }
+        !self.typed_on.is_empty()
+            && self
+                .copy
+                .read(|copy| {
+                    self.typed_on
+                        .iter()
+                        .any(|line| line.is_all_that_changed(copy))
+                })
+                .value
+                .unwrap_or(false)
+    }
+
+    /// Closes the activity band, and drops the judgement it led to where
+    /// nothing else speaks for one. A shell draws an echo in steps, and one of
+    /// them can look like more than that.
+    fn withdraw_activity(&mut self, now: Instant, rule: Option<WindowStatus>) {
+        if let Some(gate) = self.attribution_gate.as_mut() {
+            gate.activity_output_at = None;
+        }
+        let activity = self
+            .definition
+            .as_ref()
+            .and_then(|definition| definition.activity)
+            .map(|activity| declare_status(activity.status));
+        if activity == Some(self.raw.status())
+            && matches!(self.judge(now, rule), RawJudgement::Hold)
+        {
+            self.set_raw(self.confirmed, now, now);
         }
     }
 

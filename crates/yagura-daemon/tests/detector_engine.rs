@@ -20,7 +20,7 @@ use std::time::Duration;
 
 use common::{
     CopiedEngine, HANG_GUARD, SCREEN_COLS, SCREEN_ROWS, TIME_BOTH_PROMPT_DEF, advance_ms,
-    feed_handle, new_engine, repaint, screen_of, tick_after_ms,
+    feed_handle, new_engine, new_engine_sized, repaint, screen_of, tick_after_ms,
 };
 use yagura_daemon::DaemonConfig;
 use yagura_daemon::detector::engine::{
@@ -1060,6 +1060,202 @@ async fn suppressed_echo_after_prompt_match_keeps_confirmed_idle() {
 
     assert_eq!(tick_after_ms(&mut engine, 300).await, None);
     assert_eq!(engine.status(), WindowStatus::Idle);
+}
+
+/// An engine at rest on a 10 x 4 screen that shows `screen`.
+async fn shell_at_rest(screen: &[u8]) -> CopiedEngine {
+    let mut engine = new_engine_sized(TIME_BOTH_PROMPT_DEF, &DaemonConfig::default(), 10, 4);
+    engine.feed(screen);
+    tick_after_ms(&mut engine, 300).await;
+    assert_eq!(engine.status(), WindowStatus::Idle);
+    engine
+}
+
+/// Longer than `input_echo_window_ms`, and than the activity band stays open.
+const LATE_MS: u64 = 700;
+
+/// What comes back for each key, in turn.
+type Echoes<'a> = &'a [&'a [u8]];
+
+const AT_THE_TOP: &[u8] = b"$ ";
+const AT_THE_BOTTOM: &[u8] = b"1\r\n2\r\n3\r\n$ ";
+const ABOVE_A_FOOTER: &[u8] = b"$ \x1b[4;1Hfooter\x1b[1;3H";
+
+#[tokio::test]
+async fn an_echo_that_comes_late_keeps_a_shell_at_rest() {
+    tokio::time::pause();
+    let cases: [(&str, &[u8], Echoes<'_>); 9] = [
+        ("typed", AT_THE_TOP, &[b"a", b"b"]),
+        (
+            "erased",
+            AT_THE_TOP,
+            &[b"a", b"b", b"\x08 \x08", b"\x08 \x08"],
+        ),
+        ("beside other text", ABOVE_A_FOOTER, &[b"a", b"b"]),
+        (
+            "wrapped",
+            AT_THE_TOP,
+            &[b"abcdefg", b"hijk", b"lmnopqrstuv"],
+        ),
+        (
+            "scrolled",
+            AT_THE_BOTTOM,
+            &[b"abcdefg", b"hijk", b"lmnopqrstuv"],
+        ),
+        (
+            "wrapped by the shell",
+            AT_THE_TOP,
+            &[b"abcdefgh\x1b[2;1Hi", b"j"],
+        ),
+        (
+            "scrolled, then erased",
+            AT_THE_BOTTOM,
+            &[b"abcdefgh", b"ijk", b"\x1b[3;1H\x1b[J$ abc", b"\x08 \x08"],
+        ),
+        (
+            "wide, wrapped by the shell",
+            AT_THE_TOP,
+            &["abcdeあ".as_bytes(), "\x1b[2;1Hい".as_bytes()],
+        ),
+        (
+            "wrap undone",
+            AT_THE_TOP,
+            &[b"abcdefghij", b"\x1b[2;1H\x1b[K\x1b[1;3H\x1b[K"],
+        ),
+    ];
+    for (name, screen, echoes) in cases {
+        let mut engine = shell_at_rest(screen).await;
+        for echo in echoes {
+            engine.on_input(InputEcho::EchoOnly);
+            advance_ms(LATE_MS).await;
+            assert_eq!(engine.feed(echo), None, "{name}");
+            assert_eq!(tick_after_ms(&mut engine, 300).await, None, "{name}");
+        }
+        assert_eq!(engine.status(), WindowStatus::Idle, "{name}");
+    }
+}
+
+#[tokio::test]
+async fn an_echo_drawn_in_steps_keeps_a_shell_at_rest() {
+    // One step shows what an echo alone never does; a key typed meanwhile
+    // finds that screen too.
+    tokio::time::pause();
+    for typed_meanwhile in [false, true] {
+        let mut engine = shell_at_rest(AT_THE_TOP).await;
+        engine.on_input(InputEcho::EchoOnly);
+        advance_ms(LATE_MS).await;
+        engine.feed(b"\x1b[2;1Hab\x1b[4;5H");
+        advance_ms(20).await;
+        if typed_meanwhile {
+            engine.on_input(InputEcho::EchoOnly);
+        }
+        engine.feed(b"\x1b[2;1H\x1b[K\x1b[1;3Hab");
+        assert_eq!(tick_after_ms(&mut engine, 300).await, None);
+        assert_eq!(engine.status(), WindowStatus::Idle, "{typed_meanwhile}");
+    }
+}
+
+#[tokio::test]
+async fn late_output_that_changes_more_than_the_typed_line_is_work() {
+    tokio::time::pause();
+    let cases: [(&str, &[u8], InputEcho, &[u8]); 7] = [
+        ("next line", AT_THE_TOP, InputEcho::EchoOnly, b"a\r\ntest 1"),
+        (
+            "only a line break",
+            AT_THE_TOP,
+            InputEcho::EchoOnly,
+            b"a\r\n",
+        ),
+        (
+            "scrolled",
+            AT_THE_BOTTOM,
+            InputEcho::EchoOnly,
+            b"a\r\ntest 1",
+        ),
+        (
+            "a line above",
+            AT_THE_BOTTOM,
+            InputEcho::EchoOnly,
+            b"a\x1b77\x1b[1;1H50%\x1b8",
+        ),
+        (
+            "a line below",
+            ABOVE_A_FOOTER,
+            InputEcho::EchoOnly,
+            b"a\x1b7\x1b[4;1H50%\x1b8",
+        ),
+        ("over the prompt", AT_THE_TOP, InputEcho::EchoOnly, b"\r50%"),
+        ("submitted", AT_THE_TOP, InputEcho::MayStartWork, b"a"),
+    ];
+    for (name, screen, input, output) in cases {
+        let mut engine = shell_at_rest(screen).await;
+        engine.on_input(InputEcho::EchoOnly);
+        engine.on_input(input);
+        advance_ms(LATE_MS).await;
+        assert_eq!(engine.feed(output), None, "{name}");
+        assert_eq!(
+            tick_after_ms(&mut engine, 300).await,
+            Some(DetectedStatus::Running),
+            "{name}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn typing_ahead_of_a_command_leaves_its_output_work() {
+    // Typed while the command is silent for so long that the shell reads as at
+    // rest.
+    tokio::time::pause();
+    let cases: [(&str, &[u8], &[u8]); 3] = [
+        ("next line", b"make\r\n", b"\r\nbuilt"),
+        ("in place", b"make\r\n", b"\r50%"),
+        (
+            "in place below a full row",
+            b"make\r\n==========\r\n",
+            b"\r50%",
+        ),
+    ];
+    for (name, first, output) in cases {
+        let mut engine = shell_at_rest(AT_THE_TOP).await;
+        engine.on_input(InputEcho::MayStartWork);
+        engine.feed(first);
+        tick_after_ms(&mut engine, 300).await;
+        assert_eq!(engine.status(), WindowStatus::Running, "{name}");
+        tick_after_ms(&mut engine, 3_000).await;
+        tick_after_ms(&mut engine, 300).await;
+        assert_eq!(engine.status(), WindowStatus::Idle, "{name}");
+
+        engine.on_input(InputEcho::EchoOnly);
+        engine.feed(b"l");
+        advance_ms(LATE_MS).await;
+        engine.feed(output);
+        tick_after_ms(&mut engine, 300).await;
+        assert_eq!(engine.status(), WindowStatus::Running, "{name}");
+    }
+}
+
+#[tokio::test]
+async fn a_rule_that_reads_work_on_the_typed_line_wins_over_its_echo() {
+    tokio::time::pause();
+    let rule = r#"
+[[rules]]
+status = "running"
+pattern = 'Working'
+priority = 2
+region = "bottom"
+
+[quiescence]"#;
+    let definition = TIME_BOTH_PROMPT_DEF.replace("\n[quiescence]", rule);
+    let mut engine = new_engine(&definition, &DaemonConfig::default());
+    engine.feed(AT_THE_TOP);
+    tick_after_ms(&mut engine, 300).await;
+
+    engine.on_input(InputEcho::EchoOnly);
+    for spinner in [&b"Working |"[..], b"\x08/", b"\x08-", b"\x08|"] {
+        engine.feed(spinner);
+        tick_after_ms(&mut engine, 100).await;
+    }
+    assert_eq!(engine.status(), WindowStatus::Running);
 }
 
 // --- resize redraw attribution ------------------------------------------------

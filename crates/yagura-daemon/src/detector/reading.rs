@@ -167,6 +167,118 @@ fn cursor_position(copy: &ScreenCopy) -> (u16, u16) {
     )
 }
 
+/// The line a person edits on a screen at rest, and what stands around it, so
+/// a later screen can tell whether anything else changed.
+#[derive(Debug)]
+pub(crate) struct InputLine {
+    cols: u16,
+    above: Vec<String>,
+    /// What stood before the cursor, which editing leaves alone.
+    prompt: String,
+    /// How many rows the line took.
+    rows: usize,
+    below: Vec<String>,
+}
+
+impl InputLine {
+    /// The line the cursor is on, with the rows it wrapped over, or `None`
+    /// when nothing stands before the cursor in its row: what is typed there
+    /// could not be told from what a program writes there.
+    pub(crate) fn of(copy: &ScreenCopy) -> Option<Self> {
+        let (row, col) = cursor_position(copy);
+        let row = usize::from(row);
+        let mut start = row;
+        while start > 0 && continues(copy, start - 1) {
+            start -= 1;
+        }
+        let end = last_row_of_line(copy, start);
+        let last = copy.lines.get(row)?;
+        let before_cursor = cells_text(last, 0, usize::from(col), false).0;
+        if before_cursor.trim_end().is_empty() {
+            return None;
+        }
+        let prompt = line_text(copy, start, row) + before_cursor.trim_end();
+        let mut above = trimmed_rows(copy);
+        let below = above.split_off(end + 1);
+        above.truncate(start);
+        Some(Self {
+            cols: copy.cols,
+            above,
+            prompt,
+            rows: end + 1 - start,
+            below,
+        })
+    }
+
+    /// Whether `copy` shows the same screen but for what stands after the
+    /// prompt. The line may wrap over more rows or fewer, and once it has
+    /// reached the bottom, what is above it has scrolled up and stays there.
+    pub(crate) fn is_all_that_changed(&self, copy: &ScreenCopy) -> bool {
+        let top = self.above.len();
+        let rows = trimmed_rows(copy);
+        if copy.cols != self.cols || rows.len() != top + self.rows + self.below.len() {
+            return false;
+        }
+        let cursor = usize::from(cursor_row(copy));
+        (0..=top).any(|scrolled| {
+            let start = top - scrolled;
+            if rows[..start] != self.above[scrolled..] {
+                return false;
+            }
+            let end = last_row_of_line(copy, start);
+            (start..=end).contains(&cursor)
+                && line_text(copy, start, end + 1).starts_with(&self.prompt)
+                && (end + 1..rows.len()).all(|row| {
+                    let before = row
+                        .checked_sub(top + self.rows)
+                        .filter(|_| scrolled == 0)
+                        .map_or("", |below| self.below[below].as_str());
+                    rows[row] == before
+                })
+        })
+    }
+}
+
+/// Whether the line being typed goes on in the row below `row`. A shell that
+/// places the cursor itself, as PowerShell does, fills the row up to its last
+/// column without the terminal wrapping it, or up to the one before when a
+/// wide character has no room left.
+fn continues(copy: &ScreenCopy, row: usize) -> bool {
+    let (Some(line), Some(next)) = (copy.lines.get(row), copy.lines.get(row + 1)) else {
+        return false;
+    };
+    let filled = cells_text(line, 0, usize::from(copy.cols), false).1;
+    let wide_next = next
+        .cells
+        .first()
+        .is_some_and(|cell| cell.col == 0 && cell.wide);
+    line.wraps || filled >= copy.cols || (wide_next && filled + 1 == copy.cols)
+}
+
+/// The last row of the line that starts on row `start`.
+fn last_row_of_line(copy: &ScreenCopy, start: usize) -> usize {
+    (start..)
+        .find(|&row| !continues(copy, row))
+        .unwrap_or(start)
+}
+
+/// The text of the rows from `start` up to `end`, which is not one of them.
+fn line_text(copy: &ScreenCopy, start: usize, end: usize) -> String {
+    copy.lines[start..end]
+        .iter()
+        .map(|line| cells_text(line, 0, usize::from(copy.cols), false).0)
+        .collect()
+}
+
+/// [`screen_rows`] without the spaces at their ends, which an erased
+/// character may leave.
+fn trimmed_rows(copy: &ScreenCopy) -> Vec<String> {
+    screen_rows(copy)
+        .into_iter()
+        .map(|row| row.trim_end().to_owned())
+        .collect()
+}
+
 /// The text the screen shows, in logical lines: a row the terminal wrapped
 /// ([`ScreenLine::wraps`]) joins the next one, so only a line break the
 /// program wrote ends a line. The spaces after a line's last character and
