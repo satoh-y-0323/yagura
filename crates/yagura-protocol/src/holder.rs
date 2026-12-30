@@ -25,6 +25,9 @@
 //! [`HolderFrame::VersionRejected`]) keep their type numbers and bodies in
 //! every version, so a daemon and a holder of any two versions can still
 //! close a window and learn of its exit.
+//!
+//! A test holds the frames against their shape at the last release: see
+//! "Changing a Contract" in `docs/building.md`.
 
 use std::ffi::{OsStr, OsString};
 use std::io;

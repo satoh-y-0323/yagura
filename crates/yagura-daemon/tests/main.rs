@@ -23,6 +23,7 @@ mod close_status_settle;
 mod close_window_stuck_replies;
 mod common;
 mod conpty_key_records;
+mod contracts;
 mod control_gate;
 mod credentials_door;
 mod credentials_launch;

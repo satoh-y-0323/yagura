@@ -376,6 +376,21 @@ pub(crate) fn recorded_launch(record: &str, window_id: &str) -> Option<RecordedL
     })
 }
 
+/// The launch record a daemon writes of what it read from `record`; `None`
+/// when it reads none from it. Lets a test measure which records a daemon
+/// takes back from a holder an older one started, and what they keep.
+#[cfg(feature = "fault-injection")]
+#[must_use]
+pub fn launch_record_kept(record: &str) -> Option<String> {
+    #[derive(serde::Deserialize)]
+    struct Named {
+        window_id: String,
+    }
+    let Named { window_id } = serde_json::from_str(record).ok()?;
+    let RecordedLaunch { token, values } = recorded_launch(record, &window_id)?;
+    Some(launch_record(&window_id, token.as_deref(), &values))
+}
+
 enum Command {
     Rows {
         reply: oneshot::Sender<Vec<StoredWindow>>,
