@@ -24,6 +24,17 @@ const SIDEBAR = part("complementary");
 /** What a build leaves beside the programs that none of them reads. */
 const BUILD_ONLY = [".d", ".pdb", ".rlib"];
 
+/** Copies the programs of the build in `from`, but not the one called `except`, to `to`. */
+export function copyPrograms(from, to, except) {
+  mkdirSync(to, { recursive: true });
+  for (const entry of readdirSync(from, { withFileTypes: true })) {
+    const { name } = entry;
+    if (!entry.isFile() || name === except) continue;
+    if (BUILD_ONLY.includes(extname(name))) continue;
+    copyFileSync(join(from, name), join(to, name));
+  }
+}
+
 export class App {
   constructor(name, options = {}) {
     this.name = name;
@@ -34,20 +45,11 @@ export class App {
     // An instance of its own as well as a home of its own, so not even a name is shared.
     const instance = `tmp-e2e-${randomBytes(4).toString("hex")}`;
     this.isolated = platform.isolate(this.home, instance);
-    this.binDir = options.ownPrograms ? this.copyPrograms() : E2E_BIN_DIR;
-  }
-
-  /** Copies the application without its daemon to a directory of this test, and returns that. */
-  copyPrograms() {
-    const directory = join(this.home, "bin");
-    mkdirSync(directory);
-    for (const entry of readdirSync(E2E_BIN_DIR, { withFileTypes: true })) {
-      const { name } = entry;
-      if (!entry.isFile() || name === platform.DAEMON) continue;
-      if (BUILD_ONLY.includes(extname(name))) continue;
-      copyFileSync(join(E2E_BIN_DIR, name), join(directory, name));
+    this.binDir = options.binDir ?? E2E_BIN_DIR;
+    if (options.ownPrograms) {
+      this.binDir = join(this.home, "bin");
+      copyPrograms(E2E_BIN_DIR, this.binDir, platform.DAEMON);
     }
-    return directory;
   }
 
   /** Puts `program` of the build where this test's copy of the application looks for its daemon. */
@@ -69,6 +71,30 @@ export class App {
   /** Waits until the GUI is talking to a daemon, and that one is this test's own. */
   async connected() {
     await waitFor("the daemon of this test", this.isolated.hasDaemon);
+  }
+
+  /**
+   * What each process that draws the GUI, and each behind it, has used since it started, as the
+   * platform's `usageOf` answers, by its id.
+   */
+  async usage() {
+    const running = platform.processesAtHome(this.home);
+    running.push(...((await this.page.connection.webViews?.()) ?? []));
+    const used = (processes) =>
+      new Map(
+        processes
+          .map(({ pid }) => [pid, platform.usageOf(pid)])
+          .filter(([, usage]) => usage !== undefined),
+      );
+    const isWebView = ({ name }) => platform.WEB_VIEW.test(name);
+    const isGui = (each) => each.name === platform.GUI || isWebView(each);
+    assert.ok(running.some(isWebView), "no process of the web view was found");
+    return {
+      gui: used(running.filter(isGui)),
+      daemon: used(
+        running.filter((each) => !isGui(each) && /^yagura-/.test(each.name)),
+      ),
+    };
   }
 
   /** Quits the GUI and leaves the daemon, as closing the application does. */

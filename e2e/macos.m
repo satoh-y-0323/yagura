@@ -19,6 +19,9 @@ static const int CHANNEL = 3;
 @interface WKWebView (Private)
 - (NSObject *)_inspector;
 - (void)_simulateMouseMove:(NSEvent *)event;
+- (pid_t)_webProcessIdentifier;
+- (pid_t)_gpuProcessIdentifier;
+- (pid_t)_networkProcessIdentifier;
 @end
 
 static NSPasteboard *clipboard;
@@ -238,6 +241,15 @@ static void key(NSDictionary *request, Answer answer) {
   answer(nil, nil);
 }
 
+/** The ids of the processes that show the page. */
+static void processes(Answer answer) {
+  WKWebView *web = page();
+  NSMutableArray *found = [NSMutableArray new];
+  for (NSNumber *pid in @[ @(web._webProcessIdentifier), @(web._gpuProcessIdentifier), @(web._networkProcessIdentifier) ])
+    if (pid.intValue != 0) [found addObject:pid];
+  answer(found, nil);
+}
+
 static void perform(NSDictionary *request, Answer answer) {
   NSString *what = request[@"do"];
   if ([what isEqual:@"connect"]) return openPage(answer);
@@ -246,6 +258,7 @@ static void perform(NSDictionary *request, Answer answer) {
   if ([what isEqual:@"screenshot"]) return screenshot(answer);
   if ([what isEqual:@"point"]) return point(request, answer);
   if ([what isEqual:@"key"]) return key(request, answer);
+  if ([what isEqual:@"processes"]) return processes(answer);
   if ([what isEqual:@"close"]) {
     answer(nil, nil);
     [clipboard releaseGlobally];

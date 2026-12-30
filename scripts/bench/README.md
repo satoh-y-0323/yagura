@@ -177,10 +177,12 @@ both results reported.**
 
 ## 5. What it does not measure
 
-- **macOS and Linux.** `run` is Windows only.
-- **The GUI.** Frames are applied by this script's client, which acknowledges faster than a
-  WebView applies them. The daemon builds frames as fast as they are acknowledged, so its
-  frame-building load here is an upper bound of the GUI's.
+- **macOS and Linux.** `run` is Windows only, and stays so: `e2e/bench.mjs` runs on all three and shows
+  the CPU time of the daemon and the holders beside what it judges (see
+  [Comparing two builds](../../e2e/README.md#comparing-two-builds)).
+- **The GUI.** `e2e/bench.mjs` measures it. Here, frames are applied by this script's client, which
+  acknowledges faster than a WebView applies them. The daemon builds frames as fast as they are
+  acknowledged, so its frame-building load here is an upper bound of the GUI's.
 - **Idle CPU below 0.1% of a core.** `GetProcessTimes` advances in scheduler ticks (15.6 ms here),
   so over 15 s of idle it resolves 0.104% of a core; every A/A median read 0.
 - **Vendor CLI output.** The flood is plain text lines; TUI redraws, colour, and terminal queries
