@@ -7823,6 +7823,8 @@ impl std::fmt::Debug for IpcServer {
 
 #[cfg(test)]
 mod tests {
+    use yagura_protocol::DetectedStatus;
+
     use super::*;
 
     /// Well-formed, so the request reaches the window lookup.
@@ -7991,6 +7993,80 @@ mod tests {
         assert_eq!(
             gate.judge(entry, None).await.err(),
             Some(credentialed::LineageRefused)
+        );
+    }
+
+    /// The status `lost` first among a full channel's worth of `kept` ones,
+    /// published before the watch can read any: it is told only that it lagged
+    /// behind, and reads on from the oldest of `kept`.
+    fn confirm_unseen(entry: &WindowEntry, lost: &[DetectedStatus], kept: [DetectedStatus; 2]) {
+        let mut missed = entry.subscribe_status();
+        let kept = kept
+            .into_iter()
+            .cycle()
+            .take(crate::window::STATUS_BROADCAST_CAPACITY);
+        for status in lost.iter().copied().chain(kept) {
+            entry.confirm(status);
+        }
+        assert_eq!(
+            missed.try_recv().err(),
+            Some(broadcast::error::TryRecvError::Lagged(lost.len() as u64)),
+            "exactly the lost ones are missed"
+        );
+    }
+
+    /// What a lagging watch still reads is judged as usual: a status that ends
+    /// a turn ends the request if the requester was seen `Running` before. An
+    /// end that was itself missed, or whose `Running` was, goes unseen until the
+    /// next turn's end: a known limit, not a promise.
+    #[tokio::test]
+    async fn a_turn_end_among_missed_statuses_is_seen_only_if_the_requester_was_seen_running() {
+        use DetectedStatus::{Running, WaitingApproval, WaitingInput};
+
+        let registry = Arc::new(WindowRegistry::new(DaemonConfig {
+            detection_dir: Some(concat!(env!("CARGO_MANIFEST_DIR"), "/detection").into()),
+            ..DaemonConfig::default()
+        }));
+        let (opened, _holder) = registry
+            .open_played(OpenWindowRequest {
+                command: vec!["played-child".to_owned()],
+                cwd: None,
+                name: None,
+                vendor: None,
+                detection: Some("codex-cli".to_owned()),
+                on_name_taken: OnNameTaken::default(),
+            })
+            .await;
+        let entry = registry.get(&opened.window_id).expect("registered");
+        assert!(entry.abandons_calls_at_turn_end());
+        let (tx, _rx) = mpsc::channel(8);
+        let outbound = Arc::new(Outbound::new(tx));
+        let state = ConnectionState::new(0, &this_process(), None);
+        assert!(state.caller.settle_window(&opened.window_id));
+        tokio::time::pause();
+
+        entry.confirm(Running);
+        let mut left = RequestWatch::quiet(&registry, &outbound, &state).left;
+        confirm_unseen(&entry, &[WaitingInput], [WaitingApproval, WaitingInput]);
+        assert_eq!(
+            tokio::time::timeout(UNTIL_IDLE, left.wait()).await.ok(),
+            Some(Left::TurnEnded),
+            "it was running when it called, and the last status says it no longer is"
+        );
+
+        let mut left = RequestWatch::quiet(&registry, &outbound, &state).left;
+        confirm_unseen(&entry, &[Running], [WaitingApproval, WaitingInput]);
+        assert_eq!(
+            tokio::time::timeout(UNTIL_IDLE, left.wait()).await.ok(),
+            None,
+            "nothing it read says a turn was running"
+        );
+        entry.confirm(Running);
+        entry.confirm(WaitingInput);
+        assert_eq!(
+            tokio::time::timeout(UNTIL_IDLE, left.wait()).await.ok(),
+            Some(Left::TurnEnded),
+            "the next turn's end ends it"
         );
     }
 
