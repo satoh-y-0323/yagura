@@ -5,6 +5,10 @@ and versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **On Windows, a window no longer opens, once in a great while, without ever taking a key.** Its program was started before the bundled console host was ready for it, which left the window without input for good. yagura now waits until the host is ready; when the host ends instead, the window is not opened and the log says why.
+
 ## [0.4.0] - 2026-12-31
 
 This section starts with the short version: what is new, what is gone, and what to do before and after

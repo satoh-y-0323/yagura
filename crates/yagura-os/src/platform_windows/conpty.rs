@@ -5,7 +5,8 @@ use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io;
 use std::os::windows::ffi::OsStrExt;
-use std::os::windows::io::AsRawHandle;
+use std::os::windows::io::{AsRawHandle, OwnedHandle};
+use std::path::Path;
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
 use windows::Win32::Foundation::{HANDLE, HMODULE};
@@ -17,6 +18,7 @@ use windows::core::{HRESULT, PCSTR, PCWSTR};
 
 use super::child::ChildProcess;
 use super::command_line::{self, ChildEnv, win32_error_to_io};
+use super::console_host;
 use super::spawn::{Io, SpawnSpec, anonymous_pipe, spawn_in_job};
 use crate::ReapGate;
 use crate::bundled_conpty;
@@ -52,17 +54,18 @@ fn api() -> Result<&'static Api, PtySpawnError> {
     if let Some(api) = API.get() {
         return Ok(api);
     }
-    let api = load_api().map_err(PtySpawnError::BundledConptyUnavailable)?;
+    let api = bundled_conpty::executable_dir()
+        .map_err(|error| error.to_string())
+        .and_then(|dir| load_api(&dir))
+        .map_err(PtySpawnError::BundledConptyUnavailable)?;
     Ok(API.get_or_init(|| api))
 }
 
-/// Loads `conpty.dll` by its full path beside the running executable, searching
-/// nowhere else for it or for what it needs but that directory and System32.
-/// Never calls the same-named functions of the Windows built-in console.
-fn load_api() -> Result<Api, String> {
-    let dll = bundled_conpty::executable_dir()
-        .map_err(|error| error.to_string())?
-        .join(CONPTY_DLL);
+/// Loads `conpty.dll` by its full path in `dir`, searching nowhere else for it
+/// or for what it needs but that directory and System32. Never calls the
+/// same-named functions of the Windows built-in console.
+fn load_api(dir: &Path) -> Result<Api, String> {
+    let dll = dir.join(CONPTY_DLL);
     let mut wide: Vec<u16> = dll.as_os_str().encode_wide().collect();
     wide.push(0);
     // SAFETY: `wide` is NUL-terminated and outlives the call; no file handle is
@@ -279,23 +282,21 @@ impl PtyKiller {
     }
 }
 
-/// Starts `command` on a new pseudoconsole: attached to it and inside a job
-/// object before it runs.
-pub(crate) fn spawn(command: &PtyCommand, size: PtySize) -> Result<PtySpawn, PtySpawnError> {
-    bundled_conpty::verify_beside_executable()
-        .map_err(|error| PtySpawnError::BundledConptyUnavailable(error.to_string()))?;
-    let api = api()?;
-    let spawn_error = PtySpawnError::Spawn;
+/// A pseudoconsole whose host has been started, with this end of its pipes.
+struct Opened {
+    /// Open for as long as `control` is not closed.
+    console: HPCON,
+    control: PtyControl,
+    reader: OwnedHandle,
+    writer: OwnedHandle,
+}
 
-    let mut env = ChildEnv::window_base();
-    env.apply(&command.env);
-    let cwd = command_line::window_cwd(command.cwd.as_deref(), &env);
-    let size = coord(size).map_err(spawn_error)?;
-
+/// Opens a pseudoconsole. Its host may not be ready for a child yet.
+fn open(api: &'static Api, size: COORD) -> io::Result<Opened> {
     // Neither pipe is inheritable, so a child started elsewhere meanwhile
     // cannot hold a copy of an end.
-    let (input_read, input_write) = anonymous_pipe().map_err(PtySpawnError::Spawn)?;
-    let (output_read, output_write) = anonymous_pipe().map_err(PtySpawnError::Spawn)?;
+    let (input_read, input_write) = anonymous_pipe()?;
+    let (output_read, output_write) = anonymous_pipe()?;
 
     let mut console = HPCON::default();
     // SAFETY: both pipe ends are valid for the call and the out-parameter is
@@ -310,14 +311,43 @@ pub(crate) fn spawn(command: &PtyCommand, size: PtySize) -> Result<PtySpawn, Pty
         )
     }
     .ok()
-    .map_err(|error| PtySpawnError::Spawn(win32_error_to_io(&error)))?;
-    let control = PtyControl {
-        console: Mutex::new(Some(console)),
-        api,
-    };
-    // The console holds what it needs of these two.
-    drop(input_read);
-    drop(output_write);
+    .map_err(|error| win32_error_to_io(&error))?;
+    // The console holds what it needs of `input_read` and `output_write`.
+    Ok(Opened {
+        console,
+        control: PtyControl {
+            console: Mutex::new(Some(console)),
+            api,
+        },
+        reader: output_read,
+        writer: input_write,
+    })
+}
+
+/// Starts `command` on a new pseudoconsole: attached to it and inside a job
+/// object before it runs.
+pub(crate) fn spawn(command: &PtyCommand, size: PtySize) -> Result<PtySpawn, PtySpawnError> {
+    bundled_conpty::verify_beside_executable()
+        .map_err(|error| PtySpawnError::BundledConptyUnavailable(error.to_string()))?;
+    let api = api()?;
+    let spawn_error = PtySpawnError::Spawn;
+
+    let mut env = ChildEnv::window_base();
+    env.apply(&command.env);
+    let cwd = command_line::window_cwd(command.cwd.as_deref(), &env);
+    let size = coord(size).map_err(spawn_error)?;
+
+    let Opened {
+        console,
+        control,
+        reader,
+        writer,
+    } = open(api, size).map_err(PtySpawnError::Spawn)?;
+
+    // A child the host takes before it is ready would never get its input.
+    // SAFETY: `console` comes from the bundled library, and `control` keeps it
+    // open past the call.
+    unsafe { console_host::wait_until_ready(console) }.map_err(PtySpawnError::Spawn)?;
 
     // The console stays open until after the child is resumed, which a child
     // would not survive otherwise. On failure `control` closes it, with no
@@ -335,12 +365,76 @@ pub(crate) fn spawn(command: &PtyCommand, size: PtySize) -> Result<PtySpawn, Pty
         killer: PtyKiller(spawned.child),
         group: spawned.job,
         control,
-        reader: Box::new(File::from(output_read)),
-        writer: Box::new(File::from(input_write)),
+        reader: Box::new(File::from(reader)),
+        writer: Box::new(File::from(writer)),
     })
 }
 
 /// The value `name` has in a window child's base environment.
 pub(crate) fn default_env_var(name: &OsStr) -> Option<OsString> {
     ChildEnv::window_base().get(name).map(OsStr::to_os_string)
+}
+
+#[cfg(test)]
+pub(super) mod testing {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+    use std::io::Read;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    use super::*;
+
+    /// A console with no child yet, closed on drop.
+    pub(in super::super) struct OpenConsole(Opened);
+
+    /// Opens a console of the vendored pair.
+    pub(in super::super) fn open_console() -> OpenConsole {
+        static API: OnceLock<Api> = OnceLock::new();
+        let api = API.get_or_init(|| {
+            load_api(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vendor/conpty/x64"))
+                .unwrap()
+        });
+        OpenConsole(open(api, COORD { X: 80, Y: 24 }).unwrap())
+    }
+
+    impl OpenConsole {
+        pub(in super::super) fn handle(&self) -> HPCON {
+            self.0.console
+        }
+
+        /// Starts `argv` on the console and returns all that is written until
+        /// the child has ended and the console is closed.
+        pub(in super::super) fn output_of_child(self, argv: &[&str], limit: Duration) -> String {
+            let Opened {
+                console,
+                control,
+                reader,
+                writer: _writer,
+            } = self.0;
+            let (done, output) = mpsc::channel();
+            std::thread::spawn(move || {
+                let mut bytes = Vec::new();
+                // The end of the output can read as an error.
+                let _ = File::from(reader).read_to_end(&mut bytes);
+                let _ = done.send(bytes);
+            });
+            let argv: Vec<String> = argv.iter().map(|&arg| arg.to_owned()).collect();
+            let spawned = spawn_in_job(SpawnSpec {
+                argv: &argv,
+                cwd: None,
+                env: &ChildEnv::window_base(),
+                io: Io::PseudoConsole(console),
+            })
+            .unwrap();
+            let (exited, exit) = mpsc::channel();
+            std::thread::spawn(move || exited.send(spawned.child.wait().map(drop)));
+            exit.recv_timeout(limit)
+                .expect("the child never ended")
+                .unwrap();
+            control.close();
+            let bytes = output.recv_timeout(limit).expect("the output never ended");
+            String::from_utf8_lossy(&bytes).into_owned()
+        }
+    }
 }
