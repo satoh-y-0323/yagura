@@ -21,3 +21,11 @@ Corporation. To update, take the files from a new package version, check the
 same two things, and replace the hashes here and in
 `crates/yagura-os/src/bundled_conpty_pins.rs`, which the build script, the
 runtime check and dep-audit all read.
+
+yagura starts a window's program only once `OpenConsole.exe` is ready for it, and
+tells that by the end of the host's first thread
+(`crates/yagura-os/src/platform_windows/console_host.rs`). With a new version, run
+`cargo test -p yagura-os --lib console_host`, and check in `src/host/exe/exemain.cpp`
+and `src/host/srvinit.cpp` of its release that this thread still ends only after
+`VtIo::Initialize` has succeeded. Once microsoft/terminal#20970 is fixed in the
+bundled version, the wait can go.

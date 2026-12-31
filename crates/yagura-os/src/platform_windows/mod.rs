@@ -12,6 +12,7 @@ mod bounded_wait;
 mod child;
 mod command_line;
 pub(crate) mod conpty;
+mod console_host;
 pub(crate) mod desktop_notice;
 mod endpoint_lock;
 pub(crate) mod gui_presence;
