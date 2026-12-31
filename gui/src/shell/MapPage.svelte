@@ -9,7 +9,7 @@
   import type { WorkMode } from '../session/current-window';
   import { waitAt } from '../sidebar/lamp';
   import { folderOfRoom, windowsInDisplayOrder, type RoomGroup } from '../sidebar/room-groups';
-  import type { WindowSections } from '../sidebar/window-sections';
+  import { LIST_PARTS, type WindowSections } from '../sidebar/window-sections';
   import { statusBeganAtMs, type WindowEntry } from '../stores/window-registry';
   import { map, picker, sidebar } from '../ui-messages';
   import Icon from '../components/Icon.svelte';
@@ -23,6 +23,8 @@
   export let groups: readonly RoomGroup<WindowEntry>[];
   /** Every window by its state, for how many there are of each. */
   export let sections: WindowSections<WindowEntry>;
+  /** The windows the user has seen and put off, which no lamp is lit for. */
+  export let seen: ReadonlySet<string>;
   /** The time now, which how long each state has lasted is read from. */
   export let nowMs: number;
   /** The window the work area shows once the map closes, `null` for none. */
@@ -37,9 +39,9 @@
   export let onNewWindow: (folder: string) => void;
   export let onClose: () => void;
 
-  const PARTS = ['waiting', 'working', 'unknown', 'idle'] as const;
-  const COUNTED: Readonly<Record<(typeof PARTS)[number], (count: number) => UiText>> = {
+  const COUNTED: Readonly<Record<keyof WindowSections<unknown>, (count: number) => UiText>> = {
     waiting: sidebar.waitingForYou,
+    seen: map.seen,
     working: map.working,
     unknown: map.statusUnknown,
     idle: map.idle,
@@ -53,7 +55,7 @@
   $: stopAt(startWindowId);
   $: keepStop(windows);
   let counts: readonly { part: keyof WindowSections<unknown>; text: UiText }[];
-  $: counts = PARTS.flatMap((part) =>
+  $: counts = LIST_PARTS.flatMap((part) =>
     sections[part].length === 0 ? [] : [{ part, text: COUNTED[part](sections[part].length) }]
   );
 
@@ -160,7 +162,7 @@
       {/if}
       <!-- Every count as wide as it can get, so that no change of state wraps the header anew. -->
       <div class="map-page__counts map-page__counts--widest" aria-hidden="true">
-        {#each PARTS as part (part)}
+        {#each LIST_PARTS as part (part)}
           <span>{COUNTED[part](windows.length)}</span>
         {/each}
       </div>
@@ -202,6 +204,7 @@
             {#each group.entries as entry (entry.windowId)}
               <MapTile
                 {entry}
+                {seen}
                 elapsed={waitAt(statusBeganAtMs(entry), nowMs)}
                 isCurrent={entry.windowId === currentWindowId}
                 isTabStop={entry.windowId === stop.windowId}

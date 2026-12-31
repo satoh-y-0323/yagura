@@ -5,6 +5,14 @@ and versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **A window you have looked at and left for later no longer hides the ones that need you now.** Once a window that waits for your input was in front of you and you go on to another window or a page, its lamp goes out and it moves to **Seen**, below the windows that wait for you and above the ones at work, with its name, its status and how long it has waited. It is no longer counted in the list, in the strip of a narrow application, in **See all**, on the Board, in the window title and on the Dock, and its header, its tile, its row in the search and its card on the Board are unlit. When it works and then waits for you again, it is lit again. A window that waits for an approval or an answer stays lit however often you look at it. Which windows you have seen is not saved: after the GUI is opened again, every window that waits is lit.
+
+### Changed
+
+- **Next window needing you goes to the windows you have not seen first**, and to the ones under **Seen**, the longest wait first, when no other window waits.
+
 ### Fixed
 
 - **On Windows, a window no longer opens, once in a great while, without ever taking a key.** Its program was started before the bundled console host was ready for it, which left the window without input for good. yagura now waits until the host is ready; when the host ends instead, the window is not opened and the log says why.

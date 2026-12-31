@@ -28,8 +28,11 @@ function win(
   };
 }
 
+const NONE_SEEN: ReadonlySet<string> = new Set();
+
 const idsOf = (sections: WindowSections<ListedWindow>) => ({
   waiting: sections.waiting.map(({ windowId }) => windowId),
+  seen: sections.seen.map(({ windowId }) => windowId),
   working: sections.working.map(({ windowId }) => windowId),
   unknown: sections.unknown.map(({ windowId }) => windowId),
   idle: sections.idle.map(({ windowId }) => windowId),
@@ -43,7 +46,7 @@ describe('windowSections', () => {
       win('middle', 'waiting_approval', { at: 200 }),
     ];
 
-    expect(idsOf(windowSections(entries, ['new', 'middle', 'old'])).waiting).toEqual([
+    expect(idsOf(windowSections(entries, ['new', 'middle', 'old'], NONE_SEEN)).waiting).toEqual([
       'old',
       'middle',
       'new',
@@ -56,7 +59,10 @@ describe('windowSections', () => {
       win('asked-once', 'waiting_input', { at: 200 }),
     ];
 
-    expect(idsOf(windowSections(entries, [])).waiting).toEqual(['asked-once', 'asked-again']);
+    expect(idsOf(windowSections(entries, [], NONE_SEEN)).waiting).toEqual([
+      'asked-once',
+      'asked-again',
+    ]);
   });
 
   it('puts waits nobody told the start of below the others, in the user’s order', () => {
@@ -66,7 +72,11 @@ describe('windowSections', () => {
       win('told', 'waiting_input', { at: 900 }),
     ];
 
-    expect(idsOf(windowSections(entries, ['b', 'a', 'told'])).waiting).toEqual(['told', 'b', 'a']);
+    expect(idsOf(windowSections(entries, ['b', 'a', 'told'], NONE_SEEN)).waiting).toEqual([
+      'told',
+      'b',
+      'a',
+    ]);
   });
 
   it('keeps the user’s order below the waiting ones, with windows that have no place in it last', () => {
@@ -80,10 +90,11 @@ describe('windowSections', () => {
       win('u', 'unknown'),
     ];
 
-    const sections = windowSections(entries, ['i3', 'w2', 'i2', 'u', 'i1', 'w1']);
+    const sections = windowSections(entries, ['i3', 'w2', 'i2', 'u', 'i1', 'w1'], NONE_SEEN);
 
     expect(idsOf(sections)).toEqual({
       waiting: [],
+      seen: [],
       working: ['w2', 'w1', 'unplaced'],
       unknown: ['u'],
       idle: ['i3', 'i2', 'i1'],
@@ -99,13 +110,39 @@ describe('windowSections', () => {
     ]);
   });
 
+  it('puts the waits the user has seen below the others, the longest on top, above the ones at work', () => {
+    const entries = [
+      win('works', 'running'),
+      win('seen-later', 'waiting_input', { at: 200 }),
+      win('new', 'waiting_input', { at: 300 }),
+      win('seen-first', 'waiting_input', { at: 100 }),
+    ];
+
+    const sections = windowSections(entries, [], new Set(['seen-later', 'seen-first']));
+
+    expect(idsOf(sections)).toMatchObject({
+      waiting: ['new'],
+      seen: ['seen-first', 'seen-later'],
+      working: ['works'],
+    });
+    expect(listLines(sections).map(({ key }) => key)).toEqual([
+      'heading:waiting',
+      'window:new',
+      'heading:seen',
+      'window:seen-first',
+      'window:seen-later',
+      'heading:working',
+      'window:works',
+    ]);
+  });
+
   it('does not count a window that waits for the window it reports to', () => {
     const entries = [
       win('reported', 'waiting_input', { at: 1, report: 'standing' }),
       win('left', 'waiting_input', { at: 2, report: 'no_reader' }),
     ];
 
-    const sections = idsOf(windowSections(entries, []));
+    const sections = idsOf(windowSections(entries, [], NONE_SEEN));
 
     expect(sections.waiting).toEqual(['left']);
     expect(sections.idle).toEqual(['reported']);
@@ -119,16 +156,19 @@ describe('shownSections', () => {
       win('works', 'running'),
       win('unknown', 'unknown'),
       win('idles', 'idle'),
+      win('put-off', 'waiting_input'),
       win('other', 'idle'),
     ],
-    []
+    [],
+    new Set(['put-off'])
   );
 
   it('hides only the working and idle windows of a hidden room', () => {
-    const hidden = new Set(['waits', 'works', 'unknown', 'idles']);
+    const hidden = new Set(['waits', 'put-off', 'works', 'unknown', 'idles']);
 
     expect(idsOf(shownSections(sections, { onlyNeedsYou: false, hidden }))).toEqual({
       waiting: ['waits'],
+      seen: ['put-off'],
       working: [],
       unknown: ['unknown'],
       idle: ['other'],
@@ -138,6 +178,7 @@ describe('shownSections', () => {
   it('leaves the windows that wait, or may wait, while the Needs you filter is on', () => {
     expect(idsOf(shownSections(sections, { onlyNeedsYou: true, hidden: new Set() }))).toEqual({
       waiting: ['waits'],
+      seen: ['put-off'],
       working: [],
       unknown: ['unknown'],
       idle: [],
@@ -148,7 +189,9 @@ describe('shownSections', () => {
 describe('listLines', () => {
   it('heads each part that has a window, and keeps the key of a window that goes to another', () => {
     const linesOf = (status: WindowStatus) =>
-      listLines(windowSections([win('a', status), win('b', 'idle'), win('c', 'idle')], []));
+      listLines(
+        windowSections([win('a', status), win('b', 'idle'), win('c', 'idle')], [], NONE_SEEN)
+      );
     const drawn = linesOf('waiting_input').map((line) =>
       line.kind === 'row'
         ? [line.part, line.entry.windowId, line.index]

@@ -382,6 +382,7 @@ function renderPicker(): string {
       mode: 'windows',
       windows: [],
       isWindowListRead: true,
+      seen: new Set<string>(),
       currentId: null,
       ownedPlans: new Map(),
       cliNames: new Map(),

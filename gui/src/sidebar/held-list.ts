@@ -32,6 +32,7 @@ export function heldSections<T extends { windowId: string }>(
     part.map((entry) => byId.get(entry.windowId) ?? entry);
   return {
     waiting: latest(held.waiting),
+    seen: latest(held.seen),
     working: latest(held.working),
     unknown: latest(held.unknown),
     idle: latest(held.idle),

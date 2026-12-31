@@ -524,13 +524,14 @@ describe('describePickerWindowRow and describePickerActionRow', () => {
     name: REVIEWER,
     status: 'waiting_input',
     isAwaitingPermission: true,
+    isSeen: false,
     place: YAGURA_ROOM,
     isCurrent: false,
   };
 
   it('reads a window row as its sidebar row, then its place, then Current only for the current window', () => {
     const placed = dummyMessages.picker.windowRowPlace(
-      describeWindowRow(dummyMessages, REVIEWER, 'waiting_input', true),
+      describeWindowRow(dummyMessages, REVIEWER, 'waiting_input', true, false),
       YAGURA_ROOM
     );
     expect(describePickerWindowRow(dummyMessages, facts)).toBe(placed);
@@ -597,14 +598,22 @@ describe('describeWait and describeWaited', () => {
 
 describe('describeWindowRow', () => {
   it('names the window and its status word', () => {
-    expect(describeWindowRow(dummyMessages, REVIEWER, 'waiting_input', false)).toBe(
+    expect(describeWindowRow(dummyMessages, REVIEWER, 'waiting_input', false, false)).toBe(
       dummyMessages.formats.windowRow(REVIEWER, dummyMessages.statusLabels.waiting_input)
     );
   });
 
   it('adds the permission wait only while the window waits for the user', () => {
-    expect(describeWindowRow(dummyMessages, REVIEWER, 'waiting_input', true)).toBe(
+    expect(describeWindowRow(dummyMessages, REVIEWER, 'waiting_input', true, false)).toBe(
       dummyMessages.formats.windowRowAwaitingPermission(
+        dummyMessages.formats.windowRow(REVIEWER, dummyMessages.statusLabels.waiting_input)
+      )
+    );
+  });
+
+  it('says of a window whose wait the user has seen that it is seen', () => {
+    expect(describeWindowRow(dummyMessages, REVIEWER, 'waiting_input', false, true)).toBe(
+      dummyMessages.formats.windowRowSeen(
         dummyMessages.formats.windowRow(REVIEWER, dummyMessages.statusLabels.waiting_input)
       )
     );

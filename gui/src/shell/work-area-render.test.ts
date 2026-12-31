@@ -51,6 +51,7 @@ function drawn(
       themeStore: {} as ThemeStore,
       trackArea: () => ({ destroy: noop }),
       cliNames: new Map(),
+      seen: new Set<string>(),
       nowMs: 0,
       onSeeAll: noop,
       onShowOnly: noop,

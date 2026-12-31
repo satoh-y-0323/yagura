@@ -20,7 +20,7 @@
   import type { Wait } from '../sidebar/lamp';
   import type { WindowEntry } from '../stores/window-registry';
   import { shownStatusOf } from '../shown-status';
-  import { needsYou } from '../status-tone';
+  import { callsYou } from '../status-tone';
   import type { ThemeStore } from '../theme/theme-store';
   import {
     describeUnknownReasonSuffix,
@@ -44,7 +44,9 @@
   export let variant: 'focus' | 'canvas';
   /** What the window's CLI is called, `null` when it has none. */
   export let cliName: DisplayLine | null;
-  /** How long the status has lasted, and how bright its lamp is if it needs the user. */
+  /** The windows the user has seen and put off, which no lamp is lit for. */
+  export let seen: ReadonlySet<string>;
+  /** How long the status has lasted, and how bright its lamp is if it calls for the user. */
   export let elapsed: Wait;
   /** Shows every window on the map. */
   export let onSeeAll: () => void;
@@ -85,7 +87,7 @@
     <span class="window-header__status">
       <StatusBadge
         status={shownStatusOf(entry)}
-        needsYou={needsYou(entry)}
+        needsYou={callsYou(entry, seen)}
         variant="label"
         reason={describeUnknownReasonSuffix(entry.detected)}
         lasted={elapsed.minutes === null ? null : describeWaited(elapsed.minutes)}

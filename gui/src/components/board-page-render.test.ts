@@ -32,6 +32,7 @@ function draw(shown: PlanInfo, props: Partial<ComponentProps<typeof BoardPage>> 
       rewrite: NO_REWRITE,
       knownPlans: new Map(),
       windows: [],
+      seen: new Set<string>(),
       nowMs: NOW_MS,
       drafts: {},
       unappliedPlanIds: new Set<string>(),

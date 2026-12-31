@@ -28,7 +28,8 @@
   export let lamp: LampLevel = 'strong';
   /**
    * Whether the window needs the user; left out, the status alone decides. A place that
-   * knows the window passes `needsYou(entry)`, as one waiting on its owner does not.
+   * knows the window passes `callsYou(entry, seen)`: one waiting on its owner does not need the
+   * user, and one the user has seen is no longer lit.
    */
   export let needsYou: boolean | undefined = undefined;
 

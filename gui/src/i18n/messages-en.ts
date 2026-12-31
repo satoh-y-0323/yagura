@@ -852,6 +852,8 @@ export const messagesEn = {
     windowRow: (name: DisplayLine, status: UiText): string => `${name}, ${status}`,
     /** A sidebar row's accessible name when the window waits for the user's permission. */
     windowRowAwaitingPermission: (label: UiText): string => `${label}, waiting for your permission`,
+    /** The same once the user has looked at the window that waits and gone on. */
+    windowRowSeen: (label: UiText): string => `${label}, seen`,
 
     /** Where a window runs. */
     windowHeaderVendorCwd: (vendor: DisplayLine, cwd: DisplayLine): string => `${vendor} in ${cwd}`,
@@ -1669,6 +1671,8 @@ export const messagesEn = {
     goToWindow: 'Go to window…',
     /** The headings of the list, each followed by how many windows are under it. */
     waitingForYou: (count: number): string => `${count} waiting for you`,
+    /** The windows that wait too, which the user has looked at and put off. */
+    seen: 'Seen',
     working: 'Working',
     statusUnknown: 'Status unknown',
     idle: 'Idle',
@@ -1759,6 +1763,7 @@ export const messagesEn = {
   map: {
     title: 'All windows',
     /** How many windows are in each state, beside how many there are. */
+    seen: (count: number): string => `${count} seen`,
     working: (count: number): string => `${count} working`,
     statusUnknown: (count: number): string => `${count} with unknown status`,
     idle: (count: number): string => `${count} idle`,

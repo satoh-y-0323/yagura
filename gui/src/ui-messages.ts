@@ -312,13 +312,15 @@ export function describeDetectionWarning(detail: unknown): UiText {
  * @param name the window's display name
  * @param status the window's status
  * @param isAwaitingPermission whether the window waits for the user's permission
+ * @param isSeen whether the user has seen its wait and put it off
  */
 export function describeWindowRow(
   name: DisplayLine,
   status: string,
-  isAwaitingPermission: boolean
+  isAwaitingPermission: boolean,
+  isSeen: boolean
 ): UiText {
-  return renderDescribeWindowRow(messages, name, status, isAwaitingPermission);
+  return renderDescribeWindowRow(messages, name, status, isAwaitingPermission, isSeen);
 }
 
 /**

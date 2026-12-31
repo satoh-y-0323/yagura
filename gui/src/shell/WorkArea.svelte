@@ -89,6 +89,8 @@
   export let element: HTMLElement | undefined = undefined;
   /** What the CLI of each vendor is called, by vendor. */
   export let cliNames: ReadonlyMap<string, DisplayLine>;
+  /** The windows the user has seen and put off, which no lamp is lit for. */
+  export let seen: ReadonlySet<string>;
   /** The time now, for how long each window's status has lasted. */
   export let nowMs: number;
   /** Shows every window on the map, which starts at the one it is called for. */
@@ -168,6 +170,7 @@
         isVisible={isWindowVisibleFor(workView, item.entry, windows)}
         isCurrent={item.entry.windowId === currentWindowId}
         cliName={cliNameOf(item.entry, cliNames)}
+        {seen}
         elapsed={waitAt(statusBeganAtMs(item.entry), nowMs)}
         onSeeAll={() => onSeeAll(item.entry)}
         onShowOnly={isAllShown ? () => onShowOnly(item.entry) : null}

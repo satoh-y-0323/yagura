@@ -35,9 +35,11 @@ function report(outcome: ReportOutcome): TaskReport {
   };
 }
 
+const NONE_SEEN: ReadonlySet<string> = new Set();
+
 function stagedOne(overrides: Partial<PlanTaskInfo>, windows: BoardWindow[]): StagedTask {
   const only = task('only', 0, overrides);
-  const stages = stageTasks(plan({ waves: [['only']], tasks: [only] }), windows);
+  const stages = stageTasks(plan({ waves: [['only']], tasks: [only] }), windows, NONE_SEEN);
   const [found] = TASK_STAGES.flatMap((stage) => stages[stage]);
   if (found === undefined) {
     throw new Error('the plan should have one task');
@@ -143,14 +145,15 @@ describe('the column of a task', () => {
         waves: [['c', 'a'], ['d'], ['b']],
         tasks: [task('a', 0), task('b', 2), task('c', 0), task('d', 1)],
       }),
-      []
+      [],
+      NONE_SEEN
     );
 
     expect(idsIn(stages.next)).toEqual(['c', 'a', 'd', 'b']);
   });
 
   it('leaves out a task a wave names but the plan does not hold', () => {
-    const stages = stageTasks(plan({ waves: [['alpha', 'ghost'], ['beta']] }), []);
+    const stages = stageTasks(plan({ waves: [['alpha', 'ghost'], ['beta']] }), [], NONE_SEEN);
 
     expect(idsIn(stages.next)).toEqual(['alpha', 'beta']);
   });
@@ -178,12 +181,26 @@ describe('what waits for the user', () => {
         waiting('late', 2_000),
         waiting('untold'),
         waiting('early', 1_000),
-      ]
+      ],
+      NONE_SEEN
     );
 
     expect(idsIn(stages.now)).toEqual(['early', 'late', 'untold', 'works', 'failed']);
     expect(stages.now.map(waitsForYou)).toEqual([true, true, true, false, false]);
     expect(progressOf(stages)).toEqual({ total: 5, done: 0, underWay: 5, waiting: 3 });
+  });
+
+  it('leaves out the one the user has seen and put off, which stands among the others', () => {
+    const ids = ['works', 'seen', 'waits'];
+    const stages = stageTasks(
+      plan({ waves: [ids], tasks: ids.map((id) => task(id, 0, { window_id: id })) }),
+      [listed('works', 'works', 'running'), waiting('seen', 1_000), waiting('waits', 2_000)],
+      new Set(['seen'])
+    );
+
+    expect(idsIn(stages.now)).toEqual(['waits', 'works', 'seen']);
+    expect(stages.now.map(waitsForYou)).toEqual([true, false, false]);
+    expect(progressOf(stages)).toEqual({ total: 3, done: 0, underWay: 3, waiting: 1 });
   });
 
   it('is neither a failed task nor one whose window closed', () => {
@@ -238,7 +255,7 @@ describe('what a card says', () => {
         last,
       ],
     });
-    const stages = stageTasks(detail, []);
+    const stages = stageTasks(detail, [], NONE_SEEN);
 
     expect(startsLine(last, stages, { isPending: true, isRefused: false })).toBe(
       plans.startsAfter(sanitizeForDisplay('Task first'), 1)
@@ -248,7 +265,7 @@ describe('what a card says', () => {
 
   it('says what an unstarted task waits for when no other task holds it', () => {
     const free = task('free', 0);
-    const stages = stageTasks(plan({ waves: [['free']], tasks: [free] }), []);
+    const stages = stageTasks(plan({ waves: [['free']], tasks: [free] }), [], NONE_SEEN);
 
     const says = (isPending: boolean, isRefused: boolean): string =>
       startsLine(free, stages, { isPending, isRefused });

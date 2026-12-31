@@ -10,7 +10,7 @@ import type { DetectedStatusView } from '../ipc/session-boundary';
 import { groupByRoom } from '../sidebar/room-groups';
 import { windowSections } from '../sidebar/window-sections';
 import type { WindowEntry } from '../stores/window-registry';
-import { map, picker, sidebar, statusLabels } from '../ui-messages';
+import { describeWindowRow, map, picker, sidebar, statusLabels } from '../ui-messages';
 import MapPage from './MapPage.svelte';
 
 const noop = (): void => undefined;
@@ -52,11 +52,14 @@ function entryOf(
   };
 }
 
+const NONE_SEEN: ReadonlySet<string> = new Set();
+
 function drawn(entries: readonly WindowEntry[], props: Record<string, unknown> = {}): string {
   return render(MapPage, {
     props: {
       groups: groupByRoom(entries, new Set(), []),
-      sections: windowSections(entries, []),
+      sections: windowSections(entries, [], NONE_SEEN),
+      seen: NONE_SEEN,
       nowMs: NOW,
       currentWindowId: null,
       startWindowId: null,
@@ -130,6 +133,29 @@ describe('MapPage', () => {
       sectionsOf(drawn([entryOf('one', '/web', { status }, { statusDetail: question })]))[0]?.tiles;
     expect(tilesOf('waiting_approval')).toEqual({ one: `one ${statusLabels.waiting_answer}` });
     expect(tilesOf('running')).toEqual({ one: `one ${statusLabels.running}` });
+  });
+
+  it('lights no tile whose wait the user has seen, counts it apart and says that it is seen', () => {
+    const entries = ['new', 'put-off'].map((name) =>
+      entryOf(name, '/web', { status: 'waiting_input' }, { statusAtMs: NOW - 12 * MINUTE })
+    );
+    const seen = new Set(['put-off']);
+    const html = drawn(entries, { seen, sections: windowSections(entries, [], seen) });
+
+    const lit = Array.from(
+      html.matchAll(/<button[^>]*data-map-tile="([^"]*)"[^>]*>/g),
+      ([tag, windowId]) => [windowId, tag.includes('data-lamp')]
+    );
+    expect(lit).toEqual([
+      ['new', true],
+      ['put-off', false],
+    ]);
+    expect(words(withoutRoom(html))).toContain(`${sidebar.waitingForYou(1)} ${map.seen(1)}`);
+    const nameOf = (entry: WindowEntry, isSeen: boolean): string =>
+      describeWindowRow(entry.displayName, 'waiting_input', false, isSeen);
+    const [fresh, putOff] = entries;
+    expect(html).toContain(`>${fresh === undefined ? '' : nameOf(fresh, false)}<`);
+    expect(html).toContain(`>${putOff === undefined ? '' : nameOf(putOff, true)}<`);
   });
 
   it('keeps every window in its place whatever its state', () => {

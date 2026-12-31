@@ -192,7 +192,7 @@ but you, the page says so and you choose the next one from the list or with that
 
 | Column | Its tasks |
 | ------ | --------- |
-| **Now** | The task's window is open, or the task needs a look: it reported that it failed, or its window closed without a report. The ones whose window waits for you are on top, the longest wait first, and only they are lit |
+| **Now** | The task's window is open, or the task needs a look: it reported that it failed, or its window closed without a report. The ones whose window waits for you are on top, the longest wait first, and only they are lit; one whose window you have [seen](design.md#seen) is neither |
 | **Next** | No window was opened for it yet. The cards are in the order the tasks start in, and each says what has to be done first, by the names of those tasks |
 | **Done** | It reported that it succeeded. A task whose window goes on working after that is back under **Now** |
 

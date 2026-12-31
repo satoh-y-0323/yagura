@@ -2,8 +2,9 @@
   /**
    * One window in the sidebar. Display only: which part of the list it is in and
    * how bright its lamp is are decided upstream. A window that waits for the user
-   * is a card or, among many, one lit line; one at work is a plain line, and one
-   * with nothing to do is its name, which shares its line with others.
+   * is a card or, among many, one lit line; one whose wait the user has seen is a
+   * plain line, as is one at work, and one with nothing to do is its name, which
+   * shares its line with others.
    */
   import type { UiText } from '../display/ui-text';
   import type { DisplayLine } from '../display/untrusted-text';
@@ -40,6 +41,8 @@
   export let isMinimized: boolean;
   /** How long the window has waited for the user; `null` while it does not. */
   export let wait: Wait | null = null;
+  /** Whether the user has seen that wait and put it off, so that it is not lit. */
+  export let isSeen = false;
   /** Whether the row is drawn among the windows that wait. */
   export let isAmongWaiting = false;
   /** Whether it is drawn there as a card rather than one line. */
@@ -74,6 +77,7 @@
 
   let menuButton: HTMLButtonElement | undefined;
 
+  $: isLit = wait !== null && !isSeen;
   $: said = saidBy(entry);
   $: shown = shownStatusOf(entry);
   $: explanation = describeUnknownExplanation(entry.detected, entry.displayDetectionWarning);
@@ -115,7 +119,7 @@
     class="navigator-row"
     class:navigator-row--card={isCard}
     data-window-id={entry.windowId}
-    data-lamp={wait?.lamp}
+    data-lamp={isLit ? wait?.lamp : undefined}
     data-quiet={isQuiet}
     data-minimized={isMinimized}
     data-dragging={isDragging}
@@ -128,7 +132,7 @@
     on:click={() => onSelect(entry)}
   >
     <span id={nameId} hidden
-      >{describeWindowRow(entry.displayName, shown, isAwaitingPermission)}</span
+      >{describeWindowRow(entry.displayName, shown, isAwaitingPermission, isSeen)}</span
     >
     {#if isGone}
       <span id={goneId} hidden>{sidebar.closed}</span>
@@ -144,7 +148,7 @@
     {/if}
     <span class="navigator-row__line">
       {#if drawn.hasIcon}
-        {#if wait === null}
+        {#if !isLit}
           <StatusBadge status={shown} variant="icon" needsYou={false} />
         {:else}
           <!-- The whole row is lit, so its icon is not lit once more. -->
@@ -155,7 +159,10 @@
       {/if}
       <span class="navigator-row__name">{entry.displayName}</span>
       {#if !isQuiet && !isCard}
-        {#if said !== null}
+        {#if isSeen}
+          <!-- Nothing else on an unlit line says that the window waits. -->
+          <span class="navigator-row__said">{describeStatus(shown)}</span>
+        {:else if said !== null}
           <span class="navigator-row__said">{said}</span>
         {:else if wait === null && entry.displayVendor !== null}
           <span class="navigator-row__said">{entry.displayVendor}</span>
