@@ -559,10 +559,7 @@ test("the first window is opened with a CLI and a folder on the screen that says
         isChecked("Custom command", START),
       );
       const [asked, below] = [await page.box(command), await page.box(folder)];
-      assert.ok(
-        asked.bottom < below.top,
-        "the command is not above the folder",
-      );
+      assert.ok(asked.bottom < below.top, "the command is not above the folder");
       await tabTo(/^Open window$/);
       await press(KEYS.enter);
       await isOn(command);
@@ -3095,9 +3092,17 @@ for (const reducedMotion of [false, true]) {
         await page.click(row("busy"));
         await leaveList("busy");
 
-        // It finishes again, which nobody saw yet.
+        // It finishes again while the user is in another application, and the click that brings yagura
+        // forward goes on from it, so nobody saw it yet. The page is told so, and no window takes the front.
         await works("first", "npm run build");
+        await page.click(row("first"));
+        await leaveList("first");
+        await page.run('window.dispatchEvent(new Event("blur"));');
         await rests("first");
+        await page.find(waiting(1));
+        await page.run('window.dispatchEvent(new Event("focus"));');
+        await page.run("arguments[0].click()", await page.find(row("busy")));
+        await page.find(frame("busy"));
         await page.find(waiting(1));
         await page.find(seen(1));
         assert.equal(await rows(), "first,second*,busy");
@@ -3110,6 +3115,30 @@ for (const reducedMotion of [false, true]) {
         await leaveList("second");
         await page.find(waiting(2));
         assert.equal(await rows(), "first,busy,second*");
+
+        // Back at yagura, a look counts again; a window that closes leaves its row unlit.
+        await page.click(row("first"));
+        await leaveList("first");
+        const busy = middleOf(await page.box(row("busy")));
+        await page.clickAt(...busy, 0);
+        await page.clickAt(...busy);
+        await page.find(waiting(1));
+        const invoke = (command, args) =>
+          page.run(
+            "return globalThis.__TAURI_INTERNALS__.invoke(arguments[0], arguments[1]);",
+            command,
+            args,
+          );
+        const windows = await invoke("list_windows");
+        const { window_id } = windows.find(({ name }) => name === "busy");
+        await invoke("close_window", { window_id, force: true });
+        await waitFor("the closed window's row to be unlit", () =>
+          page.run(
+            `const row = document.querySelector("aside li [aria-disabled]");
+             return row?.dataset.windowId === arguments[0] && row.dataset.lamp === undefined;`,
+            window_id,
+          ),
+        );
       },
       { reducedMotion },
     ));
@@ -3596,8 +3625,7 @@ test("no row of the list moves or becomes another window while the pointer is on
     await away();
     await setListWidth(page, 200);
     await pointAt("two");
-    const topOf = async () =>
-      (await page.boxOf(await page.find(row("two")))).top;
+    const topOf = async () => (await page.boxOf(await page.find(row("two")))).top;
     const before = await topOf();
     await works("one", "npm test");
     await reads("0 waiting for you");
@@ -4141,10 +4169,7 @@ test("what another window asks is answered on a card by the keyboard alone, whic
         );
       const [post, whole] = await texts();
       const before = await page.box(asked);
-      assert.match(
-        post,
-        /^A post to everyone\n1\n2\n[^]*\nThe end of the post$/,
-      );
+      assert.match(post, /^A post to everyone\n1\n2\n[^]*\nThe end of the post$/);
       assert.equal(whole, false);
       await press(KEYS.tab);
       await focusIsOn(page, /^All that is sent$/);
@@ -4191,9 +4216,8 @@ test("what another window asks is answered on a card by the keyboard alone, whic
         for (let stops = 0; stops < 3; stops += 1) await press(KEYS.tab);
         await focusIsOn(page, /^All that is sent$/);
         await press(KEYS.enter);
-        await waitFor(
-          "all that is sent to open or close",
-          async () => isOpen === ((await texts())[1] !== false),
+        await waitFor("all that is sent to open or close", async () =>
+          isOpen === ((await texts())[1] !== false),
         );
         assert.deepEqual(await page.box(asked), place, `open: ${isOpen}`);
         await app.capture(`short-${isOpen ? "open" : "closed"}`);

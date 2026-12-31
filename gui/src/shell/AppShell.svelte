@@ -3639,6 +3639,15 @@
     }
   );
 
+  function leaveFront(): void {
+    isTakenUp = false;
+    takingUp.leave();
+  }
+  // A minimized window need not tell that it lost the focus.
+  $: if ($appHidden) {
+    leaveFront();
+  }
+
   // The sidebar order as of the last registry change: the order a vanished
   // window's next window is read from. Which windows left or joined is the
   // shell-state diff's call, not this view's.
@@ -5447,8 +5456,7 @@
   }}
   on:blur={() => {
     appFocused = false;
-    isTakenUp = false;
-    takingUp.leave();
+    leaveFront();
     shortcutDispatcher.handleBlur();
   }}
 />

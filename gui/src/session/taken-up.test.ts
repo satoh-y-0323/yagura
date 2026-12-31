@@ -35,9 +35,11 @@ describe('yagura is taken up', () => {
     expect(onTakenUp).toHaveBeenCalledTimes(2);
   });
 
-  it('by a moved pointer', () => {
+  it('by a moved pointer, of which the first move only tells where it is', () => {
     const { onTakenUp, move } = follow();
     move(1);
+    expect(onTakenUp).not.toHaveBeenCalled();
+    move(2);
     expect(onTakenUp).toHaveBeenCalledTimes(1);
   });
 
@@ -56,13 +58,15 @@ describe('yagura is not taken up', () => {
     front(false);
     move(1);
     move(2);
-    front(true);
-    // The web view tells again of the pointer that rests.
-    move(2);
     press();
-    move(3, 1);
+    front(true);
+    // The web view tells of the pointer by itself, wherever it was seen last.
+    move(9);
+    move(9);
+    press();
+    move(10, 1);
     expect(onTakenUp).not.toHaveBeenCalled();
-    move(4);
+    move(11);
     expect(onTakenUp).toHaveBeenCalledTimes(1);
   });
 });

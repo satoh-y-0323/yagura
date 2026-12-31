@@ -34,10 +34,14 @@ export function followTakingUp(
     }
   };
   const onMove = ({ screenX, screenY, buttons }: PointerEvent): void => {
+    if (!isInFront()) {
+      return;
+    }
     const at = `${screenX},${screenY}`;
-    // A web view tells of a move by itself when what is under a resting pointer changes, and a hand
-    // that presses is seldom quite still.
-    const hasMoved = at !== pointerAt && buttons === 0;
+    // A web view tells of a move by itself as yagura comes to the front or what is under a resting
+    // pointer changes, so the first one only says where the pointer is. A hand that presses is
+    // seldom quite still.
+    const hasMoved = pointerAt !== null && at !== pointerAt && buttons === 0;
     pointerAt = at;
     if (hasMoved) {
       takeUp();
@@ -47,7 +51,7 @@ export function followTakingUp(
     if (hasPressed) {
       takeUp();
     }
-    hasPressed = true;
+    hasPressed = isInFront();
   };
 
   const options = { capture: true, passive: true };
@@ -59,6 +63,7 @@ export function followTakingUp(
     leave: () => {
       isTakenUp = false;
       hasPressed = false;
+      pointerAt = null;
     },
     stop: () => {
       target.removeEventListener('pointermove', onMove, options);
