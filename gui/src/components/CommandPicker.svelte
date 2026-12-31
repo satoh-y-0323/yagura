@@ -58,7 +58,7 @@
   import type { Wait } from '../sidebar/lamp';
   import { saidBy } from '../sidebar/said';
   import { shownStatusOf, type ShownStatus } from '../shown-status';
-  import { needsYou } from '../status-tone';
+  import { callsYou } from '../status-tone';
   import type { WindowEntry } from '../stores/window-registry';
   import {
     describeActionBlock,
@@ -90,6 +90,8 @@
   export let windows: readonly WindowEntry[];
   /** Whether a window list was read since the app started. */
   export let isWindowListRead: boolean;
+  /** The windows the user has seen and put off, which no lamp is lit for. */
+  export let seen: ReadonlySet<string>;
   export let currentId: string | null;
   /** The titles of the plans each window owns, by its id. */
   export let ownedPlans: ReadonlyMap<string, readonly DisplayLine[]>;
@@ -158,6 +160,7 @@
     const shown = shownStatusOf(entry);
     return {
       windowId: entry.windowId,
+      isSeen: seen.has(entry.windowId),
       name: entry.displayName,
       place: entry.room?.displayName ?? formatPathLeafForDisplay(entry.cwd),
       folder: folders.get(entry.cwd) ?? entry.displayCwd,
@@ -218,6 +221,7 @@
   function refreshFor(
     _windows: readonly WindowEntry[],
     _isWindowListRead: boolean,
+    _seen: ReadonlySet<string>,
     _currentId: string | null,
     _ownedPlans: ReadonlyMap<string, readonly DisplayLine[]>,
     _cliNames: ReadonlyMap<string, DisplayLine | null>
@@ -227,7 +231,7 @@
     }
   }
 
-  $: refreshFor(windows, isWindowListRead, currentId, ownedPlans, cliNames);
+  $: refreshFor(windows, isWindowListRead, seen, currentId, ownedPlans, cliNames);
 
   /** Writes the input a mode opens with and puts the caret where that mode wants it. */
   async function showInput(shownMode: PickerMode): Promise<void> {
@@ -575,6 +579,7 @@
                     name: w.name,
                     status: w.shown,
                     isAwaitingPermission,
+                    isSeen: w.isSeen,
                     place: w.place,
                     isCurrent: row.isCurrent,
                   })}</span
@@ -586,7 +591,7 @@
                   <StatusBadge
                     status={w.shown}
                     variant="icon"
-                    needsYou={needsYou(w)}
+                    needsYou={callsYou(w, seen)}
                     lamp={wait.lamp}
                   />
                 </span>

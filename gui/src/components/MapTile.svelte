@@ -9,7 +9,7 @@
   import { saidBy } from '../sidebar/said';
   import { shownStatusOf } from '../shown-status';
   import { STATUS_PRESENTATION } from '../status-presentation';
-  import { needsYou } from '../status-tone';
+  import { callsYou } from '../status-tone';
   import type { WindowEntry } from '../stores/window-registry';
   import { describeStatus, describeWaited, describeWindowRow, sidebar } from '../ui-messages';
   import Icon from './Icon.svelte';
@@ -19,7 +19,9 @@
   keepFocus();
 
   export let entry: WindowEntry;
-  /** How long the state has lasted, and how bright its lamp is if it needs the user. */
+  /** The windows the user has seen and put off, which no lamp is lit for. */
+  export let seen: ReadonlySet<string>;
+  /** How long the state has lasted, and how bright its lamp is if it calls for the user. */
   export let elapsed: Wait;
   /** Whether the work area shows this window once the map closes. */
   export let isCurrent: boolean;
@@ -37,8 +39,9 @@
   $: said = saidBy(entry);
   $: status = entry.detected.status;
   $: shown = shownStatusOf(entry);
-  $: isWaiting = needsYou(entry);
-  $: isQuiet = !isWaiting && status !== 'running' && status !== 'unknown';
+  $: isLit = callsYou(entry, seen);
+  $: isSeen = seen.has(entry.windowId);
+  $: isQuiet = !isLit && !isSeen && status !== 'running' && status !== 'unknown';
   $: labelId = `map-tile-label-${entry.windowId}`;
   $: saidId = `map-tile-said-${entry.windowId}`;
   $: sinceId = `map-tile-since-${entry.windowId}`;
@@ -59,14 +62,14 @@
 <li class="map-tile__item">
   <!-- Beside the button: WebKitGTK names a button by its content once a hidden label in it changes. -->
   <span id={labelId} hidden
-    >{describeWindowRow(entry.displayName, shown, isAwaitingPermission)}</span
+    >{describeWindowRow(entry.displayName, shown, isAwaitingPermission, isSeen)}</span
   >
   <button
     type="button"
     class="map-tile"
     data-map-tile={entry.windowId}
     data-focus-home={isTabStop ? '' : undefined}
-    data-lamp={isWaiting ? elapsed.lamp : undefined}
+    data-lamp={isLit ? elapsed.lamp : undefined}
     data-status={status}
     data-quiet={isQuiet}
     tabindex={isTabStop ? 0 : -1}

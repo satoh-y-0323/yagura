@@ -1,10 +1,10 @@
 <script lang="ts">
   /**
    * The sidebar, the one column on the left: where to go on top, then the window
-   * list, the windows that wait for the user first, with its rooms below. In a narrow
-   * application it is a strip that keeps the same buttons as icons, how many windows
-   * wait and the way to the next one, and opens the list over the work area. It draws
-   * what the shell derived and calls back.
+   * list, the windows that wait for the user first and then the ones whose wait the user
+   * has seen, with its rooms below. In a narrow application it is a strip that keeps the
+   * same buttons as icons, how many windows wait to be seen and the way to the next one,
+   * and opens the list over the work area. It draws what the shell derived and calls back.
    *
    * The shell fills the slot `places` (the windows, the Board and Chat) and the slot
    * `tools` (the notifications and Settings), which are drawn in the list and in the strip alike.
@@ -46,7 +46,6 @@
     listedWindows,
     listLines,
     type ListLine,
-    type QuietPart,
     type WindowSections,
   } from '../sidebar/window-sections';
   import { shownSidebarWidth, SIDEBAR_STRIP_WIDTH } from '../layout/sidebar-width';
@@ -77,6 +76,8 @@
   export let isWindowListRead: boolean;
   /** The parts of the list; while the pointer is on the list they are drawn as it came to them. */
   export let sections: WindowSections<WindowEntry>;
+  /** The windows the user has seen and put off, which no lamp is lit for. */
+  export let seen: ReadonlySet<string>;
   /** The time now, which how long a window has waited is read from. */
   export let nowMs: number;
   /** Every room that holds a window. */
@@ -164,7 +165,10 @@
   ] satisfies RowKey[];
   const ROW = 'button[data-window-id]';
 
-  const QUIET_TITLES: Readonly<Record<QuietPart, UiText>> = {
+  /** The heading of each part; the one of the windows that call for the user is their number. */
+  const TITLES: Readonly<Record<keyof WindowSections<unknown>, UiText | null>> = {
+    waiting: null,
+    seen: sidebar.seen,
     working: sidebar.working,
     unknown: sidebar.statusUnknown,
     idle: sidebar.idle,
@@ -195,6 +199,9 @@
   let menuTrigger: HTMLElement | undefined;
 
   $: waitingCount = sections.waiting.length;
+  // The ones the user has seen are gone to as well, once no other waits.
+  $: nextBlock =
+    waitingCount === 0 && sections.seen.length === 0 ? sidebar.nobodyWaiting : undefined;
   $: drawnSections = held === null ? sections : heldSections(held.sections, entries);
   $: cards = cardCount(drawnSections.waiting.length);
   $: openIds = new Set(entries.map((entry) => entry.windowId));
@@ -347,7 +354,7 @@
 
   /**
    * The rows `windowId` can be moved among: its own part of the list. `null` for a
-   * window that waits, whose place is how long it has waited.
+   * window that waits, seen or not, whose place is how long it has waited.
    */
   function movableRows(windowId: string, parts: WindowSections<WindowEntry>): string[] | null {
     const part = [parts.working, parts.unknown, parts.idle].find((entries) =>
@@ -738,9 +745,7 @@
       <!-- Lit as the longest wait is, and not at all while nobody waits. -->
       <p class="navigator__strip-count" data-lamp={longestWait?.lamp}>
         <span class="navigator__strip-number" aria-hidden="true">{waitingCount}</span>
-        <span class="navigator__unseen"
-          >{waitingCount === 0 ? sidebar.nobodyWaiting : sidebar.waitingForYou(waitingCount)}</span
-        >
+        <span class="navigator__unseen">{nextBlock ?? sidebar.waitingForYou(waitingCount)}</span>
         {#if longestWait !== null && longestWait.minutes !== null}
           <span class="navigator__strip-waited">{describeWaited(longestWait.minutes)}</span>
         {/if}
@@ -749,7 +754,7 @@
         class="btn btn-secondary navigator__strip-next"
         label={sidebar.nextWaiting}
         hint={nextWaitingHint}
-        disabledReason={waitingCount === 0 ? sidebar.nobodyWaiting : undefined}
+        disabledReason={nextBlock}
         on:click={onNextWaiting}
       >
         {sidebar.next}
@@ -858,31 +863,42 @@
                 <NavigatorRow
                   {...rowProps(line.entry, rowContext)}
                   wait={needsYou(line.entry) ? waitOf(line.entry, nowMs) : null}
+                  isSeen={seen.has(line.entry.windowId)}
                   isAmongWaiting={line.part === 'waiting'}
                   isCard={line.part === 'waiting' && line.index < cards}
                   isQuiet={line.part === 'idle'}
                 />
-              {:else if line.kind === 'heading' && line.part === 'waiting'}
-                <li class="navigator__waiting-head">
-                  <!-- Told as a number when none waits too: other words could take another line and move the rows. -->
-                  <h3 class="navigator__waiting">{sidebar.waitingForYou(waitingCount)}</h3>
-                  <IconButton
-                    class="btn btn-ghost navigator__tool"
-                    label={sidebar.nextWaiting}
-                    hint={nextWaitingHint}
-                    disabledReason={waitingCount === 0 ? sidebar.nobodyWaiting : undefined}
-                    on:click={onNextWaiting}
-                  >
-                    {sidebar.next}
-                    <Icon name="arrow-right" size="xs" />
-                  </IconButton>
-                </li>
-              {:else if line.kind === 'heading' && line.part !== 'waiting'}
-                <li class="navigator__section-head">
-                  <h3 class="navigator__section">
-                    {QUIET_TITLES[line.part]}
-                    <span class="navigator__count">{line.count}</span>
-                  </h3>
+              {:else if line.kind === 'heading'}
+                <!-- Beside the first windows it goes to: the seen ones once no other is drawn. -->
+                {@const title = TITLES[line.part]}
+                {@const hasNext =
+                  line.part === 'waiting' ||
+                  (line.part === 'seen' && drawnSections.waiting.length === 0)}
+                <li
+                  class={title === null ? 'navigator__waiting-head' : 'navigator__section-head'}
+                  class:navigator__section-head--next={hasNext && title !== null}
+                >
+                  {#if title === null}
+                    <!-- Told as a number when none waits too: other words could take another line and move the rows. -->
+                    <h3 class="navigator__waiting">{sidebar.waitingForYou(waitingCount)}</h3>
+                  {:else}
+                    <h3 class="navigator__section">
+                      {title}
+                      <span class="navigator__count">{line.count}</span>
+                    </h3>
+                  {/if}
+                  {#if hasNext}
+                    <IconButton
+                      class="btn btn-ghost navigator__tool"
+                      label={sidebar.nextWaiting}
+                      hint={nextWaitingHint}
+                      disabledReason={nextBlock}
+                      on:click={onNextWaiting}
+                    >
+                      {sidebar.next}
+                      <Icon name="arrow-right" size="xs" />
+                    </IconButton>
+                  {/if}
                 </li>
               {/if}
             {/each}
@@ -1385,6 +1401,13 @@
   .navigator__section-head {
     display: flow-root;
     flex: 0 0 100%;
+  }
+
+  .navigator__section-head--next {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--space-2);
   }
 
   .navigator__waiting {

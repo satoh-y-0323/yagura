@@ -51,12 +51,14 @@ interface WindowOptions {
   plans?: string[];
   /** A task window whose report still stands: waiting on its owner, not on the user. */
   standing?: boolean;
+  isSeen?: boolean;
 }
 
 function win(id: string, status: WindowStatus, options: WindowOptions = {}): PickerWindow {
   const detected: DetectedStatusView = status === 'unknown' ? { status, reason: null } : { status };
   return {
     windowId: id,
+    isSeen: options.isSeen ?? false,
     name: options.name ?? `name-${id}`,
     place: options.place ?? 'room',
     folder: options.folder ?? id,
@@ -237,6 +239,19 @@ describe('picker-model: the windows with nothing typed', () => {
       ['w1', 'w3', 'w5', 'w6', 'w7', 'w8'],
     ]);
     expect(state.empty).toBeNull();
+  });
+
+  it('keeps the windows the user has seen under Needs you, and below the ones to be seen when typed for', () => {
+    // As the sidebar hands them in: the seen ones below the others that wait.
+    const windows = [
+      win('busy', 'running'),
+      win('new', 'waiting_input', { name: 'prevent' }),
+      win('seen', 'waiting_input', { name: 'review', isSeen: true }),
+    ];
+    expect(sectionIds(openPicker('windows', source(windows)))).toEqual([['new', 'seen'], ['busy']]);
+
+    const all = [win('works', 'running', { name: 'revise' }), ...windows];
+    expect(idsOf(typed(source(all), 'rev'))).toEqual(['new', 'seen', 'works']);
   });
 
   it('leaves the current window at its place, and starts on the first one that is another', () => {

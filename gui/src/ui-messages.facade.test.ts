@@ -49,8 +49,8 @@ const CASES: ReadonlyArray<[string, () => unknown, () => unknown]> = [
   ],
   [
     'describeWindowRow',
-    () => facade.describeWindowRow(REVIEWER, 'waiting_input', true),
-    () => render.describeWindowRow(messages, REVIEWER, 'waiting_input', true),
+    () => facade.describeWindowRow(REVIEWER, 'waiting_input', true, true),
+    () => render.describeWindowRow(messages, REVIEWER, 'waiting_input', true, true),
   ],
   [
     'describeWindowLocation',

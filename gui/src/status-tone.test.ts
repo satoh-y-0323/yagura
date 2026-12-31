@@ -16,6 +16,7 @@ import { STATUS_PRESENTATION } from './status-presentation';
 import {
   attentionCount,
   beginAttentionSend,
+  callsYou,
   emptyArrivalMemory,
   emptyAttentionSendState,
   needsYou,
@@ -33,7 +34,7 @@ import type { AttentionSend, AttentionSendState, AttentionTotals } from './statu
  */
 interface Entry {
   detected: DetectedStatusView;
-  id: string;
+  windowId: string;
   taskReport?: { seq: number; state: ReportStateValue };
 }
 
@@ -43,9 +44,11 @@ type ReportStateValue = 'standing' | 'instruction' | 'no_reader' | 'unknown';
 /** Every state but `standing`: none says the window still waits on its owner. */
 const NOT_STANDING_STATES: readonly ReportStateValue[] = ['instruction', 'no_reader', 'unknown'];
 
+const NONE_SEEN: ReadonlySet<string> = new Set();
+
 /** An entry holding `status`, with the reason arm the status allows. */
-function entryOf(status: WindowStatus, id: string): Entry {
-  return { detected: status === 'unknown' ? { status, reason: null } : { status }, id };
+function entryOf(status: WindowStatus, windowId: string): Entry {
+  return { detected: status === 'unknown' ? { status, reason: null } : { status }, windowId };
 }
 
 describe('attentionCount: matches the windowsNeedingYou set', () => {
@@ -56,8 +59,8 @@ describe('attentionCount: matches the windowsNeedingYou set', () => {
     [['waiting_input', 'waiting_approval', 'waiting_approval'] as WindowStatus[], 3],
   ])('matches windowsNeedingYou length for statuses %j', (statuses, expectedCount) => {
     const entries: Entry[] = statuses.map((status, i) => entryOf(status, `e${i}`));
-    expect(attentionCount(entries)).toBe(expectedCount);
-    expect(attentionCount(entries)).toBe(windowsNeedingYou(entries).length);
+    expect(attentionCount(entries, NONE_SEEN)).toBe(expectedCount);
+    expect(attentionCount(entries, NONE_SEEN)).toBe(windowsNeedingYou(entries, NONE_SEEN).length);
   });
 });
 
@@ -89,7 +92,22 @@ describe('windowsNeedingYou / attentionCount: membership in the waiting set', ()
       entryOf('exited', 'g'),
     ];
 
-    expect(windowsNeedingYou(entries).map((e) => e.id)).toEqual(['b', 'd']);
+    expect(windowsNeedingYou(entries, NONE_SEEN).map((e) => e.windowId)).toEqual(['b', 'd']);
+  });
+});
+
+describe('callsYou: a wait the user has seen and put off is needed still, and neither lit nor counted', () => {
+  const entries = [entryOf('waiting_input', 'seen'), entryOf('waiting_input', 'new')];
+  const seen = new Set(['seen']);
+
+  it('leaves the seen window out of what calls and is counted, and not out of what needs the user', () => {
+    expect(entries.map((entry) => callsYou(entry, seen))).toEqual([false, true]);
+    expect(attentionCount(entries, seen)).toBe(1);
+    expect(entries.every(needsYou)).toBe(true);
+  });
+
+  it('does not take a window that needs nobody for one that calls', () => {
+    expect(callsYou(entryOf('running', 'busy'), NONE_SEEN)).toBe(false);
   });
 });
 
@@ -132,20 +150,20 @@ describe('needsYou: a task window waiting on its owner after its report is not t
       entryOf('unknown', 'unknown'),
     ];
 
-    expect(windowsNeedingYou(entries).map((e) => e.id)).toEqual([
+    expect(windowsNeedingYou(entries, NONE_SEEN).map((e) => e.windowId)).toEqual([
       'instruction',
       'no-reader',
       'unread',
       'plain',
       'approval',
     ]);
-    expect(attentionCount(entries)).toBe(5);
+    expect(attentionCount(entries, NONE_SEEN)).toBe(5);
 
     const onlyStanding = [
       reportedEntryOf('waiting_input', 'standing', 'standing'),
       entryOf('idle', 'i'),
     ];
-    expect(attentionCount(onlyStanding)).toBe(0);
+    expect(attentionCount(onlyStanding, NONE_SEEN)).toBe(0);
   });
 });
 

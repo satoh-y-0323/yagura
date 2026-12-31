@@ -23,6 +23,8 @@ export type PickerMode = 'windows' | 'commands';
 /** One window as its row shows it. Every text is the one drawn on screen. */
 export interface PickerWindow extends NeedsYouInput {
   windowId: string;
+  /** Whether the user has seen its wait and put it off. */
+  isSeen: boolean;
   name: string;
   /** The room's name, or the folder's for a window in no room. */
   place: string;
@@ -352,10 +354,15 @@ function windowSections<W extends PickerWindow, A extends PickerAction>(
   matched.sort(
     (a, b) =>
       Number(isWholeName(b.match)) - Number(isWholeName(a.match)) ||
-      Number(needsYou(b.w)) - Number(needsYou(a.w)) ||
+      callRank(b.w) - callRank(a.w) ||
       compareRanks(a.match, b.match)
   );
   return [{ heading: null, rows: matched.map(({ w, match }) => windowRow(w, match, source)) }];
+}
+
+/** A window that waits goes above the others, one the user has seen below the ones still to be seen. */
+function callRank(window: PickerWindow): number {
+  return needsYou(window) ? (window.isSeen ? 1 : 2) : 0;
 }
 
 const NEEDS_YOU = { kind: 'needs-you' } as const;

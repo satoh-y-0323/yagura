@@ -14,20 +14,51 @@ const wins = (...ids: string[]): Win[] => ids.map((windowId) => ({ windowId }));
 describe('nextWindowNeedingYou', () => {
   // The longest wait first, as the sidebar lists them.
   const waiting = wins('oldest', 'middle', 'newest');
+  const next = (
+    parts: { waiting?: readonly Win[]; seen?: readonly Win[] },
+    current: string | null,
+    isCurrentShown = current !== null
+  ): string | undefined =>
+    nextWindowNeedingYou(
+      { waiting: [], seen: [], ...parts },
+      current === null ? null : { windowId: current },
+      isCurrentShown
+    )?.windowId;
 
   it('goes to the longest wait from a window that does not wait, or from none', () => {
-    expect(nextWindowNeedingYou(waiting, { windowId: 'busy' })?.windowId).toBe('oldest');
-    expect(nextWindowNeedingYou(waiting, null)?.windowId).toBe('oldest');
+    expect(next({ waiting }, 'busy')).toBe('oldest');
+    expect(next({ waiting }, null)).toBe('oldest');
   });
 
   it('goes down the waiting windows and wraps to the longest wait', () => {
-    expect(nextWindowNeedingYou(waiting, { windowId: 'oldest' })?.windowId).toBe('middle');
-    expect(nextWindowNeedingYou(waiting, { windowId: 'newest' })?.windowId).toBe('oldest');
+    expect(next({ waiting }, 'oldest')).toBe('middle');
+    expect(next({ waiting }, 'newest')).toBe('oldest');
   });
 
   it('answers the current window when no other waits, and null when none does', () => {
-    expect(nextWindowNeedingYou(wins('only'), { windowId: 'only' })?.windowId).toBe('only');
-    expect(nextWindowNeedingYou([], { windowId: 'busy' })).toBeNull();
+    expect(next({ waiting: wins('only') }, 'only')).toBe('only');
+    expect(next({ seen: wins('only') }, 'only')).toBe('only');
+    expect(next({}, 'busy')).toBeUndefined();
+  });
+
+  it('goes to no seen window while another is still to be seen', () => {
+    const parts = { waiting: wins('new', 'newer'), seen: wins('put-off') };
+    expect(next(parts, 'busy')).toBe('new');
+    expect(next(parts, 'put-off')).toBe('new');
+    expect(next(parts, 'newer')).toBe('new');
+  });
+
+  it('goes round the seen windows, the longest wait first, when none is left to be seen', () => {
+    const seen = wins('longest', 'long', 'short');
+    expect(next({ seen }, 'busy')).toBe('longest');
+    expect(next({ seen }, 'longest')).toBe('long');
+    expect(next({ seen }, 'short')).toBe('longest');
+  });
+
+  it('goes on to the seen windows from the last one to be seen, and first to it while a page hides it', () => {
+    const parts = { waiting: wins('last'), seen: wins('put-off') };
+    expect(next(parts, 'last')).toBe('put-off');
+    expect(next(parts, 'last', false)).toBe('last');
   });
 });
 
@@ -43,8 +74,9 @@ function harness(waitingAtFirst: readonly Win[]) {
     kind: 'room',
   };
   const navigation = createAttentionNavigation<Win>({
-    waiting: () => state.waiting,
+    parts: () => ({ waiting: state.waiting, seen: [] }),
     current: () => ({ windowId: state.current }),
+    isCurrentShown: () => true,
     showWindows: () => calls.push('show'),
     groups: () => [group],
     expandRoom: (roomId) => calls.push(`expand:${roomId}`),

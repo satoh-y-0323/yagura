@@ -194,7 +194,8 @@ export function describeReopenOffer(
 
 /**
  * Describes a sidebar row as its accessible name: the window's name and its
- * status word, and whether the window waits for the user's permission.
+ * status word, whether the window waits for the user's permission, and whether
+ * the user has seen its wait and put it off.
  *
  * @param name the window's display name
  */
@@ -202,10 +203,13 @@ export function describeWindowRow(
   messages: Messages,
   name: DisplayLine,
   status: string,
-  isAwaitingPermission: boolean
+  isAwaitingPermission: boolean,
+  isSeen: boolean
 ): UiText {
-  const label = messages.formats.windowRow(name, describeStatus(messages, status));
-  return isAwaitingPermission ? messages.formats.windowRowAwaitingPermission(label) : label;
+  const { formats } = messages;
+  const told = formats.windowRow(name, describeStatus(messages, status));
+  const label = isSeen ? formats.windowRowSeen(told) : told;
+  return isAwaitingPermission ? formats.windowRowAwaitingPermission(label) : label;
 }
 
 /**
@@ -564,6 +568,8 @@ export interface PickerWindowRowFacts {
   name: DisplayLine;
   status: string;
   isAwaitingPermission: boolean;
+  /** Whether the user has seen its wait and put it off. */
+  isSeen: boolean;
   /** The room's display name, or the folder for a window in no room. */
   place: DisplayLine;
   isCurrent: boolean;
@@ -574,7 +580,13 @@ export interface PickerWindowRowFacts {
  * then where the window is, then whether it is the current one.
  */
 export function describePickerWindowRow(messages: Messages, facts: PickerWindowRowFacts): UiText {
-  const row = describeWindowRow(messages, facts.name, facts.status, facts.isAwaitingPermission);
+  const row = describeWindowRow(
+    messages,
+    facts.name,
+    facts.status,
+    facts.isAwaitingPermission,
+    facts.isSeen
+  );
   const placed = messages.picker.windowRowPlace(row, facts.place);
   return facts.isCurrent ? messages.picker.windowRowCurrent(placed) : placed;
 }

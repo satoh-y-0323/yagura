@@ -3,7 +3,8 @@
 How yagura looks, and the rules that keep it that way. Read it before you add a color, a size or a
 moving part to the GUI.
 
-yagura is a watchtower: agents work in many windows, and a lamp is lit when one of them needs you.
+yagura is a watchtower: agents work in many windows, and a lamp is lit when one of them needs you. It
+goes out when you have [seen](#seen) one that can wait.
 The screen is otherwise calm, so that a lit lamp is the first thing you see.
 
 ## Where the Values Live
@@ -35,7 +36,8 @@ A component names a token and never writes a color, a text size, a radius or a d
 1. **Amber means it is your turn, and nothing else.** A window waits for your permission or your
    answer, a request waits for your decision, a plan waits for your review. A warning, a failed setting,
    an unsaved change or a window waiting for another window is not amber: an icon and words say it. The one
-   exception is the lamp in the sample of a theme, which is a picture of one.
+   exception is the lamp in the sample of a theme, which is a picture of one. A window you have
+   [seen](#seen) and put off is no longer amber either.
 2. **Red means it cannot be undone.** Closing a window, deleting something. The one exception is the
    message of a failure and the frame of the field it is about: red text or a red line, never a filled red area.
    The words **Cannot be undone** in [Settings](#the-settings) are red text as well.
@@ -61,11 +63,36 @@ The longer you are waited for, the brighter the lamp.
 | From 10 minutes | Strong lamp, with a glow |
 
 From six waiting windows on, the three that have waited longest are cards and each of the others is one line.
+The windows you have [seen](#seen) have no lamp and are not counted here.
 Only a permission that yagura itself asks for can be answered on a card; what an agent's CLI asks is
 answered in its window.
 
-The list of windows on the left, the header of a window, the map and the Board tell these levels apart. A
-message in the Chat is on the weak lamp however long it waits.
+The list of windows on the left, the header of a window, the map, the search and the Board tell these levels
+apart. A message in the Chat is on the weak lamp however long it waits.
+
+### Seen
+
+A window whose turn ended, and which you looked at and left for later, still waits for you, but it must not hide the
+one that has just ended or the one that is held up. So its lamp goes out and it moves down to **Seen**.
+
+- **A window that waits for input is seen once you go on from it** to another window or to a page (See all, the
+  Board, Settings), after it was the current window while yagura was in front. While you look at it, nothing about it
+  changes. A window that was the current one only while you were in another application is not seen, and neither is the
+  one that yagura shows as it comes to the front, until you have moved the pointer, turned the wheel, pressed a key
+  or pressed a second time there: a click on another window's row or on a notification can bring yagura forward and go
+  on from it at once.
+- **A window that waits for an approval or an answer is never seen.** It cannot go on without you, so its lamp stays lit
+  and it is counted, however often you look at it.
+- **A window that goes on and waits for you again is to be seen again.** So is every window that waits when the GUI is
+  opened anew, as nothing of this is saved. A connection to the daemon that comes back changes nothing while the wait
+  is the same one; after the daemon itself was started anew nothing tells, and all are to be seen again. A status that is
+  unknown for a while does not end a wait.
+- A seen window has no lamp anywhere, and the numbers that say how many wait leave it out: in the list, in the strip, on
+  the map, on the Board, in the window title and on the Dock. **Next** goes to it only when no other window waits. The
+  notifications of the system come as if there were no such thing.
+
+One place decides which windows are seen, `gui/src/session/seen-windows.ts`; everything that lights a lamp or counts
+asks `callsYou` in `gui/src/status-tone.ts`.
 
 ### The First Screen
 
@@ -117,19 +144,26 @@ one in the color of the text for the rest.
 
 In the list, from top to bottom, what you may have to do something about comes first:
 
-1. The windows that wait for you, the longest wait first.
-2. The windows at work.
-3. The windows whose status is unknown.
-4. The windows with nothing to do, in quiet text. Only their names are shown, several to a line.
+1. The windows that wait for you, the longest wait first, under how many they are.
+2. **Seen**: the windows that wait for you too, which you have [seen](#seen), the longest wait first. Each is one line with
+   its name, its status in words and how long it has waited, without a lamp. They stay while **Needs you** is on.
+3. The windows at work.
+4. The windows whose status is unknown.
+5. The windows with nothing to do, in quiet text. Only their names are shown, several to a line.
+
+A part without a window has no heading. **Next** is beside the heading of the windows that wait, and beside **Seen** when
+that is the first.
 
 While a mouse or a pen is on the list, no row changes its place or its size, so what the user is about to press
-stays what it is. A window that starts to wait is lit where it stands, and how many wait is told above the list.
-A window that closes leaves its row, faint and without effect, and a new one is not in the list yet. The list is
+stays what it is. A window that starts to wait is lit where it stands, one that you have seen goes dark there, and how
+many wait is told above the list.
+A window that closes leaves its row, faint, unlit and without effect, and a new one is not in the list yet. The list is
 in order again once the pointer leaves it, a key is pressed or you go to another application.
 
 A row says its name first and drops everything else before it cuts the name. In an application narrower than
 900px, or 925px while Chat is open, the list becomes a strip that keeps the number of waiting windows, lit like
-the longest wait, the button to the next one, and the buttons above and below the list as icons. The strip opens
+the longest wait, the button to the next one, and the buttons above and below the list as icons. The number, the time
+and the lamp leave out the windows you have seen. The strip opens
 the whole list over the windows, which keep their size.
 
 ### The Header of a Window
@@ -155,7 +189,8 @@ where it is. So nothing moves there:
   With many windows the page scrolls; the tiles do not shrink until nothing can be read.
 - A tile says the name, what the window asks or does in the words its row has (nothing when it has none), the
   status and how long it has lasted. A window at work is filled, one that waits for you is lit in the three
-  strengths of the lamp, one whose status is unknown has a dashed edge, and the rest are an outline in quiet text.
+  strengths of the lamp, one you have seen is an outline in ordinary text, one whose status is unknown has a dashed
+  edge, and the rest are an outline in quiet text.
   The window you came from has an edge in the color of its text.
 
 Above the sections are how many windows there are, how many in each status, and the button back. That header is as
@@ -175,8 +210,9 @@ the list of the others.
 - The tasks stand under **Now**, **Next** and **Done**, not by wave. A card has the task's
   name, its state and its window, and nothing else; everything there is to read or to change about a task is in its
   details on the right.
-- Only a card whose window waits for you is lit, in the three strengths of the lamp, and the longest wait is on top. A
-  task that failed or whose window closed stays under **Now** and says so with an icon and words, unlit: it waits for
+- Only a card whose window waits for you is lit, in the three strengths of the lamp, and the longest wait is on top. One
+  whose window you have [seen](#seen) is unlit, stands among the others and is not counted as waiting.
+- A task that failed or whose window closed stays under **Now** and says so with an icon and words, unlit: it waits for
   the plan's owner first.
 - A task that cannot start yet says what it starts after by the name of that task. No id is shown.
 - A plan that waits for your review has a band on the weak lamp above the columns, with the one main button of the page.
@@ -375,7 +411,8 @@ white until it can be read. The outline of a control and the edge of the weak la
   not beside the two.
 - **The menu of a window is headed by its name.** Its operations come first, then its theme, then what is only told.
 - **A row of the search is one line**: the status mark as in the list on the left, the name, what the window asks or
-  does, the room and how long. Its order is that of the list, with the windows that wait for you on top. What a
+  does, the room and how long. Its order is that of the list, with the windows that wait for you on top and the ones you
+  have [seen](#seen) below them, unlit, under the same heading **Needs you**. What a
   window or its CLI wrote is cut before the name is, and is kept apart from the words of yagura, also when it is
   read out. Rows of the same name and place show what tells them apart.
 

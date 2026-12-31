@@ -478,7 +478,9 @@
     type LayoutTarget,
     type RestoreLaunch,
   } from '../session/restore-model';
+  import { emptySeenMemory, observeSeenWindows, type LookedAt } from '../session/seen-windows';
   import { SessionController } from '../session/session-controller';
+  import { followTakingUp } from '../session/taken-up';
   import { createCollapsedRooms } from '../sidebar/collapsed-rooms';
   import {
     groupByRoom,
@@ -650,7 +652,15 @@
   let openModalCount = 0;
   // Lane card timers stand still while the app is not in front.
   let appFocused = document.hasFocus();
-  $: timersRunning = !$appHidden && appFocused;
+  $: isInFront = !$appHidden && appFocused;
+  $: timersRunning = isInFront;
+  // Which waiting windows the user has seen and put off; every lamp, count and order reads it.
+  let seenMemory = emptySeenMemory();
+  // Nobody looks at what yagura happens to show as it comes to the front, until it is taken up.
+  let isTakenUp = false;
+  // What the user looks at as it was last drawn: one act can change the windows in several steps,
+  // and a window that is current only between two of them was looked at by nobody.
+  let lookedAt: LookedAt = { currentWindowId: null, isPage: false };
   // How many cards the lane fits, `null` until it has been measured.
   let laneFit: LaneCapacity | null = null;
 
@@ -1386,6 +1396,13 @@
   $: current = currentWindowFor(workView, $registry.windows);
   // The same as the current window, but for a page: then the one behind it.
   $: walkOriginId = currentWindowFor(windowsViewOf($shell), $registry.windows)?.windowId ?? null;
+  $: lookedAt = { currentWindowId: current?.windowId ?? null, isPage: workView.mode === 'page' };
+  $: seenMemory = observeSeenWindows(seenMemory, {
+    windows: $registry.windows,
+    view: lookedAt,
+    isUserHere: isInFront && isTakenUp,
+  });
+  $: ({ seen } = seenMemory);
   // A call goes once its window is the one being looked at, so moving the view re-steps it.
   $: windowCalls = stepCalls(windowCalls, $registry.windows, current);
 
@@ -2921,7 +2938,7 @@
   /** Every open window, in the order the sidebar lists them. */
   function windowsBySection(): WindowSections<WindowEntry> {
     const { windows, tabOrder } = get(registry);
-    return windowSections(windows, tabOrder);
+    return windowSections(windows, tabOrder, seenMemory.seen);
   }
 
   /** What Next and Previous walk: the list as it is drawn, and the rows of the hidden rooms too. */
@@ -2933,7 +2950,8 @@
     ...revealDeps,
     // Jumps that name a window start from the one behind a page, as Next and Previous do.
     current: walkOriginNow,
-    waiting: () => windowsBySection().waiting,
+    isCurrentShown: () => currentWindowNow() !== null,
+    parts: windowsBySection,
   });
 
   function toggleNeedsYouFilter(): void {
@@ -3094,7 +3112,7 @@
       .filter((group) => group.collapsed)
       .flatMap((group) => group.entries.map((entry) => entry.windowId))
   );
-  $: sectionsNow = windowSections($registry.windows, $registry.tabOrder);
+  $: sectionsNow = windowSections($registry.windows, $registry.tabOrder, seen);
   $: sidebarSections = shownSections(sectionsNow, { onlyNeedsYou, hidden: hiddenWindows });
   $: chatWindowStatuses = shownStatuses($registry.windows);
   $: chatRoomHasWindows = sidebarGroupsNow.some(
@@ -3599,6 +3617,37 @@
     return groupByRoom(get(registry).windows, get(collapsedRooms), get(registry).tabOrder);
   }
 
+  /** Ends the waits a registry change ended, ahead of what is told and listed from the change. */
+  function observeSeenWaits({ windows }: WindowRegistryState): void {
+    seenMemory = observeSeenWindows(seenMemory, {
+      windows,
+      view: lookedAt,
+      isUserHere: isInFront && isTakenUp,
+    });
+  }
+
+  // Before the other subscriptions, which read what it decided.
+  const unsubscribeSeenWaits = registry.subscribe(observeSeenWaits);
+
+  // The act that takes yagura up may itself go on from the window, which has been looked at by then.
+  const takingUp = followTakingUp(
+    window,
+    () => appFocused && !get(appHidden),
+    () => {
+      isTakenUp = true;
+      observeSeenWaits(get(registry));
+    }
+  );
+
+  function leaveFront(): void {
+    isTakenUp = false;
+    takingUp.leave();
+  }
+  // A minimized window need not tell that it lost the focus.
+  $: if ($appHidden) {
+    leaveFront();
+  }
+
   // The sidebar order as of the last registry change: the order a vanished
   // window's next window is read from. Which windows left or joined is the
   // shell-state diff's call, not this view's.
@@ -3675,7 +3724,7 @@
       currentWindowFor(workViewOf(get(shell)), state.windows),
       observed.arrived
     );
-    sendAttentionSummary(state, approvals, false);
+    sendAttentionSummary(state, seenMemory.seen, approvals, false);
   }
 
   /**
@@ -3711,7 +3760,7 @@
     }
   }
 
-  /** One step of the window calls over `windows`, read through the same `needsYou` as every list. */
+  /** One step of the window calls over `windows`; having seen one before silences no call. */
   function stepCalls(
     state: WindowCallState,
     windows: readonly WindowEntry[],
@@ -3728,13 +3777,14 @@
   /** Sends when the totals moved or an arrival is pending, or always when `always`. */
   function sendAttentionSummary(
     registryState: WindowRegistryState,
+    seenWindows: ReadonlySet<string>,
     queue: approvalQueue.ApprovalQueueState,
     always: boolean
   ): void {
     const began = beginAttentionSend(
       attentionSend,
       {
-        needsYou: attentionCount(registryState.windows),
+        needsYou: attentionCount(registryState.windows, seenWindows),
         pendingPermissions: approvalQueue.size(queue),
       },
       always
@@ -3756,7 +3806,7 @@
   }
 
   const unsubscribeArrivals = registry.subscribe(observeArrivals);
-  $: sendAttentionSummary(get(registry), approvals, false);
+  $: sendAttentionSummary(get(registry), seen, approvals, false);
 
   const runnerDeps: ShortcutRunnerDeps<WindowEntry> = {
     isWindowListRead: () => get(firstWindowList).kind === 'read',
@@ -4088,6 +4138,8 @@
   onDestroy(() => {
     removeUnavailableGuard();
     pressedControl.stop();
+    unsubscribeSeenWaits();
+    takingUp.stop();
     unsubscribeListObservation();
     unsubscribeArrivals();
     unbindAppPalette();
@@ -4282,7 +4334,7 @@
 
     // Unconditional: the core learns this shell's totals even when nothing
     // moved while starting.
-    sendAttentionSummary(get(registry), approvals, true);
+    sendAttentionSummary(get(registry), seenMemory.seen, approvals, true);
   }
 
   /**
@@ -5404,6 +5456,7 @@
   }}
   on:blur={() => {
     appFocused = false;
+    leaveFront();
     shortcutDispatcher.handleBlur();
   }}
 />
@@ -5455,6 +5508,7 @@
       entries={$registry.windows}
       isWindowListRead={$firstWindowList.kind === 'read'}
       sections={sidebarSections}
+      {seen}
       {nowMs}
       groups={sidebarGroupsNow}
       order={$registry.tabOrder}
@@ -5613,6 +5667,7 @@
               {themeStore}
               trackArea={trackFloatArea}
               {cliNames}
+              {seen}
               {nowMs}
               onSeeAll={openMap}
               onShowOnly={showOnly}
@@ -5695,6 +5750,7 @@
             <MapPage
               groups={mapGroups}
               sections={sectionsNow}
+              {seen}
               {nowMs}
               currentWindowId={walkOriginId}
               startWindowId={mapStartWindowId}
@@ -5781,6 +5837,7 @@
               rewrite={planRewrite}
               {knownPlans}
               windows={$registry.windows}
+              {seen}
               {nowMs}
               drafts={shownPlanDrafts}
               {unappliedPlanIds}
@@ -5890,6 +5947,7 @@
   mode={pickerMode ?? 'windows'}
   windows={pickerWindows}
   isWindowListRead={$firstWindowList.kind === 'read'}
+  {seen}
   currentId={current?.windowId ?? null}
   {ownedPlans}
   cliNames={pickerCliNames}

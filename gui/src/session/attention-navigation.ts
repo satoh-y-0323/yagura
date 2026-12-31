@@ -4,14 +4,19 @@
  * stops needing the user the moment it is typed into, so a cursor into the
  * waiting windows would skip the next one.
  */
+import type { WindowSections } from '../sidebar/window-sections';
 import { revealWindow, type RevealDeps, type RoomMember } from './room-navigation';
+
+/** The windows the jump goes to, each part in the order the sidebar lists it. */
+export type WaitingParts<T> = Pick<WindowSections<T>, 'waiting' | 'seen'>;
 
 /** What the jump acts through; the view injects the store and the actions. */
 export interface AttentionNavigationDeps<T extends RoomMember> extends RevealDeps<T> {
   /** The window the jump starts from: the one the windows show, the one behind a page included. */
   current: () => { windowId: string } | null;
-  /** The windows that wait for the user, in the order the sidebar lists them. */
-  waiting: () => readonly T[];
+  /** Whether that window is on screen, no page being shown in its place. */
+  isCurrentShown: () => boolean;
+  parts: () => WaitingParts<T>;
 }
 
 /** The jump, bound to its dependencies. */
@@ -22,17 +27,31 @@ export interface AttentionNavigation<T> {
   goToNextWindowNeedingYou: () => T | null;
 }
 
-/**
- * The window the jump goes to: the one below the current window among the
- * waiting ones, else the first of them, the one that has waited longest. The
- * current window is the answer only when no other waits.
- */
-export function nextWindowNeedingYou<T extends RoomMember>(
-  waiting: readonly T[],
+/** The window below `current` in `part`, else the first of them, the one that has waited longest. */
+function below<T extends RoomMember>(
+  part: readonly T[],
   current: { windowId: string } | null
 ): T | null {
-  const from = waiting.findIndex((entry) => entry.windowId === current?.windowId);
-  return waiting[from + 1] ?? waiting[0] ?? null;
+  const from = part.findIndex((entry) => entry.windowId === current?.windowId);
+  return part[from + 1] ?? part[0] ?? null;
+}
+
+/**
+ * The window the jump goes to: the next of the ones still to be seen, and once the user looks at
+ * the only one of them, or there is none, the next of the seen ones. The window on screen is the
+ * answer only when no other waits.
+ *
+ * @param current the window the jump starts from.
+ * @param isCurrentShown whether it is on screen; behind a page it is still to be gone to.
+ */
+export function nextWindowNeedingYou<T extends RoomMember>(
+  { waiting, seen }: WaitingParts<T>,
+  current: { windowId: string } | null,
+  isCurrentShown: boolean
+): T | null {
+  const next = below(waiting, current);
+  const isThere = isCurrentShown && next?.windowId === current?.windowId;
+  return next === null || isThere ? (below(seen, current) ?? next) : next;
 }
 
 /** Builds an {@link AttentionNavigation} bound to `deps`. */
@@ -40,7 +59,7 @@ export function createAttentionNavigation<T extends RoomMember>(
   deps: AttentionNavigationDeps<T>
 ): AttentionNavigation<T> {
   const peekNextWindowNeedingYou = (): T | null =>
-    nextWindowNeedingYou(deps.waiting(), deps.current());
+    nextWindowNeedingYou(deps.parts(), deps.current(), deps.isCurrentShown());
   return {
     peekNextWindowNeedingYou,
     goToNextWindowNeedingYou: () => {

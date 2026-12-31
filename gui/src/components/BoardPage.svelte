@@ -47,6 +47,8 @@
   /** The plans read so far, for how far each is in the list. */
   export let knownPlans: ReadonlyMap<string, PlanInfo>;
   export let windows: readonly BoardWindow[];
+  /** The windows the user has seen and put off, which no lamp is lit for. */
+  export let seen: ReadonlySet<string>;
   export let nowMs: BoardProps['nowMs'];
   export let drafts: BoardProps['drafts'];
   /** The plans holding an unapplied edit, marked in the list. */
@@ -79,7 +81,7 @@
   $: title = plan?.title ?? summary?.title ?? (planList.length === 0 ? null : gonePlanTitle);
   $: isTitleWhole = (plan?.review ?? summary?.review) === 'pending';
   $: ticket = summary?.ticket_ref ?? null;
-  $: stages = plan === null ? null : stageTasks(plan, windows);
+  $: stages = plan === null ? null : stageTasks(plan, windows, seen);
   $: progress = stages === null ? null : progressOf(stages);
   $: review = plan === null ? null : reviewBannerKind(plan);
   $: owner = plan === null ? null : planOwner(plan, windows);
@@ -129,13 +131,14 @@
   function howFar(
     entry: PlanSummary,
     known: ReadonlyMap<string, PlanInfo>,
-    open: readonly BoardWindow[]
+    open: readonly BoardWindow[],
+    seenWindows: ReadonlySet<string>
   ): UiText {
     const read = known.get(entry.plan_id);
     if (read === undefined) {
       return plans.taskCount(entry.task_count);
     }
-    const { done, total } = progressOf(stageTasks(read, open));
+    const { done, total } = progressOf(stageTasks(read, open, seenWindows));
     return plans.doneOfTotal(done, total);
   }
 
@@ -272,7 +275,7 @@
             {#if unappliedPlanIds.has(entry.plan_id)}
               <span class="board-page__tag">{plans.planUnappliedTag}</span>
             {/if}
-            <span>{howFar(entry, knownPlans, windows)}</span>
+            <span>{howFar(entry, knownPlans, windows, seen)}</span>
             {#if entry.ticket_ref !== null}
               <span class="plan-choice__ticket">{entry.ticket_ref}</span>
             {/if}

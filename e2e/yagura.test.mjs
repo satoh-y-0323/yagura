@@ -2766,6 +2766,7 @@ function speakers(app) {
         "PermissionRequest",
         bash(command),
       ),
+    rests: (name) => say(name, "waiting_input", "\u276f\u00a0", "Stop", {}),
   };
 }
 
@@ -2939,6 +2940,209 @@ test("the windows that wait are on top, the longest wait first, and get brighter
     ]);
     await app.capture("one-answered");
   }));
+
+for (const reducedMotion of [false, true]) {
+  const how = reducedMotion ? ", where the system asks for less motion" : "";
+  test(`a finished window that was looked at and left is kept under Seen, unlit, until it finishes again${how}`, () =>
+    withApp(
+      reducedMotion ? "seen-still" : "seen",
+      async (app) => {
+        const { page } = app;
+        await app.connected();
+        const { open, works, asks, rests } = speakers(app);
+        for (const name of ["first", "second", "busy"]) {
+          await open(name);
+          await works(name, "npm test");
+        }
+        const waiting = (count) =>
+          part("heading", `${count} waiting for you`, SIDEBAR);
+        const seen = (count) =>
+          part("heading", new RegExp(`^Seen\\s*${count}$`), SIDEBAR);
+        /** The names of the rows, those said to be seen marked with a star. */
+        const rows = () =>
+          page.run(
+            `return [...document.querySelectorAll("aside li button[aria-labelledby]")].map((row) => {
+               const said = document.getElementById(row.getAttribute("aria-labelledby")).textContent.trim();
+               return said.split(", ")[0] + (/, seen$/.test(said) ? "*" : "");
+             }).join();`,
+          );
+        const leaveList = async (name) =>
+          page.clickAt(...middleOf(await page.box(frame(name))), 0);
+        const isWholeEverywhere = async (where, theme) => {
+          assert.equal(await page.sticksOut(), 0, theme);
+          await areReadable(page, where, theme);
+        };
+
+        await rests("first");
+        await rests("second");
+        await page.find(waiting(2));
+        assert.equal(await rows(), "first,second,busy");
+        assert.deepEqual(
+          await page.shown(part("heading", /^Seen/, SIDEBAR)),
+          [],
+        );
+
+        // Looked at, it stays as it is; left, it is no longer counted, and moves once the pointer is off the list.
+        await page.click(NEXT);
+        await page.find(frame("first"));
+        await leaveList("first");
+        await page.find(waiting(2));
+        assert.equal(await rows(), "first,second,busy");
+        const spot = middleOf(await page.box(row("busy")));
+        await page.clickAt(...spot, 0);
+        await page.clickAt(...spot);
+        await page.find(frame("busy"));
+        await page.find(waiting(1));
+        assert.equal(await rows(), "first*,second,busy");
+        await app.capture("held");
+        await leaveList("busy");
+        await page.find(seen(1));
+        assert.equal(await rows(), "second,first*,busy");
+        const [, line] = await listed(page);
+        assert.match(
+          line.text.trim(),
+          /^first\s+Needs input\s+(Just now|\d+ min)$/,
+        );
+        await app.capture("one-seen");
+
+        // The next window is the one that was not looked at, and a page is a way to leave it too.
+        await page.click(NEXT);
+        await page.find(frame("second"));
+        await page.find(waiting(1));
+        await page.click(button("See all windows", frame("second")));
+        await page.find(button("second, Needs input, seen", MAP));
+        await page.click(button(/^Back to one/, MAP));
+        await page.waitGone(MAP);
+        await leaveList("second");
+        await page.find(seen(2));
+        assert.equal(await rows(), "first*,second*,busy");
+        // The keyboard gets to them as to any row.
+        await page.run("arguments[0].focus()", await page.find(row("second")));
+        await page.chord([], KEYS.up);
+        await focusIsOn(page, /^first\s/);
+        await page.chord([], KEYS.enter);
+        await page.find(frame("first"));
+
+        const search = part("dialog", "Go to window");
+        // How it looks in both themes is told once; less motion changes how it moves.
+        for (const theme of reducedMotion ? ["Dark"] : ["Light", "Dark"]) {
+          const shot = theme.toLowerCase();
+          await app.chooseTheme(theme);
+          // No lamp anywhere: the list, the header, the search, every window at once and the strip.
+          await page.click(row("first"));
+          await leaveList("first");
+          await app.capture(`${shot}-list`);
+          assert.equal(await litPixels(page), 0, `a lamp is lit (${theme})`);
+          await isWholeEverywhere(SIDEBAR, theme);
+          await page.click(button(/^Go to window…/, SIDEBAR));
+          await page.find(search);
+          await app.capture(`${shot}-search`);
+          assert.equal(await litPixels(page), 0, `the search (${theme})`);
+          await page.chord([], KEYS.escape);
+          await page.waitGone(search);
+          await page.click(button("See all windows", frame("first")));
+          await page.reach(button(/^first, /, MAP));
+          await app.capture(`${shot}-all`);
+          assert.equal(await litPixels(page), 0, `See all (${theme})`);
+          await isWholeEverywhere(MAP, theme);
+          await page.click(button(/^Back to one/, MAP));
+          await page.waitGone(MAP);
+
+          const { width } = await page.box(SIDEBAR);
+          await setListWidth(page, 200);
+          await app.capture(`${shot}-narrow-list`);
+          await isWholeEverywhere(SIDEBAR, theme);
+          await setListWidth(page, width);
+          await page.layOut(800, 600);
+          await page.find(button("Show the window list", SIDEBAR));
+          await app.capture(`${shot}-strip`);
+          assert.match(
+            (await page.drawn(SIDEBAR)).map(({ text }) => text).join(" "),
+            /\b0\b/,
+          );
+          assert.equal(await litPixels(page), 0, `the strip (${theme})`);
+          await isWholeEverywhere(SIDEBAR, theme);
+          await page.click(button("See all windows", frame("first")));
+          await page.reach(button(/^first, /, MAP));
+          await app.capture(`${shot}-small-all`);
+          await isWholeEverywhere(MAP, theme);
+          await page.click(button(/^Back to one/, MAP));
+          await page.waitGone(MAP);
+          await page.click(button("Show the window list", SIDEBAR));
+          await page.find(seen(2));
+          await app.capture(`${shot}-strip-list`);
+          await isWholeEverywhere(SIDEBAR, theme);
+          await page.click(row("second"));
+          await page.find(frame("second"));
+          await page.layOut(1200, 600);
+          await page.find(seen(2));
+        }
+
+        // With no other to go to, the next window is a seen one, and the filter keeps them.
+        await page.click(NEXT);
+        await page.find(frame("first"));
+        await page.click(button("Needs you", SIDEBAR));
+        await leaveList("first");
+        await waitFor(
+          "only what waits",
+          async () => (await rows()) === "first*,second*",
+        );
+        await page.click(button("Needs you", SIDEBAR));
+        await leaveList("first");
+        await page.click(row("busy"));
+        await leaveList("busy");
+
+        // It finishes again while the user is in another application, and the click that brings yagura
+        // forward goes on from it, so nobody saw it yet. The page is told so, and no window takes the front.
+        await works("first", "npm run build");
+        await page.click(row("first"));
+        await leaveList("first");
+        await page.run('window.dispatchEvent(new Event("blur"));');
+        await rests("first");
+        await page.find(waiting(1));
+        await page.run('window.dispatchEvent(new Event("focus"));');
+        await page.run("arguments[0].click()", await page.find(row("busy")));
+        await page.find(frame("busy"));
+        await page.find(waiting(1));
+        await page.find(seen(1));
+        assert.equal(await rows(), "first,second*,busy");
+        assert.ok((await litPixels(page)) > 0, "no lamp is lit");
+        await app.capture("finished-again");
+
+        // A question stays lit however often it is looked at.
+        await asks("busy", "deploy");
+        await page.click(row("second"));
+        await leaveList("second");
+        await page.find(waiting(2));
+        assert.equal(await rows(), "first,busy,second*");
+
+        // Back at yagura, a look counts again; a window that closes leaves its row unlit.
+        await page.click(row("first"));
+        await leaveList("first");
+        const busy = middleOf(await page.box(row("busy")));
+        await page.clickAt(...busy, 0);
+        await page.clickAt(...busy);
+        await page.find(waiting(1));
+        const invoke = (command, args) =>
+          page.run(
+            "return globalThis.__TAURI_INTERNALS__.invoke(arguments[0], arguments[1]);",
+            command,
+            args,
+          );
+        const windows = await invoke("list_windows");
+        const { window_id } = windows.find(({ name }) => name === "busy");
+        await invoke("close_window", { window_id, force: true });
+        await waitFor("the closed window's row to be unlit", () =>
+          page.run(
+            `const row = document.querySelector("aside li [aria-disabled]");
+             return row?.dataset.windowId === arguments[0] && row.dataset.lamp === undefined;`,
+            window_id,
+          ),
+        );
+      },
+      { reducedMotion },
+    ));
+}
 
 test("in a narrow application a strip keeps how many windows wait and the way to the next one", () =>
   withApp("strip", async (app) => {

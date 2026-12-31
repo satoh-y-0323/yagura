@@ -30,9 +30,25 @@ export function needsYou(entry: NeedsYouInput): boolean {
   return STATUS_PRESENTATION[status].needsYou;
 }
 
-/** The entries that need the user ({@link needsYou}), in input order. */
-export function windowsNeedingYou<T extends NeedsYouInput>(entries: readonly T[]): T[] {
-  return entries.filter(needsYou);
+/**
+ * Whether one entry calls for the user now, which is what lights a lamp and is counted: it needs
+ * the user, who has not put it off.
+ *
+ * @param seen the windows the user has seen and put off, as `observeSeenWindows` decides them.
+ */
+export function callsYou(
+  entry: NeedsYouInput & { windowId: string },
+  seen: ReadonlySet<string>
+): boolean {
+  return needsYou(entry) && !seen.has(entry.windowId);
+}
+
+/** The entries that call for the user ({@link callsYou}), in input order. */
+export function windowsNeedingYou<T extends NeedsYouInput & { windowId: string }>(
+  entries: readonly T[],
+  seen: ReadonlySet<string>
+): T[] {
+  return entries.filter((entry) => callsYou(entry, seen));
 }
 
 /**
@@ -40,8 +56,11 @@ export function windowsNeedingYou<T extends NeedsYouInput>(entries: readonly T[]
  * {@link windowsNeedingYou}'s result. Shared by every "needs you" display
  * location so none of them count independently.
  */
-export function attentionCount<T extends NeedsYouInput>(entries: readonly T[]): number {
-  return windowsNeedingYou(entries).length;
+export function attentionCount<T extends NeedsYouInput & { windowId: string }>(
+  entries: readonly T[],
+  seen: ReadonlySet<string>
+): number {
+  return windowsNeedingYou(entries, seen).length;
 }
 
 /**

@@ -14,7 +14,8 @@ const nothing = (): void => undefined;
 function draw(isInstructionChanged: boolean): string {
   const stages = stageTasks(
     plan({ waves: [['alpha']], tasks: [task('alpha', 0, { has_instruction: true })] }),
-    []
+    [],
+    new Set()
   );
   const [entry] = TASK_STAGES.flatMap((stage) => stages[stage]);
   if (entry === undefined) {

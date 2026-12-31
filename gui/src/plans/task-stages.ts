@@ -9,7 +9,7 @@ import type { IconName } from '../icons/icon-paths';
 import type { PlanInfo, PlanTaskInfo, ReportOutcome } from '../ipc/plan-boundary';
 import { shownStatusOf, statusBehind, type ShownStatus } from '../shown-status';
 import { STATUS_PRESENTATION } from '../status-presentation';
-import { needsYou } from '../status-tone';
+import { callsYou } from '../status-tone';
 import { waitBeganAtMs } from '../stores/window-registry';
 import { describeStatus, plans } from '../ui-messages';
 import {
@@ -26,7 +26,10 @@ export type TaskStage = (typeof TASK_STAGES)[number];
 
 /** What a card says of its task. */
 export type TaskState =
-  /** Its window is open: the window's own status, as it is shown. `needsYou` lights the card. */
+  /**
+   * Its window is open: the window's own status, as it is shown. `needsYou` lights the card, and
+   * is false once the user has seen the wait and put it off.
+   */
   | { kind: 'window'; status: ShownStatus; needsYou: boolean }
   /** It reported that it failed, and nothing was started again since. */
   | { kind: 'failed' }
@@ -70,13 +73,17 @@ function hasGoneOnSince(reportedAtS: number, window: BoardWindow): boolean {
   }
 }
 
-function stateOf(task: PlanTaskInfo, window: BoardWindow | null): TaskState {
+function stateOf(
+  task: PlanTaskInfo,
+  window: BoardWindow | null,
+  seen: ReadonlySet<string>
+): TaskState {
   const { report } = task;
   if (report !== null && (window === null || !hasGoneOnSince(report.reported_at, window))) {
     return { kind: report.outcome };
   }
   if (window !== null) {
-    return { kind: 'window', status: shownStatusOf(window), needsYou: needsYou(window) };
+    return { kind: 'window', status: shownStatusOf(window), needsYou: callsYou(window, seen) };
   }
   // The daemon forgets the id of a window that is gone when it starts, not that there was one.
   return { kind: task.window_id !== null || task.window_opened ? 'closed' : 'unstarted' };
@@ -104,8 +111,14 @@ export function waitsForYou({ state }: Pick<StagedTask, 'state'>): boolean {
  * The tasks of `plan` by column. Each column has them in the order they start
  * in, which is the daemon's own order of waves; under way, the ones that wait
  * for the user come first, the longest wait on top.
+ *
+ * @param seen the windows the user has seen and put off, as `observeSeenWindows` decides them.
  */
-export function stageTasks(plan: PlanInfo, windows: readonly BoardWindow[]): StagedTasks {
+export function stageTasks(
+  plan: PlanInfo,
+  windows: readonly BoardWindow[],
+  seen: ReadonlySet<string>
+): StagedTasks {
   const taskById = new Map(plan.tasks.map((task) => [task.task_id, task]));
   const staged = plan.waves.flat().flatMap((taskId): StagedTask[] => {
     const task = taskById.get(taskId);
@@ -113,7 +126,7 @@ export function stageTasks(plan: PlanInfo, windows: readonly BoardWindow[]): Sta
       return [];
     }
     const entry = liveEntry(windows, task.window_id);
-    const state = stateOf(task, entry);
+    const state = stateOf(task, entry, seen);
     const isWaiting = entry !== null && waitsForYou({ state });
     return [
       {

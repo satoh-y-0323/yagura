@@ -48,11 +48,13 @@ row of an idle window has no `⋯`: a right click opens the menu there, as on ev
 With no window on screen, the operations on the current window do nothing.
 
 Next and previous follow the order of the sidebar, top to bottom, and wrap around at both ends: the
-windows that wait for you, the ones at work, the ones whose status is unknown and the idle ones. A
-window of a room you hid from the list is visited too, and shows its room again. While the
-**Needs you** filter is on they follow the rows it shows, which are the windows that wait for you and
-the ones whose status is unknown. Next window needing you visits only the windows that wait for you:
-the longest wait first, then the one after the current window.
+windows that wait for you, the ones that wait but which you have [seen](design.md#seen), the ones at
+work, the ones whose status is unknown and the idle ones. A window of a room you hid from the list
+is visited too, and shows its room again. While the **Needs you** filter is on they follow the rows
+it shows, which are the windows that wait for you, seen or not, and the ones whose status is
+unknown. Next window needing you visits only the windows that wait for you: the longest wait first,
+then the one after the current window. It goes to the ones under **Seen**, in the same way, only
+when no other window waits.
 While the card for a window that ended is shown, there is no current window: next goes where the
 card's **Go to** button goes, previous goes to the window before the one that ended, and neither
 wraps around.
@@ -101,13 +103,13 @@ The window list in the sidebar is a single `Tab` stop: `Tab` lands on the curren
 the first row shown), the arrow keys, `Home` and `End` move between the rows and stop at the ends,
 `Enter` or `Space` goes to the window, and the next `Tab` leaves the list. `Shift+F10` or the
 context menu key opens the row's menu, whose **Move up** and **Move down** reorder a window within
-its part of the list. The windows that wait for you stand in the order they began to wait, and cannot
-be moved. Above the list are **Windows**, **Board** and **Chat**, and at the bottom of the sidebar
-the search, **New window**, **Notifications** and **Settings**; each is a `Tab` stop. Below the
-list, a room's button hides its working and idle windows from the list or shows them again, and the
-`⋯` beside it opens the room's menu. On the divider beside the sidebar, `←` and `→` set how wide the
-sidebar is. The **Windows** button closes the Settings page or the Board if one is shown and sends
-the keyboard to the current window's terminal.
+its part of the list. The windows that wait for you, and the ones under **Seen**, stand in the order
+they began to wait, and cannot be moved. Above the list are **Windows**, **Board** and **Chat**, and
+at the bottom of the sidebar the search, **New window**, **Notifications** and **Settings**; each is
+a `Tab` stop. Below the list, a room's button hides its working and idle windows from the list or
+shows them again, and the `⋯` beside it opens the room's menu. On the divider beside the sidebar,
+`←` and `→` set how wide the sidebar is. The **Windows** button closes the Settings page or the
+Board if one is shown and sends the keyboard to the current window's terminal.
 
 ### Go to Window and Commands
 

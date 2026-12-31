@@ -67,6 +67,8 @@
   export let cliName: DisplayLine | null;
   /** How long the window's status has lasted. */
   export let elapsed: Wait;
+  /** The windows the user has seen and put off, which no lamp is lit for. */
+  export let seen: ReadonlySet<string>;
   /** Shows every window on the map. */
   export let onSeeAll: () => void;
   /** Shows this window alone; `null` where the windows are not shown together. */
@@ -225,6 +227,7 @@
         {actions}
         {themeStore}
         {cliName}
+        {seen}
         {elapsed}
         {onSeeAll}
         {onShowOnly}

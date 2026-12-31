@@ -329,6 +329,7 @@ export const dummyMessages = {
     waiting: (waited) => `DUMMY_waiting(${waited})`,
     windowRow: (name, status) => `DUMMY_windowRow(${name}, ${status})`,
     windowRowAwaitingPermission: (label) => `DUMMY_windowRowAwaitingPermission(${label})`,
+    windowRowSeen: (label) => `DUMMY_windowRowSeen(${label})`,
     windowHeaderVendorCwd: (vendor, cwd) => `DUMMY_windowHeaderVendorCwd(${vendor}, ${cwd})`,
     windowHeaderCwd: (cwd) => `DUMMY_windowHeaderCwd(${cwd})`,
     statusWithUnknownReason: (status, reason) =>
@@ -661,6 +662,7 @@ export const dummyMessages = {
     showAll: 'DUMMY_sidebar_showAll',
     openChat: 'DUMMY_sidebar_openChat',
     waitingForYou: (count: number) => `DUMMY_sidebar_waitingForYou(${count})`,
+    seen: 'DUMMY_sidebar_seen',
     working: 'DUMMY_sidebar_working',
     statusUnknown: 'DUMMY_sidebar_statusUnknown',
     idle: 'DUMMY_sidebar_idle',
@@ -717,6 +719,7 @@ export const dummyMessages = {
   },
   map: {
     title: 'DUMMY_map_title',
+    seen: (count) => `DUMMY_map_seen(${count})`,
     working: (count) => `DUMMY_map_working(${count})`,
     statusUnknown: (count) => `DUMMY_map_statusUnknown(${count})`,
     idle: (count) => `DUMMY_map_idle(${count})`,
