@@ -78,8 +78,9 @@ one that has just ended or the one that is held up. So its lamp goes out and it 
 - **A window that waits for input is seen once you go on from it** to another window or to a page (See all, the
   Board, Settings), after it was the current window while yagura was in front. While you look at it, nothing about it
   changes. A window that was the current one only while you were in another application is not seen, and neither is the
-  one that yagura shows as it comes to the front, until you have moved the pointer, turned the wheel or pressed a key
-  there: a click on another window's row or on a notification can bring yagura forward and go on from it at once.
+  one that yagura shows as it comes to the front, until you have moved the pointer, turned the wheel, pressed a key
+  or pressed a second time there: a click on another window's row or on a notification can bring yagura forward and go
+  on from it at once.
 - **A window that waits for an approval or an answer is never seen.** It cannot go on without you, so its lamp stays lit
   and it is counted, however often you look at it.
 - **A window that goes on and waits for you again is to be seen again.** So is every window that waits when the GUI is
