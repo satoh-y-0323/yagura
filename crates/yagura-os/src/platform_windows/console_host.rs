@@ -63,8 +63,8 @@ unsafe extern "system" {
 
 /// Blocks until the host of `console` is ready for its first client.
 ///
-/// There is no time limit here. A host that neither gets ready nor ends is
-/// ended with the holder, once the daemon gives up on the window.
+/// There is no time limit here. The daemon gives up on a window that does not
+/// open in time and ends the holder, and this wait with it.
 ///
 /// # Errors
 ///
