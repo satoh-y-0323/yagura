@@ -294,6 +294,7 @@ and versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **On macOS and Linux, an instance keeps one daemon also when its socket is removed while it runs**, for example by a cleanup of temporary files. The daemon puts the socket back, so yagura reaches it and its windows again, and a second daemon does not start on the same session store. See [`docs/instances.md`](docs/instances.md#one-daemon-per-instance).
 - **The example in the Folder field is a path of the system you are on**: `C:\Users\you\project` on Windows, `/Users/you/project` on macOS and `/home/you/project` on Linux. It was a Linux path everywhere.
 - **A row of the window list no longer moves away from under the mouse.** A window that started to wait while you went to press a row could put another window's row there, and the press opened that one. While the mouse is on the list the rows now stay where they are: a window that starts to wait is lit in its place, and how many wait is above the list. The list is in order again once the mouse leaves it or you type.
 - **Typing in a shell window no longer reads as Running when the shell answers late.** What you typed came back later than 150 ms from a shell on a distant server or on a busy machine, and was taken for the output of a command. A change of the line you type on is now told by the screen, however late it comes.

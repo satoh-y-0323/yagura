@@ -724,8 +724,12 @@ pub struct SocketListener {
     // Declared before `lock` so the socket closes before the lock is
     // released: a free lock never leaves a still-listening socket behind.
     listener: UnixListener,
-    socket_path: PathBuf,
+    held: Option<EndpointLock>,
     lock: EndpointLock,
+    socket_path: PathBuf,
+    /// The socket file this listener made, to tell it from another at its path.
+    socket: FileId,
+    owner_uid: u32,
 }
 
 impl SocketListener {
@@ -739,14 +743,151 @@ impl SocketListener {
     /// copied.
     pub fn lock_descriptor(&self) -> io::Result<std::os::fd::OwnedFd> {
         use std::os::fd::AsFd as _;
-        self.lock._file.as_fd().try_clone_to_owned()
+        self.lock.file.as_fd().try_clone_to_owned()
     }
+
+    /// Keeps `lock`, on something else that has one owner at a time, for as
+    /// long as this listener holds its endpoint, and lets it go just before.
+    pub fn hold(&mut self, lock: EndpointLock) {
+        self.held = Some(lock);
+    }
+
+    /// Puts back what is gone of the endpoint's files (another program can
+    /// remove them, or the whole directory), so that clients reach this
+    /// listener again and its lock keeps others off the endpoint. `true` when
+    /// anything was put back. A connection already accepted is not touched; one
+    /// still waiting on a socket that is replaced is closed. Not for a listener
+    /// whose [`Self::lock_descriptor`] was handed out: the copy would stay on
+    /// the file that was removed.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`OsError::EndpointHeld`] when another listener has taken the
+    /// endpoint, and otherwise what [`IpcTransport::bind`] returns. The
+    /// listener stays as it was, and this can be called again.
+    pub async fn put_back(&mut self) -> Result<bool, OsError> {
+        let path = self.socket_path.clone();
+        let is_locked = self.lock.is_at_its_path()?;
+        if is_locked && FileId::at(&path)? == Some(self.socket) {
+            return Ok(false);
+        }
+        if !is_locked {
+            self.lock = in_endpoint_dir(&path, self.owner_uid, || lock_endpoint(&path))?;
+        }
+        if FileId::at(&path)? != Some(self.socket) {
+            let bound = in_endpoint_dir(&path, self.owner_uid, || bind_or_taken(&path))?;
+            (self.listener, self.socket) = finish_bind(&path, bound).await?;
+        }
+        Ok(true)
+    }
+}
+
+/// Which file a path names: its device and inode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FileId {
+    dev: u64,
+    ino: u64,
+}
+
+impl FileId {
+    fn of(meta: &std::fs::Metadata) -> Self {
+        Self {
+            dev: meta.dev(),
+            ino: meta.ino(),
+        }
+    }
+
+    /// The file `path` itself names, not one it links to; `None` when it names nothing.
+    fn at(path: &Path) -> Result<Option<Self>, OsError> {
+        match std::fs::symlink_metadata(path) {
+            Ok(meta) => Ok(Some(Self::of(&meta))),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(OsError::Io(error)),
+        }
+    }
+}
+
+/// Runs `place` in the directory of the endpoint `path`, made private first.
+fn in_endpoint_dir<T>(
+    path: &Path,
+    owner_uid: u32,
+    place: impl FnMut() -> Result<T, OsError>,
+) -> Result<T, OsError> {
+    let endpoint = path.display();
+    let parent = path
+        .parent()
+        .ok_or_else(|| OsError::Security(format!("endpoint {endpoint} has no parent directory")))?;
+    // A parent that cannot be made (`EACCES` under a root-owned `/run/user`,
+    // say) is refused like one that is not private.
+    in_private_dir(parent, owner_uid, place).map_err(|error| {
+        let refusal = format!(
+            "refusing to bind {endpoint}: its parent directory is not a private, owned, \
+             0700 directory"
+        );
+        match error {
+            PrivateDirError::Create(cause) => {
+                OsError::Security(format!("{refusal} (making it failed: {cause})"))
+            }
+            PrivateDirError::NotPrivate { .. } => OsError::Security(refusal),
+            PrivateDirError::Place(error) => error,
+        }
+    })
+}
+
+/// Binds `path`; the inner error is that something is already there.
+fn bind_or_taken(path: &Path) -> Result<Result<UnixListener, io::Error>, OsError> {
+    match UnixListener::bind(path) {
+        Ok(listener) => Ok(Ok(listener)),
+        Err(error) if error.kind() == io::ErrorKind::AddrInUse => Ok(Err(error)),
+        Err(other) => Err(OsError::Io(other)),
+    }
+}
+
+/// Ends what [`bind_or_taken`] began on `path`, under the endpoint's lock.
+async fn finish_bind(
+    path: &Path,
+    bound: Result<UnixListener, io::Error>,
+) -> Result<(UnixListener, FileId), OsError> {
+    let listener = match bound {
+        Ok(listener) => listener,
+        Err(bind_error) => recover_from_addr_in_use(path, bind_error).await?,
+    };
+    let bound = own_socket_at(path)?;
+    finalize_socket_permissions(path)?;
+    let socket = own_socket_at(path)?;
+    if socket != bound {
+        return Err(replaced_as_bound(path));
+    }
+    Ok((listener, socket))
+}
+
+/// The socket of this user that `path` itself names.
+fn own_socket_at(path: &Path) -> Result<FileId, OsError> {
+    let meta = std::fs::symlink_metadata(path).map_err(OsError::Io)?;
+    if !meta.file_type().is_socket() || meta.uid() != current_uid() {
+        return Err(replaced_as_bound(path));
+    }
+    Ok(FileId::of(&meta))
+}
+
+fn replaced_as_bound(path: &Path) -> OsError {
+    OsError::Security(format!(
+        "{} was replaced while it was being bound",
+        path.display()
+    ))
 }
 
 impl Drop for SocketListener {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.socket_path);
-        let _ = std::fs::remove_file(&self.lock.path);
+        // Before the endpoint is free, so whoever takes that finds this free too.
+        drop(self.held.take());
+        // Another listener may have taken the paths once these files were gone.
+        if matches!(FileId::at(&self.socket_path), Ok(Some(found)) if found == self.socket) {
+            let _ = std::fs::remove_file(&self.socket_path);
+        }
+        if matches!(self.lock.is_at_its_path(), Ok(true)) {
+            let _ = std::fs::remove_file(&self.lock.path);
+        }
     }
 }
 
@@ -851,43 +992,18 @@ impl IpcTransport for UnixIpc {
         security: Self::Security,
     ) -> Result<Self::Listener, OsError> {
         let path = Path::new(endpoint);
-        let parent = path.parent().ok_or_else(|| {
-            OsError::Security(format!("endpoint {endpoint} has no parent directory"))
-        })?;
-        // A parent that cannot be made (`EACCES` under a root-owned
-        // `/run/user`, say) is refused like one that is not private.
-        let (lock, bound) = in_private_dir(parent, security.owner_uid, || {
+        let (lock, bound) = in_endpoint_dir(path, security.owner_uid, || {
             let lock = lock_endpoint(path)?;
-            match UnixListener::bind(path) {
-                Ok(listener) => Ok((lock, Ok(listener))),
-                Err(bind_error) if bind_error.kind() == io::ErrorKind::AddrInUse => {
-                    Ok((lock, Err(bind_error)))
-                }
-                Err(other) => Err(OsError::Io(other)),
-            }
-        })
-        .map_err(|error| {
-            let refusal = format!(
-                "refusing to bind {endpoint}: its parent directory is not a private, owned, \
-                 0700 directory"
-            );
-            match error {
-                PrivateDirError::Create(cause) => {
-                    OsError::Security(format!("{refusal} (making it failed: {cause})"))
-                }
-                PrivateDirError::NotPrivate { .. } => OsError::Security(refusal),
-                PrivateDirError::Place(error) => error,
-            }
+            Ok((lock, bind_or_taken(path)?))
         })?;
-        let listener = match bound {
-            Ok(listener) => listener,
-            Err(bind_error) => recover_from_addr_in_use(path, bind_error).await?,
-        };
-        finalize_socket_permissions(path)?;
+        let (listener, socket) = finish_bind(path, bound).await?;
         Ok(SocketListener {
             listener,
-            socket_path: path.to_path_buf(),
+            held: None,
             lock,
+            socket_path: path.to_path_buf(),
+            socket,
+            owner_uid: security.owner_uid,
         })
     }
 
@@ -1035,8 +1151,20 @@ pub fn write_error_shows_peer_closed(error: &io::Error) -> bool {
 #[derive(Debug)]
 pub struct EndpointLock {
     // Holds the lock until dropped.
-    _file: std::fs::File,
+    file: std::fs::File,
     path: PathBuf,
+}
+
+impl EndpointLock {
+    /// Whether the lock's path still names the file the lock is held on.
+    fn is_at_its_path(&self) -> Result<bool, OsError> {
+        is_file_at(&self.file, &self.path)
+    }
+}
+
+fn is_file_at(file: &std::fs::File, path: &Path) -> Result<bool, OsError> {
+    let held = FileId::of(&file.metadata().map_err(OsError::Io)?);
+    Ok(FileId::at(path)? == Some(held))
 }
 
 /// The lock file of the endpoint `endpoint`: `<endpoint>.lock`.
@@ -1134,11 +1262,24 @@ fn open_lock_file(lock_path: &Path) -> Result<std::fs::File, OsError> {
         .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK)
         .open(lock_path)
         .map_err(OsError::Io)?;
-    if !file.metadata().map_err(OsError::Io)?.is_file() {
+    let meta = file.metadata().map_err(OsError::Io)?;
+    if !meta.is_file() {
         return Err(OsError::Security(format!(
             "{} is not a regular file; refusing to use it as the endpoint lock",
             lock_path.display()
         )));
+    }
+    if meta.uid() != current_uid() {
+        return Err(OsError::Security(format!(
+            "{} is another user's; refusing to use it as a lock",
+            lock_path.display()
+        )));
+    }
+    // A file with a second name may be another file of the user, whose mode is not
+    // this one's to set. A backup that copies by hard link gives a lock file one
+    // too, so it is still a lock.
+    if meta.nlink() > 1 {
+        return Ok(file);
     }
     // Set after opening, so a lock file left without it gets it too. The lock
     // works without it.
@@ -1200,17 +1341,8 @@ fn take_lock_if_current(
 /// Keeps the lock held on `file`, opened from `lock_path`, when `lock_path`
 /// still names that file; `None` (dropping the lock) when it does not.
 fn lock_if_current(file: std::fs::File, lock_path: &Path) -> Result<Option<EndpointLock>, OsError> {
-    let locked = file.metadata().map_err(OsError::Io)?;
-    let named = match std::fs::symlink_metadata(lock_path) {
-        Ok(named) => named,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(OsError::Io(error)),
-    };
-    if (locked.dev(), locked.ino()) != (named.dev(), named.ino()) {
-        return Ok(None);
-    }
-    Ok(Some(EndpointLock {
-        _file: file,
+    Ok(is_file_at(&file, lock_path)?.then(|| EndpointLock {
+        file,
         path: lock_path.to_path_buf(),
     }))
 }
@@ -1249,13 +1381,31 @@ async fn recover_from_addr_in_use(
 /// this call is not a real exposure: the 0700 parent directory checked just
 /// before binding already keeps every other user from reaching the path.
 fn finalize_socket_permissions(path: &Path) -> Result<(), OsError> {
-    let Err(error) =
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(STICKY_OWNER_ONLY))
-    else {
+    let Err(error) = set_mode_no_follow(path, STICKY_OWNER_ONLY) else {
         return Ok(());
     };
     note_sticky_refused(path, &error);
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).map_err(OsError::Io)
+    set_mode_no_follow(path, 0o600).map_err(OsError::Io)
+}
+
+/// Sets the mode of the file `path` itself names, never of one it links to.
+fn set_mode_no_follow(path: &Path, mode: u32) -> io::Result<()> {
+    let name = std::ffi::CString::new(path.as_os_str().as_encoded_bytes())?;
+    let mode = libc::mode_t::try_from(mode).map_err(io::Error::other)?;
+    // SAFETY: `name` is NUL-terminated and outlives the call, which only reads it.
+    let set = unsafe {
+        libc::fchmodat(
+            libc::AT_FDCWD,
+            name.as_ptr(),
+            mode,
+            libc::AT_SYMLINK_NOFOLLOW,
+        )
+    };
+    if set == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
 }
 
 fn current_uid() -> u32 {
@@ -2677,6 +2827,137 @@ mod tests {
             "a lock on a replaced lock file was taken while the current one is held"
         );
         drop(current);
+    }
+
+    async fn listening(endpoint: &Path) -> SocketListener {
+        let ipc = UnixIpc;
+        let security = ipc.endpoint_security().unwrap();
+        ipc.bind(endpoint.to_str().unwrap(), security)
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_listener_whose_files_were_removed_puts_them_back_and_is_reached_again() {
+        let dir = yagura_test_support::paths::short_tmp_dir("os-unix", "put-back");
+        let private = dir.path().join("d");
+        let endpoint = private.join("e.sock");
+        let lock_path = endpoint_lock_path(&endpoint);
+        let mut listener = listening(&endpoint).await;
+        assert!(!listener.put_back().await.unwrap(), "nothing was removed");
+
+        for what in ["the socket", "the lock file", "both", "the directory"] {
+            match what {
+                "the socket" => std::fs::remove_file(&endpoint).unwrap(),
+                "the lock file" => std::fs::remove_file(&lock_path).unwrap(),
+                "both" => {
+                    std::fs::remove_file(&endpoint).unwrap();
+                    std::fs::remove_file(&lock_path).unwrap();
+                }
+                _ => std::fs::remove_dir_all(&private).unwrap(),
+            }
+            assert!(listener.put_back().await.unwrap(), "{what} was removed");
+            assert!(
+                matches!(lock_endpoint(&endpoint), Err(OsError::EndpointHeld(_))),
+                "the endpoint can be taken from its listener after {what} was removed"
+            );
+            let (client, accepted) = tokio::join!(
+                UnixStream::connect(&endpoint),
+                UnixIpc.accept(&mut listener)
+            );
+            client.unwrap();
+            accepted.unwrap();
+            assert!(!listener.put_back().await.unwrap(), "{what} is back");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_listener_that_lost_its_endpoint_to_another_leaves_the_others_files() {
+        let dir = yagura_test_support::paths::short_tmp_dir("os-unix", "put-back-taken");
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        let endpoint = dir.path().join("e.sock");
+        let mut first = listening(&endpoint).await;
+        std::fs::remove_file(&endpoint).unwrap();
+        std::fs::remove_file(endpoint_lock_path(&endpoint)).unwrap();
+        let second = listening(&endpoint).await;
+
+        assert!(matches!(
+            first.put_back().await,
+            Err(OsError::EndpointHeld(_))
+        ));
+        drop(second);
+        assert!(
+            first.put_back().await.unwrap(),
+            "the endpoint is free again"
+        );
+        UnixStream::connect(&endpoint).await.unwrap();
+
+        std::fs::remove_file(&endpoint).unwrap();
+        std::fs::remove_file(endpoint_lock_path(&endpoint)).unwrap();
+        let mut second = listening(&endpoint).await;
+        drop(first);
+        assert!(!second.put_back().await.unwrap(), "its files were removed");
+        UnixStream::connect(&endpoint).await.unwrap();
+    }
+
+    #[test]
+    fn a_lock_file_with_a_second_name_is_locked_and_keeps_its_mode() {
+        let dir = yagura_test_support::paths::short_tmp_dir("os-unix", "lock-hard-link");
+        let other = dir.path().join("other");
+        std::fs::write(&other, "").unwrap();
+        std::fs::set_permissions(&other, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let endpoint = dir.path().join("e.sock");
+        std::fs::hard_link(&other, endpoint_lock_path(&endpoint)).unwrap();
+
+        let _lock = lock_endpoint(&endpoint).unwrap();
+
+        assert!(matches!(
+            lock_endpoint(&endpoint),
+            Err(OsError::EndpointHeld(_))
+        ));
+        let mode = std::fs::metadata(&other).unwrap().permissions().mode();
+        assert_eq!(mode & 0o7777, 0o644);
+    }
+
+    #[test]
+    fn a_mode_is_not_set_through_a_link() {
+        let dir = yagura_test_support::paths::short_tmp_dir("os-unix", "mode-link");
+        let target = dir.path().join("target");
+        std::fs::write(&target, "").unwrap();
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+
+        // An OS that sets a link's own mode succeeds; one that cannot refuses.
+        let _ = set_mode_no_follow(&link, 0o600);
+
+        let mode = std::fs::metadata(&target).unwrap().permissions().mode();
+        assert_eq!(mode & 0o7777, 0o644);
+    }
+
+    #[tokio::test]
+    async fn a_lock_a_listener_holds_is_free_once_the_listener_ended() {
+        let dir = yagura_test_support::paths::short_tmp_dir("os-unix", "hold");
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        let store = dir.path().join("s.db");
+        let mut listener = listening(&dir.path().join("e.sock")).await;
+        listener.hold(lock_endpoint(&store).unwrap());
+        assert!(matches!(
+            lock_endpoint(&store),
+            Err(OsError::EndpointHeld(_))
+        ));
+
+        drop(listener);
+
+        // A child another test is starting keeps a copy of the lock until it runs its program.
+        let deadline = std::time::Instant::now() + yagura_test_support::HANG_GUARD;
+        while let Err(error) = lock_endpoint(&store) {
+            assert!(
+                matches!(error, OsError::EndpointHeld(_)) && std::time::Instant::now() < deadline,
+                "{error}"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 
     const LISTENER_FIXTURE: &str = "abandoned_endpoint_listener_fixture";

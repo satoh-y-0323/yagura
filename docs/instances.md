@@ -75,6 +75,7 @@ instance -- except inside a leaf file name, which never changes.
 | State root (logs) | `<state_base>/yagura/logs` | `<state_base>/yagura-dev/logs` |
 | Report folder (the daemon copy CLI hooks run) | `<report_base>/yagura/bin` | `<report_base>/yagura-dev/bin` |
 | Data root (session store) | `<data_base>/yagura/yagura.db` | `<data_base>/yagura-dev/yagura.db` |
+| Unix session store lock (beside the store) | `<data_base>/yagura/yagura.db.lock` | `<data_base>/yagura-dev/yagura.db.lock` |
 
 In the fallback directory the socket is always `ipc.sock`: the directory already names the
 instance, and macOS's long `TMPDIR` leaves no room to repeat the identifier within the socket
@@ -113,6 +114,21 @@ profile used -- and each instance has a WebView store of its own:
 Two instances of the same user therefore never overlap: nothing under a named instance's config,
 state or data root, no name it binds, and none of its WebView data, is one the default instance --
 or any other named instance -- also uses.
+
+## One daemon per instance
+
+An instance has one daemon per user. A daemon started while another one holds the instance's endpoint
+ends with exit code 0. On macOS and Linux a daemon also holds the lock beside its session store, so
+this is so even when a cleanup removed the socket and its lock from the runtime directory, or when
+the second daemon was started with another runtime directory. The running daemon puts back what was
+removed within about a second, or once the runtime directory is there again, and the GUI reaches it
+again.
+
+- A daemon started with another runtime directory (`XDG_RUNTIME_DIR` on Linux, `TMPDIR` on macOS) than
+  the GUI's keeps the session store, so the GUI cannot start one it reaches. Stop that daemon from
+  where it was started: `yagura-daemon --shutdown`.
+- On a file system that offers no such lock, as some network file systems do, the daemon says so in
+  its log and only the endpoint's lock is left.
 
 ## One GUI per instance
 
