@@ -2,24 +2,24 @@
 import { describe, expect, it } from 'vitest';
 
 import type { StatusBoot, TaskReportMark, WindowStatus } from '../ipc/session-boundary';
-import { emptySeenMemory, forgetGlimpse, observeSeenWindows, type SeenInput } from './seen-windows';
+import { emptySeenMemory, observeSeenWindows, type SeenInput } from './seen-windows';
 
 const BOOT: StatusBoot = { origin: 7, seq: 1 };
 
 /**
- * A shell with the window `a`, waiting for input, and `b`, at work, and yagura in front on neither.
+ * A shell with the window `a`, waiting for input, and `b`, at work, and the user at yagura, on neither.
  * Each step is one observation and answers which windows are seen after it.
  */
 function shell() {
   const windows = new Map<string, SeenInput>();
-  const state = { currentWindowId: null as string | null, isPage: false, isInFront: true };
+  const state = { currentWindowId: null as string | null, isPage: false, isUserHere: true };
   let memory = emptySeenMemory();
   const observe = (): string[] => {
-    const { currentWindowId, isPage, isInFront } = state;
+    const { currentWindowId, isPage, isUserHere } = state;
     memory = observeSeenWindows(memory, {
       windows: [...windows.values()],
       view: { currentWindowId, isPage },
-      isInFront,
+      isUserHere,
     });
     return [...memory.seen];
   };
@@ -40,8 +40,9 @@ function shell() {
       Object.assign(state, { currentWindowId: null, isPage: true });
       return observe();
     },
-    front: (isInFront: boolean) => {
-      state.isInFront = isInFront;
+    /** Whether the user is at yagura from now on. */
+    here: (isUserHere: boolean) => {
+      state.isUserHere = isUserHere;
       return observe();
     },
     /** The window confirms `status`, one generation after its last one unless `facts` say another. */
@@ -51,11 +52,6 @@ function shell() {
     },
     close: (windowId: string) => {
       windows.delete(windowId);
-      return observe();
-    },
-    followNotice: (windowId: string) => {
-      memory = forgetGlimpse(memory);
-      Object.assign(state, { currentWindowId: windowId, isPage: false });
       return observe();
     },
     observe,
@@ -84,18 +80,18 @@ describe('a window becomes seen', () => {
     expect(goTo('b')).toEqual(['a']);
   });
 
-  it('when it was still the current one as yagura came back to the front', () => {
-    const { front, goTo } = shell();
-    front(false);
+  it('when it was still the current one as the user came back to yagura', () => {
+    const { here, goTo } = shell();
+    here(false);
     goTo('a');
-    front(true);
+    here(true);
     expect(goTo('b')).toEqual(['a']);
   });
 
-  it('when the user goes on from it while another application is in front', () => {
-    const { front, goTo } = shell();
+  it('when it was looked at before the user left yagura and came back to go on from it', () => {
+    const { here, goTo } = shell();
     goTo('a');
-    expect(front(false)).toEqual([]);
+    expect(here(false)).toEqual([]);
     expect(goTo('b')).toEqual(['a']);
   });
 
@@ -109,12 +105,13 @@ describe('a window becomes seen', () => {
 });
 
 describe('a window does not become seen', () => {
-  it('by being the current one only while another application is in front', () => {
-    const { front, goTo } = shell();
-    front(false);
+  it('by being the current one only while the user is not at yagura', () => {
+    const { here, goTo, observe } = shell();
+    here(false);
     goTo('a');
+    expect(observe()).toEqual([]);
     expect(goTo('b')).toEqual([]);
-    expect(front(true)).toEqual([]);
+    expect(here(true)).toEqual([]);
   });
 
   it('by going out of sight with no other window or page in its place', () => {
@@ -143,20 +140,6 @@ describe('a window does not become seen', () => {
     expect(turns('a', 'waiting_input', reported('no_reader'))).toEqual([]);
     goTo('a');
     expect(goTo('b')).toEqual(['a']);
-  });
-
-  it('by yagura coming to the front on it on the way to the window of a clicked notice', () => {
-    const { front, goTo, followNotice } = shell();
-    goTo('b');
-    front(false);
-    goTo('a');
-    front(true);
-    expect(followNotice('b')).toEqual([]);
-    // One the user had looked at before is seen, whatever brings yagura forward later.
-    goTo('a');
-    front(false);
-    front(true);
-    expect(followNotice('b')).toEqual(['a']);
   });
 });
 

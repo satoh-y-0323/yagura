@@ -559,7 +559,10 @@ test("the first window is opened with a CLI and a folder on the screen that says
         isChecked("Custom command", START),
       );
       const [asked, below] = [await page.box(command), await page.box(folder)];
-      assert.ok(asked.bottom < below.top, "the command is not above the folder");
+      assert.ok(
+        asked.bottom < below.top,
+        "the command is not above the folder",
+      );
       await tabTo(/^Open window$/);
       await press(KEYS.enter);
       await isOn(command);
@@ -3024,7 +3027,8 @@ for (const reducedMotion of [false, true]) {
         await page.find(frame("first"));
 
         const search = part("dialog", "Go to window");
-        for (const theme of ["Light", "Dark"]) {
+        // How it looks in both themes is told once; less motion changes how it moves.
+        for (const theme of reducedMotion ? ["Dark"] : ["Light", "Dark"]) {
           const shot = theme.toLowerCase();
           await app.chooseTheme(theme);
           // No lamp anywhere: the list, the header, the search, every window at once and the strip.
@@ -3061,6 +3065,12 @@ for (const reducedMotion of [false, true]) {
           );
           assert.equal(await litPixels(page), 0, `the strip (${theme})`);
           await isWholeEverywhere(SIDEBAR, theme);
+          await page.click(button("See all windows", frame("first")));
+          await page.reach(button(/^first, /, MAP));
+          await app.capture(`${shot}-small-all`);
+          await isWholeEverywhere(MAP, theme);
+          await page.click(button(/^Back to one/, MAP));
+          await page.waitGone(MAP);
           await page.click(button("Show the window list", SIDEBAR));
           await page.find(seen(2));
           await app.capture(`${shot}-strip-list`);
@@ -3586,7 +3596,8 @@ test("no row of the list moves or becomes another window while the pointer is on
     await away();
     await setListWidth(page, 200);
     await pointAt("two");
-    const topOf = async () => (await page.boxOf(await page.find(row("two")))).top;
+    const topOf = async () =>
+      (await page.boxOf(await page.find(row("two")))).top;
     const before = await topOf();
     await works("one", "npm test");
     await reads("0 waiting for you");
@@ -4130,7 +4141,10 @@ test("what another window asks is answered on a card by the keyboard alone, whic
         );
       const [post, whole] = await texts();
       const before = await page.box(asked);
-      assert.match(post, /^A post to everyone\n1\n2\n[^]*\nThe end of the post$/);
+      assert.match(
+        post,
+        /^A post to everyone\n1\n2\n[^]*\nThe end of the post$/,
+      );
       assert.equal(whole, false);
       await press(KEYS.tab);
       await focusIsOn(page, /^All that is sent$/);
@@ -4177,8 +4191,9 @@ test("what another window asks is answered on a card by the keyboard alone, whic
         for (let stops = 0; stops < 3; stops += 1) await press(KEYS.tab);
         await focusIsOn(page, /^All that is sent$/);
         await press(KEYS.enter);
-        await waitFor("all that is sent to open or close", async () =>
-          isOpen === ((await texts())[1] !== false),
+        await waitFor(
+          "all that is sent to open or close",
+          async () => isOpen === ((await texts())[1] !== false),
         );
         assert.deepEqual(await page.box(asked), place, `open: ${isOpen}`);
         await app.capture(`short-${isOpen ? "open" : "closed"}`);

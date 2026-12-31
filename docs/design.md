@@ -3,8 +3,8 @@
 How yagura looks, and the rules that keep it that way. Read it before you add a color, a size or a
 moving part to the GUI.
 
-yagura is a watchtower: agents work in many windows, and a lamp is lit when one of them needs you and
-you have not seen it yet.
+yagura is a watchtower: agents work in many windows, and a lamp is lit when one of them needs you. It
+goes out when you have [seen](#seen) one that can wait.
 The screen is otherwise calm, so that a lit lamp is the first thing you see.
 
 ## Where the Values Live
@@ -77,12 +77,15 @@ one that has just ended or the one that is held up. So its lamp goes out and it 
 
 - **A window that waits for input is seen once you go on from it** to another window or to a page (See all, the
   Board, Settings), after it was the current window while yagura was in front. While you look at it, nothing about it
-  changes. A window that was the current one only while you were in another application is not seen.
+  changes. A window that was the current one only while you were in another application is not seen, and neither is the
+  one that yagura shows as it comes to the front when what brings it there, a click on another window's row or on a
+  notification, goes on from it at once.
 - **A window that waits for an approval or an answer is never seen.** It cannot go on without you, so its lamp stays lit
   and it is counted, however often you look at it.
 - **A window that goes on and waits for you again is to be seen again.** So is every window that waits when the GUI is
   opened anew, as nothing of this is saved. A connection to the daemon that comes back changes nothing while the wait
-  is the same one.
+  is the same one; after the daemon itself was started anew nothing tells, and all are to be seen again. A status that is
+  unknown for a while does not end a wait.
 - A seen window has no lamp anywhere, and the numbers that say how many wait leave it out: in the list, in the strip, on
   the map, on the Board, in the window title and on the Dock. **Next** goes to it only when no other window waits. The
   notifications of the system come as if there were no such thing.
@@ -153,7 +156,7 @@ that is the first.
 While a mouse or a pen is on the list, no row changes its place or its size, so what the user is about to press
 stays what it is. A window that starts to wait is lit where it stands, one that you have seen goes dark there, and how
 many wait is told above the list.
-A window that closes leaves its row, faint and without effect, and a new one is not in the list yet. The list is
+A window that closes leaves its row, faint, unlit and without effect, and a new one is not in the list yet. The list is
 in order again once the pointer leaves it, a key is pressed or you go to another application.
 
 A row says its name first and drops everything else before it cuts the name. In an application narrower than

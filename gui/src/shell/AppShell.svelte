@@ -478,13 +478,9 @@
     type LayoutTarget,
     type RestoreLaunch,
   } from '../session/restore-model';
-  import {
-    emptySeenMemory,
-    forgetGlimpse,
-    observeSeenWindows,
-    type LookedAt,
-  } from '../session/seen-windows';
+  import { emptySeenMemory, observeSeenWindows, type LookedAt } from '../session/seen-windows';
   import { SessionController } from '../session/session-controller';
+  import { followTakingUp } from '../session/taken-up';
   import { createCollapsedRooms } from '../sidebar/collapsed-rooms';
   import {
     groupByRoom,
@@ -660,6 +656,8 @@
   $: timersRunning = isInFront;
   // Which waiting windows the user has seen and put off; every lamp, count and order reads it.
   let seenMemory = emptySeenMemory();
+  // Nobody looks at what yagura happens to show as it comes to the front, until it is taken up.
+  let isTakenUp = false;
   // What the user looks at as it was last drawn: one act can change the windows in several steps,
   // and a window that is current only between two of them was looked at by nobody.
   let lookedAt: LookedAt = { currentWindowId: null, isPage: false };
@@ -1402,7 +1400,7 @@
   $: seenMemory = observeSeenWindows(seenMemory, {
     windows: $registry.windows,
     view: lookedAt,
-    isInFront,
+    isUserHere: isInFront && isTakenUp,
   });
   $: ({ seen } = seenMemory);
   // A call goes once its window is the one being looked at, so moving the view re-steps it.
@@ -3010,7 +3008,6 @@
    */
   function followDesktopNotice(target: DesktopNoticeTarget): void {
     if (target.kind === 'window') {
-      seenMemory = forgetGlimpse(seenMemory);
       goToListedWindowByUser(target.window_id);
     }
   }
@@ -3622,11 +3619,25 @@
 
   /** Ends the waits a registry change ended, ahead of what is told and listed from the change. */
   function observeSeenWaits({ windows }: WindowRegistryState): void {
-    seenMemory = observeSeenWindows(seenMemory, { windows, view: lookedAt, isInFront });
+    seenMemory = observeSeenWindows(seenMemory, {
+      windows,
+      view: lookedAt,
+      isUserHere: isInFront && isTakenUp,
+    });
   }
 
   // Before the other subscriptions, which read what it decided.
   const unsubscribeSeenWaits = registry.subscribe(observeSeenWaits);
+
+  // The act that takes yagura up may itself go on from the window, which has been looked at by then.
+  const takingUp = followTakingUp(
+    window,
+    () => appFocused && !get(appHidden),
+    () => {
+      isTakenUp = true;
+      observeSeenWaits(get(registry));
+    }
+  );
 
   // The sidebar order as of the last registry change: the order a vanished
   // window's next window is read from. Which windows left or joined is the
@@ -4119,6 +4130,7 @@
     removeUnavailableGuard();
     pressedControl.stop();
     unsubscribeSeenWaits();
+    takingUp.stop();
     unsubscribeListObservation();
     unsubscribeArrivals();
     unbindAppPalette();
@@ -5435,6 +5447,8 @@
   }}
   on:blur={() => {
     appFocused = false;
+    isTakenUp = false;
+    takingUp.leave();
     shortcutDispatcher.handleBlur();
   }}
 />

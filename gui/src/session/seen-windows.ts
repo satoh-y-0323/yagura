@@ -1,7 +1,7 @@
 /**
  * Which waiting windows the user has seen and put off: the one place that decides it. A window
- * that waits for input is seen once it was the current window with yagura in front and the user then
- * went on to another window or a page. Held in memory only, so a fresh shell has seen nothing.
+ * that waits for input is seen once it was the current window while the user was at yagura and the user
+ * then went on to another window or a page. Held in memory only, so a fresh shell has seen nothing.
  */
 import { needsYou, type NeedsYouInput } from '../status-tone';
 import type { WindowEntry } from '../stores/window-registry';
@@ -21,8 +21,8 @@ export interface LookedAt {
 export interface SeenObservation {
   windows: readonly SeenInput[];
   view: LookedAt;
-  /** Whether yagura is the application the user is at. */
-  isInFront: boolean;
+  /** Whether the user is at yagura: it is in front and was taken up since it came there. */
+  isUserHere: boolean;
 }
 
 /** One wait for input, carried from one observation to the next. */
@@ -36,14 +36,11 @@ export interface SeenMemory {
   /** The windows that wait for the user and were seen in this wait, by id. */
   readonly seen: ReadonlySet<string>;
   readonly waits: ReadonlyMap<string, WaitMemory>;
-  readonly isInFront: boolean;
-  /** The window first looked at by yagura coming to the front on it, until the user goes on. */
-  readonly glimpsedId: string | null;
 }
 
 /** The memory a shell starts with: every window that waits is still to be seen. */
 export function emptySeenMemory(): SeenMemory {
-  return { seen: new Set(), waits: new Map(), isInFront: false, glimpsedId: null };
+  return { seen: new Set(), waits: new Map() };
 }
 
 /**
@@ -71,12 +68,11 @@ function isUnbroken(before: WaitMemory, now: SeenInput): boolean {
  */
 export function observeSeenWindows(
   memory: SeenMemory,
-  { windows, view, isInFront }: SeenObservation
+  { windows, view, isUserHere }: SeenObservation
 ): SeenMemory {
   const { currentWindowId, isPage } = view;
   const waits = new Map<string, WaitMemory>();
   const seen = new Set<string>();
-  let glimpsedId = isInFront && memory.glimpsedId === currentWindowId ? currentWindowId : null;
   for (const entry of windows) {
     const { windowId, statusBoot, statusRev } = entry;
     const before = memory.waits.get(windowId);
@@ -94,29 +90,12 @@ export function observeSeenWindows(
     }
     const isCurrent = windowId === currentWindowId;
     const hasGoneOn = isPage || (currentWindowId !== null && !isCurrent);
-    const wasLookedAt = held?.wasLookedAt === true || (isInFront && isCurrent);
+    const wasLookedAt = held?.wasLookedAt === true || (isUserHere && isCurrent);
     const isSeen = held?.isSeen === true || (wasLookedAt && hasGoneOn);
-    if (isCurrent && isInFront && !memory.isInFront && held?.wasLookedAt !== true) {
-      glimpsedId = windowId;
-    }
     waits.set(windowId, { statusBoot, statusRev, wasLookedAt, isSeen });
     if (isSeen) {
       seen.add(windowId);
     }
   }
-  return { seen, waits, isInFront, glimpsedId };
-}
-
-/**
- * Takes back the look at the window yagura came to the front on. A clicked desktop notice brings
- * yagura forward on whatever window it was left at, then goes to its own: nobody looked at the first.
- */
-export function forgetGlimpse(memory: SeenMemory): SeenMemory {
-  const { glimpsedId } = memory;
-  const wait = glimpsedId === null ? undefined : memory.waits.get(glimpsedId);
-  if (glimpsedId === null || wait === undefined || wait.isSeen) {
-    return memory;
-  }
-  const waits = new Map(memory.waits).set(glimpsedId, { ...wait, wasLookedAt: false });
-  return { ...memory, waits, glimpsedId: null };
+  return { seen, waits };
 }

@@ -77,7 +77,7 @@
 
   let menuButton: HTMLButtonElement | undefined;
 
-  $: isLit = wait !== null && !isSeen;
+  $: isLit = wait !== null && !isSeen && !isGone;
   $: said = saidBy(entry);
   $: shown = shownStatusOf(entry);
   $: explanation = describeUnknownExplanation(entry.detected, entry.displayDetectionWarning);
