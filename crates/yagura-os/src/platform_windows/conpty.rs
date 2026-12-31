@@ -427,7 +427,11 @@ pub(super) mod testing {
                 io: Io::PseudoConsole(console),
             })
             .unwrap();
-            spawned.child.wait().unwrap();
+            let (exited, exit) = mpsc::channel();
+            std::thread::spawn(move || exited.send(spawned.child.wait().map(drop)));
+            exit.recv_timeout(limit)
+                .expect("the child never ended")
+                .unwrap();
             control.close();
             let bytes = output.recv_timeout(limit).expect("the output never ended");
             String::from_utf8_lossy(&bytes).into_owned()

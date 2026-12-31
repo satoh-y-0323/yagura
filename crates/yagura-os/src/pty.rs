@@ -124,9 +124,10 @@ pub enum PtySpawnError {
 ///
 /// [`PtySpawnError::BundledConptyUnavailable`] on Windows when the bundled
 /// pseudoconsole is not intact or cannot be loaded, and
-/// [`PtySpawnError::Spawn`] when `argv` is empty or holds a NUL, the program
-/// cannot be found or started, or the child cannot be placed in its group. In
-/// every error case no child is left running.
+/// [`PtySpawnError::Spawn`] when `argv` is empty or holds a NUL, the
+/// pseudoconsole cannot be opened or its host ends while it starts, the
+/// program cannot be found or started, or the child cannot be placed in its
+/// group. In every error case no child is left running.
 #[cfg(windows)]
 pub fn spawn(command: &PtyCommand, size: PtySize) -> Result<PtySpawn, PtySpawnError> {
     platform::spawn(command, size)

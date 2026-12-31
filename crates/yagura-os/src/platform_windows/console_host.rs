@@ -27,7 +27,6 @@ use windows::Win32::System::Threading::{
     GetExitCodeThread, INFINITE, THREAD_QUERY_INFORMATION, THREAD_SYNCHRONIZE,
     WaitForMultipleObjects, WaitForSingleObject,
 };
-use windows::core::HRESULT;
 
 use super::command_line::win32_error_to_io;
 
@@ -48,6 +47,8 @@ struct SectionImageInformation {
     rest: [usize; 7],
 }
 
+const _: () = assert!(size_of::<SectionImageInformation>() == 64);
+
 #[link(name = "ntdll", kind = "raw-dylib")]
 unsafe extern "system" {
     fn NtGetNextThread(
@@ -62,8 +63,8 @@ unsafe extern "system" {
 
 /// Blocks until the host of `console` is ready for its first client.
 ///
-/// There is no time limit: the host's first thread or the host itself ends.
-/// Whoever waits for the holder has a limit of its own.
+/// There is no time limit here. A host that neither gets ready nor ends is
+/// ended with the holder, once the daemon gives up on the window.
 ///
 /// # Errors
 ///
@@ -83,13 +84,14 @@ pub(super) unsafe fn wait_until_ready(console: HPCON) -> io::Result<()> {
         if ended == WAIT_FAILED {
             return Err(io::Error::last_os_error());
         }
-        // The first thread of a host that fails ends with the failure, an
-        // `HRESULT`, which can be seen a moment before the end of the process.
+        // A host that is ready ends this thread with 0. The thread of a host
+        // that fails or is ended has another code, which can be seen a moment
+        // before the end of the process.
         let mut code = 0_u32;
         // SAFETY: `thread` is valid and the out-parameter is live.
         unsafe { GetExitCodeThread(raw(&thread), &mut code) }
             .map_err(|error| win32_error_to_io(&error))?;
-        if HRESULT(code as i32).is_err() {
+        if code != 0 {
             return Err(host_ended());
         }
     }
@@ -116,8 +118,8 @@ fn host_ended() -> io::Error {
 }
 
 /// The thread `process` started with, or `None` when it has ended and nothing
-/// holds a handle to it. Told by its start address, the program's entry point: the loader and the program start
-/// their own threads elsewhere.
+/// holds a handle to it. Told by its start address, the program's entry point:
+/// the loader and the program start their own threads elsewhere.
 fn first_thread(process: HANDLE) -> io::Result<Option<OwnedHandle>> {
     let mut image = SectionImageInformation::default();
     // SAFETY: the buffer is live, writable and of the size passed.
@@ -210,27 +212,30 @@ mod tests {
 
     impl HeldHost {
         fn open() -> Self {
-            let console = open_console();
+            (0..50)
+                .find_map(|_| Self::hold(open_console()))
+                .expect("every host was ready before it was held")
+        }
+
+        /// `None` when the host was ready first, as on a busy machine.
+        fn hold(console: OpenConsole) -> Option<Self> {
             // SAFETY: `console` is open.
             let host = unsafe { host(console.handle()) };
-            let first = first_thread(host)
-                .unwrap()
-                .expect("a host just started still has its first thread");
+            let first = first_thread(host).unwrap()?;
             // SAFETY: `first` is valid, so its id names it; the fresh handle is
             // owned here alone.
             let hold = unsafe {
-                let handle =
-                    OpenThread(THREAD_SUSPEND_RESUME, false, GetThreadId(raw(&first))).unwrap();
+                let id = GetThreadId(raw(&first));
+                let handle = OpenThread(THREAD_SUSPEND_RESUME, false, id).ok()?;
                 OwnedHandle::from_raw_handle(handle.0 as *mut c_void)
             };
             // SAFETY: `hold` may suspend its thread.
-            assert_ne!(unsafe { SuspendThread(raw(&hold)) }, u32::MAX);
-            assert!(!has_ended(&first), "the host was ready before it was held");
-            Self {
+            let held = unsafe { SuspendThread(raw(&hold)) } != u32::MAX && !has_ended(&first);
+            held.then_some(Self {
                 console,
                 first,
                 hold,
-            }
+            })
         }
     }
 
