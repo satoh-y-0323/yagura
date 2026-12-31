@@ -5,6 +5,8 @@ and versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-31
+
 This section starts with the short version: what is new, what is gone, and what to do before and after
 updating. Everything else that changed is listed below it.
 
@@ -681,7 +683,8 @@ window's status, and lets agents in those windows work with each other through a
 - Pasted text cannot end a program's bracketed paste early: yagura removes the paste markers from it before writing.
 - A window's status is advisory: another process of the same user can forge it, so do not base security decisions on it alone.
 
-[Unreleased]: https://github.com/satoh-y-0323/yagura/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/satoh-y-0323/yagura/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/satoh-y-0323/yagura/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/satoh-y-0323/yagura/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/satoh-y-0323/yagura/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/satoh-y-0323/yagura/releases/tag/v0.1.0

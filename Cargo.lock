@@ -5854,7 +5854,7 @@ checksum = "ea6fc2961e4ef194dcbfe56bb845534d0dc8098940c7e5c012a258bfec6701bd"
 
 [[package]]
 name = "yagura-build-support"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "sha2 0.11.1",
  "yagura-protocol",
@@ -5862,7 +5862,7 @@ dependencies = [
 
 [[package]]
 name = "yagura-daemon"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
@@ -5893,7 +5893,7 @@ dependencies = [
 
 [[package]]
 name = "yagura-gui"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "gtk",
@@ -5914,7 +5914,7 @@ dependencies = [
 
 [[package]]
 name = "yagura-holder"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "libc",
  "tokio",
@@ -5928,7 +5928,7 @@ dependencies = [
 
 [[package]]
 name = "yagura-locale"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "core-foundation-sys",
  "libc",
@@ -5936,7 +5936,7 @@ dependencies = [
 
 [[package]]
 name = "yagura-mcp"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "serde_json",
  "tokio",
@@ -5947,7 +5947,7 @@ dependencies = [
 
 [[package]]
 name = "yagura-os"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "getrandom 0.4.3",
  "libc",
@@ -5966,7 +5966,7 @@ dependencies = [
 
 [[package]]
 name = "yagura-protocol"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -5975,7 +5975,7 @@ dependencies = [
 
 [[package]]
 name = "yagura-term"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "alacritty_terminal",
  "parking_lot",
@@ -5990,7 +5990,7 @@ dependencies = [
 
 [[package]]
 name = "yagura-test-support"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "libc",
  "serde_json",
