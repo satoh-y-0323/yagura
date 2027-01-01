@@ -1745,14 +1745,18 @@ UserPromptSubmit = { status = "running", transcript = "/transcript_path" }
 
 - It is taken from the hooks of the main session only, and only from a hook
   that runs in the window's own process tree, like everything a hook reports.
-- It is kept when it is an absolute path, of Windows or of Linux and macOS,
-  of at most 4096 bytes, without a control character, a character that changes
-  the direction of text or an invisible one. Any other value is not kept, and
+- It is kept when it is an absolute path that names a file of the daemon's
+  machine, or of WSL on it, as it stands: from `/`, or from a drive of Windows (`C:\`, `C:/`,
+  `\\?\C:\`), and not a network share, a device or a path with a `..` part.
+  It has at most 4096 bytes, and no control character, no character that changes
+  the direction of text and no invisible one. Any other value is not kept, and
   never cut to fit; the rest of the hook does its work all the same.
 - It is kept as the CLI wrote it. The CLI of a WSL profile names a Linux path,
   which is not turned into a Windows one; the two are told apart by their form.
 - A hook that names another file, after the conversation was changed, takes
-  the earlier one's place. A hook that names none, or `null`, leaves it.
+  the earlier one's place. A hook that names none, or `null`, leaves it: after
+  the user changed the conversation, the place stays the earlier one's until the
+  next hook that names one.
 - It lasts across a restart of the daemon while the window runs, and goes when
   the daemon forgets the window.
 - The GUI is told only whether the place is known (`transcript_known` on the
@@ -1767,7 +1771,7 @@ and, when the CLI has subagents, one whose input also tells theirs apart:
 | `claude-code` | `UserPromptSubmit`, `Stop` | `/transcript_path` |
 | `codex-cli` | `UserPromptSubmit`; the inputs of its `SessionStart` and `Stop` tell no sub-agent apart | `/transcript_path` |
 | `copilot-cli` | `agentStop`, so it is known from the end of the first turn on | `/transcriptPath` |
-| `grok-build` | `UserPromptSubmit`, `Stop` | `/transcript_path` |
+| `grok-build` | `UserPromptSubmit`, `Stop`; the first prompt of a new conversation names none, so it is known from the end of the first turn on | `/transcript_path` |
 | `muse-code` | none: its hooks are given no such place | -- |
 
 Each `wsl-` profile names the same as its counterpart.

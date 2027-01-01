@@ -2294,13 +2294,15 @@ async fn an_exit_after_a_daemon_swap_is_told_once_and_only_for_a_window_that_owe
 }
 
 /// Where a window's transcript is outlives the daemon a hook told it to, for as long as the
-/// window runs: the next daemon knows it and keeps it with the window's other values. It goes
-/// with the window's row, is told by no window list and no log, and is taken only from the
+/// window runs: the next daemon knows it and keeps it with the window's other values. One its
+/// row could not take is written by the next hook that names it, and another conversation's
+/// takes its place. It goes with the window's row, is told by no window list and no log, and is taken only from the
 /// window's own processes.
 #[tokio::test]
 async fn a_windows_transcript_path_is_kept_across_a_daemon_swap_and_goes_with_its_row() {
     const PROFILE: &str = "recorded";
-    const PLACE: &str = "/home/someone/PLACE-PROBE/s-1.jsonl";
+    const EARLIER: &str = "/home/someone/EARLIER-PROBE/s-1.jsonl";
+    const PLACE: &str = "/home/someone/PLACE-PROBE/s-2.jsonl";
     const FORGED: &str = "/home/someone/FORGED-PROBE/s-1.jsonl";
     let sandbox = Sandbox::new("recover-transcript");
     let log = sandbox.tree.path().join("input.log");
@@ -2327,17 +2329,41 @@ async fn a_windows_transcript_path_is_kept_across_a_daemon_swap_and_goes_with_it
         ("YAGURA_LOG", "trace"),
     ];
 
-    let mut first = sandbox.start_from(&env).await;
+    let writes_fail = sandbox.tree.path().join("row-update-fails");
+    let failing = [
+        (
+            yagura_daemon::fault_point::POINT_ENV,
+            yagura_daemon::fault_point::FaultPoint::WindowRowUpdateFails.name(),
+        ),
+        (
+            yagura_daemon::fault_point::SIGNAL_ENV,
+            writes_fail.to_str().expect("the signal path is UTF-8"),
+        ),
+    ];
+    let mut first = sandbox.start_from(&[env, failing].concat()).await;
     let told = first.open_profile_window(&sandbox, PROFILE).await;
     let untold = first.open_profile_window(&sandbox, PROFILE).await;
     let mut from_told = ClientLog::new(&sandbox, "told");
-    let hook = from_told.exchange("hook", &telling(&told, PLACE), ClientRead::Delivery);
-    first
-        .start_client_once(&told, &from_told, std::slice::from_ref(&hook))
-        .await;
-    match from_told.message(&hook).await {
-        DaemonMessage::Delivery { .. } => {}
-        other => panic!("the window's own hook is answered, got {other:?}"),
+    for (path, written) in [(EARLIER, false), (EARLIER, true), (PLACE, true)] {
+        if !written {
+            std::fs::write(&writes_fail, b"").unwrap();
+        }
+        let conn = from_told.new_conn();
+        let hook = from_told.exchange(&conn, &telling(&told, path), ClientRead::Delivery);
+        first
+            .start_client_once(&told, &from_told, std::slice::from_ref(&hook))
+            .await;
+        match from_told.message(&hook).await {
+            DaemonMessage::Delivery { .. } => {}
+            other => panic!("the window's own hook is answered, got {other:?}"),
+        }
+        if written {
+            until_transcript_in_row(&sandbox, &told, Some(path)).await;
+        } else {
+            until_logged(&sandbox, "failed to write the window table").await;
+            assert_eq!(row_text(&sandbox, &told, "transcript_path"), None);
+            std::fs::remove_file(&writes_fail).unwrap();
+        }
     }
     // This process is in no window's tree: its hook prints nothing and tells nothing.
     let mut outside = connect(&sandbox).await;
@@ -2350,7 +2376,6 @@ async fn a_windows_transcript_path_is_kept_across_a_daemon_swap_and_goes_with_it
         let info = listed(&mut first, &sandbox, window_id).await;
         assert_eq!(info.transcript_known, Some(known), "{info:?}");
     }
-    until_transcript_in_row(&sandbox, &told, Some(PLACE)).await;
     until_transcript_in_row(&sandbox, &untold, None).await;
     let holder = {
         let record = record_of(&sandbox, &told);
@@ -2414,6 +2439,19 @@ fn row_text(sandbox: &Sandbox, window_id: &str, column: &str) -> Option<String> 
         )
         .ok()
         .flatten()
+}
+
+/// Waits until the daemon's log holds `line`.
+async fn until_logged(sandbox: &Sandbox, line: &str) {
+    let deadline = tokio::time::Instant::now() + HANG_GUARD;
+    while !sandbox.daemon_log().contains(line) {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the daemon never logged {line:?}:\n{}",
+            sandbox.daemon_log()
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
 }
 
 /// Waits until `window_id`'s row holds `expected` as where its transcript is.

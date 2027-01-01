@@ -17,23 +17,29 @@ pub const MAX_TRANSCRIPT_PATH_BYTES: usize = 4096;
 pub enum PathForm {
     /// From the root `/`.
     Posix,
-    /// From a drive (`C:\`, `C:/`) or a share (`\\server\`).
+    /// From a drive (`C:\`, `C:/`, `\\?\C:\`).
     Windows,
 }
 
 impl PathForm {
-    /// The form `path` is absolute in, whatever this host's own is; `None`
-    /// for a relative path, one relative to a drive (`C:x`, `\x`), and a name
-    /// of the Windows device namespace (`\\.\`), which is no file.
+    /// The form `path` is absolute in, whatever this host's own is. `None` for
+    /// one that does not name a file of the daemon's machine, or of WSL on it,
+    /// as it stands: a relative path, one relative to a drive (`C:x`, `\x`), a share
+    /// (`\\server\`, `//server/`), a device (`\\.\`), and one with a `..` part.
     fn of(path: &str) -> Option<Self> {
-        match path.as_bytes() {
-            [b'/', ..] => Some(Self::Posix),
-            [drive, b':', b'\\' | b'/', ..] if drive.is_ascii_alphabetic() => Some(Self::Windows),
-            [b'\\', b'\\', server, ..] if !matches!(server, b'\\' | b'/' | b'.') => {
-                Some(Self::Windows)
+        let (form, separators): (Self, &[char]) = match path.as_bytes() {
+            [b'/', b'/', ..] => return None,
+            [b'/', ..] => (Self::Posix, &['/']),
+            [drive, b':', b'\\' | b'/', ..]
+            | [b'\\', b'\\', b'?', b'\\', drive, b':', b'\\', ..]
+                if drive.is_ascii_alphabetic() =>
+            {
+                (Self::Windows, &['\\', '/'])
             }
-            _ => None,
-        }
+            _ => return None,
+        };
+        let climbs = path.split(separators).any(|part| part == "..");
+        (!climbs).then_some(form)
     }
 }
 
@@ -84,9 +90,9 @@ impl fmt::Debug for TranscriptPath {
 
 /// Whether `ch` may not be in a transcript's path: what no label may have, and
 /// the characters a label may have though they are drawn as nothing (Unicode's
-/// `Default_Ignorable_Code_Point`, the annotation marks and the blank braille
-/// pattern), since a path is shown to be told from another, not to be read as
-/// a language.
+/// `Default_Ignorable_Code_Point`, the annotation marks, the format controls of
+/// Egyptian hieroglyphs and the blank braille pattern), since a path is shown
+/// to be told from another, not to be read as a language.
 fn is_hidden(ch: char) -> bool {
     is_forbidden_label_char(ch)
         || matches!(ch,
@@ -98,6 +104,7 @@ fn is_hidden(ch: char) -> bool {
             | '\u{2060}'..='\u{206F}'
             | '\u{FE00}'..='\u{FE0F}'
             | '\u{FFF0}'..='\u{FFFB}'
+            | '\u{13430}'..='\u{1343F}'
             | '\u{1BCA0}'..='\u{1BCA3}'
             | '\u{1D173}'..='\u{1D17A}'
             | '\u{E0000}'..='\u{E0FFF}'
@@ -112,11 +119,10 @@ mod tests {
     fn an_absolute_path_of_either_form_is_kept_as_it_is_with_its_form() {
         for (path, form) in [
             ("/home/someone/.claude/projects/-p/s.jsonl", PathForm::Posix),
-            ("/home/some one/会話/é/../s.jsonl", PathForm::Posix),
-            (r"/home/someone/a\b.jsonl", PathForm::Posix),
+            ("/home/some one/会話/é/..s/s.jsonl", PathForm::Posix),
+            (r"/home/someone/a\..\b.jsonl", PathForm::Posix),
             (r"C:\Users\someone\.codex\s.jsonl", PathForm::Windows),
             ("c:/Users/someone/s.jsonl", PathForm::Windows),
-            (r"\\server\home\s.jsonl", PathForm::Windows),
             (r"\\?\C:\Users\someone\s.jsonl", PathForm::Windows),
         ] {
             let kept = TranscriptPath::new(path).unwrap_or_else(|| panic!("{path} is absolute"));
@@ -129,7 +135,7 @@ mod tests {
     }
 
     #[test]
-    fn a_path_that_is_not_absolute_is_not_kept() {
+    fn a_path_that_does_not_name_a_file_of_this_machine_as_it_stands_is_not_kept() {
         for path in [
             "",
             "s.jsonl",
@@ -141,7 +147,22 @@ mod tests {
             r"\Users\someone\s.jsonl",
             r"\\",
             r"\\\server\s.jsonl",
+            r"\\server\home\s.jsonl",
+            r"\\?\UNC\server\home\s.jsonl",
+            "//server/home/s.jsonl",
             r"\\.\pipe\s",
+            r"\\.\C:\s.jsonl",
+            "//./pipe/s",
+            "//?/C:/s.jsonl",
+            r"\\?\pipe\s",
+            r"\\?\C:",
+            r"\\?\C:s.jsonl",
+            "/home/someone/../s.jsonl",
+            "/..",
+            r"C:\Users\..\s.jsonl",
+            r"C:\Users/..\s.jsonl",
+            "C:/Users/someone/..",
+            r"\\?\C:\Users\..\s.jsonl",
             "1:/s.jsonl",
             "file:///home/someone/s.jsonl",
         ] {
@@ -199,6 +220,8 @@ mod tests {
             '\u{FEFF}',
             '\u{FFA0}',
             '\u{FFF9}',
+            '\u{13430}',
+            '\u{1343F}',
             '\u{1D173}',
             '\u{E0001}',
             '\u{E0100}',

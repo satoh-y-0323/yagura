@@ -129,7 +129,9 @@ default = 10
 
 [hook_events]
 # Grok Build sends the conversation's file on its events under Claude Code's
-# name for it (10-hooks.md, "camelCase input with snake_case aliases", 1.0.122).
+# name for it (10-hooks.md, "camelCase input with snake_case aliases"), but not
+# on the first prompt of a new conversation, whose first `Stop` is then the first
+# to name it (seen with Grok Build 1.0.122).
 UserPromptSubmit = { status = "running", transcript = "/transcript_path" }
 # A question runs this event a moment before its dialog shows.
 PreToolUse = { status = "running", question = { "/toolName" = "ask_user_question" }, says = ["{/toolName}: {/toolInput/command}", "{/toolName}"] }

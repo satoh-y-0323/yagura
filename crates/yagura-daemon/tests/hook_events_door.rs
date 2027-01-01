@@ -375,15 +375,15 @@ async fn every_event_of_a_profile_that_names_the_subagent_pointer_asks_for_its_v
 }
 
 /// A Copilot CLI hook is a subagent's when its input has `agentId`, a Grok Build hook when
-/// it has `subagentType`, and a Codex CLI hook when it has `agent_id`; a Muse Code hook is
-/// always the main session's. A subagent's hook reports only `running` and
+/// it has `subagentType`, and a Codex CLI or Claude Code hook when it has `agent_id`; a Muse
+/// Code hook is always the main session's. A subagent's hook reports only `running` and
 /// `waiting_approval`; it takes, hands over and records nothing else, while the same
 /// profile's hook of the main session still takes.
 #[tokio::test]
 async fn a_shipped_profile_s_subagent_hooks_report_only_running_or_waiting_for_approval() {
     const COPILOT_SUB: &str = r#"{"agentId":"sub-1","sessionId":"s-1","transcriptPath":"/t/s.jsonl","stop_hook_active":false}"#;
     const GROK_SUB: &str = r#"{"subagentType":"explore","session_id":"s-1","transcript_path":"/t/s.jsonl","stop_hook_active":false,"stopHookActive":false}"#;
-    const CODEX_SUB: &str =
+    const AGENT_ID_SUB: &str =
         r#"{"agent_id":"sub-1","session_id":"sub-session-1","transcript_path":"/t/s.jsonl"}"#;
     // Every hook below reports at most one status, and none may be lost to the rate limit.
     let setup = Setup::start_with_config(Screen::NoRules, true, |config| {
@@ -418,9 +418,19 @@ async fn a_shipped_profile_s_subagent_hooks_report_only_running_or_waiting_for_a
         ("Stop", false),
         ("Interrupt", false),
     ];
+    let claude: &[(&str, bool)] = &[
+        ("UserPromptSubmit", true),
+        ("PreToolUse", true),
+        ("PostToolUse", true),
+        ("PostToolUseFailure", true),
+        ("PermissionDenied", true),
+        ("PermissionRequest", true),
+        ("Stop", false),
+        ("StopFailure", false),
+    ];
     let copilot_main = ("postToolUse", r#"{"sessionId":"s-1"}"#);
     let grok_main = ("PostToolUse", r#"{"session_id":"s-1"}"#);
-    let codex_main = ("UserPromptSubmit", r#"{"session_id":"main-1"}"#);
+    let prompt_main = ("UserPromptSubmit", r#"{"session_id":"main-1"}"#);
     // (profile, a subagent's input, its events and whether each reports a status, an event
     // of the main session's that takes and its input)
     let cases = [
@@ -428,8 +438,10 @@ async fn a_shipped_profile_s_subagent_hooks_report_only_running_or_waiting_for_a
         ("wsl-copilot-cli", COPILOT_SUB, copilot, copilot_main),
         ("grok-build", GROK_SUB, grok, grok_main),
         ("wsl-grok-build", GROK_SUB, grok, grok_main),
-        ("codex-cli", CODEX_SUB, codex, codex_main),
-        ("wsl-codex-cli", CODEX_SUB, codex, codex_main),
+        ("codex-cli", AGENT_ID_SUB, codex, prompt_main),
+        ("wsl-codex-cli", AGENT_ID_SUB, codex, prompt_main),
+        ("claude-code", AGENT_ID_SUB, claude, prompt_main),
+        ("wsl-claude-code", AGENT_ID_SUB, claude, prompt_main),
     ];
     // A `wsl-*` profile has a Windows argv only, so no other host lists it.
     let cases = cases

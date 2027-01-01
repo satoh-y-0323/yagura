@@ -1536,11 +1536,9 @@ impl WindowEntry {
         let Some(path) = TranscriptPath::new(candidate) else {
             return false;
         };
-        // Hooks name the same file turn after turn, which is nothing to write.
-        let before = lock_recover(&self.transcript).replace(path.clone());
-        if before != Some(path) {
-            self.update_row();
-        }
+        *lock_recover(&self.transcript) = Some(path);
+        // Also for the path already held: the row may not have taken it.
+        self.update_row();
         true
     }
 
