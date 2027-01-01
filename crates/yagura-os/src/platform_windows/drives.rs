@@ -22,6 +22,9 @@ const LOCAL_DEVICES: [&str; 3] = [
 /// How many drives made of a folder of another drive (`subst`) are followed.
 const MAX_SUBSTITUTIONS: usize = 4;
 
+/// In front of a path that Windows takes as it is written.
+const VERBATIM: &str = r"\\?\";
+
 /// Whether `path`, one from a drive (`C:\` or `\\?\C:\`), is on a drive of
 /// this computer: neither a network drive nor one made of a network folder. A
 /// drive that cannot be told is not.
@@ -102,10 +105,22 @@ fn device_of(drive: char) -> Option<String> {
 
 /// `path`, which stands on a local drive, with each name that Windows made up
 /// for programs of old (`RUNNER~1`) written out. `None` when nothing is there.
+/// `path` is absolute, with `\` between its names.
 pub(crate) fn long_path(path: &str) -> Option<String> {
-    let path = wide(path);
+    // Only with this prefix is a path of more than 260 characters taken.
+    let plain = path.strip_prefix(VERBATIM).unwrap_or(path);
+    let asked = wide(&format!("{VERBATIM}{plain}"));
+    let long = long_name(&asked)?;
+    if plain.len() < path.len() {
+        return Some(long);
+    }
+    long.strip_prefix(VERBATIM).map(str::to_owned)
+}
+
+/// What Windows answers as the long name of `path`, which ends with a NUL.
+fn long_name(path: &[u16]) -> Option<String> {
     let path = PCWSTR(path.as_ptr());
-    // SAFETY: `path` is a NUL-terminated UTF-16 buffer that outlives both
+    // SAFETY: the caller's `path` is a NUL-terminated UTF-16 buffer that outlives both
     // calls; without a buffer this one only tells the length with the NUL.
     let room = unsafe { GetLongPathNameW(path, None) };
     let mut long = vec![0u16; usize::try_from(room).ok()?];

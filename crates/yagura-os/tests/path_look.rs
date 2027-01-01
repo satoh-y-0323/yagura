@@ -67,6 +67,40 @@ fn a_path_is_spelled_out_as_its_folders_list_it() {
     }
 }
 
+/// Skips, and says so, on a volume set to make no short names.
+#[cfg(windows)]
+#[test]
+fn a_path_longer_than_260_characters_is_spelled_out_too() {
+    let dir = TempDir::new("yagura-os", "path-look-long");
+    let root = dir.path().canonicalize().unwrap();
+    let below = |first: &str| {
+        let parts = [first, &"a".repeat(120), &"b".repeat(120), "s.jsonl"];
+        parts
+            .iter()
+            .fold(root.clone(), |path, part| path.join(part))
+    };
+    let long = below("a folder of a long name");
+    std::fs::create_dir_all(long.parent().unwrap()).unwrap();
+    std::fs::write(&long, "{}").unwrap();
+    if !root.join("AFOLDE~1").exists() {
+        eprintln!("skipped: this volume makes no short names");
+        return;
+    }
+
+    let (short, long) = (below("AFOLDE~1"), text(&long));
+    let plain = |path: &std::path::Path| text(&strip_extended_length_prefix(path));
+    assert!(plain(&short).len() > 260);
+    assert_eq!(
+        spelled_out(plain(&short)),
+        plain(std::path::Path::new(&long))
+    );
+    assert_eq!(
+        spelled_out(text(&short)),
+        long,
+        "a prefix that was there stays"
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn the_first_link_on_the_way_is_told_and_not_followed_and_a_device_is_no_file() {
