@@ -655,9 +655,18 @@ fn event(
         status,
         deliver,
         session: session.map(str::to_string),
+        transcript: None,
         when: std::collections::BTreeMap::new(),
         question: std::collections::BTreeMap::new(),
         says: Vec::new(),
+    }
+}
+
+/// `event`, which also takes where the transcript is from this pointer.
+fn telling_transcript(pointer: &str, event: HookEvent) -> HookEvent {
+    HookEvent {
+        transcript: Some(pointer.to_string()),
+        ..event
     }
 }
 
@@ -708,7 +717,8 @@ fn expected_subagent_pointer(id: &str) -> Option<&'static str> {
 
 /// Each event's handling: what the handlers of the older doors that ran for it did
 /// (`--emit-status X` is `status`, `--deliver-take` / `--deliver-context` is `deliver`,
-/// `--report-session P` is `session`), with a stop's block where the CLI takes one.
+/// `--report-session P` is `session`), with a stop's block where the CLI takes one and the
+/// transcript's path where its input carries it.
 fn expected_hook_events(id: &str) -> Vec<(&'static str, HookEvent)> {
     use HookDeliver::{Context, Take};
     use WindowStatus::{Running, WaitingApproval, WaitingInput};
@@ -730,12 +740,18 @@ fn expected_hook_events(id: &str) -> Vec<(&'static str, HookEvent)> {
                 ),
                 ("postToolUse", event(Some(Running), Some(Take), None)),
                 ("postToolUseFailure", event(Some(Running), None, None)),
-                ("agentStop", blocking_stop(&[not_a_continuation])),
+                (
+                    "agentStop",
+                    telling_transcript("/transcriptPath", blocking_stop(&[not_a_continuation])),
+                ),
             ]
         }
         "grok-build" | "wsl-grok-build" => {
             vec![
-                ("UserPromptSubmit", event(Some(Running), None, None)),
+                (
+                    "UserPromptSubmit",
+                    telling_transcript("/transcript_path", event(Some(Running), None, None)),
+                ),
                 (
                     "PreToolUse",
                     asking(
@@ -751,10 +767,13 @@ fn expected_hook_events(id: &str) -> Vec<(&'static str, HookEvent)> {
                 ("Notification", event(Some(WaitingApproval), None, None)),
                 (
                     "Stop",
-                    blocking_stop(&[
-                        not_a_continuation,
-                        ("/stopHookActive", serde_json::json!(false)),
-                    ]),
+                    telling_transcript(
+                        "/transcript_path",
+                        blocking_stop(&[
+                            not_a_continuation,
+                            ("/stopHookActive", serde_json::json!(false)),
+                        ]),
+                    ),
                 ),
                 ("StopFailure", event(Some(WaitingInput), None, None)),
                 ("StopCancelled", event(Some(WaitingInput), None, None)),
@@ -791,7 +810,10 @@ fn expected_hook_events(id: &str) -> Vec<(&'static str, HookEvent)> {
             ("SessionStart", event(None, Some(Context), None)),
             (
                 "UserPromptSubmit",
-                event(Some(Running), Some(Take), Some("/session_id")),
+                telling_transcript(
+                    "/transcript_path",
+                    event(Some(Running), Some(Take), Some("/session_id")),
+                ),
             ),
             (
                 "PreToolUse",
@@ -854,6 +876,88 @@ fn each_hook_events_table_is_the_sum_of_what_the_handlers_of_that_event_did() {
         let mut wanted: Vec<&str> = expected.iter().map(|(name, _)| *name).collect();
         wanted.sort_unstable();
         assert_eq!(names, wanted, "{id}: the events the table names");
+    }
+}
+
+/// Each shipped profile takes where the transcript is from the inputs its CLI gives its
+/// hooks, and only at events measured or documented to carry it; Muse Code's, which names no
+/// file, asks for none. The inputs are of the shape each CLI sends, with made-up values.
+#[test]
+fn each_shipped_profile_finds_the_transcript_in_the_input_its_cli_gives() {
+    const PLACE: &str = "/home/someone/sessions/s-1.jsonl";
+    let snake = |event: &str| {
+        serde_json::json!({
+            "session_id": "s-1", "transcript_path": PLACE, "cwd": "/home/someone/p",
+            "hook_event_name": event, "permission_mode": "default", "prompt": "go on",
+        })
+    };
+    let copilot = serde_json::json!({
+        "sessionId": "s-1", "timestamp": 1_798_761_600_000_u64, "cwd": "/home/someone/p",
+        "transcriptPath": PLACE, "stopReason": "end_turn", "stop_hook_active": false,
+    });
+    let grok = |event: &str| {
+        serde_json::json!({
+            "hookEventName": event, "hook_event_name": event, "sessionId": "s-1",
+            "session_id": "s-1", "cwd": "/home/someone/p", "workspaceRoot": "/home/someone/p",
+            "timestamp": "2027-01-01T00:00:00Z", "transcriptPath": PLACE,
+            "transcript_path": PLACE, "permissionMode": "default",
+        })
+    };
+    let prompt_and_stop = |input: &dyn Fn(&str) -> serde_json::Value| {
+        ["UserPromptSubmit", "Stop"]
+            .map(|event| (event, input(event)))
+            .to_vec()
+    };
+    let shipped = [
+        ("claude-code", prompt_and_stop(&snake)),
+        (
+            "codex-cli",
+            vec![("UserPromptSubmit", snake("UserPromptSubmit"))],
+        ),
+        ("copilot-cli", vec![("agentStop", copilot)]),
+        ("grok-build", prompt_and_stop(&grok)),
+        ("muse-code", Vec::new()),
+    ];
+    for (id, inputs) in shipped {
+        for id in [id.to_string(), format!("wsl-{id}")] {
+            let raw: toml::Table = read_doc_verbatim(&format!("../../profiles/{id}.toml"))
+                .parse()
+                .expect("a shipped profile is TOML");
+            let taking: std::collections::BTreeSet<&str> = raw["hook_events"]
+                .as_table()
+                .expect("a [hook_events] table")
+                .iter()
+                .filter(|(_, event)| event.get("transcript").is_some())
+                .map(|(name, _)| name.as_str())
+                .collect();
+            assert_eq!(
+                taking,
+                inputs.iter().map(|(event, _)| *event).collect(),
+                "{id}: the events that take the transcript"
+            );
+            let profile = parse_repo_profile(&id);
+            let events = profile.hook_events.as_ref().expect("a [hook_events] table");
+            for (event, input) in &inputs {
+                let pointer = events
+                    .get(event)
+                    .and_then(|event| event.transcript.as_deref())
+                    .unwrap_or_else(|| panic!("{id}/{event} names where the transcript is"));
+                let subagent = events.subagent_pointer().expect("a subagent pointer");
+                let input = input.to_string();
+                let found = yagura_daemon::inbox::values_at_pointers(
+                    input.as_bytes(),
+                    &[pointer, subagent],
+                );
+                assert_eq!(
+                    found,
+                    [
+                        Some(yagura_daemon::inbox::PointerValue::Text(PLACE.to_string())),
+                        None
+                    ],
+                    "{id}/{event}"
+                );
+            }
+        }
     }
 }
 

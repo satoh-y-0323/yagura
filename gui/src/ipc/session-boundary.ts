@@ -767,6 +767,12 @@ export interface WindowInfo {
    */
   status_reports_missing?: boolean;
   /**
+   * Whether the daemon knows where the window's CLI keeps the transcript of
+   * its conversation; the place itself never reaches the GUI here. Same
+   * discipline as `mcp_connected`.
+   */
+  transcript_known?: boolean;
+  /**
    * How many messages wait in the window's inbox to be read. Same discipline
    * as `mcp_connected`; a reader treats an absent count as nothing waiting.
    */
@@ -1846,8 +1852,13 @@ export function narrowWindowInfo(value: unknown, context = 'window_info'): Windo
           ...withMcp,
           status_reports_missing: requireBoolean(record, 'status_reports_missing', context),
         };
+  const rawTranscriptKnown = readOwnField(record, 'transcript_known');
+  const withTranscript =
+    rawTranscriptKnown === null || rawTranscriptKnown === undefined
+      ? withReports
+      : { ...withReports, transcript_known: requireBoolean(record, 'transcript_known', context) };
   const queued_count = readOptionalInteger(record, 'queued_count', context);
-  const withQueued = queued_count === null ? withReports : { ...withReports, queued_count };
+  const withQueued = queued_count === null ? withTranscript : { ...withTranscript, queued_count };
   const task_report = readOptionalTaskReport(record, context, 'drop');
   const withReport = task_report === null ? withQueued : { ...withQueued, task_report };
   return { ...withReport, ...readStatusFacts(record, context, 'drop') };

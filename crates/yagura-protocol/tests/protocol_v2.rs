@@ -36,6 +36,7 @@ fn sample_window_info(room: Option<RoomRef>) -> WindowInfo {
         mark: None,
         status_at_ms: None,
         status_detail: None,
+        transcript_known: None,
     }
 }
 

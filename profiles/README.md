@@ -101,7 +101,7 @@ your own that uses one -- for example `env` under `[model]` or `[effort]`,
 table, the `[hook_events]` table, `retired` under
 `[mcp_registration.toml_set.entries]`, `launch_only` under `[command]`, the
 top-level `subagent_pointer`, the `[hook_timeout]`, `[interrupt]` and
-`[launch_overlay]` tables, `says`, `question`, `when` (also in an
+`[launch_overlay]` tables, `says`, `question`, `transcript`, `when` (also in an
 event without `deliver`) or `deliver = "block"` in a `[hook_events]` event,
 `max_bytes` or a `block` output under
 `[delivery]`, `answers` under `[hooks]`, `state_base` or `home` under `[host_paths]`,
@@ -1632,16 +1632,17 @@ Each value is a table of these keys:
 | `status` | The status to report for the window, one of the seven statuses, as `--emit-status` reports it (see [What a report means](../crates/yagura-daemon/detection/README.md#what-a-report-means)) |
 | `deliver` | `"context"`: print the room's introduction and what waits in the inbox, as `--deliver-context` does. `"take"`: print what waits and take it out of the inbox, as `--deliver-take` does. `"block"`: hand everything waiting over in one block of the event's answer -- for a stop event whose block makes the CLI go on with it (see below) |
 | `session` | A JSON Pointer to the CLI's session identifier in the hook's input, recorded as `--report-session` records it |
+| `transcript` | A JSON Pointer to the place of the file the CLI keeps the conversation's transcript in, in the hook's input (see [Where the transcript is](#where-the-transcript-is)). An event without it is asked for no place |
 | `when` | A table of JSON Pointers to the values the hook's input must hold for `deliver` to hand anything over: a string, an integer or a boolean each. Only when every one is equal does the event deliver. In an event without `deliver`, it is the condition of `status` instead, with what the CLI says with it. A pointer the input has no value at counts as not equal. Needs `deliver` or `status` |
 | `says` | An array of line templates: what the CLI says with `status`, for the GUI (see [What a window asks or does](#what-a-window-asks-or-does)). Needs `status` to be `running`, `waiting_approval` or `waiting_input` |
 | `question` | A table like `when`'s: the values that say the CLI puts a question to the user rather than asking for a permission, when every one is equal (see [A question or a permission](#a-question-or-a-permission)). It changes only the word the GUI shows, never the status. Needs `status` to be `running` or `waiting_approval` |
 
-They run in a fixed order: `session`, then the window's turn (an
+They run in a fixed order: `session`, `transcript`, then the window's turn (an
 [`[interrupt]`](#interrupt) hook form's start or end), then `status`, then a
 stop when the event is one an AI's interrupt is answered at (in place of
 `deliver`), then `deliver`. An event needs at least one of `status`,
-`deliver` and `session`, unless `[interrupt]` names it as a stop event, which
-may then be written `Event = {}`. A pointer starts with `/` and has at most
+`deliver`, `session` and `transcript`, unless `[interrupt]` names it as a stop
+event, which may then be written `Event = {}`. A pointer starts with `/` and has at most
 256 characters. An unknown key, or a value of the wrong type or outside its
 domain, fails the table, and the profile is left out of the listing with a
 warning.
@@ -1675,6 +1676,7 @@ subagent's hook does is yagura's decision, made once for every profile:
 | report `running` or `waiting_approval` | yes | yes: a subagent's work is the window's work, a background subagent's included |
 | report any other status (`waiting_input`, ...) | yes | no: a subagent's end is not the end of the window's turn |
 | record the session | yes | no |
+| record where the transcript is | yes | no: it names the subagent's own conversation, or may |
 | hand over the inbox (`context`, `take`, `wait`, `block`) | yes | no: it prints nothing and exits 0 |
 | start or end the window's turn (`[interrupt]`) | yes | no |
 | answer a stop (`[interrupt]`) | yes | yes: a subagent works in the window's turn, so it stops with it |
@@ -1683,7 +1685,7 @@ So a subagent running in the background reports `running` for the window
 while it works. A profile without `subagent_pointer` takes every hook for the
 main session's, and its author must not declare an effect that only the main
 session may have -- a status other than `running` and `waiting_approval`, a
-session, a delivery -- on an event the CLI also runs in a subagent's session
+session, a transcript, a delivery -- on an event the CLI also runs in a subagent's session
 (`PreToolUse`, `PostToolUse` and `PostToolBatch`, for example), and must not
 let a stop end the turn (see [Interrupt](#interrupt)). The bundled profiles
 name `/agent_id` (Claude Code, Codex CLI), `/agentId` (GitHub Copilot CLI) and
@@ -1714,7 +1716,8 @@ reports for it.
 **What leaves the hook.** The door reads the hook's input itself and sends
 the daemon only what the event asks for: whether the `subagent_pointer` holds
 a value, whether each `when` and `question` pointer matched, the session identifier when
-it has the shape of one, the strings `says` names, each cut to one line, and
+it has the shape of one, the transcript's place when it is one
+[yagura keeps](#where-the-transcript-is), the strings `says` names, each cut to one line, and
 whether the values it requires are there.
 Nothing else of the input reaches the daemon. Like
 the other doors, `--hook` does nothing outside a window and takes
@@ -1728,6 +1731,50 @@ release to release and a later release can change what it does without
 anyone writing the entry again. Every bundled profile's status hooks call
 it; Claude Code's start-up, wait and answer hooks call the other doors
 directly, since they are passed with every launch.
+
+### Where the transcript is
+
+With `transcript`, the daemon remembers for a window which file its CLI keeps
+the transcript of the conversation in. It only remembers the place: it never
+opens, reads or writes the file.
+
+```toml
+[hook_events]
+UserPromptSubmit = { status = "running", transcript = "/transcript_path" }
+```
+
+- It is taken from the hooks of the main session only, and only from a hook
+  that runs in the window's own process tree, like everything a hook reports.
+- It is kept when it is an absolute path: from `/`, or from a drive of Windows
+  (`C:\`, `C:/`, `\\?\C:\`). One written as a network share (`\\server\`) or a
+  device, and one with a `..` part, is not.
+  A kept one has at most 4096 bytes, and no control character, no character that changes
+  the direction of text and no invisible one. Any other value is not kept, and
+  never cut to fit; the rest of the hook does its work all the same.
+- It is kept as the CLI wrote it. The CLI of a WSL profile names a Linux path,
+  which is not turned into a Windows one; the two are told apart by their form.
+- A hook that names another file, after the conversation was changed, takes
+  the earlier one's place. A hook that names none, or `null`, leaves it: after
+  the user changed the conversation, the place stays the earlier one's until the
+  next hook that names one.
+- It lasts across a restart of the daemon while the window runs, and goes when
+  the daemon forgets the window.
+- The GUI is told only whether the place is known (`transcript_known` on the
+  window list). The place itself is in no window list, no status notice, no
+  answer of an MCP tool and no log.
+
+Name it only on an event whose input was seen, or is documented, to carry it,
+and, when the CLI has subagents, one whose input also tells theirs apart:
+
+| Profile | Events | Pointer |
+| --- | --- | --- |
+| `claude-code` | `UserPromptSubmit`, `Stop` | `/transcript_path` |
+| `codex-cli` | `UserPromptSubmit`; the inputs of its `SessionStart` and `Stop` tell no sub-agent apart | `/transcript_path` |
+| `copilot-cli` | `agentStop`, so it is known from the end of the first turn on | `/transcriptPath` |
+| `grok-build` | `UserPromptSubmit`, `Stop`; the first prompt of a new conversation names none, so it is known from the end of the first turn on | `/transcript_path` |
+| `muse-code` | none: its hooks are given no such place | -- |
+
+Each `wsl-` profile names the same as its counterpart.
 
 ### What a window asks or does
 

@@ -234,6 +234,7 @@ impl IpcServer {
             name,
             input,
             reads_text,
+            reads_path,
         } = door
         {
             let request = super::hook::HookRequest {
@@ -243,6 +244,7 @@ impl IpcServer {
                 name: &name,
                 input,
                 reads_text,
+                reads_path,
                 peer: state.peer.as_ref(),
             };
             self.handle_run_hook(outbound, request, HookRead::Door(&state.held_read))

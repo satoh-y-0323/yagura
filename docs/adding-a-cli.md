@@ -242,7 +242,9 @@ going to change, and when you are done restore it and compare it byte for byte w
   <Event>` (the `--for-instance` only for a registration that writes hooks of each instance's own),
   and what each event does goes into the profile's [`[hook_events]`](../profiles/README.md#hook-events)
   table: its status, whether it prints the context, takes what waits or hands it over as a block,
-  the pointer to the session identifier, and which of the hook's strings tell the user what the CLI
+  the pointers to the session identifier and to the place of the transcript (`transcript`; add the
+  CLI to the table under [Where the transcript is](../profiles/README.md#where-the-transcript-is)),
+  and which of the hook's strings tell the user what the CLI
   asks or does (`says`; add the CLI to the table under
   [What a window asks or does](../profiles/README.md#what-a-window-asks-or-does)), and which value
   says that it puts a question (`question`; run the CLI, record what you saw in the table under

@@ -57,6 +57,8 @@ pub enum HookEffect {
     Status(WindowStatus),
     /// Recording the session the hook names.
     Session,
+    /// Recording where the transcript the hook names is.
+    Transcript,
     /// Handing the inbox over: a take, the context, a wait or a block.
     Deliver,
     /// Moving the window's turn: a hook reached the daemon, and a turn
@@ -79,8 +81,8 @@ impl HookEffect {
             ) => true,
             // A subagent's end is not the end of the window's turn.
             (Self::Status(_), HookOrigin::Subagent) => false,
-            // The session and the inbox are the main session's.
-            (Self::Session | Self::Deliver, HookOrigin::Subagent) => false,
+            // The session, its transcript and the inbox are the main session's.
+            (Self::Session | Self::Transcript | Self::Deliver, HookOrigin::Subagent) => false,
             // A subagent's start or end is not the window's turn's.
             (Self::Turn, HookOrigin::Subagent) => false,
             // A subagent works in the window's turn, so it stops with it.
@@ -106,8 +108,8 @@ pub enum HookDeliver {
 }
 
 /// What the daemon does for one event. Applied in a fixed order: `session`,
-/// then the window's turn (an `[interrupt]` hook form's start or end), then
-/// `status`, then a stop when the event is a stop event of the marked turn
+/// then `transcript`, then the window's turn (an `[interrupt]` hook form's
+/// start or end), then `status`, then a stop when the event is a stop event of the marked turn
 /// (answered in place of `deliver`), then `deliver` (a block moves `status` to
 /// where its door ends, see [`HookDeliver::Block`]), each only when it
 /// [`HookEffect::applies_to`] the hook's [`HookOrigin`]. `when` gates
@@ -120,6 +122,9 @@ pub struct HookEvent {
     pub deliver: Option<HookDeliver>,
     /// The JSON pointer to the session identifier in the hook's input.
     pub session: Option<String>,
+    /// The JSON pointer to the path of the conversation's transcript in the
+    /// hook's input.
+    pub transcript: Option<String>,
     /// The values the hook's input must hold, at these JSON pointers, for
     /// `deliver` to hand anything over, or, without a `deliver`, for `status`
     /// to be recorded. The door compares them and tells the daemon only
@@ -297,9 +302,9 @@ pub enum HookEventsError {
     /// The value of this key is of the wrong type or outside its domain.
     #[error("`{0}` is of the wrong type or outside its domain")]
     Invalid(&'static str),
-    /// An event has none of `status`, `deliver` and `session`, so it would do
-    /// nothing.
-    #[error("an event has none of `status`, `deliver` and `session`")]
+    /// An event has none of `status`, `deliver`, `session` and `transcript`,
+    /// so it would do nothing.
+    #[error("an event has none of `status`, `deliver`, `session` and `transcript`")]
     NoAction,
     /// The events' older `skip_if` values differ, so no one subagent pointer
     /// keeps what each event told apart.
@@ -419,6 +424,7 @@ fn parse_event(
         Some(_) => return Err(HookEventsError::Invalid("deliver")),
     };
     let session = take_pointer(&mut table, "session")?;
+    let transcript = take_pointer(&mut table, "transcript")?;
     let skip_if = take_pointer(&mut table, OLDER_SKIP_IF_KEY)?;
     let when = parse_conditions(table.remove("when"), "when")?;
     let raw_question = table.remove("question");
@@ -428,7 +434,8 @@ fn parse_event(
     if let Some(key) = table.keys().next() {
         return Err(HookEventsError::UnknownKey(key.clone()));
     }
-    if status.is_none() && deliver.is_none() && session.is_none() && !stop_only {
+    let acts = status.is_some() || deliver.is_some() || session.is_some() || transcript.is_some();
+    if !acts && !stop_only {
         return Err(HookEventsError::NoAction);
     }
     if !when.is_empty() && deliver.is_none() && status.is_none() {
@@ -450,6 +457,7 @@ fn parse_event(
         status,
         deliver,
         session,
+        transcript,
         when,
         question,
         says,

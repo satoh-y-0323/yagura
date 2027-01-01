@@ -49,6 +49,7 @@ fn window_info(mcp_connected: Option<bool>) -> WindowInfo {
         mark: None,
         status_at_ms: None,
         status_detail: None,
+        transcript_known: None,
     }
 }
 

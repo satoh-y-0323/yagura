@@ -1011,6 +1011,65 @@ test("the page knows since when a window waits and what for, also after it was c
     assert.notEqual(goesOn.since, asks.since);
   }));
 
+test("the page knows that the place of a window's transcript is known, and is never told the place", () =>
+  withApp("transcript", async (app) => {
+    await app.connected();
+    const orders = join(app.home, "orders");
+    const calls = join(app.home, "calls");
+    const named = token();
+    await app.openWindow({
+      command: app.program("hooked.mjs", orders),
+      folder: app.project,
+      name: "keeper",
+      detection: "claude-code",
+    });
+    await app.openWindow({
+      command: app.caller(calls),
+      folder: app.project,
+      name: "asker",
+    });
+    /** All the page is told about its windows, and the facts of the window `name`. */
+    const windows = async () => {
+      const answer = await app.page.run(
+        `return globalThis.__TAURI_INTERNALS__.invoke("list_windows");`,
+      );
+      assert.ok(!JSON.stringify(answer).includes(named), "the place is told");
+      return (name) => answer.find((window) => window.name === name);
+    };
+    const known = () =>
+      waitFor("the place to be known", async () => {
+        const of = await windows();
+        return of("keeper").transcript_known === true && of;
+      });
+    assert.equal((await windows())("keeper").transcript_known, false);
+
+    const input = { transcript_path: join(app.home, `${named}.jsonl`) };
+    appendFileSync(
+      orders,
+      `${JSON.stringify(["Working\u2026 (esc to interrupt)", "UserPromptSubmit", input])}\n`,
+    );
+    const of = await known();
+    assert.equal(of("asker").transcript_known, false);
+    await waitFor(
+      "the rest of the hook",
+      async () => (await app.told("keeper")).status === "running",
+    );
+    assert.ok(!existsSync(input.transcript_path), "the file was made");
+
+    const told = JSON.stringify(await userOf(calls)("list_windows", {}));
+    assert.ok(told.includes("keeper"), told);
+    assert.ok(!told.includes(named) && !told.includes("transcript"), told);
+
+    await app.quitGui();
+    await app.start();
+    await app.page.find(row("keeper"));
+    await known();
+    const shown = await app.page.run("return document.body.innerText;");
+    assert.ok(shown.includes("keeper"), shown);
+    assert.ok(!shown.includes(named), shown);
+    await app.capture("known");
+  }));
+
 test("a window that waits for an answer says so in other words than one that waits for a permission", () =>
   withApp("needs-answer", async (app) => {
     const { page } = app;

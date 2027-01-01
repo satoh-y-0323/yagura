@@ -50,11 +50,13 @@ pub(super) enum HookRead<'a> {
 /// for and answered: the profile's `subagent` pointer first, on every event,
 /// and what it says -- whether it is a question, then what its line is made
 /// of -- last, only from a door that `reads_text`: one built before that is
-/// asked for what it was always asked for.
+/// asked for what it was always asked for, and so is one that does not
+/// `reads_path`, for where the transcript is.
 fn wanted_pointers(
     subagent: Option<&str>,
     event: &HookEvent,
     reads_text: bool,
+    reads_path: bool,
 ) -> Vec<HookPointer> {
     let subagent = subagent.into_iter().map(|pointer| HookPointer {
         pointer: pointer.to_string(),
@@ -66,6 +68,15 @@ fn wanted_pointers(
         kind: HookPointerKind::Session,
         value: None,
     });
+    let transcript = event
+        .transcript
+        .iter()
+        .filter(|_| reads_path)
+        .map(|pointer| HookPointer {
+            pointer: pointer.clone(),
+            kind: HookPointerKind::Path,
+            value: None,
+        });
     let equals = |(pointer, value): (&String, &serde_json::Value)| HookPointer {
         pointer: pointer.clone(),
         kind: HookPointerKind::Equals,
@@ -80,6 +91,7 @@ fn wanted_pointers(
         .into_iter();
     subagent
         .chain(session)
+        .chain(transcript)
         .chain(when)
         .chain(said.flatten())
         .collect()
@@ -103,6 +115,8 @@ pub(super) struct HookRequest<'a> {
     pub(super) input: Option<Vec<HookInputValue>>,
     /// Whether the door can be asked for a string of its input.
     pub(super) reads_text: bool,
+    /// Whether the door can be asked for a path of its input.
+    pub(super) reads_path: bool,
     /// The process the request came from, as its connection captured it.
     pub(super) peer: Option<&'a PeerProcess>,
 }
@@ -124,6 +138,7 @@ impl IpcServer {
             name,
             input,
             reads_text,
+            reads_path,
             peer,
         } = request;
         let Some(entry) = self
@@ -180,7 +195,7 @@ impl IpcServer {
         let hook_timeout_sec = entry
             .hook_timeouts()
             .and_then(|timeouts| timeouts.for_event(name));
-        let pointers = wanted_pointers(subagent.as_deref(), &event, reads_text);
+        let pointers = wanted_pointers(subagent.as_deref(), &event, reads_text, reads_path);
         let values = match input {
             None if !pointers.is_empty() => {
                 outbound.reply(&DaemonMessage::HookInputWanted { pointers });
@@ -206,6 +221,13 @@ impl IpcServer {
             && HookEffect::Session.applies_to(origin)
         {
             entry.record_session_id(&session);
+        }
+        if event.transcript.is_some()
+            && reads_path
+            && let Some(HookInputValue::Path(path)) = values.next()
+            && HookEffect::Transcript.applies_to(origin)
+        {
+            entry.record_transcript(&path);
         }
         // A main hook moves the turn before anything is answered, so a stop
         // is judged against the turn this hook belongs to.

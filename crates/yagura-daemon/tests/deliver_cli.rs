@@ -465,7 +465,18 @@ async fn report_as(
     stdin: Vec<u8>,
     instance: &str,
 ) -> Output {
-    let mut command = setup.command(&["--report-session", pointer], Some(id), Some(VALID_TOKEN));
+    run_reading(setup, id, &["--report-session", pointer], stdin, instance).await
+}
+
+/// Runs the door `args` of the window `id` with `stdin`, which it reads whole.
+async fn run_reading(
+    setup: &Setup,
+    id: &str,
+    args: &[&str],
+    stdin: Vec<u8>,
+    instance: &str,
+) -> Output {
+    let mut command = setup.command(args, Some(id), Some(VALID_TOKEN));
     command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -553,8 +564,12 @@ fn make_log_dir(setup: &Setup, instance: &str) -> PathBuf {
 }
 
 #[tokio::test]
-async fn neither_stdin_nor_the_session_value_is_logged_by_the_command() {
-    let setup = Setup::start(|_| {}).await;
+async fn neither_stdin_nor_the_session_value_nor_the_transcripts_path_is_logged_by_the_command() {
+    let setup = Setup::start_with_profile(
+        "\n[hook_events]\nStop = { transcript = \"/transcript_path\" }\n",
+        |_| {},
+    )
+    .await;
     let id = setup.window().await;
     let instance = unique_instance();
     make_log_dir(&setup, &instance);
@@ -565,6 +580,18 @@ async fn neither_stdin_nor_the_session_value_is_logged_by_the_command() {
     assert_eq!(
         setup.entry(&id).session_id().as_deref(),
         Some("LOGPROBE-SESSION-1")
+    );
+    let stdin = br#"{"transcript_path":"/LOGPROBE-PLACE/s.jsonl"}"#.to_vec();
+    let args = ["--hook", PROFILE_ID, "Stop"];
+    let output = run_reading(&setup, &id, &args, stdin, &instance).await;
+    assert_eq!(output.status.code(), Some(0), "{}", err(&output));
+    assert_eq!(
+        setup
+            .entry(&id)
+            .transcript()
+            .as_ref()
+            .map(|path| path.as_str()),
+        Some("/LOGPROBE-PLACE/s.jsonl")
     );
     let mut files = Vec::new();
     collect_files(setup.bases.path(), &mut files);
