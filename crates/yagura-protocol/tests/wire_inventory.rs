@@ -362,6 +362,7 @@ wire_sample!(struct WindowInfo {
     mark,
     status_at_ms,
     status_detail,
+    transcript_known,
 });
 wire_sample!(struct StatusDetail { seq, kind, text, at_ms, wants_answer });
 wire_sample!(struct WindowMark { cells, hue });
@@ -860,6 +861,7 @@ fn client_message_corpus() -> Vec<ClientMessage> {
                 "name": "sample",
                 "input": [{ "session": "sample" }],
                 "reads_text": true,
+                "reads_path": true,
             },
         })),
         message_from_wire::<ClientMessage>(serde_json::json!({ "type": "deliver_printed" })),
@@ -1840,6 +1842,7 @@ fn hook_pointer_kind_wire_variants() -> BTreeSet<String> {
         HookPointerKind::Session,
         HookPointerKind::Equals,
         HookPointerKind::Text,
+        HookPointerKind::Path,
     ]
     .into_iter()
     .map(|kind| {
@@ -1848,6 +1851,7 @@ fn hook_pointer_kind_wire_variants() -> BTreeSet<String> {
             HookPointerKind::Session => "session",
             HookPointerKind::Equals => "equals",
             HookPointerKind::Text => "text",
+            HookPointerKind::Path => "path",
         };
         serde_spelling(&kind, hand)
     })
@@ -1862,6 +1866,7 @@ fn hook_input_value_wire_variants() -> BTreeSet<String> {
         HookInputValue::Session(String::new()),
         HookInputValue::Equal(false),
         HookInputValue::Text(String::new()),
+        HookInputValue::Path(String::new()),
     ]
     .into_iter()
     .map(|value| {
@@ -1871,6 +1876,7 @@ fn hook_input_value_wire_variants() -> BTreeSet<String> {
             HookInputValue::Session(_) => "session",
             HookInputValue::Equal(_) => "equal",
             HookInputValue::Text(_) => "text",
+            HookInputValue::Path(_) => "path",
         };
         serde_spelling(&value, hand)
     })

@@ -128,13 +128,15 @@ StopCancelled = [{ hooks = [{ type = "command", command = "{daemon}", args = ["-
 default = 10
 
 [hook_events]
-UserPromptSubmit = { status = "running" }
+# Grok Build sends the conversation's file on its events under Claude Code's
+# name for it (10-hooks.md, "camelCase input with snake_case aliases", 1.0.122).
+UserPromptSubmit = { status = "running", transcript = "/transcript_path" }
 # A question runs this event a moment before its dialog shows.
 PreToolUse = { status = "running", question = { "/toolName" = "ask_user_question" }, says = ["{/toolName}: {/toolInput/command}", "{/toolName}"] }
 PostToolUse = { status = "running", deliver = "take" }
 PostToolUseFailure = { status = "running", deliver = "take" }
 Notification = { status = "waiting_approval" }
-Stop = { status = "waiting_input", deliver = "block", when = { "/stop_hook_active" = false, "/stopHookActive" = false } }
+Stop = { status = "waiting_input", deliver = "block", when = { "/stop_hook_active" = false, "/stopHookActive" = false }, transcript = "/transcript_path" }
 StopFailure = { status = "waiting_input" }
 StopCancelled = { status = "waiting_input" }
 

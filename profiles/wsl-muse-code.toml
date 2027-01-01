@@ -90,6 +90,8 @@ absent_exit = 3
 # that start and end a turn call it too, for [interrupt], and so does the
 # permission request, whose input names what is asked.
 [hook_events]
+# No `transcript`: Muse Code names the file of its conversation in no hook's
+# input, so where it is stays unknown for a window of it.
 UserPromptSubmit = { status = "running", deliver = "take" }
 PermissionRequest = { status = "waiting_approval", says = ["{/tool_name}: {/tool_input/command}", "{/tool_name}"] }
 # The only event a question runs, as its dialog shows. `when` leaves the

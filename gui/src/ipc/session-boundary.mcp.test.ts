@@ -1,7 +1,8 @@
 /**
- * Whether a listed window's child is connected to the daemon over MCP. The
- * fact travels only on the window list: the status push has no path that
- * carries it, so the status payload stays as it was.
+ * The facts that travel only on the window list, whether a listed window's
+ * child is connected to the daemon over MCP and whether its transcript's
+ * place is known: the status push has no path that carries them, so the
+ * status payload stays as it was.
  */
 import { describe, it, expect } from 'vitest';
 
@@ -67,6 +68,24 @@ describe('narrowWindowInfo: mcp_connected', () => {
     { label: 'an array', value: [true] },
   ])('refuses $label in place of a boolean', ({ value }) => {
     expect(() => narrowWindowInfo(windowInfoWire({ mcp_connected: value }))).toThrow(BoundaryError);
+  });
+});
+
+describe('narrowWindowInfo: transcript_known', () => {
+  it('reads an absent transcript_known as not told', () => {
+    expect(narrowWindowInfo(windowInfoWire())).not.toHaveProperty('transcript_known');
+  });
+
+  it.each([true, false])('carries %s through', (known) => {
+    const info = narrowWindowInfo(windowInfoWire({ transcript_known: known }));
+
+    expect(info.transcript_known).toBe(known);
+  });
+
+  it('refuses a place where only whether it is known belongs', () => {
+    const wire = windowInfoWire({ transcript_known: '/home/someone/s.jsonl' });
+
+    expect(() => narrowWindowInfo(wire)).toThrow(BoundaryError);
   });
 });
 

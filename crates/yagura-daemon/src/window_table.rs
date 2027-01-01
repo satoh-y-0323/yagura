@@ -31,6 +31,7 @@ use crate::attachment_store::{GrantOutcome, ReaderGrant, grant_reader_in};
 use crate::profile::{CredentialsMode, HookTimeouts};
 use crate::pty::lock_recover;
 use crate::sql::FixedSql;
+use crate::transcript::TranscriptPath;
 
 /// A window's values as its row and its holder's launch record carry them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -82,11 +83,15 @@ pub struct WindowFacts {
     /// window opened from no profile, or kept before the fact was.
     #[serde(deserialize_with = "kept_hook_timeouts")]
     pub hook_timeouts: Option<HookTimeouts>,
-    /// Whether the window still owes a report. The one fact that changes as
-    /// the window works, so only its row tells it: a launch record, written
-    /// as the window opened, would take back an old answer.
+    /// Whether the window still owes a report. It changes as the window
+    /// works, so only its row tells it: a launch record, written as the window
+    /// opened, would take back an old answer.
     #[serde(skip)]
     pub report_owed: Option<bool>,
+    /// Where the window's CLI said its transcript is, told by its row alone
+    /// as [`Self::report_owed`] is. `None` until a hook of it says so.
+    #[serde(skip)]
+    pub transcript: Option<TranscriptPath>,
 }
 
 /// Reads back a kept `[hook_timeout]` table ([`HookTimeouts::kept`]): one
@@ -108,6 +113,7 @@ impl WindowFacts {
             wake: self.wake.or(other.wake),
             hook_timeouts: self.hook_timeouts.or(other.hook_timeouts),
             report_owed: self.report_owed.or(other.report_owed),
+            transcript: self.transcript.or(other.transcript),
         }
     }
 
@@ -561,7 +567,8 @@ fn read_rows(conn: &Connection) -> rusqlite::Result<Vec<StoredWindow>> {
     let mut statement = conn.prepare_fixed(
         "SELECT window_id, state, name, cwd, vendor, command_json, detection, profile, model, \
          effort, layout_json, session_id, opener, task_plan_id, task_id, credentials, \
-         child_scope, hooks, overlay, wake, hook_timeouts, role, report_owed FROM windows \
+         child_scope, hooks, overlay, wake, hook_timeouts, role, report_owed, \
+         transcript_path FROM windows \
          ORDER BY opened_seq",
     )?;
     let rows = statement.query_map([], |row| {
@@ -639,6 +646,9 @@ fn row_values(row: &rusqlite::Row<'_>) -> rusqlite::Result<WindowValues> {
                 .and_then(|kept| serde_json::from_str(&kept).ok())
                 .and_then(HookTimeouts::kept),
             report_owed: row.get(22).ok().flatten(),
+            transcript: text_of(row.get_ref(23)?)
+                .as_deref()
+                .and_then(TranscriptPath::new),
         },
     })
 }
@@ -819,9 +829,9 @@ fn insert_opening(
         "INSERT INTO windows \
          (window_id, name, cwd, vendor, command_json, detection, profile, model, effort, \
          layout_json, session_id, opener, task_plan_id, task_id, credentials, child_scope, \
-         hooks, overlay, wake, hook_timeouts, role, report_owed, state) \
+         hooks, overlay, wake, hook_timeouts, role, report_owed, transcript_path, state) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, \
-         ?18, ?19, ?20, ?21, ?22, 'opening') \
+         ?18, ?19, ?20, ?21, ?22, ?23, 'opening') \
          ON CONFLICT(window_id) DO NOTHING",
         params![
             window_id,
@@ -846,6 +856,7 @@ fn insert_opening(
             hook_timeouts,
             values.role,
             values.facts.report_owed,
+            values.facts.transcript.as_ref().map(TranscriptPath::as_str),
         ],
     )
 }
@@ -864,7 +875,7 @@ fn update_values(
          detection = ?6, profile = ?7, model = ?8, effort = ?9, layout_json = ?10, \
          session_id = ?11, opener = ?12, task_plan_id = ?13, task_id = ?14, credentials = ?15, \
          hooks = ?16, overlay = ?17, wake = ?18, hook_timeouts = ?19, role = ?20, \
-         report_owed = ?21 \
+         report_owed = ?21, transcript_path = ?22 \
          WHERE window_id = ?1",
         params![
             window_id,
@@ -888,6 +899,7 @@ fn update_values(
             hook_timeouts,
             values.role,
             values.facts.report_owed,
+            values.facts.transcript.as_ref().map(TranscriptPath::as_str),
         ],
     )
 }

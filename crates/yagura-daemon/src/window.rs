@@ -44,6 +44,7 @@ use crate::pty::{
 };
 use crate::room::{mention_key, reserved_mention};
 use crate::token::StatusToken;
+use crate::transcript::TranscriptPath;
 use crate::waiter::StatusAt;
 pub use crate::window_table::{HooksRoute, OverlayFact, WindowFacts};
 use crate::window_table::{
@@ -989,6 +990,9 @@ pub struct WindowEntry {
     /// The identifier the window's CLI reported for its own session, as the
     /// daemon keeps it ([`WindowEntry::record_session_id`]).
     session_id: Mutex<Option<String>>,
+    /// Where the window's CLI said its transcript is
+    /// ([`WindowEntry::record_transcript`]).
+    transcript: Mutex<Option<TranscriptPath>>,
     /// Fixed at open time and never rewritten, so a later request can never
     /// move who this window reports to.
     provenance: WindowProvenance,
@@ -1066,6 +1070,7 @@ impl WindowEntry {
         };
         values.facts.overlay = overlay;
         values.facts.report_owed = Some(self.task_report.owed());
+        values.facts.transcript = self.transcript();
         values
     }
 
@@ -1517,6 +1522,28 @@ impl WindowEntry {
         true
     }
 
+    /// Where the window's CLI keeps the transcript of its conversation, if a
+    /// hook of it said so. The daemon never opens the file.
+    #[must_use]
+    pub fn transcript(&self) -> Option<TranscriptPath> {
+        lock_recover(&self.transcript).clone()
+    }
+
+    /// Keeps `candidate` as where the window's transcript is when it is a
+    /// path [`TranscriptPath::new`] takes, in place of the one held, and
+    /// returns whether it did. Anything else leaves the held one as it is.
+    pub fn record_transcript(&self, candidate: &str) -> bool {
+        let Some(path) = TranscriptPath::new(candidate) else {
+            return false;
+        };
+        // Hooks name the same file turn after turn, which is nothing to write.
+        let before = lock_recover(&self.transcript).replace(path.clone());
+        if before != Some(path) {
+            self.update_row();
+        }
+        true
+    }
+
     /// Records a structured-source status event on this window's detector.
     /// Returns `false` without effect once the window has exited.
     pub fn record_status_event(&self, status: WindowStatus) -> bool {
@@ -1852,6 +1879,7 @@ impl WindowEntry {
             mark: Some(window_mark(&self.window_id)),
             status_at_ms: at_ms,
             status_detail: Some(detail),
+            transcript_known: Some(lock_recover(&self.transcript).is_some()),
         }
     }
 
@@ -3100,6 +3128,7 @@ impl WindowRegistry {
         );
         let detector_weak = Arc::downgrade(&detector_handle);
         let provenance_overlay = provenance.facts.overlay;
+        let transcript = provenance.facts.transcript.clone();
 
         Arc::new(WindowEntry {
             window_id,
@@ -3128,6 +3157,7 @@ impl WindowRegistry {
             task_report,
             closers: Arc::default(),
             session_id: Mutex::new(None),
+            transcript: Mutex::new(transcript),
             provenance,
             mcp_connections: Arc::new(AtomicUsize::new(0)),
             participation: Arc::clone(&self.participation),

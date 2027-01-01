@@ -139,7 +139,11 @@ without_hooks = ["--settings", '{"deniedMcpServers":{denied_bridges}}']
 # daemon reports their running and waiting for approval, and does nothing else
 # for them.
 [hook_events]
-UserPromptSubmit = { status = "running", deliver = "take" }
+# The conversation's file is taken from the two events that run once a turn, so
+# one changed by `/clear` or a resume is known from its first prompt on. Both
+# carry it (seen with Claude Code 2.1.358); the file itself is there only after
+# the first turn.
+UserPromptSubmit = { status = "running", deliver = "take", transcript = "/transcript_path" }
 PreToolUse = { status = "running", says = [
   "{/tool_name}: {/tool_input/command}",
   "{/tool_name}: {/tool_input/file_path}",
@@ -171,7 +175,7 @@ PermissionRequest = { status = "waiting_approval", question = { "/tool_name" = "
   "{/tool_name}: {/tool_input/description}",
   "{/tool_name}",
 ] }
-Stop = { status = "waiting_input" }
+Stop = { status = "waiting_input", transcript = "/transcript_path" }
 StopFailure = { status = "waiting_input" }
 
 # How the user and an AI stop the CLI. The user's own interrupt types Ctrl+C.

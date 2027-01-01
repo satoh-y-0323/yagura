@@ -2293,6 +2293,145 @@ async fn an_exit_after_a_daemon_swap_is_told_once_and_only_for_a_window_that_owe
     assert!(lines[0].contains(last), "{lines:?}");
 }
 
+/// Where a window's transcript is outlives the daemon a hook told it to, for as long as the
+/// window runs: the next daemon knows it and keeps it with the window's other values. It goes
+/// with the window's row, is told by no window list and no log, and is taken only from the
+/// window's own processes.
+#[tokio::test]
+async fn a_windows_transcript_path_is_kept_across_a_daemon_swap_and_goes_with_its_row() {
+    const PROFILE: &str = "recorded";
+    const PLACE: &str = "/home/someone/PLACE-PROBE/s-1.jsonl";
+    const FORGED: &str = "/home/someone/FORGED-PROBE/s-1.jsonl";
+    let sandbox = Sandbox::new("recover-transcript");
+    let log = sandbox.tree.path().join("input.log");
+    write_script_profile_with(
+        &sandbox,
+        PROFILE,
+        &log,
+        None,
+        "\n[hook_events]\nStop = { transcript = \"/transcript_path\" }\n",
+    );
+    let telling = |window_id: &str, path: &str| ClientMessage::DoorRead {
+        window_id: window_id.to_owned(),
+        token: TOKEN.to_owned(),
+        door: yagura_protocol::Door::Hook {
+            profile: PROFILE.to_owned(),
+            name: "Stop".to_owned(),
+            input: Some(vec![yagura_protocol::HookInputValue::Path(path.to_owned())]),
+            reads_text: true,
+            reads_path: true,
+        },
+    };
+    let env = [
+        ("YAGURA_STATUS_TOKEN_OVERRIDE", TOKEN),
+        ("YAGURA_LOG", "trace"),
+    ];
+
+    let mut first = sandbox.start_from(&env).await;
+    let told = first.open_profile_window(&sandbox, PROFILE).await;
+    let untold = first.open_profile_window(&sandbox, PROFILE).await;
+    let mut from_told = ClientLog::new(&sandbox, "told");
+    let hook = from_told.exchange("hook", &telling(&told, PLACE), ClientRead::Delivery);
+    first
+        .start_client_once(&told, &from_told, std::slice::from_ref(&hook))
+        .await;
+    match from_told.message(&hook).await {
+        DaemonMessage::Delivery { .. } => {}
+        other => panic!("the window's own hook is answered, got {other:?}"),
+    }
+    // This process is in no window's tree: its hook prints nothing and tells nothing.
+    let mut outside = connect(&sandbox).await;
+    send(&mut outside, &telling(&untold, FORGED)).await;
+    match read_response(&mut outside).await {
+        DaemonMessage::Delivery { output, .. } => assert!(output.is_empty(), "{output:?}"),
+        other => panic!("a refused hook is answered with nothing to print, got {other:?}"),
+    }
+    for (window_id, known) in [(&told, true), (&untold, false)] {
+        let info = listed(&mut first, &sandbox, window_id).await;
+        assert_eq!(info.transcript_known, Some(known), "{info:?}");
+    }
+    until_transcript_in_row(&sandbox, &told, Some(PLACE)).await;
+    until_transcript_in_row(&sandbox, &untold, None).await;
+    let holder = {
+        let record = record_of(&sandbox, &told);
+        handle_of(record.holder_pid, record.holder_start.as_deref())
+    };
+    first.kill_keeping_windows();
+
+    let mut next = sandbox.start_from(&env).await;
+    for (window_id, known) in [(&told, true), (&untold, false)] {
+        let info = listed(&mut next, &sandbox, window_id).await;
+        assert_eq!(info.transcript_known, Some(known), "{info:?}");
+        let list = serde_json::to_string(&list_windows(&mut next).await).unwrap();
+        assert!(!list.contains("-PROBE"), "the list says where: {list}");
+    }
+    // Every value of the row is written anew from what this daemon holds.
+    const LAYOUT: &str = "{\"rewritten\":true}";
+    send(
+        &mut next.client,
+        &ClientMessage::UpdateWindowLayout {
+            window_id: told.clone(),
+            layout_json: LAYOUT.to_owned(),
+        },
+    )
+    .await;
+    match read_response(&mut next.client).await {
+        DaemonMessage::WindowLayoutUpdated { .. } => {}
+        other => panic!("expected window_layout_updated, got {other:?}"),
+    }
+    let deadline = tokio::time::Instant::now() + HANG_GUARD;
+    while row_text(&sandbox, &told, "layout_json").as_deref() != Some(LAYOUT) {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the next daemon never wrote the row; daemon log:\n{}",
+            sandbox.daemon_log()
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(
+        row_text(&sandbox, &told, "transcript_path").as_deref(),
+        Some(PLACE)
+    );
+
+    close_and_wait_for_holder(&mut next, &sandbox, &told, &holder).await;
+    assert_eq!(row_state(&store_db(&sandbox), &told), None);
+    let logged = sandbox.daemon_log();
+    assert!(logged.contains(&told), "the log is the daemon's: {logged}");
+    assert!(
+        !logged.contains("-PROBE"),
+        "a log line says where: {logged}"
+    );
+}
+
+/// The text in `column` of `window_id`'s row.
+fn row_text(sandbox: &Sandbox, window_id: &str, column: &str) -> Option<String> {
+    store::open_readonly(&store_db(sandbox))
+        .ok()?
+        .query_row(
+            &format!("SELECT {column} FROM windows WHERE window_id = ?1"),
+            [window_id],
+            |row| row.get(0),
+        )
+        .ok()
+        .flatten()
+}
+
+/// Waits until `window_id`'s row holds `expected` as where its transcript is.
+async fn until_transcript_in_row(sandbox: &Sandbox, window_id: &str, expected: Option<&str>) {
+    let deadline = tokio::time::Instant::now() + HANG_GUARD;
+    loop {
+        let kept = row_text(sandbox, window_id, "transcript_path");
+        if kept.as_deref() == expected {
+            return;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "{window_id}'s row never held {expected:?}: {kept:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
 /// Ends the CLI of `window_id`, as one that ends by itself: no daemon is asked.
 async fn end_child(sandbox: &Sandbox, window_id: &str) {
     let record = record_of(sandbox, window_id);

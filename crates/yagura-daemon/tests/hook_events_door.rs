@@ -104,7 +104,8 @@ fn fixture_profile_source() -> String {
          [command]\ndefault = ['{}']\n\n\
          [delivery]\noutput = '{{\"fixtureOut\":{{text}}}}'\n\n\
          [hook_events]\n{EVENT} = {{ status = \"running\", deliver = \"take\", \
-         session = \"/session_id\", skip_if = \"/subagentType\" }}\n\
+         session = \"/session_id\", transcript = \"/transcript_path\", \
+         skip_if = \"/subagentType\" }}\n\
          {APPROVAL_EVENT} = {{ status = \"waiting_approval\" }}\n\
          {END_EVENT} = {{ status = \"waiting_input\", deliver = \"take\", \
          session = \"/session_id\" }}\n",
@@ -380,9 +381,10 @@ async fn every_event_of_a_profile_that_names_the_subagent_pointer_asks_for_its_v
 /// profile's hook of the main session still takes.
 #[tokio::test]
 async fn a_shipped_profile_s_subagent_hooks_report_only_running_or_waiting_for_approval() {
-    const COPILOT_SUB: &str = r#"{"agentId":"sub-1","sessionId":"s-1","stop_hook_active":false}"#;
-    const GROK_SUB: &str = r#"{"subagentType":"explore","session_id":"s-1","stop_hook_active":false,"stopHookActive":false}"#;
-    const CODEX_SUB: &str = r#"{"agent_id":"sub-1","session_id":"sub-session-1"}"#;
+    const COPILOT_SUB: &str = r#"{"agentId":"sub-1","sessionId":"s-1","transcriptPath":"/t/s.jsonl","stop_hook_active":false}"#;
+    const GROK_SUB: &str = r#"{"subagentType":"explore","session_id":"s-1","transcript_path":"/t/s.jsonl","stop_hook_active":false,"stopHookActive":false}"#;
+    const CODEX_SUB: &str =
+        r#"{"agent_id":"sub-1","session_id":"sub-session-1","transcript_path":"/t/s.jsonl"}"#;
     // Every hook below reports at most one status, and none may be lost to the rate limit.
     let setup = Setup::start_with_config(Screen::NoRules, true, |config| {
         config.status_event_burst = 1_000;
@@ -457,6 +459,11 @@ async fn a_shipped_profile_s_subagent_hooks_report_only_running_or_waiting_for_a
                 entry.session_id(),
                 session,
                 "{who}: a subagent's hook records no session"
+            );
+            assert_eq!(
+                entry.transcript(),
+                None,
+                "{who}: a subagent's hook records no transcript"
             );
             assert_eq!(
                 entry.status_event_count() - before,
@@ -837,7 +844,7 @@ async fn a_hook_naming_another_profile_than_its_windows_does_nothing_where_the_d
             .run_in(
                 &window_id,
                 &hook_args(),
-                br#"{"session_id":"sess-named"}"#.to_vec(),
+                br#"{"session_id":"sess-named","transcript_path":"/named.jsonl"}"#.to_vec(),
             )
             .await;
 
@@ -855,6 +862,7 @@ async fn a_hook_naming_another_profile_than_its_windows_does_nothing_where_the_d
                 "{what}: the hook reports its status"
             );
             assert_eq!(entry.session_id().as_deref(), Some("sess-named"), "{what}");
+            assert!(entry.transcript().is_some(), "{what}");
             assert_eq!(
                 entry.inbox().pending_count(),
                 0,
@@ -871,6 +879,11 @@ async fn a_hook_naming_another_profile_than_its_windows_does_nothing_where_the_d
                 entry.session_id(),
                 None,
                 "{what}: the hook records no session"
+            );
+            assert_eq!(
+                entry.transcript(),
+                None,
+                "{what}: the hook records no transcript"
             );
             assert_eq!(
                 entry.inbox().pending_count(),
@@ -923,7 +936,8 @@ fn a_well_formed_hook_events_table_parses() {
         "Start = { deliver = \"context\" }\n\
          Stop = { status = \"waiting_input\" }\n\
          Submit = { status = \"running\", deliver = \"take\", session = \"/session_id\", \
-         skip_if = \"/subagentType\" }",
+         transcript = \"/transcript_path\", skip_if = \"/subagentType\" }\n\
+         Told = { transcript = \"/transcript_path\" }",
     );
 
     let parsed = parse_profile("hook-events-case", &source);
@@ -942,7 +956,13 @@ fn a_malformed_hook_events_entry_is_refused_with_the_tables_fixed_reason() {
     let no_action = profile_with_hook_events(r#"Stop = { skip_if = "/subagentType" }"#);
     let mut reasons = Vec::new();
 
-    for (case, source) in [("an unknown key", unknown_key), ("no action", no_action)] {
+    let no_pointer = profile_with_hook_events(r#"Stop = { transcript = "transcript_path" }"#);
+
+    for (case, source) in [
+        ("an unknown key", unknown_key),
+        ("no action", no_action),
+        ("a transcript that is no pointer", no_pointer),
+    ] {
         let error = parse_profile("hook-events-case", &source)
             .err()
             .unwrap_or_else(|| panic!("{case}: the profile must be refused"));
@@ -957,9 +977,9 @@ fn a_malformed_hook_events_entry_is_refused_with_the_tables_fixed_reason() {
         );
         reasons.push(reason);
     }
-    assert_eq!(
-        reasons[0], reasons[1],
-        "both refusals report the same fixed reason"
+    assert!(
+        reasons.iter().all(|reason| *reason == reasons[0]),
+        "every refusal reports the same fixed reason: {reasons:?}"
     );
 }
 
@@ -1063,6 +1083,275 @@ async fn a_door_that_cannot_send_text_is_not_asked_for_it_and_its_status_still_a
     let mut client = setup.h.connect().await;
     wait_until_status(&mut client, &setup.window_id, WindowStatus::WaitingApproval).await;
     assert_eq!(setup.detail().await, (StatusDetailKind::None, None));
+}
+
+// --- where the CLI keeps its transcript ----------------------------------------------
+
+const TRANSCRIPT_PROFILE_ID: &str = "hook-door-transcript";
+const TRANSCRIPT_EVENT: &str = "UserPromptSubmit";
+
+/// A profile whose one event reports, takes and reads where the transcript is.
+fn transcript_profile_source() -> String {
+    format!(
+        "schema = 1\ndisplay_name = \"Hook Door Transcript\"\n\
+         subagent_pointer = \"/agent_id\"\n\n\
+         [command]\ndefault = ['{}']\n\n\
+         [hook_events]\n{TRANSCRIPT_EVENT} = {{ status = \"running\", deliver = \"take\", \
+         session = \"/session_id\", transcript = \"/transcript_path\" }}\n",
+        common::bins::echo_child_path().display()
+    )
+}
+
+impl Setup {
+    /// A window without screen rules, whose daemon lists [`TRANSCRIPT_PROFILE_ID`] too.
+    async fn start_taking_transcripts() -> Self {
+        let setup = Self::start_with_config(Screen::NoRules, false, |config| {
+            config.status_event_burst = 1_000;
+        })
+        .await;
+        write_profile(
+            &setup.profiles_dir,
+            TRANSCRIPT_PROFILE_ID,
+            &transcript_profile_source(),
+        );
+        setup
+    }
+
+    /// The transcript's path the daemon holds for the window.
+    fn transcript(&self) -> Option<String> {
+        self.entry()
+            .transcript()
+            .map(|path| path.as_str().to_string())
+    }
+
+    /// The first read a door that can answer `able` asks the transcript's event with.
+    fn transcript_read(&self, able: serde_json::Value) -> yagura_protocol::ClientMessage {
+        let mut door = serde_json::json!({
+            "kind": "hook", "profile": TRANSCRIPT_PROFILE_ID, "name": TRANSCRIPT_EVENT,
+        });
+        let fields = door.as_object_mut().expect("an object");
+        fields.extend(able.as_object().expect("an object").clone());
+        let read = serde_json::json!({
+            "type": "door_read", "window_id": self.window_id, "token": VALID_TOKEN, "door": door,
+        });
+        yagura_protocol::decode_client_message(read.to_string().as_bytes()).expect("a door's read")
+    }
+}
+
+/// The main session's hook tells where its transcript is, and a conversation that changes
+/// tells the new place. An input without a place the daemon keeps -- none, `null`, one that
+/// is not an absolute path, is too long or holds a character nobody sees -- and a
+/// subagent's leave the one it knows, and each of them still reports and takes.
+#[tokio::test]
+async fn a_hook_s_transcript_is_kept_until_the_main_session_names_another_path_fit_to_keep() {
+    const FIRST: &str = "/home/someone/.cli/first.jsonl";
+    const SECOND: &str = r"C:\Users\someone\.cli\second.jsonl";
+    let setup = Setup::start_taking_transcripts().await;
+    let entry = setup.entry();
+    let named = |path: &str| serde_json::json!({ "transcript_path": path });
+    let too_long = format!("/{}", "x".repeat(4096));
+    let cases = [
+        ("no item before any was named", serde_json::json!({}), None),
+        ("the first path", named(FIRST), Some(FIRST)),
+        ("the same path again", named(FIRST), Some(FIRST)),
+        (
+            "null",
+            serde_json::json!({ "transcript_path": null }),
+            Some(FIRST),
+        ),
+        ("no item", serde_json::json!({}), Some(FIRST)),
+        ("an empty path", named(""), Some(FIRST)),
+        (
+            "a number",
+            serde_json::json!({ "transcript_path": 7 }),
+            Some(FIRST),
+        ),
+        ("a relative path", named("sessions/s.jsonl"), Some(FIRST)),
+        ("a path over the limit", named(&too_long), Some(FIRST)),
+        (
+            "a control character",
+            named("/home/a\nb.jsonl"),
+            Some(FIRST),
+        ),
+        (
+            "a character that reorders",
+            named("/home/\u{202E}lnosj.s"),
+            Some(FIRST),
+        ),
+        (
+            "a character nobody sees",
+            named("/home/a\u{200D}b.jsonl"),
+            Some(FIRST),
+        ),
+        (
+            "a subagent's path",
+            serde_json::json!({ "agent_id": "sub-1", "transcript_path": "/home/sub.jsonl" }),
+            Some(FIRST),
+        ),
+        ("another conversation's path", named(SECOND), Some(SECOND)),
+    ];
+    for (what, input, expected) in cases {
+        let main = input.get("agent_id").is_none();
+        let reported = entry.status_event_count();
+        setup.deposit("PARCEL-BESIDE-THE-TRANSCRIPT");
+        let (output, written) = setup
+            .run(
+                &["--hook", TRANSCRIPT_PROFILE_ID, TRANSCRIPT_EVENT],
+                input.to_string().into_bytes(),
+            )
+            .await;
+        assert!(written.is_ok(), "{what}: {written:?}");
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "{what}: {}",
+            describe(&output)
+        );
+        assert_eq!(setup.transcript().as_deref(), expected, "{what}");
+        assert_eq!(
+            entry.status_event_count(),
+            reported + 1,
+            "{what}: the hook still reports"
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).contains("PARCEL-BESIDE-THE-TRANSCRIPT"),
+            main,
+            "{what}: the main session's hook still takes; {}",
+            describe(&output)
+        );
+    }
+    assert_eq!(
+        entry.transcript().map(|path| path.form()),
+        Some(yagura_daemon::transcript::PathForm::Windows),
+        "the form is the path's own, whatever this host's is"
+    );
+}
+
+/// A door built before revision 50 cannot decode a request for a path, so it is never sent
+/// one: its session, status and delivery arrive as before and no place is known. The same
+/// profile asks a door that can for it.
+#[tokio::test]
+async fn a_door_that_cannot_send_a_path_is_not_asked_for_it_and_does_all_else() {
+    use yagura_protocol::{DaemonMessage, HookInputValue, HookPointerKind};
+    let setup = Setup::start_taking_transcripts().await;
+    setup.deposit("PARCEL-FOR-THE-OLDER-DOOR");
+    let mut door = setup.h.connect().await;
+    let mut wanted = Vec::new();
+    for able in [
+        serde_json::json!({}),
+        serde_json::json!({ "reads_text": true }),
+        serde_json::json!({ "reads_text": true, "reads_path": true }),
+    ] {
+        common::send(&mut door, &setup.transcript_read(able)).await;
+        match common::read_response(&mut door).await {
+            DaemonMessage::HookInputWanted { pointers } => {
+                wanted.push(pointers.iter().map(|p| p.kind).collect::<Vec<_>>());
+            }
+            other => panic!("the event's values are asked for: {other:?}"),
+        }
+    }
+    use HookPointerKind::{Path, Presence, Session};
+    assert_eq!(
+        wanted,
+        [
+            vec![Presence, Session],
+            vec![Presence, Session],
+            vec![Presence, Session, Path]
+        ]
+    );
+
+    let input = [
+        HookInputValue::Absent,
+        HookInputValue::Session("sess-older".to_string()),
+    ];
+    let answer = serde_json::json!({ "reads_text": true, "input": input });
+    common::send(&mut door, &setup.transcript_read(answer)).await;
+    match common::read_response(&mut door).await {
+        DaemonMessage::Delivery { output, .. } => {
+            assert!(output.contains("PARCEL-FOR-THE-OLDER-DOOR"), "{output:?}");
+        }
+        other => panic!("expected a delivery, got {other:?}"),
+    }
+    assert_eq!(setup.entry().session_id().as_deref(), Some("sess-older"));
+    let mut client = setup.h.connect().await;
+    wait_until_status(&mut client, &setup.window_id, WindowStatus::Running).await;
+    assert_eq!(setup.transcript(), None);
+}
+
+/// The daemon judges the path itself, whatever the door sends, and takes none from a request
+/// that does not prove to be the window's.
+#[tokio::test]
+async fn a_path_a_door_should_not_have_sent_and_one_without_the_windows_token_are_not_kept() {
+    use yagura_protocol::{ClientMessage, DaemonMessage, HookInputValue};
+    let setup = Setup::start_taking_transcripts().await;
+    let mut door = setup.h.connect().await;
+    let naming = |path: &str| {
+        let input = [
+            HookInputValue::Absent,
+            HookInputValue::Absent,
+            HookInputValue::Path(path.to_string()),
+        ];
+        setup.transcript_read(
+            serde_json::json!({ "reads_text": true, "reads_path": true, "input": input }),
+        )
+    };
+    for (path, kept) in [
+        ("relative.jsonl", None),
+        ("/home/a\u{200B}b.jsonl", None),
+        ("/home/known.jsonl", Some("/home/known.jsonl")),
+    ] {
+        common::send(&mut door, &naming(path)).await;
+        match common::read_response(&mut door).await {
+            DaemonMessage::Delivery { .. } => {}
+            other => panic!("{path:?}: the hook is answered as ever, got {other:?}"),
+        }
+        assert_eq!(setup.transcript().as_deref(), kept, "{path:?}");
+    }
+
+    let mut forged = naming("/home/forged.jsonl");
+    if let ClientMessage::DoorRead { token, .. } = &mut forged {
+        *token = "f".repeat(VALID_TOKEN.len());
+    }
+    common::send(&mut door, &forged).await;
+    match common::read_response(&mut door).await {
+        DaemonMessage::Error { code, .. } => assert_eq!(code, "auth_failed"),
+        other => panic!("another token must be refused, got {other:?}"),
+    }
+    assert_eq!(setup.transcript().as_deref(), Some("/home/known.jsonl"));
+}
+
+/// What the window list and a window's status say of a transcript is whether its place is
+/// known, never the place.
+#[tokio::test]
+async fn a_client_is_told_whether_the_transcript_is_known_and_never_where_it_is() {
+    use yagura_protocol::{ClientMessage, DaemonMessage};
+    let setup = Setup::start_taking_transcripts().await;
+    let mut client = setup.h.connect().await;
+    for (named, known) in [(false, false), (true, true)] {
+        if named {
+            let input = br#"{"transcript_path":"/home/SECRET-PLACE/s.jsonl"}"#.to_vec();
+            let args = ["--hook", TRANSCRIPT_PROFILE_ID, TRANSCRIPT_EVENT];
+            let (output, _) = setup.run(&args, input).await;
+            assert_eq!(output.status.code(), Some(0), "{}", describe(&output));
+            assert!(setup.transcript().is_some(), "the place was told");
+        }
+        let windows = common::call_list_windows(&mut client).await;
+        assert_eq!(windows.len(), 1);
+        assert_eq!(windows[0].transcript_known, Some(known));
+        let window_id = setup.window_id.clone();
+        common::send(&mut client, &ClientMessage::GetWindowStatus { window_id }).await;
+        let status = common::read_response(&mut client).await;
+        assert!(
+            matches!(status, DaemonMessage::WindowStatus { .. }),
+            "{status:?}"
+        );
+        let told = format!(
+            "{}{}",
+            serde_json::to_string(&windows).unwrap(),
+            serde_json::to_string(&status).unwrap()
+        );
+        assert!(!told.contains("SECRET-PLACE"), "the place was told: {told}");
+    }
 }
 
 // --- what the CLI said about its status ----------------------------------------------
@@ -1622,7 +1911,8 @@ fn stand_in_doors() -> [(Vec<&'static str>, serde_json::Value); 2] {
         (
             hook_args().to_vec(),
             serde_json::json!({
-                "kind": "hook", "profile": PROFILE_ID, "name": EVENT, "reads_text": true
+                "kind": "hook", "profile": PROFILE_ID, "name": EVENT, "reads_text": true,
+                "reads_path": true
             }),
         ),
     ]

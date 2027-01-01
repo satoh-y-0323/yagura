@@ -99,7 +99,10 @@ userPromptSubmitted = { status = "running" }
 preToolUse = { status = "running", question = { "/toolName" = "ask_user" }, says = ["{/toolName}: {/toolArgs/command}", "{/toolName}"] }
 postToolUse = { status = "running", deliver = "take" }
 postToolUseFailure = { status = "running" }
-agentStop = { status = "waiting_input", deliver = "block", when = { "/stop_hook_active" = false } }
+# Of the events above only `agentStop` carries the conversation's file
+# (https://docs.github.com/en/copilot/reference/hooks-configuration), so it is
+# known from the end of the first turn on.
+agentStop = { status = "waiting_input", deliver = "block", when = { "/stop_hook_active" = false }, transcript = "/transcriptPath" }
 
 # How the user and an AI stop the CLI. The user's own interrupt types Ctrl+C.
 # An AI's marks the window's open turn: every tool of that turn is denied

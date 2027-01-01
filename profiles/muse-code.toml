@@ -124,6 +124,8 @@ file = ".config/muse/yagura-managed-hooks.json"
 default = 10
 
 [hook_events]
+# No `transcript`: Muse Code names the file of its conversation in no hook's
+# input, so where it is stays unknown for a window of it.
 SessionStart = { deliver = "context" }
 UserPromptSubmit = { status = "running", deliver = "take" }
 PermissionRequest = { status = "waiting_approval", says = ["{/tool_name}: {/tool_input/command}", "{/tool_name}"] }

@@ -8,10 +8,12 @@ and versioning follows [Semantic Versioning](https://semver.org/).
 ### Added
 
 - **A window you have looked at and left for later no longer hides the ones that need you now.** Once a window that waits for your input was in front of you and you go on to another window or a page, its lamp goes out and it moves to **Seen**, below the windows that wait for you and above the ones at work, with its name, its status and how long it has waited. It is no longer counted in the list, in the strip of a narrow application, in **See all**, on the Board, in the window title and on the Dock, and its header, its tile, its row in the search and its card on the Board are unlit. When it works and then waits for you again, it is lit again. A window that waits for an approval or an answer stays lit however often you look at it. Which windows you have seen is not saved: after the GUI is opened again, every window that waits is lit.
+- **yagura remembers which file a window's CLI keeps its conversation in**, for Claude Code, Codex CLI, GitHub Copilot CLI and Grok Build, also inside WSL. The place comes from the hooks these CLIs already run, so nothing has to be registered or trusted again. yagura never opens the file, and shows its place nowhere: not to other windows, not to agents and not in the log. A profile of your own can name it with `transcript` in a [`[hook_events]`](profiles/README.md#where-the-transcript-is) event.
 
 ### Changed
 
 - **Next window needing you goes to the windows you have not seen first**, and to the ones under **Seen**, the longest wait first, when no other window waits.
+- **Breaking: the IPC protocol is now revision 50** (it was 49). The GUI uses only a daemon of its own revision, so stop a daemon left running from before updating. For a client of your own: a window has a new key `transcript_known`, `hook_input_wanted` can ask for a value of the kind `path`, and a hook is asked for one only when it says `reads_path`.
 
 ### Fixed
 

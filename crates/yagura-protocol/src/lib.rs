@@ -366,6 +366,15 @@
 //! [`ApprovalRequester`] and an [`ApprovalTarget`] beside their status. The
 //! status stays `waiting_approval`, so a peer that does not know the field
 //! reads the wait as it did before (R1).
+//!
+//! Revision 50 lets the daemon learn where a window's CLI keeps the transcript
+//! of its conversation. A hook door says it can send a path whole with
+//! `reads_path` in [`Door::Hook`], and only such a door is sent the new
+//! [`HookPointerKind::Path`], answered with [`HookInputValue::Path`]: as with
+//! `reads_text`, a door built before this revision is asked for what it was
+//! always asked for (R3). [`WindowInfo`] carries an optional
+//! `transcript_known`, whether the daemon knows the place; the place itself is
+//! in no message the daemon sends.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -390,7 +399,7 @@ pub use screen_copy::{
 /// anything a peer can observe on the wire. It is what a peer reports when
 /// asked which wire it speaks, and what the GUI compares against before it
 /// uses a daemon at all.
-pub const PROTOCOL_REVISION: u32 = 49;
+pub const PROTOCOL_REVISION: u32 = 50;
 
 /// The largest column count, and the largest row count, a window takes.
 ///
@@ -2450,6 +2459,12 @@ pub struct WindowInfo {
     /// Omitted from the wire when `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status_detail: Option<StatusDetail>,
+    /// Whether the daemon knows where the window's CLI keeps the transcript
+    /// of its conversation. Only whether: no message carries the place.
+    /// `None` when the daemon predates this field. The daemon leaves it out
+    /// of the MCP `list_windows` answer. Omitted from the wire when `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transcript_known: Option<bool>,
 }
 
 /// One restore candidate: a window whose holder ended without the window being
@@ -4096,6 +4111,10 @@ pub enum Door {
         /// that kind, so it is never asked for it.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         reads_text: bool,
+        /// Whether the door can answer [`HookPointerKind::Path`]; sent and
+        /// read as `reads_text` is.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        reads_path: bool,
     },
 }
 
@@ -4117,6 +4136,8 @@ pub enum HookInputValue {
     Equal(bool),
     /// The string at the pointer as one line ([`status_detail_line`]).
     Text(String),
+    /// The path at the pointer, whole and as the CLI wrote it.
+    Path(String),
 }
 
 /// What the daemon wants to know about a hook's input at one pointer.
@@ -4132,6 +4153,10 @@ pub enum HookPointerKind {
     /// The value, when it is a string, as one line. Asked only of a door that
     /// sent `reads_text` ([`Door::Hook`]).
     Text,
+    /// The value, when it is an absolute path the daemon would keep; any
+    /// other value is answered as absent, never cut or changed. Asked only of
+    /// a door that sent `reads_path` ([`Door::Hook`]).
+    Path,
 }
 
 /// One value of a hook's input the daemon asks for in

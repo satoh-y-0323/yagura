@@ -2267,6 +2267,7 @@ impl IpcServer {
                     name: &name,
                     input,
                     reads_text: false,
+                    reads_path: false,
                     peer: state.peer.as_ref(),
                 };
                 self.handle_run_hook(outbound, request, hook::HookRead::Older)
@@ -6776,6 +6777,7 @@ async fn open_planned(
             hook_timeouts: Some(planned.hook_timeouts),
             // The open itself sets it.
             report_owed: None,
+            transcript: None,
         },
         launch_overlay: planned.launch_overlay,
         report_folder: report.folder,

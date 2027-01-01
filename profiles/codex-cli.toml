@@ -181,7 +181,11 @@ events = { Interrupt = 1 }
 
 [hook_events]
 SessionStart = { deliver = "context" }
-UserPromptSubmit = { status = "running", deliver = "take", session = "/session_id" }
+# Every event carries `transcript_path`, `null` for a session kept in no file
+# (https://learn.chatgpt.com/docs/hooks). It is taken here, where the input
+# marks a sub-agent: the schemas of `SessionStart` and `Stop` have no
+# `agent_id` (Codex 0.180.0).
+UserPromptSubmit = { status = "running", deliver = "take", session = "/session_id", transcript = "/transcript_path" }
 # A question runs no `PermissionRequest`, only this event, a moment before its
 # dialog shows (or, in a mode that has no such tool, before it is refused).
 PreToolUse = { status = "running", question = { "/tool_name" = "request_user_input" }, says = ["{/tool_name}: {/tool_input/command}", "{/tool_name}"] }

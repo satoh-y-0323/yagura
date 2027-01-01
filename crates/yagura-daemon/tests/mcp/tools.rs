@@ -136,6 +136,7 @@ fn sample_window_info(window_id: &str) -> WindowInfo {
         mark: None,
         status_at_ms: None,
         status_detail: None,
+        transcript_known: None,
     }
 }
 
@@ -167,6 +168,7 @@ async fn list_windows_maps_window_list_response_to_a_windows_array() {
             mark: None,
             status_at_ms: None,
             status_detail: None,
+            transcript_known: None,
         },
     ];
     let transport = MockTransport::with_response(Ok(DaemonMessage::WindowList {
