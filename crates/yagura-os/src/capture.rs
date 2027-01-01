@@ -25,7 +25,7 @@
 use std::ffi::OsString;
 use std::io;
 use std::path::Path;
-use std::sync::mpsc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -190,11 +190,60 @@ pub enum MarkerOutcome {
     OutputTooLarge,
 }
 
-/// What the stdout-reading thread of [`CapturedChild::collect`] found, sent
-/// back to it.
+/// What [`CapturedChild::collect`] waits for: what its stdout-reading thread
+/// found, or a [`CaptureStop`].
 enum ReadOutcome {
     Eof(Vec<u8>),
     OverLimit,
+    Stopped,
+}
+
+/// Ends a [`CapturedChild::collect_unless_stopped`] from another thread.
+///
+/// The collecting thread ends the tree itself, so a stop never reaches for a
+/// process that the thread has already reaped.
+#[derive(Clone, Default)]
+pub struct CaptureStop(Arc<Mutex<StopState>>);
+
+#[derive(Default)]
+struct StopState {
+    stopped: bool,
+    wake: Option<mpsc::Sender<ReadOutcome>>,
+}
+
+impl CaptureStop {
+    /// Ends the collection this was handed to, or will be.
+    pub fn stop(&self) {
+        let mut state = self.state();
+        state.stopped = true;
+        if let Some(wake) = state.wake.take() {
+            let _ = wake.send(ReadOutcome::Stopped);
+        }
+    }
+
+    fn is_stopped(&self) -> bool {
+        self.state().stopped
+    }
+
+    /// Has [`Self::stop`] send to `wake`, at once when it already ran.
+    fn wake_through(&self, wake: mpsc::Sender<ReadOutcome>) {
+        let mut state = self.state();
+        if state.stopped {
+            let _ = wake.send(ReadOutcome::Stopped);
+        } else {
+            state.wake = Some(wake);
+        }
+    }
+
+    fn state(&self) -> MutexGuard<'_, StopState> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl std::fmt::Debug for CaptureStop {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CaptureStop").finish_non_exhaustive()
+    }
 }
 
 /// What the stdout-reading thread of [`CapturedChild::collect_until`] found,
@@ -269,7 +318,18 @@ impl CapturedChild {
     /// outcome is still [`CaptureOutcome::Exited`], carrying whatever stderr
     /// was read so far.
     #[must_use]
-    pub fn collect(mut self, limits: CaptureLimits) -> CaptureOutcome {
+    pub fn collect(self, limits: CaptureLimits) -> CaptureOutcome {
+        self.collect_unless_stopped(limits, &CaptureStop::default())
+    }
+
+    /// Like [`CapturedChild::collect`], and ends as a timeout does, with
+    /// [`CaptureOutcome::TimedOut`], once `stop` is used.
+    #[must_use]
+    pub fn collect_unless_stopped(
+        mut self,
+        limits: CaptureLimits,
+        stop: &CaptureStop,
+    ) -> CaptureOutcome {
         let deadline = Instant::now() + limits.timeout;
         let stderr_rx = read_stderr(self.stderr.take(), limits.max_output_bytes);
 
@@ -293,6 +353,7 @@ impl CapturedChild {
         };
 
         let (tx, rx) = mpsc::channel::<ReadOutcome>();
+        stop.wake_through(tx.clone());
         let max_output_bytes = limits.max_output_bytes;
         thread::spawn(move || {
             use std::io::Read as _;
@@ -321,7 +382,8 @@ impl CapturedChild {
 
         match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
             Ok(ReadOutcome::Eof(stdout_bytes)) => {
-                let Some(code) = wait_for_child_exit(&mut child, deadline) else {
+                let exit = wait_for_child_exit(&mut child, deadline, || stop.is_stopped());
+                let Some(code) = exit else {
                     self.end_tree();
                     let _ = child.wait_exit();
                     return CaptureOutcome::TimedOut;
@@ -341,7 +403,7 @@ impl CapturedChild {
                 let _ = child.wait_exit();
                 CaptureOutcome::OutputTooLarge
             }
-            Err(_timeout_or_disconnected) => {
+            Ok(ReadOutcome::Stopped) | Err(_) => {
                 self.end_tree();
                 let _ = child.wait_exit();
                 CaptureOutcome::TimedOut
@@ -441,7 +503,7 @@ impl CapturedChild {
                 // The marker's bytes are already final; this wait's outcome
                 // never changes what is returned as `stdout`, only
                 // `child_exited` and `code`.
-                let exit_status = wait_for_child_exit(&mut child, deadline);
+                let exit_status = wait_for_child_exit(&mut child, deadline, || false);
                 self.end_tree();
                 match exit_status {
                     Some(code) => MarkerOutcome::Reached {
@@ -460,7 +522,7 @@ impl CapturedChild {
                 }
             }
             Ok(MarkerReadOutcome::Eof(stdout_bytes)) => {
-                let Some(code) = wait_for_child_exit(&mut child, deadline) else {
+                let Some(code) = wait_for_child_exit(&mut child, deadline, || false) else {
                     self.end_tree();
                     let _ = child.wait_exit();
                     return MarkerOutcome::TimedOut;
@@ -611,19 +673,23 @@ fn write_stdin(mut stdin: OsStdin, payload: Vec<u8>) {
     });
 }
 
-/// Polls `child` for its own exit until it reports one or `deadline` passes,
-/// since a child's own wait has no bounded form.
+/// Polls `child` for its own exit until it reports one, `deadline` passes or
+/// `is_stopped`, since a child's own wait has no bounded form.
 ///
 /// End of file on stdout is not that exit: a program may close stdout while
 /// it still runs (GNU `cat` does, in its exit handler), and ending the tree
 /// before it exits would kill it and lose its exit code.
-fn wait_for_child_exit(child: &mut OsChild, deadline: Instant) -> Option<ExitCode> {
+fn wait_for_child_exit(
+    child: &mut OsChild,
+    deadline: Instant,
+    is_stopped: impl Fn() -> bool,
+) -> Option<ExitCode> {
     loop {
         if let Ok(Some(code)) = child.try_wait_exit() {
             return Some(code);
         }
         let remaining = deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero() {
+        if remaining.is_zero() || is_stopped() {
             return None;
         }
         thread::sleep(CHILD_EXIT_POLL_INTERVAL.min(remaining));
