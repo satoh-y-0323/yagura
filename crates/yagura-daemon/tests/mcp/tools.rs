@@ -2224,6 +2224,7 @@ fn sample_profile(id: &str, display_name: &str) -> ProfileInfo {
         limits: Vec::new(),
         takes_role: true,
         takes_launch_prompt: false,
+        launch_args: vec!["--for-a-window".to_string()],
     }
 }
 
@@ -2265,6 +2266,7 @@ async fn list_profiles_maps_profile_list_response_to_a_profiles_array() {
             limits: Vec::new(),
             takes_role: false,
             takes_launch_prompt: false,
+            launch_args: vec!["--for-a-window".to_string()],
         },
     ];
     let transport = MockTransport::with_response(Ok(DaemonMessage::ProfileList {
@@ -2333,6 +2335,7 @@ async fn list_profiles_omits_every_key_the_daemon_left_empty() {
             limits: Vec::new(),
             takes_role: false,
             takes_launch_prompt: false,
+            launch_args: vec!["--for-a-window".to_string()],
         }],
         warnings: Vec::new(),
     }));
@@ -4380,6 +4383,7 @@ async fn list_profiles_leaves_out_a_disabled_profile_and_keeps_the_others_in_ord
         limits: Vec::new(),
         takes_role: false,
         takes_launch_prompt: false,
+        launch_args: vec!["--for-a-window".to_string()],
     };
     let transport = MockTransport::with_response(Ok(DaemonMessage::ProfileList {
         profiles: vec![

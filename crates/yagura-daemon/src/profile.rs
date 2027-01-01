@@ -512,6 +512,9 @@ pub struct ProfileEntry {
     /// Whether the profile's `[delivery]` declares a `launch_prompt`, the way
     /// to hand its CLI a first request.
     pub takes_launch_prompt: bool,
+    /// What a window's spawn adds to `command` from the profile alone: the
+    /// `[credentials]` table's `launch_args`, then `[command] launch_only`.
+    pub launch_args: Vec<String>,
 }
 
 /// The result of enumerating the resolved profiles directory.
@@ -3225,6 +3228,9 @@ fn listed_entry(profile: Profile, config: &DaemonConfig) -> ProfileEntry {
         .delivery
         .as_ref()
         .is_some_and(|delivery| delivery.launch_prompt.is_some());
+    let launch_only = profile.command.map(|command| command.launch_only);
+    let mut launch_args = profile.credentials.launch_args;
+    launch_args.extend(launch_only.unwrap_or_default());
     ProfileEntry {
         id: profile.id,
         display_name: profile.display_name,
@@ -3242,6 +3248,7 @@ fn listed_entry(profile: Profile, config: &DaemonConfig) -> ProfileEntry {
         limits,
         takes_role,
         takes_launch_prompt,
+        launch_args,
     }
 }
 

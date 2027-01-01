@@ -314,8 +314,9 @@ fails the profile.
 `launch_only` under `[command]` lists argv elements added to a window's spawn
 only, on every operating system, after the argv chosen above and the launch
 options. Every other command the daemon runs from the profile's argv goes
-without them: a wake by command (`wake_args`), the argv a listing reports and
-an MCP registration builds on, and a model listing (`[model.choices]`). Use it
+without them: a wake by command (`wake_args`), the argv that `list_profiles`
+reports to an agent and an MCP registration builds on, and a model listing
+(`[model.choices]`). Use it
 for a flag that belongs to starting the CLI's interactive session and that its
 other subcommands do not take. The elements are not recorded with the window,
 so a restored window gets them again from the profile. Each element must be a
@@ -323,6 +324,11 @@ non-empty string without a NUL. The bundled `codex-cli` and `wsl-codex-cli`
 set `launch_only = ["--no-daemon"]`, so a window's tools run in its own process
 tree rather than a shared Codex server, while the wake (`codex queue`) runs as
 before.
+
+In the GUI, the command shown for a chosen profile ends with
+the `launch_args` of [`[credentials]`](#credentials) and these, in the order a
+window is started with them; what yagura adds of its own and the variables of
+`[env]` are not shown there.
 
 ### `[command]` omitted
 

@@ -1255,6 +1255,9 @@
             },
             "enabled": "boolean",
             "id": "string",
+            "launch_args": [
+              "string"
+            ],
             "limits": [
               {
                 "capability": "string",

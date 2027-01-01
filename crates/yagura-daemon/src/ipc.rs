@@ -5075,6 +5075,7 @@ fn to_profile_info(entry: crate::profile::ProfileEntry) -> ProfileInfo {
         limits: entry.limits,
         takes_role: entry.takes_role,
         takes_launch_prompt: entry.takes_launch_prompt,
+        launch_args: entry.launch_args,
     }
 }
 

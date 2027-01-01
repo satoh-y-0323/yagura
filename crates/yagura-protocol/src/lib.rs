@@ -389,7 +389,8 @@
 //! all, and an optional `continues` ([`Continuation`]), which window's work it
 //! goes on with and whether its CLI has started on it. A [`ProfileInfo`]
 //! carries `takes_launch_prompt`: absence decodes as `false`, so a daemon
-//! without it offers no receiver (R1).
+//! without it offers no receiver (R1). It also carries `launch_args`, what the
+//! profile adds to its command for a window alone.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -2746,6 +2747,12 @@ pub struct ProfileInfo {
     /// ([`ProfileCapability::LaunchPrompt`]). Absence decodes as `false`.
     #[serde(default)]
     pub takes_launch_prompt: bool,
+    /// The argv elements the profile adds after `command` when a window starts
+    /// and in no other command, in the order they are added. What yagura adds
+    /// of its own, such as its bridge, is not among them. Left out when empty;
+    /// absence decodes as empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub launch_args: Vec<String>,
 }
 
 fn enabled_when_absent() -> bool {

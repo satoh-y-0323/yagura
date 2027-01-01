@@ -574,6 +574,7 @@ fn profile_info_with(
         limits: Vec::new(),
         takes_role: true,
         takes_launch_prompt: false,
+        launch_args: Vec::new(),
     }
 }
 

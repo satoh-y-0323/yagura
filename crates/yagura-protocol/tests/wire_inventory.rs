@@ -412,6 +412,7 @@ wire_sample!(struct ProfileInfo {
     limits,
     takes_role,
     takes_launch_prompt,
+    launch_args,
 });
 wire_sample!(struct ProfileGuidance { text, command, url });
 wire_sample!(struct ProfileLimit {

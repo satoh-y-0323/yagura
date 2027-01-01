@@ -21,7 +21,7 @@ vi.mock('@tauri-apps/api/event', () => ({
   listen: listenMock,
 }));
 
-import { sanitizeForDisplay } from '../display/untrusted-text';
+import { formatCommandLine, sanitizeForDisplay } from '../display/untrusted-text';
 import { BoundaryError, SESSION_EVENT } from './session-boundary';
 import {
   invokeAttachWindow,
@@ -510,6 +510,33 @@ describe('invokeListProfiles', () => {
         takesLaunchPrompt: true,
       },
     ]);
+  });
+
+  it('shows what the profile adds for a window after its command', async () => {
+    const launch_args = ['-c', 'a b', '--yes'];
+    invokeMock.mockResolvedValueOnce({
+      profiles: [
+        { ...RAW_PROFILE, launch_args },
+        { ...RAW_PROFILE, command: [], launch_args },
+      ],
+      warnings: [],
+    });
+
+    const result = await invokeListProfiles();
+
+    expect(result.profiles.map(({ displayCommand }) => displayCommand)).toEqual([
+      formatCommandLine(['codex', ...launch_args]),
+      '',
+    ]);
+  });
+
+  it('refuses a profile whose arguments for a window are no list of texts', async () => {
+    invokeMock.mockResolvedValueOnce({
+      profiles: [{ ...RAW_PROFILE, launch_args: '--yes' }],
+      warnings: [],
+    });
+
+    await expect(invokeListProfiles()).rejects.toThrow(BoundaryError);
   });
 
   it('narrows an unavailable profile, carrying its reason through', async () => {
