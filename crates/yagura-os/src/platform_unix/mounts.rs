@@ -41,7 +41,7 @@ pub(crate) fn mount_table() -> Option<MountTable> {
             Some((point.to_str().ok()?.to_owned(), mount.f_flags & local != 0))
         })
         .collect::<Option<Vec<_>>>()?;
-    Some(MountTable::of(mounts))
+    Some(MountTable::of_mac(mounts))
 }
 
 /// No way to read the mount table is known here, so no path is taken for a

@@ -39,26 +39,45 @@ const LOCAL_FILE_SYSTEMS: &[&str] = &[
     "ramfs", "reiserfs", "rootfs", "squashfs", "tmpfs", "udf", "ufs", "vfat", "xfs", "zfs",
 ];
 
-/// A Linux mount table, as `/proc/self/mountinfo` prints it: where each file
-/// system is, and whether its files are on this computer.
+/// A mount table: where each file system is, and whether its files are on
+/// this computer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MountTable {
     /// Each mount point with whether it is local, in the table's order: a
     /// later mount covers an earlier one at the same place.
     mounts: Vec<(String, bool)>,
+    /// Whether a mount point is also met by a path written in another case.
+    ignores_case: bool,
 }
 
 impl MountTable {
-    /// The table of `mounts`, each a mount point with whether it is local.
-    #[cfg(target_os = "macos")]
-    pub(crate) fn of(mounts: Vec<(String, bool)>) -> Self {
-        Self { mounts }
+    /// The table of `mounts` of a Mac, each a mount point with whether it is
+    /// local. Its volumes take two names that differ in case alone for one
+    /// unless they were made not to, so a path is held against every mount
+    /// point it may mean.
+    #[cfg(any(target_os = "macos", test))]
+    pub(crate) fn of_mac(mounts: Vec<(String, bool)>) -> Self {
+        Self {
+            mounts,
+            ignores_case: true,
+        }
     }
 
-    /// Reads `mountinfo`. `None` when a line of it does not read or it has no
-    /// root, so that nothing is taken for local by what is missing.
+    /// Reads `mountinfo`, as Linux prints it at `/proc/self/mountinfo`. `None`
+    /// when a line of it does not read or it has no root, so that nothing is
+    /// taken for local by what is missing.
+    ///
+    /// A drive of Windows that a WSL distribution has mounted is local when
+    /// Windows says that it is. Only a process on Windows can ask, so read
+    /// anywhere else such a drive is not taken for local.
+    ///
+    /// Blocking: call it from a thread that may wait on a disk.
     #[must_use]
     pub fn parse(mountinfo: &str) -> Option<Self> {
+        Self::parse_with(mountinfo, is_local_host_drive)
+    }
+
+    fn parse_with(mountinfo: &str, is_local_drive: impl Fn(char) -> bool) -> Option<Self> {
         let mounts = mountinfo
             .lines()
             .map(|line| {
@@ -67,13 +86,20 @@ impl MountTable {
                 let mut kind = kind.split(' ');
                 let (file_system, _source) = (kind.next()?, kind.next()?);
                 let options = kind.next().unwrap_or_default();
-                Some((point, is_local(file_system, options)))
+                let local = match host_drive(file_system, options) {
+                    Some(drive) => is_local_drive(drive),
+                    None => LOCAL_FILE_SYSTEMS.contains(&file_system),
+                };
+                Some((point, local))
             })
             .collect::<Option<Vec<_>>>()?;
         mounts
             .iter()
             .any(|(point, _)| point == "/")
-            .then_some(Self { mounts })
+            .then_some(Self {
+                mounts,
+                ignores_case: false,
+            })
     }
 
     /// Whether every folder on the way to `path`, an absolute one from `/`
@@ -90,7 +116,11 @@ impl MountTable {
                         .iter()
                         .any(|(later, _)| later == point)
                 })
-                .filter(|(_, (point, _))| is_under(path, point))
+                .filter(|(_, (point, _))| {
+                    is_under(path, point)
+                        || (self.ignores_case
+                            && is_under(&path.to_lowercase(), &point.to_lowercase()))
+                })
                 .all(|(_, (_, local))| *local)
     }
 }
@@ -101,21 +131,33 @@ fn is_under(path: &str, folder: &str) -> bool {
         .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }
 
-/// Whether the files of a `file_system` mounted with `options` are on this
-/// computer. WSL mounts the host's own drives by itself as `path=C:\`; a
-/// drive a user mounts by hand (`path=Z:`) may be one of a network.
-fn is_local(file_system: &str, options: &str) -> bool {
-    let host_drive = || {
-        let mut options = options.split([',', ';']);
-        file_system == "9p"
-            && options.clone().any(|option| option == "aname=drvfs")
-            && options.any(|option| {
-                option.strip_prefix("path=").is_some_and(|path| {
-                    matches!(path.as_bytes(), [drive, b':', b'\\'] if drive.is_ascii_alphabetic())
-                })
-            })
-    };
-    LOCAL_FILE_SYSTEMS.contains(&file_system) || host_drive()
+/// The drive of Windows that a `file_system` mounted with `options` is, as WSL
+/// mounts one: by itself as `path=C:\`, by hand also as `path=Z:`.
+fn host_drive(file_system: &str, options: &str) -> Option<char> {
+    let mut options = options.split([',', ';']);
+    if file_system != "9p" || !options.clone().any(|option| option == "aname=drvfs") {
+        return None;
+    }
+    let path = options.find_map(|option| option.strip_prefix("path="))?;
+    match path.as_bytes() {
+        [drive, b':'] | [drive, b':', b'\\'] if drive.is_ascii_alphabetic() => {
+            Some(char::from(*drive))
+        }
+        _ => None,
+    }
+}
+
+/// Whether the drive of Windows `drive` is one of this computer.
+fn is_local_host_drive(drive: char) -> bool {
+    #[cfg(windows)]
+    {
+        crate::platform_windows::is_on_local_drive(&format!("{drive}:\\"))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = drive;
+        false
+    }
 }
 
 /// A field of the mount table, whose space, tab, newline and backslash are
@@ -171,6 +213,24 @@ impl LocalPlaces {
     }
 }
 
+/// `path` by the one spelling its folders list it under, where this host has a
+/// second, short one for a long name (Windows); `path` itself everywhere else,
+/// and when that cannot be told.
+///
+/// Every folder on the way is asked, so `path` is one [`LocalPlaces`] holds and
+/// [`look_at`] has found no link in. Blocking, as that is.
+#[must_use]
+pub fn spelled_out(path: String) -> String {
+    #[cfg(windows)]
+    {
+        crate::platform_windows::long_path(&path).unwrap_or(path)
+    }
+    #[cfg(not(windows))]
+    {
+        path
+    }
+}
+
 /// Looks at `path`, an absolute one in this host's form, part by part from its
 /// root, and stops at the first link. Nothing is opened for reading.
 ///
@@ -222,6 +282,9 @@ mod tests {
 145 85 0:75 / /tmp rw,nosuid - tmpfs tmpfs rw
 136 85 0:71 / /mnt/c rw,noatime shared:1 - 9p C:\\134 rw,aname=drvfs;path=C:\\;uid=1000;symlinkroot=/mnt/,cache=0x5
 137 85 0:72 / /mnt/z rw,noatime - 9p Z: rw,aname=drvfs;path=Z:;uid=1000;symlinkroot=/mnt/,cache=0x5
+138 85 0:73 / /mnt/y rw,noatime - 9p Y:\\134 rw,aname=drvfs;path=Y:\\;uid=1000;symlinkroot=/mnt/,cache=0x5
+139 85 0:74 / /mnt/d rw,noatime - 9p D: rw,aname=drvfs;path=D:;uid=1000;symlinkroot=/mnt/,cache=0x5
+140 85 0:76 / /mnt/share rw,noatime - 9p share rw,aname=drvfs;path=UNC\\server\\share;uid=1000,cache=0x5
 150 85 0:80 / /srv/a\\040share rw - nfs4 server:/export rw
 151 85 0:81 / /home/someone/far rw - fuse.sshfs someone@server: rw
 152 151 8:49 / /home/someone/far/near rw - ext4 /dev/sde rw
@@ -233,7 +296,7 @@ mod tests {
 
     #[test]
     fn only_a_path_whose_every_folder_is_on_this_computer_is_held() {
-        let table = MountTable::parse(TABLE).unwrap();
+        let table = MountTable::parse_with(TABLE, |drive| "CD".contains(drive)).unwrap();
         for (path, held) in [
             ("/home/someone/.claude/projects/p/s.jsonl", true),
             ("/tmp/s.jsonl", true),
@@ -242,7 +305,11 @@ mod tests {
             // The name of a mount point is no more than a beginning of these.
             ("/home/someone/farther/s.jsonl", true),
             ("/srv/a", true),
+            ("/mnt/d/s.jsonl", true),
+            // The drive is one of a network, however it was mounted.
             ("/mnt/z/s.jsonl", false),
+            ("/mnt/y/s.jsonl", false),
+            ("/mnt/share/s.jsonl", false),
             ("/srv/a share", false),
             ("/srv/a share/s.jsonl", false),
             ("/home/someone/far/s.jsonl", false),
@@ -250,6 +317,21 @@ mod tests {
             ("/home/someone/far/near/s.jsonl", false),
             ("/late/s.jsonl", false),
             ("relative/s.jsonl", false),
+        ] {
+            assert_eq!(table.holds(path), held, "{path}");
+        }
+    }
+
+    #[test]
+    fn on_a_mac_a_mount_point_is_met_in_any_case() {
+        let mounts = [("/", true), ("/Volumes/Far", false)];
+        let mounts = mounts.map(|(point, local)| (point.to_owned(), local));
+        let table = MountTable::of_mac(mounts.to_vec());
+        for (path, held) in [
+            ("/Users/someone/s.jsonl", true),
+            ("/Volumes/Farther/s.jsonl", true),
+            ("/Volumes/Far/s.jsonl", false),
+            ("/volumes/far/s.jsonl", false),
         ] {
             assert_eq!(table.holds(path), held, "{path}");
         }

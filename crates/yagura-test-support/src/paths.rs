@@ -251,6 +251,35 @@ pub fn write_definition(dir: &Path, name: &str, contents: &str) {
         .expect("write detection definition file");
 }
 
+/// Makes `link` a link to the folder `target`, an absolute path: a symbolic
+/// link, or on Windows a junction, which any user may make.
+///
+/// # Panics
+///
+/// Panics if it cannot be made.
+// The `cmd` child is waited for before this returns, so it leaves nothing to
+// tear down; it is the test process's child, not one of the daemon's.
+#[allow(clippy::disallowed_methods)]
+pub fn link_folder(target: &Path, link: &Path) {
+    #[cfg(windows)]
+    {
+        let status = std::process::Command::new("cmd")
+            .args(["/d", "/c", "mklink", "/J"])
+            .args([link, target])
+            .stdout(std::process::Stdio::null())
+            .status()
+            .unwrap_or_else(|error| panic!("run mklink for {}: {error}", link.display()));
+        assert!(
+            status.success(),
+            "mklink {} failed: {status}",
+            link.display()
+        );
+    }
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, link)
+        .unwrap_or_else(|error| panic!("link {}: {error}", link.display()));
+}
+
 /// Removes the Windows extended-length prefix from `path`, restoring a UNC
 /// path to its `\\server\share` form and leaving any other path untouched.
 ///

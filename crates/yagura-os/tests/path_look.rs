@@ -2,8 +2,8 @@
 
 //! What [`yagura_os::path_look`] tells of real files, folders and links.
 
-use yagura_os::path_look::{LocalPlaces, Look, look_at};
-use yagura_test_support::paths::{TempDir, strip_extended_length_prefix};
+use yagura_os::path_look::{LocalPlaces, Look, look_at, spelled_out};
+use yagura_test_support::paths::{TempDir, link_folder, strip_extended_length_prefix};
 
 fn text(path: &std::path::Path) -> String {
     path.to_str().expect("a fixture path is UTF-8").to_owned()
@@ -28,6 +28,43 @@ fn a_path_is_told_by_what_stands_at_it_and_this_computers_own_files_are_local() 
         assert_eq!(look_at(&text(&path)), look, "{}", path.display());
     }
     assert!(LocalPlaces::read().holds(&text(&file)));
+}
+
+#[test]
+fn a_folder_that_is_a_link_is_told_with_where_it_leads_and_not_gone_through() {
+    let dir = TempDir::new("yagura-os", "path-look-folder-link");
+    let root = strip_extended_length_prefix(&dir.path().canonicalize().unwrap());
+    let (folder, link) = (root.join("folder"), root.join("link"));
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join("s.jsonl"), "{}").unwrap();
+    link_folder(&folder, &link);
+
+    for path in [link.clone(), link.join("s.jsonl")] {
+        let Look::Link { at, target } = look_at(&text(&path)) else {
+            panic!("{} is no link", path.display());
+        };
+        assert_eq!(at, text(&link));
+        let target = strip_extended_length_prefix(std::path::Path::new(&target));
+        assert_eq!(target, folder, "{}", path.display());
+    }
+}
+
+#[test]
+fn a_path_is_spelled_out_as_its_folders_list_it() {
+    let dir = TempDir::new("yagura-os", "path-look-spelled-out");
+    let root = strip_extended_length_prefix(&dir.path().canonicalize().unwrap());
+    let long = root.join("a folder of a long name");
+    std::fs::create_dir(&long).unwrap();
+    assert_eq!(spelled_out(text(&long)), text(&long));
+    assert_eq!(
+        spelled_out(text(&root.join("gone"))),
+        text(&root.join("gone"))
+    );
+    // A volume may be set to make no short names; then nothing is there.
+    #[cfg(windows)]
+    if root.join("AFOLDE~1").exists() {
+        assert_eq!(spelled_out(text(&root.join("AFOLDE~1"))), text(&long));
+    }
 }
 
 #[cfg(unix)]

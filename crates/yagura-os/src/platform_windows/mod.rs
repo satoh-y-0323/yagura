@@ -24,7 +24,7 @@ mod tree_end;
 
 pub use child::ChildProcess;
 pub(crate) use command_line::win32_error_to_io;
-pub(crate) use drives::is_on_local_drive;
+pub(crate) use drives::{is_on_local_drive, long_path};
 pub use job::JobObject;
 pub(crate) use spawn::spawn_captured;
 pub use tree_end::TreeSweep;
