@@ -35,7 +35,7 @@ use crate::transcript_place::{
     LaunchEnvironment, Trail, TrailEnd, host_form, host_path, is_on_host_itself, is_under,
     printed_look, renamed_path, usual_folder,
 };
-use crate::window::{WindowEntry, WindowProvenance};
+use crate::window::{WindowEntry, WindowOpenError, WindowProvenance};
 use crate::window_table::WindowFacts;
 
 /// A [`yagura_protocol::ClientMessage::ContinueWindow`] as it was sent.
@@ -556,6 +556,12 @@ impl IpcServer {
             return transcript_changed_msg(
                 "the transcript is not where it was shown to be, or can no longer be handed over",
             );
+        }
+        // The launch was planned before the place was told, and the profile may
+        // have changed between. Another environment than the one told is found
+        // as the window opens.
+        if planned.host_paths.is_some() && told.receives_in.is_none() {
+            return window_open_error_msg(&WindowOpenError::EnvironmentChanged);
         }
         planned.handed_in = told.receives_in;
         let from = entry.name();

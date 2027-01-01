@@ -710,6 +710,40 @@ async fn nothing_opens_when_the_receivers_environment_changed_since_its_place_wa
     setup.harness.registry.terminate_all().await;
 }
 
+#[tokio::test]
+async fn nothing_opens_when_the_receiver_was_planned_elsewhere_than_its_place_was_told_for() {
+    let tools = Tools::new("continue-replanned-tools");
+    let tables = tools.named_tables();
+    let mut setup = Setup::start_with("continue-replanned", plain_source, &tables).await;
+    let record = tools.record.to_str().unwrap();
+    assert!(setup.entry().record_transcript(record));
+    let seen = plain(record, TranscriptUsual::Unknown);
+
+    // The first one's check is held while the second one's launch is planned.
+    let other = plain("/elsewhere", TranscriptUsual::Unknown);
+    for seen in [other, seen] {
+        let go_on = setup.request("receiver", "Go on.", seen);
+        send(&mut setup.user, &go_on).await;
+    }
+    until("the path is converted", || {
+        std::fs::metadata(tools.at("converts")).ok()
+    })
+    .await;
+    setup.nothing_opened("no place is told yet").await;
+
+    // From now on the receiver is one of the daemon's own host.
+    let profile = setup.tree.path().join("profiles/receiver.toml");
+    let planned = std::fs::read_to_string(&profile).unwrap();
+    let (on_host, _) = planned.split_once("\n[host_paths]").unwrap();
+    std::fs::write(&profile, on_host).unwrap();
+    std::fs::write(tools.at("release"), "").unwrap();
+    expect_error(read_response(&mut setup.user).await, CHANGED);
+    let why = expect_error(read_response(&mut setup.user).await, CHANGED);
+    assert!(why.contains("environment"), "{why}");
+    setup.nothing_opened("planned elsewhere").await;
+    setup.harness.registry.terminate_all().await;
+}
+
 /// The cases whose profiles run their tools through `sh`.
 #[cfg(unix)]
 mod elsewhere {
