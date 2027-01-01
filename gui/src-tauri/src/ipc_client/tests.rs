@@ -401,6 +401,7 @@ async fn window_requests_hand_back_what_the_daemon_answered() {
         real_path: None,
         handed_path: None,
         usual: TranscriptUsual::Inside,
+        usual_leads_to: None,
         environment: None,
     };
     let (told, sent) = tokio::join!(

@@ -7,7 +7,8 @@
 use std::path::{Path, PathBuf};
 
 use crate::common::{
-    Harness, VALID_TOKEN, call_list_windows, empty_lookup, expect_error, opening_config,
+    Harness, VALID_TOKEN, call_list_windows, empty_lookup,
+    expect_approval_requested_skipping_pushes, expect_error, opening_config, read_approver_reply,
     read_response, register_approver, report_status, send, wait_for_registry_window_exited,
     write_profile,
 };
@@ -21,7 +22,8 @@ use yagura_protocol::{
 };
 use yagura_test_support::HANG_GUARD;
 use yagura_test_support::ipc::Connection;
-use yagura_test_support::paths::TempDir;
+use yagura_test_support::paths::{TempDir, link_folder};
+use yagura_test_support::process::{process_is_running, wait_processes_gone};
 
 /// What makes a profile's CLI one that tells where its transcript is.
 const TELLING: &str = "\n[hooks]\nargs = [\"--session\", \"s-1\"]\n\n\
@@ -31,7 +33,7 @@ const TELLING: &str = "\n[hooks]\nargs = [\"--session\", \"s-1\"]\n\n\
 const CHANGED: &str = "transcript_changed";
 
 /// A daemon with a `source` profile, whose CLI tells its transcript and keeps
-/// it in `records` under the home folder, a `receiver` and a `deaf` one that
+/// it in `records` under the home folder, itself reached through a link, a `receiver` and a `deaf` one that
 /// is handed nothing at launch.
 struct Setup {
     harness: Harness,
@@ -55,10 +57,22 @@ impl Setup {
     /// [`Self::start`] over the `source` profile `source` makes, with `tables`
     /// added to the `receiver`.
     async fn start_with(tag: &str, source: impl Fn(&Path) -> String, tables: &str) -> Self {
+        let limit = DaemonConfig::default().transcript_check_timeout;
+        Self::start_within(tag, source, tables, limit).await
+    }
+
+    /// [`Self::start_with`], where a check of the place may take `limit`.
+    async fn start_within(
+        tag: &str,
+        source: impl Fn(&Path) -> String,
+        tables: &str,
+        limit: std::time::Duration,
+    ) -> Self {
         let tree = TempDir::new("yagura-cli-test", tag);
         let profiles = tree.make_dir("profiles");
         let logs = |id: &str| tree.make_dir(&format!("{id}-logs"));
-        tree.make_dir("home/records");
+        tree.make_dir("real-home/records");
+        link_folder(&tree.path().join("real-home"), &tree.path().join("home"));
         write_profile(&profiles, "source", &source(&logs("source")));
         let receiver = launch_profile_source("Receiver", None, None, &logs("receiver"));
         // Its CLI ends once the file `end` is there.
@@ -79,6 +93,9 @@ impl Setup {
             approver_exe: Some(yagura_test_support::process::own_canonical_exe()),
             home_dir: Some(tree.path().join("home")),
             status_token_override: Some(VALID_TOKEN.to_owned().into()),
+            transcript_check_timeout: limit,
+            // Longer than a test waits, so that no tool ends by its own limit in one.
+            mcp_listing_timeout: HANG_GUARD * 4,
             ..opening_config()
         };
         let harness = Harness::start(tag, config).await;
@@ -226,6 +243,7 @@ fn plain(path: &str, usual: TranscriptUsual) -> TranscriptPlace {
         real_path: None,
         handed_path: None,
         usual,
+        usual_leads_to: None,
         environment: None,
     }
 }
@@ -416,6 +434,282 @@ async fn nothing_opens_without_a_file_a_request_and_a_receiver_that_takes_one() 
     setup.harness.registry.terminate_all().await;
 }
 
+/// The folder a CLI keeps its transcripts in may lead anywhere, so the user is
+/// told that it is a link; of a link above it only the path tells.
+#[tokio::test]
+async fn a_usual_folder_that_is_a_link_is_told_with_where_it_leads() {
+    let mut setup = Setup::start("continue-usual-link").await;
+    let (records, moved) = (setup.home().join("records"), setup.home().join("moved"));
+    std::fs::remove_dir(&records).unwrap();
+    std::fs::create_dir(&moved).unwrap();
+    link_folder(&moved, &records);
+    let path = setup.told("records/s.jsonl");
+    let (place, block) = setup.place().await;
+    let real_path = moved.join("s.jsonl").to_str().map(str::to_owned);
+    let expected = TranscriptPlace {
+        handed_path: real_path.clone(),
+        real_path: real_path.clone(),
+        usual_leads_to: moved.to_str().map(str::to_owned),
+        ..plain(&path, TranscriptUsual::Linked)
+    };
+    assert_eq!((&place, block), (&expected, None));
+    opened(setup.go_on("receiver", "Go on.", place).await);
+    let handed = setup.handed().await;
+    assert_eq!(
+        handed["record"].as_str(),
+        real_path.as_deref(),
+        "the file itself"
+    );
+    setup.harness.registry.terminate_all().await;
+}
+
+/// The tools of an environment, as test programs that run on every host.
+struct Tools {
+    tree: TempDir,
+    /// The transcript they are made for.
+    record: PathBuf,
+}
+
+impl Tools {
+    fn new(tag: &str) -> Self {
+        let tree = TempDir::new("yagura-cli-test", tag);
+        let root = tree.path().canonicalize().unwrap();
+        let root = yagura_test_support::paths::strip_extended_length_prefix(&root);
+        let record = root.join("s.jsonl");
+        std::fs::write(&record, "the record").unwrap();
+        let mounts = "1 0 8:1 / / rw - ext4 /dev/sda rw\n";
+        std::fs::write(tree.path().join("mounts"), mounts).unwrap();
+        let tools = Self { tree, record };
+        tools.name("One");
+        tools
+    }
+
+    fn at(&self, name: &str) -> String {
+        self.tree.path().join(name).display().to_string()
+    }
+
+    /// Names the environment a launch runs in from now on.
+    fn name(&self, name: &str) {
+        std::fs::write(self.at("identity"), format!("{name}\n/home/someone\n")).unwrap();
+    }
+
+    /// The record's name there.
+    fn renamed(&self) -> String {
+        let record = self.record.to_str().unwrap();
+        match record.split_once(r":\") {
+            Some((drive, rest)) => {
+                let drive = drive.to_lowercase();
+                format!("/mnt/{drive}/{}", rest.replace('\\', "/"))
+            }
+            None => record.to_owned(),
+        }
+    }
+
+    /// The tables, with `identity` as the tool that names the environment.
+    /// `convert` notes each run in the file `converts` and waits for the file
+    /// `release`.
+    fn tables(&self, identity: &[&str]) -> String {
+        let quoted = |argv: &[&str]| {
+            let argv: Vec<_> = argv.iter().map(|arg| format!("'{arg}'")).collect();
+            format!("[{}]", argv.join(", "))
+        };
+        let (capture, stub) = Self::programs();
+        let convert = [
+            &capture,
+            "held-record",
+            &self.at("converts"),
+            &self.at("release"),
+            &self.renamed(),
+            "{path}",
+        ];
+        format!(
+            "\n[host_paths]\nconvert = {}\n\n[host_paths.environment]\nidentity = {}\n\
+             mounts = {}\nlook = {}\nto_host = {}\n",
+            quoted(&convert),
+            quoted(identity),
+            quoted(&[&stub, "file-read", &self.at("mounts"), "{environment}"]),
+            quoted(&[&capture, "echo", "0", "file", "{environment}{path}"]),
+            quoted(&[&capture, "echo", "1", "-", "{environment}{path}"]),
+        )
+    }
+
+    fn programs() -> (String, String) {
+        let text = |path: PathBuf| path.to_str().unwrap().to_owned();
+        (
+            text(crate::common::bins::capture_child_path()),
+            text(crate::common::bins::mcp_cli_stub_path()),
+        )
+    }
+
+    /// Tables whose launches run in the environment last [named](Self::name).
+    fn named_tables(&self) -> String {
+        self.tables(&[&Self::programs().1, "file-read", &self.at("identity")])
+    }
+
+    /// Tables of an environment whose name is never told: the tool that is
+    /// asked for it writes its process id to the file `asked` and goes on.
+    fn silent_tables(&self) -> String {
+        self.tables(&[
+            &Self::programs().0,
+            "pid-holder",
+            &self.at("asked"),
+            "600000",
+        ])
+    }
+
+    /// The tool that is asked for a name, once it runs; asked again, the next.
+    async fn asked(&self) -> u32 {
+        let pid = until("the tool runs", || {
+            std::fs::read_to_string(self.at("asked"))
+                .ok()
+                .and_then(|pid| pid.parse().ok())
+        })
+        .await;
+        assert!(process_is_running(pid), "{pid} is not running");
+        std::fs::remove_file(self.at("asked")).unwrap();
+        pid
+    }
+}
+
+async fn until<T>(what: &str, mut found: impl FnMut() -> Option<T>) -> T {
+    let deadline = tokio::time::Instant::now() + HANG_GUARD;
+    loop {
+        if let Some(found) = found() {
+            return found;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "never: {what}");
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+}
+
+async fn is_gone(tool: u32) {
+    wait_processes_gone(&[tool], |_| "the tool outlived its check".to_owned()).await;
+}
+
+fn plain_source(logs: &Path) -> String {
+    launch_profile_source("Source", None, None, logs) + TELLING
+}
+
+/// A tool that never answers stands for a distribution that does not start.
+#[tokio::test]
+async fn a_check_that_hangs_holds_up_nothing_else_and_ends_with_its_tool_when_no_longer_wanted() {
+    let tools = Tools::new("continue-hangs-tools");
+    let tables = tools.silent_tables();
+    let mut setup =
+        Setup::start_within("continue-hangs", plain_source, &tables, HANG_GUARD * 4).await;
+    let record = tools.record.to_str().unwrap();
+    assert!(setup.entry().record_transcript(record));
+    let seen = plain(record, TranscriptUsual::Unknown);
+    let window_id = setup.source.clone();
+    let ask = |profile: Option<&str>| ClientMessage::GetTranscriptPlace {
+        window_id: window_id.clone(),
+        profile: profile.map(str::to_owned),
+    };
+    send(&mut setup.user, &ask(Some("receiver"))).await;
+    let first = tools.asked().await;
+
+    // An approval is decided over the same connection meanwhile.
+    let mut other = setup.harness.connect().await;
+    let close = ClientMessage::CloseWindow {
+        window_id: window_id.clone(),
+        force: None,
+    };
+    send(&mut other, &close).await;
+    let request = expect_approval_requested_skipping_pushes(&mut setup.user).await;
+    let denied = ClientMessage::ApprovalDecision {
+        request_id: request.request_id,
+        approved: false,
+    };
+    send(&mut setup.user, &denied).await;
+    let resolved = read_approver_reply(&mut setup.user).await;
+    assert!(
+        matches!(resolved, DaemonMessage::ApprovalResolved { .. }),
+        "{resolved:?}"
+    );
+    expect_error(read_response(&mut other).await, "approval_denied");
+    assert!(process_is_running(first), "the check was over already");
+
+    // A newer question takes its place, and is answered.
+    send(&mut setup.user, &ask(None)).await;
+    let mut told = 0;
+    for _ in 0..2 {
+        match read_approver_reply(&mut setup.user).await {
+            DaemonMessage::TranscriptPlaceTold { place, block, .. } => {
+                assert_eq!((&place, block), (&seen, None));
+                told += 1;
+            }
+            message => {
+                expect_error(message, "transcript_check_replaced");
+            }
+        }
+    }
+    assert_eq!(told, 1);
+    is_gone(first).await;
+
+    // What the user asked to open is not given up for a question after it.
+    let go_on = setup.request("receiver", "Go on.", seen.clone());
+    send(&mut setup.user, &go_on).await;
+    let second = tools.asked().await;
+    send(&mut setup.user, &ask(None)).await;
+    setup.nothing_opened("its place is not told yet").await;
+    assert!(process_is_running(second), "the open was given up");
+
+    // Its connection's end gives it up, and nothing opens.
+    drop(std::mem::replace(&mut setup.user, other));
+    is_gone(second).await;
+    setup.nothing_opened("the requester left").await;
+    setup.harness.registry.terminate_all().await;
+}
+
+#[tokio::test]
+async fn a_check_that_takes_too_long_is_told_as_that_and_opens_nothing() {
+    let tools = Tools::new("continue-slow-tools");
+    let limit = std::time::Duration::from_millis(200);
+    let tables = tools.silent_tables();
+    let mut setup = Setup::start_within("continue-slow", plain_source, &tables, limit).await;
+    let record = tools.record.to_str().unwrap();
+    assert!(setup.entry().record_transcript(record));
+    let (place, block) = setup.place().await;
+    assert_eq!(block, Some(TranscriptBlock::TimedOut));
+    expect_error(
+        setup.go_on("receiver", "Go on.", place).await,
+        "transcript_check_timed_out",
+    );
+    setup.nothing_opened("the check took too long").await;
+    setup.harness.registry.terminate_all().await;
+}
+
+#[tokio::test]
+async fn nothing_opens_when_the_receivers_environment_changed_since_its_place_was_told() {
+    let tools = Tools::new("continue-moved-tools");
+    let tables = tools.named_tables();
+    let mut setup = Setup::start_with("continue-moved", plain_source, &tables).await;
+    let record = tools.record.to_str().unwrap();
+    assert!(setup.entry().record_transcript(record));
+    let release = tools.at("release");
+    std::fs::write(&release, "").unwrap();
+    let (place, block) = setup.place().await;
+    assert_eq!((block, &place.handed_path), (None, &Some(tools.renamed())));
+
+    // The name changes between the check and the launch.
+    std::fs::remove_file(&release).unwrap();
+    std::fs::remove_file(tools.at("converts")).unwrap();
+    let go_on = setup.request("receiver", "Go on.", place.clone());
+    send(&mut setup.user, &go_on).await;
+    until("the path is converted", || {
+        std::fs::metadata(tools.at("converts")).ok()
+    })
+    .await;
+    tools.name("Other");
+    std::fs::write(&release, "").unwrap();
+    expect_error(read_response(&mut setup.user).await, CHANGED);
+    setup.nothing_opened("another environment").await;
+
+    opened(setup.go_on("receiver", "Go on.", place).await);
+    assert_eq!(setup.handed().await["record"], tools.renamed().as_str());
+    setup.harness.registry.terminate_all().await;
+}
+
 /// The cases whose profiles run their tools through `sh`.
 #[cfg(unix)]
 mod elsewhere {
@@ -434,6 +728,7 @@ mod elsewhere {
         let (place, block) = setup.place().await;
         let expected = TranscriptPlace {
             real_path: target.to_str().map(str::to_owned),
+            handed_path: target.to_str().map(str::to_owned),
             ..plain(link, TranscriptUsual::Outside)
         };
         assert_eq!((&place, block), (&expected, None));
@@ -443,16 +738,12 @@ mod elsewhere {
         expect_error(setup.go_on("receiver", "Go on.", unsaid).await, CHANGED);
         setup.nothing_opened("a link not seen as one").await;
         opened(setup.go_on("receiver", "Go on.", place).await);
-        assert_eq!(setup.handed().await["record"], link);
-
-        // A usual folder that is itself a link still holds its files.
-        std::fs::remove_dir_all(setup.home().join("records")).unwrap();
-        std::fs::create_dir(setup.home().join("moved")).unwrap();
-        std::os::unix::fs::symlink("moved", setup.home().join("records")).unwrap();
-        setup.told("records/s.jsonl");
-        let (place, block) = setup.place().await;
-        assert_eq!((place.usual, block), (TranscriptUsual::Inside, None));
-        assert!(place.real_path.unwrap().ends_with("/home/moved/s.jsonl"));
+        let handed = setup.handed().await;
+        assert_eq!(
+            handed["record"].as_str(),
+            target.to_str(),
+            "the file itself"
+        );
         setup.harness.registry.terminate_all().await;
     }
 

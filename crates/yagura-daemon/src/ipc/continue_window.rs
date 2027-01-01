@@ -10,17 +10,19 @@
 
 use std::sync::Arc;
 
-use yagura_os::path_look::{LocalPlaces, MountTable, look_at};
+use yagura_os::path_look::{LocalPlaces, MountTable, look_at, spelled_out};
 use yagura_protocol::{
     CONTINUE_REQUEST_MAX_BYTES, Continuation, DaemonMessage, OnNameTaken, ProfileCapability,
     TranscriptBlock, TranscriptPlace, TranscriptUsual, normalize_to_lf, validate_multiline_text,
 };
 
 use super::mcp_registration::PathConversion;
+use super::place_check::{PlaceCheck, Unfinished};
 use super::{
-    ConnectionState, IpcServer, OpenDescription, OpenVerdict, OptionsFrom, Outbound,
-    approver_only_msg, control, error_msg, limit_refusal_msg, no_launch_prompt_msg, open_planned,
-    opened_message, window_not_found_msg, window_open_error_msg,
+    ConnectionState, IpcServer, OpenDescription, OpenVerdict, OpenWindow, OptionsFrom, Outbound,
+    Permit, PlannedOpen, approver_only_msg, control, error_msg, limit_refusal_msg,
+    no_launch_prompt_msg, open_planned, opened_message, window_not_found_msg,
+    window_open_error_msg,
 };
 use crate::config::DaemonConfig;
 use crate::guest_tool::{self, GuestTool};
@@ -43,6 +45,19 @@ pub(super) struct ContinueRequest {
     pub(super) cwd: Option<String>,
     pub(super) request: String,
     pub(super) seen: TranscriptPlace,
+}
+
+/// A window that is to go on with another's work, until its place is told.
+struct Handover {
+    /// The window whose work goes on.
+    entry: Arc<WindowEntry>,
+    window_id: String,
+    check: PlaceCheck,
+    /// The receiver's.
+    profile: String,
+    /// Trimmed, and held to what a request may be.
+    request: String,
+    seen: TranscriptPlace,
 }
 
 /// A CLI's environment apart from the daemon's own host, with the profile's
@@ -112,7 +127,9 @@ async fn follow(
                     return Err(TranscriptBlock::OnNetwork);
                 }
                 if let Some(end) = trail.take(look_at(&asked))? {
-                    return Ok(end);
+                    // Two spellings of one folder are to compare as one.
+                    let real_path = spelled_out(end.real_path);
+                    return Ok(TrailEnd { real_path, ..end });
                 }
             }
         })
@@ -121,10 +138,13 @@ async fn follow(
     };
     let name = &guest.environment.name;
     let table = printed(config, guest, guest.tools.mounts(name), unreadable).await?;
-    let mounts = std::str::from_utf8(&table)
-        .ok()
-        .and_then(MountTable::parse)
-        .ok_or(unreadable)?;
+    let mounts = tokio::task::spawn_blocking(move || {
+        std::str::from_utf8(&table).ok().and_then(MountTable::parse)
+    })
+    .await
+    .ok()
+    .flatten()
+    .ok_or(unreadable)?;
     loop {
         let asked = trail.next_path()?;
         if !mounts.holds(&asked) {
@@ -225,7 +245,7 @@ async fn site_of_launch(
 }
 
 /// The path a CLI at `receiver` reads the file at `path` by, a path of
-/// `source` with no link in it; `None` when it is the same path.
+/// `source` with no link in it; `None` when it is that same path.
 ///
 /// # Errors
 ///
@@ -268,80 +288,159 @@ async fn path_for(
 }
 
 /// Whether the file at `end` is in one of the folders `source` keeps its
-/// transcripts in, each followed as the file's own path was.
+/// transcripts in, each followed as the file's own path was; and where that
+/// folder leads when a link is in it.
+///
+/// A link at or above the home folder is none of these: it is how the host
+/// itself is laid out (`/var` of macOS), the same for every file below.
 async fn usual_place(
     config: &DaemonConfig,
     source: Option<&Profile>,
     site: &Site,
     form: PathForm,
     end: &TrailEnd,
-) -> TranscriptUsual {
+) -> (TranscriptUsual, Option<String>) {
     let home = match site {
         None => config.home_dir.as_ref().and_then(|home| home.to_str()),
         Some(guest) => Some(guest.environment.home.as_str()),
     };
     let folders = source.map_or(&[][..], |profile| &profile.transcript_folders);
     let Some(home) = home.filter(|_| !folders.is_empty()) else {
-        return TranscriptUsual::Unknown;
+        return (TranscriptUsual::Unknown, None);
     };
+    let Ok(home) = follow(config, site, form, home).await else {
+        return (TranscriptUsual::Outside, None);
+    };
+    let mut leads_to = None;
     for folder in folders {
-        let Some(folder) = usual_folder(form, home, folder) else {
-            return TranscriptUsual::Unknown;
+        let Some(folder) = usual_folder(form, &home.real_path, folder) else {
+            return (TranscriptUsual::Unknown, None);
         };
-        if is_under(form, &end.real_path, &folder) {
-            return TranscriptUsual::Inside;
+        let Ok(folder) = follow(config, site, form, &folder).await else {
+            continue;
+        };
+        if !is_under(form, &end.real_path, &folder.real_path) {
+            continue;
         }
-        if let Ok(real) = follow(config, site, form, &folder).await
-            && is_under(form, &end.real_path, &real.real_path)
-        {
-            return TranscriptUsual::Inside;
+        if !folder.linked {
+            return (TranscriptUsual::Inside, None);
         }
+        leads_to.get_or_insert(folder.real_path);
     }
-    TranscriptUsual::Outside
+    match leads_to {
+        Some(leads_to) => (TranscriptUsual::Linked, Some(leads_to)),
+        None => (TranscriptUsual::Outside, None),
+    }
 }
 
 /// What the daemon tells of a transcript's place.
 struct Told {
     place: TranscriptPlace,
     block: Option<TranscriptBlock>,
+    /// The environment the place is told for, `None` for the daemon's host.
+    receives_in: Option<LaunchEnvironment>,
+}
+
+/// The place `entry`'s CLI told, with nothing looked up yet.
+///
+/// # Errors
+///
+/// The refusal to answer with when it told none.
+// The error is the wire message itself, as in `plan_from_profile`.
+#[allow(clippy::result_large_err)]
+fn told_by_cli(entry: &WindowEntry) -> Result<(TranscriptPath, TranscriptPlace), DaemonMessage> {
+    let path = entry.transcript().ok_or_else(|| {
+        error_msg(
+            "transcript_unknown",
+            "the window's CLI has not told where its transcript is",
+        )
+    })?;
+    let place = TranscriptPlace {
+        path: path.as_str().to_owned(),
+        real_path: None,
+        handed_path: None,
+        usual: TranscriptUsual::Unknown,
+        usual_leads_to: None,
+        environment: entry.environment().map(|own| own.name.clone()),
+    };
+    Ok((path, place))
+}
+
+/// The refusal of a window that goes on from a place that is not as it was
+/// shown.
+pub(super) fn transcript_changed_msg(why: &str) -> DaemonMessage {
+    error_msg("transcript_changed", &format!("nothing was opened: {why}"))
 }
 
 impl IpcServer {
     /// Answers where the transcript of `window_id` is, and whether it can be
-    /// handed to the CLI of `profile`.
-    pub(super) async fn handle_get_transcript_place(
-        &self,
+    /// handed to the CLI of `profile`, from a task of its own: the connection
+    /// keeps serving other messages meanwhile.
+    pub(super) fn handle_get_transcript_place(
+        self: &Arc<Self>,
         outbound: &Arc<Outbound>,
-        state: &ConnectionState,
-        window_id: &str,
-        profile: Option<&str>,
+        state: &mut ConnectionState,
+        window_id: String,
+        profile: Option<String>,
     ) {
         if let Err(refusal) = control::require_approver(state.origin()) {
             outbound.reply(&approver_only_msg(refusal));
             return;
         }
-        let Some(entry) = self.registry.get(window_id) else {
+        let Some(entry) = self.registry.get(&window_id) else {
             outbound.reply(&window_not_found_msg());
             return;
         };
-        let answer = match self.tell_place(&entry, profile).await {
-            Ok(Told { place, block }) => DaemonMessage::TranscriptPlaceTold {
-                window_id: window_id.to_owned(),
+        let (path, place) = match told_by_cli(&entry) {
+            Ok(told) => told,
+            Err(message) => {
+                outbound.reply(&message);
+                return;
+            }
+        };
+        let check = state.place_checks.for_telling();
+        let server = Arc::clone(self);
+        let outbound = Arc::clone(outbound);
+        tokio::spawn(async move {
+            let telling = server.tell_place(&entry, &path, place.clone(), profile.as_deref());
+            let told = check
+                .run(server.config.transcript_check_timeout, telling)
+                .await;
+            let (place, block) = match told {
+                Ok(Ok(Told { place, block, .. })) => (place, block),
+                Ok(Err(message)) => {
+                    outbound.reply(&message);
+                    return;
+                }
+                Err(Unfinished::TimedOut) => (place, Some(TranscriptBlock::TimedOut)),
+                Err(Unfinished::Dropped) => {
+                    outbound.reply(&error_msg(
+                        "transcript_check_replaced",
+                        "a later request took this one's place, so the transcript was not looked \
+                         up",
+                    ));
+                    return;
+                }
+            };
+            outbound.reply(&DaemonMessage::TranscriptPlaceTold {
+                window_id,
                 place,
                 block,
-            },
-            Err(message) => message,
-        };
-        outbound.reply(&answer);
+            });
+        });
     }
 
     /// Opens a window that goes on with another's work. Everything that can
     /// refuse it is decided before the window starts, the transcript's place
     /// last, so that what is handed over is what the user saw.
+    ///
+    /// The place is told from a task of its own, so that the connection keeps
+    /// serving other messages. That ends with the connection; once the window
+    /// begins to open, nothing ends it half-way.
     pub(super) async fn handle_continue_window(
-        &self,
+        self: &Arc<Self>,
         outbound: &Arc<Outbound>,
-        state: &ConnectionState,
+        state: &mut ConnectionState,
         request: ContinueRequest,
     ) {
         if let Err(refusal) = control::require_approver(state.origin()) {
@@ -376,7 +475,7 @@ impl IpcServer {
                 OptionsFrom::Caller,
             )
             .await;
-        let mut planned = match planned {
+        let planned = match planned {
             Ok(planned) => planned,
             Err(message) => {
                 outbound.reply(&message);
@@ -394,31 +493,80 @@ impl IpcServer {
                 return;
             }
         };
-        let told = match self.tell_place(&entry, Some(&profile)).await {
-            Ok(told) => told,
-            Err(message) => {
-                outbound.reply(&message);
-                return;
+        let description = OpenDescription::for_profile(&profile, None, Some(&cwd), None);
+        let handover = Handover {
+            entry,
+            check: state.place_checks.for_opening(),
+            window_id,
+            profile,
+            request: request.to_owned(),
+            seen,
+        };
+        let server = Arc::clone(self);
+        let answer = Arc::clone(outbound);
+        self.open_when_permitted(outbound, state, &description, move |verdict| async move {
+            match verdict {
+                OpenVerdict::Approved(permit) => {
+                    tokio::spawn(async move {
+                        answer.reply(&server.hand_over(planned, handover, permit).await);
+                    });
+                }
+                OpenVerdict::Refused(message) => answer.reply(&message),
             }
+        })
+        .await;
+    }
+
+    /// Opens what was `planned` when the place still is the one seen, and
+    /// returns the answer to the user.
+    async fn hand_over(
+        &self,
+        mut planned: PlannedOpen,
+        handover: Handover,
+        permit: Permit<OpenWindow>,
+    ) -> DaemonMessage {
+        let Handover {
+            entry,
+            check,
+            window_id,
+            profile,
+            request,
+            seen,
+        } = handover;
+        let telling = async {
+            let (path, place) = told_by_cli(&entry)?;
+            self.tell_place(&entry, &path, place, Some(&profile)).await
+        };
+        let told = check
+            .run(self.config.transcript_check_timeout, telling)
+            .await;
+        let told = match told {
+            Ok(Ok(told)) => told,
+            Ok(Err(message)) => return message,
+            Err(Unfinished::TimedOut) => {
+                return error_msg(
+                    "transcript_check_timed_out",
+                    "nothing was opened: looking up where the transcript is took too long",
+                );
+            }
+            // Its connection is gone, so nobody reads this.
+            Err(Unfinished::Dropped) => return transcript_changed_msg("the requester left"),
         };
         if told.block.is_some() || told.place != seen {
-            outbound.reply(&error_msg(
-                "transcript_changed",
-                "nothing was opened: the transcript is not where it was shown to be, or can no \
-                 longer be handed over",
-            ));
-            return;
+            return transcript_changed_msg(
+                "the transcript is not where it was shown to be, or can no longer be handed over",
+            );
         }
+        planned.handed_in = told.receives_in;
         let from = entry.name();
         let record = told.place.handed_path.as_ref().unwrap_or(&told.place.path);
-        let text = compose_continue(&from, record, request);
+        let text = compose_continue(&from, record, &request);
         let prompt = planned
             .delivery
             .as_ref()
             .and_then(|delivery| launch_prompt_injection(delivery, &text));
         let Some(prompt) = prompt else {
-            outbound.reply(&no_launch_prompt_msg());
-            return;
+            return no_launch_prompt_msg();
         };
         planned.injections.push(prompt);
         let provenance = WindowProvenance {
@@ -432,45 +580,27 @@ impl IpcServer {
             },
             ..WindowProvenance::default()
         };
-        let description = OpenDescription::for_profile(&profile, None, Some(&cwd), None);
-        let registry = Arc::clone(&self.registry);
-        let config = self.config.clone();
-        let answer = Arc::clone(outbound);
-        self.open_when_permitted(outbound, state, &description, move |verdict| async move {
-            let message = match verdict {
-                OpenVerdict::Approved(permit) => {
-                    match open_planned(&registry, &config, planned, provenance, permit).await {
-                        Ok(opened) => opened_message(opened),
-                        Err(err) => window_open_error_msg(&err),
-                    }
-                }
-                OpenVerdict::Refused(message) => message,
-            };
-            answer.reply(&message);
-        })
-        .await;
+        match open_planned(&self.registry, &self.config, planned, provenance, permit).await {
+            Ok(opened) => opened_message(opened),
+            Err(err) => window_open_error_msg(&err),
+        }
     }
 
-    /// The place of the transcript of `entry`, and with `receiver` whether its
-    /// CLI can be handed it.
+    /// Fills in `place`, that of the transcript of `entry` at `path`, and with
+    /// `receiver` tells whether its CLI can be handed it.
     ///
     /// # Errors
     ///
-    /// The refusal to answer with when no place is known, or `receiver` names
-    /// no profile.
+    /// The refusal to answer with when `receiver` names no profile.
     // The error is the wire message itself, as in `plan_from_profile`.
     #[allow(clippy::result_large_err)]
     async fn tell_place(
         &self,
         entry: &WindowEntry,
+        path: &TranscriptPath,
+        mut place: TranscriptPlace,
         receiver: Option<&str>,
     ) -> Result<Told, DaemonMessage> {
-        let Some(path) = entry.transcript() else {
-            return Err(error_msg(
-                "transcript_unknown",
-                "the window's CLI has not told where its transcript is",
-            ));
-        };
         let source = match entry.launch_profile() {
             Some(profile) => self.read_whole_profile(profile).await,
             None => None,
@@ -486,21 +616,22 @@ impl IpcServer {
             },
             None => None,
         };
-        let mut place = TranscriptPlace {
-            path: path.as_str().to_owned(),
-            real_path: None,
-            handed_path: None,
-            usual: TranscriptUsual::Unknown,
-            environment: entry.environment().map(|own| own.name.clone()),
+        let examined = self
+            .examine(&mut place, entry, path, source.as_ref(), receiver.as_ref())
+            .await;
+        let (receives_in, block) = match examined {
+            Ok(receives_in) => (receives_in, None),
+            Err(block) => (None, Some(block)),
         };
-        let block = self
-            .examine(&mut place, entry, &path, source.as_ref(), receiver.as_ref())
-            .await
-            .err();
-        Ok(Told { place, block })
+        Ok(Told {
+            place,
+            block,
+            receives_in,
+        })
     }
 
-    /// Fills in `place`, that of `path`, as far as it can be told.
+    /// Fills in `place`, that of `path`, as far as it can be told, and returns
+    /// the environment of `receiver`, `None` for the daemon's host.
     ///
     /// # Errors
     ///
@@ -512,7 +643,7 @@ impl IpcServer {
         path: &TranscriptPath,
         source: Option<&Profile>,
         receiver: Option<&Profile>,
-    ) -> Result<(), TranscriptBlock> {
+    ) -> Result<Option<LaunchEnvironment>, TranscriptBlock> {
         let config = &self.config;
         let permits = &self.mcp_launch_listings;
         let site = site_of_window(config, permits, entry, source, path)?;
@@ -526,12 +657,18 @@ impl IpcServer {
             return Err(TranscriptBlock::Unreadable);
         }
         place.real_path = end.linked.then(|| end.real_path.clone());
-        place.usual = usual_place(config, source, &site, path.form(), &end).await;
-        if let Some(receiver) = receiver {
-            let to = site_of_launch(config, permits, receiver).await?;
-            place.handed_path = path_for(config, &site, &to, &end.real_path).await?;
-        }
-        Ok(())
+        (place.usual, place.usual_leads_to) =
+            usual_place(config, source, &site, path.form(), &end).await;
+        let Some(receiver) = receiver else {
+            return Ok(None);
+        };
+        let to = site_of_launch(config, permits, receiver).await?;
+        // The file that was judged is handed over, not a link to it, which may
+        // lead elsewhere by the time it is read.
+        place.handed_path = path_for(config, &site, &to, &end.real_path)
+            .await?
+            .or_else(|| place.real_path.clone());
+        Ok(to.map(|guest| guest.environment))
     }
 
     /// The whole profile `profile_id`, `None` when it cannot be read.

@@ -783,6 +783,10 @@ pub enum WindowOpenError {
     /// total-entry cap, or the workspace-walk permit gate.
     #[error("too many windows are open")]
     ResourceExhausted,
+    /// The CLI would start in another environment than the one it was to be
+    /// handed a transcript's place for.
+    #[error("the new window's CLI would no longer start in the environment the place was told for")]
+    EnvironmentChanged,
     /// The daemon is ending every window: an open asked for once that began
     /// is refused, so no window is left running past it.
     #[error("the daemon is shutting down")]

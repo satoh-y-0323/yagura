@@ -48,6 +48,7 @@ pub(crate) mod mcp_registration;
 mod model;
 mod notice_queue;
 mod permit;
+mod place_check;
 pub mod plan;
 mod profile_detail;
 mod profile_enabled;
@@ -278,6 +279,9 @@ struct ConnectionState {
     /// This connection's listings in flight, one per target: dropped with the
     /// connection, it cancels every one of them.
     listings: listing_turn::ListingTurns<listing_turn::ListingTarget>,
+    /// This connection's checks of where a transcript is: dropped with the
+    /// connection, it ends every one of them.
+    place_checks: place_check::PlaceChecks,
 }
 
 /// A caller that stays one across calls: one direct IPC connection, or one
@@ -367,6 +371,7 @@ impl ConnectionState {
             held_read: inbox::HeldSlot::default(),
             report_receipt: None,
             listings: listing_turn::ListingTurns::new(),
+            place_checks: place_check::PlaceChecks::new(),
         }
     }
 
@@ -578,6 +583,10 @@ struct PlannedOpen {
     takes_role: bool,
     /// Whether the profile's hooks tell where the CLI's transcript is.
     names_transcript: bool,
+    /// The environment the launch is handed a transcript's place for: in any
+    /// other it would name another file, so the window is not opened. `None`
+    /// for a launch that is handed none, or on the daemon's own host.
+    handed_in: Option<crate::transcript_place::LaunchEnvironment>,
     /// Decides, right before spawn, whether the window is handed the room's
     /// introduction.
     chat: Arc<chat::ChatRuntime>,
@@ -1780,7 +1789,7 @@ impl IpcServer {
     /// Decodes and dispatches one complete frame body, answering it through
     /// a side made for it that returns its `correlation_id`.
     async fn handle_frame(
-        &self,
+        self: &Arc<Self>,
         connection: &Arc<ConnectionOutbound>,
         body: &[u8],
         state: &mut ConnectionState,
@@ -2019,8 +2028,7 @@ impl IpcServer {
                 FrameOutcome::Continue
             }
             Ok(ClientMessage::GetTranscriptPlace { window_id, profile }) => {
-                self.handle_get_transcript_place(outbound, state, &window_id, profile.as_deref())
-                    .await;
+                self.handle_get_transcript_place(outbound, state, window_id, profile);
                 FrameOutcome::Continue
             }
             Ok(ClientMessage::ContinueWindow {
@@ -3320,6 +3328,7 @@ impl IpcServer {
             limits: launch.limits,
             takes_role: launch.takes_role,
             names_transcript: launch.names_transcript,
+            handed_in: None,
             chat: Arc::clone(&self.chat),
             startup_role: None,
         };
@@ -6725,7 +6734,7 @@ async fn open_planned(
     let identity = planned
         .host_paths
         .as_ref()
-        .filter(|_| planned.names_transcript)
+        .filter(|_| planned.names_transcript || planned.handed_in.is_some())
         .and_then(continue_window::identity_tool);
     // A table whose path cannot be converted is left out here; a `[hooks]`
     // table left out this way settles as left out at spawn.
@@ -6795,6 +6804,9 @@ async fn open_planned(
         wake_place(config, &planned.launch.profile, state_base),
         continue_window::launch_environment(config, identity)
     );
+    if planned.handed_in.is_some() && environment != planned.handed_in {
+        return Err(WindowOpenError::EnvironmentChanged);
+    }
     // Whether the launch can start with them is judged on its spawn argv.
     for turned_off in [disable, deny, deny_in_settings].into_iter().flatten() {
         insert_before_launch_prompt(&mut planned.injections, turned_off.into_injection());
@@ -6815,7 +6827,7 @@ async fn open_planned(
             // The open itself sets it.
             report_owed: None,
             transcript: None,
-            environment,
+            environment: environment.filter(|_| planned.names_transcript),
             continues: provenance.facts.continues.clone(),
         },
         names_transcript: planned.names_transcript,
@@ -7818,6 +7830,9 @@ fn window_open_error_msg(err: &WindowOpenError) -> DaemonMessage {
             "resource_exhausted",
             "the daemon already holds the maximum number of windows",
         ),
+        WindowOpenError::EnvironmentChanged => {
+            continue_window::transcript_changed_msg(&err.to_string())
+        }
         WindowOpenError::ShuttingDown => error_msg("invalid_state", "the daemon is shutting down"),
         WindowOpenError::AttachmentNotFound => plan::attachment_not_found_msg(),
         WindowOpenError::AttachmentUnwritable => {

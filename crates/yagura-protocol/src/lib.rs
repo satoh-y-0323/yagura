@@ -381,7 +381,10 @@
 //! ([`ClientMessage::GetTranscriptPlace`], answered with
 //! [`DaemonMessage::TranscriptPlaceTold`]) and has a new window opened that is
 //! handed it ([`ClientMessage::ContinueWindow`]); every other caller is refused
-//! both, so the place is told to the user alone. [`WindowInfo`] carries an
+//! both, so the place is told to the user alone. A place also tells when the
+//! folder its CLI usually uses is itself a link
+//! ([`TranscriptUsual::Linked`]), and a check has a time limit
+//! ([`TranscriptBlock::TimedOut`]). [`WindowInfo`] carries an
 //! optional `transcript_expected`, whether the window's CLI tells its place at
 //! all, and an optional `continues` ([`Continuation`]), which window's work it
 //! goes on with and whether its CLI has started on it. A [`ProfileInfo`]
@@ -2520,12 +2523,17 @@ pub struct TranscriptPlace {
     /// from the wire when `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub real_path: Option<String>,
-    /// The path the receiving CLI is given, when it reads files under other
-    /// names than the window's CLI does. Omitted from the wire when `None`.
+    /// The path the receiving CLI is given, when that is not `path` itself:
+    /// where its links lead, in the names the receiving CLI reads files by.
+    /// Omitted from the wire when `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub handed_path: Option<String>,
     /// Whether the file is where the window's CLI usually keeps them.
     pub usual: TranscriptUsual,
+    /// Where the usual folder that holds the file leads, for
+    /// [`TranscriptUsual::Linked`]. Omitted from the wire when `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usual_leads_to: Option<String>,
     /// The name of the environment the path is of (a WSL distribution), for a
     /// CLI that does not run on the daemon's own host. Omitted from the wire
     /// when `None`.
@@ -2537,8 +2545,11 @@ pub struct TranscriptPlace {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TranscriptUsual {
-    /// Under a folder the CLI's profile names, links followed.
+    /// Under a folder the CLI's profile names.
     Inside,
+    /// Under a folder the CLI's profile names that is a link, or is reached
+    /// through one below the home folder.
+    Linked,
     /// Outside every such folder.
     Outside,
     /// The profile names no such folder, or it cannot be told. Also what a
@@ -2562,6 +2573,8 @@ pub enum TranscriptBlock {
     /// The place has no name in the receiving CLI's environment that is sure
     /// to be the same file.
     NotConvertible,
+    /// The daemon could not tell it in the time a check may take.
+    TimedOut,
     /// The place could not be looked at. Also what a value this build does
     /// not know reads as (R3).
     #[serde(other)]
@@ -3726,6 +3739,11 @@ pub enum ClientMessage {
     /// can be handed to the CLI of `profile`. Answered with
     /// [`DaemonMessage::TranscriptPlaceTold`]; nothing is opened or handed
     /// over. Only accepted from an approver.
+    ///
+    /// The connection is served meanwhile, so the answer may come after those
+    /// to later requests. A later one of these, or a
+    /// [`ClientMessage::ContinueWindow`], ends it with the error
+    /// `transcript_check_replaced`.
     GetTranscriptPlace {
         /// The window whose transcript it is.
         window_id: String,
@@ -3743,7 +3761,8 @@ pub enum ClientMessage {
     /// [`DaemonMessage::WindowOpened`], or with the error
     /// `transcript_changed` when the place is no longer the one seen or cannot
     /// be handed over: nothing was opened, and
-    /// [`ClientMessage::GetTranscriptPlace`] tells what it is now.
+    /// [`ClientMessage::GetTranscriptPlace`] tells what it is now. The
+    /// connection is served meanwhile, as it is for that one.
     ContinueWindow {
         /// The window whose work goes on. It is left as it is.
         window_id: String,

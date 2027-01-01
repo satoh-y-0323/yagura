@@ -62,7 +62,8 @@
           "handed_path": "string",
           "path": "string",
           "real_path": "string",
-          "usual": "string"
+          "usual": "string",
+          "usual_leads_to": "string"
         },
         "type": "string",
         "window_id": "string"
@@ -1450,7 +1451,8 @@
           "handed_path": "string",
           "path": "string",
           "real_path": "string",
-          "usual": "string"
+          "usual": "string",
+          "usual_leads_to": "string"
         },
         "type": "string",
         "window_id": "string"
@@ -1766,10 +1768,12 @@
       "not_a_file",
       "not_convertible",
       "on_network",
+      "timed_out",
       "unreadable"
     ],
     "TranscriptUsual": [
       "inside",
+      "linked",
       "outside",
       "unknown"
     ],

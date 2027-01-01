@@ -449,6 +449,12 @@ pub struct DaemonConfig {
     /// this bound: a shorter one leaves such windows without a wake file too.
     pub mcp_listing_timeout: Duration,
 
+    /// How long telling where a window's transcript is, and whether another
+    /// CLI can be handed it, may take in all. It runs several of a profile's
+    /// `[host_paths]` tools one after another, each within
+    /// [`DaemonConfig::mcp_listing_timeout`]. Defaults to 30 seconds.
+    pub transcript_check_timeout: Duration,
+
     /// The `yagura-holder` executable every window is kept by. `None` (the
     /// default) opens no window; the daemon binary sets the holder shipped
     /// beside itself.
@@ -597,6 +603,9 @@ const DEFAULT_MCP_REGISTRATION_STATUS_MAX_CONCURRENT: usize = 2;
 
 /// Default value of [`DaemonConfig::mcp_listing_timeout`], in seconds.
 const DEFAULT_MCP_LISTING_TIMEOUT_SECS: u64 = 10;
+
+/// Default value of [`DaemonConfig::transcript_check_timeout`], in seconds.
+const DEFAULT_TRANSCRIPT_CHECK_TIMEOUT_SECS: u64 = 30;
 
 /// Every `DaemonConfig` value the daemon binary resolves at startup.
 ///
@@ -768,6 +777,7 @@ impl Default for DaemonConfig {
             mcp_registration_max_output_bytes: DEFAULT_MCP_REGISTRATION_MAX_OUTPUT_BYTES,
             mcp_registration_status_max_concurrent: DEFAULT_MCP_REGISTRATION_STATUS_MAX_CONCURRENT,
             mcp_listing_timeout: Duration::from_secs(DEFAULT_MCP_LISTING_TIMEOUT_SECS),
+            transcript_check_timeout: Duration::from_secs(DEFAULT_TRANSCRIPT_CHECK_TIMEOUT_SECS),
             holder_exe: None,
             holder_place: None,
             status_boot: None,

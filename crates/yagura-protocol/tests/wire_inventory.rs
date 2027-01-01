@@ -376,6 +376,7 @@ wire_sample!(struct TranscriptPlace {
     real_path,
     handed_path,
     usual,
+    usual_leads_to,
     environment,
 });
 wire_sample!(struct StatusDetail { seq, kind, text, at_ms, wants_answer });
@@ -1580,6 +1581,7 @@ fn profile_capability_wire_variants() -> BTreeSet<String> {
 fn transcript_usual_wire_variants() -> BTreeSet<String> {
     [
         TranscriptUsual::Inside,
+        TranscriptUsual::Linked,
         TranscriptUsual::Outside,
         TranscriptUsual::Unknown,
     ]
@@ -1587,6 +1589,7 @@ fn transcript_usual_wire_variants() -> BTreeSet<String> {
     .map(|usual| {
         let hand = match &usual {
             TranscriptUsual::Inside => "inside",
+            TranscriptUsual::Linked => "linked",
             TranscriptUsual::Outside => "outside",
             TranscriptUsual::Unknown => "unknown",
         };
@@ -1602,6 +1605,7 @@ fn transcript_block_wire_variants() -> BTreeSet<String> {
         TranscriptBlock::OnNetwork,
         TranscriptBlock::EnvironmentUnknown,
         TranscriptBlock::NotConvertible,
+        TranscriptBlock::TimedOut,
         TranscriptBlock::Unreadable,
     ]
     .into_iter()
@@ -1612,6 +1616,7 @@ fn transcript_block_wire_variants() -> BTreeSet<String> {
             TranscriptBlock::OnNetwork => "on_network",
             TranscriptBlock::EnvironmentUnknown => "environment_unknown",
             TranscriptBlock::NotConvertible => "not_convertible",
+            TranscriptBlock::TimedOut => "timed_out",
             TranscriptBlock::Unreadable => "unreadable",
         };
         serde_spelling(&block, hand)
