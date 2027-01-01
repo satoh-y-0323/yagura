@@ -416,6 +416,7 @@ export const dummyMessages = {
     readingPlace: 'DUMMY_continuing_readingPlace',
     mayBePrevious: 'DUMMY_continuing_mayBePrevious',
     outsideUsual: 'DUMMY_continuing_outsideUsual',
+    linkedUsual: (leadsTo) => `DUMMY_continuing_linkedUsual(${leadsTo ?? ''})`,
     disclosures: {
       readsAll: 'DUMMY_continuing_readsAll',
       mayBeSent: 'DUMMY_continuing_mayBeSent',
@@ -429,7 +430,9 @@ export const dummyMessages = {
       environment_unknown: 'DUMMY_continuing_environment_unknown',
       not_convertible: 'DUMMY_continuing_not_convertible',
       unreadable: 'DUMMY_continuing_unreadable',
+      timed_out: 'DUMMY_continuing_timed_out',
     },
+    checkAgain: 'DUMMY_continuing_checkAgain',
     placeFailed: 'DUMMY_continuing_placeFailed',
     chooseCli: 'DUMMY_continuing_chooseCli',
     writeRequest: 'DUMMY_continuing_writeRequest',

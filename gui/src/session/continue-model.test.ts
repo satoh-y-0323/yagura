@@ -7,12 +7,15 @@ import { describe, expect, it } from 'vitest';
 import { narrowWindowInfo, type WindowInfo } from '../ipc/session-boundary';
 import { continuing } from '../ui-messages';
 import {
+  followContinued,
   newReceipt,
   placeLines,
+  receiptOf,
   receiptText,
   requestRefusal,
   REQUEST_MAX_BYTES,
   withWindowList,
+  type Continued,
   type Receipt,
 } from './continue-model';
 
@@ -140,6 +143,45 @@ describe('withWindowList', () => {
 
   it('reads nothing off another window', () => {
     expect(outcomes([listed({ ...STARTED, window_id: 'w3' })])).toEqual(['unconfirmed']);
+  });
+});
+
+describe('followContinued', () => {
+  const both: Continued<string>[] = [
+    { opening: 'first', receipt: newReceipt('w2') },
+    { opening: 'second', receipt: newReceipt('w3') },
+  ];
+  const second = listed({ window_id: 'w3' });
+
+  it('tells the end of a window while the one continued after it is still waited for', () => {
+    const dialog = { opening: 'second', isOpen: true };
+
+    const { continued, ended } = followContinued(both, [listed(ENDED), second], dialog);
+
+    expect(ended.map(({ windowId, outcome }) => [windowId, outcome])).toEqual([
+      ['w2', { kind: 'ended', exitCode: 3 }],
+    ]);
+    // What is settled is told once and then followed no more.
+    expect(continued.map(({ opening }) => opening)).toEqual(['second']);
+    expect(followContinued(continued, [listed(ENDED), second], dialog).ended).toEqual([]);
+  });
+
+  it('leaves the end to the dialog of that window while it is open', () => {
+    const list = [listed(ENDED), second];
+    const told = followContinued(both, list, { opening: 'first', isOpen: true });
+    const closed = followContinued(both, list, { opening: 'first', isOpen: false });
+
+    expect(told.ended).toEqual([]);
+    expect(receiptOf(told.continued, 'first')?.outcome.kind).toBe('ended');
+    expect(closed.ended).toHaveLength(1);
+  });
+
+  it('shows a dialog only what was opened from it, in whichever order the windows opened', () => {
+    const answeredLate = [...both].reverse();
+
+    expect(receiptOf(answeredLate, 'second')?.windowId).toBe('w3');
+    expect(receiptOf(answeredLate, 'first')?.windowId).toBe('w2');
+    expect(receiptOf(answeredLate, 'third')).toBeNull();
   });
 });
 

@@ -105,6 +105,59 @@ export function withWindowList(receipt: Receipt, windows: readonly WindowInfo[])
     : { ...receipt, name };
 }
 
+/** A window opened from one opening of the dialog, and what has become of it. */
+export interface Continued<Opening> {
+  opening: Opening;
+  receipt: Receipt;
+}
+
+/** The dialog that continues a window's work: its last opening, and whether it is still there. */
+export interface ContinueDialogState<Opening> {
+  opening: Opening;
+  isOpen: boolean;
+}
+
+/**
+ * Every window in `continued` after a window list. Those that are settled are
+ * left out, except the one the dialog is of; `ended` are the ones that have
+ * just ended without having received their request and that no dialog tells of.
+ */
+export function followContinued<Opening>(
+  continued: readonly Continued<Opening>[],
+  windows: readonly WindowInfo[],
+  dialog: ContinueDialogState<Opening>
+): { continued: Continued<Opening>[]; ended: Receipt[] } {
+  const followed = continued.map(({ opening, receipt }) => ({
+    opening,
+    before: receipt,
+    receipt: withWindowList(receipt, windows),
+  }));
+  return {
+    continued: followed
+      .filter(
+        ({ opening, receipt }) =>
+          receipt.outcome.kind === 'unconfirmed' || opening === dialog.opening
+      )
+      .map(({ opening, receipt }) => ({ opening, receipt })),
+    ended: followed
+      .filter(
+        ({ opening, before, receipt }) =>
+          receipt !== before &&
+          receipt.outcome.kind === 'ended' &&
+          !(dialog.isOpen && opening === dialog.opening)
+      )
+      .map(({ receipt }) => receipt),
+  };
+}
+
+/** The receipt the dialog of `opening` tells, `null` while it has opened nothing. */
+export function receiptOf<Opening>(
+  continued: readonly Continued<Opening>[],
+  opening: Opening
+): Receipt | null {
+  return continued.find((one) => one.opening === opening)?.receipt ?? null;
+}
+
 /** The heading and the sentence a receipt is told by. */
 export function receiptText({ name, outcome }: Receipt): { heading: UiText; text: UiText } {
   switch (outcome.kind) {

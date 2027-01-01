@@ -11,6 +11,7 @@
   import type { UiText } from '../display/ui-text';
   import type { TranscriptPlace } from '../ipc/session-boundary';
   import { placeLines } from '../session/continue-model';
+  import { formatWholePathForDisplay } from '../display/untrusted-text';
   import { continuing } from '../ui-messages';
   import FormNotice from './FormNotice.svelte';
   import { keepFocus } from './focus-keeper';
@@ -27,6 +28,8 @@
   export let hasChanged: boolean;
   /** The id of `block`'s element, for the button it keeps from acting. */
   export let blockId: string;
+  /** Asks for the place anew. */
+  export let onCheckAgain: () => void;
 
   instanceCount += 1;
   const headingId = `handed-place-${instanceCount}`;
@@ -37,6 +40,15 @@
   export function focus(): void {
     region?.focus();
   }
+
+  /** The button goes while the answer is awaited, so the focus goes to what it is about. */
+  function checkAgain(): void {
+    focus();
+    onCheckAgain();
+  }
+
+  $: linkedTo =
+    place?.usual_leads_to === undefined ? null : formatWholePathForDisplay(place.usual_leads_to);
 </script>
 
 <!-- A stop for Tab, so that it is read before the button and a long place can be scrolled to. -->
@@ -66,6 +78,8 @@
       <p>{continuing.mayBePrevious}</p>
       {#if place.usual === 'outside'}
         <FormNotice text={continuing.outsideUsual} />
+      {:else if place.usual === 'linked'}
+        <FormNotice text={continuing.linkedUsual(linkedTo)} />
       {/if}
     {/if}
     {#if block !== null}
@@ -76,6 +90,16 @@
           <FormNotice text={block} />
         {/if}
       </div>
+      {#if !isAsking}
+        <button
+          type="button"
+          class="btn btn-secondary handed-place__again"
+          aria-describedby={blockId}
+          on:click={checkAgain}
+        >
+          {continuing.checkAgain}
+        </button>
+      {/if}
     {/if}
     <ul class="handed-place__disclosures">
       <li>{continuing.disclosures.readsAll}</li>
@@ -137,6 +161,10 @@
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     user-select: text;
+  }
+
+  .handed-place__again {
+    align-self: flex-start;
   }
 
   .handed-place__disclosures {

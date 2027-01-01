@@ -17,6 +17,7 @@ function read(props: Record<string, unknown>): string {
       isAsking: false,
       hasChanged: false,
       blockId: 'block',
+      onCheckAgain: () => undefined,
       ...props,
     },
   });
@@ -48,6 +49,24 @@ describe('HandedPlace', () => {
       false,
       false,
     ]);
+  });
+
+  it('says where the usual folder leads when that folder is a link', () => {
+    const place = { path: '/s.jsonl', usual: 'linked', usual_leads_to: '/data/re\u00a0cords' };
+    const text = read({ place });
+
+    expect(text).toMatch(/is a link, which leads to \/data\/re\\\S+cords\./);
+    expect(read({})).not.toContain('is a link');
+  });
+
+  it('offers to check again once there is a reason, and not while it is being checked', () => {
+    const offers = (props: Record<string, unknown>): boolean =>
+      read(props).includes(continuing.checkAgain);
+
+    expect(offers({ place: null, block: continuing.placeFailed })).toBe(true);
+    expect(offers({ block: continuing.blocks.timed_out })).toBe(true);
+    expect(offers({ place: null, block: continuing.readingPlace, isAsking: true })).toBe(false);
+    expect(offers({})).toBe(false);
   });
 
   it('says why it cannot be handed over, and still shows the place', () => {

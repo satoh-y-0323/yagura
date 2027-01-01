@@ -6728,6 +6728,10 @@ test("the work of a window goes on in another CLI by the keyboard alone, and cou
         await tabTo("Quitter");
         await press(KEYS.down);
         await focusIsOnControl(page, "Taker");
+        assert.match(
+          await page.run("return arguments[0].innerText", await page.find(dialog)),
+          /Command:.*taker\.mjs/,
+        );
         // Everything there is to know is said before the button, and the place is whole.
         await tabTo("What is handed over");
         const told = await waitFor("the place", async () => {
@@ -6898,8 +6902,20 @@ test("the work of a window does not go on from another transcript than the one s
       assert.ok(!existsSync(taken), "a window was opened");
 
       writeFileSync(second, "second");
-      await page.click(part("radio", "Quitter", dialog));
+      await page.click(button("Check again", dialog));
       await waitFor("the place to be there", async () => !(await isOff()));
+      await page.click(part("radio", "Quitter", dialog));
+      await waitFor("the place for the other CLI", async () => !(await isOff()));
+      // The folder goes out as it was written: a space in front of it makes it another.
+      const says = async () =>
+        page.run("return arguments[0].innerText", await page.find(dialog));
+      const folder = part("textbox", "Folder", dialog);
+      await page.fill(folder, ` ${app.project}`);
+      await page.click(open);
+      await waitFor("the refusal of the folder", async () =>
+        /Nothing was handed over/.test(await says()),
+      );
+      await page.fill(folder, app.project);
       await page.click(open);
       const result = part("dialog", "Continuing author");
       const receipt = part("status", "", result);

@@ -24,7 +24,7 @@
     type Receipt,
   } from '../session/continue-model';
   import type { WindowEntry } from '../stores/window-registry';
-  import { buttons, continuing, describeOperationFailure } from '../ui-messages';
+  import { buttons, continuing, describeOperationFailure, forms } from '../ui-messages';
   import type { ProfileOption } from './add-window-dialog-types';
   import FolderField from './FolderField.svelte';
   import FormNotice from './FormNotice.svelte';
@@ -164,6 +164,8 @@
     }
   }
 
+  $: chosen = profileOptions.find(({ id }) => id === profile);
+
   let block: UiText | null;
   $: block =
     place.kind === 'asking'
@@ -199,7 +201,7 @@
       await onOpen({
         windowId: source.windowId,
         profile,
-        cwd: cwd.trim(),
+        cwd,
         request,
         seen: place.reply.place,
       });
@@ -277,6 +279,16 @@
           legend={continuing.cliLegend}
           {blockOf}
         />
+        {#if chosen !== undefined}
+          <p class="continue-dialog__command">
+            {forms.profileSummaryCommandLabel}
+            {#if chosen.displayCommand === ''}
+              {forms.profileSummaryCommandUnavailable}
+            {:else}
+              <code>{chosen.displayCommand}</code>
+            {/if}
+          </p>
+        {/if}
         {#if cliError !== null}
           <span class="field-error" id={cliErrorId} role="alert">
             <Icon name="circle-exclamation-point" size="sm" />
@@ -292,6 +304,7 @@
         isAsking={place.kind === 'asking'}
         {hasChanged}
         {blockId}
+        onCheckAgain={() => void lookUp()}
       />
 
       <FolderField
@@ -345,7 +358,10 @@
         </button>
       {/if}
     {:else}
-      <button type="button" class="btn btn-secondary" on:click={onClose}>{buttons.cancel}</button>
+      <!-- Once it is sent, closing the dialog does not take it back. -->
+      <button type="button" class="btn btn-secondary" on:click={onClose}>
+        {isSubmitting ? continuing.close : buttons.cancel}
+      </button>
       <button
         type="submit"
         form={formId}
@@ -366,6 +382,19 @@
     font-size: var(--text-sm);
     line-height: var(--leading);
     overflow-wrap: anywhere;
+  }
+
+  .continue-dialog__command {
+    margin: 0;
+    color: var(--fg-muted);
+    font-size: var(--text-xs);
+    overflow-wrap: anywhere;
+  }
+
+  .continue-dialog__command code {
+    font-family: var(--font-mono);
+    color: var(--fg-default);
+    white-space: pre-wrap;
   }
 
   .continue-dialog__request {

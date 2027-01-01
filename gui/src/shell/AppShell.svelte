@@ -113,7 +113,13 @@
     type ContinueRequest,
   } from '../ipc/continue-client';
   import { pickFolder, subscribeFolderDrop } from '../ipc/folder-picker';
-  import { newReceipt, receiptText, withWindowList, type Receipt } from '../session/continue-model';
+  import {
+    followContinued,
+    newReceipt,
+    receiptOf,
+    receiptText,
+    type Continued,
+  } from '../session/continue-model';
   import { startFramePull, type FramePull } from '../ipc/frame-pull';
   import type { UiText } from '../display/ui-text';
   import type { DisplayLine } from '../display/untrusted-text';
@@ -595,8 +601,8 @@
   // The dialog that continues a window's work in another CLI. Each opening is a new object.
   let continueDialog: { source: WindowEntry | null } = { source: null };
   let isContinueDialogOpen = false;
-  /** What was opened last from that dialog; followed after it is closed, until it is settled. */
-  let continued: { opening: typeof continueDialog; receipt: Receipt } | null = null;
+  /** What was opened from that dialog; each is followed after it is closed, until it is settled. */
+  let continued: Continued<typeof continueDialog>[] = [];
 
   // Rename dialog state
   let renameDialog: { isOpen: boolean; entry: WindowEntry | null } = {
@@ -4767,23 +4773,19 @@
   }
 
   /**
-   * Brings the receipt of the window opened to go on with another's work up to
-   * a window list. Its end is told where its dialog no longer does.
+   * Brings the receipts of the windows opened to go on with another's work up
+   * to a window list. An end is told where no dialog does.
    */
-  function followContinued(windows: readonly WindowInfo[]): void {
-    if (continued === null) {
-      return;
-    }
-    const { opening, receipt: before } = continued;
-    const receipt = withWindowList(before, windows);
-    continued = { opening, receipt };
-    if (
-      receipt !== before &&
-      receipt.outcome.kind === 'ended' &&
-      !(isContinueDialogOpen && opening === continueDialog) &&
-      !get(shell).closingHere.has(receipt.windowId)
-    ) {
-      recordFailure('operation-failure', receiptText(receipt).text);
+  function followReceipts(windows: readonly WindowInfo[]): void {
+    const followed = followContinued(continued, windows, {
+      opening: continueDialog,
+      isOpen: isContinueDialogOpen,
+    });
+    continued = followed.continued;
+    for (const receipt of followed.ended) {
+      if (!get(shell).closingHere.has(receipt.windowId)) {
+        recordFailure('operation-failure', receiptText(receipt).text);
+      }
     }
   }
 
@@ -4795,7 +4797,7 @@
         liveWindows.push(info);
       }
     }
-    followContinued(windows);
+    followReceipts(windows);
     // Along with its windows, so the work area never shows as empty in between.
     firstWindowList.read();
     const livePaneIds = [...get(panes).keys()];
@@ -5237,7 +5239,7 @@
       }
       throw error;
     }
-    continued = { opening, receipt: newReceipt(opened.windowId) };
+    continued = [...continued, { opening, receipt: newReceipt(opened.windowId) }];
     if (opened.detectionWarning !== null) {
       noticeState = {
         ...noticeState,
@@ -6055,7 +6057,7 @@
   profileWarning={profileListRead.warning}
   askPlace={invokeGetTranscriptPlace}
   onOpen={openContinued}
-  receipt={continued?.opening === continueDialog ? continued.receipt : null}
+  receipt={receiptOf(continued, continueDialog)}
   pickFolder={pickFolderOrNone}
   onGoToWindow={goToContinued}
   onClose={closeContinueDialog}

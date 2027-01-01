@@ -971,6 +971,9 @@ export const messagesEn = {
       'Right after you switch conversations in the window, this may still be the transcript of the previous one.',
     outsideUsual:
       "This is outside the folder where this window's CLI usually keeps its transcripts. Make sure it is the file you mean.",
+    /** `leadsTo` is `null` when the daemon did not say. */
+    linkedUsual: (leadsTo: DisplayLine | null): string =>
+      `The folder where this window's CLI usually keeps its transcripts is a link${leadsTo === null ? '' : `, which leads to ${leadsTo}`}. Make sure the transcripts are meant to be there.`,
     /** What handing the place over means, each a line of its own. */
     disclosures: {
       readsAll: 'The new CLI can read the whole original conversation.',
@@ -991,7 +994,10 @@ export const messagesEn = {
       not_convertible:
         "yagura can't work out a path by which the new CLI is sure to read the same file, so it can't be handed over. Choose a CLI that runs where this one does.",
       unreadable: "yagura couldn't check this place, so it can't be handed over.",
+      timed_out:
+        "Checking this place took too long, so it can't be handed over. The environment it belongs to may not be answering.",
     },
+    checkAgain: 'Check again',
     placeFailed: 'Could not look up the transcript',
     chooseCli: 'Choose a CLI to continue in',
     writeRequest: 'Write the next request',

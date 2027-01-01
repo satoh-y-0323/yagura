@@ -1929,12 +1929,17 @@ export interface TranscriptPlace {
   handed_path?: string;
   /** Whether the file is where the window's CLI usually keeps them. */
   usual: TranscriptUsual;
+  /** Where the usual folder leads, when `usual` is `'linked'`. */
+  usual_leads_to?: string;
   /** The environment the path is of, for a CLI that does not run on the daemon's own host. */
   environment?: string;
 }
 
-/** Whether a transcript is where its CLI usually keeps them; `'unknown'` when it cannot be told. */
-export type TranscriptUsual = 'inside' | 'outside' | 'unknown';
+/**
+ * Whether a transcript is where its CLI usually keeps them: `'linked'` when it
+ * is, but that folder is itself a link, and `'unknown'` when it cannot be told.
+ */
+export type TranscriptUsual = 'inside' | 'linked' | 'outside' | 'unknown';
 
 /** Why a place cannot be handed to another CLI. */
 export type TranscriptBlock =
@@ -1943,7 +1948,8 @@ export type TranscriptBlock =
   | 'on_network'
   | 'environment_unknown'
   | 'not_convertible'
-  | 'unreadable';
+  | 'unreadable'
+  | 'timed_out';
 
 /** A place, and why it cannot be handed over when it cannot. */
 export interface TranscriptPlaceReply {
@@ -1953,6 +1959,7 @@ export interface TranscriptPlaceReply {
 
 const USUAL_VALUES: ReadonlySet<string> = new Set<TranscriptUsual>([
   'inside',
+  'linked',
   'outside',
   'unknown',
 ]);
@@ -1964,6 +1971,7 @@ const BLOCK_VALUES: ReadonlySet<string> = new Set<TranscriptBlock>([
   'environment_unknown',
   'not_convertible',
   'unreadable',
+  'timed_out',
 ]);
 
 /** @throws {BoundaryError} when the value does not match the contract. */
@@ -1976,12 +1984,14 @@ function narrowTranscriptPlace(value: unknown, context: string): TranscriptPlace
   const real_path = readOptionalString(record, 'real_path', context);
   const handed_path = readOptionalString(record, 'handed_path', context);
   const environment = readOptionalString(record, 'environment', context);
+  const usual_leads_to = readOptionalString(record, 'usual_leads_to', context);
   return {
     path: requireString(record, 'path', context),
     usual: usual as TranscriptUsual,
     ...(real_path === null ? {} : { real_path }),
     ...(handed_path === null ? {} : { handed_path }),
     ...(environment === null ? {} : { environment }),
+    ...(usual_leads_to === null ? {} : { usual_leads_to }),
   };
 }
 

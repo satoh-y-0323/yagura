@@ -41,8 +41,16 @@ describe('invokeGetTranscriptPlace', () => {
     expect(await invokeGetTranscriptPlace('w1', null)).toEqual({ place: PLACE, block: null });
   });
 
+  it('keeps where the usual folder leads when that folder is a link', async () => {
+    const place = { path: '/s.jsonl', usual: 'linked', usual_leads_to: '/data/records' };
+    invokeMock.mockResolvedValueOnce({ place });
+
+    expect((await invokeGetTranscriptPlace('w1', null)).place).toEqual(place);
+  });
+
   it.each([
     ['missing', 'missing'],
+    ['timed_out', 'timed_out'],
     ['on_network', 'on_network'],
     ['a_reason_of_a_later_daemon', 'unreadable'],
   ])('reads the block %s as %s', async (told, read) => {
