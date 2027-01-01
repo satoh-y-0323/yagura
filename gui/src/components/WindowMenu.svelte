@@ -16,6 +16,7 @@
   import type { ThemeOption } from '../theme/window-theme-options';
   import {
     buttons,
+    continuing,
     describeInterruptHint,
     describeQueuedMessages,
     describeUnknownExplanation,
@@ -49,6 +50,8 @@
   export let themeOptions: readonly ThemeOption[];
   export let onThemeChange: (event: Event & { currentTarget: HTMLSelectElement }) => void;
   export let onRename: (() => void) | undefined;
+  /** Begins continuing the window's work in another CLI. */
+  export let onContinue: () => void;
   /** What the window's CLI is called, `null` when it has none. */
   export let cliName: DisplayLine | null;
   /** Shows every window on the map; `null` while the map is shown. */
@@ -72,6 +75,7 @@
   const firstId = `window-menu-${instance}-first`;
   const lastId = `window-menu-${instance}-last`;
   const interruptBlockId = `window-menu-${instance}-interrupt-block`;
+  const continueBlockId = `window-menu-${instance}-continue-block`;
   const sizeBlockId = `window-menu-${instance}-size-block`;
   const planId = `window-menu-${instance}-plan`;
   const factId = `window-menu-${instance}-fact`;
@@ -79,6 +83,15 @@
   $: anchorRect = isOpen && anchor ? (at ?? anchor.getBoundingClientRect()) : null;
   $: interruptTarget = resolveConfirmTarget(entry.detected.status, 'interrupt');
   $: unknownExplanation = describeUnknownExplanation(entry.detected, entry.displayDetectionWarning);
+
+  /** Why the window's work cannot go on in another CLI now, `null` when it can. */
+  let continueBlock: UiText | null;
+  $: continueBlock =
+    entry.transcript === 'known'
+      ? null
+      : entry.transcript === 'never'
+        ? menus.transcriptNeverTold
+        : menus.transcriptAwaited;
 
   /** One thing the menu only tells: `value` is what `label` names, `null` when the label says it all. */
   interface Fact {
@@ -93,6 +106,18 @@
   let facts: readonly Fact[];
   $: facts = [
     ...(cliName === null ? [] : [{ key: 'cli', icon: null, label: menus.cli, value: cliName }]),
+    ...(entry.continues === null
+      ? []
+      : [
+          {
+            key: 'continues',
+            icon: null,
+            label: menus.continues,
+            value: entry.continues.started
+              ? continuing.factReceived(entry.continues.displayName)
+              : continuing.factUnconfirmed(entry.continues.displayName),
+          },
+        ]),
     { key: 'folder', icon: 'folder' as const, label: menus.folder, value: entry.displayCwd },
     ...(entry.room === null
       ? []
@@ -229,6 +254,22 @@
         >{/if}
     </button>
   {/if}
+  <button
+    type="button"
+    class="popup-menu__item"
+    class:window-menu__item--told={continueBlock !== null}
+    role="menuitem"
+    aria-disabled={continueBlock === null ? undefined : 'true'}
+    aria-describedby={continueBlock === null ? undefined : continueBlockId}
+    on:click={onContinue}
+  >
+    <span class="popup-menu__label">{menus.continueInAnotherCli}</span>
+    {#if continueBlock !== null}<span
+        id={continueBlockId}
+        class="popup-menu__badge"
+        aria-hidden="true">{continueBlock}</span
+      >{/if}
+  </button>
   {#if ticketChip !== null && onOpenTicketChip !== undefined}
     {@const chip = ticketChip}
     {@const open = onOpenTicketChip}
@@ -379,6 +420,13 @@
   .window-menu__fact--whole .window-menu__value {
     grid-column: 2 / -1;
     max-width: var(--menu-sentence-max-width);
+  }
+
+  /* A reason too long to stand beside its item goes below it. */
+  .window-menu__item--told .popup-menu__badge {
+    grid-column: 2 / -1;
+    max-width: var(--menu-sentence-max-width);
+    white-space: normal;
   }
 
   .window-theme-select {

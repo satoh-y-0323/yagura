@@ -137,6 +137,7 @@
   export let onGoToWindow: () => void;
   export let onOpenChat: (roomId: string) => void;
   export let onRenameWindow: (entry: WindowEntry) => void;
+  export let onContinueWindow: (entry: WindowEntry) => void;
   /** Moves a window to `targetIndex` of {@link order}. */
   export let onMoveWindow: (windowId: string, targetIndex: number) => void;
 
@@ -998,6 +999,7 @@
     onSeeAll={onSeeAll === null ? null : chooserFromRowMenu(onSeeAll)}
     onShowOnly={onShowOnly === null ? null : chooserFromRowMenu(onShowOnly)}
     onRename={() => chooseFromRowMenu(onRenameWindow)}
+    onContinue={() => chooseFromRowMenu(onContinueWindow)}
     onMove={menuMoves === null ? undefined : moveFromRowMenu}
     canMoveUp={menuMoves?.up ?? false}
     canMoveDown={menuMoves?.down ?? false}

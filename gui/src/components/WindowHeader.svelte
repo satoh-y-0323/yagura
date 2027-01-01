@@ -54,6 +54,8 @@
   export let onShowOnly: (() => void) | null;
   /** Callback to open the rename dialog for this window. */
   export let onRename: (() => void) | undefined = undefined;
+  /** Begins continuing this window's work in another CLI. */
+  export let onContinue: (() => void) | undefined = undefined;
   /** The reference of a plan this window owns, `null` when it owns none with one. */
   export let ticketChip: WindowTicketChip | null = null;
   /** Opens the chip's plan in the Board. */
@@ -102,6 +104,7 @@
         {cliName}
         {onSeeAll}
         {onRename}
+        {onContinue}
         {ticketChip}
         {onOpenTicketChip}
         {onShowOnly}

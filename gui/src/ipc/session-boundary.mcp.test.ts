@@ -89,6 +89,41 @@ describe('narrowWindowInfo: transcript_known', () => {
   });
 });
 
+describe('narrowWindowInfo: transcript_expected and continues', () => {
+  const CONTINUES = { window_id: 'w0', name: 'alpha', started: false };
+
+  it('reads each as not told when it is absent', () => {
+    const info = narrowWindowInfo(windowInfoWire());
+
+    expect(info).not.toHaveProperty('transcript_expected');
+    expect(info).not.toHaveProperty('continues');
+  });
+
+  it('carries both through', () => {
+    const wire = windowInfoWire({ transcript_expected: false, continues: CONTINUES });
+
+    expect(narrowWindowInfo(wire)).toMatchObject({
+      transcript_expected: false,
+      continues: CONTINUES,
+    });
+  });
+
+  it.each([
+    { label: 'an expectation that is no boolean', fields: { transcript_expected: 'yes' } },
+    { label: 'a continuation that is no record', fields: { continues: 'w0' } },
+    {
+      label: 'a receipt that is no boolean',
+      fields: { continues: { ...CONTINUES, started: 1 } },
+    },
+    {
+      label: 'a continuation without its window',
+      fields: { continues: { name: 'alpha', started: true } },
+    },
+  ])('refuses $label', ({ fields }) => {
+    expect(() => narrowWindowInfo(windowInfoWire(fields))).toThrow(BoundaryError);
+  });
+});
+
 describe('narrowStatusPayload: mcp_connected is not part of the status push', () => {
   it('does not carry mcp_connected even when the payload holds one', () => {
     const payload = narrowStatusPayload({

@@ -59,6 +59,22 @@ export interface WindowDisplay {
   restoreBounds: Rect | null;
 }
 
+/**
+ * What is known of where a window's CLI keeps the transcript of its
+ * conversation: the daemon knows the place, the CLI may still tell it, or the
+ * CLI is one that never does.
+ */
+export type TranscriptFact = 'known' | 'awaited' | 'never';
+
+/** The window another one goes on with the work of. */
+export interface ContinuedWindow {
+  windowId: string;
+  /** Its name when the other window was opened. */
+  displayName: DisplayLine;
+  /** Whether the window that goes on has reported that it started on its first request. */
+  started: boolean;
+}
+
 /** One open window, as the view needs it. */
 export interface WindowEntry {
   /** Opaque window id assigned by the daemon. */
@@ -114,6 +130,10 @@ export interface WindowEntry {
    * arrived, `null` while the daemon has reported nothing about it.
    */
   statusReportsMissing: boolean | null;
+  /** What is known of where the window's CLI keeps its transcript; see {@link TranscriptFact}. */
+  transcript: TranscriptFact;
+  /** The window whose work this one was opened to go on with, `null` for any other window. */
+  continues: ContinuedWindow | null;
   /**
    * How many messages wait in the window's inbox, present only while at least
    * one does; see {@link queuedCountOf}.
@@ -561,6 +581,24 @@ function snapshotFields(
   };
 }
 
+/** A place not told yet stays `'awaited'` unless the daemon says that it never will be. */
+function transcriptFactOf(info: WindowInfo): TranscriptFact {
+  if (info.transcript_known === true) {
+    return 'known';
+  }
+  return info.transcript_expected === false ? 'never' : 'awaited';
+}
+
+function continuedWindowOf({ continues }: WindowInfo): ContinuedWindow | null {
+  return continues === undefined
+    ? null
+    : {
+        windowId: continues.window_id,
+        displayName: sanitizeForDisplay(continues.name),
+        started: continues.started,
+      };
+}
+
 function toEntry(info: WindowInfo, zOrder: number): WindowEntry {
   const entry: WindowEntry = {
     windowId: info.window_id,
@@ -576,6 +614,8 @@ function toEntry(info: WindowInfo, zOrder: number): WindowEntry {
     statusBoot: info.status_boot ?? null,
     mcpConnected: info.mcp_connected ?? null,
     statusReportsMissing: info.status_reports_missing ?? null,
+    transcript: transcriptFactOf(info),
+    continues: continuedWindowOf(info),
     ...statusFactsOf(info),
     display: {
       position: null,
@@ -795,6 +835,8 @@ function withSnapshot(state: WindowRegistryState, info: WindowInfo): WindowRegis
               ...snapshotFields(info),
               mcpConnected: info.mcp_connected ?? null,
               statusReportsMissing: info.status_reports_missing ?? null,
+              transcript: transcriptFactOf(info),
+              continues: continuedWindowOf(info),
             },
             queuedCountOf(info)
           )

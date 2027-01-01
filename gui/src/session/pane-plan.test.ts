@@ -63,6 +63,8 @@ function makeEntry(windowId: string): WindowEntry {
     displayDetectionWarning: null,
     mcpConnected: null,
     statusReportsMissing: null,
+    transcript: 'awaited',
+    continues: null,
     display: {
       position: null,
       size: null,

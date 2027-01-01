@@ -14,7 +14,7 @@ import type {
   ProfileLimit,
   ProfileUnavailableKind,
 } from '../ipc/session-client';
-import { forms } from '../ui-messages';
+import { continuing, forms } from '../ui-messages';
 
 /** The least of a daemon profile entry the pickers read. */
 export interface LaunchProfile {
@@ -29,6 +29,8 @@ export interface LaunchProfile {
   limits: readonly ProfileLimit[];
   /** Whether yagura can hand a window of this profile a role. */
   takesRole: boolean;
+  /** Whether a window of this profile can be opened with its first request. */
+  takesLaunchPrompt: boolean;
 }
 
 /** One option a profile select renders. */
@@ -315,7 +317,7 @@ export function roleOpenRequest(
 }
 
 /** Why a launch profile cannot be chosen while a role is: the line beside it, and the full reason. */
-export interface ProfileRoleBlock {
+export interface ProfileBlock {
   short: UiText;
   why: UiText;
 }
@@ -324,12 +326,29 @@ export interface ProfileRoleBlock {
 export function profileRoleBlock(
   profiles: readonly Pick<LaunchProfile, 'id' | 'takesRole'>[],
   profileId: string
-): ProfileRoleBlock | null {
+): ProfileBlock | null {
   const profile = profiles.find((entry) => entry.id === profileId);
   if (profile === undefined || profile.takesRole) {
     return null;
   }
   return { short: forms.profileRoleBlockShort, why: forms.profileRoleBlockWhy };
+}
+
+/** The block on `profileId` where a window is opened with its first request; `null` for a profile that can take one. */
+export function launchPromptBlock(
+  profiles: readonly Pick<LaunchProfile, 'id' | 'limits' | 'takesLaunchPrompt'>[],
+  profileId: string
+): ProfileBlock | null {
+  const profile = profiles.find((entry) => entry.id === profileId);
+  if (profile === undefined) {
+    return null;
+  }
+  if (profileLimit(profiles, profileId, 'launch_prompt') !== null) {
+    return { short: continuing.cliLimitedShort, why: continuing.cliLimitedWhy };
+  }
+  return profile.takesLaunchPrompt
+    ? null
+    : { short: continuing.cliTakesNoRequestShort, why: continuing.cliTakesNoRequestWhy };
 }
 
 /** Why the Custom command cannot be chosen while a role is. */

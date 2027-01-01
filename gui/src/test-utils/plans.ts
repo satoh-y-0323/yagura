@@ -95,6 +95,7 @@ export function launchProfile(id: string, limits: ProfileLimit['capability'][]):
     effort: null,
     enabled: true,
     takesRole: true,
+    takesLaunchPrompt: true,
     limits: limits.map((capability) => ({
       capability,
       reason: foldExternalText(`the ${capability} cannot pass a .cmd file unchanged`),

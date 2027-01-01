@@ -593,6 +593,8 @@ export interface ProfileEntry {
   limits: ProfileLimit[];
   /** Whether yagura can hand a window of this profile a role; false from a daemon that does not say. */
   takesRole: boolean;
+  /** Whether a window of this profile can be opened with its first request; false from a daemon that does not say. */
+  takesLaunchPrompt: boolean;
 }
 
 /** Result of `invokeListProfiles`. */
@@ -872,15 +874,16 @@ function narrowProfileEntry(value: unknown, context: string): ProfileEntry {
     effort: narrowLaunchOptionInfo(readOwnField(record, 'effort'), `${context}.profiles.effort`),
     enabled: narrowProfileEnabled(readOwnField(record, 'enabled'), `${context}.profiles.enabled`),
     limits: narrowProfileLimits(readOwnField(record, 'limits'), `${context}.profiles.limits`),
-    takesRole: narrowTakesRole(
-      readOwnField(record, 'takes_role'),
-      `${context}.profiles.takes_role`
+    takesRole: narrowAbility(readOwnField(record, 'takes_role'), `${context}.profiles.takes_role`),
+    takesLaunchPrompt: narrowAbility(
+      readOwnField(record, 'takes_launch_prompt'),
+      `${context}.profiles.takes_launch_prompt`
     ),
   };
 }
 
-/** A daemon that predates the field reports no role path, so a missing key reads as false. */
-function narrowTakesRole(value: unknown, context: string): boolean {
+/** What a daemon does not say a profile can do, it is taken not to, so a missing key reads as false. */
+function narrowAbility(value: unknown, context: string): boolean {
   if (value === undefined) {
     return false;
   }
@@ -1072,7 +1075,7 @@ function narrowDetectionListResult(value: unknown): DetectionListResult {
  *
  * @throws {BoundaryError} when the reply does not match the contract.
  */
-function narrowOpenWindowResult(value: unknown): OpenWindowResult {
+export function narrowOpenWindowResult(value: unknown): OpenWindowResult {
   const context = 'open_window';
   const record = requireRecord(value, context);
   return {

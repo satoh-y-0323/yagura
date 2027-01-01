@@ -350,6 +350,15 @@ export function formatPathForDisplay(value: string): DisplayLine {
   return formatPlace(value, MAX_DISPLAY_FIELD_CHARS) as DisplayLine;
 }
 
+/**
+ * {@link formatPathForDisplay} without the cap, for a path the user is to
+ * judge whole; the caller knows its length to be bounded.
+ * @param value the path to display
+ */
+export function formatWholePathForDisplay(value: string): DisplayLine {
+  return formatPlace(value, value.length) as DisplayLine;
+}
+
 /** Sets a folder's name apart from the folders above it, added to tell it from another of the same name. */
 const PATH_LEAF_PARENT_SEPARATOR = ' · ';
 

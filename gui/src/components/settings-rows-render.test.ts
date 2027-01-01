@@ -214,6 +214,7 @@ describe('Settings > Profiles', () => {
       enabled: true,
       limits: [],
       takesRole: true,
+      takesLaunchPrompt: true,
       ...overrides,
     };
     const html = render(ProfileSettings, {

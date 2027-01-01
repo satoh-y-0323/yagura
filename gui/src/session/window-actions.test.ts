@@ -46,6 +46,8 @@ function makeEntry(overrides: Partial<WindowEntry> & { status?: WindowStatus } =
     displayDetectionWarning: null,
     mcpConnected: null,
     statusReportsMissing: null,
+    transcript: 'awaited',
+    continues: null,
     display: {
       position: null,
       size: null,

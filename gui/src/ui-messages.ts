@@ -107,6 +107,9 @@ export const menus = messages.menus;
 /** The names of the places the sidebar leads to, and of a window's menu. */
 export const nav = messages.nav;
 
+/** Continuing a window's work in another CLI. */
+export const continuing = messages.continuing;
+
 /** The sidebar: the window list with its headings, rows and rooms, and the strip. */
 export const sidebar = messages.sidebar;
 

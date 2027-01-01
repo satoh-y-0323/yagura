@@ -284,6 +284,7 @@ function profileWire(overrides: Wire = {}): Wire {
     effort: null,
     enabled: false,
     takes_role: true,
+    takes_launch_prompt: true,
     ...overrides,
   };
 }
@@ -316,6 +317,7 @@ describe('invokeListProfiles', () => {
       enabled: false,
       limits: [],
       takesRole: true,
+      takesLaunchPrompt: true,
     });
     expect(result.warnings).toEqual(['w']);
   });

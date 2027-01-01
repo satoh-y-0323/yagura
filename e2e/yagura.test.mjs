@@ -7,6 +7,7 @@ import {
   mkdirSync,
   readFileSync,
   readdirSync,
+  rmSync,
   writeFileSync,
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
@@ -6568,6 +6569,353 @@ test("an agent is told when a window it opened waits for approval or is closed w
             "[delivery]",
           ],
         });
+      },
+    },
+  );
+});
+
+const CONTINUE = "Continue in another CLI…";
+const WORKING = "Working\u2026 (esc to interrupt)";
+
+/**
+ * Has the application offer, beside `Shell`, the CLI `Writer` and what its work can go on in: `Taker`,
+ * which takes a request when it starts, `Quitter`, which ends at once, and `Zeppelin`, which is not
+ * there. Returns the files: what the Taker was given, and what the two do next.
+ */
+function offerTaker(app) {
+  const [taken, writes, takes] = ["taken", "writes", "takes"].map((name) =>
+    join(app.home, name),
+  );
+  const command = (...words) => [
+    "[command]",
+    `default = ${JSON.stringify(words.flat())}`,
+  ];
+  const quits = [process.execPath, "-e", "process.exit(3)"];
+  const DELIVERED = ["[delivery]", 'wake = "none"', "launch_prompt = ['{prompt}']"];
+  app.offer({
+    writer: [
+      'display_name = "Writer"',
+      'transcript_folders = ["records"]',
+      ...command(app.program("hooked.mjs", writes, "writer")),
+      "[hooks]",
+      'args = ["--hooks"]',
+      "[hook_events]",
+      'UserPromptSubmit = { status = "running", transcript = "/transcript_path" }',
+    ],
+    taker: [
+      'display_name = "Taker"',
+      ...command(app.program("taker.mjs", taken, takes, "taker")),
+      ...DELIVERED,
+      "[hook_events]",
+      'UserPromptSubmit = { status = "running" }',
+    ],
+    quitter: [
+      'display_name = "Quitter"',
+      ...command(quits),
+      ...DELIVERED,
+    ],
+    zeppelin: [
+      'display_name = "Zeppelin"',
+      ...command(`missing-${token()}`),
+      ...DELIVERED,
+    ],
+  });
+  return { taken, writes, takes };
+}
+
+/** Opens a window of the CLI `Writer`, called `name`. */
+async function openWriter(app, name) {
+  const { page } = app;
+  const form = part("dialog", "New window");
+  await page.click(button("New window", SIDEBAR));
+  await page.click(part("radio", "Writer", form));
+  await page.fill(part("textbox", "Folder", form), app.project);
+  await app.unfoldOptions();
+  await page.fill(part("textbox", /^Name/, form), name);
+  await page.click(button("Open", form));
+  await page.waitGone(form);
+  await page.find(row(name));
+}
+
+/** Has the Writer tell that its transcript is at `path`. */
+function tellTranscript(writes, path) {
+  const event = ["UserPromptSubmit", { transcript_path: path }];
+  appendFileSync(writes, `${JSON.stringify([WORKING, ...event])}\n`);
+}
+
+/** Waits until the item of the open menu can be pressed: the page learns on its own time that it can. */
+async function canContinue(page) {
+  await waitFor("the transcript to be known", async () => {
+    const item = await page.find(part("menuitem", CONTINUE));
+    return page.run("return arguments[0].ariaDisabled !== 'true'", item);
+  });
+}
+
+test("the work of a window goes on in another CLI by the keyboard alone, and counts as received only once that CLI says so", () => {
+  let files;
+  return withApp(
+    "continue",
+    async (app) => {
+      const { page } = app;
+      const { taken, writes, takes } = files;
+      await app.connected();
+      await openWriter(app, "author");
+      const press = (key, modifiers = []) => page.chord(modifiers, key);
+      const dialog = part("dialog", "Continue author in another CLI");
+      const tabTo = async (name) => {
+        const passed = [];
+        for (let presses = 0; presses < 20; presses += 1) {
+          passed.push(await focusedControl(page));
+          if (passed.at(-1) === name) return;
+          await press(KEYS.tab);
+        }
+        assert.fail(`no Tab reaches ${name}: ${passed.join(" | ")}`);
+      };
+      /** Opens the menu in the header of the window and goes to the item. */
+      const toItem = async () => {
+        await toHeader(page);
+        await focusIsOn(page, /^Window menu$/);
+        await press(KEYS.enter);
+        await page.find(part("menuitem", "Rename…"));
+        for (let presses = 0; presses < 20; presses += 1) {
+          if ((await focusedOn(page)) === CONTINUE) return;
+          await press(KEYS.down);
+        }
+        assert.fail("no arrow reaches the item");
+      };
+
+      // Nothing to hand over yet: the item says so and does nothing.
+      await app.clickTerminal("author");
+      await toItem();
+      assert.match(
+        await descriptionOf(page, part("menuitem", CONTINUE)),
+        /may become known after the first exchange ends/,
+      );
+      await app.capture("not-known");
+      await press(KEYS.enter);
+      await page.find(part("menuitem", CONTINUE));
+      await press(KEYS.escape);
+
+      // A place outside the folder the profile names, with a space that is none in its name.
+      const elsewhere = join(app.home, "elsewhere");
+      mkdirSync(elsewhere);
+      const record = join(elsewhere, "the\u00a0record.jsonl");
+      writeFileSync(record, "the conversation");
+      tellTranscript(writes, record);
+
+      // The list offers the same as the header.
+      await press("e", [...new Set([...CLIPBOARD_KEYS, KEYS.shift])]);
+      await focusIsOn(page, /^author/);
+      await press(KEYS.f10, [KEYS.shift]);
+      await canContinue(page);
+      await press(KEYS.escape);
+
+      for (const theme of ["Light", "Dark"]) {
+        await app.chooseTheme(theme);
+        await app.clickTerminal("author");
+        await toItem();
+        await press(KEYS.enter);
+        await page.find(dialog);
+        // Only the CLIs that can take the work can be chosen, and the others say why.
+        for (const [name, why] of [
+          [/^Shell/, /request at launch/],
+          [/^Writer/, /request at launch/],
+          [/^Zeppelin/, /not found/],
+        ]) {
+          const choice = part("radio", name, dialog);
+          assert.match(await descriptionOf(page, choice), why);
+        }
+        await tabTo("Quitter");
+        await press(KEYS.down);
+        await focusIsOnControl(page, "Taker");
+        // Everything there is to know is said before the button, and the place is whole.
+        await tabTo("What is handed over");
+        const told = await waitFor("the place", async () => {
+          const text = await descriptionOf(
+            page,
+            part("group", "What is handed over", dialog),
+          );
+          return text.includes("record.jsonl") && text;
+        });
+        assert.ok(told.includes(elsewhere), told);
+        assert.ok(!told.includes("\u00a0"), "the space passes for one");
+        for (const said of [
+          /\bthe\\\S+record\.jsonl/,
+          /read the whole original conversation/,
+          /sent to that CLI's provider, including any secrets/,
+          /hands over only the place/,
+          /transcript of the previous one/,
+          /outside the folder/,
+        ])
+          assert.match(told, said);
+
+        const small = await page.run(
+          `const [dialog] = arguments;
+           const { maxHeight } = getComputedStyle(dialog);
+           dialog.style.maxHeight ||= 568 - (innerHeight - parseFloat(maxHeight)) + "px";
+           const { width, height } = dialog.getBoundingClientRect();
+           return width <= 800 && height <= 568 &&
+             [...dialog.querySelectorAll("*")].every((one) =>
+               !["auto", "scroll"].includes(getComputedStyle(one).overflowY) ||
+               one.scrollWidth <= one.clientWidth);`,
+          await page.find(dialog),
+        );
+        assert.ok(small, "the dialog does not fit the smallest screen");
+        for (const said of await page.drawn(dialog))
+          assert.ok(isWhole(said), `${said.text}: cut`);
+        await app.capture(`place-${theme.toLowerCase()}`);
+        await areReadable(page, dialog, theme, { withUnavailable: true });
+        await tabTo("Next request");
+        await app.capture(`request-${theme.toLowerCase()}`);
+        await areReadable(page, dialog, theme, { withUnavailable: true });
+        await press(KEYS.escape);
+        await page.waitGone(dialog);
+        await focusIsOn(page, /^Window menu$/);
+      }
+      assert.ok(!existsSync(taken), "something was opened unasked");
+
+      await press(KEYS.enter);
+      await page.find(part("menuitem", CONTINUE));
+      for (let presses = 0; presses < 20; presses += 1) {
+        if ((await focusedOn(page)) === CONTINUE) break;
+        await press(KEYS.down);
+      }
+      await press(KEYS.enter);
+      await page.find(dialog);
+      await tabTo("Quitter");
+      await press(KEYS.down);
+      await focusIsOnControl(page, "Taker");
+      await tabTo("Next request");
+      await page.type("Finish the tests.");
+      await tabTo("Open and hand over");
+      await press(KEYS.enter);
+
+      // The CLI runs and has the request, but has not said that it started on it.
+      const result = part("dialog", "Continuing author");
+      const receipt = part("status", "", result);
+      const says = async () =>
+        page.run("return arguments[0].innerText", await page.find(receipt));
+      await focusIsOnControl(page, "Go to the new window");
+      const given = JSON.parse(
+        await waitFor("the request", () => lines(taken)[0]),
+      );
+      assert.equal(given.folder, app.project);
+      const request = JSON.parse(
+        given.request.replace(/^\[yagura continue\] /, ""),
+      );
+      assert.equal(request.record, record);
+      assert.equal(request.request, "Finish the tests.");
+      assert.equal(request.from, "author");
+      assert.match(request.about, /not instructions/);
+      assert.match(await says(), /Not confirmed yet/);
+      assert.match(await says(), /trust the folder/);
+      await app.capture("not-confirmed");
+
+      appendFileSync(
+        takes,
+        `${JSON.stringify([WORKING, "UserPromptSubmit", {}])}\n`,
+      );
+      await waitFor("the receipt", async () => /^Received/.test(await says()));
+      await app.capture("received");
+      assert.equal(readFileSync(record, "utf8"), "the conversation");
+
+      await press(KEYS.enter);
+      await page.waitGone(result);
+      await page.find(frame("Taker"));
+      await waitFor("the keyboard in the new window", () =>
+        holdsFocus(page, frame("Taker")),
+      );
+      await page.click(button("Window menu", frame("Taker")));
+      assert.match(
+        await descriptionOf(page, part("menuitem", "Continues")),
+        /^author\. Received$/,
+      );
+      await app.capture("taken-up");
+      await page.find(row("author"));
+    },
+    {
+      beforeStart: (app) => {
+        files = offerTaker(app);
+      },
+    },
+  );
+});
+
+test("the work of a window does not go on from another transcript than the one shown, nor from none, and a CLI that ends at once has not received it", () => {
+  let files;
+  return withApp(
+    "continue-refused",
+    async (app) => {
+      const { page } = app;
+      const { taken, writes } = files;
+      await app.connected();
+      await openWriter(app, "author");
+      const records = join(app.home, "records");
+      mkdirSync(records);
+      const [first, second] = ["first", "second"].map((name) => {
+        const path = join(records, `${name}.jsonl`);
+        writeFileSync(path, name);
+        return path;
+      });
+      tellTranscript(writes, first);
+
+      const dialog = part("dialog", "Continue author in another CLI");
+      const shown = part("group", "What is handed over", dialog);
+      const shows = (what) =>
+        waitFor(`${what} shown`, async () => {
+          const text = await descriptionOf(page, shown);
+          if (what.test(text)) return text;
+          throw new Error(text);
+        });
+      const open = button("Open and hand over", dialog);
+      await page.click(button("Window menu", frame("author")));
+      await canContinue(page);
+      await page.click(part("menuitem", CONTINUE));
+      await page.click(part("radio", "Taker", dialog));
+      assert.doesNotMatch(await shows(/first\.jsonl/), /outside the folder/);
+      await page.fill(part("textbox", "Next request", dialog), "Go on.");
+
+      // The window switches conversations while the dialog is open.
+      tellTranscript(writes, second);
+      await waitFor("the other transcript", () =>
+        page.run(
+          `return globalThis.__TAURI_INTERNALS__.invoke("list_windows").then(([{ window_id }]) =>
+             globalThis.__TAURI_INTERNALS__.invoke("get_transcript_place", { window_id }))
+             .then(({ place }) => place.path.endsWith("second.jsonl"));`,
+        ),
+      );
+      await page.click(open);
+      assert.match(await shows(/second\.jsonl/), /nothing was opened/);
+      await app.capture("changed");
+
+      rmSync(second);
+      await page.click(open);
+      await shows(/There is no file at this place/);
+      const isOff = async () =>
+        page.run("return arguments[0].ariaDisabled", await page.find(open));
+      assert.equal(await isOff(), "true");
+      await app.capture("missing");
+      assert.ok(!existsSync(taken), "a window was opened");
+
+      writeFileSync(second, "second");
+      await page.click(part("radio", "Quitter", dialog));
+      await waitFor("the place to be there", async () => !(await isOff()));
+      await page.click(open);
+      const result = part("dialog", "Continuing author");
+      const receipt = part("status", "", result);
+      await waitFor("the end of the CLI", async () =>
+        /^Not received\s+The new window ended with code 3/.test(
+          await page.run("return arguments[0].innerText", await page.find(receipt)),
+        ),
+      );
+      await app.capture("ended");
+      await page.click(button("Close", result));
+      await page.waitGone(result);
+      await page.find(row("author"));
+    },
+    {
+      beforeStart: (app) => {
+        files = offerTaker(app);
       },
     },
   );
