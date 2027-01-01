@@ -11,10 +11,10 @@
    */
   import type { UiText } from '../display/ui-text';
   import type { DisplayLine } from '../display/untrusted-text';
-  import { hostKeyboardPlatform } from '../keymap/keyboard-platform';
   import { forms } from '../ui-messages';
   import type { OpenRefusal } from '../window-open-failure-model';
   import type { ProfileOption } from './add-window-dialog-types';
+  import FolderField from './FolderField.svelte';
   import Icon from './Icon.svelte';
   import ProfileChoiceList from './ProfileChoiceList.svelte';
   import { keepFocus } from './focus-keeper';
@@ -45,13 +45,10 @@
   const commandId = `${idPrefix}command`;
   const commandErrorId = `${idPrefix}command-error`;
   const commandHelpId = `${idPrefix}command-help`;
-  const cwdId = `${idPrefix}cwd`;
-  const cwdErrorId = `${idPrefix}cwd-error`;
-  const cwdHelpId = `${idPrefix}cwd-help`;
 
   let profileList: { focusSelected: () => void } | undefined;
   let commandField: HTMLTextAreaElement | null = null;
-  let cwdField: HTMLInputElement | null = null;
+  let cwdField: { focus: () => void } | undefined;
 
   let commandFailure: UiText | DisplayLine | null;
   $: commandFailure = refusal?.field === 'command' ? refusal.line : null;
@@ -77,9 +74,7 @@
   /** The text the field now holds, `''` when the event has no field behind it. */
   function enteredText(event: Event): string {
     const target = event.currentTarget;
-    return target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement
-      ? target.value
-      : '';
+    return target instanceof HTMLTextAreaElement ? target.value : '';
   }
 </script>
 
@@ -119,52 +114,20 @@
   </div>
 {/if}
 
-<div class="dialog-field">
-  <label class="dialog-label" for={cwdId}>{forms.cwdLabel}</label>
-  <div class="cwd-row">
-    <input
-      id={cwdId}
-      type="text"
-      class="dialog-input form-mono"
-      placeholder={forms.cwdPlaceholder[hostKeyboardPlatform()]}
-      bind:this={cwdField}
-      value={cwdValue}
-      on:input={(event) => onCwdChange(enteredText(event))}
-      aria-invalid={cwdFailure !== null ? 'true' : undefined}
-      aria-describedby={cwdFailure !== null ? `${cwdErrorId} ${cwdHelpId}` : cwdHelpId}
-      spellcheck="false"
-    />
-    <button type="button" class="btn btn-secondary" on:click={() => onBrowse()}>
-      {forms.browseButton}
-    </button>
-  </div>
-  {#if cwdFailure !== null}
-    <span class="field-error" id={cwdErrorId} role="alert">
-      <Icon name="circle-exclamation-point" size="sm" />
-      <span>{cwdFailure}</span>
-    </span>
-  {/if}
-  <span class="form-help" id={cwdHelpId}>{forms.folderDropAlternative}</span>
+<FolderField
+  bind:this={cwdField}
+  value={cwdValue}
+  onChange={onCwdChange}
+  {onBrowse}
+  help={forms.folderDropAlternative}
+  failure={cwdFailure}
+>
   {#if isDropTarget}
     <div class="folder-drop-hint">{forms.folderDropHint}</div>
   {/if}
-</div>
+</FolderField>
 
 <style>
-  .cwd-row {
-    display: flex;
-    gap: var(--space-2);
-  }
-
-  .cwd-row .dialog-input {
-    flex: 1 1 auto;
-    min-width: 0;
-  }
-
-  .form-mono {
-    font-family: var(--font-mono);
-  }
-
   /* No tinted fill: a tint needs color-mix() or a new token, and color-mix()
      is avoided for webview support. The dashed border marks the drop target. */
   .folder-drop-hint {
