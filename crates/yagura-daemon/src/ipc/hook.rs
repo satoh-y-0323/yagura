@@ -380,7 +380,7 @@ impl IpcServer {
     /// `hook_profile_reads`; nothing times it out, since a blocking thread
     /// cannot be stopped. `None` when the profile cannot be read or `pick`
     /// finds nothing.
-    async fn read_hook_profile<T: Send + 'static>(
+    pub(super) async fn read_hook_profile<T: Send + 'static>(
         &self,
         profile_id: &str,
         pick: impl FnOnce(&ListedProfileFile) -> Option<T> + Send + 'static,

@@ -42,6 +42,7 @@ function option(overrides: Partial<ProfileOption> = {}): ProfileOption {
     enabled: true,
     limits: [],
     takesRole: true,
+    takesLaunchPrompt: true,
     ...overrides,
   };
 }

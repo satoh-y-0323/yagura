@@ -247,6 +247,8 @@ fn sample_window_info(layout_json: Option<&str>) -> WindowInfo {
         status_at_ms: None,
         status_detail: None,
         transcript_known: None,
+        transcript_expected: None,
+        continues: None,
     }
 }
 

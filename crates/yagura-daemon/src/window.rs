@@ -20,11 +20,11 @@ use thiserror::Error;
 use tokio::sync::{Mutex as AsyncMutex, Notify, broadcast, mpsc, oneshot, watch};
 use yagura_os::program;
 use yagura_protocol::{
-    DaemonPush, DefaultPalettes, DetectedStatus, INSTANCE_ENV, MCP_BRIDGE_ENV, OnNameTaken,
-    Palette, RoomRef, STATUS_TOKEN_ENV, StatusBoot, TaskReportMark, UnknownReason, WINDOW_HOST_ENV,
-    WINDOW_ID_ENV, WINDOW_NAME_MAX_BYTES, WINDOW_SERVER_ENV, WindowInfo, WindowMark,
-    WindowNameError, WindowStatus, WithdrawOutcome, settle_window_name, validate_window_name,
-    validate_window_vendor, window_mark, window_marks_apart,
+    Continuation, DaemonPush, DefaultPalettes, DetectedStatus, INSTANCE_ENV, MCP_BRIDGE_ENV,
+    OnNameTaken, Palette, RoomRef, STATUS_TOKEN_ENV, StatusBoot, TaskReportMark, UnknownReason,
+    WINDOW_HOST_ENV, WINDOW_ID_ENV, WINDOW_NAME_MAX_BYTES, WINDOW_SERVER_ENV, WindowInfo,
+    WindowMark, WindowNameError, WindowStatus, WithdrawOutcome, settle_window_name,
+    validate_window_name, validate_window_vendor, window_mark, window_marks_apart,
 };
 
 use crate::attachment_store::ReaderGrant;
@@ -45,6 +45,7 @@ use crate::pty::{
 use crate::room::{mention_key, reserved_mention};
 use crate::token::StatusToken;
 use crate::transcript::TranscriptPath;
+use crate::transcript_place::LaunchEnvironment;
 use crate::waiter::StatusAt;
 pub use crate::window_table::{HooksRoute, OverlayFact, WindowFacts};
 use crate::window_table::{
@@ -468,6 +469,9 @@ pub struct WindowProvenance {
     /// transaction that writes its row, before it starts. Empty for a window
     /// taken back.
     pub attachment_grants: Vec<ReaderGrant>,
+    /// Whether an event of the profile's `[hook_events]` carries where the
+    /// CLI's transcript is.
+    pub names_transcript: bool,
 }
 
 /// Whether what the daemon sends of its own accord can reach a CLI: its
@@ -779,6 +783,10 @@ pub enum WindowOpenError {
     /// total-entry cap, or the workspace-walk permit gate.
     #[error("too many windows are open")]
     ResourceExhausted,
+    /// The CLI would start in another environment than the one it was to be
+    /// handed a transcript's place for.
+    #[error("the new window's CLI would no longer start in the environment the place was told for")]
+    EnvironmentChanged,
     /// The daemon is ending every window: an open asked for once that began
     /// is refused, so no window is left running past it.
     #[error("the daemon is shutting down")]
@@ -993,6 +1001,9 @@ pub struct WindowEntry {
     /// Where the window's CLI said its transcript is
     /// ([`WindowEntry::record_transcript`]).
     transcript: Mutex<Option<TranscriptPath>>,
+    /// The window whose work this one goes on with, and whether its CLI
+    /// started on it ([`WindowEntry::continues`]).
+    continues: Mutex<Option<Continuation>>,
     /// Fixed at open time and never rewritten, so a later request can never
     /// move who this window reports to.
     provenance: WindowProvenance,
@@ -1071,6 +1082,7 @@ impl WindowEntry {
         values.facts.overlay = overlay;
         values.facts.report_owed = Some(self.task_report.owed());
         values.facts.transcript = self.transcript();
+        values.facts.continues = self.continues();
         values
     }
 
@@ -1542,6 +1554,30 @@ impl WindowEntry {
         true
     }
 
+    /// The environment the window's CLI was launched in, when it is not the
+    /// daemon's own host and could be told.
+    pub(crate) fn environment(&self) -> Option<&LaunchEnvironment> {
+        self.provenance.facts.environment.as_ref()
+    }
+
+    /// The window whose work this one was opened to go on with, and whether a
+    /// hook of this window's CLI said that it started to work.
+    #[must_use]
+    pub fn continues(&self) -> Option<Continuation> {
+        lock_recover(&self.continues).clone()
+    }
+
+    /// Notes that the window's CLI said it is working, on the first request
+    /// it was handed.
+    fn note_continued(&self) {
+        let first = lock_recover(&self.continues)
+            .as_mut()
+            .is_some_and(|continues| !std::mem::replace(&mut continues.started, true));
+        if first {
+            self.update_row();
+        }
+    }
+
     /// Records a structured-source status event on this window's detector.
     /// Returns `false` without effect once the window has exited.
     pub fn record_status_event(&self, status: WindowStatus) -> bool {
@@ -1590,7 +1626,7 @@ impl WindowEntry {
         // The count is read and moved under the detector's lock, so no report
         // falls between the check and the record.
         let detector = lock_recover(&self.detector);
-        match detector.as_ref() {
+        let recorded = match detector.as_ref() {
             Some(detector) if when(self.status_events.load(Ordering::SeqCst)) => {
                 self.status_events.fetch_add(1, Ordering::SeqCst);
                 self.status_gate.tell(status, said);
@@ -1598,7 +1634,12 @@ impl WindowEntry {
                 true
             }
             _ => false,
+        };
+        drop(detector);
+        if recorded && status == WindowStatus::Running {
+            self.note_continued();
         }
+        recorded
     }
 
     /// Tells this window's detector that its model was resized, so a model
@@ -1878,6 +1919,10 @@ impl WindowEntry {
             status_at_ms: at_ms,
             status_detail: Some(detail),
             transcript_known: Some(lock_recover(&self.transcript).is_some()),
+            transcript_expected: Some(
+                self.provenance.names_transcript && self.provenance.hooks.reaches(),
+            ),
+            continues: self.continues(),
         }
     }
 
@@ -3127,6 +3172,7 @@ impl WindowRegistry {
         let detector_weak = Arc::downgrade(&detector_handle);
         let provenance_overlay = provenance.facts.overlay;
         let transcript = provenance.facts.transcript.clone();
+        let continues = provenance.facts.continues.clone();
 
         Arc::new(WindowEntry {
             window_id,
@@ -3156,6 +3202,7 @@ impl WindowRegistry {
             closers: Arc::default(),
             session_id: Mutex::new(None),
             transcript: Mutex::new(transcript),
+            continues: Mutex::new(continues),
             provenance,
             mcp_connections: Arc::new(AtomicUsize::new(0)),
             participation: Arc::clone(&self.participation),
@@ -3675,6 +3722,7 @@ impl WindowRegistry {
             .map(|profile| profile_determined(&self.config, window_id, profile))
             .unwrap_or_default();
         let provenance = WindowProvenance {
+            names_transcript: profile.names_transcript,
             // Its reader rows are kept with the window's row.
             attachment_grants: Vec::new(),
             opener: values.opener.clone(),
@@ -3960,6 +4008,8 @@ struct ProfileDetermined {
     wake_command: Option<WakeCommand>,
     /// The profile's `[launch_overlay]` table.
     launch_overlay: Option<crate::launch_overlay::LaunchOverlaySpec>,
+    /// Whether an event of its `[hook_events]` carries the transcript's place.
+    names_transcript: bool,
 }
 
 /// What the profile `profile` determines for a window taken back, resolved
@@ -3999,6 +4049,7 @@ fn profile_determined(config: &DaemonConfig, window_id: &str, profile: &str) -> 
         delivery: launch.delivery,
         wake_command,
         launch_overlay: launch.launch_overlay,
+        names_transcript: launch.names_transcript,
     }
 }
 

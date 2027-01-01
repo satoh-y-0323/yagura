@@ -7,6 +7,9 @@
 schema = 1
 display_name = "WSL: GitHub Copilot CLI"
 detection = "copilot-cli"
+# Where the CLI keeps its transcripts unless the user moved them: one elsewhere is
+# pointed out before it is handed to another CLI.
+transcript_folders = [".copilot/session-state"]
 # A sub-agent's hooks carry `agentId`: the daemon reports their running and
 # waiting for approval, and does nothing else for them.
 subagent_pointer = "/agentId"
@@ -80,6 +83,17 @@ convert = ["wsl", "-e", "wslpath", "-u", "{path}"]
 # The guest's home as Windows reaches it: a window opened without a folder
 # starts there, as a WSL terminal does.
 home = ["wsl", "-e", "sh", "-c", 'wslpath -w "$HOME"']
+
+# Where the CLI runs, for a user who has another CLI go on with a window's work:
+# the distribution's name and home folder as the window opens, and what stands
+# at the transcript's path later, looked at by name in that distribution and
+# never opened. `look` stops at the first link, so where it leads is judged
+# before anything follows it.
+[host_paths.environment]
+identity = ["wsl", "-e", "sh", "-c", 'printf "%s\n%s\n" "$WSL_DISTRO_NAME" "$HOME"']
+mounts = ["wsl", "-d", "{environment}", "-e", "cat", "/proc/self/mountinfo"]
+look = ["wsl", "-d", "{environment}", "-e", "sh", "-c", 'r=${1#/}; a=; while [ -n "$r" ]; do a="$a/${r%%/*}"; if [ -L "$a" ]; then printf "link\n%s\n" "$a"; exec readlink -- "$a"; fi; case $r in */*) r=${r#*/};; *) r=;; esac; done; if [ -f "$a" ]; then echo file; elif [ -d "$a" ]; then echo folder; elif [ -e "$a" ]; then echo other; else echo missing; fi', "sh", "{path}"]
+to_host = ["wsl", "-d", "{environment}", "-e", "wslpath", "-w", "{path}"]
 
 # The registration commands below run the same way any other window from
 # this profile does: through the launch argv above, so they reach the same

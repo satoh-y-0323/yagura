@@ -409,7 +409,22 @@ white until it can be read. The outline of a control and the edge of the weak la
 - **The form for a new window asks for a CLI and a folder.** Everything else has a default and is under **More
   options**, which says beside it what in it is not at its default, so nothing is sent unseen. Put a new choice there,
   not beside the two.
+- **Continue in another CLI shows what is handed over before anything is.** The place of the transcript is never cut
+  short, and a character that could pass for a space, or for nothing, is written out. What is odd about the place, or
+  why it cannot be handed over, stands right under it, not in a tooltip. The place is a stop for `Tab`, so that it is
+  heard before the button and a long one can be scrolled to. No CLI is chosen at first: choosing one is choosing who
+  may read the conversation. The command of the chosen profile stands under the choice, with what the
+  profile adds for a window alone (`launch_only` and `launch_args`), so that an argument which skips the CLI's questions
+  is seen. What yagura adds of its own and the environment variables of the profile are not shown. When the place could
+  not be checked, **Check again** under the reason asks anew and leaves what was written. When the place turns out to have changed, nothing is opened, and the focus goes to the
+  new one.
+- **What yagura opened is not shown as received until the CLI says so.** After the button the same dialog tells
+  **Not confirmed yet**, **Received** or **Not received** with its reason, and leads to the new window. While the
+  window is being opened the dialog can be closed, which takes nothing back, so its button says **Close** and not
+  **Cancel**. An end without a receipt is told as a notice once no dialog shows it, for each window on its own. Once the
+  dialog is closed, the menu of the new window tells it under **Continues**.
 - **The menu of a window is headed by its name.** Its operations come first, then its theme, then what is only told.
+  An operation that cannot be used now says why in the menu; a reason of more than a few words goes under its name.
 - **A row of the search is one line**: the status mark as in the list on the left, the name, what the window asks or
   does, the room and how long. Its order is that of the list, with the windows that wait for you on top and the ones you
   have [seen](#seen) below them, unlit, under the same heading **Needs you**. What a

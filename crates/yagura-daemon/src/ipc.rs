@@ -39,6 +39,7 @@ mod approval_settings;
 pub mod attachment;
 pub mod chat;
 mod child_watch;
+mod continue_window;
 mod hook;
 mod inbox;
 mod listing_turn;
@@ -47,6 +48,7 @@ pub(crate) mod mcp_registration;
 mod model;
 mod notice_queue;
 mod permit;
+mod place_check;
 pub mod plan;
 mod profile_detail;
 mod profile_enabled;
@@ -277,6 +279,9 @@ struct ConnectionState {
     /// This connection's listings in flight, one per target: dropped with the
     /// connection, it cancels every one of them.
     listings: listing_turn::ListingTurns<listing_turn::ListingTarget>,
+    /// This connection's checks of where a transcript is: dropped with the
+    /// connection, it ends every one of them.
+    place_checks: place_check::PlaceChecks,
 }
 
 /// A caller that stays one across calls: one direct IPC connection, or one
@@ -366,6 +371,7 @@ impl ConnectionState {
             held_read: inbox::HeldSlot::default(),
             report_receipt: None,
             listings: listing_turn::ListingTurns::new(),
+            place_checks: place_check::PlaceChecks::new(),
         }
     }
 
@@ -575,6 +581,12 @@ struct PlannedOpen {
     /// Whether the profile declares a way to hand its CLI the bridge
     /// ([`crate::profile::takes_role`]).
     takes_role: bool,
+    /// Whether the profile's hooks tell where the CLI's transcript is.
+    names_transcript: bool,
+    /// The environment the launch is handed a transcript's place for: in any
+    /// other it would name another file, so the window is not opened. `None`
+    /// for a launch that is handed none, or on the daemon's own host.
+    handed_in: Option<crate::transcript_place::LaunchEnvironment>,
     /// Decides, right before spawn, whether the window is handed the room's
     /// introduction.
     chat: Arc<chat::ChatRuntime>,
@@ -1777,7 +1789,7 @@ impl IpcServer {
     /// Decodes and dispatches one complete frame body, answering it through
     /// a side made for it that returns its `correlation_id`.
     async fn handle_frame(
-        &self,
+        self: &Arc<Self>,
         connection: &Arc<ConnectionOutbound>,
         body: &[u8],
         state: &mut ConnectionState,
@@ -2011,6 +2023,31 @@ impl IpcServer {
                     name,
                     on_name_taken,
                     crate::profile::LaunchOptionValues { model, effort },
+                )
+                .await;
+                FrameOutcome::Continue
+            }
+            Ok(ClientMessage::GetTranscriptPlace { window_id, profile }) => {
+                self.handle_get_transcript_place(outbound, state, window_id, profile);
+                FrameOutcome::Continue
+            }
+            Ok(ClientMessage::ContinueWindow {
+                window_id,
+                profile,
+                cwd,
+                request,
+                seen,
+            }) => {
+                self.handle_continue_window(
+                    outbound,
+                    state,
+                    continue_window::ContinueRequest {
+                        window_id,
+                        profile,
+                        cwd,
+                        request,
+                        seen,
+                    },
                 )
                 .await;
                 FrameOutcome::Continue
@@ -3290,6 +3327,8 @@ impl IpcServer {
             bridge_deny,
             limits: launch.limits,
             takes_role: launch.takes_role,
+            names_transcript: launch.names_transcript,
+            handed_in: None,
             chat: Arc::clone(&self.chat),
             startup_role: None,
         };
@@ -5035,6 +5074,8 @@ fn to_profile_info(entry: crate::profile::ProfileEntry) -> ProfileInfo {
         unavailable_guidance: entry.unavailable_guidance,
         limits: entry.limits,
         takes_role: entry.takes_role,
+        takes_launch_prompt: entry.takes_launch_prompt,
+        launch_args: entry.launch_args,
     }
 }
 
@@ -6691,6 +6732,11 @@ async fn open_planned(
     let credentials_dir = plan_window_credentials(config, &mut planned);
     let mut answers = hook_answers_of(&planned);
     let state_base = wake_state_base(&planned, &answers, credentials_dir.is_some());
+    let identity = planned
+        .host_paths
+        .as_ref()
+        .filter(|_| planned.names_transcript || planned.handed_in.is_some())
+        .and_then(continue_window::identity_tool);
     // A table whose path cannot be converted is left out here; a `[hooks]`
     // table left out this way settles as left out at spawn.
     let mut injections = mcp_registration::render_profile_injections(
@@ -6753,11 +6799,15 @@ async fn open_planned(
     }
     // They run the CLI's environment's tools or read the host's files as
     // the window opens, so they run side by side.
-    let (disable, deny, wake) = tokio::join!(
+    let (disable, deny, wake, environment) = tokio::join!(
         disable_bridges,
         deny_bridges,
-        wake_place(config, &planned.launch.profile, state_base)
+        wake_place(config, &planned.launch.profile, state_base),
+        continue_window::launch_environment(config, identity)
     );
+    if planned.handed_in.is_some() && environment != planned.handed_in {
+        return Err(WindowOpenError::EnvironmentChanged);
+    }
     // Whether the launch can start with them is judged on its spawn argv.
     for turned_off in [disable, deny, deny_in_settings].into_iter().flatten() {
         insert_before_launch_prompt(&mut planned.injections, turned_off.into_injection());
@@ -6778,7 +6828,10 @@ async fn open_planned(
             // The open itself sets it.
             report_owed: None,
             transcript: None,
+            environment: environment.filter(|_| planned.names_transcript),
+            continues: provenance.facts.continues.clone(),
         },
+        names_transcript: planned.names_transcript,
         launch_overlay: planned.launch_overlay,
         report_folder: report.folder,
         ..provenance
@@ -7778,6 +7831,9 @@ fn window_open_error_msg(err: &WindowOpenError) -> DaemonMessage {
             "resource_exhausted",
             "the daemon already holds the maximum number of windows",
         ),
+        WindowOpenError::EnvironmentChanged => {
+            continue_window::transcript_changed_msg(&err.to_string())
+        }
         WindowOpenError::ShuttingDown => error_msg("invalid_state", "the daemon is shutting down"),
         WindowOpenError::AttachmentNotFound => plan::attachment_not_found_msg(),
         WindowOpenError::AttachmentUnwritable => {

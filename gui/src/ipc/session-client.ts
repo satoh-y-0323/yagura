@@ -571,8 +571,9 @@ export interface ProfileEntry {
   /** The profile's own default working directory, `null` when it has none. */
   cwd: string | null;
   /**
-   * The unresolved argv launching this profile would run, as one display line;
-   * empty exactly when the daemon has none to offer on its operating system.
+   * The unresolved argv launching this profile would run, with what the profile
+   * adds for a window alone, as one display line. What yagura adds of its own
+   * and the environment variables are not in it. Empty exactly when the daemon has none to offer on its operating system.
    */
   displayCommand: DisplayLine;
   /** Whether the profile currently resolves to something launchable. */
@@ -593,6 +594,8 @@ export interface ProfileEntry {
   limits: ProfileLimit[];
   /** Whether yagura can hand a window of this profile a role; false from a daemon that does not say. */
   takesRole: boolean;
+  /** Whether a window of this profile can be opened with its first request; false from a daemon that does not say. */
+  takesLaunchPrompt: boolean;
 }
 
 /** Result of `invokeListProfiles`. */
@@ -852,6 +855,11 @@ function narrowProfileEntry(value: unknown, context: string): ProfileEntry {
   // The daemon always sends `command` (empty when it has no argv to run),
   // so a missing key is a contract violation rather than "no value".
   const command = narrowStringArray(readOwnField(record, 'command'), `${context}.profiles.command`);
+  const launchArgs = readOwnField(record, 'launch_args');
+  const added =
+    launchArgs === undefined
+      ? []
+      : narrowStringArray(launchArgs, `${context}.profiles.launch_args`);
   const reason = readOptionalPrepared(record, 'unavailable_reason', context, sanitizeForDisplay);
   return {
     id,
@@ -860,7 +868,7 @@ function narrowProfileEntry(value: unknown, context: string): ProfileEntry {
     displayDetection: detection,
     displayDetectionWarning: detectionWarning,
     cwd,
-    displayCommand: formatCommandLine(command),
+    displayCommand: formatCommandLine(command.length === 0 ? [] : [...command, ...added]),
     available,
     reason,
     unavailableKind: narrowUnavailableKind(readOptionalString(record, 'unavailable_kind', context)),
@@ -872,15 +880,16 @@ function narrowProfileEntry(value: unknown, context: string): ProfileEntry {
     effort: narrowLaunchOptionInfo(readOwnField(record, 'effort'), `${context}.profiles.effort`),
     enabled: narrowProfileEnabled(readOwnField(record, 'enabled'), `${context}.profiles.enabled`),
     limits: narrowProfileLimits(readOwnField(record, 'limits'), `${context}.profiles.limits`),
-    takesRole: narrowTakesRole(
-      readOwnField(record, 'takes_role'),
-      `${context}.profiles.takes_role`
+    takesRole: narrowAbility(readOwnField(record, 'takes_role'), `${context}.profiles.takes_role`),
+    takesLaunchPrompt: narrowAbility(
+      readOwnField(record, 'takes_launch_prompt'),
+      `${context}.profiles.takes_launch_prompt`
     ),
   };
 }
 
-/** A daemon that predates the field reports no role path, so a missing key reads as false. */
-function narrowTakesRole(value: unknown, context: string): boolean {
+/** What a daemon does not say a profile can do, it is taken not to, so a missing key reads as false. */
+function narrowAbility(value: unknown, context: string): boolean {
   if (value === undefined) {
     return false;
   }
@@ -1072,7 +1081,7 @@ function narrowDetectionListResult(value: unknown): DetectionListResult {
  *
  * @throws {BoundaryError} when the reply does not match the contract.
  */
-function narrowOpenWindowResult(value: unknown): OpenWindowResult {
+export function narrowOpenWindowResult(value: unknown): OpenWindowResult {
   const context = 'open_window';
   const record = requireRecord(value, context);
   return {

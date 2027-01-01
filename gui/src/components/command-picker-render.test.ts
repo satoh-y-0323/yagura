@@ -31,6 +31,8 @@ function entryOf(windowId: string, cwd: string, overrides: Partial<WindowEntry> 
     displayDetectionWarning: null,
     mcpConnected: null,
     statusReportsMissing: null,
+    transcript: 'awaited',
+    continues: null,
     display: {
       position: null,
       size: null,

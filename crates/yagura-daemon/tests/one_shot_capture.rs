@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 
 use yagura_daemon::child_env::ChildBaseEnv;
 use yagura_daemon::pty::CaptureChildEnv;
-use yagura_os::{CaptureEnv, CaptureLimits, CaptureOutcome, MarkerOutcome};
+use yagura_os::{CaptureEnv, CaptureLimits, CaptureOutcome, CaptureStop, MarkerOutcome};
 use yagura_test_support::HANG_GUARD;
 use yagura_test_support::paths::TempDir;
 #[cfg(unix)]
@@ -212,6 +212,38 @@ fn a_timeout_returns_timed_out_and_ends_the_whole_descendant_tree() {
     );
 
     assert_descendant_ends(grandchild, "after a timeout");
+}
+
+#[test]
+fn a_stop_ends_the_collection_and_the_whole_descendant_tree_whether_or_not_it_began() {
+    for began in [true, false] {
+        let tmp = TempDir::new("yagura-one-shot-capture", "stop");
+        let tick_path = tmp.path().join("tick.log");
+        let argv = capture_child_argv(&[
+            "heartbeat",
+            tick_path.to_str().expect("tick path must be valid UTF-8"),
+            "hang",
+        ]);
+        let child = spawn_inheriting(&argv);
+        let grandchild = running_tick_pid(&tick_path);
+        let stop = CaptureStop::default();
+        if !began {
+            stop.stop();
+        }
+        let collecting = {
+            let stop = stop.clone();
+            std::thread::spawn(move || {
+                child.collect_unless_stopped(limits_with_timeout(HANG_GUARD * 2), &stop)
+            })
+        };
+        stop.stop();
+        let outcome: CaptureOutcome = run_guarded(move || collecting.join().unwrap());
+        assert!(
+            matches!(outcome, CaptureOutcome::TimedOut),
+            "expected the stop to end it, got {outcome:?}"
+        );
+        assert_descendant_ends(grandchild, "after a stop");
+    }
 }
 
 // The direct child is itself gone when `collect` returns, not merely on its way

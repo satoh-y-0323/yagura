@@ -34,6 +34,7 @@ function profile(id: string, overrides: Partial<ProfileOption> = {}): ProfileOpt
     enabled: true,
     limits: [],
     takesRole: true,
+    takesLaunchPrompt: true,
     ...overrides,
   };
 }

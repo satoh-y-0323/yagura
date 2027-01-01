@@ -14,6 +14,7 @@ mod command_line;
 pub(crate) mod conpty;
 mod console_host;
 pub(crate) mod desktop_notice;
+mod drives;
 mod endpoint_lock;
 pub(crate) mod gui_presence;
 pub(crate) mod install_dir;
@@ -23,6 +24,7 @@ mod tree_end;
 
 pub use child::ChildProcess;
 pub(crate) use command_line::win32_error_to_io;
+pub(crate) use drives::{is_on_local_drive, long_path};
 pub use job::JobObject;
 pub(crate) use spawn::spawn_captured;
 pub use tree_end::TreeSweep;

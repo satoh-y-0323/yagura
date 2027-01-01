@@ -54,6 +54,7 @@ pub mod terminal_identity;
 pub mod token;
 pub mod toml_set;
 pub mod transcript;
+pub mod transcript_place;
 pub mod waiter;
 pub mod wake_file;
 pub mod window;

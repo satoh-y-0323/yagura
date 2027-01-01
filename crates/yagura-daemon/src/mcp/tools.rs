@@ -380,6 +380,7 @@ pub(crate) fn message_kind(message: &DaemonMessage) -> &'static str {
         DaemonMessage::McpRegistrationRequested { .. } => "McpRegistrationRequested",
         DaemonMessage::McpRegistrationResult { .. } => "McpRegistrationResult",
         DaemonMessage::HookInputWanted { .. } => "HookInputWanted",
+        DaemonMessage::TranscriptPlaceTold { .. } => "TranscriptPlaceTold",
     }
 }
 
@@ -529,8 +530,9 @@ pub async fn list_windows<T: DaemonTransport>(transport: &T) -> Result<Value, To
             // The layout, the missing-reports mark, the boot the GUI orders
             // status by, the task-report mark and the window's mark are the
             // GUI's own state and mean nothing to an agent, and what a CLI
-            // said about its status, and whether it said where its transcript
-            // is, are for the user alone; clearing them drops the keys.
+            // said about its status, whether it says where its transcript is,
+            // and whose work the user had a window go on with, are for the
+            // user alone; clearing them drops the keys.
             for window in &mut windows {
                 window.layout_json = None;
                 window.status_reports_missing = None;
@@ -540,6 +542,8 @@ pub async fn list_windows<T: DaemonTransport>(transport: &T) -> Result<Value, To
                 window.status_at_ms = None;
                 window.status_detail = None;
                 window.transcript_known = None;
+                window.transcript_expected = None;
+                window.continues = None;
             }
             let windows_json = serde_json::to_value(&windows)
                 .map_err(|err| ToolError::Internal(err.to_string()))?;

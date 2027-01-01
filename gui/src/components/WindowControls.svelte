@@ -44,6 +44,8 @@
   export let cliName: DisplayLine | null;
   /** Callback to open the rename dialog for this window. */
   export let onRename: (() => void) | undefined = undefined;
+  /** Begins continuing this window's work in another CLI. */
+  export let onContinue: (() => void) | undefined = undefined;
   /** The reference of a plan this window owns, and what choosing it in the menu does. */
   export let ticketChip: WindowTicketChip | null = null;
   export let onOpenTicketChip: ((chip: WindowTicketChip) => void) | undefined = undefined;
@@ -103,6 +105,7 @@
     {themeOptions}
     onThemeChange={handleThemeChange}
     onRename={() => onRename?.()}
+    onContinue={() => onContinue?.()}
   />
 </div>
 

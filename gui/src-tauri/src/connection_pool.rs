@@ -18,8 +18,8 @@ use std::sync::Arc;
 use tokio::sync::Mutex;
 use yagura_protocol::{
     ClientMessage, DefaultPalettes, LaunchOptionAlias, McpRegistrationAction, OnNameTaken, Palette,
-    PlanInfo, PlanSummary, PromptCarry, RoleEntry, TaskAssignment, TerminalSize, WindowInfo,
-    WindowStatus,
+    PlanInfo, PlanSummary, PromptCarry, RoleEntry, TaskAssignment, TerminalSize, TranscriptPlace,
+    WindowInfo, WindowStatus,
 };
 
 use crate::commands::{
@@ -28,7 +28,7 @@ use crate::commands::{
     McpRegistrationsListedReply, ModelAliasesSavedReply, ModelChoicesRequestedReply,
     OpenWindowReply, ProfileCommandSetReply, ProfileDetailReply, ProfileEnabledSetReply,
     ProfileListReply, RestoreCandidateListReply, RoleDetailReply, RoleListReply,
-    UpdateWindowLayoutReply,
+    TranscriptPlaceReply, UpdateWindowLayoutReply,
 };
 use crate::events::{DaemonCompatibilityPayload, DaemonConnectedPayload};
 use crate::frame_mailbox::FrameMailbox;
@@ -922,6 +922,45 @@ impl ConnectionPool {
             .await
     }
 
+    /// Asks where a window's transcript is, through the control connection:
+    /// the daemon tells it to the approver alone.
+    ///
+    /// # Errors
+    /// Returns [`IpcError`] when the daemon cannot be reached, knows no place,
+    /// or rejects the request.
+    pub async fn get_transcript_place(
+        &self,
+        app: &impl GuiHost,
+        window_id: String,
+        profile: Option<String>,
+    ) -> Result<TranscriptPlaceReply, IpcError> {
+        self.control(app)
+            .await?
+            .get_transcript_place(window_id, profile)
+            .await
+    }
+
+    /// Opens a window that goes on with the work of `window_id`, through the
+    /// control connection: the daemon takes it from the approver alone.
+    ///
+    /// # Errors
+    /// Returns [`IpcError`] when the daemon cannot be reached, the place is no
+    /// longer the one seen, or the daemon refuses to open the window.
+    pub async fn continue_window(
+        &self,
+        app: &impl GuiHost,
+        window_id: String,
+        profile: String,
+        cwd: Option<String>,
+        request: String,
+        seen: TranscriptPlace,
+    ) -> Result<OpenWindowReply, IpcError> {
+        self.control(app)
+            .await?
+            .continue_window(window_id, profile, cwd, request, seen)
+            .await
+    }
+
     /// Lists the windows whose holder ended without the window being closed,
     /// for the restore UI; the daemon removes what it returns at its next
     /// start. Goes through the control connection, like every other request that is
@@ -1745,6 +1784,8 @@ mod tests {
             status_at_ms: None,
             status_detail: None,
             transcript_known: None,
+            transcript_expected: None,
+            continues: None,
         }
     }
 

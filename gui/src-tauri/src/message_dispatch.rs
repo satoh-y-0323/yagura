@@ -20,7 +20,7 @@ use crate::commands::{
     McpRegistrationsListedReply, ModelAliasesSavedReply, ModelChoicesRequestedReply,
     OpenWindowReply, ProfileCommandSetReply, ProfileDetailReply, ProfileEnabledSetReply,
     ProfileListReply, RestoreCandidateListReply, RoleDetailReply, RoleListReply,
-    TaskWindowOpenedReply, ToolAutoApproveReply, UpdateWindowLayoutReply,
+    TaskWindowOpenedReply, ToolAutoApproveReply, TranscriptPlaceReply, UpdateWindowLayoutReply,
     mcp_registration_action_str,
 };
 use crate::constants::READ_CHUNK_LEN;
@@ -332,6 +332,8 @@ answer_table! {
                 name,
                 detection_warning,
             }),
+        TranscriptPlaceTold { place, block, .. } => GetTranscriptPlace:
+            Reply::TranscriptPlace(TranscriptPlaceReply { place, block }),
         DetectionList { names, warning, .. } => ListDetections:
             Reply::DetectionList(DetectionListReply { names, warning }),
         ProfileList { profiles, warnings } => ListProfiles:

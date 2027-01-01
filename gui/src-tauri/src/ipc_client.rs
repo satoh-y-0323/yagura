@@ -25,7 +25,7 @@ use yagura_os::{IpcTransport, OsError, PeerAuth, PlatformIpc, default_endpoint};
 use yagura_protocol::{
     ApprovalRequest, ClientMessage, DefaultPalettes, LaunchOptionAlias, McpRegistrationAction,
     OnNameTaken, PlanInfo, PlanSummary, PromptCarry, RoleEntry, StatusBoot, TaskAssignment,
-    TerminalSize, WindowInfo,
+    TerminalSize, TranscriptPlace, WindowInfo,
 };
 
 use crate::commands::{
@@ -34,7 +34,7 @@ use crate::commands::{
     McpRegistrationsListedReply, ModelAliasesSavedReply, ModelChoicesRequestedReply,
     OpenWindowReply, ProfileCommandSetReply, ProfileDetailReply, ProfileEnabledSetReply,
     ProfileListReply, RestoreCandidateListReply, RoleDetailReply, RoleListReply,
-    TaskWindowOpenedReply, UpdateWindowLayoutReply,
+    TaskWindowOpenedReply, TranscriptPlaceReply, UpdateWindowLayoutReply,
 };
 use crate::events::{
     ApprovalRegistrationRefusedPayload, ApprovalRequestedPayload, ApprovalResetPayload,
@@ -220,6 +220,7 @@ pub(crate) enum PendingKind {
     ListDetections,
     ListProfiles,
     OpenWindow,
+    GetTranscriptPlace,
     RenameWindow,
     CloseWindow,
     InterruptWindow,
@@ -284,6 +285,7 @@ pub(crate) enum Reply {
     DetectionList(DetectionListReply),
     ProfileList(ProfileListReply),
     WindowOpened(OpenWindowReply),
+    TranscriptPlace(TranscriptPlaceReply),
     WindowRenamed(String),
     RestoreCandidateList(RestoreCandidateListReply),
     WindowLayoutUpdated(UpdateWindowLayoutReply),
@@ -673,6 +675,54 @@ impl IpcClient {
         };
         // The daemon answers both open paths with `window_opened`, so this
         // waits on the same pending kind as `open_window`.
+        match self.request(&message, PendingKind::OpenWindow).await? {
+            Reply::WindowOpened(reply) => Ok(reply),
+            _ => Err(IpcError::UnexpectedReply),
+        }
+    }
+
+    /// Asks where a window's transcript is, and whether it can be handed to
+    /// the CLI of `profile`.
+    ///
+    /// # Errors
+    /// Returns [`IpcError`] when the daemon cannot be reached, knows no place,
+    /// or rejects the request.
+    pub async fn get_transcript_place(
+        &self,
+        window_id: String,
+        profile: Option<String>,
+    ) -> Result<TranscriptPlaceReply, IpcError> {
+        let message = ClientMessage::GetTranscriptPlace { window_id, profile };
+        match self
+            .request(&message, PendingKind::GetTranscriptPlace)
+            .await?
+        {
+            Reply::TranscriptPlace(reply) => Ok(reply),
+            _ => Err(IpcError::UnexpectedReply),
+        }
+    }
+
+    /// Opens a window of `profile` that is handed the place of `window_id`'s
+    /// transcript, when that still is `seen`, and the user's `request`.
+    ///
+    /// # Errors
+    /// Returns [`IpcError`] when the daemon cannot be reached, the place is no
+    /// longer the one seen, or the daemon refuses to open the window.
+    pub async fn continue_window(
+        &self,
+        window_id: String,
+        profile: String,
+        cwd: Option<String>,
+        request: String,
+        seen: TranscriptPlace,
+    ) -> Result<OpenWindowReply, IpcError> {
+        let message = ClientMessage::ContinueWindow {
+            window_id,
+            profile,
+            cwd,
+            request,
+            seen,
+        };
         match self.request(&message, PendingKind::OpenWindow).await? {
             Reply::WindowOpened(reply) => Ok(reply),
             _ => Err(IpcError::UnexpectedReply),

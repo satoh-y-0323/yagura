@@ -273,6 +273,12 @@ impl ProfileHookEvents {
         self.events.get(name)
     }
 
+    /// Whether an event of the table carries where the transcript is.
+    #[must_use]
+    pub fn names_transcript(&self) -> bool {
+        self.events.values().any(|event| event.transcript.is_some())
+    }
+
     /// The JSON pointer at which a subagent's hook input, on every event, has
     /// a value and the main session's has none. `None` when the profile names
     /// none: every hook is the main session's.

@@ -27,6 +27,7 @@ import {
   initialLaunchChoice,
   launchOptionAxes,
   launchOptionLimit,
+  launchPromptBlock,
   mappedLaunchOptionValues,
   profileChoiceAfterReload,
   profileChoiceLabel,
@@ -36,7 +37,7 @@ import {
   roleLaunchValues,
   roleOpenRequest,
 } from './launch-profile-choices';
-import { forms } from '../ui-messages';
+import { continuing, forms } from '../ui-messages';
 
 function profile(
   id: string,
@@ -63,6 +64,7 @@ function profile(
     enabled: true,
     limits: [],
     takesRole,
+    takesLaunchPrompt: true,
   };
 }
 
@@ -596,5 +598,32 @@ describe('what is left out of reach while a role is chosen', () => {
 
   it('rules out the Custom command, whose window no profile sets up to read a role', () => {
     expect(String(customRoleBlock())).toBe('Not with a role');
+  });
+});
+
+describe('launchPromptBlock', () => {
+  const ABLE = profile('able', 'Able', null, null);
+  const UNABLE = { ...profile('unable', 'Unable', null, null), takesLaunchPrompt: false };
+  const LIMITED: ProfileEntry = {
+    ...profile('limited', 'Limited', null, null),
+    limits: [
+      {
+        capability: 'launch_prompt',
+        reason: foldExternalText('not through a shim'),
+        guidance: null,
+      },
+    ],
+  };
+  const short = (id: string): string | undefined =>
+    launchPromptBlock([ABLE, UNABLE, LIMITED], id)?.short;
+
+  it('rules out a CLI that takes no request at launch, apart from one that only cannot here', () => {
+    expect(short('able')).toBeUndefined();
+    expect(short('unable')).toBe(continuing.cliTakesNoRequestShort);
+    expect(short('limited')).toBe(continuing.cliLimitedShort);
+  });
+
+  it('judges no profile the list does not hold', () => {
+    expect(short('removed-profile')).toBeUndefined();
   });
 });

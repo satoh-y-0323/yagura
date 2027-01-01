@@ -518,3 +518,20 @@ async fn an_input_that_is_refused_keeps_neither_the_ones_before_it_nor_the_ones_
         ]
     );
 }
+
+#[test]
+fn a_request_to_go_on_with_is_held_to_its_rule_before_it_is_sent() {
+    for (request, taken) in [
+        ("Run the tests.\r\nThen stop.\n", true),
+        (" \n\t ", false),
+        ("a\u{1b}[2J", false),
+    ] {
+        assert_eq!(
+            check_continue_request(request).is_ok(),
+            taken,
+            "{request:?}"
+        );
+    }
+    let too_long = "x".repeat(yagura_protocol::CONTINUE_REQUEST_MAX_BYTES + 1);
+    assert!(check_continue_request(&too_long).is_err());
+}

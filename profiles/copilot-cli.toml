@@ -4,6 +4,9 @@
 schema = 1
 display_name = "GitHub Copilot CLI"
 detection = "copilot-cli"
+# Where the CLI keeps its transcripts unless the user moved them: one elsewhere is
+# pointed out before it is handed to another CLI.
+transcript_folders = [".copilot/session-state"]
 # A sub-agent's hooks carry `agentId`: the daemon reports their running and
 # waiting for approval, and does nothing else for them.
 subagent_pointer = "/agentId"

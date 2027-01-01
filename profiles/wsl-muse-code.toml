@@ -85,6 +85,17 @@ home = ["wsl", "-e", "sh", "-c", 'wslpath -w "$HOME"']
 read = ["wsl", "-e", "sh", "-c", 'f="$HOME/$1"; [ -e "$f" ] || exit 3; exec cat -- "$f"', "sh", "{file}"]
 absent_exit = 3
 
+# Where the CLI runs, for a user who has another CLI go on with a window's work:
+# the distribution's name and home folder as the window opens, and what stands
+# at the transcript's path later, looked at by name in that distribution and
+# never opened. `look` stops at the first link, so where it leads is judged
+# before anything follows it.
+[host_paths.environment]
+identity = ["wsl", "-e", "sh", "-c", 'printf "%s\n%s\n" "$WSL_DISTRO_NAME" "$HOME"']
+mounts = ["wsl", "-d", "{environment}", "-e", "cat", "/proc/self/mountinfo"]
+look = ["wsl", "-d", "{environment}", "-e", "sh", "-c", 'r=${1#/}; a=; while [ -n "$r" ]; do a="$a/${r%%/*}"; if [ -L "$a" ]; then printf "link\n%s\n" "$a"; exec readlink -- "$a"; fi; case $r in */*) r=${r#*/};; *) r=;; esac; done; if [ -f "$a" ]; then echo file; elif [ -d "$a" ]; then echo folder; elif [ -e "$a" ]; then echo other; else echo missing; fi', "sh", "{path}"]
+to_host = ["wsl", "-d", "{environment}", "-e", "wslpath", "-w", "{path}"]
+
 # The Stop hook calls the `--hook` door, so its status and its block are one
 # handler: a second handler's status could land after the block's. The events
 # that start and end a turn call it too, for [interrupt], and so does the

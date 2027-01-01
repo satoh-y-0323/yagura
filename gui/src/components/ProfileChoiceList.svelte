@@ -15,6 +15,7 @@
     profileChoices,
     profileRoleBlock,
     unavailableText,
+    type ProfileBlock,
   } from '../profile/launch-profile-choices';
   import { forms } from '../ui-messages';
   import type { ProfileOption } from './add-window-dialog-types';
@@ -30,10 +31,14 @@
   export let profileValue: string = '';
   /** Reports a new choice back to the caller. */
   export let onProfileChange: (value: string) => void;
-  /** The label of the trailing Custom choice. */
-  export let customLabel: UiText;
+  /** The label of the trailing Custom choice, `null` to offer none. */
+  export let customLabel: UiText | null;
+  /** What the choice is of. */
+  export let legend: UiText = forms.profileLegend;
   /** Whether a role is chosen, which leaves out the profiles and the Custom choice that cannot take one. */
   export let roleChosen: boolean = false;
+  /** Why the caller cannot take the profile of that id, besides what the profile itself says. */
+  export let blockOf: ((profileId: string) => ProfileBlock | null) | null = null;
 
   instanceCount += 1;
   const groupName = `profile-choice-${String(instanceCount)}`;
@@ -47,7 +52,7 @@
 </script>
 
 <fieldset class="profile-choice-list" bind:this={fieldset}>
-  <legend class="dialog-label profile-choice-list__legend">{forms.profileLegend}</legend>
+  <legend class="dialog-label profile-choice-list__legend">{legend}</legend>
   <div class="profile-choice-list__choices">
     {#each profileChoices(profileOptions, profileValue) as choice, index (choice.id)}
       {@const why = unavailableText(
@@ -57,7 +62,10 @@
       )}
       {@const isChosen = choice.id === profileValue}
       {@const whyId = `${groupName}-why-${index}`}
-      {@const block = roleChosen ? profileRoleBlock(profileOptions, choice.id) : null}
+      {@const block =
+        (roleChosen ? profileRoleBlock(profileOptions, choice.id) : null) ??
+        (why === null ? blockOf?.(choice.id) : null) ??
+        null}
       {@const blocked = !choice.available || block !== null}
       <label
         class="profile-choice"
@@ -84,29 +92,31 @@
         {/if}
       </label>
     {/each}
-    <label
-      class="profile-choice"
-      class:is-selected={profileValue === ''}
-      class:is-unavailable={roleChosen}
-    >
-      <input
-        type="radio"
-        name={groupName}
-        value=""
-        checked={profileValue === ''}
-        disabled={roleChosen && profileValue !== ''}
-        aria-disabled={roleChosen && profileValue === '' ? 'true' : undefined}
-        aria-describedby={roleChosen ? `${groupName}-custom-why` : undefined}
-        on:change={() => onProfileChange('')}
-      />
-      <span class="profile-choice__name">{customLabel}</span>
-      {#if roleChosen}
-        <span id={`${groupName}-custom-why`} class="profile-choice__why">
-          <Icon name="triangle-exclamation-point" size="sm" />
-          {customRoleBlock()}
-        </span>
-      {/if}
-    </label>
+    {#if customLabel !== null}
+      <label
+        class="profile-choice"
+        class:is-selected={profileValue === ''}
+        class:is-unavailable={roleChosen}
+      >
+        <input
+          type="radio"
+          name={groupName}
+          value=""
+          checked={profileValue === ''}
+          disabled={roleChosen && profileValue !== ''}
+          aria-disabled={roleChosen && profileValue === '' ? 'true' : undefined}
+          aria-describedby={roleChosen ? `${groupName}-custom-why` : undefined}
+          on:change={() => onProfileChange('')}
+        />
+        <span class="profile-choice__name">{customLabel}</span>
+        {#if roleChosen}
+          <span id={`${groupName}-custom-why`} class="profile-choice__why">
+            <Icon name="triangle-exclamation-point" size="sm" />
+            {customRoleBlock()}
+          </span>
+        {/if}
+      </label>
+    {/if}
   </div>
 </fieldset>
 

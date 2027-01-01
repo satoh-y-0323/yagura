@@ -375,6 +375,22 @@
 //! always asked for (R3). [`WindowInfo`] carries an optional
 //! `transcript_known`, whether the daemon knows the place; the place itself is
 //! in no message the daemon sends.
+//!
+//! Revision 51 lets the user go on with a window's work in another CLI. An
+//! approver asks for the place of a window's transcript
+//! ([`ClientMessage::GetTranscriptPlace`], answered with
+//! [`DaemonMessage::TranscriptPlaceTold`]) and has a new window opened that is
+//! handed it ([`ClientMessage::ContinueWindow`]); every other caller is refused
+//! both, so the place is told to the user alone. A place also tells when the
+//! folder its CLI usually uses is itself a link
+//! ([`TranscriptUsual::Linked`]), and a check has a time limit
+//! ([`TranscriptBlock::TimedOut`]). [`WindowInfo`] carries an
+//! optional `transcript_expected`, whether the window's CLI tells its place at
+//! all, and an optional `continues` ([`Continuation`]), which window's work it
+//! goes on with and whether its CLI has started on it. A [`ProfileInfo`]
+//! carries `takes_launch_prompt`: absence decodes as `false`, so a daemon
+//! without it offers no receiver (R1). It also carries `launch_args`, what the
+//! profile adds to its command for a window alone.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -399,7 +415,7 @@ pub use screen_copy::{
 /// anything a peer can observe on the wire. It is what a peer reports when
 /// asked which wire it speaks, and what the GUI compares against before it
 /// uses a daemon at all.
-pub const PROTOCOL_REVISION: u32 = 50;
+pub const PROTOCOL_REVISION: u32 = 51;
 
 /// The largest column count, and the largest row count, a window takes.
 ///
@@ -1493,6 +1509,11 @@ pub const HANDOFF_NOTE_MAX_BYTES: usize = 1024;
 /// the handoff through, so the two bounds are one requirement.
 pub const HANDOFF_ENVELOPE_MAX_BYTES: usize = APPROVAL_TEXT_MAX_BYTES;
 
+/// The most bytes of what a user wants done next in a window that goes on
+/// with another's work ([`ClientMessage::ContinueWindow::request`]). It is
+/// handed over on a command line, which Windows limits.
+pub const CONTINUE_REQUEST_MAX_BYTES: usize = 4096;
+
 /// Upper bound (bytes) on a task report's `summary`: the reporting window's
 /// own account of how the work ended.
 pub const REPORT_SUMMARY_MAX_BYTES: usize = 1024;
@@ -2460,11 +2481,105 @@ pub struct WindowInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status_detail: Option<StatusDetail>,
     /// Whether the daemon knows where the window's CLI keeps the transcript
-    /// of its conversation. Only whether: no message carries the place.
+    /// of its conversation. Only whether: the place is told to an approver
+    /// that asks for it ([`ClientMessage::GetTranscriptPlace`]).
     /// `None` when the daemon predates this field. The daemon leaves it out
     /// of the MCP `list_windows` answer. Omitted from the wire when `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transcript_known: Option<bool>,
+    /// Whether the window's CLI is one that tells where it keeps the
+    /// transcript, once a turn of it has run: its profile names a hook that
+    /// carries the place, and the CLI runs the daemon's hooks. `None` when the
+    /// daemon predates this field. The daemon leaves it out of the MCP
+    /// `list_windows` answer. Omitted from the wire when `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transcript_expected: Option<bool>,
+    /// The window whose work this one was opened to go on with. `None` for
+    /// any other window. The daemon leaves it out of the MCP `list_windows`
+    /// answer. Omitted from the wire when `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub continues: Option<Continuation>,
+}
+
+/// What a window opened by [`ClientMessage::ContinueWindow`] goes on with.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Continuation {
+    /// The window whose work it is. It may be gone by now.
+    pub window_id: String,
+    /// That window's name when the work was handed over.
+    pub name: String,
+    /// Whether a hook of the receiving CLI said that it started to work. A
+    /// window that merely opened has not.
+    pub started: bool,
+}
+
+/// Where the transcript of a window's conversation is, as an approver is told
+/// it ([`DaemonMessage::TranscriptPlaceTold`]) and as it says what its user
+/// saw ([`ClientMessage::ContinueWindow::seen`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TranscriptPlace {
+    /// The path, character for character as the window's CLI wrote it.
+    pub path: String,
+    /// Where `path` leads when it, or a folder on the way, is a link. Omitted
+    /// from the wire when `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub real_path: Option<String>,
+    /// The path the receiving CLI is given, when that is not `path` itself:
+    /// where its links lead, in the names the receiving CLI reads files by.
+    /// Omitted from the wire when `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handed_path: Option<String>,
+    /// Whether the file is where the window's CLI usually keeps them.
+    pub usual: TranscriptUsual,
+    /// Where the usual folder that holds the file leads, for
+    /// [`TranscriptUsual::Linked`]. Omitted from the wire when `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usual_leads_to: Option<String>,
+    /// The name of the environment the path is of (a WSL distribution), for a
+    /// CLI that does not run on the daemon's own host. Omitted from the wire
+    /// when `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub environment: Option<String>,
+}
+
+/// Whether a transcript is where its CLI usually keeps them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TranscriptUsual {
+    /// Under a folder the CLI's profile names.
+    Inside,
+    /// Under a folder the CLI's profile names that is a link, or is reached
+    /// through one below the home folder.
+    Linked,
+    /// Outside every such folder.
+    Outside,
+    /// The profile names no such folder, or it cannot be told. Also what a
+    /// value this build does not know reads as (R3).
+    #[serde(other)]
+    Unknown,
+}
+
+/// Why a window's transcript cannot be handed to another CLI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TranscriptBlock {
+    /// There is no file at the place.
+    Missing,
+    /// What is there is a folder, a device or anything else but a file.
+    NotAFile,
+    /// The place is, or may be, on another computer.
+    OnNetwork,
+    /// Which environment the place is of cannot be told.
+    EnvironmentUnknown,
+    /// The place has no name in the receiving CLI's environment that is sure
+    /// to be the same file.
+    NotConvertible,
+    /// The daemon could not tell it in the time a check may take.
+    TimedOut,
+    /// The place could not be looked at. Also what a value this build does
+    /// not know reads as (R3).
+    #[serde(other)]
+    Unreadable,
 }
 
 /// One restore candidate: a window whose holder ended without the window being
@@ -2627,6 +2742,17 @@ pub struct ProfileInfo {
     /// as `false`.
     #[serde(default)]
     pub takes_role: bool,
+    /// Whether the profile declares a way to hand its CLI a first request when
+    /// it starts. What this host keeps from working is in `limits`
+    /// ([`ProfileCapability::LaunchPrompt`]). Absence decodes as `false`.
+    #[serde(default)]
+    pub takes_launch_prompt: bool,
+    /// The argv elements the profile adds after `command` when a window starts
+    /// and in no other command, in the order they are added. What yagura adds
+    /// of its own, such as its bridge, is not among them. Left out when empty;
+    /// absence decodes as empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub launch_args: Vec<String>,
 }
 
 fn enabled_when_absent() -> bool {
@@ -3616,6 +3742,49 @@ pub enum ClientMessage {
         #[serde(default)]
         attachment_id: Option<String>,
     },
+    /// Asks where the transcript of a window's conversation is, and whether it
+    /// can be handed to the CLI of `profile`. Answered with
+    /// [`DaemonMessage::TranscriptPlaceTold`]; nothing is opened or handed
+    /// over. Only accepted from an approver.
+    ///
+    /// The connection is served meanwhile, so the answer may come after those
+    /// to later requests. A later one of these, or a
+    /// [`ClientMessage::ContinueWindow`], ends it with the error
+    /// `transcript_check_replaced`.
+    GetTranscriptPlace {
+        /// The window whose transcript it is.
+        window_id: String,
+        /// The launch profile of the CLI that would receive it. `None` asks
+        /// for the place alone.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        profile: Option<String>,
+    },
+    /// Opens a new window from `profile` whose CLI is handed, as its first
+    /// request, the place of `window_id`'s transcript and what to do next.
+    /// Only accepted from an approver.
+    ///
+    /// The place is the one the daemon holds: the request cannot name one.
+    /// `seen` is only compared with it. Answered with
+    /// [`DaemonMessage::WindowOpened`], or with the error
+    /// `transcript_changed` when the place is no longer the one seen or cannot
+    /// be handed over: nothing was opened, and
+    /// [`ClientMessage::GetTranscriptPlace`] tells what it is now. The
+    /// connection is served meanwhile, as it is for that one.
+    ContinueWindow {
+        /// The window whose work goes on. It is left as it is.
+        window_id: String,
+        /// The launch profile of the receiving CLI.
+        profile: String,
+        /// The folder the new window starts in. `None` starts it in the
+        /// window's own.
+        #[serde(default)]
+        cwd: Option<String>,
+        /// What the user wants done next, at most
+        /// [`CONTINUE_REQUEST_MAX_BYTES`] bytes.
+        request: String,
+        /// The place the user was shown.
+        seen: TranscriptPlace,
+    },
     /// Settles one pending [`ApprovalRequest`]. Only accepted from a
     /// connection that has sent `register_approver`.
     ApprovalDecision {
@@ -4280,6 +4449,16 @@ pub enum DaemonMessage {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         name: Option<String>,
     },
+    /// Response to [`ClientMessage::GetTranscriptPlace`].
+    TranscriptPlaceTold {
+        /// The window whose transcript it is.
+        window_id: String,
+        /// Where it is now.
+        place: TranscriptPlace,
+        /// Why it cannot be handed over. Omitted from the wire when `None`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        block: Option<TranscriptBlock>,
+    },
     /// Response to [`ClientMessage::ListWindows`]: list of all managed windows.
     WindowList {
         /// Array of window metadata.
@@ -4936,6 +5115,7 @@ impl DaemonMessage {
             | Self::Pong
             | Self::Error { .. }
             | Self::WindowOpened { .. }
+            | Self::TranscriptPlaceTold { .. }
             | Self::WindowList { .. }
             | Self::WindowStatus { .. }
             | Self::TextSent { .. }
@@ -6226,6 +6406,8 @@ const CLIENT_MESSAGE_TYPES: &[&str] = &[
     "register_approver",
     "approval_decision",
     "send_handoff",
+    "get_transcript_place",
+    "continue_window",
     "send_chat",
     "broadcast_chat",
     "read_chat",
@@ -6284,6 +6466,7 @@ const DAEMON_MESSAGE_TYPES: &[&str] = &[
     "error",
     "status_changed",
     "window_opened",
+    "transcript_place_told",
     "window_list",
     "window_status",
     "text_sent",

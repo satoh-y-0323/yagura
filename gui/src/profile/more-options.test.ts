@@ -17,6 +17,7 @@ function profile(id: string, overrides: Partial<LaunchProfile>): LaunchProfile {
     effort: AXIS,
     limits: [],
     takesRole: true,
+    takesLaunchPrompt: true,
     ...overrides,
   };
 }

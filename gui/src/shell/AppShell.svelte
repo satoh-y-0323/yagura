@@ -20,6 +20,7 @@
   import NoticeAnnouncer from '../components/NoticeAnnouncer.svelte';
   import NoticeCenter from '../components/NoticeCenter.svelte';
   import NoticeLane from '../components/NoticeLane.svelte';
+  import ContinueDialog from '../components/ContinueDialog.svelte';
   import RenameDialog from '../components/RenameDialog.svelte';
   import RestoreDialog from '../components/RestoreDialog.svelte';
   import SettingsPage from '../components/SettingsPage.svelte';
@@ -106,7 +107,19 @@
   } from '../notices/notice-model';
   import type { DropSignal } from '../ipc/folder-drop-model';
   import { writeClipboardText } from '../ipc/clipboard';
+  import {
+    invokeContinueWindow,
+    invokeGetTranscriptPlace,
+    type ContinueRequest,
+  } from '../ipc/continue-client';
   import { pickFolder, subscribeFolderDrop } from '../ipc/folder-picker';
+  import {
+    followContinued,
+    newReceipt,
+    receiptOf,
+    receiptText,
+    type Continued,
+  } from '../session/continue-model';
   import { startFramePull, type FramePull } from '../ipc/frame-pull';
   import type { UiText } from '../display/ui-text';
   import type { DisplayLine } from '../display/untrusted-text';
@@ -528,6 +541,7 @@
   import { createBrowserThemeDeps, createThemeStore } from '../theme/theme-store';
   import {
     chat,
+    continuing,
     dialogs,
     forms,
     errors,
@@ -583,6 +597,12 @@
   // which is about a different list and a different field.
   let profileOptions: ProfileOption[] = [];
   let profileListRead = PROFILE_LIST_UNREAD;
+
+  // The dialog that continues a window's work in another CLI. Each opening is a new object.
+  let continueDialog: { source: WindowEntry | null } = { source: null };
+  let isContinueDialogOpen = false;
+  /** What was opened from that dialog; each is followed after it is closed, until it is settled. */
+  let continued: Continued<typeof continueDialog>[] = [];
 
   // Rename dialog state
   let renameDialog: { isOpen: boolean; entry: WindowEntry | null } = {
@@ -4752,6 +4772,23 @@
     }
   }
 
+  /**
+   * Brings the receipts of the windows opened to go on with another's work up
+   * to a window list. An end is told where no dialog does.
+   */
+  function followReceipts(windows: readonly WindowInfo[]): void {
+    const followed = followContinued(continued, windows, {
+      opening: continueDialog,
+      isOpen: isContinueDialogOpen,
+    });
+    continued = followed.continued;
+    for (const receipt of followed.ended) {
+      if (!get(shell).closingHere.has(receipt.windowId)) {
+        recordFailure('operation-failure', receiptText(receipt).text);
+      }
+    }
+  }
+
   /** Brings the panes in line with one window-list snapshot; exited windows are retired, never opened. */
   async function applyWindowList(windows: WindowInfo[]): Promise<void> {
     const liveWindows: WindowInfo[] = [];
@@ -4760,6 +4797,7 @@
         liveWindows.push(info);
       }
     }
+    followReceipts(windows);
     // Along with its windows, so the work area never shows as empty in between.
     firstWindowList.read();
     const livePaneIds = [...get(panes).keys()];
@@ -5170,15 +5208,64 @@
 
   /** Runs the native folder picker for `form`, which takes nothing once it is closed. */
   async function browseFor(form: LaunchForm): Promise<void> {
+    const path = await pickFolderOrNone();
+    if (path !== null) {
+      form.edit({ cwd: path });
+    }
+  }
+
+  function handleContinueWindow(entry: WindowEntry): void {
+    continueDialog = { source: entry };
+    isContinueDialogOpen = true;
+    void loadProfiles();
+  }
+
+  function closeContinueDialog(): void {
+    isContinueDialogOpen = false;
+  }
+
+  /** Opens the window that goes on; a refusal is the dialog's to show while it is still there. */
+  async function openContinued(request: ContinueRequest): Promise<void> {
+    const opening = continueDialog;
+    let opened: OpenWindowResult;
     try {
-      const path = await pickFolder();
-      if (path !== null) {
-        form.edit({ cwd: path });
-      }
+      opened = await invokeContinueWindow(request);
     } catch (error) {
-      // The native picker could not be opened. A refusal and a cancel look
-      // the same from here, so the field keeps what the user typed.
+      if (!isContinueDialogOpen || opening !== continueDialog) {
+        recordFailure(
+          'operation-failure',
+          commandFailureLine(error, () => describeOperationFailure(continuing.openFailed, error))
+        );
+      }
+      throw error;
+    }
+    continued = [...continued, { opening, receipt: newReceipt(opened.windowId) }];
+    if (opened.detectionWarning !== null) {
+      noticeState = {
+        ...noticeState,
+        detectionWarning: describeDetectionWarning(opened.detectionWarning),
+      };
+    }
+    await refreshWindowList();
+  }
+
+  /** Goes to the new window once the dialog's focus return, to the window it was opened from, has run. */
+  function goToContinued(windowId: string): void {
+    closeContinueDialog();
+    void tick()
+      .then(() => pendingFocus.settled())
+      .then(() => {
+        goToListedWindowByUser(windowId);
+      });
+  }
+
+  async function pickFolderOrNone(): Promise<string | null> {
+    try {
+      return await pickFolder();
+    } catch (error) {
+      // A picker that could not be opened looks the same as a cancel from here.
       console.error('failed to open folder picker:', error);
+      return null;
     }
   }
 
@@ -5542,6 +5629,7 @@
       onGoToWindow={() => void runAction('open-window-picker')}
       onOpenChat={openChatForRoom}
       onRenameWindow={handleRenameWindow}
+      onContinueWindow={handleContinueWindow}
       onMoveWindow={registry.moveTab}
     >
       <SidebarPlaces
@@ -5711,6 +5799,7 @@
                     },
                   }}
               onRename={handleRenameWindow}
+              onContinue={handleContinueWindow}
               ticketChips={windowTicketChips}
               onOpenTicketChip={openPlanFromBadge}
               onPressed={(entry: WindowEntry, pressOnControl: boolean) =>
@@ -5959,6 +6048,19 @@
   onChooseWindow={chooseWindowInPicker}
   onChooseAction={chooseActionInPicker}
   onCancel={cancelPicker}
+/>
+
+<ContinueDialog
+  isOpen={isContinueDialogOpen}
+  source={continueDialog.source}
+  profileOptions={offeredProfileOptions}
+  profileWarning={profileListRead.warning}
+  askPlace={invokeGetTranscriptPlace}
+  onOpen={openContinued}
+  receipt={receiptOf(continued, continueDialog)}
+  pickFolder={pickFolderOrNone}
+  onGoToWindow={goToContinued}
+  onClose={closeContinueDialog}
 />
 
 <RenameDialog

@@ -138,6 +138,8 @@ describe('a snapshot of an open window refreshes that window only', () => {
         detection_warning: 'bad definition',
         mcp_connected: true,
         status_reports_missing: true,
+        transcript_known: true,
+        continues: { window_id: 'w0', name: 'first', started: true },
       })
     );
 
@@ -147,6 +149,8 @@ describe('a snapshot of an open window refreshes that window only', () => {
       displayDetectionWarning: null,
       mcpConnected: null,
       statusReportsMissing: null,
+      transcript: 'awaited',
+      continues: null,
     });
     expect(entryOf(registry, 'w1')).toMatchObject({
       name: 'renamed',
@@ -154,7 +158,22 @@ describe('a snapshot of an open window refreshes that window only', () => {
       displayDetectionWarning: 'bad definition',
       mcpConnected: true,
       statusReportsMissing: true,
+      transcript: 'known',
+      continues: { windowId: 'w0', displayName: 'first', started: true },
     });
+  });
+
+  it('tells a transcript that may still become known from one that never will', () => {
+    const registry = openRegistry('w1');
+    const after = (told: Partial<WindowInfo>): string => {
+      registry.openWindow(info('w1', { transcript_known: false, ...told }));
+      return entryOf(registry, 'w1').transcript;
+    };
+
+    expect(after({ transcript_expected: true })).toBe('awaited');
+    expect(after({ transcript_expected: false })).toBe('never');
+    expect(after({ transcript_known: true, transcript_expected: false })).toBe('known');
+    expect(after({})).toBe('awaited');
   });
 
   it('leaves the status of the other windows alone', () => {

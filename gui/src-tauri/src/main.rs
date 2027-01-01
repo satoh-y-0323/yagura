@@ -274,6 +274,8 @@ fn main() -> anyhow::Result<()> {
             commands::list_roles,
             commands::save_roles,
             commands::get_role,
+            commands::get_transcript_place,
+            commands::continue_window,
             commands::save_role_prompt,
             commands::list_model_choices,
             commands::save_model_aliases,

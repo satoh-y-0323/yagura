@@ -54,6 +54,7 @@ function profileEntry(overrides: Partial<ProfileEntry> = {}): ProfileEntry {
     enabled: true,
     limits: [],
     takesRole: true,
+    takesLaunchPrompt: true,
     ...overrides,
   };
 }

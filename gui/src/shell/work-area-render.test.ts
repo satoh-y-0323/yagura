@@ -58,6 +58,7 @@ function drawn(
       band: null,
       endedBand: null,
       onRename: noop,
+      onContinue: noop,
       ticketChips: new Map(),
       onOpenTicketChip: noop,
       onPressed: noop,

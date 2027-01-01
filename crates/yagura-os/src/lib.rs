@@ -36,6 +36,7 @@ pub mod install_dir;
 pub mod instance;
 pub mod login_shell;
 pub mod mcp_bridge;
+pub mod path_look;
 pub mod peer_capture;
 #[cfg(not(windows))]
 pub mod platform_unix;
@@ -54,7 +55,8 @@ mod windows_command_line;
 pub mod wsl;
 
 pub use capture::{
-    CaptureEnv, CaptureLimits, CaptureOutcome, CapturedChild, MarkerOutcome, spawn_captured,
+    CaptureEnv, CaptureLimits, CaptureOutcome, CaptureStop, CapturedChild, MarkerOutcome,
+    spawn_captured,
 };
 pub use file_identity::{FileIdentity, file_identity};
 pub use file_replace::replace_existing_file;

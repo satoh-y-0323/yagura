@@ -102,6 +102,7 @@
   /** What the band says in place of that while the keyboard is on a request that is over. */
   export let endedBand: EndedInBand | null;
   export let onRename: (entry: WindowEntry) => void;
+  export let onContinue: (entry: WindowEntry) => void;
   /** The reference of a plan each owner window's menu opens, by window id. */
   export let ticketChips: ReadonlyMap<string, WindowTicketChip>;
   /** Opens the plan of a reference in the Board. */
@@ -175,6 +176,7 @@
         onSeeAll={() => onSeeAll(item.entry)}
         onShowOnly={isAllShown ? () => onShowOnly(item.entry) : null}
         onRename={() => onRename(item.entry)}
+        onContinue={() => onContinue(item.entry)}
         ticketChip={ticketChips.get(item.entry.windowId) ?? null}
         {onOpenTicketChip}
         onPressed={(pressOnControl: boolean) => onPressed(item.entry, pressOnControl)}

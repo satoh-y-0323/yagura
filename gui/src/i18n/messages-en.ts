@@ -925,7 +925,9 @@ export const messagesEn = {
     moveUp: 'Move up',
     moveDown: 'Move down',
     openPlan: 'Open plan in the Board',
+    continueInAnotherCli: 'Continue in another CLI…',
     // Names what the menu only tells about the window.
+    continues: 'Continues',
     cli: 'CLI',
     folder: 'Folder',
     room: 'Room',
@@ -936,6 +938,91 @@ export const messagesEn = {
     alreadyFirst: 'Already first in its part of the list',
     alreadyLast: 'Already last in its part of the list',
     copyNeedsSelection: 'Select text to copy',
+    transcriptNeverTold:
+      "This window's CLI doesn't tell yagura where the transcript of its conversation is.",
+    transcriptAwaited:
+      "yagura doesn't know where this conversation's transcript is. It may become known after the first exchange ends. A transcript in a shared folder can't be handled.",
+  },
+
+  /** Continuing a window's work in a new window of another CLI, which reads the conversation's transcript. */
+  continuing: {
+    title: (name: DisplayLine): string => `Continue ${name} in another CLI`,
+    intro: (name: DisplayLine): string =>
+      `Opens a new window whose CLI reads the transcript of ${name} and goes on with its work. ${name} stays open and keeps running.`,
+    cliLegend: 'Continue in',
+    cliTakesNoRequestShort: "Can't take a request at launch",
+    cliTakesNoRequestWhy:
+      "This profile doesn't say how its CLI is given a request when it starts, so the transcript can't be handed to it.",
+    cliLimitedShort: "Can't take a request here",
+    cliLimitedWhy:
+      "On this computer, this profile can't give its CLI a request when it starts. See Settings › Profiles.",
+    folderHelp: (name: DisplayLine): string => `Left empty, it is the folder of ${name}.`,
+    requestLabel: 'Next request',
+    requestHelp: 'Sent as the first request of the new window, together with the place above.',
+    requestPlaceholder: 'e.g. Go on with the tests that are left.',
+    placeHeading: 'What is handed over',
+    placeLabel: 'Transcript',
+    realPlaceLabel: 'A link, which leads to',
+    handedPlaceLabel: 'Given to the new CLI as',
+    environmentLabel: 'WSL distribution',
+    readingPlace: 'Looking up where the transcript is…',
+    /** Beside the place, since a CLI tells the place of a new conversation late. */
+    mayBePrevious:
+      'Right after you switch conversations in the window, this may still be the transcript of the previous one.',
+    outsideUsual:
+      "This is outside the folder where this window's CLI usually keeps its transcripts. Make sure it is the file you mean.",
+    /** `leadsTo` is `null` when the daemon did not say. */
+    linkedUsual: (leadsTo: DisplayLine | null): string =>
+      `The folder where this window's CLI usually keeps its transcripts is a link${leadsTo === null ? '' : `, which leads to ${leadsTo}`}. Make sure the transcripts are meant to be there.`,
+    /** What handing the place over means, each a line of its own. */
+    disclosures: {
+      readsAll: 'The new CLI can read the whole original conversation.',
+      mayBeSent:
+        "What it reads may be sent to that CLI's provider, including any secrets in the conversation.",
+      placeOnly: 'yagura hands over only the place of the file. It never opens the file.',
+    },
+    changed:
+      'The transcript was no longer as shown, so nothing was opened. Check the place below, then open again.',
+    /** Why the place cannot be handed over. */
+    blocks: {
+      missing: "There is no file at this place, so it can't be handed over.",
+      not_a_file: "What is at this place isn't an ordinary file, so it can't be handed over.",
+      on_network:
+        "This place is, or may be, on another computer or a shared folder, so it can't be handed over.",
+      environment_unknown:
+        "yagura can't tell which environment this place belongs to, so it can't be handed over.",
+      not_convertible:
+        "yagura can't work out a path by which the new CLI is sure to read the same file, so it can't be handed over. Choose a CLI that runs where this one does.",
+      unreadable: "yagura couldn't check this place, so it can't be handed over.",
+      timed_out:
+        "Checking this place took too long, so it can't be handed over. The environment it belongs to may not be answering.",
+    },
+    checkAgain: 'Check again',
+    placeFailed: 'Could not look up the transcript',
+    chooseCli: 'Choose a CLI to continue in',
+    writeRequest: 'Write the next request',
+    requestTooLong: 'The next request is too long. Shorten it.',
+    openButton: 'Open and hand over',
+    opening: 'Opening…',
+    openFailed: 'Nothing was handed over. Could not open the window',
+    resultTitle: (name: DisplayLine): string => `Continuing ${name}`,
+    unconfirmedHeading: 'Not confirmed yet',
+    unconfirmed: (name: DisplayLine | null): string =>
+      `${name ?? 'The new window'} is open, but its CLI hasn't reported that it started on the request. It may be waiting for an answer, such as whether to trust the folder. Look at the new window.`,
+    receivedHeading: 'Received',
+    received: (name: DisplayLine | null): string =>
+      `The CLI in ${name ?? 'the new window'} reported that it started on the request.`,
+    failedHeading: 'Not received',
+    ended: (exitCode: number | null): string =>
+      exitCode === null
+        ? 'The new window ended before its CLI reported that it started on the request.'
+        : `The new window ended with code ${exitCode} before its CLI reported that it started on the request.`,
+    gone: 'The new window was closed before its CLI reported that it started on the request.',
+    goToWindow: 'Go to the new window',
+    close: 'Close',
+    /** What the window menu says of a window that goes on with another's work. */
+    factUnconfirmed: (name: DisplayLine): string => `${name}. Not confirmed as received yet`,
+    factReceived: (name: DisplayLine): string => `${name}. Received`,
   },
 
   /**

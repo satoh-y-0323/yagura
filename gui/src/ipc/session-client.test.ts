@@ -21,7 +21,7 @@ vi.mock('@tauri-apps/api/event', () => ({
   listen: listenMock,
 }));
 
-import { sanitizeForDisplay } from '../display/untrusted-text';
+import { formatCommandLine, sanitizeForDisplay } from '../display/untrusted-text';
 import { BoundaryError, SESSION_EVENT } from './session-boundary';
 import {
   invokeAttachWindow,
@@ -473,6 +473,7 @@ describe('invokeListProfiles', () => {
     unavailable_reason: null,
     command: ['codex'],
     takes_role: true,
+    takes_launch_prompt: true,
   };
 
   it('invokes list_profiles with no arguments', async () => {
@@ -506,8 +507,36 @@ describe('invokeListProfiles', () => {
         enabled: true,
         limits: [],
         takesRole: true,
+        takesLaunchPrompt: true,
       },
     ]);
+  });
+
+  it('shows what the profile adds for a window after its command', async () => {
+    const launch_args = ['-c', 'a b', '--yes'];
+    invokeMock.mockResolvedValueOnce({
+      profiles: [
+        { ...RAW_PROFILE, launch_args },
+        { ...RAW_PROFILE, command: [], launch_args },
+      ],
+      warnings: [],
+    });
+
+    const result = await invokeListProfiles();
+
+    expect(result.profiles.map(({ displayCommand }) => displayCommand)).toEqual([
+      formatCommandLine(['codex', ...launch_args]),
+      '',
+    ]);
+  });
+
+  it('refuses a profile whose arguments for a window are no list of texts', async () => {
+    invokeMock.mockResolvedValueOnce({
+      profiles: [{ ...RAW_PROFILE, launch_args: '--yes' }],
+      warnings: [],
+    });
+
+    await expect(invokeListProfiles()).rejects.toThrow(BoundaryError);
   });
 
   it('narrows an unavailable profile, carrying its reason through', async () => {
@@ -678,39 +707,43 @@ describe('invokeListProfiles', () => {
   });
 
   /**
-   * `takes_role` says whether a window of the profile is given a way to read
-   * its role. A reply that predates the field cannot promise it, so a missing
-   * key reads as false; any present non-boolean is a contract violation.
+   * What a window of the profile can be given: a way to read its role, and its
+   * first request at launch. A reply that predates a field cannot promise it,
+   * so a missing key reads as false; any present non-boolean is a contract
+   * violation.
    */
-  describe('takes_role', () => {
-    it.each([true, false])('carries an explicit takes_role: %s through', async (takesRole) => {
+  describe.each([
+    ['takes_role', 'takesRole'],
+    ['takes_launch_prompt', 'takesLaunchPrompt'],
+  ] as const)('%s', (key, field) => {
+    it.each([true, false])('carries an explicit %s through', async (able) => {
       invokeMock.mockResolvedValueOnce({
-        profiles: [{ ...RAW_PROFILE, takes_role: takesRole }],
+        profiles: [{ ...RAW_PROFILE, [key]: able }],
         warnings: [],
       });
 
       const result = await invokeListProfiles();
 
-      expect(result.profiles[0]?.takesRole).toBe(takesRole);
+      expect(result.profiles[0]?.[field]).toBe(able);
     });
 
-    it('reads a missing takes_role key as false', async () => {
+    it('reads a missing key as false', async () => {
       const withoutKey: Record<string, unknown> = { ...RAW_PROFILE };
-      delete withoutKey['takes_role'];
+      delete withoutKey[key];
       invokeMock.mockResolvedValueOnce({ profiles: [withoutKey], warnings: [] });
 
       const result = await invokeListProfiles();
 
-      expect(result.profiles[0]?.takesRole).toBe(false);
+      expect(result.profiles[0]?.[field]).toBe(false);
     });
 
     it.each([
       ['a string', 'true'],
       ['a number', 1],
       ['null', null],
-    ])('rejects with BoundaryError when takes_role is %s', async (_label, takesRole) => {
+    ])('rejects with BoundaryError when it is %s', async (_label, able) => {
       invokeMock.mockResolvedValueOnce({
-        profiles: [{ ...RAW_PROFILE, takes_role: takesRole }],
+        profiles: [{ ...RAW_PROFILE, [key]: able }],
         warnings: [],
       });
 

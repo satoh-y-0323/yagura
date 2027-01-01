@@ -10,6 +10,7 @@ import type { WindowActions } from '../session/window-actions';
 import type { WindowEntry } from '../stores/window-registry';
 import {
   buttons,
+  continuing,
   describeActionBlock,
   describeQueuedMessages,
   describeUnknownExplanation,
@@ -54,6 +55,8 @@ function entryWith(overrides: Partial<WindowEntry>, isMaximized = false): Window
     displayDetectionWarning: null,
     mcpConnected: null,
     statusReportsMissing: null,
+    transcript: 'awaited',
+    continues: null,
     display: {
       position: null,
       size: null,
@@ -77,6 +80,7 @@ function menuProps(props: Record<string, unknown>) {
     themeOptions: [],
     onThemeChange: noop,
     onRename: noop,
+    onContinue: noop,
     offersSizeControls: true,
     cliName: null,
     onSeeAll: noop,
@@ -197,5 +201,30 @@ describe('WindowMenu', () => {
     ]);
     expect(told.slice(1, 4).map(({ reason }) => reason)).toEqual(['Some CLI', '/work', 'main']);
     expect(render(WindowMenu, { props: menuProps({ entry }) }).body).toContain('>w-a<');
+  });
+
+  it('offers to continue in another CLI once the transcript is known, and says why not before', () => {
+    const label = menus.continueInAnotherCli;
+    const item = (transcript: WindowEntry['transcript']): string | null | undefined =>
+      itemsOf({ entry: entryWith({ transcript }) }).find((each) => each.label === label)?.reason;
+
+    expect(item('known')).toBeNull();
+    expect(item('never')).toBe(menus.transcriptNeverTold);
+    expect(item('awaited')).toBe(menus.transcriptAwaited);
+    expect(menus.transcriptAwaited).toMatch(/may become known after the first exchange ends/);
+    expect(menus.transcriptAwaited).toMatch(/shared folder/);
+  });
+
+  it('tells of a window that goes on with the work of another whether it received it', () => {
+    const told = (started: boolean): string | null | undefined =>
+      itemsOf({
+        entry: entryWith({
+          continues: { windowId: 'w-0', displayName: sanitizeForDisplay('first'), started },
+        }),
+      }).find(({ label }) => label === menus.continues)?.reason;
+
+    expect(told(false)).toBe(continuing.factUnconfirmed(sanitizeForDisplay('first')));
+    expect(told(true)).toBe(continuing.factReceived(sanitizeForDisplay('first')));
+    expect(itemsOf({}).map(({ label }) => label)).not.toContain(menus.continues);
   });
 });

@@ -1,9 +1,10 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 //! The daemon reports `status_reports_missing`, `status_boot`, `task_report`,
-//! `mark`, `status_at_ms`, `status_detail` and `transcript_known` on its window records for the GUI; the MCP surface is an external
-//! contract that must not grow with them, so `list_windows` leaves them out
-//! whatever their value.
+//! `mark`, `status_at_ms`, `status_detail`, `transcript_known`,
+//! `transcript_expected` and `continues` on its window records for the GUI; the
+//! MCP surface is an external contract that must not grow with them, so
+//! `list_windows` leaves them out whatever their value.
 
 use std::sync::Mutex;
 
@@ -49,6 +50,8 @@ fn window(window_id: &str, status_reports_missing: Option<bool>, state: ReportSt
         "status_at_ms": 5,
         "status_detail": { "seq": 1, "kind": "asks", "text": "Bash: ls" },
         "transcript_known": true,
+        "transcript_expected": true,
+        "continues": { "window_id": "w0", "name": "first", "started": true },
     }))
     .expect("a window record decodes")
 }
@@ -100,6 +103,10 @@ async fn list_windows_does_not_surface_status_reports_missing() {
         assert!(
             entry.get("transcript_known").is_none(),
             "whether a CLI told its transcript is for the GUI only, got: {entry}"
+        );
+        assert!(
+            entry.get("transcript_expected").is_none() && entry.get("continues").is_none(),
+            "whose work the user had a window go on with is for the GUI only, got: {entry}"
         );
         assert_eq!(
             entry.get("mcp_connected"),

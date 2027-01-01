@@ -48,6 +48,8 @@ fn sample_window_info(status_rev: Option<u64>) -> WindowInfo {
         status_at_ms: None,
         status_detail: None,
         transcript_known: None,
+        transcript_expected: None,
+        continues: None,
     }
 }
 

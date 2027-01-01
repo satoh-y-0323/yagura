@@ -486,6 +486,7 @@ async fn launch_args_and_launch_only_come_before_the_launch_prompt_and_stay_out_
         "launch_only is not part of the listed command a registration runs; got {:?}",
         listed.command
     );
+    assert_eq!(listed.launch_args, ["--launch-arg", "one", "--launch-only"]);
 
     let reply =
         call_send_handoff_from_profile(&mut client, "args", None, None, "src/foo.rs", "look here")
@@ -507,6 +508,11 @@ async fn launch_args_and_launch_only_come_before_the_launch_prompt_and_stay_out_
         .iter()
         .position(|arg| arg == "--launch-only")
         .unwrap_or_else(|| panic!("launch_only never reached the spawn's argv; argv: {args:?}"));
+    assert_eq!(
+        only_at,
+        at + 2,
+        "the order the listing tells; argv: {args:?}"
+    );
     assert!(
         only_at < prompt_at && args.iter().filter(|arg| *arg == "--launch-only").count() == 1,
         "launch_only is added once, before the launch prompt; argv: {args:?}"

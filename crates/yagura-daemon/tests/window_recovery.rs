@@ -2382,11 +2382,23 @@ async fn a_windows_transcript_path_is_kept_across_a_daemon_swap_and_goes_with_it
         handle_of(record.holder_pid, record.holder_start.as_deref())
     };
     first.kill_keeping_windows();
+    // What a window that goes on with another's work is told by is kept beside it.
+    const ENVIRONMENT: &str = r#"{"name":"One","home":"/home/someone"}"#;
+    const CONTINUES: &str = r#"{"window_id":"wfirst001","name":"first","started":true}"#;
+    rusqlite::Connection::open(store_db(&sandbox))
+        .unwrap()
+        .execute(
+            "UPDATE windows SET environment = ?1, continues = ?2 WHERE window_id = ?3",
+            [ENVIRONMENT, CONTINUES, &told],
+        )
+        .unwrap();
 
     let mut next = sandbox.start_from(&env).await;
     for (window_id, known) in [(&told, true), (&untold, false)] {
         let info = listed(&mut next, &sandbox, window_id).await;
         assert_eq!(info.transcript_known, Some(known), "{info:?}");
+        let continues = info.continues.map(|continues| continues.started);
+        assert_eq!(continues, known.then_some(true), "{window_id}");
         let list = serde_json::to_string(&list_windows(&mut next).await).unwrap();
         assert!(!list.contains("-PROBE"), "the list says where: {list}");
     }
@@ -2417,6 +2429,9 @@ async fn a_windows_transcript_path_is_kept_across_a_daemon_swap_and_goes_with_it
         row_text(&sandbox, &told, "transcript_path").as_deref(),
         Some(PLACE)
     );
+    for (column, kept) in [("environment", ENVIRONMENT), ("continues", CONTINUES)] {
+        assert_eq!(row_text(&sandbox, &told, column).as_deref(), Some(kept));
+    }
 
     close_and_wait_for_holder(&mut next, &sandbox, &told, &holder).await;
     assert_eq!(row_state(&store_db(&sandbox), &told), None);

@@ -396,6 +396,10 @@ pub struct Profile {
     /// daemon-side path becomes the path this profile's CLI sees. `None`
     /// means paths are handed over unchanged.
     pub host_paths: Option<HostPaths>,
+    /// The top-level `transcript_folders` key: where the CLI usually keeps its
+    /// transcripts, each a folder relative to the home of the environment it
+    /// runs in, with `/` between names. Empty when the document names none.
+    pub transcript_folders: Vec<String>,
     /// The top-level `[shim_guidance]` table: what to tell a user whose
     /// program is a Windows `.cmd` / `.bat` file that something cannot pass.
     pub shim_guidance: Option<ProfileGuidance>,
@@ -505,6 +509,12 @@ pub struct ProfileEntry {
     /// Whether the profile declares a way to hand its CLI yagura's bridge on
     /// this host ([`takes_role`]).
     pub takes_role: bool,
+    /// Whether the profile's `[delivery]` declares a `launch_prompt`, the way
+    /// to hand its CLI a first request.
+    pub takes_launch_prompt: bool,
+    /// What a window's spawn adds to `command` from the profile alone: the
+    /// `[credentials]` table's `launch_args`, then `[command] launch_only`.
+    pub launch_args: Vec<String>,
 }
 
 /// The result of enumerating the resolved profiles directory.
@@ -596,6 +606,9 @@ pub struct ProfileLaunch {
     /// this host ([`takes_role`]), read from the same `Profile` the launch
     /// is built from.
     pub takes_role: bool,
+    /// Whether an event of the profile's `[hook_events]` carries where the
+    /// CLI's transcript is.
+    pub names_transcript: bool,
 }
 
 /// A profile's `[mcp]` or `[hooks]` table: argv elements (and the settings
@@ -755,6 +768,10 @@ pub enum ProfileParseError {
     /// A `[host_paths]` table breaks its rule ([`HostPathsError`]).
     #[error("invalid host paths table")]
     InvalidHostPaths(#[source] HostPathsError),
+    /// An element of `transcript_folders` is not a path relative to a home
+    /// folder that stays inside it.
+    #[error("invalid transcript_folders")]
+    InvalidTranscriptFolders,
     /// A `[shim_guidance]` table breaks its rule: no visible one-line `text`,
     /// a part that is not one visible line, a `url` that is not `https`, or a
     /// key nothing reads.
@@ -1045,6 +1062,8 @@ struct RawProfile {
     interrupt: Option<toml::Value>,
     #[serde(default)]
     host_paths: Option<RawHostPaths>,
+    #[serde(default)]
+    transcript_folders: Vec<String>,
     /// Untyped so every rule it breaks is
     /// [`ProfileParseError::InvalidShimGuidance`].
     #[serde(default)]
@@ -1338,6 +1357,13 @@ pub fn parse_profile(id: &str, source: &str) -> Result<Profile, ProfileParseErro
         .map_err(ProfileParseError::InvalidHookEvents)?;
     let host_paths =
         parse_host_paths(raw.host_paths).map_err(ProfileParseError::InvalidHostPaths)?;
+    if !raw
+        .transcript_folders
+        .iter()
+        .all(|folder| is_folder_below(folder))
+    {
+        return Err(ProfileParseError::InvalidTranscriptFolders);
+    }
     let mcp_registration =
         crate::mcp_registration::parse_mcp_registration(raw.mcp_registration, host_paths.as_ref())
             .map_err(ProfileParseError::InvalidMcpRegistration)?;
@@ -1447,9 +1473,20 @@ pub fn parse_profile(id: &str, source: &str) -> Result<Profile, ProfileParseErro
         interrupt,
         hook_timeouts,
         host_paths,
+        transcript_folders: raw.transcript_folders,
         shim_guidance,
         warnings,
     })
+}
+
+/// Whether `folder` names a folder below another by plain names with `/`
+/// between them: no root, no drive, no `.` or `..`.
+fn is_folder_below(folder: &str) -> bool {
+    crate::transcript::is_shown_path(folder)
+        && !folder.contains(['\\', ':'])
+        && folder
+            .split('/')
+            .all(|name| !matches!(name, "" | "." | ".."))
 }
 
 /// The `[hook_timeout]` table of a profile: the whole seconds its CLI gives a
@@ -3187,6 +3224,13 @@ fn listed_entry(profile: Profile, config: &DaemonConfig) -> ProfileEntry {
     let command = listed_argv(&profile, config);
     let limits = shim_limits(&profile, config);
     let takes_role = takes_role(&profile, config.host_os);
+    let takes_launch_prompt = profile
+        .delivery
+        .as_ref()
+        .is_some_and(|delivery| delivery.launch_prompt.is_some());
+    let launch_only = profile.command.map(|command| command.launch_only);
+    let mut launch_args = profile.credentials.launch_args;
+    launch_args.extend(launch_only.unwrap_or_default());
     ProfileEntry {
         id: profile.id,
         display_name: profile.display_name,
@@ -3203,6 +3247,8 @@ fn listed_entry(profile: Profile, config: &DaemonConfig) -> ProfileEntry {
         effort: launch_option_info(profile.options.effort.as_ref()),
         limits,
         takes_role,
+        takes_launch_prompt,
+        launch_args,
     }
 }
 
@@ -3398,6 +3444,10 @@ fn launch_from_profile(
         .and_then(|registration| registration.deny().cloned());
     let limits = shim_limits(&profile, config);
     let takes_role = takes_role(&profile, config.host_os);
+    let names_transcript = profile
+        .hook_events
+        .as_ref()
+        .is_some_and(ProfileHookEvents::names_transcript);
     let mut env = profile.env;
     for (key, value) in additions.env {
         env.retain(|existing, _| !existing.eq_ignore_ascii_case(&key));
@@ -3430,6 +3480,7 @@ fn launch_from_profile(
         delivery: profile.delivery,
         limits,
         takes_role,
+        names_transcript,
     })
 }
 

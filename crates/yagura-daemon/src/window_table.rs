@@ -25,6 +25,7 @@ use rusqlite::{Connection, params};
 use serde::de::IntoDeserializer as _;
 use serde::{Deserialize, Serialize};
 use tokio::sync::oneshot;
+use yagura_protocol::Continuation;
 use yagura_protocol::holder::HolderScopes;
 
 use crate::attachment_store::{GrantOutcome, ReaderGrant, grant_reader_in};
@@ -32,6 +33,7 @@ use crate::profile::{CredentialsMode, HookTimeouts};
 use crate::pty::lock_recover;
 use crate::sql::FixedSql;
 use crate::transcript::TranscriptPath;
+use crate::transcript_place::LaunchEnvironment;
 
 /// A window's values as its row and its holder's launch record carry them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -92,6 +94,14 @@ pub struct WindowFacts {
     /// as [`Self::report_owed`] is. `None` until a hook of it says so.
     #[serde(skip)]
     pub transcript: Option<TranscriptPath>,
+    /// The environment the window's CLI was launched in, as the profile's
+    /// `identity` tool named it then: a path its CLI tells is a path there.
+    /// `None` for a CLI on the daemon's own host, and when it was not had.
+    pub environment: Option<LaunchEnvironment>,
+    /// The window whose work this one goes on with, and whether its CLI
+    /// started on it; told by its row alone as [`Self::report_owed`] is.
+    #[serde(skip)]
+    pub continues: Option<Continuation>,
 }
 
 /// Reads back a kept `[hook_timeout]` table ([`HookTimeouts::kept`]): one
@@ -114,6 +124,8 @@ impl WindowFacts {
             hook_timeouts: self.hook_timeouts.or(other.hook_timeouts),
             report_owed: self.report_owed.or(other.report_owed),
             transcript: self.transcript.or(other.transcript),
+            environment: self.environment.or(other.environment),
+            continues: self.continues.or(other.continues),
         }
     }
 
@@ -568,7 +580,7 @@ fn read_rows(conn: &Connection) -> rusqlite::Result<Vec<StoredWindow>> {
         "SELECT window_id, state, name, cwd, vendor, command_json, detection, profile, model, \
          effort, layout_json, session_id, opener, task_plan_id, task_id, credentials, \
          child_scope, hooks, overlay, wake, hook_timeouts, role, report_owed, \
-         transcript_path FROM windows \
+         transcript_path, environment, continues FROM windows \
          ORDER BY opened_seq",
     )?;
     let rows = statement.query_map([], |row| {
@@ -649,6 +661,12 @@ fn row_values(row: &rusqlite::Row<'_>) -> rusqlite::Result<WindowValues> {
             transcript: text_of(row.get_ref(23)?)
                 .as_deref()
                 .and_then(TranscriptPath::new),
+            environment: text_of(row.get_ref(24)?)
+                .as_deref()
+                .and_then(LaunchEnvironment::kept),
+            continues: text_of(row.get_ref(25)?)
+                .as_deref()
+                .and_then(|kept| serde_json::from_str(kept).ok()),
         },
     })
 }
@@ -824,14 +842,17 @@ fn insert_opening(
     let command_json = serde_json::to_string(&values.command)
         .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
     let wake = wake_text(values)?;
-    let hook_timeouts = hook_timeouts_text(values)?;
+    let hook_timeouts = json_text(values.facts.hook_timeouts.as_ref())?;
+    let environment = json_text(values.facts.environment.as_ref())?;
+    let continues = json_text(values.facts.continues.as_ref())?;
     conn.execute_fixed(
         "INSERT INTO windows \
          (window_id, name, cwd, vendor, command_json, detection, profile, model, effort, \
          layout_json, session_id, opener, task_plan_id, task_id, credentials, child_scope, \
-         hooks, overlay, wake, hook_timeouts, role, report_owed, transcript_path, state) \
+         hooks, overlay, wake, hook_timeouts, role, report_owed, transcript_path, \
+         environment, continues, state) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, \
-         ?18, ?19, ?20, ?21, ?22, ?23, 'opening') \
+         ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, 'opening') \
          ON CONFLICT(window_id) DO NOTHING",
         params![
             window_id,
@@ -857,6 +878,8 @@ fn insert_opening(
             values.role,
             values.facts.report_owed,
             values.facts.transcript.as_ref().map(TranscriptPath::as_str),
+            environment,
+            continues,
         ],
     )
 }
@@ -869,13 +892,15 @@ fn update_values(
     let command_json = serde_json::to_string(&values.command)
         .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
     let wake = wake_text(values)?;
-    let hook_timeouts = hook_timeouts_text(values)?;
+    let hook_timeouts = json_text(values.facts.hook_timeouts.as_ref())?;
+    let environment = json_text(values.facts.environment.as_ref())?;
+    let continues = json_text(values.facts.continues.as_ref())?;
     conn.execute_fixed(
         "UPDATE windows SET name = ?2, cwd = ?3, vendor = ?4, command_json = ?5, \
          detection = ?6, profile = ?7, model = ?8, effort = ?9, layout_json = ?10, \
          session_id = ?11, opener = ?12, task_plan_id = ?13, task_id = ?14, credentials = ?15, \
          hooks = ?16, overlay = ?17, wake = ?18, hook_timeouts = ?19, role = ?20, \
-         report_owed = ?21, transcript_path = ?22 \
+         report_owed = ?21, transcript_path = ?22, environment = ?23, continues = ?24 \
          WHERE window_id = ?1",
         params![
             window_id,
@@ -900,18 +925,15 @@ fn update_values(
             values.role,
             values.facts.report_owed,
             values.facts.transcript.as_ref().map(TranscriptPath::as_str),
+            environment,
+            continues,
         ],
     )
 }
 
-/// The spelling of `values`' `[hook_timeout]` table in the table, `None`
-/// without one.
-fn hook_timeouts_text(values: &WindowValues) -> rusqlite::Result<Option<String>> {
-    values
-        .facts
-        .hook_timeouts
-        .as_ref()
-        .map(serde_json::to_string)
+/// The JSON spelling of `fact` in the table, `None` without one.
+fn json_text(fact: Option<&impl Serialize>) -> rusqlite::Result<Option<String>> {
+    fact.map(serde_json::to_string)
         .transpose()
         .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))
 }

@@ -773,6 +773,16 @@ export interface WindowInfo {
    */
   transcript_known?: boolean;
   /**
+   * Whether the window's CLI is one that tells where its transcript is, so an
+   * unknown place may still become known. Same discipline as `mcp_connected`.
+   */
+  transcript_expected?: boolean;
+  /**
+   * The window this one was opened to go on with the work of. Absent for any
+   * other window.
+   */
+  continues?: Continuation;
+  /**
    * How many messages wait in the window's inbox to be read. Same discipline
    * as `mcp_connected`; a reader treats an absent count as nothing waiting.
    */
@@ -783,6 +793,16 @@ export interface WindowInfo {
   status_at_ms?: number;
   /** What the window's CLI said, as {@link StatusPayload.status_detail}. */
   status_detail?: StatusDetail;
+}
+
+/** What a window opened to go on with another's work says of it. */
+export interface Continuation {
+  /** The window whose work goes on; it may be closed by now. */
+  window_id: string;
+  /** Its name when this window was opened. */
+  name: string;
+  /** Whether a hook of this window's CLI has reported that it started on its first request. */
+  started: boolean;
 }
 
 const DAEMON_RECOVERY_STATUS_VALUES: ReadonlySet<string> = new Set<DaemonRecoveryStatus>([
@@ -1857,11 +1877,33 @@ export function narrowWindowInfo(value: unknown, context = 'window_info'): Windo
     rawTranscriptKnown === null || rawTranscriptKnown === undefined
       ? withReports
       : { ...withReports, transcript_known: requireBoolean(record, 'transcript_known', context) };
+  const rawExpected = readOwnField(record, 'transcript_expected');
+  const withExpected =
+    rawExpected === null || rawExpected === undefined
+      ? withTranscript
+      : {
+          ...withTranscript,
+          transcript_expected: requireBoolean(record, 'transcript_expected', context),
+        };
+  const rawContinues = readOwnField(record, 'continues');
+  const withContinues =
+    rawContinues === null || rawContinues === undefined
+      ? withExpected
+      : { ...withExpected, continues: narrowContinuation(rawContinues, `${context}.continues`) };
   const queued_count = readOptionalInteger(record, 'queued_count', context);
-  const withQueued = queued_count === null ? withTranscript : { ...withTranscript, queued_count };
+  const withQueued = queued_count === null ? withContinues : { ...withContinues, queued_count };
   const task_report = readOptionalTaskReport(record, context, 'drop');
   const withReport = task_report === null ? withQueued : { ...withQueued, task_report };
   return { ...withReport, ...readStatusFacts(record, context, 'drop') };
+}
+
+function narrowContinuation(value: unknown, context: string): Continuation {
+  const record = requireRecord(value, context);
+  return {
+    window_id: requireString(record, 'window_id', context),
+    name: requireString(record, 'name', context),
+    started: requireBoolean(record, 'started', context),
+  };
 }
 
 /**
@@ -1875,6 +1917,99 @@ export function narrowWindowInfoList(value: unknown): WindowInfo[] {
     throw new BoundaryError(`${context}: expected an array`);
   }
   return value.map((entry) => narrowWindowInfo(entry, context));
+}
+
+/** Where the transcript of a window's conversation is, under the daemon's own names. */
+export interface TranscriptPlace {
+  /** The path as the window's CLI wrote it. */
+  path: string;
+  /** Where `path` leads when a link is in it. */
+  real_path?: string;
+  /** The path the receiving CLI is given, when it reads files under other names. */
+  handed_path?: string;
+  /** Whether the file is where the window's CLI usually keeps them. */
+  usual: TranscriptUsual;
+  /** Where the usual folder leads, when `usual` is `'linked'`. */
+  usual_leads_to?: string;
+  /** The environment the path is of, for a CLI that does not run on the daemon's own host. */
+  environment?: string;
+}
+
+/**
+ * Whether a transcript is where its CLI usually keeps them: `'linked'` when it
+ * is, but that folder is itself a link, and `'unknown'` when it cannot be told.
+ */
+export type TranscriptUsual = 'inside' | 'linked' | 'outside' | 'unknown';
+
+/** Why a place cannot be handed to another CLI. */
+export type TranscriptBlock =
+  | 'missing'
+  | 'not_a_file'
+  | 'on_network'
+  | 'environment_unknown'
+  | 'not_convertible'
+  | 'unreadable'
+  | 'timed_out';
+
+/** A place, and why it cannot be handed over when it cannot. */
+export interface TranscriptPlaceReply {
+  place: TranscriptPlace;
+  block: TranscriptBlock | null;
+}
+
+const USUAL_VALUES: ReadonlySet<string> = new Set<TranscriptUsual>([
+  'inside',
+  'linked',
+  'outside',
+  'unknown',
+]);
+
+const BLOCK_VALUES: ReadonlySet<string> = new Set<TranscriptBlock>([
+  'missing',
+  'not_a_file',
+  'on_network',
+  'environment_unknown',
+  'not_convertible',
+  'unreadable',
+  'timed_out',
+]);
+
+/** @throws {BoundaryError} when the value does not match the contract. */
+function narrowTranscriptPlace(value: unknown, context: string): TranscriptPlace {
+  const record = requireRecord(value, context);
+  const usual = requireString(record, 'usual', context);
+  if (!USUAL_VALUES.has(usual)) {
+    throw new BoundaryError(`${context}.usual: unknown value`);
+  }
+  const real_path = readOptionalString(record, 'real_path', context);
+  const handed_path = readOptionalString(record, 'handed_path', context);
+  const environment = readOptionalString(record, 'environment', context);
+  const usual_leads_to = readOptionalString(record, 'usual_leads_to', context);
+  return {
+    path: requireString(record, 'path', context),
+    usual: usual as TranscriptUsual,
+    ...(real_path === null ? {} : { real_path }),
+    ...(handed_path === null ? {} : { handed_path }),
+    ...(environment === null ? {} : { environment }),
+    ...(usual_leads_to === null ? {} : { usual_leads_to }),
+  };
+}
+
+/**
+ * Validates a `get_transcript_place` reply. A block this build does not know
+ * still blocks: it reads as `'unreadable'`.
+ *
+ * @throws {BoundaryError} when the reply does not match the contract.
+ */
+export function narrowTranscriptPlaceReply(value: unknown): TranscriptPlaceReply {
+  const context = 'get_transcript_place';
+  const record = requireRecord(value, context);
+  const block = readOptionalString(record, 'block', context);
+  return {
+    place: narrowTranscriptPlace(readOwnField(record, 'place'), `${context}.place`),
+    block:
+      block === null ? null : BLOCK_VALUES.has(block) ? (block as TranscriptBlock) : 'unreadable',
+  };
 }
 
 /** Payload of `session://window-list`. */

@@ -38,11 +38,24 @@ pub(crate) enum GuestToolError {
     OutputTooLarge,
 }
 
+/// Ends a tool's whole tree when whoever asked for its output stops waiting
+/// for it.
+struct StopWhenDropped(yagura_os::CaptureStop);
+
+impl Drop for StopWhenDropped {
+    fn drop(&mut self) {
+        self.0.stop();
+    }
+}
+
 /// The standard output of `tool` when it exits with 0 within
 /// `config.mcp_listing_timeout`, the wait for a slot included.
+///
+/// Dropping the future ends the tool, which keeps its slot until then.
 pub(crate) async fn run(config: &DaemonConfig, tool: GuestTool) -> Result<Vec<u8>, GuestToolError> {
     let deadline = Instant::now() + config.mcp_listing_timeout;
-    let Ok(Ok(_slot)) = tokio::time::timeout_at(deadline, tool.permits.acquire()).await else {
+    let slot = tool.permits.acquire_owned();
+    let Ok(Ok(slot)) = tokio::time::timeout_at(deadline, slot).await else {
         return Err(GuestToolError::NoSlot);
     };
     let resolve_config = config.clone();
@@ -76,10 +89,15 @@ pub(crate) async fn run(config: &DaemonConfig, tool: GuestTool) -> Result<Vec<u8
         timeout: deadline.saturating_duration_since(Instant::now()),
         max_output_bytes: config.mcp_registration_max_output_bytes,
     };
+    let stop = StopWhenDropped(yagura_os::CaptureStop::default());
+    let stopped = stop.0.clone();
     // A timeout ends the tool's whole tree before returning.
-    let outcome = tokio::task::spawn_blocking(move || captured.collect(limits))
-        .await
-        .unwrap_or(yagura_os::CaptureOutcome::TimedOut);
+    let outcome = tokio::task::spawn_blocking(move || {
+        let _slot = slot;
+        captured.collect_unless_stopped(limits, &stopped)
+    })
+    .await
+    .unwrap_or(yagura_os::CaptureOutcome::TimedOut);
     match outcome {
         yagura_os::CaptureOutcome::Exited {
             code: Some(0),

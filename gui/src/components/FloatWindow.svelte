@@ -75,6 +75,8 @@
   export let onShowOnly: (() => void) | null;
   /** Callback to open the rename dialog for this window. */
   export let onRename: (() => void) | undefined = undefined;
+  /** Begins continuing this window's work in another CLI. */
+  export let onContinue: (() => void) | undefined = undefined;
   /** The reference of a plan the window owns, `null` when it owns none with one. */
   export let ticketChip: WindowTicketChip | null = null;
   export let onOpenTicketChip: ((chip: WindowTicketChip) => void) | undefined = undefined;
@@ -232,6 +234,7 @@
         {onSeeAll}
         {onShowOnly}
         {onRename}
+        {onContinue}
         {ticketChip}
         {onOpenTicketChip}
         variant={fillsArea ? 'focus' : 'canvas'}
