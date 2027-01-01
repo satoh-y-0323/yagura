@@ -81,6 +81,12 @@ GitHub Copilot CLI takes only by its path, and `wsl-muse-code`, whose bridge and
 file Muse Code takes only by their paths; those are converted at each launch. See
 [Host paths](../profiles/README.md#host-paths).
 
+The same table names, under `environment`, the tools by which yagura tells which distribution a window
+was started in and what stands at the place of its transcript there. They are used when you
+[continue a window's work in another CLI](mcp-setup.md#how-the-daemon-delivers-text). A profile of your
+own that copies an earlier bundled one has no such table: add it, or its windows can neither hand their
+work on nor take it over.
+
 Because the shell is both a login and an interactive one, `~/.profile` and `~/.bashrc` run inside
 the window's process tree before the CLI replaces bash, and that tree's environment already carries
 the window's identity token (`YAGURA_STATUS_TOKEN`) when the profile keeps its credentials in the

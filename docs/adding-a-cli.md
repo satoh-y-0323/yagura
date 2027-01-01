@@ -107,7 +107,9 @@ going to change, and when you are done restore it and compare it byte for byte w
   [MCP injection](../profiles/README.md#mcp-injection)).
 - A setting a CLI takes only by its path cannot reach a CLI that runs in another environment, such
   as WSL, as the daemon's own path. Give the profile a [`[host_paths]`](../profiles/README.md#host-paths)
-  table so the daemon converts the path first, rather than inlining the content to avoid one.
+  table so the daemon converts the path first, rather than inlining the content to avoid one. Its
+  `environment` table lets a window of the CLI hand its work on, and take it over (see
+  [Where the CLI runs](../profiles/README.md#where-the-cli-runs)).
 - A CLI may read a hook's standard output as JSON by its first character, and fail the hook when
   it does not parse. Look for `{` as well as `[`: Codex CLI reads both, and Claude Code reads a text
   that starts with `{` and ends with `}`. yagura's texts start with `[yagura ...]`, and the room's
@@ -243,7 +245,8 @@ going to change, and when you are done restore it and compare it byte for byte w
   and what each event does goes into the profile's [`[hook_events]`](../profiles/README.md#hook-events)
   table: its status, whether it prints the context, takes what waits or hands it over as a block,
   the pointers to the session identifier and to the place of the transcript (`transcript`; add the
-  CLI to the table under [Where the transcript is](../profiles/README.md#where-the-transcript-is)),
+  CLI to the table under [Where the transcript is](../profiles/README.md#where-the-transcript-is), and
+  name in `transcript_folders` the folder it keeps them in),
   and which of the hook's strings tell the user what the CLI
   asks or does (`says`; add the CLI to the table under
   [What a window asks or does](../profiles/README.md#what-a-window-asks-or-does)), and which value

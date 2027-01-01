@@ -104,7 +104,8 @@ top-level `subagent_pointer`, the `[hook_timeout]`, `[interrupt]` and
 `[launch_overlay]` tables, `says`, `question`, `transcript`, `when` (also in an
 event without `deliver`) or `deliver = "block"` in a `[hook_events]` event,
 `max_bytes` or a `block` output under
-`[delivery]`, `answers` under `[hooks]`, `state_base` or `home` under `[host_paths]`,
+`[delivery]`, `answers` under `[hooks]`, `state_base`, `home` or `environment` under `[host_paths]`,
+top-level `transcript_folders`,
 `args_line` under `[mcp_registration.status]`, `deny` under `[mcp_registration]`,
 `owned_file` in a `json_entry`, `{action}` in a `replace` tool, an array in
 `[mcp_registration.toml_set]` `values`, or a `[credentials]`, `[mcp]`
@@ -151,6 +152,10 @@ detection = "codex-cli"        # optional; a detection definition name the
                                 # daemon's own default definition
 subagent_pointer = "/agent_id" # optional; where a subagent's hook input has
                                 # a value. See "Hook events" below
+# transcript_folders = [".codex/sessions"]
+                                # optional; where the CLI usually keeps its
+                                # transcripts. See "Where the transcript is"
+                                # below
 # cwd = "C:\\work"              # optional; must be an absolute path. A
                                 # relative path or one starting with "~" is
                                 # ignored with a warning, not resolved against
@@ -269,7 +274,8 @@ under [Delivery](#delivery); `subagent_pointer`, a `[hook_events]`,
 `[hook_timeout]` or `[interrupt]` table breaks a rule under
 [Hook events](#hook-events), [Hook timeout](#hook-timeout) or
 [Interrupt](#interrupt); a `[launch_overlay]` table breaks a rule under [Launch overlay](#launch-overlay); a `[host_paths]` table breaks a rule under
-[Host paths](#host-paths); or a `[shim_guidance]` table breaks a rule under
+[Host paths](#host-paths); `transcript_folders` breaks the rule under
+[Where the transcript is](#where-the-transcript-is); or a `[shim_guidance]` table breaks a rule under
 [Shim guidance](#shim-guidance). A profile stays valid, with the offending
 value dropped and a warning attached, when: `cwd` is relative or starts with
 `~`; or an `[env]` key starts with `YAGURA_` (case-insensitively; see
@@ -1759,9 +1765,20 @@ UserPromptSubmit = { status = "running", transcript = "/transcript_path" }
   next hook that names one.
 - It lasts across a restart of the daemon while the window runs, and goes when
   the daemon forgets the window.
-- The GUI is told only whether the place is known (`transcript_known` on the
-  window list). The place itself is in no window list, no status notice, no
-  answer of an MCP tool and no log.
+- The window list tells the GUI only whether the place is known
+  (`transcript_known`) and whether the CLI is one that names it at all
+  (`transcript_expected`). The place itself is told to the user's own screen
+  alone, when the user continues the window's work in another CLI (see
+  [How the daemon delivers text](../docs/mcp-setup.md#how-the-daemon-delivers-text)).
+  It is in no window list, no status notice, no answer of an MCP tool and no
+  log.
+
+The top-level `transcript_folders` (optional) names the folders the CLI usually
+keeps these files in, each relative to the home folder of where the CLI runs,
+by plain names with `/` between them: no root, no drive, no `.` or `..`. Before
+the user hands a transcript to another CLI, one that is in none of them, links
+followed, is pointed out. Without the key nothing is pointed out. Any other
+value leaves the profile out of the listing with a warning.
 
 Name it only on an event whose input was seen, or is documented, to carry it,
 and, when the CLI has subagents, one whose input also tells theirs apart:
@@ -2211,10 +2228,51 @@ The table can also say where a window opened without a folder starts:
 ```toml
 home = ["wsl", "-e", "sh", "-c", 'wslpath -w "$HOME"']
 ```
+
+### Where the CLI runs
+
+The optional table `[host_paths.environment]` lets the daemon tell which
+environment a window's CLI runs in and what stands at a path there, so that the
+user can [continue the window's work in another CLI](../docs/mcp-setup.md#how-the-daemon-delivers-text).
+Without it, a window of the profile can neither hand its work on nor take
+another's over, and the GUI says that its environment cannot be told.
+
+```toml
+[host_paths.environment]
+identity = ["wsl", "-e", "sh", "-c", 'printf "%s\n%s\n" "$WSL_DISTRO_NAME" "$HOME"']
+mounts = ["wsl", "-d", "{environment}", "-e", "cat", "/proc/self/mountinfo"]
+look = ["wsl", "-d", "{environment}", "-e", "sh", "-c", '…', "sh", "{path}"]
+to_host = ["wsl", "-d", "{environment}", "-e", "wslpath", "-w", "{path}"]
+```
+
+All four are required, and no other key is accepted. They run as standalone
+commands, like `convert`, under the same slots and time limit.
+
+- `identity` names no placeholder. It prints the name of the environment that
+  the profile's command starts in, then that environment's home folder. It runs
+  each time a window of a profile that names transcripts opens, and the window
+  keeps the answer: a default distribution that is changed later does not make
+  an older window's transcript one of the new distribution. When it fails, the
+  window opens all the same.
+- `mounts` is given the name as `{environment}` and prints that environment's
+  mount table in the form of Linux's `/proc/self/mountinfo`. A path on a
+  file system of another computer, or one not known to be local, is refused
+  before anything asks for it.
+- `look` is given `{environment}` and `{path}`, a path of that environment. It
+  prints `file`, `folder`, `other` or `missing` for what stands there, without
+  opening it. When a part of the path is a link, it follows nothing and prints
+  three lines: `link`, the path up to the link, and where the link points.
+- `to_host` is given the same two and prints the path as the daemon's host
+  reaches that file.
+
+The bundled WSL profiles hold all four; copy `look` from one of them.
+
+### A CLI in another distribution
+
 A profile of your own that runs its CLI in another distribution than the
 shipped one -- a `[command]` naming `-d <distribution>` -- must name the same
-distribution in `convert`, `read`, `state_base` and `home`, or the daemon converts and
-reads in one distribution while the CLI runs in another.
+distribution in `convert`, `read`, `state_base`, `home` and the environment's `identity`, or the
+daemon converts and reads in one distribution while the CLI runs in another.
 
 ## MCP registration
 

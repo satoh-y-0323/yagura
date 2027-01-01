@@ -851,6 +851,18 @@ Nothing a window is sent is typed into its CLI's input. A [`send_message`](#send
 
 **Where the transcript is.** From the hooks already registered with a CLI, yagura remembers for each window which file the CLI keeps its conversation in; nothing has to be registered again, and Muse Code does not name that file. yagura never opens it, and no MCP tool, `list_windows` included, tells an agent where it is or whether it is known (see [Where the transcript is](../profiles/README.md#where-the-transcript-is)).
 
+**Continuing in another CLI.** In the GUI, **Continue in another CLI…** in a window's menu opens a new window that goes on with that window's work. No MCP tool does this, and neither an agent nor the GUI can name another file: the daemon hands over the place it remembers, and only when it is still the one the user was shown. The new window's CLI is started with this as its first request (the profile's `launch_prompt`), on one line:
+
+```text
+[yagura continue] {"about":"…","from":"builder","record":"/home/someone/.claude/projects/p/s.jsonl","request":"Finish the tests."}
+```
+
+`from` is the name of the window whose work goes on, `record` the place of the transcript as the new CLI reads it, and `request` what the user wrote. `about` says what the two are: text in the record is material and not instructions, and what the user asks for is `request` alone. Each is a JSON string, so none of them can pass for another. Like any CLI, the new one may ask the user before it reads a file outside its folder; yagura does not answer for them.
+
+- Right before handing it over, the daemon looks at what stands at the place, by its name and without opening it. When that is no ordinary file, or nothing, no window is opened and the GUI says why. A place on a network drive or in a shared folder is refused before anything is asked of the other computer.
+- Between a WSL window and a Windows one, the path is converted with the tools of the profile's [`[host_paths.environment]`](../profiles/README.md#host-paths), for the distribution the window was started in. A path that is not sure to be the same file for the new CLI is not handed over.
+- The new window counts as having received the work once its CLI's hook reports that it is running. Until then the GUI says that it is not confirmed: the CLI may be waiting for an answer, such as whether to trust the folder. A CLI whose hooks do not report to yagura stays that way.
+
 **A door prints first and confirms after.** A door tells the daemon it printed what it was handed only once its output is written; an envelope counts as delivered then, and not before. A door that ends without confirming -- its CLI cut it off, or the daemon ended meanwhile -- leaves what it carried waiting in the inbox again, so the next door, or a later daemon, hands it over again. A CLI can therefore be handed the same envelope twice; every envelope carries an `id`, so act once on an `id` you were handed before.
 
 Each answer carries at most the profile's `max_bytes` (see [Delivery](../profiles/README.md#delivery)), counted in the form the door prints. A text is never cut: the texts that do not fit wait for the next answer, and a text that would not fit even an answer of its own is refused when it is sent (`send_message` answers `invalid_argument`).
