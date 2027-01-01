@@ -413,11 +413,15 @@ white until it can be read. The outline of a control and the edge of the weak la
   short, and a character that could pass for a space, or for nothing, is written out. What is odd about the place, or
   why it cannot be handed over, stands right under it, not in a tooltip. The place is a stop for `Tab`, so that it is
   heard before the button and a long one can be scrolled to. No CLI is chosen at first: choosing one is choosing who
-  may read the conversation. When the place turns out to have changed, nothing is opened, and the focus goes to the
+  may read the conversation. The command of the chosen profile stands under the choice, so that an argument
+  which skips the CLI's questions is seen; what the profile adds in `launch_only` is not in it. When the place could not be checked, **Check again** under the reason asks anew and
+  leaves what was written. When the place turns out to have changed, nothing is opened, and the focus goes to the
   new one.
 - **What yagura opened is not shown as received until the CLI says so.** After the button the same dialog tells
-  **Not confirmed yet**, **Received** or **Not received** with its reason, and leads to the new window. Once it is
-  closed, the menu of the new window tells it under **Continues**.
+  **Not confirmed yet**, **Received** or **Not received** with its reason, and leads to the new window. While the
+  window is being opened the dialog can be closed, which takes nothing back, so its button says **Close** and not
+  **Cancel**. An end without a receipt is told as a notice once no dialog shows it, for each window on its own. Once the
+  dialog is closed, the menu of the new window tells it under **Continues**.
 - **The menu of a window is headed by its name.** Its operations come first, then its theme, then what is only told.
   An operation that cannot be used now says why in the menu; a reason of more than a few words goes under its name.
 - **A row of the search is one line**: the status mark as in the list on the left, the name, what the window asks or

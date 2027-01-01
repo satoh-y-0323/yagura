@@ -1777,8 +1777,9 @@ The top-level `transcript_folders` (optional) names the folders the CLI usually
 keeps these files in, each relative to the home folder of where the CLI runs,
 by plain names with `/` between them: no root, no drive, no `.` or `..`. Before
 the user hands a transcript to another CLI, one that is in none of them, links
-followed, is pointed out. Without the key nothing is pointed out. Any other
-value leaves the profile out of the listing with a warning.
+followed, is pointed out, and so is one in a folder of these that is itself
+reached by a link below the home folder. Without the key nothing is pointed
+out. Any other value leaves the profile out of the listing with a warning.
 
 Name it only on an event whose input was seen, or is documented, to carry it,
 and, when the CLI has subagents, one whose input also tells theirs apart:
@@ -2257,7 +2258,8 @@ commands, like `convert`, under the same slots and time limit.
 - `mounts` is given the name as `{environment}` and prints that environment's
   mount table in the form of Linux's `/proc/self/mountinfo`. A path on a
   file system of another computer, or one not known to be local, is refused
-  before anything asks for it.
+  before anything asks for it. A mounted drive of Windows is judged by what
+  Windows itself says of that drive.
 - `look` is given `{environment}` and `{path}`, a path of that environment. It
   prints `file`, `folder`, `other` or `missing` for what stands there, without
   opening it. When a part of the path is a link, it follows nothing and prints
