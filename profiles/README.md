@@ -1745,10 +1745,10 @@ UserPromptSubmit = { status = "running", transcript = "/transcript_path" }
 
 - It is taken from the hooks of the main session only, and only from a hook
   that runs in the window's own process tree, like everything a hook reports.
-- It is kept when it is an absolute path that names a file of the daemon's
-  machine, or of WSL on it, as it stands: from `/`, or from a drive of Windows (`C:\`, `C:/`,
-  `\\?\C:\`), and not a network share, a device or a path with a `..` part.
-  It has at most 4096 bytes, and no control character, no character that changes
+- It is kept when it is an absolute path: from `/`, or from a drive of Windows
+  (`C:\`, `C:/`, `\\?\C:\`). One written as a network share (`\\server\`) or a
+  device, and one with a `..` part, is not.
+  A kept one has at most 4096 bytes, and no control character, no character that changes
   the direction of text and no invisible one. Any other value is not kept, and
   never cut to fit; the rest of the hook does its work all the same.
 - It is kept as the CLI wrote it. The CLI of a WSL profile names a Linux path,

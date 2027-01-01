@@ -23,12 +23,13 @@ pub enum PathForm {
 
 impl PathForm {
     /// The form `path` is absolute in, whatever this host's own is. `None` for
-    /// one that does not name a file of the daemon's machine, or of WSL on it,
-    /// as it stands: a relative path, one relative to a drive (`C:x`, `\x`), a share
-    /// (`\\server\`, `//server/`), a device (`\\.\`), and one with a `..` part.
+    /// any other: a relative path, one relative to a drive (`C:x`, `\x`), one
+    /// written as a share (`\\server\`, `//server/`) or a device (`\\.\`), with
+    /// either separator, one with a `..` part, and one from a drive with
+    /// another `:`, which no name of a file there has.
     fn of(path: &str) -> Option<Self> {
         let (form, separators): (Self, &[char]) = match path.as_bytes() {
-            [b'/', b'/', ..] => return None,
+            [b'/', b'/' | b'\\', ..] => return None,
             [b'/', ..] => (Self::Posix, &['/']),
             [drive, b':', b'\\' | b'/', ..]
             | [b'\\', b'\\', b'?', b'\\', drive, b':', b'\\', ..]
@@ -39,7 +40,8 @@ impl PathForm {
             _ => return None,
         };
         let climbs = path.split(separators).any(|part| part == "..");
-        (!climbs).then_some(form)
+        let names_stream = form == Self::Windows && path.matches(':').count() > 1;
+        (!climbs && !names_stream).then_some(form)
     }
 }
 
@@ -135,7 +137,7 @@ mod tests {
     }
 
     #[test]
-    fn a_path_that_does_not_name_a_file_of_this_machine_as_it_stands_is_not_kept() {
+    fn a_path_from_neither_the_root_nor_a_drive_or_that_climbs_is_not_kept() {
         for path in [
             "",
             "s.jsonl",
@@ -154,6 +156,11 @@ mod tests {
             r"\\.\C:\s.jsonl",
             "//./pipe/s",
             "//?/C:/s.jsonl",
+            r"/\server\home\s.jsonl",
+            r"/\.\pipe\s",
+            r"/\?\C:\s.jsonl",
+            r"C:\Users\s.jsonl:x",
+            r"\\?\C:\Users\s.jsonl:x",
             r"\\?\pipe\s",
             r"\\?\C:",
             r"\\?\C:s.jsonl",
