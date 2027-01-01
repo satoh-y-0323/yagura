@@ -60,7 +60,7 @@ impl TranscriptPath {
     /// that was cut or cleaned would name another file.
     #[must_use]
     pub fn new(candidate: &str) -> Option<Self> {
-        if candidate.len() > MAX_TRANSCRIPT_PATH_BYTES || candidate.chars().any(is_hidden) {
+        if !is_shown_path(candidate) {
             return None;
         }
         Some(Self {
@@ -88,6 +88,12 @@ impl fmt::Debug for TranscriptPath {
             .field("form", &self.form)
             .finish_non_exhaustive()
     }
+}
+
+/// Whether `path` can be shown in full: at most [`MAX_TRANSCRIPT_PATH_BYTES`]
+/// and no character that is not seen or changes how the others are.
+pub(crate) fn is_shown_path(path: &str) -> bool {
+    path.len() <= MAX_TRANSCRIPT_PATH_BYTES && !path.chars().any(is_hidden)
 }
 
 /// Whether `ch` may not be in a transcript's path: what no label may have, and

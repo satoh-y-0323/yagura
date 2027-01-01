@@ -7,6 +7,9 @@
 schema = 1
 display_name = "Grok Build"
 detection = "grok-build"
+# Where the CLI keeps its transcripts unless the user moved them: one elsewhere is
+# pointed out before it is handed to another CLI.
+transcript_folders = [".grok/sessions"]
 # A sub-agent's hooks carry `subagentType`: the daemon reports their running and
 # waiting for approval, and does nothing else for them.
 subagent_pointer = "/subagentType"

@@ -21,6 +21,9 @@ const FILE_PLACEHOLDER: &str = "{file}";
 /// The placeholder only a `replace` argv may spell: the operation the tool is
 /// asked to perform.
 const ACTION_PLACEHOLDER: &str = "{action}";
+/// The placeholder an [`EnvironmentTools`] argv spells: the name of the
+/// environment the path is of.
+const ENVIRONMENT_PLACEHOLDER: &str = "{environment}";
 /// What `{action}` stands for when the tool writes the file's new content.
 const ACTION_WRITE: &str = "write";
 /// What `{action}` stands for when the tool deletes the file.
@@ -33,6 +36,7 @@ pub struct HostPaths {
     files: Option<FileTools>,
     state_base: Option<Vec<String>>,
     home: Option<Vec<String>>,
+    environment: Option<EnvironmentTools>,
 }
 
 impl HostPaths {
@@ -67,6 +71,65 @@ impl HostPaths {
     #[must_use]
     pub fn home(&self) -> Option<&[String]> {
         self.home.as_deref()
+    }
+
+    /// The tools that name the CLI's environment and look at its files there.
+    /// `None` when the table declares none.
+    #[must_use]
+    pub fn environment(&self) -> Option<&EnvironmentTools> {
+        self.environment.as_ref()
+    }
+}
+
+/// The `[host_paths.environment]` table: how the daemon tells which
+/// environment a window's CLI runs in, and what stands at a path there. Each
+/// tool but `identity` is given the environment by name, so a path is never
+/// looked for in another one than it is of.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EnvironmentTools {
+    identity: Vec<String>,
+    mounts: Vec<String>,
+    look: Vec<String>,
+    to_host: Vec<String>,
+}
+
+impl EnvironmentTools {
+    /// The command that prints the name of the environment a launch of the
+    /// profile runs in on its first line, and its home folder on the second.
+    #[must_use]
+    pub fn identity(&self) -> &[String] {
+        &self.identity
+    }
+
+    /// The command that prints the mount table of `environment`, in the form
+    /// of Linux's `/proc/self/mountinfo`.
+    #[must_use]
+    pub fn mounts(&self, environment: &str) -> Vec<String> {
+        substitute_placeholders(&self.mounts, &[(ENVIRONMENT_PLACEHOLDER, environment)])
+    }
+
+    /// The command that prints what stands at `path` in `environment`
+    /// ([`crate::transcript_place::printed_look`]).
+    #[must_use]
+    pub fn look(&self, environment: &str, path: &str) -> Vec<String> {
+        Self::of_path(&self.look, environment, path)
+    }
+
+    /// The command that prints `path` of `environment` as the daemon's host
+    /// names it.
+    #[must_use]
+    pub fn to_host(&self, environment: &str, path: &str) -> Vec<String> {
+        Self::of_path(&self.to_host, environment, path)
+    }
+
+    fn of_path(argv: &[String], environment: &str, path: &str) -> Vec<String> {
+        substitute_placeholders(
+            argv,
+            &[
+                (ENVIRONMENT_PLACEHOLDER, environment),
+                (PATH_PLACEHOLDER, path),
+            ],
+        )
     }
 }
 
@@ -205,6 +268,15 @@ pub enum HostPathsError {
     /// placeholder.
     #[error("`home` must be a non-empty argv naming no placeholder")]
     InvalidHome,
+    /// A tool of `[host_paths.environment]` is empty, has an empty or
+    /// NUL-holding element, leaves out a placeholder it is given, or names
+    /// another.
+    #[error(
+        "`environment`: each tool must be a non-empty argv; `identity` names no placeholder, \
+         `mounts` names `{{environment}}`, and `look` and `to_host` name `{{environment}}` and \
+         `{{path}}`"
+    )]
+    InvalidEnvironment,
 }
 
 /// A `[host_paths]` table before validation.
@@ -222,6 +294,45 @@ pub(crate) struct RawHostPaths {
     state_base: Option<Vec<String>>,
     #[serde(default)]
     home: Option<Vec<String>>,
+    #[serde(default)]
+    environment: Option<RawEnvironment>,
+}
+
+/// A `[host_paths.environment]` table before validation.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawEnvironment {
+    identity: Vec<String>,
+    mounts: Vec<String>,
+    look: Vec<String>,
+    to_host: Vec<String>,
+}
+
+impl RawEnvironment {
+    fn validated(self) -> Result<EnvironmentTools, HostPathsError> {
+        let names = |argv: &[String], placeholders: &[&str]| {
+            yagura_protocol::validate_argv_elements(argv).is_ok()
+                && placeholders
+                    .iter()
+                    .all(|name| argv.iter().any(|arg| arg.contains(name)))
+                && !argv
+                    .iter()
+                    .any(|arg| profile::contains_placeholder_outside(arg, placeholders))
+        };
+        let of_path = [ENVIRONMENT_PLACEHOLDER, PATH_PLACEHOLDER];
+        let valid = is_plain_argv(&self.identity)
+            && names(&self.mounts, &[ENVIRONMENT_PLACEHOLDER])
+            && names(&self.look, &of_path)
+            && names(&self.to_host, &of_path);
+        valid
+            .then_some(EnvironmentTools {
+                identity: self.identity,
+                mounts: self.mounts,
+                look: self.look,
+                to_host: self.to_host,
+            })
+            .ok_or(HostPathsError::InvalidEnvironment)
+    }
 }
 
 /// Validates `raw` into a [`HostPaths`] (`None` in, `None` out).
@@ -261,11 +372,13 @@ pub(crate) fn parse_host_paths(
         }
         None => None,
     };
+    let environment = raw.environment.map(RawEnvironment::validated).transpose()?;
     Ok(Some(HostPaths {
         convert: raw.convert,
         files,
         state_base: raw.state_base,
         home: raw.home,
+        environment,
     }))
 }
 

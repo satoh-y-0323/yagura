@@ -39,6 +39,7 @@ mod approval_settings;
 pub mod attachment;
 pub mod chat;
 mod child_watch;
+mod continue_window;
 mod hook;
 mod inbox;
 mod listing_turn;
@@ -575,6 +576,8 @@ struct PlannedOpen {
     /// Whether the profile declares a way to hand its CLI the bridge
     /// ([`crate::profile::takes_role`]).
     takes_role: bool,
+    /// Whether the profile's hooks tell where the CLI's transcript is.
+    names_transcript: bool,
     /// Decides, right before spawn, whether the window is handed the room's
     /// introduction.
     chat: Arc<chat::ChatRuntime>,
@@ -2015,6 +2018,32 @@ impl IpcServer {
                 .await;
                 FrameOutcome::Continue
             }
+            Ok(ClientMessage::GetTranscriptPlace { window_id, profile }) => {
+                self.handle_get_transcript_place(outbound, state, &window_id, profile.as_deref())
+                    .await;
+                FrameOutcome::Continue
+            }
+            Ok(ClientMessage::ContinueWindow {
+                window_id,
+                profile,
+                cwd,
+                request,
+                seen,
+            }) => {
+                self.handle_continue_window(
+                    outbound,
+                    state,
+                    continue_window::ContinueRequest {
+                        window_id,
+                        profile,
+                        cwd,
+                        request,
+                        seen,
+                    },
+                )
+                .await;
+                FrameOutcome::Continue
+            }
             Ok(ClientMessage::Identify {
                 window_id,
                 token,
@@ -3290,6 +3319,7 @@ impl IpcServer {
             bridge_deny,
             limits: launch.limits,
             takes_role: launch.takes_role,
+            names_transcript: launch.names_transcript,
             chat: Arc::clone(&self.chat),
             startup_role: None,
         };
@@ -5035,6 +5065,7 @@ fn to_profile_info(entry: crate::profile::ProfileEntry) -> ProfileInfo {
         unavailable_guidance: entry.unavailable_guidance,
         limits: entry.limits,
         takes_role: entry.takes_role,
+        takes_launch_prompt: entry.takes_launch_prompt,
     }
 }
 
@@ -6691,6 +6722,11 @@ async fn open_planned(
     let credentials_dir = plan_window_credentials(config, &mut planned);
     let mut answers = hook_answers_of(&planned);
     let state_base = wake_state_base(&planned, &answers, credentials_dir.is_some());
+    let identity = planned
+        .host_paths
+        .as_ref()
+        .filter(|_| planned.names_transcript)
+        .and_then(continue_window::identity_tool);
     // A table whose path cannot be converted is left out here; a `[hooks]`
     // table left out this way settles as left out at spawn.
     let mut injections = mcp_registration::render_profile_injections(
@@ -6753,10 +6789,11 @@ async fn open_planned(
     }
     // They run the CLI's environment's tools or read the host's files as
     // the window opens, so they run side by side.
-    let (disable, deny, wake) = tokio::join!(
+    let (disable, deny, wake, environment) = tokio::join!(
         disable_bridges,
         deny_bridges,
-        wake_place(config, &planned.launch.profile, state_base)
+        wake_place(config, &planned.launch.profile, state_base),
+        continue_window::launch_environment(config, identity)
     );
     // Whether the launch can start with them is judged on its spawn argv.
     for turned_off in [disable, deny, deny_in_settings].into_iter().flatten() {
@@ -6778,7 +6815,10 @@ async fn open_planned(
             // The open itself sets it.
             report_owed: None,
             transcript: None,
+            environment,
+            continues: provenance.facts.continues.clone(),
         },
+        names_transcript: planned.names_transcript,
         launch_overlay: planned.launch_overlay,
         report_folder: report.folder,
         ..provenance

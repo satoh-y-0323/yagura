@@ -5,6 +5,9 @@
 schema = 1
 display_name = "Claude Code"
 detection = "claude-code"
+# Where the CLI keeps its transcripts unless the user moved them: one elsewhere is
+# pointed out before it is handed to another CLI.
+transcript_folders = [".claude/projects"]
 # A subagent's hooks carry `agent_id`: its running and waiting for approval
 # are the window's, and nothing else of it is.
 subagent_pointer = "/agent_id"

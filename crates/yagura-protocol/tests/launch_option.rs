@@ -573,6 +573,7 @@ fn profile_info_with(
         unavailable_guidance: None,
         limits: Vec::new(),
         takes_role: true,
+        takes_launch_prompt: false,
     }
 }
 

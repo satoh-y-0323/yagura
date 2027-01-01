@@ -137,6 +137,8 @@ fn sample_window_info(window_id: &str) -> WindowInfo {
         status_at_ms: None,
         status_detail: None,
         transcript_known: None,
+        transcript_expected: None,
+        continues: None,
     }
 }
 
@@ -169,6 +171,8 @@ async fn list_windows_maps_window_list_response_to_a_windows_array() {
             status_at_ms: None,
             status_detail: None,
             transcript_known: None,
+            transcript_expected: None,
+            continues: None,
         },
     ];
     let transport = MockTransport::with_response(Ok(DaemonMessage::WindowList {
@@ -2219,6 +2223,7 @@ fn sample_profile(id: &str, display_name: &str) -> ProfileInfo {
         unavailable_guidance: None,
         limits: Vec::new(),
         takes_role: true,
+        takes_launch_prompt: false,
     }
 }
 
@@ -2259,6 +2264,7 @@ async fn list_profiles_maps_profile_list_response_to_a_profiles_array() {
             unavailable_guidance: None,
             limits: Vec::new(),
             takes_role: false,
+            takes_launch_prompt: false,
         },
     ];
     let transport = MockTransport::with_response(Ok(DaemonMessage::ProfileList {
@@ -2326,6 +2332,7 @@ async fn list_profiles_omits_every_key_the_daemon_left_empty() {
             unavailable_guidance: None,
             limits: Vec::new(),
             takes_role: false,
+            takes_launch_prompt: false,
         }],
         warnings: Vec::new(),
     }));
@@ -4372,6 +4379,7 @@ async fn list_profiles_leaves_out_a_disabled_profile_and_keeps_the_others_in_ord
         unavailable_guidance: None,
         limits: Vec::new(),
         takes_role: false,
+        takes_launch_prompt: false,
     };
     let transport = MockTransport::with_response(Ok(DaemonMessage::ProfileList {
         profiles: vec![

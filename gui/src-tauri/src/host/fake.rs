@@ -264,6 +264,8 @@ pub(crate) fn window_info(window_id: &str, status: WindowStatus) -> WindowInfo {
         status_at_ms: None,
         status_detail: None,
         transcript_known: None,
+        transcript_expected: None,
+        continues: None,
     }
 }
 

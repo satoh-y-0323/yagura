@@ -921,6 +921,7 @@ fn expected_wording(err: &ProfileParseError) -> &'static str {
         ProfileParseError::InvalidShimGuidance => "invalid shim guidance table",
         ProfileParseError::InvalidMcpRegistration(_) => "invalid mcp registration table",
         ProfileParseError::InvalidHostPaths(_) => "invalid host paths table",
+        ProfileParseError::InvalidTranscriptFolders => "invalid transcript_folders",
         ProfileParseError::InvalidCredentials(_) => "invalid credentials table",
         ProfileParseError::InvalidLaunchOverlay(_) => "invalid launch overlay table",
         ProfileParseError::DaemonInCommand => "{daemon} is not a whole command element",
@@ -3000,6 +3001,93 @@ fn an_interrupt_table_parses_only_when_its_hook_form_holds_together() {
         assert!(
             parse_profile("interrupt-refused", source).is_err(),
             "a hook form with {what} is refused:\n{source}"
+        );
+    }
+}
+
+#[test]
+fn a_transcript_folder_is_a_plain_path_below_the_home_folder() {
+    let profile = |folders: &str| {
+        let head = "schema = 1\ndisplay_name = \"A CLI\"";
+        let source =
+            format!("{head}\ntranscript_folders = {folders}\n[command]\ndefault = [\"c\"]");
+        parse_profile("folders", &source)
+    };
+    let kept = profile("[\".cli/sessions\", \"records\"]").unwrap();
+    assert_eq!(kept.transcript_folders, [".cli/sessions", "records"]);
+
+    for refused in [
+        "\"\"",
+        "\"/var/records\"",
+        "\"../records\"",
+        "\"a/../../records\"",
+        "\"./records\"",
+        "\"a//b\"",
+        "'C:\\records'",
+        "'C:records'",
+        "\"~/records/..\"",
+    ] {
+        assert!(
+            matches!(
+                profile(&format!("[\"records\", {refused}]")),
+                Err(ProfileParseError::InvalidTranscriptFolders)
+            ),
+            "{refused} was taken"
+        );
+    }
+}
+
+/// Each tool of `[host_paths.environment]` has to name what it is asked
+/// about, so that none can answer for another environment or another path.
+#[test]
+fn the_tools_of_an_environment_name_what_they_are_asked_about() {
+    const TOOLS: [(&str, &str); 4] = [
+        ("identity", "[\"t\"]"),
+        ("mounts", "[\"t\", \"{environment}\"]"),
+        ("look", "[\"t\", \"{environment}\", \"{path}\"]"),
+        ("to_host", "[\"t\", \"{environment}\", \"{path}\"]"),
+    ];
+    let profile = |changed: &str, value: Option<&str>| {
+        let tools: String = TOOLS
+            .iter()
+            .filter_map(|&(tool, whole)| {
+                let argv = if tool == changed { value? } else { whole };
+                Some(format!("{tool} = {argv}\n"))
+            })
+            .collect();
+        let head = "schema = 1\ndisplay_name = \"A CLI\"\n[command]\ndefault = [\"c\"]";
+        let convert = "[host_paths]\nconvert = [\"t\", \"{path}\"]";
+        parse_profile(
+            "environment",
+            &format!("{head}\n{convert}\n[host_paths.environment]\n{tools}"),
+        )
+    };
+    let whole = profile("", None).unwrap();
+    let tools = whole.host_paths.as_ref().unwrap().environment().unwrap();
+    assert_eq!(tools.look("Ubuntu", "/a b"), ["t", "Ubuntu", "/a b"]);
+
+    for (tool, value) in [
+        ("identity", "[]"),
+        ("identity", "[\"t\", \"{environment}\"]"),
+        ("mounts", "[\"t\"]"),
+        ("mounts", "[\"t\", \"{environment}\", \"{path}\"]"),
+        ("look", "[\"t\", \"{path}\"]"),
+        ("look", "[\"t\", \"{environment}\"]"),
+        ("to_host", "[\"t\", \"{path}\"]"),
+        ("to_host", "[\"t\", \"\", \"{environment}\", \"{path}\"]"),
+    ] {
+        assert!(
+            matches!(
+                profile(tool, Some(value)),
+                Err(ProfileParseError::InvalidHostPaths(_))
+            ),
+            "{tool} = {value} was taken"
+        );
+    }
+    for (tool, _) in TOOLS {
+        assert!(
+            profile(tool, None).is_err(),
+            "a table without {tool} was taken"
         );
     }
 }

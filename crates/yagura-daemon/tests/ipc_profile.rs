@@ -117,7 +117,7 @@ const LAUNCH_PROMPT_TABLE: &str =
 
 /// A `hook_child` profile that is handed a first request at launch
 /// ([`LAUNCH_PROMPT_TABLE`]) and logs the argv it was started with under `logs`.
-fn launch_profile_source(
+pub(crate) fn launch_profile_source(
     display_name: &str,
     cwd: Option<&Path>,
     detection: Option<&str>,
@@ -149,7 +149,7 @@ fn launch_profile_source(
 
 /// The launch prompt the `hook_child` logging under `logs` was started with, once it
 /// has logged its argv.
-async fn launch_prompt_logged_in(logs: &Path) -> String {
+pub(crate) async fn launch_prompt_logged_in(logs: &Path) -> String {
     let deadline = tokio::time::Instant::now() + HANG_GUARD;
     loop {
         let events = std::fs::read_to_string(logs.join("events.jsonl")).unwrap_or_default();
@@ -173,7 +173,7 @@ async fn launch_prompt_logged_in(logs: &Path) -> String {
 }
 
 /// Whether the `hook_child` logging under `logs` was ever started.
-fn was_started(logs: &Path) -> bool {
+pub(crate) fn was_started(logs: &Path) -> bool {
     logs.join("events.jsonl").exists()
 }
 

@@ -18,6 +18,9 @@
 schema = 1
 display_name = "WSL: Grok Build"
 detection = "grok-build"
+# Where the CLI keeps its transcripts unless the user moved them: one elsewhere is
+# pointed out before it is handed to another CLI.
+transcript_folders = [".grok/sessions"]
 # A sub-agent's hooks carry `subagentType`: the daemon reports their running and
 # waiting for approval, and does nothing else for them.
 subagent_pointer = "/subagentType"
@@ -104,6 +107,17 @@ home = ["wsl", "-e", "sh", "-c", 'wslpath -w "$HOME"']
 read = ["wsl", "-e", "sh", "-c", 'f="$HOME/$1"; [ -e "$f" ] || exit 3; exec cat -- "$f"', "sh", "{file}"]
 replace = ["wsl", "-e", "sh", "-c", 'f="$HOME/$1"; if [ "$2" = delete ]; then cat > /dev/null; if [ -L "$f" ]; then exit 1; fi; rm -f -- "$f"; exit $?; fi; if [ -e "$f" ]; then r=$(readlink -f -- "$f") || exit 1; else r="$f"; mkdir -p -- "$(dirname -- "$r")" || exit 1; fi; t=$(mktemp "$r.XXXXXX") || exit 1; if cat > "$t" && { [ ! -e "$r" ] || chmod --reference="$r" "$t"; } && mv -f -- "$t" "$r"; then exit 0; fi; rm -f -- "$t"; exit 1', "sh", "{file}", "{action}"]
 absent_exit = 3
+
+# Where the CLI runs, for a user who has another CLI go on with a window's work:
+# the distribution's name and home folder as the window opens, and what stands
+# at the transcript's path later, looked at by name in that distribution and
+# never opened. `look` stops at the first link, so where it leads is judged
+# before anything follows it.
+[host_paths.environment]
+identity = ["wsl", "-e", "sh", "-c", 'printf "%s\n%s\n" "$WSL_DISTRO_NAME" "$HOME"']
+mounts = ["wsl", "-d", "{environment}", "-e", "cat", "/proc/self/mountinfo"]
+look = ["wsl", "-d", "{environment}", "-e", "sh", "-c", 'r=${1#/}; a=; while [ -n "$r" ]; do a="$a/${r%%/*}"; if [ -L "$a" ]; then printf "link\n%s\n" "$a"; exec readlink -- "$a"; fi; case $r in */*) r=${r#*/};; *) r=;; esac; done; if [ -f "$a" ]; then echo file; elif [ -d "$a" ]; then echo folder; elif [ -e "$a" ]; then echo other; else echo missing; fi', "sh", "{path}"]
+to_host = ["wsl", "-d", "{environment}", "-e", "wslpath", "-w", "{path}"]
 
 [mcp_registration]
 group = "WSL"

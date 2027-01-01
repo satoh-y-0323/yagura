@@ -89,22 +89,24 @@ use yagura_protocol::{
     ApprovalRequest, ApprovalRequester, ApprovalRequesterKind, ApprovalSettingsInfo,
     ApprovalTarget, AssignmentSource, AwaitingWindow, CellAttr, CellColor, CellFlag, CellPosition,
     ChatDeliveryInfo, ChatHalt, ChatMessage, ChatParticipant, ChatRoomInfo, ClientMessage,
-    ColorOverride, ConnectionErrorCode, CursorShape, CursorState, DaemonMessage, DaemonProblem,
-    DaemonProblemKind, DaemonPush, Declaration, DefaultPalettes, DeliveryState, DeliveryStream,
-    Frame, FrameLine, FrameRun, HookInputValue, HookPointer, HookPointerKind, InstructionNotice,
-    InstructionNoticeState, InterruptOutcome, Key, KeyInput, LaunchOptionAlias, LaunchOptionInfo,
-    McpRegistrationAction, McpRegistrationCommand, McpRegistrationEntry, McpRegistrationRow,
-    McpRegistrationState, McpRegistrationStatusInfo, McpRegistrationStep, McpRegistrationTomlSet,
-    McpRegistrationTomlValue, McpRunningChange, ModelChoice, ModelChoiceSource, Modifiers,
-    NamedKey, OnNameTaken, Palette, PaletteSlot, PlanInfo, PlanReview, PlanSummary, PlanTaskInfo,
-    PlanTaskSpec, PlaybookState, PointerButton, PointerInput, PointerKind, ProfileCapability,
-    ProfileCommandDetail, ProfileDetailEntry, ProfileGuidance, ProfileInfo, ProfileLimit,
-    ProfileUnavailableKind, PromptCarry, ReceivedReport, ReportOutcome, ReportState, ReportTaskRef,
-    ResolvedAssignment, RestoreCandidate, ReviewMark, RoleEntry, RoleListEntry, RolePromptDetail,
-    RolePromptSummary, RolePromptUnreadableReason, RoomRef, StatusBoot, StatusDetail,
-    StatusDetailKind, TaskAssignment, TaskReport, TaskReportMark, TerminalSize, ToolAutoApprove,
-    UnknownReason, ViewState, WheelInput, WindowEvent, WindowEventKind, WindowInfo, WindowMark,
-    WindowStatus as WireWindowStatus, WithdrawOutcome, WithdrawReason,
+    ColorOverride, ConnectionErrorCode, Continuation, CursorShape, CursorState, DaemonMessage,
+    DaemonProblem, DaemonProblemKind, DaemonPush, Declaration, DefaultPalettes, DeliveryState,
+    DeliveryStream, Frame, FrameLine, FrameRun, HookInputValue, HookPointer, HookPointerKind,
+    InstructionNotice, InstructionNoticeState, InterruptOutcome, Key, KeyInput, LaunchOptionAlias,
+    LaunchOptionInfo, McpRegistrationAction, McpRegistrationCommand, McpRegistrationEntry,
+    McpRegistrationRow, McpRegistrationState, McpRegistrationStatusInfo, McpRegistrationStep,
+    McpRegistrationTomlSet, McpRegistrationTomlValue, McpRunningChange, ModelChoice,
+    ModelChoiceSource, Modifiers, NamedKey, OnNameTaken, Palette, PaletteSlot, PlanInfo,
+    PlanReview, PlanSummary, PlanTaskInfo, PlanTaskSpec, PlaybookState, PointerButton,
+    PointerInput, PointerKind, ProfileCapability, ProfileCommandDetail, ProfileDetailEntry,
+    ProfileGuidance, ProfileInfo, ProfileLimit, ProfileUnavailableKind, PromptCarry,
+    ReceivedReport, ReportOutcome, ReportState, ReportTaskRef, ResolvedAssignment,
+    RestoreCandidate, ReviewMark, RoleEntry, RoleListEntry, RolePromptDetail, RolePromptSummary,
+    RolePromptUnreadableReason, RoomRef, StatusBoot, StatusDetail, StatusDetailKind,
+    TaskAssignment, TaskReport, TaskReportMark, TerminalSize, ToolAutoApprove, TranscriptBlock,
+    TranscriptPlace, TranscriptUsual, UnknownReason, ViewState, WheelInput, WindowEvent,
+    WindowEventKind, WindowInfo, WindowMark, WindowStatus as WireWindowStatus, WithdrawOutcome,
+    WithdrawReason,
 };
 
 // ---------------------------------------------------------------------
@@ -267,6 +269,8 @@ wire_sample!(enum DaemonProblemKind => WindowsUnavailable);
 wire_sample!(enum DeliveryStream => Stdout);
 wire_sample!(enum ProfileUnavailableKind => NotFound);
 wire_sample!(enum ProfileCapability => Effort);
+wire_sample!(enum TranscriptUsual => Inside);
+wire_sample!(enum TranscriptBlock => Missing);
 wire_sample!(enum NamedKey => ArrowUp);
 wire_sample!(enum PointerKind => Down);
 wire_sample!(enum OnNameTaken => Number);
@@ -363,6 +367,16 @@ wire_sample!(struct WindowInfo {
     status_at_ms,
     status_detail,
     transcript_known,
+    transcript_expected,
+    continues,
+});
+wire_sample!(struct Continuation { window_id, name, started });
+wire_sample!(struct TranscriptPlace {
+    path,
+    real_path,
+    handed_path,
+    usual,
+    environment,
 });
 wire_sample!(struct StatusDetail { seq, kind, text, at_ms, wants_answer });
 wire_sample!(struct WindowMark { cells, hue });
@@ -396,6 +410,7 @@ wire_sample!(struct ProfileInfo {
     unavailable_guidance,
     limits,
     takes_role,
+    takes_launch_prompt,
 });
 wire_sample!(struct ProfileGuidance { text, command, url });
 wire_sample!(struct ProfileLimit {
@@ -734,6 +749,14 @@ fn client_message_corpus() -> Vec<ClientMessage> {
             note,
             attachment_id,
         }),
+        wire_sample!(ClientMessage::GetTranscriptPlace { window_id, profile }),
+        wire_sample!(ClientMessage::ContinueWindow {
+            window_id,
+            profile,
+            cwd,
+            request,
+            seen,
+        }),
         wire_sample!(ClientMessage::ApprovalDecision {
             request_id,
             approved,
@@ -955,6 +978,11 @@ fn daemon_message_corpus() -> Vec<DaemonMessage> {
             exit_code,
             status_at_ms,
             status_detail,
+        }),
+        wire_sample!(DaemonMessage::TranscriptPlaceTold {
+            window_id,
+            place,
+            block,
         }),
         wire_sample!(DaemonMessage::WindowOpened {
             window_id,
@@ -1549,6 +1577,48 @@ fn profile_capability_wire_variants() -> BTreeSet<String> {
     .collect()
 }
 
+fn transcript_usual_wire_variants() -> BTreeSet<String> {
+    [
+        TranscriptUsual::Inside,
+        TranscriptUsual::Outside,
+        TranscriptUsual::Unknown,
+    ]
+    .into_iter()
+    .map(|usual| {
+        let hand = match &usual {
+            TranscriptUsual::Inside => "inside",
+            TranscriptUsual::Outside => "outside",
+            TranscriptUsual::Unknown => "unknown",
+        };
+        serde_spelling(&usual, hand)
+    })
+    .collect()
+}
+
+fn transcript_block_wire_variants() -> BTreeSet<String> {
+    [
+        TranscriptBlock::Missing,
+        TranscriptBlock::NotAFile,
+        TranscriptBlock::OnNetwork,
+        TranscriptBlock::EnvironmentUnknown,
+        TranscriptBlock::NotConvertible,
+        TranscriptBlock::Unreadable,
+    ]
+    .into_iter()
+    .map(|block| {
+        let hand = match &block {
+            TranscriptBlock::Missing => "missing",
+            TranscriptBlock::NotAFile => "not_a_file",
+            TranscriptBlock::OnNetwork => "on_network",
+            TranscriptBlock::EnvironmentUnknown => "environment_unknown",
+            TranscriptBlock::NotConvertible => "not_convertible",
+            TranscriptBlock::Unreadable => "unreadable",
+        };
+        serde_spelling(&block, hand)
+    })
+    .collect()
+}
+
 fn mcp_registration_state_wire_variants() -> BTreeSet<String> {
     [
         McpRegistrationState::Registered,
@@ -1956,6 +2026,14 @@ fn current_enum_wire_variants() -> BTreeMap<String, BTreeSet<String>> {
     BTreeMap::from([
         ("WindowStatus".to_string(), window_status_wire_variants()),
         ("UnknownReason".to_string(), unknown_reason_wire_variants()),
+        (
+            "TranscriptUsual".to_string(),
+            transcript_usual_wire_variants(),
+        ),
+        (
+            "TranscriptBlock".to_string(),
+            transcript_block_wire_variants(),
+        ),
         (
             "ApprovalRequesterKind".to_string(),
             approval_requester_kind_wire_variants(),

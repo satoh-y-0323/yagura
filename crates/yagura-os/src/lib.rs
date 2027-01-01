@@ -36,6 +36,7 @@ pub mod install_dir;
 pub mod instance;
 pub mod login_shell;
 pub mod mcp_bridge;
+pub mod path_look;
 pub mod peer_capture;
 #[cfg(not(windows))]
 pub mod platform_unix;

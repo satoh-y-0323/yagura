@@ -15,9 +15,10 @@ use yagura_os::desktop_notice::DesktopNoticeAvailability;
 #[cfg(windows)]
 use yagura_os::desktop_notice::NoticeRoute;
 use yagura_protocol::{
-    CHAT_READ_LIMIT_MAX, ClientMessage, DEFAULT_PALETTES_MAX_VENDORS, DefaultPalettes, Frame,
-    MAX_LAYOUT_JSON_BYTES, OnNameTaken, Palette, TerminalSize, check_input_bounds,
-    validate_chat_body, validate_open_window_exclusivity, validate_window_name,
+    CHAT_READ_LIMIT_MAX, CONTINUE_REQUEST_MAX_BYTES, ClientMessage, DEFAULT_PALETTES_MAX_VENDORS,
+    DefaultPalettes, Frame, MAX_LAYOUT_JSON_BYTES, OnNameTaken, Palette, TerminalSize,
+    TranscriptBlock, TranscriptPlace, check_input_bounds, normalize_to_lf, validate_chat_body,
+    validate_multiline_text, validate_open_window_exclusivity, validate_window_name,
     validate_window_vendor,
 };
 
@@ -617,6 +618,68 @@ pub async fn open_window(
             .await
             .map_err(CommandFailure::from)
     }
+}
+
+/// Where the transcript of a window's conversation is, and why it cannot be
+/// handed to another CLI, if it cannot.
+#[derive(Debug, serde::Serialize)]
+pub struct TranscriptPlaceReply {
+    /// The place as the daemon tells it.
+    pub place: TranscriptPlace,
+    /// Why it cannot be handed over.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub block: Option<TranscriptBlock>,
+}
+
+/// Asks where a window's transcript is, and with `profile` whether the CLI of
+/// that launch profile can be handed it. Nothing is opened.
+///
+/// # Errors
+/// Returns a [`CommandFailure`] when `window_id` is empty, or the daemon
+/// cannot be reached, knows no place, or rejects the request.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn get_transcript_place(
+    app: AppHandle,
+    window_id: String,
+    profile: Option<String>,
+    pool: State<'_, Arc<ConnectionPool>>,
+) -> Result<TranscriptPlaceReply, CommandFailure> {
+    validate_window_id(&window_id)?;
+    pool.get_transcript_place(&app, window_id, profile)
+        .await
+        .map_err(CommandFailure::from)
+}
+
+/// Opens a window of `profile` that goes on with the work of `window_id`: its
+/// CLI is handed the place of that window's transcript and `request`. `seen`
+/// is the place the user was shown, which the daemon holds against its own.
+///
+/// # Errors
+/// Returns a [`CommandFailure`] when an argument breaks its rule, or the
+/// daemon cannot be reached, holds another place than `seen`, or refuses to
+/// open the window.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn continue_window(
+    app: AppHandle,
+    window_id: String,
+    profile: String,
+    cwd: Option<String>,
+    request: String,
+    seen: TranscriptPlace,
+    pool: State<'_, Arc<ConnectionPool>>,
+) -> Result<OpenWindowReply, CommandFailure> {
+    validate_window_id(&window_id)?;
+    check_continue_request(&request)?;
+    pool.continue_window(&app, window_id, profile, cwd, request, seen)
+        .await
+        .map_err(CommandFailure::from)
+}
+
+/// The check [`continue_window`] runs on what the user wants done.
+fn check_continue_request(request: &str) -> Result<(), CommandFailure> {
+    let request = normalize_to_lf(request);
+    validate_multiline_text(request.trim(), CONTINUE_REQUEST_MAX_BYTES)
+        .map_err(|err| CommandFailure::from_argument("request", err))
 }
 
 /// The argument checks [`open_window`] runs before it reaches the pool,

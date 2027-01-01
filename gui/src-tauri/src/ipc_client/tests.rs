@@ -1,6 +1,7 @@
 use super::*;
 use crate::host::fake::FakeHost;
 use crate::window_record::WindowRecord;
+use yagura_protocol::{TranscriptBlock, TranscriptUsual};
 
 /// A message other than the revision probe, which a window connection
 /// writes once it is open.
@@ -189,6 +190,8 @@ fn window_info(window_id: &str) -> WindowInfo {
         status_at_ms: None,
         status_detail: None,
         transcript_known: None,
+        transcript_expected: None,
+        continues: None,
     }
 }
 
@@ -392,6 +395,69 @@ async fn window_requests_hand_back_what_the_daemon_answered() {
         }
     );
     assert_eq!(opened.expect("open_window_from_profile").window_id, "w4");
+
+    let place = TranscriptPlace {
+        path: "/home/someone/s.jsonl".to_owned(),
+        real_path: None,
+        handed_path: None,
+        usual: TranscriptUsual::Inside,
+        environment: None,
+    };
+    let (told, sent) = tokio::join!(
+        client.get_transcript_place("w1".to_owned(), Some("shell".to_owned())),
+        answer(
+            &generation,
+            &mut peer,
+            PendingKind::GetTranscriptPlace,
+            Ok(Reply::TranscriptPlace(TranscriptPlaceReply {
+                place: place.clone(),
+                block: Some(TranscriptBlock::Missing),
+            }))
+        )
+    );
+    assert_eq!(
+        sent,
+        ClientMessage::GetTranscriptPlace {
+            window_id: "w1".to_owned(),
+            profile: Some("shell".to_owned()),
+        }
+    );
+    let told = told.expect("get_transcript_place");
+    assert_eq!(
+        (&told.place, told.block),
+        (&place, Some(TranscriptBlock::Missing))
+    );
+
+    let (opened, sent) = tokio::join!(
+        client.continue_window(
+            "w1".to_owned(),
+            "shell".to_owned(),
+            None,
+            "Go on.".to_owned(),
+            place.clone(),
+        ),
+        answer(
+            &generation,
+            &mut peer,
+            PendingKind::OpenWindow,
+            Ok(Reply::WindowOpened(OpenWindowReply {
+                window_id: "w5".to_owned(),
+                name: None,
+                detection_warning: None,
+            }))
+        )
+    );
+    assert_eq!(
+        sent,
+        ClientMessage::ContinueWindow {
+            window_id: "w1".to_owned(),
+            profile: "shell".to_owned(),
+            cwd: None,
+            request: "Go on.".to_owned(),
+            seen: place,
+        }
+    );
+    assert_eq!(opened.expect("continue_window").window_id, "w5");
 
     // The daemon's stored name, not the requested one, is what comes back.
     let (renamed, sent) = tokio::join!(
