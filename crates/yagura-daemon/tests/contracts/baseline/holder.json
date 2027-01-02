@@ -455,6 +455,24 @@
             },
             "facts": {
               "properties": {
+                "environment": {
+                  "properties": {
+                    "home": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "home",
+                    "name"
+                  ],
+                  "type": [
+                    "null",
+                    "object"
+                  ]
+                },
                 "hook_timeouts": {
                   "properties": {
                     "default": {
@@ -671,6 +689,24 @@
             },
             "facts": {
               "properties": {
+                "environment": {
+                  "properties": {
+                    "home": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "home",
+                    "name"
+                  ],
+                  "type": [
+                    "null",
+                    "object"
+                  ]
+                },
                 "hook_timeouts": {
                   "properties": {
                     "default": {
@@ -764,6 +800,7 @@
                 }
               },
               "required": [
+                "environment",
                 "hook_timeouts",
                 "overlay",
                 "wake"
