@@ -20,6 +20,11 @@ and versioning follows [Semantic Versioning](https://semver.org/).
 
 - **On Windows, a window no longer opens, once in a great while, without ever taking a key.** Its program was started before the bundled console host was ready for it, which left the window without input for good. yagura now waits until the host is ready; when the host ends instead, the window is not opened and the log says why.
 
+### Security
+
+- `zbus` is updated to 6.12.0 for [GHSA-jpqc-cvpm-8cx4](https://github.com/z-galaxy/zbus/security/advisories/GHSA-jpqc-cvpm-8cx4). The advisory is in its object server, which a program that offers a D-Bus service uses; yagura only calls other services, so it was not exposed. `zbus` is used only on Linux.
+- `rustix` is updated to 1.1.7 for three advisories of low severity: [GHSA-f5c4-f93f-qm56](https://github.com/bytecodealliance/rustix/security/advisories/GHSA-f5c4-f93f-qm56), [GHSA-86qc-xh4f-cmm7](https://github.com/bytecodealliance/rustix/security/advisories/GHSA-86qc-xh4f-cmm7) and [GHSA-2q8x-hw2c-gjj5](https://github.com/bytecodealliance/rustix/security/advisories/GHSA-2q8x-hw2c-gjj5).
+
 ## [0.4.0] - 2026-12-31
 
 This section starts with the short version: what is new, what is gone, and what to do before and after
