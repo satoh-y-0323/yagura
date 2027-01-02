@@ -5,6 +5,27 @@ and versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.5.0] - 2027-01-02
+
+This section starts with the short version and what to do before updating. Everything that changed is
+listed below it.
+
+### Highlights
+
+- **Windows you have looked at and left for later step aside.** They move to **Seen** and go unlit, so
+  the lit ones are those that need you now.
+- **A window's work can go on in another CLI.** When one CLI is at its limit or stuck, choose **Continue
+  in another CLI…** and go on in a new window of Claude Code, Codex CLI, GitHub Copilot CLI or Grok
+  Build, which can read the conversation so far.
+- **On Windows, a new window always takes your keys.** Once in a great while, one opened that never did.
+
+### Before you update
+
+Close your windows and stop yagura: `yagura-daemon --shutdown`. The new GUI cannot use a daemon left
+running from an earlier version, and an earlier version cannot open the session store afterwards.
+
+Nothing has to be registered again after the update.
+
 ### Added
 
 - **A window you have looked at and left for later no longer hides the ones that need you now.** Once a window that waits for your input was in front of you and you go on to another window or a page, its lamp goes out and it moves to **Seen**, below the windows that wait for you and above the ones at work, with its name, its status and how long it has waited. It is no longer counted in the list, in the strip of a narrow application, in **See all**, on the Board, in the window title and on the Dock, and its header, its tile, its row in the search and its card on the Board are unlit. When it works and then waits for you again, it is lit again. A window that waits for an approval or an answer stays lit however often you look at it. Which windows you have seen is not saved: after the GUI is opened again, every window that waits is lit.
@@ -15,6 +36,7 @@ and versioning follows [Semantic Versioning](https://semver.org/).
 
 - **Next window needing you goes to the windows you have not seen first**, and to the ones under **Seen**, the longest wait first, when no other window waits.
 - **Breaking: the IPC protocol is now revision 51** (it was 49). The GUI uses only a daemon of its own revision, so stop a daemon left running from before updating. For a client of your own: a window has a new key `transcript_known`, `hook_input_wanted` can ask for a value of the kind `path`, and a hook is asked for one only when it says `reads_path`. A window also has `transcript_expected` and `continues`, a profile has `takes_launch_prompt` and `launch_args`, and the connection that shows approvals to the user can send `get_transcript_place`, answered with `transcript_place_told`, and `continue_window`.
+- **The session store moves from schema version 33 to 35**, and an earlier version cannot open it once it has moved. It keeps where a window's CLI has its transcript, which environment the CLI runs in and which window's work it goes on with.
 
 ### Fixed
 
@@ -703,7 +725,8 @@ window's status, and lets agents in those windows work with each other through a
 - Pasted text cannot end a program's bracketed paste early: yagura removes the paste markers from it before writing.
 - A window's status is advisory: another process of the same user can forge it, so do not base security decisions on it alone.
 
-[Unreleased]: https://github.com/satoh-y-0323/yagura/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/satoh-y-0323/yagura/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/satoh-y-0323/yagura/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/satoh-y-0323/yagura/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/satoh-y-0323/yagura/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/satoh-y-0323/yagura/compare/v0.1.0...v0.2.0
